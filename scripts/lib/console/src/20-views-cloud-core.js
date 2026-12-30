@@ -555,137 +555,94 @@ function renderOverview(container) {
   _renderOverviewParityHub(container);
 }
 
-function renderCreatePanel(parent) {
-  const card = cardBox();
-  card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.createOpen = false; renderView(); } })));
-
-  const errSlot = el("div");
-  card.appendChild(errSlot);
-
-  // Step 1: Resource kind grid
-  // Live driver: kinds whose operator API is not installed cannot be ordered yet.
+function _buildCreateKindAndSizeGrids(card) {
   const kindCap = (kind) => state.driverCaps[kind] || { available: true, missing: [] };
-  const kindGrid = el("div", { class: "grid-3", style: "margin-bottom:14px" }, RESOURCE_CATALOG.map((item) =>
+  card.appendChild(el("div", { class: "grid-3", style: "margin-bottom:14px" }, RESOURCE_CATALOG.map((item) =>
     el("button", {
-      class: `choice-card${state.createKind === item.kind ? " selected" : ""}`,
-      type: "button",
+      class: `choice-card${state.createKind === item.kind ? " selected" : ""}`, type: "button",
       onclick: () => { state.createKind = item.kind; state.createSize = ""; renderView(); },
     },
-      el("div", { class: "choice-title" }, el("span", { text: loc(item.name) }),
-        kindCap(item.kind).available
-          ? cellPill(item.icon)
-          : cellPill("operator missing", "warn")),
+      el("div", { class: "choice-title" }, el("span", { text: loc(item.name) }), kindCap(item.kind).available ? cellPill(item.icon) : cellPill("operator missing", "warn")),
       el("div", { class: "choice-desc", text: loc(item.desc) }),
-    )
-  ));
-  card.appendChild(kindGrid);
+    ),
+  )));
   if (!kindCap(state.createKind).available) {
-    card.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px",
-      text: `This cluster cannot provision this service yet: it does not serve ${kindCap(state.createKind).missing.join(", ")}. Install the operator, then retry; orders are refused until then.` }));
+    card.appendChild(el("div", {
+      class: "callout warn", style: "margin-bottom:12px",
+      text: `This cluster cannot provision this service yet: it does not serve ${kindCap(state.createKind).missing.join(", ")}. Install the operator, then retry; orders are refused until then.`,
+    }));
   }
-
-  // Step 2: Size cards
   const sizes = state.sizes[state.createKind] || [{ name: "standard", monthlyEur: 0 }];
-  if (!state.createSize || !sizes.some((s) => s.name === state.createSize)) {
-    state.createSize = sizes[0].name;
-  }
+  if (!state.createSize || !sizes.some((s) => s.name === state.createSize)) state.createSize = sizes[0].name;
   const activeSizeObj = sizes.find((s) => s.name === state.createSize) || sizes[0];
-
-  const sizeGrid = el("div", { class: "grid-3", style: "margin-bottom:14px" }, sizes.map((s) => {
+  card.appendChild(el("div", { class: "grid-3", style: "margin-bottom:14px" }, sizes.map((s) => {
     const specs = [];
     if (s.vcpu) specs.push(`${s.vcpu} vCPU (${s.cpuClass || "shared"})`);
     if (s.memoryMiB) specs.push(`${Math.round(s.memoryMiB / 1024 * 10) / 10} GiB RAM`);
     if (s.storageGiB) specs.push(`${s.storageGiB} GiB disk`);
     if (s.instances) specs.push(`${s.instances}x HA`);
     return el("button", {
-      class: `choice-card${state.createSize === s.name ? " selected" : ""}`,
-      type: "button",
+      class: `choice-card${state.createSize === s.name ? " selected" : ""}`, type: "button",
       onclick: () => { state.createSize = s.name; renderView(); },
     },
       el("div", { class: "choice-title" }, cellMono(s.name), el("span", { class: "choice-price", text: formatEur(s.monthlyEur) })),
       el("div", { class: "choice-desc", text: specs.join(" · ") || "Standard tier" }),
     );
-  }));
-  card.appendChild(sizeGrid);
+  })));
+  return activeSizeObj;
+}
 
-  // Step 3: Details form
-  const nameIn = el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true });
-  const regSel = el("select", null,
-    ...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`)),
-  );
-  const tagsIn = el("input", { type: "text", placeholder: "env=dev, team=core (optional)" });
-  const cidrIn = el("input", { type: "text", value: "10.60.0.0/24", placeholder: "10.60.0.0/24" });
-  const cidrV6In = el("input", { type: "text", placeholder: "fd00:5312::/64 (optional dual-stack IPv6)" });
-  const lbModeSel = el("select", null,
-    optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"),
-    optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"),
-  );
-  if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
-  const lbHostIn = el("input", { type: "text", placeholder: "app.example.eu (for L7 HTTPS TLS)" });
-  const lbStickyCb = el("input", { type: "checkbox" });
-  const lbDualCb = el("input", { type: "checkbox", checked: true });
-  const imgSel = el("select", null,
-    ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)),
-  );
-  const pitrIn = el("input", { type: "text", placeholder: "s3://backups/my-db (enables minute-level WAL PITR)" });
-  const vpcs = state.resources.filter((r) => r.kind === "network");
-  const vpcSel = el("select", null,
-    optEl("", "(None / default)"),
-    ...vpcs.map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)),
-  );
-  const sshSel = el("select", null,
-    optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
-    ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
-  );
-  const sevSnpCb = el("input", { type: "checkbox" });
-  const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
-  const pgVerSel = el("select", null,
-    optEl("18", "PostgreSQL 18 (recommended)"),
-    optEl("17", "PostgreSQL 17"),
-    optEl("16", "PostgreSQL 16 LTS"),
-  );
-  const pgPoolCb = el("input", { type: "checkbox", checked: true });
-  const pgMaintSel = el("select", null,
-    optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"),
-    optEl("sat-03:00-utc", "Sat 03:00 UTC"),
-    optEl("wed-03:00-utc", "Wed 03:00 UTC"),
-  );
-  const pgExtBoxes = {};
-  ["pgvector", "pg_stat_statements", "postgis"].forEach((ext) => {
-    pgExtBoxes[ext] = el("input", { type: "checkbox", checked: ext === "pg_stat_statements" });
-  });
-  const volClassSel = el("select", null,
-    optEl("replicated", "Longhorn Replicated (3x HA + off-site snapshots)"),
-    optEl("linstor-nvme", "LINSTOR/DRBD NVMe (low-latency high-IOPS)"),
-  );
-  const volEncSel = el("select", null,
-    optEl("cluster-vault", "Cluster Vault KMS (LUKS2 AES-256-XTS)"),
-    optEl("org-hyok-kms", "Org HYOK External KMS (customer-owned key)"),
-  );
-
-  const formRow1 = formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn));
-  const formRow2 = formRow();
-  if (state.createKind === "network") {
-    formRow2.appendChild(formField("Private RFC1918 IPv4 CIDR", cidrIn));
-    formRow2.appendChild(formField("Dual-Stack IPv6 CIDR (optional)", cidrV6In));
-  }
-  if (state.createKind === "loadbalancer") {
-    formRow2.appendChild(formField("Load Balancer Mode", lbModeSel));
-    formRow2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
-  }
-  const lbExtra = state.createKind === "loadbalancer" ? el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
-    el("label", { class: "check-row" }, lbStickyCb, el("span", { text: "Enable sticky session cookies" })),
-    el("label", { class: "check-row" }, lbDualCb, el("span", { text: "Prefer Dual-Stack (IPv4 + IPv6)" })),
-  ) : null;
-  if (state.createKind === "vm") {
-    formRow2.appendChild(formField("Verified OS Image", imgSel));
-    formRow2.appendChild(formField("Attach to Private VPC", vpcSel));
-    formRow2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
-  }
-  const vmExtra = state.createKind === "vm" ? el("div", { style: "margin-bottom:12px" },
-    el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px" },
-      el("label", { class: "check-row" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
-      btnSm("CDI Golden Image Manifests", async () => {
+function _buildCreateKindControls(kind) {
+  const row2 = formRow();
+  let extra = null;
+  let buildSpec = () => ({});
+  if (kind === "network") {
+    const cidrIn = el("input", { type: "text", value: "10.60.0.0/24", placeholder: "10.60.0.0/24" });
+    const cidrV6In = el("input", { type: "text", placeholder: "fd00:5312::/64 (optional dual-stack IPv6)" });
+    row2.appendChild(formField("Private RFC1918 IPv4 CIDR", cidrIn));
+    row2.appendChild(formField("Dual-Stack IPv6 CIDR (optional)", cidrV6In));
+    buildSpec = () => {
+      const s = {};
+      if (cidrIn.value.trim()) s.cidr = cidrIn.value.trim();
+      if (cidrV6In.value.trim()) s.cidrV6 = cidrV6In.value.trim();
+      return s;
+    };
+  } else if (kind === "loadbalancer") {
+    const lbModeSel = el("select", null, optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
+    if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
+    const lbHostIn = el("input", { type: "text", placeholder: "app.example.eu (for L7 HTTPS TLS)" });
+    const lbStickyCb = el("input", { type: "checkbox" });
+    const lbDualCb = el("input", { type: "checkbox", checked: true });
+    row2.appendChild(formField("Load Balancer Mode", lbModeSel));
+    row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
+    extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+      el("label", { class: "check-row" }, lbStickyCb, el("span", { text: "Enable sticky session cookies" })),
+      el("label", { class: "check-row" }, lbDualCb, el("span", { text: "Prefer Dual-Stack (IPv4 + IPv6)" })),
+    );
+    buildSpec = () => {
+      const s = { mode: lbModeSel.value };
+      if (lbHostIn.value.trim()) s.hostname = lbHostIn.value.trim();
+      if (lbStickyCb.checked) s.stickySessions = true;
+      if (lbDualCb.checked) s.dualStack = true;
+      return s;
+    };
+  } else if (kind === "vm") {
+    const imgSel = el("select", null, ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
+    const vpcs = state.resources.filter((r) => r.kind === "network");
+    const vpcSel = el("select", null, optEl("", "(None / default)"), ...vpcs.map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
+    const sshSel = el("select", null,
+      optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
+      ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
+    );
+    const sevSnpCb = el("input", { type: "checkbox" });
+    const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
+    row2.appendChild(formField("Verified OS Image", imgSel));
+    row2.appendChild(formField("Attach to Private VPC", vpcSel));
+    row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
+    extra = el("div", { style: "margin-bottom:12px" },
+      el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px" },
+        el("label", { class: "check-row" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
+        btnSm("CDI Golden Image Manifests", async () => {
           try {
             const res = await apiGet("/images/manifests");
             const yamlTxt = res.yaml || "";
@@ -693,38 +650,68 @@ function renderCreatePanel(parent) {
               el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.` }),
               el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: yamlTxt }),
             ), [
-              el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy YAML", onclick: () => copyText(yamlTxt, "CDI golden image YAML") }),
-              el("button", { class: "btn btn-sm", type: "button", text: "Download .yaml", onclick: () => {
-                const blob = new Blob([yamlTxt], { type: "text/yaml;charset=utf-8" });
-                const url = URL.createObjectURL(blob);
-                const a = el("a", { href: url, download: "swirl-vm-images-cdi.yaml" });
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
-              } }),
+              btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
+              btnSm("Download .yaml", () => downloadFile("swirl-vm-images-cdi.yaml", yamlTxt, "text/yaml")),
               btn(t("close"), closeModal),
             ]);
           } catch (e) { toast(String(e.message || e), "err"); }
         }),
-    ),
-    formField("Optional cloud-init snippet", cloudInitIn),
-  ) : null;
-  if (state.createKind === "postgres") {
-    formRow2.appendChild(formField("PostgreSQL Version", pgVerSel));
-    formRow2.appendChild(formField("Maintenance Window", pgMaintSel));
-    formRow2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
+      ),
+      formField("Optional cloud-init snippet", cloudInitIn),
+    );
+    buildSpec = () => {
+      const s = {};
+      if (imgSel.value) s.image = imgSel.value;
+      if (vpcSel.value) s.networkId = vpcSel.value;
+      if (sshSel.value) s.sshAuthorizedKeys = [sshSel.value];
+      if (sevSnpCb.checked) s.confidentialVm = "amd-sev-snp";
+      if (cloudInitIn.value.trim()) s.cloudInit = cloudInitIn.value.trim();
+      return s;
+    };
+  } else if (kind === "postgres") {
+    const pgVerSel = el("select", null, optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
+    const pgMaintSel = el("select", null, optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
+    const pitrIn = el("input", { type: "text", placeholder: "s3://backups/my-db (enables minute-level WAL PITR)" });
+    const pgPoolCb = el("input", { type: "checkbox", checked: true });
+    const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, el("input", { type: "checkbox", checked: ext === "pg_stat_statements" })]));
+    row2.appendChild(formField("PostgreSQL Version", pgVerSel));
+    row2.appendChild(formField("Maintenance Window", pgMaintSel));
+    row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
+    extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+      el("label", { class: "check-row" }, pgPoolCb, el("span", { text: "Enable PgBouncer transaction pooler (30 conn/role cap)" })),
+      ...Object.entries(pgExtBoxes).map(([ext, cb]) => el("label", { class: "check-row" }, cb, cellMono(ext))),
+    );
+    buildSpec = () => {
+      const s = {
+        pgVersion: pgVerSel.value, postgresVersion: pgVerSel.value, pgbouncer: pgPoolCb.checked,
+        maintenanceWindow: pgMaintSel.value, extensions: Object.entries(pgExtBoxes).filter(([, cb]) => cb.checked).map(([k]) => k),
+      };
+      if (pitrIn.value.trim()) s.backupDestinationPath = pitrIn.value.trim();
+      return s;
+    };
+  } else if (kind === "volume") {
+    const volClassSel = el("select", null, optEl("replicated", "Longhorn Replicated (3x HA + off-site snapshots)"), optEl("linstor-nvme", "LINSTOR/DRBD NVMe (low-latency high-IOPS)"));
+    const volEncSel = el("select", null, optEl("cluster-vault", "Cluster Vault KMS (LUKS2 AES-256-XTS)"), optEl("org-hyok-kms", "Org HYOK External KMS (customer-owned key)"));
+    row2.appendChild(formField("Block Storage Engine", volClassSel));
+    row2.appendChild(formField("Volume Encryption Custody", volEncSel));
+    buildSpec = () => ({ storageClass: volClassSel.value, encryption: volEncSel.value });
   }
-  const pgExtra = state.createKind === "postgres" ? el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
-    el("label", { class: "check-row" }, pgPoolCb, el("span", { text: "Enable PgBouncer transaction pooler (30 conn/role cap)" })),
-    ...Object.entries(pgExtBoxes).map(([ext, cb]) => el("label", { class: "check-row" }, cb, cellMono(ext))),
-  ) : null;
-  if (state.createKind === "volume") {
-    formRow2.appendChild(formField("Block Storage Engine", volClassSel));
-    formRow2.appendChild(formField("Volume Encryption Custody", volEncSel));
-  }
+  return { row2, extra, buildSpec };
+}
 
-  // Live pre-flight impact + CLI preview
+function renderCreatePanel(parent) {
+  const card = cardBox();
+  card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", btn(t("close"), () => { state.createOpen = false; renderView(); }, "btn btn-ghost btn-sm")));
+  const errSlot = el("div");
+  card.appendChild(errSlot);
+  const activeSizeObj = _buildCreateKindAndSizeGrids(card);
+
+  const nameIn = el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true });
+  const regSel = el("select", null, ...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`)));
+  const tagsIn = el("input", { type: "text", placeholder: "env=dev, team=core (optional)" });
+  const formRow1 = formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn));
+  const { row2, extra, buildSpec } = _buildCreateKindControls(state.createKind);
+
   const usedEur = Number((state.quota && state.quota.used && state.quota.used.monthly_eur) || 0);
   const ceilEur = Number((state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur) || 0);
   const deltaEur = Number(activeSizeObj.monthlyEur || 0);
@@ -745,107 +732,195 @@ function renderCreatePanel(parent) {
       cellStrong(`Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})`),
       pageActions(btnSm(`${t("copy")} CLI`, () => copyText(cliPre.textContent)), btnSm("Copy OpenTofu", () => copyText(tofuPre.textContent, "OpenTofu HCL"))),
     ),
-    meter(usedEur + deltaEur, ceilEur || 1),
-    cliPre,
-    tofuPre,
+    meter(usedEur + deltaEur, ceilEur || 1), cliPre, tofuPre,
   );
 
-  const form = el("form", {
+  card.appendChild(el("form", {
     onsubmit: async (ev) => {
       ev.preventDefault();
       errSlot.textContent = "";
       const name = nameIn.value.trim();
       if (!name) return;
-      const spec = {};
-      if (state.createKind === "network") {
-        if (cidrIn.value.trim()) spec.cidr = cidrIn.value.trim();
-        if (cidrV6In.value.trim()) spec.cidrV6 = cidrV6In.value.trim();
-      }
-      if (state.createKind === "loadbalancer") {
-        spec.mode = lbModeSel.value;
-        if (lbHostIn.value.trim()) spec.hostname = lbHostIn.value.trim();
-        if (lbStickyCb.checked) spec.stickySessions = true;
-        if (lbDualCb.checked) spec.dualStack = true;
-      }
-      if (state.createKind === "vm") {
-        if (imgSel.value) spec.image = imgSel.value;
-        if (vpcSel.value) spec.networkId = vpcSel.value;
-        if (sshSel.value) spec.sshAuthorizedKeys = [sshSel.value];
-        if (sevSnpCb.checked) spec.confidentialVm = "amd-sev-snp";
-        if (cloudInitIn.value.trim()) spec.cloudInit = cloudInitIn.value.trim();
-      }
-      if (state.createKind === "postgres") {
-        spec.pgVersion = pgVerSel.value;
-        spec.postgresVersion = pgVerSel.value;
-        spec.pgbouncer = pgPoolCb.checked;
-        spec.maintenanceWindow = pgMaintSel.value;
-        spec.extensions = Object.entries(pgExtBoxes).filter(([, cb]) => cb.checked).map(([k]) => k);
-        if (pitrIn.value.trim()) spec.backupDestinationPath = pitrIn.value.trim();
-      }
-      if (state.createKind === "volume") {
-        spec.storageClass = volClassSel.value;
-        spec.encryption = volEncSel.value;
-      }
       const tags = {};
       tagsIn.value.split(",").map((s) => s.trim()).filter(Boolean).forEach((pair) => {
         const [k, ...rest] = pair.split("=");
         if (k && rest.length) tags[k.trim()] = rest.join("=").trim();
       });
-      const payload = { kind: state.createKind, name, size: state.createSize, region: regSel.value || "eu-west-1", spec, tags, reconcile: true };
+      const payload = { kind: state.createKind, name, size: state.createSize, region: regSel.value || "eu-west-1", spec: buildSpec(), tags, reconcile: true };
       try {
-        const idem = `console-${state.createKind}-${name}-${Date.now()}`;
-        const created = await apiRequest("POST", `${scopeBase()}/resources`, payload, { "Idempotency-Key": idem });
+        const created = await apiRequest("POST", `${scopeBase()}/resources`, payload, { "Idempotency-Key": `console-${state.createKind}-${name}-${Date.now()}` });
         toast(`Created ${created.resource.name} (${created.resource.actual_state})`, "ok");
         state.createOpen = false;
         await refreshCoreData();
         renderView();
         openResourceDrawer(created.resource, "overview");
-      } catch (err) {
-        errSlot.appendChild(renderActionableError(err, payload));
-      }
+      } catch (err) { errSlot.appendChild(renderActionableError(err, payload)); }
     },
   },
-    formRow1,
-    formRow2.childNodes.length ? formRow2 : null,
-    vmExtra,
-    pgExtra,
-    lbExtra,
-    impact,
+    formRow1, row2.childNodes.length ? row2 : null, extra, impact,
     el("div", { class: "page-actions", style: "margin-top:14px;justify-content:flex-end" },
       btn(t("cancel"), () => { state.createOpen = false; renderView(); }),
       el("button", { class: "btn btn-primary", type: "submit", text: `${t("create")} ${state.createKind} (+${formatEur(deltaEur)})` }),
     ),
-  );
-  card.appendChild(form);
+  ));
   parent.appendChild(card);
 }
 
-function renderResources(container) {
-  container.appendChild(pageHeader(
-    t("navResources"),
-    t("resourcesDesc"),
-    "resources",
-    [
-      btnSm("Sync Live State", async () => {
-          try {
-            const s = await apiRequest("POST", "/sync/run", {});
-            const r = s.resources || {};
-            toast(`Synced ${r.synced || 0} live resource(s) via ${s.driver || "driver"} (${r.errors || 0} errors)`, "ok");
-            await refreshCoreData();
-            renderView();
-          } catch (e) { toast(String(e.message || e), "err"); }
-        }),
-      btnSm(t("exportJson"), () => downloadBlob(`${state.org}-${state.project}-resources.json`, JSON.stringify(state.resources, null, 2), "application/json")),
-      btnSm(t("exportCsv"), () => {
-        downloadCsv(
-          `${state.org}-${state.project}-resources.csv`,
-          ["id", "kind", "name", "size", "region", "state", "monthly_eur"],
-          state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur]),
-        );
-      }),
-      btn(t("newResource"), () => { state.createOpen = !state.createOpen; renderView(); }, "btn btn-primary"),
-    ],
+function _renderLiveWorkloadsCard(liveResSlot) {
+  if (!(state.me && state.me.live_k8s)) return;
+  liveResSlot.appendChild(cardMb(cardSub("Loading live Kubernetes workloads & namespace quotas…")));
+  Promise.all([
+    apiGet("/v1/live/workloads").catch(() => ({ available: false, deployments: [], statefulSets: [], daemonSets: [], pods: [] })),
+    apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
+  ]).then(([wl, qt]) => {
+    liveResSlot.textContent = "";
+    if (!wl || !wl.available) return;
+    const deps = wl.deployments || [];
+    const stsList = wl.statefulSets || wl.statefulsets || [];
+    const dsList = wl.daemonSets || wl.daemonsets || [];
+    const quotas = (qt && qt.quotas) || [];
+    const rowsAll = [
+      ...deps.map((d) => ({ kind: "Deployment", namespace: d.namespace, name: d.name, ready: d.readyReplicas, desired: d.replicas, canRestart: d.canRestart, images: d.images || [] })),
+      ...stsList.map((s) => ({ kind: "StatefulSet", namespace: s.namespace, name: s.name, ready: s.readyReplicas, desired: s.replicas, canRestart: false, images: s.images || [] })),
+      ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.ready ?? d.numberReady ?? 0, desired: d.desired ?? d.desiredNumberScheduled ?? 0, canRestart: false, images: d.images || [] })),
+    ];
+    const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
+    const nsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${rowsAll.length})`), ...nsSet.map((n) => optEl(n, n)));
+    const qLive = el("input", { type: "search", placeholder: "Search live workloads…", style: "max-width:220px" });
+    const tblHost = el("div");
+    function paintLiveWorkloads() {
+      const nf = nsSel.value;
+      const ql = qLive.value.trim().toLowerCase();
+      const vis = rowsAll.filter((r) => (!nf || r.namespace === nf) && (!ql || `${r.namespace} ${r.kind} ${r.name}`.toLowerCase().includes(ql)));
+      tblHost.textContent = "";
+      tblHost.appendChild(vis.length ? buildTable(["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"], vis.slice(0, 60).map((r) => {
+        const ok = r.ready >= r.desired && r.desired > 0;
+        const img = (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/");
+        return [
+          cellPillMono(r.namespace), cellPill(r.kind), cellMono(r.name, true),
+          el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${r.ready}/${r.desired}` }),
+          el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
+          pageActions(
+            btnSm("Spec", () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name)),
+            r.kind === "Deployment" ? btnSm("Rollout", () => openLiveRolloutWatchModal(r.namespace, r.name)) : null,
+            r.kind === "Deployment" ? btnSm("All Logs", () => openLiveDeploymentLogsModal(r.namespace, r.name)) : null,
+            r.canRestart ? btnSm("Restart", async () => {
+              try {
+                await apiRequest("POST", `/v1/live/workloads/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}/restart`, {});
+                toast(`Triggered live rollout restart on ${r.namespace}/${r.name}`, "ok");
+              } catch (e) { toast(e.message, "err"); }
+            }) : null,
+          ),
+        ];
+      })) : cardSub("No live workloads match the filter."));
+    }
+    nsSel.addEventListener("change", paintLiveWorkloads);
+    qLive.addEventListener("input", paintLiveWorkloads);
+    paintLiveWorkloads();
+
+    const quotaStrip = quotas.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" }, ...quotas.map((q) => {
+      const usedPods = (q.used && q.used.pods) || "0";
+      const hardPods = (q.hard && q.hard.pods) || "∞";
+      const pct = Number(hardPods) > 0 ? Math.round((Number(usedPods) / Number(hardPods)) * 100) : 0;
+      return el("span", { class: `pill ${pct >= 85 ? "pill-warn" : "pill-muted"} mono`, text: `${q.namespace}: ${usedPods}/${hardPods} pods (${pct}%)` });
+    })) : null;
+
+    liveResSlot.appendChild(cardMb(cardHeader(
+      `Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`,
+      "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.",
+      pageActions(nsSel, qLive, btnSm("Export CSV", () => downloadCsv("swirl-live-workloads.csv", ["Namespace", "Kind", "Name", "Ready", "Desired", "Image"], rowsAll.map((r) => [r.namespace, r.kind, r.name, r.ready, r.desired, r.images[0] || ""]))), btnSm("Open Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary")),
+    ), quotaStrip, tblHost));
+  }).catch(() => {});
+}
+
+function _renderProjectResourcesCard(container) {
+  const card = cardBox(cardHeader(`Project IaaS Resources & Blueprints (${state.resources.length})`, "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project."));
+  const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
+  const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
+  searchIn.addEventListener("input", () => { state.resSearch = searchIn.value; renderView(); });
+  card.appendChild(el("div", { class: "toolbar" },
+    el("div", { class: "filter-pills" }, kinds.map((k) => el("button", {
+      class: `filter-pill${state.resFilterKind === k ? " active" : ""}`, type: "button",
+      text: k === "all" ? `All (${state.resources.length})` : k,
+      onclick: () => { state.resFilterKind = k; renderView(); },
+    }))),
+    searchIn,
   ));
+
+  const term = state.resSearch.trim().toLowerCase();
+  const filtered = state.resources.filter((r) => (state.resFilterKind === "all" || r.kind === state.resFilterKind) && (!term || `${r.name} ${r.id} ${r.kind} ${r.size} ${r.region}`.toLowerCase().includes(term)));
+  if (!filtered.length) {
+    card.appendChild(el("div", { class: "empty-state" },
+      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
+      el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
+      btn(t("newResource"), () => { state.createOpen = true; renderView(); }, "btn btn-primary"),
+    ));
+    container.appendChild(card);
+    return;
+  }
+  const selectedList = filtered.filter((r) => state.selectedIds.has(r.id));
+  if (selectedList.length) {
+    const bulkLifecycle = async (action) => {
+      let okCount = 0;
+      for (const r of selectedList) {
+        if (r.kind !== "vm") continue;
+        try { await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/${action}`, {}); okCount += 1; } catch (_) {}
+      }
+      if (okCount) await apiRequest("POST", `${scopeBase()}/reconcile`, {}).catch(() => {});
+      toast(`Bulk ${action}: applied to ${okCount} VM(s)`, "ok");
+      state.selectedIds.clear();
+      await refreshCoreData();
+      renderView();
+    };
+    card.appendChild(el("div", { class: "bulk-bar" },
+      cellStrong(`${selectedList.length} resource(s) selected`),
+      pageActions(
+        btnSm("Start Selected VMs", () => bulkLifecycle("start"), "btn btn-sm btn-ok"),
+        btnSm("Stop Selected VMs", () => bulkLifecycle("stop")),
+        btnSm("Export Selected JSON", () => downloadFile(`${state.org}-${state.project}-selected.json`, JSON.stringify(selectedList, null, 2), "application/json")),
+        btnSm("Clear", () => { state.selectedIds.clear(); renderView(); }, "btn btn-sm btn-ghost"),
+      ),
+    ));
+  }
+  const selAllCb = el("input", { type: "checkbox", checked: filtered.every((r) => state.selectedIds.has(r.id)), "aria-label": "Select all visible resources" });
+  selAllCb.addEventListener("change", () => {
+    if (selAllCb.checked) filtered.forEach((r) => state.selectedIds.add(r.id));
+    else filtered.forEach((r) => state.selectedIds.delete(r.id));
+    renderView();
+  });
+  card.appendChild(buildTable(
+    [selAllCb, "Name", "ID", "Kind", "Size", "Region", "State", "Fixed Price", "Actions"],
+    filtered.map((r) => {
+      const cb = el("input", { type: "checkbox", checked: state.selectedIds.has(r.id), "aria-label": `Select ${r.name}` });
+      cb.addEventListener("change", () => { if (cb.checked) state.selectedIds.add(r.id); else state.selectedIds.delete(r.id); renderView(); });
+      return {
+        raw: r,
+        cells: [
+          cb, cellStrong(r.name), cellMono(r.id), cellPill(r.kind), cellMono(r.size), r.region, statusPill(r.actual_state), formatEur(r.monthly_eur),
+          pageActions(btnSm("Details", () => openResourceDrawer(r, "overview")), btnSm("YAML", () => openResourceDrawer(r, "yaml")), btn(t("delete"), () => openConfirmDeleteModal(r), "btn btn-sm btn-danger")),
+        ],
+      };
+    }),
+    { onRowClick: (r) => openResourceDrawer(r, "overview") },
+  ));
+  container.appendChild(card);
+}
+
+function renderResources(container) {
+  container.appendChild(pageHeader(t("navResources"), t("resourcesDesc"), "resources", [
+    btnSm("Sync Live State", async () => {
+      try {
+        const s = await apiRequest("POST", "/sync/run", {});
+        const r = s.resources || {};
+        toast(`Synced ${r.synced || 0} live resource(s) via ${s.driver || "driver"} (${r.errors || 0} errors)`, "ok");
+        await refreshCoreData();
+        renderView();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }),
+    btnSm(t("exportJson"), () => downloadBlob(`${state.org}-${state.project}-resources.json`, JSON.stringify(state.resources, null, 2), "application/json")),
+    btnSm(t("exportCsv"), () => downloadCsv(`${state.org}-${state.project}-resources.csv`, ["id", "kind", "name", "size", "region", "state", "monthly_eur"], state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur]))),
+    btn(t("newResource"), () => { state.createOpen = !state.createOpen; renderView(); }, "btn btn-primary"),
+  ]));
 
   const syncBar = el("div", { class: "card", style: "margin-bottom:14px;padding:10px 14px" });
   const capsMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
@@ -869,164 +944,10 @@ function renderResources(container) {
   }).catch(() => { syncMeta.textContent = "On-demand sync available"; });
 
   if (state.createOpen) renderCreatePanel(container);
-
   const liveResSlot = el("div");
   container.appendChild(liveResSlot);
-  if (state.me && state.me.live_k8s) {
-    liveResSlot.appendChild(cardMb(cardSub("Loading live Kubernetes workloads & namespace quotas…")));
-    Promise.all([
-      apiGet("/v1/live/workloads").catch(() => ({ available: false, deployments: [], statefulSets: [], daemonSets: [], pods: [] })),
-      apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
-    ]).then(([wl, qt]) => {
-      liveResSlot.textContent = "";
-      if (!wl || !wl.available) return;
-      const deps = wl.deployments || [];
-      const stsList = wl.statefulSets || wl.statefulsets || [];
-      const dsList = wl.daemonSets || wl.daemonsets || [];
-      const quotas = (qt && qt.quotas) || [];
-      const rowsAll = [
-        ...deps.map((d) => ({ kind: "Deployment", namespace: d.namespace, name: d.name, ready: d.readyReplicas, desired: d.replicas, canRestart: d.canRestart, images: d.images || [] })),
-        ...stsList.map((s) => ({ kind: "StatefulSet", namespace: s.namespace, name: s.name, ready: s.readyReplicas, desired: s.replicas, canRestart: false, images: s.images || [] })),
-        ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.ready ?? d.numberReady ?? 0, desired: d.desired ?? d.desiredNumberScheduled ?? 0, canRestart: false, images: d.images || [] })),
-      ];
-      const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
-      const nsSel = el("select", { style: "max-width:160px" },
-        optEl("", `All namespaces (${rowsAll.length})`),
-        ...nsSet.map((n) => optEl(n, n)),
-      );
-      const qLive = el("input", { type: "search", placeholder: "Search live workloads…", style: "max-width:220px" });
-      const tblHost = el("div");
-      function paintLiveWorkloads() {
-        const nf = nsSel.value;
-        const ql = qLive.value.trim().toLowerCase();
-        const vis = rowsAll.filter((r) => (!nf || r.namespace === nf) && (!ql || `${r.namespace} ${r.kind} ${r.name}`.toLowerCase().includes(ql)));
-        tblHost.textContent = "";
-        tblHost.appendChild(vis.length ? buildTable(
-          ["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"],
-          vis.slice(0, 60).map((r) => {
-            const ok = r.ready >= r.desired && r.desired > 0;
-            const img = (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/");
-            return [
-              cellPillMono(r.namespace),
-              cellPill(r.kind),
-              cellMono(r.name, true),
-              el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${r.ready}/${r.desired}` }),
-              el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
-              pageActions(btnSm("Spec", () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name)), r.kind === "Deployment" ? btnSm("Rollout", () => openLiveRolloutWatchModal(r.namespace, r.name)) : null, r.kind === "Deployment" ? btnSm("All Logs", () => openLiveDeploymentLogsModal(r.namespace, r.name)) : null, r.canRestart ? btnSm("Restart", async () => {
-                    try {
-                      await apiRequest("POST", `/v1/live/workloads/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}/restart`, {});
-                      toast(`Triggered live rollout restart on ${r.namespace}/${r.name}`, "ok");
-                    } catch (e) { toast(e.message, "err"); }
-                  }) : null),
-            ];
-          }),
-        ) : cardSub("No live workloads match the filter."));
-      }
-      nsSel.addEventListener("change", paintLiveWorkloads);
-      qLive.addEventListener("input", paintLiveWorkloads);
-      paintLiveWorkloads();
-
-      const quotaStrip = quotas.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" },
-        ...quotas.map((q) => {
-          const usedPods = (q.used && q.used.pods) || "0";
-          const hardPods = (q.hard && q.hard.pods) || "∞";
-          const pct = Number(hardPods) > 0 ? Math.round((Number(usedPods) / Number(hardPods)) * 100) : 0;
-          return el("span", { class: `pill ${pct >= 85 ? "pill-warn" : "pill-muted"} mono`, text: `${q.namespace}: ${usedPods}/${hardPods} pods (${pct}%)` });
-        }),
-      ) : null;
-
-      liveResSlot.appendChild(cardMb(cardHeader(`Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`, "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.", pageActions(nsSel, qLive, btnSm("Export CSV", () => downloadCsv("swirl-live-workloads.csv", ["Namespace", "Kind", "Name", "Ready", "Desired", "Image"], rowsAll.map((r) => [r.namespace, r.kind, r.name, r.ready, r.desired, r.images[0] || ""]))), btnSm("Open Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary"))), quotaStrip, tblHost));
-    });
-  }
-
-  const card = cardBox(cardHeader(`Project IaaS Resources & Blueprints (${state.resources.length})`, "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project."));
-  const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
-  const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
-  searchIn.addEventListener("input", () => { state.resSearch = searchIn.value; renderView(); });
-
-  card.appendChild(el("div", { class: "toolbar" },
-    el("div", { class: "filter-pills" }, kinds.map((k) =>
-      el("button", {
-        class: `filter-pill${state.resFilterKind === k ? " active" : ""}`,
-        type: "button",
-        text: k === "all" ? `All (${state.resources.length})` : k,
-        onclick: () => { state.resFilterKind = k; renderView(); },
-      })
-    )),
-    searchIn,
-  ));
-
-  const term = state.resSearch.trim().toLowerCase();
-  const filtered = state.resources.filter((r) => {
-    if (state.resFilterKind !== "all" && r.kind !== state.resFilterKind) return false;
-    if (term && !`${r.name} ${r.id} ${r.kind} ${r.size} ${r.region}`.toLowerCase().includes(term)) return false;
-    return true;
-  });
-
-  if (!filtered.length) {
-    card.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
-      el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
-      btn(t("newResource"), () => { state.createOpen = true; renderView(); }, "btn btn-primary"),
-    ));
-  } else {
-    const selectedList = filtered.filter((r) => state.selectedIds.has(r.id));
-    if (selectedList.length) {
-      const bulkLifecycle = async (action) => {
-        let okCount = 0;
-        for (const r of selectedList) {
-          if (r.kind !== "vm") continue;
-          try {
-            await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/${action}`, {});
-            okCount += 1;
-          } catch (_) { /* skip individual failures */ }
-        }
-        if (okCount) await apiRequest("POST", `${scopeBase()}/reconcile`, {}).catch(() => {});
-        toast(`Bulk ${action}: applied to ${okCount} VM(s)`, "ok");
-        state.selectedIds.clear();
-        await refreshCoreData();
-        renderView();
-      };
-      card.appendChild(el("div", { class: "bulk-bar" },
-        cellStrong(`${selectedList.length} resource(s) selected`),
-        pageActions(el("button", { class: "btn btn-sm btn-ok", type: "button", text: "Start Selected VMs", onclick: () => bulkLifecycle("start") }), btnSm("Stop Selected VMs", () => bulkLifecycle("stop")), btnSm("Export Selected JSON", () => downloadFile(`${state.org}-${state.project}-selected.json`, JSON.stringify(selectedList, null, 2), "application/json")), el("button", { class: "btn btn-sm btn-ghost", type: "button", text: "Clear", onclick: () => { state.selectedIds.clear(); renderView(); } })),
-      ));
-    }
-    const allChecked = filtered.every((r) => state.selectedIds.has(r.id));
-    const selAllCb = el("input", { type: "checkbox", checked: allChecked, "aria-label": "Select all visible resources" });
-    selAllCb.addEventListener("change", () => {
-      if (selAllCb.checked) filtered.forEach((r) => state.selectedIds.add(r.id));
-      else filtered.forEach((r) => state.selectedIds.delete(r.id));
-      renderView();
-    });
-    card.appendChild(buildTable(
-      [selAllCb, "Name", "ID", "Kind", "Size", "Region", "State", "Fixed Price", "Actions"],
-      filtered.map((r) => {
-        const cb = el("input", { type: "checkbox", checked: state.selectedIds.has(r.id), "aria-label": `Select ${r.name}` });
-        cb.addEventListener("change", () => {
-          if (cb.checked) state.selectedIds.add(r.id);
-          else state.selectedIds.delete(r.id);
-          renderView();
-        });
-        return {
-          raw: r,
-          cells: [
-            cb,
-            cellStrong(r.name),
-            cellMono(r.id),
-            cellPill(r.kind),
-            cellMono(r.size),
-            r.region,
-            statusPill(r.actual_state),
-            formatEur(r.monthly_eur),
-            pageActions(btnSm("Details", () => openResourceDrawer(r, "overview")), btnSm("YAML", () => openResourceDrawer(r, "yaml")), btn(t("delete"), () => openConfirmDeleteModal(r), "btn btn-sm btn-danger")),
-          ],
-        };
-      }),
-      { onRowClick: (r) => openResourceDrawer(r, "overview") },
-    ));
-  }
-  container.appendChild(card);
+  _renderLiveWorkloadsCard(liveResSlot);
+  _renderProjectResourcesCard(container);
 }
 
 function renderDirectory(container) {
