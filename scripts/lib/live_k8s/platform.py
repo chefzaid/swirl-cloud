@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
 
 _CM_DIFF_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
 _CM_PATCH_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
@@ -1090,13 +1090,8 @@ class PlatformMixin:
             return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "count": 0, "warningCount": 0, "events": []}
         lim = min(max(int(limit or 100), 1), 250)
         fetch_lim = 500
-        if namespace:
-            ns_clean = _valid_name(namespace, "namespace")
-            if ns_clean not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
-            path = f"/api/v1/namespaces/{quote(ns_clean)}/events?limit={fetch_lim}"
-        else:
-            path = f"/api/v1/events?limit={fetch_lim}"
+        ns_clean = _require_readable_ns(namespace)
+        path = f"/api/v1/namespaces/{quote(ns_clean)}/events?limit={fetch_lim}" if ns_clean else f"/api/v1/events?limit={fetch_lim}"
         raw = self._request("GET", path)
         ev_type = (event_type or "").strip()
         out = []
@@ -1175,11 +1170,7 @@ class PlatformMixin:
         """Build a live Kubernetes dependency graph joining Ingresses -> Services -> Deployments/StatefulSets -> PVCs."""
         if not self.available:
             return {"available": False, "summary": {}, "nodes": [], "edges": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
 
         rt = self.list_ingresses_and_certs()
         wl = self.list_workloads(namespace=ns_filter)
@@ -1337,15 +1328,10 @@ class PlatformMixin:
         """Audit running containers for missing CPU/Memory requests/limits (OOM-bomb risk) and extreme burst ratios."""
         if not self.available:
             return {"available": False, "summary": {}, "findings": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        ns_filter = _require_readable_ns(namespace)
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, findings=[])
+        if err is not None:
+            return err
         total_c = miss_cpu_req = miss_mem_req = miss_mem_lim = extreme_burst = 0
         findings: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -1385,9 +1371,7 @@ class PlatformMixin:
         """Compute dependency & blast-radius impact for a namespace or service across Ingresses, Services, Workloads, PVCs, and Argo CD."""
         if not self.available:
             return {"available": False, "summary": {}, "exposedHosts": [], "workloads": [], "pvcs": []}
-        ns = _valid_name(namespace, "namespace")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
         svc_filter = _valid_name(service, "service") if service else ""
         rt = self.list_ingresses_and_certs()
         wl = self.list_workloads(namespace=ns)
@@ -1891,9 +1875,7 @@ class PlatformMixin:
         """Forensic breakdown of container lastState.terminated exit codes and active waiting states across readable namespaces."""
         if not self.available:
             return {"available": False, "summary": {}, "byExitCode": [], "findings": []}
-        ns_filter = _valid_name(namespace, "namespace") if namespace else None
-        if ns_filter and ns_filter not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         findings = []
         code_buckets: dict[int, int] = {}
@@ -2022,9 +2004,7 @@ class PlatformMixin:
         """Audit CIS Kubernetes 5.2.x container securityContext: drop ALL capabilities, seccompProfile, readOnlyRootFilesystem, runAsNonRoot."""
         if not self.available:
             return {"available": False, "summary": {}, "containers": []}
-        ns_filter = _valid_name(namespace, "namespace") if namespace else None
-        if ns_filter and ns_filter not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         rows = []
         drop_all_cnt = seccomp_cnt = ro_root_cnt = non_root_cnt = added_caps_cnt = 0
@@ -2098,9 +2078,7 @@ class PlatformMixin:
         """Return chronological Kubernetes events (Normal + Warning) filterable by namespace, involved kind, and type."""
         if not self.available:
             return {"available": False, "summary": {}, "events": []}
-        ns_filter = _valid_name(namespace, "namespace") if namespace else None
-        if ns_filter and ns_filter not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/events" if ns_filter else "/api/v1/events")
         kind_l = str(kind or "").strip().lower()
         type_l = str(event_type or "").strip().lower()
