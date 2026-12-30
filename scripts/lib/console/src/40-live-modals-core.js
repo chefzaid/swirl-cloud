@@ -562,6 +562,28 @@ function openLiveRolloutWatchModal(namespace, deployment) {
   pollTimer = setInterval(refreshRollout, 2500);
 }
 
+function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {
+  if (!df) return;
+  if (!df.found) {
+    holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Deployment "${deployment}" not found in ${df.compareNamespace} (${df.error || "missing"}).` }));
+    return;
+  }
+  if (df.inParity) {
+    holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: `100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!` }));
+    return;
+  }
+  holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px" },
+    cellStrong(`Env Key Drift vs ${df.compareNamespace}: `),
+    el("span", { text: `Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}` }),
+  ));
+  const driftRows = [
+    ...(df.onlyInPrimary || []).map((k) => [cellMono(k), cellPill(`Only in ${namespace}`, "warn")]),
+    ...(df.onlyInCompare || []).map((k) => [cellMono(k), cellPill(`Missing (only in ${df.compareNamespace})`, "err")]),
+    ...(df.sourceChanged || []).map((s) => [cellMono(s.key), cellPill(`${s.primarySource} -> ${s.compareSource}`, "warn")]),
+  ];
+  if (driftRows.length) holder.appendChild(el("div", { style: "margin-bottom:12px" }, buildTable(["Container:Key", "Cross-Env Drift"], driftRows)));
+}
+
 function openLiveDeploymentEnvKeysModal(namespace, deployment) {
   const cmpSel = el("select", { style: "max-width:200px" },
     optEl("", "No cross-env comparison"),
@@ -579,25 +601,7 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
         kpiCard("Secret Refs", String(sm.secretKeyRefs || 0), `envFrom blocks: ${sm.envFromCount || 0}`),
         kpiCard("ConfigMap Refs", String(sm.configMapKeyRefs || 0), `Literal keys: ${sm.literalKeys || 0}`),
       ));
-      if (res.diff) {
-        const df = res.diff;
-        if (!df.found) {
-          holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Deployment "${deployment}" not found in ${df.compareNamespace} (${df.error || "missing"}).` }));
-        } else if (df.inParity) {
-          holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: `100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!` }));
-        } else {
-          holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px" },
-            cellStrong(`Env Key Drift vs ${df.compareNamespace}: `),
-            el("span", { text: `Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}` }),
-          ));
-          const driftRows = [
-            ...(df.onlyInPrimary || []).map((k) => [cellMono(k), cellPill(`Only in ${namespace}`, "warn")]),
-            ...(df.onlyInCompare || []).map((k) => [cellMono(k), cellPill(`Missing (only in ${df.compareNamespace})`, "err")]),
-            ...(df.sourceChanged || []).map((s) => [cellMono(s.key), cellPill(`${s.primarySource} -> ${s.compareSource}`, "warn")]),
-          ];
-          if (driftRows.length) holder.appendChild(el("div", { style: "margin-bottom:12px" }, buildTable(["Container:Key", "Cross-Env Drift"], driftRows)));
-        }
-      }
+      _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, res.diff);
       for (const c of (res.containers || [])) {
         holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:8px 0 4px", text: `${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)` }));
         if ((c.envFrom || []).length) {
