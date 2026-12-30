@@ -33,6 +33,8 @@ import json
 import os
 from pathlib import Path
 import re
+
+_SAFE_GROUP_RE = re.compile(r"[^A-Za-z0-9._-]+")
 import select
 import subprocess
 import sys
@@ -557,7 +559,7 @@ def write_sheets(args, review, markdown, table, now):
         group_sheets = access_sheets.sheets(review, grants, realm)
         out_root = args.output_dir.resolve()
         for group, sheet in group_sheets.items():
-            safe_group = re.sub(r"[^A-Za-z0-9._-]+", "_", str(group)).strip("._") or "group"
+            safe_group = _SAFE_GROUP_RE.sub("_", str(group)).strip("._") or "group"
             target = (args.output_dir / f"access-review-{stamp}-{safe_group}.md").resolve()
             if not target.is_relative_to(out_root):
                 raise RuntimeError(f"Unsafe group sheet filename for {group!r}")

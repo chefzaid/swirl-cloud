@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import re
+
+_INGRESS_FWD_RE = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+) -> 8444")
 import selectors
 import socket
 import ssl
@@ -97,7 +99,7 @@ def forward_origin(namespace, pod):
                 if not selector.select(timeout=1):
                     continue
                 line = process.stdout.readline()
-                match = re.search(r'Forwarding from 127\.0\.0\.1:(\d+) -> 8444', line)
+                match = _INGRESS_FWD_RE.search(line)
                 if match:
                     return process, int(match[1])
         raise RuntimeError('Unable to forward the ingress TLS listener')

@@ -11,6 +11,8 @@ import argparse
 import json
 from pathlib import Path
 import re
+
+_ENV_KEY_SANITIZE_RE = re.compile(r"[^A-Z0-9_]")
 import sys
 import tomllib
 
@@ -90,7 +92,7 @@ def _split_env(raw_env):
     safe_env = {}
     secret_keys = []
     for k, v in (raw_env or {}).items():
-        ks = re.sub(r"[^A-Z0-9_]", "_", str(k).upper())
+        ks = _ENV_KEY_SANITIZE_RE.sub("_", str(k).upper())
         if not ks or not ks[0].isalpha():
             continue
         if any(tok in ks for tok in SECRET_KEY_TOKENS):

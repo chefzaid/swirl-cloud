@@ -17,6 +17,8 @@ import json
 import os
 from pathlib import Path
 import re
+
+_REPO_PATH_RE = re.compile(r"https?://[^/]+/(.+?)(?:\.git)?$")
 import secrets
 import subprocess
 import sys
@@ -64,7 +66,7 @@ def applications():
         if environment not in registered or not name.endswith("-" + environment):
             continue
         source = app["spec"].get("source") or (app["spec"].get("sources") or [{}])[0]
-        match = re.match(r"https?://[^/]+/(.+?)(?:\.git)?$", source.get("repoURL", ""))
+        match = _REPO_PATH_RE.match(source.get("repoURL", ""))
         if not match:
             continue
         entry = found.setdefault(name[:-len(environment) - 1], {"project": match[1], "environments": {}})

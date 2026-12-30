@@ -16,6 +16,8 @@ import hmac
 import json
 from pathlib import Path
 import re
+
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 import shutil
 import subprocess
 import sys
@@ -218,7 +220,7 @@ def _verify_continuity_files(root: Path, files: dict) -> tuple[set[str], list[st
             rel_path.is_absolute()
             or ".." in rel_path.parts
             or not isinstance(expected_sha, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", expected_sha)
+            or not _SHA256_HEX_RE.fullmatch(expected_sha)
         ):
             errors.append(f"Unsafe or malformed manifest entry {rel!r}")
             continue
