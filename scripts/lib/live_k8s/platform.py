@@ -755,23 +755,13 @@ class PlatformMixin:
             "storageClasses": scs,
         })
 
-    def search_cluster_resources(self, query: str = "", *, limit: int = 60) -> dict[str, Any]:
-        """Unified live search across Pods, Deployments, StatefulSets, DaemonSets, Services, Ingress hosts, CronJobs, and Argo CD apps."""
-        if not self.available:
-            return {"available": False, "query": query, "total": 0, "items": []}
-        q = str(query or "").strip().lower()
-        cap = max(1, min(300, int(limit or 60)))
-        hits: list[dict[str, Any]] = []
-
-        def _match(haystack: str) -> bool:
-            return (not q) or (q in haystack.lower())
-
+    def _search_argocd_and_ingresses(self, match_fn, hits: list[dict[str, Any]]) -> None:
         try:
             argo = self.list_argocd_applications()
             for a in argo.get("applications") or []:
                 nm = str(a.get("name") or "")
                 ns = str(a.get("namespace") or "infra")
-                if _match(f"argocd {nm} {ns}"):
+                if match_fn(f"argocd {nm} {ns}"):
                     hits.append({
                         "kind": "ArgoCDApp",
                         "namespace": ns,
@@ -790,7 +780,7 @@ class PlatformMixin:
                 for route in ing.get("routes") or []:
                     host = str(route.get("host") or "")
                     svc = str(route.get("service") or "")
-                    if host and _match(f"ingress route {ins} {inm} {host} {svc}"):
+                    if host and match_fn(f"ingress route {ins} {inm} {host} {svc}"):
                         hits.append({
                             "kind": "Ingress",
                             "namespace": ins,
@@ -802,27 +792,22 @@ class PlatformMixin:
         except Exception:
             pass
 
+    def _search_workloads_and_services(self, match_fn, hits: list[dict[str, Any]]) -> None:
         try:
             wl = self.list_workloads()
             for d in wl.get("deployments") or []:
-                dns = str(d.get("namespace") or "")
-                dnm = str(d.get("name") or "")
-                if _match(f"deployment {dns} {dnm}"):
+                dns, dnm = str(d.get("namespace") or ""), str(d.get("name") or "")
+                if match_fn(f"deployment {dns} {dnm}"):
                     hits.append({
-                        "kind": "Deployment",
-                        "namespace": dns,
-                        "name": dnm,
+                        "kind": "Deployment", "namespace": dns, "name": dnm,
                         "status": f"{d.get('readyReplicas', 0)}/{d.get('replicas', 0)}",
                         "detail": (d.get("images") or [""])[0],
                     })
             for p in wl.get("pods") or []:
-                pns = str(p.get("namespace") or "")
-                pnm = str(p.get("name") or "")
-                if _match(f"pod {pns} {pnm} {p.get('phase', '')}"):
+                pns, pnm = str(p.get("namespace") or ""), str(p.get("name") or "")
+                if match_fn(f"pod {pns} {pnm} {p.get('phase', '')}"):
                     hits.append({
-                        "kind": "Pod",
-                        "namespace": pns,
-                        "name": pnm,
+                        "kind": "Pod", "namespace": pns, "name": pnm,
                         "status": str(p.get("phase") or "Unknown"),
                         "detail": f"restarts={p.get('restarts', 0)} ready={p.get('ready', False)}",
                     })
@@ -832,24 +817,18 @@ class PlatformMixin:
         try:
             sts = self.list_statefulsets_and_daemonsets()
             for s in sts.get("statefulsets") or []:
-                sns = str(s.get("namespace") or "")
-                snm = str(s.get("name") or "")
-                if _match(f"statefulset {sns} {snm}"):
+                sns, snm = str(s.get("namespace") or ""), str(s.get("name") or "")
+                if match_fn(f"statefulset {sns} {snm}"):
                     hits.append({
-                        "kind": "StatefulSet",
-                        "namespace": sns,
-                        "name": snm,
+                        "kind": "StatefulSet", "namespace": sns, "name": snm,
                         "status": f"{s.get('readyReplicas', 0)}/{s.get('replicas', 0)}",
                         "detail": (s.get("images") or [""])[0],
                     })
             for ds in sts.get("daemonsets") or []:
-                dns = str(ds.get("namespace") or "")
-                dnm = str(ds.get("name") or "")
-                if _match(f"daemonset {dns} {dnm}"):
+                dns, dnm = str(ds.get("namespace") or ""), str(ds.get("name") or "")
+                if match_fn(f"daemonset {dns} {dnm}"):
                     hits.append({
-                        "kind": "DaemonSet",
-                        "namespace": dns,
-                        "name": dnm,
+                        "kind": "DaemonSet", "namespace": dns, "name": dnm,
                         "status": f"{ds.get('numberReady', 0)}/{ds.get('desiredNumberScheduled', 0)}",
                         "detail": (ds.get("images") or [""])[0],
                     })
@@ -857,15 +836,11 @@ class PlatformMixin:
             pass
 
         try:
-            cjs = self.list_cronjobs()
-            for cj in cjs.get("cronjobs") or []:
-                cns = str(cj.get("namespace") or "")
-                cnm = str(cj.get("name") or "")
-                if _match(f"cronjob {cns} {cnm}"):
+            for cj in self.list_cronjobs().get("cronjobs") or []:
+                cns, cnm = str(cj.get("namespace") or ""), str(cj.get("name") or "")
+                if match_fn(f"cronjob {cns} {cnm}"):
                     hits.append({
-                        "kind": "CronJob",
-                        "namespace": cns,
-                        "name": cnm,
+                        "kind": "CronJob", "namespace": cns, "name": cnm,
                         "status": "Suspended" if cj.get("suspend") else str(cj.get("schedule") or ""),
                         "detail": str(cj.get("lastScheduleTime") or ""),
                     })
@@ -873,36 +848,30 @@ class PlatformMixin:
             pass
 
         try:
-            svcs = self.list_services()
-            for sv in svcs.get("services") or []:
-                sns = str(sv.get("namespace") or "")
-                snm = str(sv.get("name") or "")
-                if _match(f"service {sns} {snm} {sv.get('type', '')}"):
+            for sv in self.list_services().get("services") or []:
+                sns, snm = str(sv.get("namespace") or ""), str(sv.get("name") or "")
+                if match_fn(f"service {sns} {snm} {sv.get('type', '')}"):
                     hits.append({
-                        "kind": "Service",
-                        "namespace": sns,
-                        "name": snm,
+                        "kind": "Service", "namespace": sns, "name": snm,
                         "status": f"{sv.get('readyEndpoints', 0)} ready",
                         "detail": f"{sv.get('type', 'ClusterIP')} · {', '.join((sv.get('ports') or [])[:2])}",
                     })
         except Exception:
             pass
 
+    def _search_storage_and_secrets(self, match_fn, hits: list[dict[str, Any]]) -> None:
         try:
             pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
             for pv in (pvc_raw.get("items") or []):
                 pmeta = pv.get("metadata") or {}
-                pns = str(pmeta.get("namespace") or "")
-                pnm = str(pmeta.get("name") or "")
+                pns, pnm = str(pmeta.get("namespace") or ""), str(pmeta.get("name") or "")
                 if pns not in READABLE_NAMESPACES:
                     continue
-                if _match(f"pvc volume storage {pns} {pnm}"):
+                if match_fn(f"pvc volume storage {pns} {pnm}"):
                     pst = pv.get("status") or {}
                     cap_s = str((pst.get("capacity") or {}).get("storage") or "")
                     hits.append({
-                        "kind": "PVC",
-                        "namespace": pns,
-                        "name": pnm,
+                        "kind": "PVC", "namespace": pns, "name": pnm,
                         "status": str(pst.get("phase") or ""),
                         "detail": f"{cap_s} · {(pv.get('spec') or {}).get('storageClassName', '')}",
                     })
@@ -910,21 +879,30 @@ class PlatformMixin:
             pass
 
         try:
-            es_map = self.map_externalsecrets_to_vault()
-            for es in (es_map.get("mappings") or []):
-                ens = str(es.get("namespace") or "")
-                enm = str(es.get("externalSecret") or "")
+            for es in self.map_externalsecrets_to_vault().get("mappings") or []:
+                ens, enm = str(es.get("namespace") or ""), str(es.get("externalSecret") or "")
                 vpaths = ", ".join((es.get("vaultPaths") or [])[:2])
-                if _match(f"externalsecret vault {ens} {enm} {vpaths}"):
+                if match_fn(f"externalsecret vault {ens} {enm} {vpaths}"):
                     hits.append({
-                        "kind": "ExternalSecret",
-                        "namespace": ens,
-                        "name": enm,
+                        "kind": "ExternalSecret", "namespace": ens, "name": enm,
                         "status": "Ready" if es.get("ready") else (es.get("reason") or "NotReady"),
                         "detail": vpaths or str(es.get("secretStore") or ""),
                     })
         except Exception:
             pass
+
+    def search_cluster_resources(self, query: str = "", *, limit: int = 60) -> dict[str, Any]:
+        """Unified live search across Pods, Deployments, StatefulSets, DaemonSets, Services, Ingress hosts, CronJobs, and Argo CD apps."""
+        if not self.available:
+            return {"available": False, "query": query, "total": 0, "items": []}
+        q = str(query or "").strip().lower()
+        cap = max(1, min(300, int(limit or 60)))
+        hits: list[dict[str, Any]] = []
+        match_fn = lambda haystack: (not q) or (q in haystack.lower())
+
+        self._search_argocd_and_ingresses(match_fn, hits)
+        self._search_workloads_and_services(match_fn, hits)
+        self._search_storage_and_secrets(match_fn, hits)
 
         return {
             "available": True,
