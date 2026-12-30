@@ -1256,6 +1256,63 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
   ));
 }
 
+function _buildWebhookRowActions(w, onChanged) {
+  const whBase = `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`;
+  return pageActions(
+    btnSm("Dry-Run Preview", async () => {
+      try {
+        const p = await apiRequest("POST", `${whBase}/test`, {});
+        openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [
+          btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")),
+          btn(t("close"), closeModal),
+        ]);
+      } catch (e) { toast(e.message, "err"); }
+    }),
+    btnSm("Send Live POST", async () => {
+      try {
+        const res = await apiRequest("POST", `${whBase}/test`, { live: true });
+        const d = res.delivery || {};
+        toast(d.ok ? `Delivered HTTP ${d.http_status} in ${d.duration_ms}ms` : `Delivery failed (HTTP ${d.http_status}): ${d.error}`, d.ok ? "ok" : "warn");
+        openModal(`Live Webhook Delivery Result: ${w.name}`, codeBox(JSON.stringify(d, null, 2)), [btn(t("close"), closeModal)]);
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"),
+    btnSm("Deliveries", async () => {
+      try {
+        const rows = (await apiGet(`${whBase}/deliveries`)).items || [];
+        openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
+          ["Time", "Event", "Status", "Latency", "Error"],
+          rows.map((d) => [formatDate(d.created_at), cellMono(d.event), el("span", { class: `pill ${d.ok ? "pill-ok" : "pill-err"}`, text: d.http_status ? `HTTP ${d.http_status}` : "ERR" }), `${d.duration_ms} ms`, d.error || "—"]),
+        ) : cardSub("No live webhook deliveries recorded yet."), [btn(t("close"), closeModal)]);
+      } catch (e) { toast(e.message, "err"); }
+    }),
+    btnSm("Retries", async () => {
+      try {
+        const q = (await apiGet(`${whBase}/retries`)).items || [];
+        openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
+          ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
+          q.map((x) => [cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")), cellMono(x.event), `${x.attempts}/${x.max_attempts}`, formatDate(x.next_attempt_at), x.last_error || "—"]),
+        ) : cardSub("No pending or historical retries for this webhook."), [
+          btnSm("Process Due Retries Now", async () => {
+            try {
+              const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
+              toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
+              closeModal();
+            } catch (err) { toast(err.message, "err"); }
+          }, "btn btn-sm btn-primary"),
+          btn(t("close"), closeModal),
+        ]);
+      } catch (e) { toast(e.message, "err"); }
+    }),
+    btn(t("delete"), async () => {
+      try {
+        await apiRequest("DELETE", whBase);
+        toast(`Deleted webhook ${w.name}`, "warn");
+        onChanged();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"),
+  );
+}
+
 function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
   const wErr = el("div");
   const wNameIn = el("input", { type: "text", value: "chat-deploys" });
@@ -1274,68 +1331,13 @@ function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
         onChanged();
       } catch (e) { wErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
-    items.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"], items.map((w) => {
-      const whBase = `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`;
-      return [
-        cellStrong(w.name),
-        cellMono(w.url),
-        `${(w.events || []).length} events`,
-        cellMono(`${w.secret_sha256_prefix}...`),
-        pageActions(
-          btnSm("Dry-Run Preview", async () => {
-            try {
-              const p = await apiRequest("POST", `${whBase}/test`, {});
-              openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [
-                btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")),
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { toast(e.message, "err"); }
-          }),
-          btnSm("Send Live POST", async () => {
-            try {
-              const res = await apiRequest("POST", `${whBase}/test`, { live: true });
-              const d = res.delivery || {};
-              toast(d.ok ? `Delivered HTTP ${d.http_status} in ${d.duration_ms}ms` : `Delivery failed (HTTP ${d.http_status}): ${d.error}`, d.ok ? "ok" : "warn");
-              openModal(`Live Webhook Delivery Result: ${w.name}`, codeBox(JSON.stringify(d, null, 2)), [btn(t("close"), closeModal)]);
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"),
-          btnSm("Deliveries", async () => {
-            try {
-              const rows = (await apiGet(`${whBase}/deliveries`)).items || [];
-              openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
-                ["Time", "Event", "Status", "Latency", "Error"],
-                rows.map((d) => [formatDate(d.created_at), cellMono(d.event), el("span", { class: `pill ${d.ok ? "pill-ok" : "pill-err"}`, text: d.http_status ? `HTTP ${d.http_status}` : "ERR" }), `${d.duration_ms} ms`, d.error || "—"]),
-              ) : cardSub("No live webhook deliveries recorded yet."), [btn(t("close"), closeModal)]);
-            } catch (e) { toast(e.message, "err"); }
-          }),
-          btnSm("Retries", async () => {
-            try {
-              const q = (await apiGet(`${whBase}/retries`)).items || [];
-              openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
-                ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
-                q.map((x) => [cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")), cellMono(x.event), `${x.attempts}/${x.max_attempts}`, formatDate(x.next_attempt_at), x.last_error || "—"]),
-              ) : cardSub("No pending or historical retries for this webhook."), [
-                btnSm("Process Due Retries Now", async () => {
-                  try {
-                    const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
-                    toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
-                    closeModal();
-                  } catch (err) { toast(err.message, "err"); }
-                }, "btn btn-sm btn-primary"),
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { toast(e.message, "err"); }
-          }),
-          btn(t("delete"), async () => {
-            try {
-              await apiRequest("DELETE", whBase);
-              toast(`Deleted webhook ${w.name}`, "warn");
-              onChanged();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"),
-        ),
-      ];
-    }))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No deployment webhooks configured yet." }),
+    items.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"], items.map((w) => [
+      cellStrong(w.name),
+      cellMono(w.url),
+      `${(w.events || []).length} events`,
+      cellMono(`${w.secret_sha256_prefix}...`),
+      _buildWebhookRowActions(w, onChanged),
+    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No deployment webhooks configured yet." }),
   ));
 }
 
