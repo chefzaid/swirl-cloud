@@ -369,8 +369,8 @@ write_kubeconfig() {
 reconcile() {
     local transport="" address="" hostname="" service="" cidr="${K3S_NODE_NETWORK_CIDR:-}" source_ip="${K3S_PRIVATE_ADDRESS:-}"
     local account="${USER:-}" port=22 identity="" option nodes addresses node_addresses count
-    local name ip uid recorded_user target target_user connection actual_source actual_target actual_port
-    local member remote_dir peers sans command current attempt restarted problem reachable=false
+    local name ip uid recorded_user target remote_dir
+    local member peers sans current problem
     local -a apply_args ssh_options scp_options members
     local FLEET_MEMBERSHIP
     while (( $# )); do
@@ -447,58 +447,81 @@ reconcile() {
         [[ -z "$hostname" ]] || apply_args+=(--hostname "$hostname")
         [[ -z "$service" ]] || apply_args+=(--service "$service")
         info "Configuring the API endpoint on $name ($ip)..."
-        restarted=false
         if [[ "$ip" == "$source_ip" ]]; then
-            apply_local "${apply_args[@]}" </dev/null
-            if ! check_sans "$sans"; then
-                fresh_majority "$name" || error "Restarting $name now would risk the etcd majority."
-                info "Restarting K3s on $name to serve the endpoint certificate..."
-                sudo systemctl restart k3s </dev/null
-                restarted=true
-            fi
+            _reconcile_endpoint_member_local "$name" "$uid" "$sans" "${apply_args[@]}"
         else
-            target_user="$account"; [[ "$recorded_user" == - ]] || target_user="$recorded_user"
-            [[ "$target_user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*\$?$ ]] || error "Invalid SSH account for $name"
-            target="$target_user@$ip"
-            connection="$(ssh -n "${ssh_options[@]}" "$target" 'sudo -n true && printf "%s" "$SSH_CONNECTION"')"
-            read -r actual_source _ actual_target actual_port <<< "$connection"
-            [[ "$actual_source" == "$source_ip" && "$actual_target" == "$ip" && "$actual_port" == "$port" ]] || \
-                error "Private SSH identity mismatch for $name."
-            remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-api-endpoint.XXXXXX')"
-            [[ "$remote_dir" =~ ^/tmp/swirl-cloud-api-endpoint\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory on $name"
-            trap '[[ "${remote_dir:-}" =~ ^/tmp/swirl-cloud-api-endpoint\.[A-Za-z0-9]+$ && -n "${target:-}" ]] && ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf "%q" "$remote_dir")" >/dev/null 2>&1 || true' EXIT HUP INT TERM
-            ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $(printf '%q' "$remote_dir/lib")"
-            scp "${scp_options[@]}" "$SCRIPT_DIR/configure-k3s-api-endpoint.sh" "$target:$remote_dir/" </dev/null
-            scp "${scp_options[@]}" "$SCRIPT_DIR/lib/network.sh" "$SCRIPT_DIR/lib/platform-files.sh" "$target:$remote_dir/lib/" </dev/null
-            printf -v command 'bash %q' "$remote_dir/configure-k3s-api-endpoint.sh"
-            ssh -n "${ssh_options[@]}" "$target" "$command --apply-local $(printf '%q ' "${apply_args[@]}")"
-            if ! ssh -n "${ssh_options[@]}" "$target" "$command --check-sans $(printf '%q' "$sans")"; then
-                fresh_majority "$name" || error "Restarting $name now would risk the etcd majority."
-                info "Restarting K3s on $name to serve the endpoint certificate..."
-                ssh -n "${ssh_options[@]}" "$target" 'sudo -n systemctl restart k3s'
-                restarted=true
-            fi
-        fi
-        if [[ "$restarted" == true ]]; then
-            wait_fresh_ready "$name" "$uid" "$(date -u +%s)" || error "Control plane $name is not Ready with a fresh heartbeat."
-        fi
-        for (( attempt=0; attempt<12; attempt++ )); do
-            if [[ "$ip" == "$source_ip" ]]; then
-                check_sans "$sans" && break
-            elif ssh -n "${ssh_options[@]}" "$target" "$command --check-sans $(printf '%q' "$sans")"; then
-                break
-            fi
-            sleep 5
-        done
-        (( attempt < 12 )) || error "$name does not serve a certificate for $sans."
-        if [[ "$ip" != "$source_ip" ]]; then
-            ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")"
-            remote_dir=""
+            _reconcile_endpoint_member_remote "$name" "$ip" "$uid" "$recorded_user" "$sans" "${apply_args[@]}"
         fi
         fresh_majority '' || error "The etcd majority is not healthy after configuring $name."
     done
     trap - EXIT HUP INT TERM
 
+    _record_and_verify_api_endpoint "$transport" "$address" "$hostname" "$service" "$count"
+}
+
+_reconcile_endpoint_member_local() {
+    local name="$1" uid="$2" sans="$3"
+    shift 3
+    local restarted=false attempt
+    apply_local "$@" </dev/null
+    if ! check_sans "$sans"; then
+        fresh_majority "$name" || error "Restarting $name now would risk the etcd majority."
+        info "Restarting K3s on $name to serve the endpoint certificate..."
+        sudo systemctl restart k3s </dev/null
+        restarted=true
+    fi
+    if [[ "$restarted" == true ]]; then
+        wait_fresh_ready "$name" "$uid" "$(date -u +%s)" || error "Control plane $name is not Ready with a fresh heartbeat."
+    fi
+    for (( attempt=0; attempt<12; attempt++ )); do
+        check_sans "$sans" && return 0
+        sleep 5
+    done
+    error "$name does not serve a certificate for $sans."
+}
+
+_reconcile_endpoint_member_remote() {
+    local name="$1" ip="$2" uid="$3" recorded_user="$4" sans="$5"
+    shift 5
+    local target_user connection actual_source actual_target actual_port command restarted=false attempt
+    target_user="$account"; [[ "$recorded_user" == - ]] || target_user="$recorded_user"
+    [[ "$target_user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*\$?$ ]] || error "Invalid SSH account for $name"
+    target="$target_user@$ip"
+    connection="$(ssh -n "${ssh_options[@]}" "$target" 'sudo -n true && printf "%s" "$SSH_CONNECTION"')"
+    read -r actual_source _ actual_target actual_port <<< "$connection"
+    [[ "$actual_source" == "$source_ip" && "$actual_target" == "$ip" && "$actual_port" == "$port" ]] || \
+        error "Private SSH identity mismatch for $name."
+    remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-api-endpoint.XXXXXX')"
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-api-endpoint\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory on $name"
+    trap '[[ "${remote_dir:-}" =~ ^/tmp/swirl-cloud-api-endpoint\.[A-Za-z0-9]+$ && -n "${target:-}" ]] && ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf "%q" "$remote_dir")" >/dev/null 2>&1 || true' EXIT HUP INT TERM
+    ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $(printf '%q' "$remote_dir/lib")"
+    scp "${scp_options[@]}" "$SCRIPT_DIR/configure-k3s-api-endpoint.sh" "$target:$remote_dir/" </dev/null
+    scp "${scp_options[@]}" "$SCRIPT_DIR/lib/network.sh" "$SCRIPT_DIR/lib/platform-files.sh" "$target:$remote_dir/lib/" </dev/null
+    printf -v command 'bash %q' "$remote_dir/configure-k3s-api-endpoint.sh"
+    ssh -n "${ssh_options[@]}" "$target" "$command --apply-local $(printf '%q ' "$@")"
+    if ! ssh -n "${ssh_options[@]}" "$target" "$command --check-sans $(printf '%q' "$sans")"; then
+        fresh_majority "$name" || error "Restarting $name now would risk the etcd majority."
+        info "Restarting K3s on $name to serve the endpoint certificate..."
+        ssh -n "${ssh_options[@]}" "$target" 'sudo -n systemctl restart k3s'
+        restarted=true
+    fi
+    if [[ "$restarted" == true ]]; then
+        wait_fresh_ready "$name" "$uid" "$(date -u +%s)" || error "Control plane $name is not Ready with a fresh heartbeat."
+    fi
+    for (( attempt=0; attempt<12; attempt++ )); do
+        if ssh -n "${ssh_options[@]}" "$target" "$command --check-sans $(printf '%q' "$sans")"; then
+            break
+        fi
+        sleep 5
+    done
+    (( attempt < 12 )) || error "$name does not serve a certificate for $sans."
+    ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")"
+    remote_dir=""
+}
+
+_record_and_verify_api_endpoint() {
+    local transport="$1" address="$2" hostname="$3" service="$4" count="$5"
+    local attempt reachable=false
     kubectl -n "$RECORD_NAMESPACE" create configmap "$RECORD_NAME" \
         --from-literal=transport="$transport" --from-literal=address="$address" \
         --from-literal=hostname="$hostname" --from-literal=service="$service" \
