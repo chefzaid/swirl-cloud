@@ -100,8 +100,8 @@ fi
 HARDENED_SSH_PORT="${HARDENED_SSH_PORT:-22}"
 
 info() { echo -e "\033[0;32m[INFO]\033[0m  $*"; }
-warn() { echo -e "\033[1;33m[WARN]\033[0m  $*"; }
-err()  { echo -e "\033[0;31m[ERROR]\033[0m $*"; exit 1; }
+warn() { echo -e "\033[1;33m[WARN]\033[0m  $*" >&2; }
+err()  { echo -e "\033[0;31m[ERROR]\033[0m $*" >&2; exit 1; }
 
 # shellcheck source=lib/node-access-policy.sh
 source "$SCRIPT_DIR/lib/node-access-policy.sh"

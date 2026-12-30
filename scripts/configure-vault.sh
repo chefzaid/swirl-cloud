@@ -33,8 +33,8 @@ VAULT_BOOTSTRAP_TOKEN_FILE="$VAULT_STATE_DIR/vault-bootstrap-token"
 VAULT_HA_ENABLED="${VAULT_HA_ENABLED:-${HIGH_AVAILABILITY_ENABLED:-false}}"
 
 info()  { echo -e "\033[0;32m[INFO]\033[0m  $*"; }
-warn()  { echo -e "\033[1;33m[WARN]\033[0m  $*"; }
-error() { echo -e "\033[0;31m[ERROR]\033[0m $*"; exit 1; }
+warn()  { echo -e "\033[1;33m[WARN]\033[0m  $*" >&2; }
+error() { echo -e "\033[0;31m[ERROR]\033[0m $*" >&2; exit 1; }
 
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || error "Required command not found: $1"

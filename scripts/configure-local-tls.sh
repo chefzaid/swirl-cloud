@@ -11,7 +11,7 @@ platform_identity_defaults
 # shellcheck source=lib/tls.sh
 source "$SCRIPT_DIR/lib/tls.sh"
 info() { printf '[INFO] %s\n' "$*"; }
-warn() { printf '[INFO] %s\n' "$*"; }
+warn() { printf '[WARN] %s\n' "$*" >&2; }
 
 apps_enabled=false
 if [[ $# == 2 && "$1" == --apps-enabled && "$2" =~ ^(true|false)$ ]]; then
