@@ -1143,24 +1143,7 @@ def _run_remote_host_or_key(args, base, proj_prefix):
     return None
 
 
-def _run_remote_governance(args, base, proj_prefix):
-    cmd = args.command
-    if cmd == "approval":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/approvals")["items"])
-        if args.action == "request":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
-                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
-                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
-            }))
-        if args.action == "approve":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals/{_q(args.approval_id)}/approve", payload={}))
-    if cmd == "freeze":
-        if args.action == "show":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}))
-        frozen = args.action == "set"
-        payload = {"env": args.env, "frozen": frozen, **({"reason": args.reason} if frozen else {})}
-        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/freeze", payload=payload))
+def _run_remote_peering_or_snapshot(cmd, args, base, proj_prefix):
     if cmd == "peering":
         if args.action == "request":
             payload = {"source_network_id": args.source_network_id, "target_network_id": args.target_network_id}
@@ -1184,6 +1167,30 @@ def _run_remote_governance(args, base, proj_prefix):
             }))
         if args.action == "restore":
             return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots/{_q(args.snapshot_id)}/restore", payload={"name": args.name}))
+    return None
+
+
+def _run_remote_governance(args, base, proj_prefix):
+    cmd = args.command
+    if cmd == "approval":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/approvals")["items"])
+        if args.action == "request":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
+                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
+                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
+            }))
+        if args.action == "approve":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals/{_q(args.approval_id)}/approve", payload={}))
+    if cmd == "freeze":
+        if args.action == "show":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}))
+        frozen = args.action == "set"
+        payload = {"env": args.env, "frozen": frozen, **({"reason": args.reason} if frozen else {})}
+        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/freeze", payload=payload))
+    ps_rc = _run_remote_peering_or_snapshot(cmd, args, base, proj_prefix)
+    if ps_rc is not None:
+        return ps_rc
     return _run_remote_host_or_key(args, base, proj_prefix)
 
 
