@@ -1200,237 +1200,253 @@ def _obs_slo(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
+def _inc_postmortem(ctx, self, parsed):
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    hours = max(1, min(168, int(parse_qs(parsed.query).get("hours", ["24"])[0] or "24")))
+    now_dt = datetime.now(timezone.utc)
+    cutoff_ts = now_dt.timestamp() - (hours * 3600)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    timeline = []
+
+    def _in_win(iso_s: str) -> bool:
+        if not iso_s:
+            return False
+        try:
+            return datetime.fromisoformat(str(iso_s).replace("Z", "+00:00")).timestamp() >= cutoff_ts
+        except ValueError:
+            return False
+
+    warn_cnt = 0
+    for ev in ((k8s_client.list_events(event_type="Warning", limit=150) if k8s_client.available else {}).get("events") or []):
+        ts_e = str(ev.get("lastSeen") or ev.get("firstSeen") or "")
+        if ts_e and not _in_win(ts_e):
+            continue
+        warn_cnt += 1
+        timeline.append({
+            "timestamp": ts_e or now_iso, "source": "k8s-warning", "severity": "warn",
+            "subject": f"{ev.get('namespace')}/{ev.get('object')}", "summary": f"[{ev.get('reason')}] {str(ev.get('message') or '')[:160]}",
+        })
+    oom_cnt = 0
+    for r in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []):
+        ts_r = str(r.get("lastFinishedAt") or "")
+        if ts_r and not _in_win(ts_r):
+            continue
+        oom_cnt += int(bool(r.get("oomKilled")))
+        timeline.append({
+            "timestamp": ts_r or now_iso, "source": "pod-restart",
+            "severity": "critical" if (r.get("oomKilled") or r.get("crashLoop")) else "warn",
+            "subject": f"{r.get('namespace')}/{r.get('pod')}",
+            "summary": f"Container {r.get('container')} restarted ({r.get('restarts')}x · {r.get('lastTerminatedReason') or r.get('waitingReason') or 'restart'})",
+        })
+    dep_cnt = 0
+    for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []):
+        for h in (a.get("history") or []):
+            ts_d = str(h.get("deployedAt") or "")
+            if _in_win(ts_d):
+                dep_cnt += 1
+                timeline.append({"timestamp": ts_d, "source": "argocd-deploy", "severity": "info", "subject": str(a.get("name") or ""), "summary": f"Synced revision {str(h.get('revision') or '')[:12]}"})
+    aud_cnt = 0
+    try:
+        for ts_a, act_a, role_a, action_a, res_a, result_a, reason_a in plane.conn.execute(
+            "SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events ORDER BY timestamp DESC LIMIT 120"
+        ).fetchall():
+            if not _in_win(str(ts_a or "")) or not str(action_a or "").startswith("live.") or str(action_a or "").endswith(".logs"):
+                continue
+            aud_cnt += 1
+            timeline.append({
+                "timestamp": str(ts_a), "source": "operator-audit", "severity": "warn" if str(result_a) != "allowed" else "info",
+                "subject": str(res_a or action_a), "summary": f"{act_a} ({role_a}): {action_a} -> {result_a} ({str(reason_a or '')[:100]})",
+            })
+    except Exception:
+        pass
+    timeline.sort(key=lambda x: x["timestamp"], reverse=True)
+    timeline = timeline[:120]
+    md_rows = [
+        f"# Swirl Cloud — {hours}h Incident Post-Mortem & Operations Timeline",
+        f"_Generated {now_iso} · Window: last {hours} hour(s)_", "", "## Window Summary",
+        f"- **K8s Warning Events:** `{warn_cnt}`",
+        f"- **Container Restarts / OOMKills:** `{sum(1 for x in timeline if x['source'] == 'pod-restart')}` (`{oom_cnt}` OOMKills)",
+        f"- **Argo CD GitOps Deployments:** `{dep_cnt}`", f"- **Audited Operator Mutations:** `{aud_cnt}`", "",
+        "## Chronological Timeline (Newest First)", "| Timestamp (UTC) | Source | Severity | Subject | Detail |", "|---|---|---|---|---|",
+    ] + [
+        f"| `{item['timestamp']}` | `{item['source']}` | **{item['severity']}** | `{item['subject']}` | {item['summary'].replace('|', '/').replace(chr(10), ' ')} |"
+        for item in timeline[:40]
+    ] + [
+        "", "## Post-Mortem Follow-Up Checklist",
+        "- [ ] Root cause identified and verified against telemetry",
+        "- [ ] Mitigating alert rule / SLO threshold reviewed",
+        "- [ ] Corrective GitOps PR merged and synced across environments",
+    ]
+    return self._send(200, {
+        "available": True, "generatedAt": now_iso, "windowHours": hours,
+        "summary": {"eventsTotal": len(timeline), "k8sWarnings": warn_cnt, "oomKills": oom_cnt, "argocdDeployments": dep_cnt, "operatorMutations": aud_cnt},
+        "timeline": timeline, "markdown": "\n".join(md_rows) + "\n",
+    })
+
+
+def _inc_runbooks(ctx, self, parsed):
+    k8s_client = ctx.k8s_client
+    playbooks = []
+    oos_apps = [a["name"] for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []) if a.get("syncStatus") != "Synced"]
+    if oos_apps:
+        playbooks.append({
+            "id": "argocd-outofsync", "severity": "warning", "title": f"Reconcile {len(oos_apps)} OutOfSync Argo CD Application(s)",
+            "targets": oos_apps, "consoleHash": "#live-cluster/argocd",
+            "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live argocd-sync-outofsync --dry-run",
+            "steps": ["Inspect diff via Argo CD Resource Tree", "Verify 8/8 Release Pre-Flight gates pass", "Trigger audited Batch OutOfSync Reconcile (no pruning)"],
+        })
+    oom_pods = [f"{x['namespace']}/{x['pod']}" for x in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []) if x.get("oomKilled") or x.get("crashLoop")]
+    if oom_pods:
+        playbooks.append({
+            "id": "oom-crashloop", "severity": "critical", "title": f"Investigate {len(oom_pods)} OOMKilled / CrashLooping Pod(s)",
+            "targets": oom_pods[:10], "consoleHash": "#live-cluster/workloads",
+            "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live rightsizing-patches",
+            "steps": ["Open previous container logs (--previous) and Error Pattern Analyzer", "Inspect 24h Pod Memory Working Set sparkline", "Apply FinOps YAML right-sizing patch to raise memory limit via GitOps"],
+        })
+    bad_es = [f"{x['namespace']}/{x['name']}" for x in ((k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("externalSecrets") or []) if not x.get("ready")]
+    if bad_es:
+        playbooks.append({
+            "id": "externalsecret-sync", "severity": "critical", "title": f"Repair {len(bad_es)} Failing ExternalSecret(s)",
+            "targets": bad_es[:10], "consoleHash": "#live-cluster/nodes",
+            "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live es-audit",
+            "steps": ["Confirm Vault KMS unsealed and active in Vault Operations Center", "Verify Vault KV path exists and ESO Kubernetes auth role permits read", "Trigger 1-click Force Sync for application ExternalSecrets"],
+        })
+    bad_svc = [f"{s['namespace']}/{s['name']}" for s in ((k8s_client.list_services() if k8s_client.available else {}).get("services") or []) if not s.get("healthy")]
+    if bad_svc:
+        playbooks.append({
+            "id": "service-zero-endpoints", "severity": "warning", "title": f"Restore {len(bad_svc)} Service(s) with Zero Ready Endpoints",
+            "targets": bad_svc[:10], "consoleHash": "#live-cluster/routing",
+            "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live services-audit",
+            "steps": ["Run Route Trace on the affected service", "Inspect backing Pod readinessProbe failures and Events", "Check if non-prod environment is intentionally sleeping (replicas=0)"],
+        })
+    if not playbooks:
+        playbooks.append({
+            "id": "all-clear-preventive", "severity": "ok", "title": "All Primary Subsystems Healthy — Preventive Ops Checklist",
+            "targets": ["swirl-node-01"], "consoleHash": "#overview",
+            "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live sovereignty",
+            "steps": ["Review 30d/90d Capacity Runway Forecast for root disk & PVC growth", "Export monthly SHA-256 Compliance Audit Evidence Pack", "Review unused sovereign Container Registry repositories"],
+        })
+    return ctx.ok(self, {"activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"), "playbooks": playbooks})
+
+
+def _inc_triage(ctx, self, parsed):
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    findings, score = [], 100
+
+    def _add_finding(sev, cat, target, title, detail, *, action_kind="", namespace="", name=""):
+        nonlocal score
+        score = max(0, score - (20 if sev == "critical" else (8 if sev == "warning" else 2)))
+        findings.append({"severity": sev, "category": cat, "target": target, "title": title, "detail": detail, "actionKind": action_kind, "namespace": namespace, "name": name})
+
+    if k8s_client.available:
+        try:
+            for p in (k8s_client.list_workloads().get("pods") or []):
+                pns, pname, phase, restarts = str(p.get("namespace") or ""), str(p.get("name") or ""), str(p.get("phase") or ""), int(p.get("restarts") or 0)
+                if phase not in ("Running", "Succeeded") or (phase == "Running" and not p.get("ready")):
+                    _add_finding("critical", "pod", f"{pns}/{pname}", f"Pod not ready ({phase})", f"Ready={p.get('ready')} · restarts={restarts}", action_kind="pod", namespace=pns, name=pname)
+                elif restarts >= 5:
+                    _add_finding("warning", "pod", f"{pns}/{pname}", f"High container restarts ({restarts})", "Inspect --previous logs to diagnose crash loop", action_kind="pod", namespace=pns, name=pname)
+        except Exception:
+            pass
+        try:
+            for a in (k8s_client.list_argocd_applications().get("applications") or []):
+                aname = str(a.get("name") or "")
+                if a.get("healthStatus") not in ("Healthy", "Progressing"):
+                    _add_finding("critical", "argocd", aname, f"Argo CD app {a.get('healthStatus')}", f"Sync={a.get('syncStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
+                elif a.get("syncStatus") != "Synced":
+                    _add_finding("warning", "argocd", aname, f"Argo CD app {a.get('syncStatus')}", f"Health={a.get('healthStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
+        except Exception:
+            pass
+        try:
+            for e in (k8s_client.get_cluster_summary().get("externalSecrets") or []):
+                if not e.get("ready"):
+                    _add_finding("critical", "externalsecret", f"{e.get('namespace')}/{e.get('name')}", "ExternalSecret sync failed", str(e.get("reason") or "SecretSyncError"), action_kind="externalsecret", namespace=str(e.get("namespace") or ""), name=str(e.get("name") or ""))
+        except Exception:
+            pass
+        try:
+            for s in (k8s_client.list_services().get("services") or []):
+                if not s.get("healthy"):
+                    _add_finding("warning", "service", f"{s.get('namespace')}/{s.get('name')}", "Service has 0 ready endpoints", f"NotReady={s.get('notReadyEndpoints', 0)}", action_kind="routing", namespace=str(s.get("namespace") or ""), name=str(s.get("name") or ""))
+        except Exception:
+            pass
+    if prom_base:
+        try:
+            alert_groups = {}
+            for r in (ctx.query_prom_instant('ALERTS{alertstate="firing"}') or []):
+                m = r.get("metric") or {}
+                an = str(m.get("alertname") or "Alert")
+                raw_sev = str(m.get("severity") or "warning").lower()
+                sev = "info" if an == "ControlCalendarDutyOverdue" else ("critical" if raw_sev == "critical" else "warning")
+                grp = alert_groups.setdefault((an, sev), {"count": 0, "targets": set()})
+                grp["count"] += 1
+                lbl = str(m.get("duty") or m.get("namespace") or m.get("instance") or m.get("check") or "").strip()
+                if lbl:
+                    grp["targets"].add(lbl)
+            for (an, sev), grp in sorted(alert_groups.items()):
+                t_sample, cnt = sorted(grp["targets"]), grp["count"]
+                det_str = f"severity={sev}" + (f" · {', '.join(t_sample[:5])}" + (f" +{len(t_sample) - 5} more" if len(t_sample) > 5 else "") if t_sample else "")
+                _add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
+        except Exception:
+            pass
+        try:
+            for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
+                if prom_val(r) < 1.0:
+                    m = r.get("metric") or {}
+                    unit = str(m.get("unit") or "systemd-unit")
+                    _add_finding("warning", "host-maintenance", f"{m.get('node') or 'node'}/{unit}", f"Host systemd maintenance unit failed: {unit}", "Last execution returned non-zero exit code", action_kind="nodes")
+        except Exception:
+            pass
+        try:
+            for r in (ctx.query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
+                days = round(prom_val(r), 1)
+                if days <= 14.0:
+                    m = r.get("metric") or {}
+                    _add_finding("critical" if days <= 3.0 else "warning", "storage", f"{m.get('namespace') or ''}/{m.get('persistentvolumeclaim') or ''}", f"PVC projected full in {days}d", "Expand PVC or verify log/index retention policy", action_kind="datastores")
+        except Exception:
+            pass
+        try:
+            now_ts = time.time()
+            for r in (ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
+                days = round((prom_val(r) - now_ts) / 86400.0, 1)
+                if days <= 30.0:
+                    _add_finding("critical" if days <= 14.0 else "warning", "certificate", str((r.get("metric") or {}).get("instance") or ""), f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
+        except Exception:
+            pass
+        try:
+            if k8s_client.available:
+                mem_m = {
+                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): round(prom_val(r) / (1024 * 1024), 1)
+                    for r in (ctx.query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
+                }
+                for c in (k8s_client.analyze_pod_rightsizing(actual_mem_mib_map=mem_m).get("containers") or []):
+                    if c["status"] == "oom-risk":
+                        _add_finding("warning", "oom-risk", f"{c['namespace']}/{c['pod']} ({c['container']})", f"Container near OOM limit ({c['memLimitPct']}%)", c["advice"], action_kind="rightsizing", namespace=c["namespace"], name=c["pod"])
+        except Exception:
+            pass
+    sev_rank = {"critical": 0, "warning": 1, "info": 2}
+    findings.sort(key=lambda x: (sev_rank.get(x["severity"], 9), x["category"], x["target"]))
+    crit_c = sum(1 for f in findings if f["severity"] == "critical")
+    warn_c = sum(1 for f in findings if f["severity"] == "warning")
+    return ctx.ok(self, {
+        "healthScore": score,
+        "status": "critical" if crit_c > 0 else ("watch" if warn_c > 0 else "healthy"),
+        "summary": {"totalFindings": len(findings), "critical": crit_c, "warning": warn_c},
+        "findings": findings,
+    })
+
+
+_INCIDENTS_GET_HANDLERS = {
+    "/v1/live/incidents/postmortem": _inc_postmortem,
+    "/v1/live/incidents/runbooks": _inc_runbooks,
+    "/v1/live/incidents/triage": _inc_triage,
+}
+
+
 def _obs_incidents(ctx, self, method, parsed, parts, principal) -> bool:
     if method != "GET":
         return False
-    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
-    if parsed.path == "/v1/live/incidents/postmortem":
-        hours = max(1, min(168, int(parse_qs(parsed.query).get("hours", ["24"])[0] or "24")))
-        now_dt = datetime.now(timezone.utc)
-        cutoff_ts = now_dt.timestamp() - (hours * 3600)
-        timeline = []
-
-        def _in_win(iso_s: str) -> bool:
-            if not iso_s:
-                return False
-            try:
-                return datetime.fromisoformat(str(iso_s).replace("Z", "+00:00")).timestamp() >= cutoff_ts
-            except ValueError:
-                return False
-
-        warn_cnt = 0
-        for ev in ((k8s_client.list_events(event_type="Warning", limit=150) if k8s_client.available else {}).get("events") or []):
-            ts_e = str(ev.get("lastSeen") or ev.get("firstSeen") or "")
-            if ts_e and not _in_win(ts_e):
-                continue
-            warn_cnt += 1
-            timeline.append({
-                "timestamp": ts_e or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "k8s-warning", "severity": "warn",
-                "subject": f"{ev.get('namespace')}/{ev.get('object')}", "summary": f"[{ev.get('reason')}] {str(ev.get('message') or '')[:160]}",
-            })
-        oom_cnt = 0
-        for r in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []):
-            ts_r = str(r.get("lastFinishedAt") or "")
-            if ts_r and not _in_win(ts_r):
-                continue
-            if r.get("oomKilled"):
-                oom_cnt += 1
-            timeline.append({
-                "timestamp": ts_r or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "pod-restart",
-                "severity": "critical" if (r.get("oomKilled") or r.get("crashLoop")) else "warn",
-                "subject": f"{r.get('namespace')}/{r.get('pod')}",
-                "summary": f"Container {r.get('container')} restarted ({r.get('restarts')}x · {r.get('lastTerminatedReason') or r.get('waitingReason') or 'restart'})",
-            })
-        dep_cnt = 0
-        for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []):
-            for h in (a.get("history") or []):
-                ts_d = str(h.get("deployedAt") or "")
-                if _in_win(ts_d):
-                    dep_cnt += 1
-                    timeline.append({"timestamp": ts_d, "source": "argocd-deploy", "severity": "info", "subject": str(a.get("name") or ""), "summary": f"Synced revision {str(h.get('revision') or '')[:12]}"})
-        aud_cnt = 0
-        try:
-            for ts_a, act_a, role_a, action_a, res_a, result_a, reason_a in plane.conn.execute(
-                "SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events ORDER BY timestamp DESC LIMIT 120"
-            ).fetchall():
-                if not _in_win(str(ts_a or "")) or not str(action_a or "").startswith("live.") or str(action_a or "").endswith(".logs"):
-                    continue
-                aud_cnt += 1
-                timeline.append({
-                    "timestamp": str(ts_a), "source": "operator-audit", "severity": "warn" if str(result_a) != "allowed" else "info",
-                    "subject": str(res_a or action_a), "summary": f"{act_a} ({role_a}): {action_a} -> {result_a} ({str(reason_a or '')[:100]})",
-                })
-        except Exception:
-            pass
-        timeline.sort(key=lambda x: x["timestamp"], reverse=True)
-        timeline = timeline[:120]
-        md_rows = [
-            f"# Swirl Cloud — {hours}h Incident Post-Mortem & Operations Timeline",
-            f"_Generated {now_dt.strftime('%Y-%m-%dT%H:%M:%SZ')} · Window: last {hours} hour(s)_", "", "## Window Summary",
-            f"- **K8s Warning Events:** `{warn_cnt}`",
-            f"- **Container Restarts / OOMKills:** `{sum(1 for x in timeline if x['source'] == 'pod-restart')}` (`{oom_cnt}` OOMKills)",
-            f"- **Argo CD GitOps Deployments:** `{dep_cnt}`", f"- **Audited Operator Mutations:** `{aud_cnt}`", "",
-            "## Chronological Timeline (Newest First)", "| Timestamp (UTC) | Source | Severity | Subject | Detail |", "|---|---|---|---|---|",
-        ] + [
-            f"| `{item['timestamp']}` | `{item['source']}` | **{item['severity']}** | `{item['subject']}` | {item['summary'].replace('|', '/').replace(chr(10), ' ')} |"
-            for item in timeline[:40]
-        ] + [
-            "", "## Post-Mortem Follow-Up Checklist",
-            "- [ ] Root cause identified and verified against telemetry",
-            "- [ ] Mitigating alert rule / SLO threshold reviewed",
-            "- [ ] Corrective GitOps PR merged and synced across environments",
-        ]
-        return self._send(200, {
-            "available": True, "generatedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "windowHours": hours,
-            "summary": {"eventsTotal": len(timeline), "k8sWarnings": warn_cnt, "oomKills": oom_cnt, "argocdDeployments": dep_cnt, "operatorMutations": aud_cnt},
-            "timeline": timeline, "markdown": "\n".join(md_rows) + "\n",
-        })
-    if parsed.path == "/v1/live/incidents/runbooks":
-        playbooks = []
-        oos_apps = [a["name"] for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []) if a.get("syncStatus") != "Synced"]
-        if oos_apps:
-            playbooks.append({
-                "id": "argocd-outofsync", "severity": "warning", "title": f"Reconcile {len(oos_apps)} OutOfSync Argo CD Application(s)",
-                "targets": oos_apps, "consoleHash": "#live-cluster/argocd",
-                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live argocd-sync-outofsync --dry-run",
-                "steps": ["Inspect diff via Argo CD Resource Tree", "Verify 8/8 Release Pre-Flight gates pass", "Trigger audited Batch OutOfSync Reconcile (no pruning)"],
-            })
-        oom_pods = [f"{x['namespace']}/{x['pod']}" for x in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []) if x.get("oomKilled") or x.get("crashLoop")]
-        if oom_pods:
-            playbooks.append({
-                "id": "oom-crashloop", "severity": "critical", "title": f"Investigate {len(oom_pods)} OOMKilled / CrashLooping Pod(s)",
-                "targets": oom_pods[:10], "consoleHash": "#live-cluster/workloads",
-                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live rightsizing-patches",
-                "steps": ["Open previous container logs (--previous) and Error Pattern Analyzer", "Inspect 24h Pod Memory Working Set sparkline", "Apply FinOps YAML right-sizing patch to raise memory limit via GitOps"],
-            })
-        bad_es = [f"{x['namespace']}/{x['name']}" for x in ((k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("externalSecrets") or []) if not x.get("ready")]
-        if bad_es:
-            playbooks.append({
-                "id": "externalsecret-sync", "severity": "critical", "title": f"Repair {len(bad_es)} Failing ExternalSecret(s)",
-                "targets": bad_es[:10], "consoleHash": "#live-cluster/nodes",
-                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live es-audit",
-                "steps": ["Confirm Vault KMS unsealed and active in Vault Operations Center", "Verify Vault KV path exists and ESO Kubernetes auth role permits read", "Trigger 1-click Force Sync for application ExternalSecrets"],
-            })
-        bad_svc = [f"{s['namespace']}/{s['name']}" for s in ((k8s_client.list_services() if k8s_client.available else {}).get("services") or []) if not s.get("healthy")]
-        if bad_svc:
-            playbooks.append({
-                "id": "service-zero-endpoints", "severity": "warning", "title": f"Restore {len(bad_svc)} Service(s) with Zero Ready Endpoints",
-                "targets": bad_svc[:10], "consoleHash": "#live-cluster/routing",
-                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live services-audit",
-                "steps": ["Run Route Trace on the affected service", "Inspect backing Pod readinessProbe failures and Events", "Check if non-prod environment is intentionally sleeping (replicas=0)"],
-            })
-        if not playbooks:
-            playbooks.append({
-                "id": "all-clear-preventive", "severity": "ok", "title": "All Primary Subsystems Healthy — Preventive Ops Checklist",
-                "targets": ["swirl-node-01"], "consoleHash": "#overview",
-                "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live sovereignty",
-                "steps": ["Review 30d/90d Capacity Runway Forecast for root disk & PVC growth", "Export monthly SHA-256 Compliance Audit Evidence Pack", "Review unused sovereign Container Registry repositories"],
-            })
-        return ctx.ok(self, {"activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"), "playbooks": playbooks})
-    if parsed.path == "/v1/live/incidents/triage":
-        findings, score = [], 100
-
-        def _add_finding(sev, cat, target, title, detail, *, action_kind="", namespace="", name=""):
-            nonlocal score
-            score = max(0, score - (20 if sev == "critical" else (8 if sev == "warning" else 2)))
-            findings.append({"severity": sev, "category": cat, "target": target, "title": title, "detail": detail, "actionKind": action_kind, "namespace": namespace, "name": name})
-
-        if k8s_client.available:
-            try:
-                for p in (k8s_client.list_workloads().get("pods") or []):
-                    pns, pname, phase, restarts = str(p.get("namespace") or ""), str(p.get("name") or ""), str(p.get("phase") or ""), int(p.get("restarts") or 0)
-                    if phase not in ("Running", "Succeeded") or (phase == "Running" and not p.get("ready")):
-                        _add_finding("critical", "pod", f"{pns}/{pname}", f"Pod not ready ({phase})", f"Ready={p.get('ready')} · restarts={restarts}", action_kind="pod", namespace=pns, name=pname)
-                    elif restarts >= 5:
-                        _add_finding("warning", "pod", f"{pns}/{pname}", f"High container restarts ({restarts})", "Inspect --previous logs to diagnose crash loop", action_kind="pod", namespace=pns, name=pname)
-            except Exception:
-                pass
-            try:
-                for a in (k8s_client.list_argocd_applications().get("applications") or []):
-                    aname = str(a.get("name") or "")
-                    if a.get("healthStatus") not in ("Healthy", "Progressing"):
-                        _add_finding("critical", "argocd", aname, f"Argo CD app {a.get('healthStatus')}", f"Sync={a.get('syncStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
-                    elif a.get("syncStatus") != "Synced":
-                        _add_finding("warning", "argocd", aname, f"Argo CD app {a.get('syncStatus')}", f"Health={a.get('healthStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
-            except Exception:
-                pass
-            try:
-                for e in (k8s_client.get_cluster_summary().get("externalSecrets") or []):
-                    if not e.get("ready"):
-                        _add_finding("critical", "externalsecret", f"{e.get('namespace')}/{e.get('name')}", "ExternalSecret sync failed", str(e.get("reason") or "SecretSyncError"), action_kind="externalsecret", namespace=str(e.get("namespace") or ""), name=str(e.get("name") or ""))
-            except Exception:
-                pass
-            try:
-                for s in (k8s_client.list_services().get("services") or []):
-                    if not s.get("healthy"):
-                        _add_finding("warning", "service", f"{s.get('namespace')}/{s.get('name')}", "Service has 0 ready endpoints", f"NotReady={s.get('notReadyEndpoints', 0)}", action_kind="routing", namespace=str(s.get("namespace") or ""), name=str(s.get("name") or ""))
-            except Exception:
-                pass
-        if prom_base:
-            try:
-                alert_groups = {}
-                for r in (ctx.query_prom_instant('ALERTS{alertstate="firing"}') or []):
-                    m = r.get("metric") or {}
-                    an = str(m.get("alertname") or "Alert")
-                    raw_sev = str(m.get("severity") or "warning").lower()
-                    sev = "info" if an == "ControlCalendarDutyOverdue" else ("critical" if raw_sev == "critical" else "warning")
-                    grp = alert_groups.setdefault((an, sev), {"count": 0, "targets": set()})
-                    grp["count"] += 1
-                    lbl = str(m.get("duty") or m.get("namespace") or m.get("instance") or m.get("check") or "").strip()
-                    if lbl:
-                        grp["targets"].add(lbl)
-                for (an, sev), grp in sorted(alert_groups.items()):
-                    t_sample, cnt = sorted(grp["targets"]), grp["count"]
-                    det_str = f"severity={sev}" + (f" · {', '.join(t_sample[:5])}" + (f" +{len(t_sample) - 5} more" if len(t_sample) > 5 else "") if t_sample else "")
-                    _add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
-            except Exception:
-                pass
-            try:
-                for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
-                    if prom_val(r) < 1.0:
-                        m = r.get("metric") or {}
-                        unit = str(m.get("unit") or "systemd-unit")
-                        _add_finding("warning", "host-maintenance", f"{m.get('node') or 'node'}/{unit}", f"Host systemd maintenance unit failed: {unit}", "Last execution returned non-zero exit code", action_kind="nodes")
-            except Exception:
-                pass
-            try:
-                for r in (ctx.query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
-                    days = round(prom_val(r), 1)
-                    if days <= 14.0:
-                        m = r.get("metric") or {}
-                        _add_finding("critical" if days <= 3.0 else "warning", "storage", f"{m.get('namespace') or ''}/{m.get('persistentvolumeclaim') or ''}", f"PVC projected full in {days}d", "Expand PVC or verify log/index retention policy", action_kind="datastores")
-            except Exception:
-                pass
-            try:
-                now_ts = time.time()
-                for r in (ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
-                    days = round((prom_val(r) - now_ts) / 86400.0, 1)
-                    if days <= 30.0:
-                        _add_finding("critical" if days <= 14.0 else "warning", "certificate", str((r.get("metric") or {}).get("instance") or ""), f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
-            except Exception:
-                pass
-            try:
-                if k8s_client.available:
-                    mem_m = {
-                        (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): round(prom_val(r) / (1024 * 1024), 1)
-                        for r in (ctx.query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
-                    }
-                    for c in (k8s_client.analyze_pod_rightsizing(actual_mem_mib_map=mem_m).get("containers") or []):
-                        if c["status"] == "oom-risk":
-                            _add_finding("warning", "oom-risk", f"{c['namespace']}/{c['pod']} ({c['container']})", f"Container near OOM limit ({c['memLimitPct']}%)", c["advice"], action_kind="rightsizing", namespace=c["namespace"], name=c["pod"])
-            except Exception:
-                pass
-        sev_rank = {"critical": 0, "warning": 1, "info": 2}
-        findings.sort(key=lambda x: (sev_rank.get(x["severity"], 9), x["category"], x["target"]))
-        crit_c = sum(1 for f in findings if f["severity"] == "critical")
-        warn_c = sum(1 for f in findings if f["severity"] == "warning")
-        return ctx.ok(self, {
-            "healthScore": score,
-            "status": "critical" if crit_c > 0 else ("watch" if warn_c > 0 else "healthy"),
-            "summary": {"totalFindings": len(findings), "critical": crit_c, "warning": warn_c},
-            "findings": findings,
-        })
-    return False
+    handler = _INCIDENTS_GET_HANDLERS.get(parsed.path)
+    return handler(ctx, self, parsed) if handler else False
 
 
 def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
