@@ -1047,6 +1047,50 @@ function _renderMarketplaceAppsCard(slot, mktData) {
   slot.appendChild(cardBox(cardHeader(`One-Click Sovereign Application & Module Marketplace (${mktApps.length})`, "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades.", mktSearchIn), mktGridSlot));
 }
 
+async function _openPlatformModuleInstallPlanModal(m) {
+  try {
+    const res = await apiRequest("POST", "/catalog/modules/plan-install", { module: m.slug, installed: ["postgresql"], available_ram_mib: 8192 });
+    const p = res.plan;
+    const modalBtns = [btnSm("Copy Helm Command", () => copyText(p.helmCommand, `${m.slug} Helm command`))];
+    if (state.me && state.me.live_gitlab && m.valuesToggle) {
+      modalBtns.push(btnSm("Open Live GitOps MR", async () => {
+        try {
+          const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", { module: m.slug, values_toggle: m.valuesToggle, enabled: true });
+          closeModal();
+          toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
+          openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, el("div", null, callout(`Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.`, "ok"), codeBox(mr.webUrl)), [
+            btnSm("Copy MR URL", () => copyText(mr.webUrl, "GitOps MR URL")), btn(t("close"), closeModal),
+          ]);
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-primary"));
+    }
+    modalBtns.push(btn(t("close"), closeModal));
+    openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
+      el("div", { class: "page-actions", style: "margin-bottom:10px" },
+        cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"),
+        cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`),
+      ),
+      renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
+    ), modalBtns);
+  } catch (e) { toast(e.message, "err"); }
+}
+
+function _openPlatformModuleUninstallModal(m) {
+  const retSel = el("select", null, optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"), optEl("retain-pvc", "retain-pvc (Keep data volumes)"), optEl("purge-immediately", "purge-immediately (Type slug to confirm)"));
+  const confIn = el("input", { type: "text", placeholder: `Confirm ${m.slug} for purge-immediately` });
+  const outSlot = el("div", { style: "margin-top:10px" });
+  openModal(`Safe Module Uninstall — ${m.name}`, el("div", null, formField("Data Retention Policy", retSel), formField("Confirmation Slug (purge-immediately only)", confIn), outSlot), [
+    btnSm("Validate Uninstall Plan", async () => {
+      outSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", "/catalog/modules/plan-uninstall", { module: m.slug, installed: [m.slug], data_retention: retSel.value, confirm_slug: confIn.value.trim() });
+        outSlot.appendChild(renderCodeBox(JSON.stringify(r.plan, null, 2), "json"));
+      } catch (e) { outSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-danger btn-sm"),
+    btn(t("close"), closeModal),
+  ]);
+}
+
 function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
   const platMods = modData.modules || [];
   const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
@@ -1059,64 +1103,22 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
     const q = modSearchIn.value.trim().toLowerCase();
     const filtered = platMods.filter((m) => (!cat || m.category === cat) && (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)));
     if (!filtered.length) { modGridSlot.appendChild(cardSub("No platform modules match your filter.")); return; }
-    modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) =>
-      el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
+    modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) => {
+      const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
+      return el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
         el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
         el("div", { class: "page-actions", style: "margin-bottom:6px" },
-          (() => {
-            const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
-            return (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted");
-          })(),
+          (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted"),
           cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
         ),
         el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),
         el("div", { class: "choice-desc", style: "margin-top:3px", text: `Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}` }),
         el("div", { class: "page-actions", style: "margin-top:10px" },
-          btnSm("Plan Install", async () => {
-            try {
-              const res = await apiRequest("POST", "/catalog/modules/plan-install", { module: m.slug, installed: ["postgresql"], available_ram_mib: 8192 });
-              const p = res.plan;
-              const modalBtns = [btnSm("Copy Helm Command", () => copyText(p.helmCommand, `${m.slug} Helm command`))];
-              if (state.me && state.me.live_gitlab && m.valuesToggle) {
-                modalBtns.push(btnSm("Open Live GitOps MR", async () => {
-                  try {
-                    const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", { module: m.slug, values_toggle: m.valuesToggle, enabled: true });
-                    closeModal();
-                    toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
-                    openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, el("div", null, callout(`Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.`, "ok"), codeBox(mr.webUrl)), [
-                      btnSm("Copy MR URL", () => copyText(mr.webUrl, "GitOps MR URL")), btn(t("close"), closeModal),
-                    ]);
-                  } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-sm btn-primary"));
-              }
-              modalBtns.push(btn(t("close"), closeModal));
-              openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
-                el("div", { class: "page-actions", style: "margin-bottom:10px" },
-                  cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"),
-                  cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`),
-                ),
-                renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
-              ), modalBtns);
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-primary btn-sm"),
-          btnSm("Plan Uninstall", () => {
-            const retSel = el("select", null, optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"), optEl("retain-pvc", "retain-pvc (Keep data volumes)"), optEl("purge-immediately", "purge-immediately (Type slug to confirm)"));
-            const confIn = el("input", { type: "text", placeholder: `Confirm ${m.slug} for purge-immediately` });
-            const outSlot = el("div", { style: "margin-top:10px" });
-            openModal(`Safe Module Uninstall — ${m.name}`, el("div", null, formField("Data Retention Policy", retSel), formField("Confirmation Slug (purge-immediately only)", confIn), outSlot), [
-              btnSm("Validate Uninstall Plan", async () => {
-                outSlot.textContent = "";
-                try {
-                  const r = await apiRequest("POST", "/catalog/modules/plan-uninstall", { module: m.slug, installed: [m.slug], data_retention: retSel.value, confirm_slug: confIn.value.trim() });
-                  outSlot.appendChild(renderCodeBox(JSON.stringify(r.plan, null, 2), "json"));
-                } catch (e) { outSlot.appendChild(renderActionableError(e)); }
-              }, "btn btn-danger btn-sm"),
-              btn(t("close"), closeModal),
-            ]);
-          }),
+          btnSm("Plan Install", () => _openPlatformModuleInstallPlanModal(m), "btn btn-primary btn-sm"),
+          btnSm("Plan Uninstall", () => _openPlatformModuleUninstallModal(m)),
         ),
-      )
-    )));
+      );
+    })));
   }
   modCatSel.addEventListener("change", paintPlatformModules);
   modSearchIn.addEventListener("input", paintPlatformModules);
