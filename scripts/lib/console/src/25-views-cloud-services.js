@@ -1131,7 +1131,7 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   ))));
 }
 
-function _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData) {
+function _renderMarketplaceDeploymentsCard(slot, depData) {
   const depAppIn = el("input", { type: "text", value: "orders-api", placeholder: "app-name" });
   const depEnvSel = el("select", null, optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
   const depShaIn = el("input", { type: "text", value: "a91f4c2", placeholder: "git SHA" });
@@ -1168,7 +1168,9 @@ function _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData) {
       paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []);
     } catch (e) { depErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary btn-sm"))), depTblSlot, waveOut));
+}
 
+function _renderMarketplacePreviewsCard(slot, prvData) {
   const prvAppIn = el("input", { type: "text", value: "web-ui" });
   const prvMrIn = el("input", { type: "number", value: "42", min: "1" });
   const prvBrIn = el("input", { type: "text", value: "feat/checkout-v2" });
@@ -1192,31 +1194,39 @@ function _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData) {
       paintPreviews((await apiGet(`${scopeBase()}/previews`)).items || []);
     } catch (e) { toast(e.message, "err"); }
   }, "btn btn-primary btn-sm"))), prvTblSlot));
+  return { prvAppIn, prvMrIn, prvTtlIn };
+}
 
-  if (state.me && state.me.live_k8s) {
-    const livePrvSlot = cardSub(t("loading"));
-    const loadLivePreviews = async () => {
-      try {
-        const rows = (await apiGet("/v1/live/previews")).previews || [];
-        livePrvSlot.textContent = "";
-        livePrvSlot.appendChild(rows.length ? buildTable(["Namespace", "App", "MR", "Phase", "Expires", "Action"], rows.map((p) => [
-          cellMono(p.namespace), p.app || "—", p.mrNumber ? `!${p.mrNumber}` : "—",
-          cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"), formatDate(p.expiresAt),
-          btn("Delete Live Namespace", async () => {
-            try { await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`); toast(`Deleted live preview namespace ${p.namespace}`, "warn"); loadLivePreviews(); } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"),
-        ])) : cardSub("No live K3s preview-* namespaces active."));
-      } catch (e) { livePrvSlot.textContent = ""; livePrvSlot.appendChild(renderActionableError(e)); }
-    };
-    slot.appendChild(cardBox(cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
-      try {
-        const res = await apiRequest("POST", "/v1/live/previews", { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value) || 1, ttl_hours: Number(prvTtlIn.value) || 48 });
-        toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
-        loadLivePreviews();
-      } catch (e) { toast(e.message, "err"); }
-    }, "btn btn-sm btn-primary"))), livePrvSlot));
-    loadLivePreviews();
-  }
+function _renderMarketplaceLivePreviewsCard(slot, { prvAppIn, prvMrIn, prvTtlIn }) {
+  if (!(state.me && state.me.live_k8s)) return;
+  const livePrvSlot = cardSub(t("loading"));
+  const loadLivePreviews = async () => {
+    try {
+      const rows = (await apiGet("/v1/live/previews")).previews || [];
+      livePrvSlot.textContent = "";
+      livePrvSlot.appendChild(rows.length ? buildTable(["Namespace", "App", "MR", "Phase", "Expires", "Action"], rows.map((p) => [
+        cellMono(p.namespace), p.app || "—", p.mrNumber ? `!${p.mrNumber}` : "—",
+        cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"), formatDate(p.expiresAt),
+        btn("Delete Live Namespace", async () => {
+          try { await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`); toast(`Deleted live preview namespace ${p.namespace}`, "warn"); loadLivePreviews(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger"),
+      ])) : cardSub("No live K3s preview-* namespaces active."));
+    } catch (e) { livePrvSlot.textContent = ""; livePrvSlot.appendChild(renderActionableError(e)); }
+  };
+  slot.appendChild(cardBox(cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
+    try {
+      const res = await apiRequest("POST", "/v1/live/previews", { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value) || 1, ttl_hours: Number(prvTtlIn.value) || 48 });
+      toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
+      loadLivePreviews();
+    } catch (e) { toast(e.message, "err"); }
+  }, "btn btn-sm btn-primary"))), livePrvSlot));
+  loadLivePreviews();
+}
+
+function _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData) {
+  _renderMarketplaceDeploymentsCard(slot, depData);
+  const prvInputs = _renderMarketplacePreviewsCard(slot, prvData);
+  _renderMarketplaceLivePreviewsCard(slot, prvInputs);
 }
 
 async function renderAppsMarketplace(container) {
