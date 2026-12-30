@@ -662,6 +662,29 @@ function _renderRecentJobsTableCard(slot, rJobs, allPods) {
   }))));
 }
 
+function _buildCronJobRow(cj) {
+  const lj = cj.lastJob || {};
+  const stText = lj.status || (cj.lastSuccessfulTime ? "Complete" : "Never");
+  const stClass = stText === "Complete" ? "pill-ok" : (stText === "Active" ? "pill-info" : (stText === "Failed" ? "pill-err" : "pill-muted"));
+  return [
+    cj.namespace,
+    cellMono(cj.name, true),
+    el("code", { class: "mono", text: cj.schedule }),
+    cellPill(cj.suspend ? "Suspended" : "Active", cj.suspend ? "warn" : "ok"),
+    el("div", null,
+      el("span", { class: `pill ${stClass}`, text: stText }),
+      cj.lastScheduleTime ? el("span", { class: "card-sub", style: "margin-left:6px", text: formatDate(cj.lastScheduleTime) }) : null,
+    ),
+    cj.canTrigger ? btnSm("Run Now", async () => {
+      try {
+        const r = await apiRequest("POST", `/v1/live/cronjobs/${encodeURIComponent(cj.namespace)}/${encodeURIComponent(cj.name)}/trigger`, {});
+        toast(`Triggered live Job ${r.namespace}/${r.jobName}`, "ok");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary") : cellPill("Read-only", "muted"),
+  ];
+}
+
 async function renderLiveTabCronjobs(slot, ctx) {
   const { workloads } = ctx;
   const [cjRes, cjHealth] = await Promise.all([
@@ -694,28 +717,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
     const q = cjSearch.value.trim().toLowerCase();
     const vis = cjs.filter((cj) => (!nf || cj.namespace === nf) && (!q || `${cj.namespace} ${cj.name} ${cj.schedule}`.toLowerCase().includes(q)));
     cjTblSlot.textContent = "";
-    cjTblSlot.appendChild(vis.length ? buildTable(["Namespace", "CronJob", "Schedule", "State", "Last Run", "Action"], vis.map((cj) => {
-      const lj = cj.lastJob || {};
-      const stText = lj.status || (cj.lastSuccessfulTime ? "Complete" : "Never");
-      const stClass = stText === "Complete" ? "pill-ok" : (stText === "Active" ? "pill-info" : (stText === "Failed" ? "pill-err" : "pill-muted"));
-      return [
-        cj.namespace,
-        cellMono(cj.name, true),
-        el("code", { class: "mono", text: cj.schedule }),
-        cellPill(cj.suspend ? "Suspended" : "Active", cj.suspend ? "warn" : "ok"),
-        el("div", null,
-          el("span", { class: `pill ${stClass}`, text: stText }),
-          cj.lastScheduleTime ? el("span", { class: "card-sub", style: "margin-left:6px", text: formatDate(cj.lastScheduleTime) }) : null,
-        ),
-        cj.canTrigger ? btnSm("Run Now", async () => {
-          try {
-            const r = await apiRequest("POST", `/v1/live/cronjobs/${encodeURIComponent(cj.namespace)}/${encodeURIComponent(cj.name)}/trigger`, {});
-            toast(`Triggered live Job ${r.namespace}/${r.jobName}`, "ok");
-            renderView();
-          } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-primary") : cellPill("Read-only", "muted"),
-      ];
-    })) : cardSub("No CronJobs match the current filter."));
+    cjTblSlot.appendChild(vis.length ? buildTable(["Namespace", "CronJob", "Schedule", "State", "Last Run", "Action"], vis.map(_buildCronJobRow)) : cardSub("No CronJobs match the current filter."));
   }
   cjNsSel.addEventListener("change", paintCronJobs);
   cjSearch.addEventListener("input", paintCronJobs);
