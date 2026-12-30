@@ -2024,6 +2024,40 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
   ));
 }
 
+function _buildCompiledCronJobActions(res, { isLive, namespace, appName, jobName, onApplied }) {
+  const cronDoc = (res.manifests || []).find((d) => d && d.kind === "CronJob");
+  const alertDoc = (res.manifests || []).find((d) => d && d.kind === "PrometheusRule");
+  const actions = [btnSm("Copy YAML", () => copyText(res.yaml, "CronJob YAML"))];
+  if (isLive && cronDoc) {
+    actions.push(btnSm(`Apply CronJob Live to ${namespace}`, async () => {
+      try {
+        const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace, manifest: cronDoc });
+        toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok");
+        onApplied();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"));
+  }
+  if (isLive && alertDoc) {
+    actions.push(btnSm("Apply Alert Rule Live", async () => {
+      try {
+        const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", {
+          namespace, manifest: { metadata: alertDoc.metadata || { name: jobName }, spec: alertDoc.spec || alertDoc },
+        });
+        toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }));
+  }
+  if (state.me && state.me.live_gitlab && alertDoc) {
+    actions.push(btnSm("Open Alert GitOps MR", async () => {
+      try {
+        const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "alert-rule", name: `${appName}-${jobName}`.toLowerCase(), yaml: res.yaml });
+        toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }));
+  }
+  return actions;
+}
+
 function _renderDevTabJobs(container, errSlot, outSlot) {
   const jAppIn = el("input", { type: "text", value: `${state.project}-web` });
   const jNsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
@@ -2070,36 +2104,9 @@ function _renderDevTabJobs(container, errSlot, outSlot) {
           schedule: jSchedIn.value.trim(), timezone: jTzIn.value.trim(), image: jImgIn.value.trim(),
           command: jCmdIn.value.trim().split(/\s+/),
         });
-        const cronDoc = (r.manifests || []).find((d) => d && d.kind === "CronJob");
-        const alertDoc = (r.manifests || []).find((d) => d && d.kind === "PrometheusRule");
-        const actions = [btnSm("Copy YAML", () => copyText(r.yaml, "CronJob YAML"))];
-        if (isLive && cronDoc) {
-          actions.push(btnSm(`Apply CronJob Live to ${jNsSel.value}`, async () => {
-            try {
-              const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace: jNsSel.value, manifest: cronDoc });
-              toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok");
-              loadManagedCronJobs();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"));
-        }
-        if (isLive && alertDoc) {
-          actions.push(btnSm("Apply Alert Rule Live", async () => {
-            try {
-              const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", {
-                namespace: jNsSel.value, manifest: { metadata: alertDoc.metadata || { name: jNameIn.value.trim() }, spec: alertDoc.spec || alertDoc },
-              });
-              toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
-            } catch (e) { toast(e.message, "err"); }
-          }));
-        }
-        if (state.me && state.me.live_gitlab && alertDoc) {
-          actions.push(btnSm("Open Alert GitOps MR", async () => {
-            try {
-              const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "alert-rule", name: `${jAppIn.value.trim()}-${jNameIn.value.trim()}`.toLowerCase(), yaml: r.yaml });
-              toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-            } catch (e) { toast(e.message, "err"); }
-          }));
-        }
+        const actions = _buildCompiledCronJobActions(r, {
+          isLive, namespace: jNsSel.value, appName: jAppIn.value.trim(), jobName: jNameIn.value.trim(), onApplied: loadManagedCronJobs,
+        });
         outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
           cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
           codeBox(r.yaml),
