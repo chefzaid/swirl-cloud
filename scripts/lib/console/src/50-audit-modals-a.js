@@ -9,7 +9,8 @@ function openTableAuditModal(title, desc, path, slug, rowsKey, headers, kpiFn, m
   openLiveAuditModal(title, desc, path, slug, (slot, res) => {
     const sm = res.summary || {};
     const rows = res[rowsKey] || [];
-    renderAuditKpiTable(slot, kpiFn(sm, rows, res), headers, rows, mapRow, emptyText, emptyTone);
+    const emptyMsg = typeof emptyText === "function" ? emptyText(sm, rows, res) : emptyText;
+    renderAuditKpiTable(slot, kpiFn(sm, rows, res), headers, rows, mapRow, emptyMsg, emptyTone);
   });
 }
 
@@ -404,7 +405,7 @@ function openImageSkewModal() {
       cellMonoSm(`${r.namespace}/${r.workload}`, true),
       cellMono(r.container),
       cellMonoSm((r.images || []).join(" | ")),
-    ], `Zero container image version skew across all ${sm.runningPodsScanned || 0} running pods.`, "ok");
+    ], (sm) => `Zero container image version skew across all ${sm.runningPodsScanned || 0} running pods.`, "ok");
 }
 
 function openPvcHealthModal() {
@@ -610,7 +611,7 @@ function openTerminatingPodsModal() {
       cellMonoSm(`${p.namespace}/${p.pod}`, true),
       cellPill(p.issue, "err"),
       el("span", { style: "font-size:11px", text: p.detail }),
-    ], `Zero stuck Terminating or Pending pods across all ${sm.podsTotal || 0} cluster pods.`, "ok");
+    ], (sm) => `Zero stuck Terminating or Pending pods across all ${sm.podsTotal || 0} cluster pods.`, "ok");
 }
 
 function openIngressPortsModal() {
@@ -862,7 +863,7 @@ function openUidAuditModal() {
       cellMonoSm(`${r.namespace}/${r.pod}`, true),
       cellMono(r.container),
       el("span", { class: "pill pill-warn mono", text: String(r.runAsUser) }),
-    ], `Zero containers explicitly configured with runAsUser=0 across ${sm.containersScanned || 0} containers.`, "ok");
+    ], (sm) => `Zero containers explicitly configured with runAsUser=0 across ${sm.containersScanned || 0} containers.`, "ok");
 }
 
 function openProbeTimeoutsModal() {
@@ -910,7 +911,7 @@ function openWildcardHostsModal() {
   openTableAuditModal("Ingress Wildcard & Catch-All Host Audit", "Auditing Ingress host rules for wildcard domains and empty catch-all entries…", "/v1/live/routing/wildcard-hosts", "wildcard-hosts", "wildcards", ["Namespace / Ingress", "Host Pattern"], (sm) => [kpiCard("Host Rules Audited", String(sm.hostRulesTotal || 0), `Across ${sm.ingressesScanned || 0} Ingresses`), kpiCard("Wildcard / Catch-All", `${sm.wildcardHostsCount || 0} / ${sm.emptyCatchAllCount || 0}`, sm.explicitHostsOnly ? "100% explicit hostnames" : "Review wildcard routes")], (w) => [
       cellMonoSm(`${w.namespace}/${w.ingress}`, true),
       el("span", { class: "pill pill-warn mono", text: w.host }),
-    ], `All ${sm.hostRulesTotal || 0} Ingress rules bind explicit hostnames with zero wildcards.`, "ok");
+    ], (sm) => `All ${sm.hostRulesTotal || 0} Ingress rules bind explicit hostnames with zero wildcards.`, "ok");
 }
 
 function openPromScrapePoolsModal() {
