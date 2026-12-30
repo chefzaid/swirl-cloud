@@ -343,10 +343,7 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         require(actual == expected, "Imported role/database/schema/data inventory differs; canonical Service remains unchanged")
         self.record(phase="verified")
 
-    def migrate(self):
-        require(self.state.get("phase") == "prepared", "Migration requires a newly prepared target; never retry on partial data")
-        self.maintenance()
-        source, target = self.legacy(), self.primary()
+    def _validate_migration_source(self, source, target):
         roles = json.loads(self.sql(source, "postgres", ROLE_SQL, True))
         source_bootstrap = self.sql(source, "postgres", "SELECT rolname FROM pg_authid WHERE oid=10;", True)
         self.record(sourceBootstrapRole=source_bootstrap, grantorMapping={source_bootstrap: "postgres"})
@@ -379,6 +376,9 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         require(self.sql(source, "postgres", "SHOW hba_file;", True) ==
                 self.sql(source, "postgres", "SHOW data_directory;", True) + "/pg_hba.conf",
                 "Custom source HBA paths require a separate migration plan")
+        return source_bootstrap
+
+    def _fence_migration_source(self, source):
         hba = self.tool(source, ["sh", "-ceu", 'cat "$PGDATA/pg_hba.conf"'], source=True)
         self.write("source-pg_hba.conf", hba)
         self.record(phase="fencing")
@@ -408,6 +408,8 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         require(self.sql(source, "postgres", "SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid();", True) == "0",
                 "Source still has client connections after fencing")
         self.record(phase="fenced")
+
+    def _dump_and_restore_databases(self, source, target, source_bootstrap):
         inventory = self.inventory(source, True)
         self.write(SOURCE_INVENTORY, inventory)
         globals_sql = self.tool(source, ["pg_dumpall", "--globals-only"], source=True)
@@ -434,6 +436,14 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
             self.sql(target, "template1", "DROP DATABASE IF EXISTS " + ident(database) + " WITH (FORCE);")
             with (self.directory / entry["file"]).open("rb") as dump:
                 self.tool(target, ["pg_restore", "--exit-on-error", "--create", TEMPLATE_DATABASE], input_file=dump)
+
+    def migrate(self):
+        require(self.state.get("phase") == "prepared", "Migration requires a newly prepared target; never retry on partial data")
+        self.maintenance()
+        source, target = self.legacy(), self.primary()
+        source_bootstrap = self._validate_migration_source(source, target)
+        self._fence_migration_source(source)
+        self._dump_and_restore_databases(source, target, source_bootstrap)
         self.verify(target)
         profile = yaml.safe_load((self.directory / STAGED_VALUES).read_text())
         profile["postgresHa"]["active"] = True
