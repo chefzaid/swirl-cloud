@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _parse_iso_dt, _parse_mem_gib, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _parse_mem_gib, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class StorageMixin:
@@ -1049,14 +1049,8 @@ class StorageMixin:
         raw = self._request("GET", "/api/v1/pods")
         rows = []
         unbounded = mem_backed = 0
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, pod in _iter_active_readable_pods(raw):
+            pname = str((pod.get("metadata") or {}).get("name") or "")
             for v in ((pod.get("spec") or {}).get("volumes") or []):
                 if "emptyDir" not in v:
                     continue
