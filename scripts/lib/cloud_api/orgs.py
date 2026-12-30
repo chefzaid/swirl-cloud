@@ -259,6 +259,41 @@ def _org_hyok(ctx, self, method, parts, principal, target_org: str) -> bool:
     return False
 
 
+def _build_auditor_room_bundle(ctx, target_org: str, actor: str, body: dict) -> dict:
+    today_s = datetime.now(timezone.utc).date().isoformat()
+    as_of = str(body.get("as_of") or today_s)
+    next_year = f"{int(as_of[:4]) + 1}-06-01"
+    policies = body.get("policies") or [
+        {"id": "POL-ISP", "title": "Information Security Policy", "version": "2.1", "approved_by": actor, "total_staff": 12, "accepted_staff": 12},
+        {"id": "POL-ACC", "title": "Access Control & MFA Policy", "version": "1.4", "approved_by": actor, "total_staff": 12, "accepted_staff": 12},
+    ]
+    people = body.get("people") or {"leaver_revocation_sla_hours": 4.0, "max_observed_leaver_hours": 1.5, "joiners_trained_pct": 100.0}
+    suppliers = body.get("suppliers") or [
+        {"name": "EU Bare-Metal Datacenter", "data_class": "infrastructure", "certificate": "ISO 27001 + Tier III", "review_due_date": next_year},
+    ]
+    risks = body.get("risks") or [
+        {"id": "RSK-01", "title": "Single-region hardware outage", "owner": actor, "review_due_date": next_year},
+    ]
+    gov = auditor_room.evaluate_governance_registers(
+        as_of=as_of, policies=policies, people=people, suppliers=suppliers, risks=risks,
+    )
+    raw_ctrl = ctx.load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+    bundle = {
+        "schemaVersion": 1,
+        "org_id": target_org,
+        "generated_at": cp.iso(None),
+        "generated_by": actor,
+        "governance": gov,
+        "control_count": len(raw_ctrl.get("controls") or []),
+        "frameworks": raw_ctrl.get("frameworks") or {},
+        "live_compliance": ctx.fetch_live_compliance(),
+    }
+    bundle["manifestSha256"] = _hl.sha256(
+        json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return bundle
+
+
 def _org_auditor_room(ctx, self, method, parts, principal, target_org: str) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -310,40 +345,7 @@ def _org_auditor_room(ctx, self, method, parts, principal, target_org: str) -> b
         return self._send(200, {"qa": ans})
     if len(parts) == 4 and method == "POST":
         plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
-        body = self._read_json()
-        today_s = datetime.now(timezone.utc).date().isoformat()
-        as_of = str(body.get("as_of") or today_s)
-        next_year = f"{int(as_of[:4]) + 1}-06-01"
-        policies = body.get("policies") or [
-            {"id": "POL-ISP", "title": "Information Security Policy", "version": "2.1", "approved_by": actor, "total_staff": 12, "accepted_staff": 12},
-            {"id": "POL-ACC", "title": "Access Control & MFA Policy", "version": "1.4", "approved_by": actor, "total_staff": 12, "accepted_staff": 12},
-        ]
-        people = body.get("people") or {"leaver_revocation_sla_hours": 4.0, "max_observed_leaver_hours": 1.5, "joiners_trained_pct": 100.0}
-        suppliers = body.get("suppliers") or [
-            {"name": "EU Bare-Metal Datacenter", "data_class": "infrastructure", "certificate": "ISO 27001 + Tier III", "review_due_date": next_year},
-        ]
-        risks = body.get("risks") or [
-            {"id": "RSK-01", "title": "Single-region hardware outage", "owner": actor, "review_due_date": next_year},
-        ]
-        gov = auditor_room.evaluate_governance_registers(
-            as_of=as_of, policies=policies, people=people, suppliers=suppliers, risks=risks,
-        )
-        raw_ctrl = ctx.load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
-        live_comp = ctx.fetch_live_compliance()
-        bundle = {
-            "schemaVersion": 1,
-            "org_id": target_org,
-            "generated_at": cp.iso(None),
-            "generated_by": actor,
-            "governance": gov,
-            "control_count": len(raw_ctrl.get("controls") or []),
-            "frameworks": raw_ctrl.get("frameworks") or {},
-            "live_compliance": live_comp,
-        }
-        bundle["manifestSha256"] = _hl.sha256(
-            json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
-        return self._send(200, bundle)
+        return self._send(200, _build_auditor_room_bundle(ctx, target_org, actor, self._read_json()))
     return False
 
 
