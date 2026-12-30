@@ -50,9 +50,17 @@ def _exec_drain_readiness(ctx, self):
     ]
     active_freezes = []
     try:
-        for fr in (plane.list_release_freezes() or []):
-            if fr.get("active"):
-                active_freezes.append({"id": fr.get("id"), "environment": fr.get("environment"), "reason": fr.get("reason")})
+        rows = plane.conn.execute(
+            "SELECT org_id, project_id, env, reason FROM release_freezes ORDER BY set_at DESC"
+        ).fetchall()
+        for fr in rows:
+            active_freezes.append({
+                "id": f"{fr['org_id']}/{fr['project_id']}:{fr['env']}",
+                "org": fr["org_id"],
+                "project": fr["project_id"],
+                "environment": fr["env"],
+                "reason": fr["reason"],
+            })
     except Exception:
         pass
     single_node = len(nodes_list) <= 1
@@ -619,26 +627,7 @@ def _exec_sovereignty_scorecard(ctx, self):
     return self._send(200, {"available": bool(k8s_client.available or prom_base), "generatedAt": ts_iso, "overallScore": overall_sc, "grade": grade, "pillars": pillars})
 
 
-def _exec_dora_metrics(ctx, self):
-    k8s_client, gl_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.prom_base
-    now_dt = datetime.now(timezone.utc)
-    argo_d = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
-    dep_7d = dep_30d = 0
-    for a in (argo_d.get("applications") or []):
-        for h in (a.get("history") or []):
-            dts = str(h.get("deployedAt") or "")
-            if dts:
-                try:
-                    age_d = (now_dt - datetime.fromisoformat(dts.replace("Z", "+00:00"))).total_seconds() / 86400.0
-                    if age_d <= 7.0:
-                        dep_7d += 1
-                    if age_d <= 30.0:
-                        dep_30d += 1
-                except ValueError:
-                    pass
-    deploys_per_day = round(dep_7d / 7.0, 2)
-    df_tier = "Elite" if deploys_per_day >= 1.0 else ("High" if dep_7d >= 1 else ("Medium" if dep_30d >= 1 else "Low"))
-
+def _compute_dora_ci_metrics(gl_client):
     pls = []
     if gl_client.available:
         try:
@@ -664,6 +653,29 @@ def _exec_dora_metrics(ctx, self):
     avg_ci_s = round(sum(durs) / len(durs), 1) if durs else None
     p95_ci_s = round(durs[int(0.95 * (len(durs) - 1))], 1) if durs else None
     lt_tier = "Elite" if (avg_ci_s is not None and avg_ci_s < 3600) else ("High" if (avg_ci_s is not None and avg_ci_s < 86400) else "Medium")
+    return pl_ok, pl_fail, pl_done, cfr_pct, cfr_tier, durs, avg_ci_s, p95_ci_s, lt_tier
+
+
+def _exec_dora_metrics(ctx, self):
+    k8s_client, gl_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.prom_base
+    now_dt = datetime.now(timezone.utc)
+    argo_d = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
+    dep_7d = dep_30d = 0
+    for a in (argo_d.get("applications") or []):
+        for h in (a.get("history") or []):
+            dts = str(h.get("deployedAt") or "")
+            if dts:
+                try:
+                    age_d = (now_dt - datetime.fromisoformat(dts.replace("Z", "+00:00"))).total_seconds() / 86400.0
+                    if age_d <= 7.0:
+                        dep_7d += 1
+                    if age_d <= 30.0:
+                        dep_30d += 1
+                except ValueError:
+                    pass
+    deploys_per_day = round(dep_7d / 7.0, 2)
+    df_tier = "Elite" if deploys_per_day >= 1.0 else ("High" if dep_7d >= 1 else ("Medium" if dep_30d >= 1 else "Low"))
+    pl_ok, pl_fail, pl_done, cfr_pct, cfr_tier, durs, avg_ci_s, p95_ci_s, lt_tier = _compute_dora_ci_metrics(gl_client)
 
     slo_vals, rec_p95 = [], None
     if prom_base:
