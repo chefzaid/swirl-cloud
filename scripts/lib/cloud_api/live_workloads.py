@@ -495,36 +495,43 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
     return handler(ctx, self, method, parsed, parts, principal) if handler else False
 
 
+def _collect_pvc_prom_maps(ctx) -> tuple[dict, dict, dict, dict, dict]:
+    if not ctx.prom_base:
+        return {}, {}, {}, {}, {}
+
+    def _pvc_map(expr):
+        out = {}
+        for r in (ctx.query_prom_instant(expr) or []):
+            m = r.get("metric") or {}
+            ns_k, nm_k = str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or "")
+            if ns_k and nm_k:
+                try:
+                    v = prom_val(r)
+                    if v == v:
+                        out[(ns_k, nm_k)] = v
+                except (ValueError, TypeError):
+                    pass
+        return out
+
+    try:
+        return (
+            _pvc_map("kubelet_volume_stats_used_bytes"),
+            _pvc_map("kubelet_volume_stats_capacity_bytes"),
+            _pvc_map("kubelet_volume_stats_inodes_used"),
+            _pvc_map("kubelet_volume_stats_inodes"),
+            _pvc_map("swirl_cloud_capacity:volume_days_until_full"),
+        )
+    except Exception:
+        return {}, {}, {}, {}, {}
+
+
 def _wl_storage_pvcs(ctx, self, method, parsed, parts, principal) -> bool:
     if not (parsed.path == "/v1/live/storage/pvcs" and method == "GET"):
         return False
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
     pvcs_raw = bk.get("pvcs") or []
-    used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = {}, {}, {}, {}, {}
-    if prom_base:
-        try:
-            def _pvc_map(expr):
-                out = {}
-                for r in (ctx.query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    ns_k, nm_k = str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or "")
-                    if ns_k and nm_k:
-                        try:
-                            v = prom_val(r)
-                            if v == v:
-                                out[(ns_k, nm_k)] = v
-                        except (ValueError, TypeError):
-                            pass
-                return out
-
-            used_b_map = _pvc_map("kubelet_volume_stats_used_bytes")
-            cap_b_map = _pvc_map("kubelet_volume_stats_capacity_bytes")
-            ino_u_map = _pvc_map("kubelet_volume_stats_inodes_used")
-            ino_t_map = _pvc_map("kubelet_volume_stats_inodes")
-            days_map = _pvc_map("swirl_cloud_capacity:volume_days_until_full")
-        except Exception:
-            pass
+    used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = _collect_pvc_prom_maps(ctx)
 
     def _build_pvc_row(pns, pnm, *, storage_class="", capacity="", can_snapshot=False):
         ub, cb = used_b_map.get((pns, pnm)), cap_b_map.get((pns, pnm))
