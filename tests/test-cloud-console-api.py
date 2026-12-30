@@ -1396,6 +1396,7 @@ const sandbox = {
   document: {
     documentElement: new MockNode("html"),
     createElement: (tag) => new MockNode(tag),
+    createElementNS: (_ns, tag) => new MockNode(tag),
     createTextNode: (t) => { const n = new MockNode("#text"); n.textContent = String(t); return n; },
     getElementById: () => new MockNode("div"),
     querySelector: () => new MockNode("div"),
@@ -1411,7 +1412,22 @@ vm.runInContext(code.replace(/boot\(\);\s*$/, "\n"), ctx);
 vm.runInContext(`(async () => {
   const errs = [];
   let cur = "";
-  apiRequest = async () => ({ available: true, summary: {} });
+  state.me = { actor: "admin@swirlit.dev", role: "admin", live_k8s: true, live_gitlab: true, live_keycloak: true, live_vault: true };
+  state.org = "swirl"; state.project = "default";
+  state.directory = [{ org_id: "swirl", name: "Swirl", projects: [{ project_id: "default", name: "Default" }] }];
+  state.sizes = { vm: [], postgres: [], valkey: [], kubernetes: [], bucket: [], network: [], loadbalancer: [], firewall: [], volume: [], public_ip: [] };
+  state.regions = { "eu-west-1": { name: "EU West", country: "FR", zones: ["a"] } };
+  state.images = {}; state.resources = []; state.deletedResources = []; state.approvals = [];
+  state.docsSections = []; state.docsArticles = []; state.sshKeys = [];
+  apiRequest = async () => ({
+    available: true, summary: {}, items: [], applications: [], deployments: [], statefulSets: [], daemonSets: [],
+    pods: [], nodes: [], groups: [], users: [], roles: [], projects: [], pipelines: [], domains: [], namespaces: [],
+    articles: [], sections: [], controls: [], sizes: {}, modules: [], alerts: [], silences: [], rules: [], checks: [],
+    metrics: {}, series: [], filesystems: [], nvmeDrives: [], thermals: {}, policies: [], namespaceSummary: [],
+    ingresses: [], certificates: [], services: [], cronJobs: [], images: [], backups: [], snapshots: [], pvcs: [],
+    volumes: [], events: [], configMaps: [], families: [], workloads: [], hosts: [], endpoints: [], entries: [],
+    invoices: [], recommendations: [], channels: [], webhooks: [], jobs: [], releases: [], packs: [],
+  });
   const __origErr = renderActionableError;
   renderActionableError = (e) => { errs.push("RENDER " + cur + ": " + (e && e.name) + ": " + (e && e.message)); return __origErr(e); };
   for (const item of DIAGNOSTICS_HUB_CATALOG) {
@@ -1422,7 +1438,24 @@ vm.runInContext(`(async () => {
       await Promise.resolve(); await Promise.resolve();
     } catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
   }
-  console.log(JSON.stringify({ tested: DIAGNOSTICS_HUB_CATALOG.length, errs }));
+  const viewNames = [
+    "overview", "live-cluster", "live-iam", "directory", "resources", "topology", "firewalls", "vpn",
+    "storage-drains", "vmware", "org-exit", "snapshots", "peerings", "hosts", "apps", "config-webhooks",
+    "dev-studio", "ai-hub", "finops", "approvals", "keys", "compliance", "security-trust", "partner",
+    "audit", "transparency", "regions", "docs", "recycle",
+  ];
+  for (const v of viewNames) {
+    cur = "view:" + v; state.view = v;
+    try { renderView(); await Promise.resolve(); await Promise.resolve(); }
+    catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
+  }
+  const liveTabs = ["apps360", "workloads", "routing", "argocd", "db-access", "backups", "security", "cves", "observability", "alerts", "finops", "host", "gitlab", "events", "console"];
+  for (const tab of liveTabs) {
+    cur = "liveTab:" + tab; state.view = "live-cluster"; state.liveTab = tab;
+    try { renderView(); await Promise.resolve(); await Promise.resolve(); }
+    catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
+  }
+  console.log(JSON.stringify({ tested: DIAGNOSTICS_HUB_CATALOG.length, views: viewNames.length, tabs: liveTabs.length, errs }));
 })();`, ctx);
 """
         proc = _subprocess.run(
@@ -1430,7 +1463,9 @@ vm.runInContext(`(async () => {
         )
         res = json.loads(proc.stdout.strip().splitlines()[-1])
         self.assertGreaterEqual(res["tested"], 600)
-        self.assertEqual([], res["errs"], f"Diagnostics Hub modal runtime errors: {res['errs'][:10]}")
+        self.assertGreaterEqual(res["views"], 29)
+        self.assertGreaterEqual(res["tabs"], 15)
+        self.assertEqual([], res["errs"], f"Console runtime errors: {res['errs'][:10]}")
 
 
 if __name__ == "__main__":
