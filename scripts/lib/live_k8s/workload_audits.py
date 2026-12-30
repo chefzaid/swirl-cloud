@@ -280,6 +280,51 @@ class WorkloadAuditsMixin:
             "pods": issues[:150],
         })
 
+    @staticmethod
+    def _evaluate_workload_probe_record(ns: str, kind: str, item: dict[str, Any]) -> tuple[dict[str, Any], bool, bool, bool, bool] | None:
+        meta = item.get("metadata") or {}
+        name = str(meta.get("name") or "")
+        spec = item.get("spec") or {}
+        replicas = int(spec.get("replicas") or 0) if kind != "DaemonSet" else 1
+        pod_spec = (spec.get("template") or {}).get("spec") or {}
+        containers = pod_spec.get("containers") or []
+        if not containers:
+            return None
+        has_readiness = all(bool(c.get("readinessProbe")) for c in containers)
+        has_liveness = all(bool(c.get("livenessProbe")) for c in containers)
+        has_startup = any(bool(c.get("startupProbe")) for c in containers)
+        has_prestop = any(bool(((c.get("lifecycle") or {}).get("preStop"))) for c in containers)
+        grace = int(pod_spec.get("terminationGracePeriodSeconds") or 30)
+        gaps: list[str] = []
+        pts = 100
+        if not has_readiness:
+            gaps.append("missing readinessProbe")
+            pts -= 40
+        if not has_liveness:
+            gaps.append("missing livenessProbe")
+            pts -= 30
+        if not has_prestop:
+            gaps.append("no preStop hook")
+            pts -= 10
+        is_single_prod = (ns == "apps" and kind == "Deployment" and replicas == 1)
+        if is_single_prod:
+            gaps.append("prod single-replica")
+            pts -= 15
+        record = {
+            "namespace": ns,
+            "kind": kind,
+            "name": name,
+            "replicas": replicas,
+            "hasReadiness": has_readiness,
+            "hasLiveness": has_liveness,
+            "hasStartup": has_startup,
+            "hasPreStop": has_prestop,
+            "terminationGraceSeconds": grace,
+            "reliabilityScore": max(0, pts),
+            "gaps": gaps,
+        }
+        return record, not has_readiness, not has_liveness, not has_prestop, is_single_prod
+
     def audit_workload_probes(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica prod risk."""
         if not self.available:
@@ -302,56 +347,18 @@ class WorkloadAuditsMixin:
             except LiveK8sError:
                 continue
             for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
+                ns = str((item.get("metadata") or {}).get("namespace") or "")
+                if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
                     continue
-                if ns_filter and ns != ns_filter:
+                evaluated = self._evaluate_workload_probe_record(ns, kind, item)
+                if evaluated is None:
                     continue
-                name = str(meta.get("name") or "")
-                spec = item.get("spec") or {}
-                replicas = int(spec.get("replicas") or 0) if kind != "DaemonSet" else 1
-                pod_spec = (spec.get("template") or {}).get("spec") or {}
-                containers = pod_spec.get("containers") or []
-                if not containers:
-                    continue
-                has_readiness = all(bool(c.get("readinessProbe")) for c in containers)
-                has_liveness = all(bool(c.get("livenessProbe")) for c in containers)
-                has_startup = any(bool(c.get("startupProbe")) for c in containers)
-                has_prestop = any(bool(((c.get("lifecycle") or {}).get("preStop"))) for c in containers)
-                grace = int(pod_spec.get("terminationGracePeriodSeconds") or 30)
-                gaps: list[str] = []
-                pts = 100
-                if not has_readiness:
-                    gaps.append("missing readinessProbe")
-                    pts -= 40
-                    miss_readiness += 1
-                if not has_liveness:
-                    gaps.append("missing livenessProbe")
-                    pts -= 30
-                    miss_liveness += 1
-                if not has_prestop:
-                    gaps.append("no preStop hook")
-                    pts -= 10
-                    miss_prestop += 1
-                is_single_prod = (ns == "apps" and kind == "Deployment" and replicas == 1)
-                if is_single_prod:
-                    gaps.append("prod single-replica")
-                    pts -= 15
-                    single_prod += 1
-                rows.append({
-                    "namespace": ns,
-                    "kind": kind,
-                    "name": name,
-                    "replicas": replicas,
-                    "hasReadiness": has_readiness,
-                    "hasLiveness": has_liveness,
-                    "hasStartup": has_startup,
-                    "hasPreStop": has_prestop,
-                    "terminationGraceSeconds": grace,
-                    "reliabilityScore": max(0, pts),
-                    "gaps": gaps,
-                })
+                rec, m_r, m_l, m_p, s_p = evaluated
+                miss_readiness += int(m_r)
+                miss_liveness += int(m_l)
+                miss_prestop += int(m_p)
+                single_prod += int(s_p)
+                rows.append(rec)
         rows.sort(key=lambda x: (x["reliabilityScore"], x["namespace"], x["name"]))
         avg_score = round(sum(r["reliabilityScore"] for r in rows) / len(rows), 1) if rows else 100.0
         return _ok_resp({
