@@ -219,6 +219,34 @@ def _exec_sre_handover(ctx, self):
     })
 
 
+def _render_executive_report_markdown(ts_iso: str, sections: dict) -> str:
+    cl, dl = sections["cluster"], sections["deliveryAndSlo"]
+    sc, ob = sections["securityAndTrust"], sections["observabilityAndControlPlane"]
+    es_docs_txt = f"{ob['elasticsearchDocs']:,}" if ob["elasticsearchDocs"] is not None else "—"
+    md_lines = [
+        "# Swirl Cloud — Executive Platform Health & Sovereignty Report", "",
+        f"**Generated:** `{ts_iso}` · **OpenAPI Surface:** `{len((openapi_spec() or {}).get('paths') or {})} endpoints`", "",
+        "## 1. Cluster Compute & Workload Health",
+        f"- **Kubernetes Nodes:** {cl['nodesReady']}/{cl['nodesTotal']} Ready",
+        f"- **Running Pods:** {cl['podsRunning']}/{cl['podsTotal']} (OOMKills: {cl['oomKills']}, CrashLoops: {cl['crashLoops']})",
+        f"- **Host Compute Utilization:** CPU `{cl['cpuUtilizationPct'] if cl['cpuUtilizationPct'] is not None else '—'}%` · Memory `{cl['memoryUtilizationPct'] if cl['memoryUtilizationPct'] is not None else '—'}%`", "",
+        "## 2. GitOps Delivery & SRE SLO Availability",
+        f"- **Argo CD GitOps Fleet:** {dl['argocdAppsHealthy']}/{dl['argocdAppsTotal']} Synced & Healthy",
+        f"- **6h Synthetic HTTPS SLO (>=99.5%):** {dl['slo6hMeetingTarget']}/{dl['slo6hTotal']} endpoints meeting objective",
+        f"- **GitLab CI Runner Throughput (24h):** {dl['ciJobs24h'] if dl['ciJobs24h'] is not None else '—'} jobs executed", "",
+        "## 3. Security, Supply Chain & Vault KMS Posture",
+        f"- **Pod Security Standards (PSS-Restricted):** `{sc['pssCompliancePct'] if sc['pssCompliancePct'] is not None else '—'}%` workloads fully hardened",
+        f"- **Container Digest Pinning:** `{sc['imagesDigestPinned']}/{sc['imagesUniqueTotal']}` unique images pinned by `@sha256:`",
+        f"- **Vault KMS & ESO:** Vault `{'UNSEALED' if sc['vaultUnsealed'] else 'Check'}` · ExternalSecrets `{sc['externalSecretsReady']}/{sc['externalSecretsTotal']}` Ready · 24h ESO syncs `{sc['esoSyncCalls24h'] if sc['esoSyncCalls24h'] is not None else '—'}` (`{sc['esoSyncErrors24h']}` errors)",
+        f"- **TLS & Host Hardening:** Earliest HTTPS cert expiry `{sc['earliestHttpsCertDays'] if sc['earliestHttpsCertDays'] is not None else '—'}d` · Lynis index `{sc['lynisHardeningIndex'] if sc['lynisHardeningIndex'] is not None else '—'}/100`", "",
+        "## 4. Observability, Logging & Control Plane",
+        f"- **Prometheus Scrape Targets:** `{ob['prometheusTargetsUp'] if ob['prometheusTargetsUp'] is not None else '—'}/{ob['prometheusTargetsTotal'] if ob['prometheusTargetsTotal'] is not None else '—'}` UP",
+        f"- **Centralized Logging:** Elasticsearch `{es_docs_txt}` indexed docs · Fluent Bit `{ob['fluentbitRecordsPerSec'] if ob['fluentbitRecordsPerSec'] is not None else '—'}` rec/s",
+        f"- **CoreDNS Control Plane:** `{ob['corednsQueriesPerSec'] if ob['corednsQueriesPerSec'] is not None else '—'}` req/s · `{ob['corednsServfail1h']}` SERVFAIL (1h)",
+    ]
+    return "\n".join(md_lines) + "\n"
+
+
 def _exec_executive_report(ctx, self):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     ts_iso = utc_now_iso()
@@ -288,30 +316,12 @@ def _exec_executive_report(ctx, self):
             "corednsServfail1h": int(round(dns_sf)) if dns_sf is not None else 0,
         },
     }
-    cl, dl, sc, ob = sections["cluster"], sections["deliveryAndSlo"], sections["securityAndTrust"], sections["observabilityAndControlPlane"]
-    es_docs_txt = f"{ob['elasticsearchDocs']:,}" if ob["elasticsearchDocs"] is not None else "—"
-    md_lines = [
-        "# Swirl Cloud — Executive Platform Health & Sovereignty Report", "",
-        f"**Generated:** `{ts_iso}` · **OpenAPI Surface:** `{len((openapi_spec() or {}).get('paths') or {})} endpoints`", "",
-        "## 1. Cluster Compute & Workload Health",
-        f"- **Kubernetes Nodes:** {cl['nodesReady']}/{cl['nodesTotal']} Ready",
-        f"- **Running Pods:** {cl['podsRunning']}/{cl['podsTotal']} (OOMKills: {cl['oomKills']}, CrashLoops: {cl['crashLoops']})",
-        f"- **Host Compute Utilization:** CPU `{cl['cpuUtilizationPct'] if cl['cpuUtilizationPct'] is not None else '—'}%` · Memory `{cl['memoryUtilizationPct'] if cl['memoryUtilizationPct'] is not None else '—'}%`", "",
-        "## 2. GitOps Delivery & SRE SLO Availability",
-        f"- **Argo CD GitOps Fleet:** {dl['argocdAppsHealthy']}/{dl['argocdAppsTotal']} Synced & Healthy",
-        f"- **6h Synthetic HTTPS SLO (>=99.5%):** {dl['slo6hMeetingTarget']}/{dl['slo6hTotal']} endpoints meeting objective",
-        f"- **GitLab CI Runner Throughput (24h):** {dl['ciJobs24h'] if dl['ciJobs24h'] is not None else '—'} jobs executed", "",
-        "## 3. Security, Supply Chain & Vault KMS Posture",
-        f"- **Pod Security Standards (PSS-Restricted):** `{sc['pssCompliancePct'] if sc['pssCompliancePct'] is not None else '—'}%` workloads fully hardened",
-        f"- **Container Digest Pinning:** `{sc['imagesDigestPinned']}/{sc['imagesUniqueTotal']}` unique images pinned by `@sha256:`",
-        f"- **Vault KMS & ESO:** Vault `{'UNSEALED' if sc['vaultUnsealed'] else 'Check'}` · ExternalSecrets `{sc['externalSecretsReady']}/{sc['externalSecretsTotal']}` Ready · 24h ESO syncs `{sc['esoSyncCalls24h'] if sc['esoSyncCalls24h'] is not None else '—'}` (`{sc['esoSyncErrors24h']}` errors)",
-        f"- **TLS & Host Hardening:** Earliest HTTPS cert expiry `{sc['earliestHttpsCertDays'] if sc['earliestHttpsCertDays'] is not None else '—'}d` · Lynis index `{sc['lynisHardeningIndex'] if sc['lynisHardeningIndex'] is not None else '—'}/100`", "",
-        "## 4. Observability, Logging & Control Plane",
-        f"- **Prometheus Scrape Targets:** `{ob['prometheusTargetsUp'] if ob['prometheusTargetsUp'] is not None else '—'}/{ob['prometheusTargetsTotal'] if ob['prometheusTargetsTotal'] is not None else '—'}` UP",
-        f"- **Centralized Logging:** Elasticsearch `{es_docs_txt}` indexed docs · Fluent Bit `{ob['fluentbitRecordsPerSec'] if ob['fluentbitRecordsPerSec'] is not None else '—'}` rec/s",
-        f"- **CoreDNS Control Plane:** `{ob['corednsQueriesPerSec'] if ob['corednsQueriesPerSec'] is not None else '—'}` req/s · `{ob['corednsServfail1h']}` SERVFAIL (1h)",
-    ]
-    return self._send(200, {"available": bool(k8s_client.available or prom_base), "generatedAt": ts_iso, "sections": sections, "markdown": "\n".join(md_lines) + "\n"})
+    return self._send(200, {
+        "available": bool(k8s_client.available or prom_base),
+        "generatedAt": ts_iso,
+        "sections": sections,
+        "markdown": _render_executive_report_markdown(ts_iso, sections),
+    })
 
 
 def _exec_cluster_density(ctx, self):
