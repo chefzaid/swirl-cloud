@@ -190,10 +190,8 @@ def _prom_host_network_interface_errors_and_drops(ctx, parsed):
 
 
 def _prom_host_cpu_iowait_ratio_watch(ctx, parsed):
-    def _cm(mode):
-        expr = f'sum(rate(node_cpu_seconds_total{{mode="{mode}"}}[5m])) / sum(rate(node_cpu_seconds_total[5m])) * 100'
-        res = ctx.query_prom_instant(expr) or []
-        return round(prom_val(res[0]), 2) if res else 0.0
+    def _cm(mode: str) -> float:
+        return ctx.prom_num(f'sum(rate(node_cpu_seconds_total{{mode="{mode}"}}[5m])) / sum(rate(node_cpu_seconds_total[5m])) * 100', 2)
 
     u_p, s_p, io_p, id_p = _cm("user"), _cm("system"), _cm("iowait"), _cm("idle")
     return {
@@ -215,8 +213,7 @@ def _prom_host_cpu_iowait_ratio_watch(ctx, parsed):
 
 def _prom_host_memory_allocator(ctx, parsed):
     def _mg(metric: str) -> float:
-        r = ctx.query_prom_instant(f"sum(node_memory_{metric}_bytes)") or []
-        return round(prom_val(r[0]) / 1073741824.0, 2) if r else 0.0
+        return ctx.prom_num(f"sum(node_memory_{metric}_bytes)", 2, 1073741824.0)
 
     anon, cached, bufs = _mg("AnonPages"), _mg("Cached"), _mg("Buffers")
     slab, srec, sunr = _mg("Slab"), _mg("SReclaimable"), _mg("SUnreclaim")
@@ -247,8 +244,7 @@ def _prom_host_memory_allocator(ctx, parsed):
 
 def _prom_host_kernel_pressure(ctx, parsed):
     def _qp(expr: str) -> float:
-        r = ctx.query_prom_instant(expr) or []
-        return round(max(0.0, prom_val(r[0])), 3) if r else 0.0
+        return max(0.0, ctx.prom_num(expr, 3))
 
     cpu_some = _qp("sum(rate(node_pressure_cpu_waiting_seconds_total[5m])) * 100")
     mem_some = _qp("sum(rate(node_pressure_memory_waiting_seconds_total[5m])) * 100")
@@ -277,8 +273,7 @@ def _prom_host_kernel_pressure(ctx, parsed):
 
 def _prom_host_tcp_errors(ctx, parsed):
     def _qnum(expr: str) -> float:
-        res_q = ctx.query_prom_instant(expr) or []
-        return round(max(0.0, prom_val(res_q[0])), 1) if res_q else 0.0
+        return max(0.0, ctx.prom_num(expr, 1))
 
     retrans = _qnum("sum(increase(node_netstat_Tcp_RetransSegs[1h]))")
     out_segs = _qnum("sum(increase(node_netstat_Tcp_OutSegs[1h]))")
@@ -313,9 +308,9 @@ def _prom_host_tcp_errors(ctx, parsed):
 
 
 def _prom_host_memory_breakdown(ctx, parsed):
-    def _mb_g(metric):
-        rq = ctx.query_prom_instant(f"sum({metric})") or []
-        return round(prom_val(rq[0]) / (1024.0 ** 3), 2) if rq else None
+    def _mb_g(metric: str):
+        v = ctx.prom_scalar(f"sum({metric})")
+        return round(v / (1024.0 ** 3), 2) if v is not None else None
 
     tot = _mb_g("node_memory_MemTotal_bytes") or 0.0
     avail = _mb_g("node_memory_MemAvailable_bytes") or 0.0
