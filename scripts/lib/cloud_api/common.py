@@ -157,6 +157,18 @@ def _strict_float(body, key, default=None, *, required=False):
     return out
 
 
+def opt_round(val: float | None, ndigits: int = 2, *, scale: float = 1.0) -> float | None:
+    """Round an optional float (optionally scaled), preserving None."""
+    if val is None:
+        return None
+    return round(val * scale, ndigits) if scale != 1.0 else round(val, ndigits)
+
+
+def opt_int(val: float | None) -> int | None:
+    """Round an optional float to int, preserving None."""
+    return int(round(val)) if val is not None else None
+
+
 def prom_val(row: Any, default: float = 0.0) -> float:
     """Extract a finite float value from a Prometheus instant-vector row (NaN/Inf-safe)."""
     try:
@@ -164,6 +176,45 @@ def prom_val(row: Any, default: float = 0.0) -> float:
     except (KeyError, IndexError, TypeError, ValueError):
         return default
     return val if math.isfinite(val) else default
+
+
+def prom_rows_map(
+    rows: Any,
+    label: str | tuple[str, ...],
+    *,
+    scale: float = 1.0,
+    div: float = 1.0,
+    ndigits: int | None = None,
+    as_int: bool = False,
+    round_int: bool = False,
+    non_empty: bool = False,
+) -> dict[Any, Any]:
+    """Map Prometheus instant-vector rows by metric[label] (or tuple of labels) with optional scaling/rounding."""
+    out: dict[Any, Any] = {}
+    multi = isinstance(label, tuple)
+    for row in (rows or []):
+        metric = row.get("metric") or {}
+        if multi:
+            key: Any = tuple(str(metric.get(lb) or "") for lb in label)
+            if non_empty and not all(key):
+                continue
+        else:
+            raw_key = metric.get(label)
+            if non_empty and not raw_key:
+                continue
+            key = str(raw_key or "")
+        val = prom_val(row)
+        if scale != 1.0:
+            val *= scale
+        if div != 1.0:
+            val /= div
+        if as_int:
+            out[key] = int(round(val)) if round_int else int(val)
+        elif ndigits is not None:
+            out[key] = round(val, ndigits)
+        else:
+            out[key] = val
+    return out
 
 
 @dataclass
@@ -241,6 +292,36 @@ class RouteContext:
         """Query an instant scalar PromQL expression and return a finite int or 0 (NaN/Inf-safe)."""
         val = self.prom_scalar_zero(expr)
         return int(round(val)) if round_nearest else int(val)
+
+    def prom_label_map(
+        self,
+        expr: str,
+        label: str | tuple[str, ...],
+        *,
+        scale: float = 1.0,
+        div: float = 1.0,
+        ndigits: int | None = None,
+        as_int: bool = False,
+        round_int: bool = False,
+        non_empty: bool = False,
+    ) -> dict[Any, Any]:
+        """Query an instant PromQL vector and map metric[label] -> scaled/rounded/int value."""
+        return prom_rows_map(
+            self.query_prom_instant(expr),
+            label,
+            scale=scale,
+            div=div,
+            ndigits=ndigits,
+            as_int=as_int,
+            round_int=round_int,
+            non_empty=non_empty,
+        )
+
+    def k8s_summary(self, method_name: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Call a live_k8s_ops method when available and return its summary dict."""
+        if not self.k8s_client.available:
+            return {}
+        return (getattr(self.k8s_client, method_name)(*args, **kwargs) or {}).get("summary") or {}
 
     def prom_node_num(
         self,
