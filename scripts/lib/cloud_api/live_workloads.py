@@ -2356,30 +2356,27 @@ def _prom_routing_slow_endpoints(ctx, parsed):
     }
 
 
-def _prom_routing_traffic(ctx, parsed):
-    win = (parse_qs(parsed.query).get("window", ["1h"])[0] or "1h").strip().lower()
-    if win not in ("1h", "6h", "24h"):
-        win = "1h"
+def _parse_traefik_service_name(raw_svc):
+    clean = str(raw_svc or "").split("@", 1)[0]
+    parts_s = clean.split("-")
+    ns_found, rest = "", clean
+    for n in sorted(live_k8s_ops.READABLE_NAMESPACES, key=len, reverse=True):
+        if clean.startswith(f"{n}-"):
+            ns_found, rest = n, clean[len(n) + 1:]
+            break
+    port_s = ""
+    if "-" in rest and rest.rsplit("-", 1)[1].isdigit():
+        rest, port_s = rest.rsplit("-", 1)
+    return ns_found or (parts_s[0] if parts_s else ""), rest, port_s
 
-    def _parse_traefik_svc(raw_svc):
-        clean = str(raw_svc or "").split("@", 1)[0]
-        parts_s = clean.split("-")
-        ns_found, rest = "", clean
-        for n in sorted(live_k8s_ops.READABLE_NAMESPACES, key=len, reverse=True):
-            if clean.startswith(f"{n}-"):
-                ns_found, rest = n, clean[len(n) + 1:]
-                break
-        port_s = ""
-        if "-" in rest and rest.rsplit("-", 1)[1].isdigit():
-            rest, port_s = rest.rsplit("-", 1)
-        return ns_found or (parts_s[0] if parts_s else ""), rest, port_s
 
+def _accumulate_traefik_traffic(ctx, win):
     svc_map = {}
 
     def _rec(raw_svc):
         r = svc_map.get(raw_svc)
         if r is None:
-            ns_s, nm_s, pt_s = _parse_traefik_svc(raw_svc)
+            ns_s, nm_s, pt_s = _parse_traefik_service_name(raw_svc)
             r = {
                 "traefikService": raw_svc, "namespace": ns_s, "serviceName": nm_s, "port": pt_s,
                 "rps5m": 0.0, "requestsWindow": 0, "count2xx": 0, "count3xx": 0, "count4xx": 0,
@@ -2412,6 +2409,14 @@ def _prom_routing_traffic(ctx, parsed):
         s = str((row.get("metric") or {}).get("service") or "")
         if s:
             _rec(s)["p95LatencyMs"] = round(prom_val(row), 1)
+    return svc_map
+
+
+def _prom_routing_traffic(ctx, parsed):
+    win = (parse_qs(parsed.query).get("window", ["1h"])[0] or "1h").strip().lower()
+    if win not in ("1h", "6h", "24h"):
+        win = "1h"
+    svc_map = _accumulate_traefik_traffic(ctx, win)
     services_out = []
     for rec in svc_map.values():
         tot = rec["requestsWindow"]
