@@ -99,6 +99,57 @@ def resolve_team(
     return team
 
 
+def _aggregate_team_direct_costs(
+    workloads: list[dict],
+    *,
+    app_owners: dict[str, str] | None,
+    owner_to_team: dict[str, str] | None,
+    namespace_teams: dict[str, str] | None,
+) -> tuple[dict[str, Decimal], dict[str, dict[str, Decimal]], dict[str, dict[str, Decimal]]]:
+    direct_by_team: dict[str, Decimal] = {}
+    by_team_env: dict[str, dict[str, Decimal]] = {}
+    by_team_app: dict[str, dict[str, Decimal]] = {}
+    for w in workloads:
+        direct = _dec(w.get("direct_monthly_cost", 0))
+        team = resolve_team(w, app_owners=app_owners, owner_to_team=owner_to_team, namespace_teams=namespace_teams)
+        env = str(w.get("environment") or "platform").strip()
+        app = str(w.get("workload") or w.get("application") or "unknown").strip()
+        direct_by_team[team] = direct_by_team.get(team, Decimal(0)) + direct
+        by_team_env.setdefault(team, {})[env] = by_team_env.get(team, {}).get(env, Decimal(0)) + direct
+        by_team_app.setdefault(team, {})[app] = by_team_app.get(team, {}).get(app, Decimal(0)) + direct
+    return direct_by_team, by_team_env, by_team_app
+
+
+def _build_team_entries(
+    allocated_totals: dict[str, Decimal],
+    direct_by_team: dict[str, Decimal],
+    by_team_env: dict[str, dict[str, Decimal]],
+    by_team_app: dict[str, dict[str, Decimal]],
+    *,
+    platform_total: Decimal,
+    team_departments: dict[str, str] | None,
+    currency: str,
+) -> list[dict]:
+    teams_out = []
+    for team in sorted(allocated_totals.keys()):
+        direct_val = _round_cents(direct_by_team.get(team, Decimal(0)))
+        total_val = allocated_totals[team]
+        overhead_val = _round_cents(total_val - direct_val)
+        share_pct = float((total_val / platform_total * Decimal(100)).quantize(CENT)) if platform_total > 0 else 0.0
+        teams_out.append({
+            "team": team,
+            "department": (team_departments or {}).get(team, team),
+            "currency": currency,
+            "direct_monthly_cost": float(direct_val),
+            "allocated_overhead_cost": float(overhead_val),
+            "total_monthly_cost": float(total_val),
+            "share_percent": share_pct,
+            "by_environment": {k: float(_round_cents(v)) for k, v in sorted(by_team_env.get(team, {}).items())},
+            "by_application": {k: float(_round_cents(v)) for k, v in sorted(by_team_app.get(team, {}).items())},
+        })
+    return teams_out
+
+
 def compute_team_showback(
     *,
     node_monthly_costs: dict[str, float | str | Decimal],
@@ -127,27 +178,11 @@ def compute_team_showback(
     shared_total = sum((_dec(v) for v in (shared_monthly_costs or {}).values()), Decimal(0))
     platform_total = _round_cents(node_total + shared_total)
 
-    direct_by_team: dict[str, Decimal] = {}
-    by_team_env: dict[str, dict[str, Decimal]] = {}
-    by_team_app: dict[str, dict[str, Decimal]] = {}
-
-    for w in workloads:
-        direct = _dec(w.get("direct_monthly_cost", 0))
-        team = resolve_team(
-            w,
-            app_owners=app_owners,
-            owner_to_team=owner_to_team,
-            namespace_teams=namespace_teams,
-        )
-        env = str(w.get("environment") or "platform").strip()
-        app = str(w.get("workload") or w.get("application") or "unknown").strip()
-        direct_by_team[team] = direct_by_team.get(team, Decimal(0)) + direct
-        by_team_env.setdefault(team, {})[env] = by_team_env.get(team, {}).get(env, Decimal(0)) + direct
-        by_team_app.setdefault(team, {})[app] = by_team_app.get(team, {}).get(app, Decimal(0)) + direct
-
+    direct_by_team, by_team_env, by_team_app = _aggregate_team_direct_costs(
+        workloads, app_owners=app_owners, owner_to_team=owner_to_team, namespace_teams=namespace_teams,
+    )
     direct_sum = sum(direct_by_team.values(), Decimal(0))
     if direct_sum > node_total:
-        # Scale down direct workload costs if inputs exceeded node cost so idle stays >= 0 and totals reconcile
         scale = (node_total / direct_sum) if node_total > 0 else Decimal(0)
         direct_by_team = {t: v * scale for t, v in direct_by_team.items()}
         direct_sum = node_total
@@ -171,24 +206,10 @@ def compute_team_showback(
         by_team_env.setdefault("platform", {})
         by_team_app.setdefault("platform", {})
 
-    teams_out = []
-    for team in sorted(allocated_totals.keys()):
-        direct_val = _round_cents(direct_by_team.get(team, Decimal(0)))
-        total_val = allocated_totals[team]
-        overhead_val = _round_cents(total_val - direct_val)
-        share_pct = float((total_val / platform_total * Decimal(100)).quantize(CENT)) if platform_total > 0 else 0.0
-        teams_out.append({
-            "team": team,
-            "department": (team_departments or {}).get(team, team),
-            "currency": currency,
-            "direct_monthly_cost": float(direct_val),
-            "allocated_overhead_cost": float(overhead_val),
-            "total_monthly_cost": float(total_val),
-            "share_percent": share_pct,
-            "by_environment": {k: float(_round_cents(v)) for k, v in sorted(by_team_env.get(team, {}).items())},
-            "by_application": {k: float(_round_cents(v)) for k, v in sorted(by_team_app.get(team, {}).items())},
-        })
-
+    teams_out = _build_team_entries(
+        allocated_totals, direct_by_team, by_team_env, by_team_app,
+        platform_total=platform_total, team_departments=team_departments, currency=currency,
+    )
     sum_of_teams = _round_cents(sum((_dec(t["total_monthly_cost"]) for t in teams_out), Decimal(0)))
     return {
         "currency": currency,
