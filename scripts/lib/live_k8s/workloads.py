@@ -17,6 +17,46 @@ import cloud_validation
 from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
 
 
+_LOG_FATAL_RE = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
+_LOG_ERROR_RE = re.compile(r"\b(error|exception|traceback|failed|failure|unhandled|econnrefused|connection refused|status[=:\s]+5\d\d)\b", re.I)
+_LOG_ZERO_ERR_RE = re.compile(r"\b(0\s+errors?|errors?\s*[=:]\s*0|err\s*[=:]\s*nil)\b", re.I)
+_LOG_WARN_RE = re.compile(r"\b(warn|warning|timeout|timed out|retrying|throttl)\b", re.I)
+_LOG_TS_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
+_LOG_UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
+_LOG_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
+_LOG_HEX_RE = re.compile(r"\b[0-9a-f]{12,}\b", re.I)
+_LOG_NUM_RE = re.compile(r"\b\d{3,}\b")
+
+
+def _classify_and_normalize_log_line(raw: str) -> tuple[str, str, str, str, str] | None:
+    """Parse a pod-prefixed log line and return (sev, norm, pod_name, ts_str, msg) if actionable."""
+    pod_name = ""
+    rest = raw
+    if raw.startswith("[") and "] " in raw:
+        pod_name, rest = raw[1:].split("] ", 1)
+    ts_str = ""
+    msg = rest
+    sp = rest.split(" ", 1)
+    if len(sp) == 2 and "T" in sp[0] and sp[0][:4].isdigit():
+        ts_str, msg = sp[0], sp[1]
+    if _LOG_ZERO_ERR_RE.search(msg) and not _LOG_FATAL_RE.search(msg):
+        return None
+    if _LOG_FATAL_RE.search(msg):
+        sev = "fatal"
+    elif _LOG_ERROR_RE.search(msg):
+        sev = "error"
+    elif _LOG_WARN_RE.search(msg):
+        sev = "warn"
+    else:
+        return None
+    norm = _LOG_TS_RE.sub("<TS>", msg)
+    norm = _LOG_UUID_RE.sub("<UUID>", norm)
+    norm = _LOG_IP_RE.sub("<IP>", norm)
+    norm = _LOG_HEX_RE.sub("<HEX>", norm)
+    norm = _LOG_NUM_RE.sub("<NUM>", norm)
+    return sev, " ".join(norm.split())[:160], pod_name, ts_str, msg
+
+
 class WorkloadsMixin:
     """Workloads, logs, exec, CronJobs, scaling, rollouts, and managed resource CRUD."""
 
@@ -592,58 +632,23 @@ class WorkloadsMixin:
         """Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures (Sentry-lite)."""
         agg = self.get_deployment_logs(namespace, deployment, tail_lines=tail_lines, previous=previous)
         raw_lines = (agg.get("logs") or "").splitlines()
-        re_fatal = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
-        re_error = re.compile(r"\b(error|exception|traceback|failed|failure|unhandled|econnrefused|connection refused|status[=:\s]+5\d\d)\b", re.I)
-        re_zero_err = re.compile(r"\b(0\s+errors?|errors?\s*[=:]\s*0|err\s*[=:]\s*nil)\b", re.I)
-        re_warn = re.compile(r"\b(warn|warning|timeout|timed out|retrying|throttl)\b", re.I)
-        re_ts = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
-        re_uuid = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
-        re_ip = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
-        re_hex = re.compile(r"\b[0-9a-f]{12,}\b", re.I)
-        re_num = re.compile(r"\b\d{3,}\b")
-
         groups: dict[tuple[str, str], dict[str, Any]] = {}
-        fatal_cnt = error_cnt = warn_cnt = 0
+        counts = {"fatal": 0, "error": 0, "warn": 0}
         for raw in raw_lines:
-            pod_name = ""
-            rest = raw
-            if raw.startswith("[") and "] " in raw:
-                pod_name, rest = raw[1:].split("] ", 1)
-            ts_str = ""
-            msg = rest
-            sp = rest.split(" ", 1)
-            if len(sp) == 2 and "T" in sp[0] and sp[0][:4].isdigit():
-                ts_str, msg = sp[0], sp[1]
-            if re_zero_err.search(msg) and not re_fatal.search(msg):
+            parsed = _classify_and_normalize_log_line(raw)
+            if parsed is None:
                 continue
-            if re_fatal.search(msg):
-                sev = "fatal"
-                fatal_cnt += 1
-            elif re_error.search(msg):
-                sev = "error"
-                error_cnt += 1
-            elif re_warn.search(msg):
-                sev = "warn"
-                warn_cnt += 1
-            else:
-                continue
-            norm = re_ts.sub("<TS>", msg)
-            norm = re_uuid.sub("<UUID>", norm)
-            norm = re_ip.sub("<IP>", norm)
-            norm = re_hex.sub("<HEX>", norm)
-            norm = re_num.sub("<NUM>", norm)
-            norm = " ".join(norm.split())[:160]
+            sev, norm, pod_name, ts_str, msg = parsed
+            counts[sev] += 1
             key = (sev, norm)
-            if key not in groups:
-                groups[key] = {
-                    "signature": norm,
-                    "severity": sev,
-                    "count": 0,
-                    "affectedPods": set(),
-                    "sampleLine": msg[:260],
-                    "lastSeen": ts_str,
-                }
-            g = groups[key]
+            g = groups.setdefault(key, {
+                "signature": norm,
+                "severity": sev,
+                "count": 0,
+                "affectedPods": set(),
+                "sampleLine": msg[:260],
+                "lastSeen": ts_str,
+            })
             g["count"] += 1
             if pod_name:
                 g["affectedPods"].add(pod_name)
@@ -651,16 +656,10 @@ class WorkloadsMixin:
                 g["lastSeen"] = ts_str
 
         sev_rank = {"fatal": 0, "error": 1, "warn": 2}
-        sigs = []
-        for g in sorted(groups.values(), key=lambda x: (sev_rank.get(x["severity"], 9), -x["count"])):
-            sigs.append({
-                "signature": g["signature"],
-                "severity": g["severity"],
-                "count": g["count"],
-                "affectedPods": sorted(g["affectedPods"]),
-                "sampleLine": g["sampleLine"],
-                "lastSeen": g["lastSeen"],
-            })
+        sigs = [
+            {**g, "affectedPods": sorted(g["affectedPods"])}
+            for g in sorted(groups.values(), key=lambda x: (sev_rank.get(x["severity"], 9), -x["count"]))
+        ]
         return {
             "available": True,
             "namespace": agg["namespace"],
@@ -671,9 +670,9 @@ class WorkloadsMixin:
             "summary": {
                 "totalLinesScanned": len(raw_lines),
                 "podsScannedCount": len(agg["podsScanned"]),
-                "fatalCount": fatal_cnt,
-                "errorCount": error_cnt,
-                "warnCount": warn_cnt,
+                "fatalCount": counts["fatal"],
+                "errorCount": counts["error"],
+                "warnCount": counts["warn"],
                 "uniqueSignatures": len(sigs),
             },
             "signatures": sigs[:25],
