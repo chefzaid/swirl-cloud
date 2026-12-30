@@ -834,6 +834,36 @@ def _resolve_dotted(data: dict[str, Any], path: str) -> Any:
     return cur
 
 
+_ES_KEY_RE = re.compile(r"key:\s*([A-Za-z0-9_./-]+)")
+
+
+def _audit_module_images_and_secrets(
+    slug: str, desc: ModuleDescriptor, txt: str, licence_map: dict[str, tuple[str, str]],
+) -> list[str]:
+    errors: list[str] = []
+    images = sorted({m.group(1) for m in IMAGE_DIGEST_RE.finditer(txt)})
+    if not images:
+        errors.append(f"{slug}: {desc.helm_template} has no @sha256 digest-pinned image")
+    for img in images:
+        candidates = (img, img.removeprefix("docker.io/"), img.removeprefix("docker.io/library/"))
+        hit = next((licence_map[c] for c in candidates if c in licence_map), None)
+        if hit is None:
+            errors.append(f"{slug}: image {img!r} missing from config/third-party-licences.yaml")
+        else:
+            reg_spdx, customer_use = hit
+            if customer_use != "allowed":
+                errors.append(f"{slug}: image {img!r} has customer_use={customer_use!r}")
+            if reg_spdx != desc.spdx_licence:
+                errors.append(f"{slug}: spdx mismatch catalog={desc.spdx_licence!r} vs registry={reg_spdx!r}")
+    es_keys: set[str] = set()
+    for blk in txt.split("\n---"):
+        if "kind: ExternalSecret" in blk:
+            es_keys.update(_ES_KEY_RE.findall(blk))
+    if es_keys and es_keys != {desc.vault_secret_path}:
+        errors.append(f"{slug}: vault_secret_path={desc.vault_secret_path!r} != ExternalSecret keys={sorted(es_keys)}")
+    return errors
+
+
 def _audit_module_template(
     repo_root: Path,
     slug: str,
@@ -871,27 +901,7 @@ def _audit_module_template(
                 continue
             if marker not in txt:
                 errors.append(f"{slug}: {desc.helm_template} missing {marker!r}")
-
-        images = sorted({m.group(1) for m in IMAGE_DIGEST_RE.finditer(txt)})
-        if not images:
-            errors.append(f"{slug}: {desc.helm_template} has no @sha256 digest-pinned image")
-        for img in images:
-            candidates = (img, img.removeprefix("docker.io/"), img.removeprefix("docker.io/library/"))
-            hit = next((licence_map[c] for c in candidates if c in licence_map), None)
-            if hit is None:
-                errors.append(f"{slug}: image {img!r} missing from config/third-party-licences.yaml")
-            else:
-                reg_spdx, customer_use = hit
-                if customer_use != "allowed":
-                    errors.append(f"{slug}: image {img!r} has customer_use={customer_use!r}")
-                if reg_spdx != desc.spdx_licence:
-                    errors.append(f"{slug}: spdx mismatch catalog={desc.spdx_licence!r} vs registry={reg_spdx!r}")
-        es_keys: set[str] = set()
-        for blk in txt.split("\n---"):
-            if "kind: ExternalSecret" in blk:
-                es_keys.update(re.findall(r"key:\s*([A-Za-z0-9_./-]+)", blk))
-        if es_keys and es_keys != {desc.vault_secret_path}:
-            errors.append(f"{slug}: vault_secret_path={desc.vault_secret_path!r} != ExternalSecret keys={sorted(es_keys)}")
+        errors.extend(_audit_module_images_and_secrets(slug, desc, txt, licence_map))
     return errors, True
 
 
