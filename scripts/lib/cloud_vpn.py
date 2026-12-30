@@ -185,6 +185,56 @@ def _build_vpn_service_and_netpol(resource_name: str, namespace: str, labels: di
     return service, network_policy
 
 
+def _build_vpn_secret_and_configmap(
+    *,
+    resource_name: str,
+    namespace: str,
+    labels: dict,
+    secret_name: str,
+    secret_store_name: str,
+    vault_path: str,
+    tun_net,
+    proj_net,
+    remotes: list,
+    listen_port: int,
+    mtu: int,
+    persistent_keepalive: int,
+    local_pk: str,
+    peer_pk: str,
+    endpoint: str,
+) -> tuple[dict, dict]:
+    hosts = list(tun_net.hosts())
+    allowed_ips = ", ".join([f"{hosts[1]}/32"] + [str(n) for n in remotes])
+    wg_template = "\n".join([
+        "[Interface]", f"Address = {hosts[0]}/{tun_net.prefixlen}", f"ListenPort = {listen_port}",
+        f"MTU = {mtu}", "PrivateKey = ${WG_PRIVATE_KEY}", "",
+        "[Peer]", f"PublicKey = {peer_pk}", "PresharedKey = ${WG_PRESHARED_KEY}",
+        f"Endpoint = {endpoint}", f"AllowedIPs = {allowed_ips}", f"PersistentKeepalive = {persistent_keepalive}", "",
+    ])
+    external_secret = {
+        "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
+        "metadata": {"name": secret_name, "namespace": namespace, "labels": labels},
+        "spec": {
+            "refreshInterval": "1h", "secretStoreRef": {"name": secret_store_name, "kind": "ClusterSecretStore"},
+            "target": {"name": secret_name, "creationPolicy": "Owner"},
+            "data": [
+                {"secretKey": "private-key", "remoteRef": {"key": vault_path, "property": "private_key"}},
+                {"secretKey": "preshared-key", "remoteRef": {"key": vault_path, "property": "preshared_key"}},
+            ],
+        },
+    }
+    config_map = {
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": f"{resource_name}-config", "namespace": namespace, "labels": labels},
+        "data": {
+            "wg0.conf.tmpl": wg_template, "local-public-key": local_pk,
+            "local-key-fingerprint": key_fingerprint(local_pk), "peer-key-fingerprint": key_fingerprint(peer_pk),
+            "project-cidr": str(proj_net), "remote-cidrs": ",".join(str(n) for n in remotes),
+        },
+    }
+    return external_secret, config_map
+
+
 def render_site_to_site_vpn(
     *,
     org: str,
@@ -231,40 +281,18 @@ def render_site_to_site_vpn(
     namespace, resource_name = f"tenant-{org}-{project}", f"vpn-{name}"
     secret_name = f"{resource_name}-keys"
     vault_path = f"cloud/{org}/{project}/vpn/{name}/v{key_generation}"
-    hosts = list(tun_net.hosts())
-    allowed_ips = ", ".join([f"{hosts[1]}/32"] + [str(n) for n in remotes])
-    wg_template = "\n".join([
-        "[Interface]", f"Address = {hosts[0]}/{tun_net.prefixlen}", f"ListenPort = {listen_port}",
-        f"MTU = {mtu}", "PrivateKey = ${WG_PRIVATE_KEY}", "",
-        "[Peer]", f"PublicKey = {peer_pk}", "PresharedKey = ${WG_PRESHARED_KEY}",
-        f"Endpoint = {endpoint}", f"AllowedIPs = {allowed_ips}", f"PersistentKeepalive = {persistent_keepalive}", "",
-    ])
     labels = {
         "app.kubernetes.io/name": "swirl-vpn-gateway", "app.kubernetes.io/instance": resource_name,
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane", "swirl.cloud/org": org,
         "swirl.cloud/project": project, "swirl.cloud/tunnel": name, "swirl.cloud/key-generation": f"v{key_generation}",
     }
-    external_secret = {
-        "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
-        "metadata": {"name": secret_name, "namespace": namespace, "labels": labels},
-        "spec": {
-            "refreshInterval": "1h", "secretStoreRef": {"name": secret_store_name, "kind": "ClusterSecretStore"},
-            "target": {"name": secret_name, "creationPolicy": "Owner"},
-            "data": [
-                {"secretKey": "private-key", "remoteRef": {"key": vault_path, "property": "private_key"}},
-                {"secretKey": "preshared-key", "remoteRef": {"key": vault_path, "property": "preshared_key"}},
-            ],
-        },
-    }
-    config_map = {
-        "apiVersion": "v1", "kind": "ConfigMap",
-        "metadata": {"name": f"{resource_name}-config", "namespace": namespace, "labels": labels},
-        "data": {
-            "wg0.conf.tmpl": wg_template, "local-public-key": local_pk,
-            "local-key-fingerprint": key_fingerprint(local_pk), "peer-key-fingerprint": key_fingerprint(peer_pk),
-            "project-cidr": str(proj_net), "remote-cidrs": ",".join(str(n) for n in remotes),
-        },
-    }
+    external_secret, config_map = _build_vpn_secret_and_configmap(
+        resource_name=resource_name, namespace=namespace, labels=labels,
+        secret_name=secret_name, secret_store_name=secret_store_name, vault_path=vault_path,
+        tun_net=tun_net, proj_net=proj_net, remotes=remotes,
+        listen_port=listen_port, mtu=mtu, persistent_keepalive=persistent_keepalive,
+        local_pk=local_pk, peer_pk=peer_pk, endpoint=endpoint,
+    )
     deployment = _build_vpn_deployment(
         resource_name=resource_name, namespace=namespace, labels=labels,
         key_generation=key_generation, local_pk=local_pk, image=image,
