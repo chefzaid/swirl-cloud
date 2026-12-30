@@ -58,6 +58,53 @@ def _unescape(raw: str) -> str:
     return json.loads(f'"{raw}"')
 
 
+def _parse_hcl_resource_block(lines: list[str], start: int, kind: str, ident: str) -> tuple[dict, int]:
+    attrs: dict[str, object] = {}
+    tags: dict[str, str] = {}
+    i = start
+    while i < len(lines) and lines[i].strip() != "}":
+        cur = lines[i].strip()
+        if cur.startswith("tags") and "{" in cur:
+            if cur.endswith("{}"):
+                tags = {}
+            else:
+                i += 1
+                while i < len(lines) and lines[i].strip() != "}":
+                    tm = MAP_ENTRY_RE.match(lines[i])
+                    if tm:
+                        tags[_unescape(tm.group(1))] = _unescape(tm.group(2))
+                    i += 1
+            i += 1
+            continue
+        if (ms := KV_STR_RE.match(lines[i])):
+            attrs[ms.group(1)] = _unescape(ms.group(2))
+        elif (mb := KV_BOOL_RE.match(lines[i])):
+            attrs[mb.group(1)] = (mb.group(2) == "true")
+        elif (mi := KV_INT_RE.match(lines[i])):
+            attrs[mi.group(1)] = int(mi.group(2))
+        elif (mr := KV_REF_RE.match(lines[i])):
+            attrs[mr.group(1)] = {"$ref": mr.group(2)}
+        elif (ml := KV_LIST_RE.match(lines[i])):
+            raw_items = [x.strip() for x in ml.group(2).split(",") if x.strip()]
+            attrs[ml.group(1)] = [
+                json.loads(item) if (item.startswith('"') and item.endswith('"')) else {"$ref": item}
+                for item in raw_items
+            ]
+        i += 1
+    if "name" not in attrs:
+        raise BridgeError(f"Resource swirlcloud_{kind}.{ident} is missing required attribute 'name'")
+    return {
+        "address": f"swirlcloud_{kind}.{ident}",
+        "kind": kind,
+        "ident": ident,
+        "name": str(attrs["name"]),
+        "region": str(attrs.get("region", "eu-west-1")),
+        "size": str(attrs.get("size", "standard")),
+        "attrs": attrs,
+        "tags": tags,
+    }, i + 1
+
+
 def parse_swirl_hcl(text: str) -> dict:
     """Parse Swirl Cloud OpenTofu HCL into provider metadata and ordered resource specs."""
     org = None
@@ -78,7 +125,6 @@ def parse_swirl_hcl(text: str) -> dict:
                 i += 1
             i += 1
             continue
-
         if PROVIDER_HEADER_RE.match(line):
             i += 1
             while i < len(lines) and lines[i].strip() != "}":
@@ -92,73 +138,10 @@ def parse_swirl_hcl(text: str) -> dict:
                 i += 1
             i += 1
             continue
-
         rm = RESOURCE_HEADER_RE.match(line)
         if rm:
-            kind, ident = rm.group(1), rm.group(2)
-            attrs: dict[str, object] = {}
-            tags: dict[str, str] = {}
-            i += 1
-            while i < len(lines) and lines[i].strip() != "}":
-                cur = lines[i].strip()
-                if cur.startswith("tags") and "{" in cur:
-                    if cur.endswith("{}"):
-                        tags = {}
-                    else:
-                        i += 1
-                        while i < len(lines) and lines[i].strip() != "}":
-                            tm = MAP_ENTRY_RE.match(lines[i])
-                            if tm:
-                                tags[_unescape(tm.group(1))] = _unescape(tm.group(2))
-                            i += 1
-                    i += 1
-                    continue
-                ms = KV_STR_RE.match(lines[i])
-                if ms:
-                    attrs[ms.group(1)] = _unescape(ms.group(2))
-                    i += 1
-                    continue
-                mb = KV_BOOL_RE.match(lines[i])
-                if mb:
-                    attrs[mb.group(1)] = (mb.group(2) == "true")
-                    i += 1
-                    continue
-                mi = KV_INT_RE.match(lines[i])
-                if mi:
-                    attrs[mi.group(1)] = int(mi.group(2))
-                    i += 1
-                    continue
-                mr = KV_REF_RE.match(lines[i])
-                if mr:
-                    attrs[mr.group(1)] = {"$ref": mr.group(2)}
-                    i += 1
-                    continue
-                ml = KV_LIST_RE.match(lines[i])
-                if ml:
-                    raw_items = [x.strip() for x in ml.group(2).split(",") if x.strip()]
-                    parsed_items = []
-                    for item in raw_items:
-                        if item.startswith('"') and item.endswith('"'):
-                            parsed_items.append(json.loads(item))
-                        else:
-                            parsed_items.append({"$ref": item})
-                    attrs[ml.group(1)] = parsed_items
-                    i += 1
-                    continue
-                i += 1
-            if "name" not in attrs:
-                raise BridgeError(f"Resource swirlcloud_{kind}.{ident} is missing required attribute 'name'")
-            resources.append({
-                "address": f"swirlcloud_{kind}.{ident}",
-                "kind": kind,
-                "ident": ident,
-                "name": str(attrs["name"]),
-                "region": str(attrs.get("region", "eu-west-1")),
-                "size": str(attrs.get("size", "standard")),
-                "attrs": attrs,
-                "tags": tags,
-            })
-            i += 1
+            res_obj, i = _parse_hcl_resource_block(lines, i + 1, rm.group(1), rm.group(2))
+            resources.append(res_obj)
             continue
         i += 1
 
