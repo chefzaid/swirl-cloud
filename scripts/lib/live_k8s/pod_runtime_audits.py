@@ -110,6 +110,29 @@ class PodRuntimeAuditsMixin:
             "oldestPods": pods_out[:35],
         })
 
+    @staticmethod
+    def _measure_pod_boot_seconds(p: dict[str, Any]) -> float | None:
+        meta = p.get("metadata") or {}
+        st = p.get("status") or {}
+        if st.get("phase") != "Running":
+            return None
+        conds = {c.get("type"): c for c in (st.get("conditions") or []) if c.get("status") == "True"}
+        t_sched = (conds.get("PodScheduled") or {}).get("lastTransitionTime") or meta.get("creationTimestamp")
+        start_times = [
+            str(((cs.get("state") or {}).get("running") or {}).get("startedAt") or "")
+            for cs in (st.get("containerStatuses") or [])
+            if ((cs.get("state") or {}).get("running") or {}).get("startedAt")
+        ]
+        t_ready = max(start_times) if start_times else (conds.get("Ready") or {}).get("lastTransitionTime")
+        if not t_sched or not t_ready:
+            return None
+        dt_ready = _parse_iso_dt(t_ready)
+        dt_sched = _parse_iso_dt(t_sched)
+        if dt_ready is None or dt_sched is None:
+            return None
+        sec = round(max(0.0, (dt_ready - dt_sched).total_seconds()), 1)
+        return None if sec > 3600 else sec
+
     def audit_pod_boot_times(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Compute container cold-start / boot durations (PodScheduled -> Ready seconds) across running pods."""
         if not self.available:
@@ -120,30 +143,12 @@ class PodRuntimeAuditsMixin:
             return err
         rows: list[dict[str, Any]] = []
         for ns, p in _iter_readable_items(raw, ns_filter):
-            meta = p.get("metadata") or {}
-            st = p.get("status") or {}
-            if st.get("phase") != "Running":
-                continue
-            conds = {c.get("type"): c for c in (st.get("conditions") or []) if c.get("status") == "True"}
-            t_sched = (conds.get("PodScheduled") or {}).get("lastTransitionTime") or meta.get("creationTimestamp")
-            start_times = [
-                str(((cs.get("state") or {}).get("running") or {}).get("startedAt") or "")
-                for cs in (st.get("containerStatuses") or [])
-                if ((cs.get("state") or {}).get("running") or {}).get("startedAt")
-            ]
-            t_ready = max(start_times) if start_times else (conds.get("Ready") or {}).get("lastTransitionTime")
-            if not t_sched or not t_ready:
-                continue
-            dt_ready = _parse_iso_dt(t_ready)
-            dt_sched = _parse_iso_dt(t_sched)
-            if dt_ready is None or dt_sched is None:
-                continue
-            sec = round(max(0.0, (dt_ready - dt_sched).total_seconds()), 1)
-            if sec > 3600:
+            sec = self._measure_pod_boot_seconds(p)
+            if sec is None:
                 continue
             rows.append({
                 "namespace": ns,
-                "pod": str(meta.get("name") or ""),
+                "pod": str((p.get("metadata") or {}).get("name") or ""),
                 "bootSeconds": sec,
                 "status": "slow" if sec >= 60.0 else ("watch" if sec >= 25.0 else "fast"),
             })
