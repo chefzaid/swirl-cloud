@@ -345,70 +345,22 @@ function _openDatastoresSaturationModal() {
   });
 }
 
-async function renderLiveTabDatastores(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const [ds, logTel] = await Promise.all([
-    apiGet("/v1/live/datastores").catch(() => ({ available: false, summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} })),
-    apiGet("/v1/live/observability/logging").catch(() => ({ available: false, elasticsearch: {}, fluentbit: {} })),
-  ]);
-  if (!ds.available) {
-    slot.appendChild(cardBox(callout(ds.reason || "Live Prometheus datastore telemetry unavailable.")));
-    return;
-  }
-  const sm = ds.summary || {};
-  const svcs = ds.services || [];
-  const pgDbs = (ds.postgres && ds.postgres.databases) || [];
-  const kfGroups = (ds.kafka && ds.kafka.consumerGroups) || [];
-  const kfTopics = (ds.kafka && ds.kafka.topicList) || [];
-  const lhVols = (ds.longhorn && ds.longhorn.volumes) || [];
-  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
-    kpiCard("PostgreSQL Fleet", `${sm.postgresDatabases || 0} DBs`, `${sm.postgresTotalMiB || 0} MiB · ${sm.postgresConnections || 0} conns`),
-    kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
-    kpiCard("Longhorn Storage", `${sm.longhornHealthy || 0} / ${sm.longhornVolumes || 0} Healthy`, `${sm.longhornDiskUsedGiB || 0} / ${sm.longhornDiskCapacityGiB || 0} GiB disk`),
-  ));
-  if (logTel && logTel.available) {
-    const es = logTel.elasticsearch || {};
-    const fb = logTel.fluentbit || {};
-    const esTone = es.color === "green" ? "pill-ok" : (es.color === "yellow" ? "pill-warn" : "pill-err");
-    slot.appendChild(cardMb(cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, pageActions(el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }), el("span", { class: `pill ${(fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: `Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}` }))), el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
-        kpiCard("Indexed Documents", (es.totalDocs || 0).toLocaleString(), `${es.indexingDocsPerSec || 0} docs/s live indexing`),
-        kpiCard("ES JVM Heap", es.jvmHeapPct != null ? `${es.jvmHeapPct}%` : "—", es.jvmHeapUsedMiB != null ? `${es.jvmHeapUsedMiB} / ${es.jvmHeapMaxMiB} MiB` : "JVM heap pool"),
-        kpiCard("ES Data Volume", es.dataUsedPct != null ? `${es.dataUsedPct}%` : "—", es.dataUsedGiB != null ? `${es.dataUsedGiB} / ${es.dataSizeGiB} GiB (${es.dataAvailGiB} free)` : "Data filesystem"),
-        kpiCard("Fluent Bit Pipeline", `${fb.recordsPerSec || 0} rec/s`, `${fb.throughputKiBs || 0} KiB/s · ${(fb.outputs || []).length} output(s)`),
-      ), (fb.outputs && fb.outputs.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-        ...fb.outputs.map((o) => cellPillMono(`${o.output}: ${o.recordsPerSec} rec/s`)),
-      ) : null));
-  }
-  slot.appendChild(cardMb(cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(
-    btnSm("Backup Policies", openLonghornRecurringJobsModal),
-    btnSm("Pod Mounts Audit", openPodVolumeMountsModal),
-    btnSm("StorageClasses", openStorageClassesModal),
-    btnSm("Thin Replicas", openLonghornReplicasModal),
-    btnSm("Backup Footprint", openBackupFootprintModal),
-    btnSm("PVC Growth Runway", _openDatastoresForecastModal),
-    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal),
-    btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal),
-    btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"),
-  )), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
-      cellStrong(s.name),
-      cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"),
-      cellMono(s.detail),
-    ]))));
-  slot.appendChild(el("div", { class: "grid-2", style: "margin-bottom:14px" },
-    cardBox(cardHeader(`PostgreSQL Live Databases (${pgDbs.length})`, `Pool: ${sm.postgresConnections || 0}/${sm.postgresMaxConnections || "?"} (${sm.postgresConnPct ?? "—"}%) · Cache Hit: ${sm.postgresCacheHitPct != null ? `${sm.postgresCacheHitPct}%` : "—"} · ${sm.postgresTxPerSec != null ? `${sm.postgresTxPerSec} tx/s` : "—"} · Deadlocks: ${sm.postgresDeadlocks ?? 0}`), pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [
-        cellMono(d.database, true),
-        `${d.sizeMiB} MiB`,
-        String(d.activeConnections),
-      ])) : cardSub("No PostgreSQL metrics reported.")),
-    cardBox(cardHeader(`Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})`), kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [
-        cellMono(g.group),
-        cellPill(String(g.lag), g.lag > 100 ? "warn" : "ok"),
-      ])) : cardSub("No active Kafka consumer groups reported."), kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [
-        cellMono(tp.topic),
-        String(tp.partitions),
-      ]))) : null),
-  ));
+function _renderDatastoresLoggingCard(slot, logTel) {
+  if (!logTel || !logTel.available) return;
+  const es = logTel.elasticsearch || {};
+  const fb = logTel.fluentbit || {};
+  const esTone = es.color === "green" ? "pill-ok" : (es.color === "yellow" ? "pill-warn" : "pill-err");
+  slot.appendChild(cardMb(cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, pageActions(el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }), el("span", { class: `pill ${(fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: `Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}` }))), el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+    kpiCard("Indexed Documents", (es.totalDocs || 0).toLocaleString(), `${es.indexingDocsPerSec || 0} docs/s live indexing`),
+    kpiCard("ES JVM Heap", es.jvmHeapPct != null ? `${es.jvmHeapPct}%` : "—", es.jvmHeapUsedMiB != null ? `${es.jvmHeapUsedMiB} / ${es.jvmHeapMaxMiB} MiB` : "JVM heap pool"),
+    kpiCard("ES Data Volume", es.dataUsedPct != null ? `${es.dataUsedPct}%` : "—", es.dataUsedGiB != null ? `${es.dataUsedGiB} / ${es.dataSizeGiB} GiB (${es.dataAvailGiB} free)` : "Data filesystem"),
+    kpiCard("Fluent Bit Pipeline", `${fb.recordsPerSec || 0} rec/s`, `${fb.throughputKiBs || 0} KiB/s · ${(fb.outputs || []).length} output(s)`),
+  ), (fb.outputs && fb.outputs.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+    ...fb.outputs.map((o) => cellPillMono(`${o.output}: ${o.recordsPerSec} rec/s`)),
+  ) : null));
+}
+
+function _renderDatastoresLonghornVolumesCard(slot, lhVols, sm) {
   const vNsSet = Array.from(new Set(lhVols.map((v) => v.namespace).filter(Boolean))).sort();
   const vNsSel = el("select", { style: "max-width:170px" },
     optEl("", "All namespaces"),
@@ -439,6 +391,9 @@ async function renderLiveTabDatastores(slot, ctx) {
   vNsSel.addEventListener("change", paintVols);
   paintVols();
   slot.appendChild(cardBox(cardHeader(`Longhorn Persistent Volumes (${lhVols.length})`, `Live replica robustness, filesystem fill %, and predicted fill runway (${sm.longhornDegraded || 0} degraded${sm.minVolumeDaysUntilFull != null ? ` · shortest runway: ${sm.minVolumeDaysUntilFull}d` : ""}).`, pageActions(vNsSel, btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Namespace", "PVC", "Volume", "Robustness", "ActualGiB", "CapacityGiB", "FsUsedGiB", "FsUsedPct", "DaysUntilFull", "Node"], lhVols.map((v) => [v.namespace, v.pvc, v.volume, v.robustness, v.actualGiB, v.capacityGiB, v.fsUsedGiB ?? "", v.fsUsedPct ?? v.usedPct, v.daysUntilFull ?? "", v.node]))))), vSlot));
+}
+
+function _renderDatastoresPvcInodesCard(slot) {
   const pvcCard = el("div", { class: "card", style: "margin-top:14px;display:none" });
   slot.appendChild(pvcCard);
   apiGet("/v1/live/storage/pvcs").then((pvcRes) => {
@@ -456,7 +411,61 @@ async function renderLiveTabDatastores(slot, ctx) {
       p.daysUntilFull != null ? el("span", { class: `pill ${p.daysUntilFull <= 7 ? "pill-err" : (p.daysUntilFull <= 14 ? "pill-warn" : "pill-ok")} mono`, text: `${p.daysUntilFull}d` }) : "—",
     ])));
   }).catch(() => {});
-  return;
+}
+
+async function renderLiveTabDatastores(slot, ctx) {
+  const [ds, logTel] = await Promise.all([
+    apiGet("/v1/live/datastores").catch(() => ({ available: false, summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} })),
+    apiGet("/v1/live/observability/logging").catch(() => ({ available: false, elasticsearch: {}, fluentbit: {} })),
+  ]);
+  if (!ds.available) {
+    slot.appendChild(cardBox(callout(ds.reason || "Live Prometheus datastore telemetry unavailable.")));
+    return;
+  }
+  const sm = ds.summary || {};
+  const svcs = ds.services || [];
+  const pgDbs = (ds.postgres && ds.postgres.databases) || [];
+  const kfGroups = (ds.kafka && ds.kafka.consumerGroups) || [];
+  const kfTopics = (ds.kafka && ds.kafka.topicList) || [];
+  const lhVols = (ds.longhorn && ds.longhorn.volumes) || [];
+  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+    kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
+    kpiCard("PostgreSQL Fleet", `${sm.postgresDatabases || 0} DBs`, `${sm.postgresTotalMiB || 0} MiB · ${sm.postgresConnections || 0} conns`),
+    kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
+    kpiCard("Longhorn Storage", `${sm.longhornHealthy || 0} / ${sm.longhornVolumes || 0} Healthy`, `${sm.longhornDiskUsedGiB || 0} / ${sm.longhornDiskCapacityGiB || 0} GiB disk`),
+  ));
+  _renderDatastoresLoggingCard(slot, logTel);
+  slot.appendChild(cardMb(cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(
+    btnSm("Backup Policies", openLonghornRecurringJobsModal),
+    btnSm("Pod Mounts Audit", openPodVolumeMountsModal),
+    btnSm("StorageClasses", openStorageClassesModal),
+    btnSm("Thin Replicas", openLonghornReplicasModal),
+    btnSm("Backup Footprint", openBackupFootprintModal),
+    btnSm("PVC Growth Runway", _openDatastoresForecastModal),
+    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal),
+    btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal),
+    btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"),
+  )), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
+    cellStrong(s.name),
+    cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"),
+    cellMono(s.detail),
+  ]))));
+  slot.appendChild(el("div", { class: "grid-2", style: "margin-bottom:14px" },
+    cardBox(cardHeader(`PostgreSQL Live Databases (${pgDbs.length})`, `Pool: ${sm.postgresConnections || 0}/${sm.postgresMaxConnections || "?"} (${sm.postgresConnPct ?? "—"}%) · Cache Hit: ${sm.postgresCacheHitPct != null ? `${sm.postgresCacheHitPct}%` : "—"} · ${sm.postgresTxPerSec != null ? `${sm.postgresTxPerSec} tx/s` : "—"} · Deadlocks: ${sm.postgresDeadlocks ?? 0}`), pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [
+      cellMono(d.database, true),
+      `${d.sizeMiB} MiB`,
+      String(d.activeConnections),
+    ])) : cardSub("No PostgreSQL metrics reported.")),
+    cardBox(cardHeader(`Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})`), kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [
+      cellMono(g.group),
+      cellPill(String(g.lag), g.lag > 100 ? "warn" : "ok"),
+    ])) : cardSub("No active Kafka consumer groups reported."), kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [
+      cellMono(tp.topic),
+      String(tp.partitions),
+    ]))) : null),
+  ));
+  _renderDatastoresLonghornVolumesCard(slot, lhVols, sm);
+  _renderDatastoresPvcInodesCard(slot);
 }
 
 function _openPipelinesReleasesModal() {
