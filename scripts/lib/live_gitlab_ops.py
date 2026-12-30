@@ -405,6 +405,19 @@ class LiveGitLabClient:
             target_branch=target_branch,
         )
 
+    @staticmethod
+    def _match_group_member_by_email(members: list[dict[str, Any]], target: str, local_part: str) -> dict[str, Any] | None:
+        fallback_match = None
+        for m in (members or []):
+            m_email = str(m.get("email") or "").strip().lower()
+            m_user = str(m.get("username") or "").strip().lower()
+            if m_email:
+                if m_email == target:
+                    return m
+            elif m_user and m_user == local_part and fallback_match is None:
+                fallback_match = m
+        return fallback_match
+
     def offboard_user_by_email(self, email: str) -> dict[str, Any]:
         """Audit and revoke direct GitLab group membership for a JML leaver (graceful on Developer scope)."""
         if not self.available:
@@ -421,19 +434,7 @@ class LiveGitLabClient:
         except LiveGitLabError as exc:
             return {"available": True, "found": False, "removed": False, "status": "lookup_failed", "error": str(exc)}
 
-        matched = None
-        fallback_match = None
-        for m in (members or []):
-            m_email = str(m.get("email") or "").strip().lower()
-            m_user = str(m.get("username") or "").strip().lower()
-            if m_email:
-                if m_email == target:
-                    matched = m
-                    break
-            elif m_user and m_user == local_part and fallback_match is None:
-                fallback_match = m
-        if matched is None:
-            matched = fallback_match
+        matched = self._match_group_member_by_email(members or [], target, local_part)
         if not matched:
             return {
                 "available": True,
