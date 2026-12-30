@@ -69,6 +69,7 @@ def month_bounds(text):
 
 
 ES_INDEX_RE = re.compile(r"^[a-z0-9_.*-]+\Z")
+_SEVERITY_RE = re.compile(r"SEV[1-3]\b")
 
 
 def elasticsearch(index, body):
@@ -134,7 +135,7 @@ def incident_rows(found):
         fields = {name: value.rstrip() for name, value in FIELD.findall(incident.get("description") or "")}
         started = when(fields.get("Started (estimated)")) or datetime.fromisoformat(incident["created_at"])
         resolved = when(fields.get("Resolved")) or (datetime.fromisoformat(incident["closed_at"]) if incident.get("closed_at") else None)
-        severity = re.match(r"SEV[1-3]\b", fields.get("Severity", ""))
+        severity = _SEVERITY_RE.match(fields.get("Severity", ""))
         rows.append({"reference": incident["reference"], "title": incident["title"], "severity": severity[0] if severity else "not set",
                      "started": started, "resolved": resolved, "services": fields.get("Services affected") or "not recorded",
                      "minutes": round((resolved - started).total_seconds() / 60) if resolved else None})

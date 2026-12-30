@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+
+_CERT_NOT_AFTER_RE = re.compile(r"notAfter=(.+)")
 import shutil
 import socket
 import ssl
@@ -336,7 +338,7 @@ def check_k3s_certificates(report):
     for path in sorted(listing.stdout.split()):
         result = subprocess.run(["sudo", "-n", "openssl", "x509", "-noout", "-enddate", "-in", path],
                                 capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
-        match = re.search(r"notAfter=(.+)", result.stdout)
+        match = _CERT_NOT_AFTER_RE.search(result.stdout)
         if match:
             ends = datetime.strptime(match[1].strip(), "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
             remaining.append(((ends - datetime.now(timezone.utc)).days, Path(path).name))

@@ -37,6 +37,7 @@ PLATFORM_ROLES = {"admin", "postgres", "keycloak", "vaultwarden", "sonar", "sona
                   "grafana", "dbgate", "unleash", "matomo", "cloud_control_plane", "swirl_cloud",
                   "readonly", "replication", "streaming_replica"}
 APPLICATION = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
+_PG_ROLE_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 ENVIRONMENTS = ("int", "uat", "prod")
 CONNECTION_LIMIT = 5
 
@@ -90,7 +91,7 @@ def names(application, adopt, environment=None, claimed=()):
         raise ServiceError(f"{application} is a platform name; its database roles are the platform's")
     for role in adopt:
         own = own_role(role, base, owner, environment)
-        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) or role in PLATFORM_ROLES or role == login or not own:
+        if not _PG_ROLE_RE.fullmatch(role) or role in PLATFORM_ROLES or role == login or not own:
             allowed = owner if environment else f"{base} or {base}_..."
             raise ServiceError(f"--adopt-role {role}: only {allowed} roles of this application can be adopted")
         other = holder(role, [*claimed, application])

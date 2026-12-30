@@ -33,6 +33,8 @@ from email.utils import formataddr
 import json
 from pathlib import Path
 import re
+
+_HREF_ORIGIN_RE = re.compile(r"(https?://[a-z0-9.-]+)(?::\d+)?(?:/|$)", re.ASCII)
 import shlex
 import subprocess
 import sys
@@ -127,7 +129,7 @@ def service_origins():
     groups = yaml.safe_load(json.loads(result.stdout).get("data", {}).get("services.yaml", "[]")) or []
     origins = {}
     for name, settings in portal_entries(groups):
-        match = re.match(r"(https?://[a-z0-9.-]+)(?::\d+)?(?:/|$)", str((settings or {}).get("href", "")), re.ASCII)
+        match = _HREF_ORIGIN_RE.match(str((settings or {}).get("href", "")))
         if match:
             origins[name] = match[1]
     return origins
