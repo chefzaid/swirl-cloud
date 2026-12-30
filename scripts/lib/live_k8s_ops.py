@@ -175,6 +175,35 @@ class LiveK8sClient(
         except Exception as exc:
             return None, {"available": False, error_key: str(exc), **defaults}
 
+    def _fetch_externalsecrets_raw(self, **defaults: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Fetch ExternalSecrets trying v1 then v1beta1, or return an unavailable audit dict."""
+        if not self.available:
+            return None, {"available": False, "reason": self.disabled_reason, **defaults}
+        for ver in ("v1", "v1beta1"):
+            try:
+                return self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets"), None
+            except Exception:
+                continue
+        return None, {"available": False, "reason": "ExternalSecrets API unavailable", **defaults}
+
+    def _iter_apps_workloads(
+        self, *, include_daemonsets: bool = False, readable_only: bool = True
+    ):
+        """Yield (kind_label, namespace, item) across Deployments, StatefulSets (and optionally DaemonSets)."""
+        endpoints = [("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")]
+        if include_daemonsets:
+            endpoints.append(("DaemonSet", "/apis/apps/v1/daemonsets"))
+        for kind_lbl, ep in endpoints:
+            try:
+                raw = self._request("GET", ep)
+            except Exception:
+                continue
+            for item in (raw.get("items") or []):
+                ns = str(((item.get("metadata") or {}).get("namespace")) or "")
+                if readable_only and ns not in READABLE_NAMESPACES:
+                    continue
+                yield kind_lbl, ns, item
+
     def _request(
         self,
         method: str,

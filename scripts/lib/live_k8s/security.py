@@ -561,50 +561,42 @@ class SecurityMixin:
         suspicious = []
         workloads = []
         tot_keys = tot_secret_refs = tot_cm_refs = 0
-        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
-            try:
-                raw = self._request("GET", ep)
-            except LiveK8sError:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
-                wname = str(meta.get("name") or "")
-                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
-                w_keys = w_sref = w_cmref = w_lit = 0
-                for c in (pspec.get("containers") or []):
-                    cname = str(c.get("name") or "")
-                    for e in (c.get("env") or []):
-                        ename = str(e.get("name") or "")
-                        vf = e.get("valueFrom") or {}
-                        w_keys += 1
-                        if "secretKeyRef" in vf:
-                            w_sref += 1
-                        elif "configMapKeyRef" in vf:
-                            w_cmref += 1
-                        elif not vf:
-                            w_lit += 1
-                            if _ENV_SECRET_KEY_RE.search(ename) and not _ENV_BENIGN_KEY_RE.search(ename) and str(e.get("value") or "").strip():
-                                suspicious.append({
-                                    "namespace": ns,
-                                    "workload": f"{kind_lbl}/{wname}",
-                                    "container": cname,
-                                    "keyName": ename,
-                                    "issue": "Secret-like env key uses literal value instead of secretKeyRef (value never read)",
-                                })
-                tot_keys += w_keys
-                tot_secret_refs += w_sref
-                tot_cm_refs += w_cmref
-                workloads.append({
-                    "namespace": ns,
-                    "workload": f"{kind_lbl}/{wname}",
-                    "totalKeys": w_keys,
-                    "secretRefs": w_sref,
-                    "configMapRefs": w_cmref,
-                    "literalKeys": w_lit,
-                })
+        for kind_lbl, ns, item in self._iter_apps_workloads():
+            meta = item.get("metadata") or {}
+            wname = str(meta.get("name") or "")
+            pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+            w_keys = w_sref = w_cmref = w_lit = 0
+            for c in (pspec.get("containers") or []):
+                cname = str(c.get("name") or "")
+                for e in (c.get("env") or []):
+                    ename = str(e.get("name") or "")
+                    vf = e.get("valueFrom") or {}
+                    w_keys += 1
+                    if "secretKeyRef" in vf:
+                        w_sref += 1
+                    elif "configMapKeyRef" in vf:
+                        w_cmref += 1
+                    elif not vf:
+                        w_lit += 1
+                        if _ENV_SECRET_KEY_RE.search(ename) and not _ENV_BENIGN_KEY_RE.search(ename) and str(e.get("value") or "").strip():
+                            suspicious.append({
+                                "namespace": ns,
+                                "workload": f"{kind_lbl}/{wname}",
+                                "container": cname,
+                                "keyName": ename,
+                                "issue": "Secret-like env key uses literal value instead of secretKeyRef (value never read)",
+                            })
+            tot_keys += w_keys
+            tot_secret_refs += w_sref
+            tot_cm_refs += w_cmref
+            workloads.append({
+                "namespace": ns,
+                "workload": f"{kind_lbl}/{wname}",
+                "totalKeys": w_keys,
+                "secretRefs": w_sref,
+                "configMapRefs": w_cmref,
+                "literalKeys": w_lit,
+            })
         workloads.sort(key=lambda x: (-x["totalKeys"], x["namespace"], x["workload"]))
         return _ok_resp({
             "valuesRedacted": True,
@@ -649,16 +641,6 @@ class SecurityMixin:
             },
             "pullSecrets": rows[:60],
         })
-
-    def _fetch_externalsecrets_raw(self, **defaults: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        if not self.available:
-            return None, {"available": False, "reason": self.disabled_reason, **defaults}
-        for ver in ("v1", "v1beta1"):
-            try:
-                return self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets"), None
-            except Exception:
-                continue
-        return None, {"available": False, "reason": "ExternalSecrets API unavailable", **defaults}
 
     def audit_externalsecrets_stores(self) -> dict[str, Any]:
         """Group ExternalSecrets by SecretStore/ClusterSecretStore reference, refreshInterval, and creationPolicy."""
