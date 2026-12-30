@@ -1502,8 +1502,7 @@ function _renderHyokKmsCard(slot, hyokRes) {
   ));
 }
 
-function _renderAuditorRoomCards(slot) {
-  const orgBase = `/orgs/${encodeURIComponent(state.org)}/auditor-room`;
+function _renderAuditorBundleCard(slot, orgBase) {
   const audOut = el("div");
   slot.appendChild(cardBox(
     cardHeader("Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)", null, cellPill("SHA-256 Sealed Bundle")),
@@ -1527,7 +1526,9 @@ function _renderAuditorRoomCards(slot) {
     }, "btn btn-primary"),
     audOut,
   ));
+}
 
+function _renderAuditorTokensAndQaCard(slot, orgBase) {
   const audTokSlot = cardSub(t("loading"));
   const aLblIn = el("input", { type: "text", placeholder: "e.g. ISO 27001 Stage-2 Audit (2026)" });
   const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
@@ -1587,6 +1588,12 @@ function _renderAuditorRoomCards(slot) {
     audTokSlot,
   ));
   loadAuditorRoomLive();
+}
+
+function _renderAuditorRoomCards(slot) {
+  const orgBase = `/orgs/${encodeURIComponent(state.org)}/auditor-room`;
+  _renderAuditorBundleCard(slot, orgBase);
+  _renderAuditorTokensAndQaCard(slot, orgBase);
 }
 
 function _renderJmlLifecycleCard(slot) {
