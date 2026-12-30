@@ -697,6 +697,39 @@ async function openDocArticle(articleId, anchor = "") {
   }
 }
 
+function _renderDocsArticleReaderCard(art) {
+  const readerCard = cardBox();
+  if (!art) {
+    readerCard.appendChild(el("div", { class: "empty-state", text: "Select an article from the left to read." }));
+    return readerCard;
+  }
+  const headings = String(art.body || "").split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3).trim());
+  readerCard.appendChild(el("div", { class: "card-header" },
+    el("div", null,
+      el("h2", { style: "margin:0;font-size:20px", text: art.title }),
+      cardSub(art.description || ""),
+    ),
+    pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown"))),
+  ));
+  if (headings.length > 1) {
+    readerCard.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)" },
+      el("span", { class: "card-sub", style: "margin-right:4px;align-self:center", text: "On this page:" }),
+      ...headings.map((h) => el("button", {
+        class: "filter-pill",
+        type: "button",
+        text: h,
+        onclick: () => {
+          const slug = "doc-h-" + docHeadingSlug(h);
+          const node = document.getElementById(slug);
+          if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
+        },
+      })),
+    ));
+  }
+  readerCard.appendChild(renderSafeMarkdown(art.body, art.section || ""));
+  return readerCard;
+}
+
 async function renderDocs(container) {
   container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
   if (!state.docsArticles.length && !state.docsQuery && !state.docsSection) {
@@ -767,42 +800,11 @@ async function renderDocs(container) {
   container.appendChild(el("div", { class: "toolbar" }, secPills, searchIn));
 
   const listCard = cardBox(listTitleEl, listBodyEl);
-
-  const readerCard = cardBox();
   if (!state.docsActiveArticle && state.docsArticles.length) {
     openDocArticle(state.docsArticles[0].id);
     return;
   }
-  if (state.docsActiveArticle) {
-    const art = state.docsActiveArticle;
-    const headings = String(art.body || "").split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3).trim());
-    readerCard.appendChild(el("div", { class: "card-header" },
-      el("div", null,
-        el("h2", { style: "margin:0;font-size:20px", text: art.title }),
-        cardSub(art.description || ""),
-      ),
-      pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown"))),
-    ));
-    if (headings.length > 1) {
-      readerCard.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)" },
-        el("span", { class: "card-sub", style: "margin-right:4px;align-self:center", text: "On this page:" }),
-        ...headings.map((h) => el("button", {
-          class: "filter-pill",
-          type: "button",
-          text: h,
-          onclick: () => {
-            const slug = "doc-h-" + docHeadingSlug(h);
-            const node = document.getElementById(slug);
-            if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
-          },
-        })),
-      ));
-    }
-    readerCard.appendChild(renderSafeMarkdown(art.body, art.section || ""));
-  } else {
-    readerCard.appendChild(el("div", { class: "empty-state", text: "Select an article from the left to read." }));
-  }
-
+  const readerCard = _renderDocsArticleReaderCard(state.docsActiveArticle);
   container.appendChild(el("div", { class: "docs-layout" }, listCard, readerCard));
 }
 
