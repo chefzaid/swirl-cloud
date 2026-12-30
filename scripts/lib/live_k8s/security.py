@@ -380,19 +380,11 @@ class SecurityMixin:
         if not self.available:
             return {"available": False, "summary": {}, "mappings": [], "byVaultPath": []}
         ns_filter = _require_readable_ns(namespace)
-        try:
-            es_raw = self._request(
-                "GET",
-                f"/apis/external-secrets.io/v1/namespaces/{ns_filter}/externalsecrets" if ns_filter else "/apis/external-secrets.io/v1/externalsecrets",
-            )
-        except LiveK8sError:
-            try:
-                es_raw = self._request(
-                    "GET",
-                    f"/apis/external-secrets.io/v1beta1/namespaces/{ns_filter}/externalsecrets" if ns_filter else "/apis/external-secrets.io/v1beta1/externalsecrets",
-                )
-            except LiveK8sError as exc:
-                return {"available": False, "error": str(exc), "summary": {}, "mappings": [], "byVaultPath": []}
+        es_raw, err = self._fetch_externalsecrets_raw(
+            namespace=ns_filter, error_key="error", summary={}, mappings=[], byVaultPath=[],
+        )
+        if err is not None:
+            return err
 
         mappings = []
         by_path: dict[str, list[str]] = {}
