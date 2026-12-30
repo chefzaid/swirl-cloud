@@ -1295,17 +1295,8 @@ async function _openExternalSecretsAuditModal() {
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit ExternalSecrets", "err")); }
 }
 
-function _renderNodesControlPlaneCard(slot, cpTel) {
-  if (!cpTel || !cpTel.available) return;
-  const dns = cpTel.coredns || {};
-  const api = cpTel.apiserver || {};
-  const rcodes = dns.rcodes1h || {};
-  slot.appendChild(cardMb(cardHeader("Live Kubernetes Control Plane — CoreDNS & K3s API Server Telemetry", `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}`, pageActions(
-    btnSm("What Changed?", openClusterChangesModal), btnSm("Namespace Density", openClusterDensityModal), btnSm("Kernel & PSI", openHostKernelModal), btnSm("Exit Forensics", openTerminationReasonsModal), btnSm("Cert Digest", openExecutiveDigestModal), btnSm("Vault ES Map", openVaultEsMapModal), btnSm("Alert Routing", openAlertRoutingModal), btnSm("Git Branches", openGitLabBranchesModal), btnSm("Registries", openImageRegistriesModal), btnSm("Unready Pods", openUnreadyPodsModal), btnSm("Pending Alerts", openPromAlertsStateModal), btnSm("Self-Check", openControlPlaneSelfCheckModal), btnSm("Quota Fit", openQuotaHeadroomModal), btnSm("CIS Caps", openLinuxCapsModal), btnSm("IAM Policy", openIamRealmPolicyModal), btnSm("Targets Triage", openPromTargetsHealthModal), btnSm("Asset CMDB", openInventoryExportModal), btnSm("Workload SAs", openWorkloadsSaModal), btnSm("Prom TSDB", openPromTsdbModal), btnSm("Weekly Brief", openWeeklyOpsModal), btnSm("Events Timeline", openEventsTimelineModal), btnSm("PullPolicy Audit", openImageAgesModal), btnSm("Prom Ingestion", openPromIngestionModal), btnSm("Latency Bench", openBackendLatencyModal), btnSm("RAM Breakdown", openHostMemBreakdownModal), btnSm("CM Usage", openConfigMapUsageModal), btnSm("Argo Gov", openArgoGovModal), btnSm("API Directory", openCapabilitiesDirModal), btnSm("PSS Labels", openPssLabelsModal), btnSm("Strategies", openDeployStrategiesModal), btnSm("Cron Durations", openCronJobDurationsModal), btnSm("Silences Audit", openSilencesAuditModal), btnSm("SLA Budget", openSloSummaryModal), btnSm("Stability Rank", openWorkloadStabilityModal), btnSm("Host Inodes", openHostFilesystemsModal), btnSm("Cert Issuers", openCertIssuersModal), btnSm("Alert Domains", openAlertCoverageModal), btnSm("Obs Pipeline", openObsCoverageModal),
-    btnSm("Diagnostics Hub (682)", openDiagnosticsHubModal, "btn btn-sm btn-primary"),
-    el("button", { class: "btn btn-sm", type: "button", text: "★ Pinned", title: "Open Diagnostics Hub filtered directly to your starred favorites", onclick: () => openDiagnosticsHubModal("Pinned") }),
-    el("button", { class: "btn btn-sm", type: "button", text: "⏱ Recent", title: "Open Diagnostics Hub filtered directly to your recently opened audits", onclick: () => openDiagnosticsHubModal("Recent") }),
-    btnSm("8-Domain Score", openPlatformScorecardModal), btnSm("Exec Pulse", openExecPulseModal), btnSm("Readiness Cert", openPlatformCertModal),
+function _buildNodesControlPlaneAuditButtons() {
+  return [
     btnSm("API Server Deep-Dive", () => openAsyncAuditModal(
       "Live K3s API Server Deep-Dive",
       "Querying live K3s API server verb throughput, P95 latency, and inflight requests…",
@@ -1408,6 +1399,21 @@ function _renderNodesControlPlaneCard(slot, cpTel) {
         ])));
       },
     )),
+  ];
+}
+
+function _renderNodesControlPlaneCard(slot, cpTel) {
+  if (!cpTel || !cpTel.available) return;
+  const dns = cpTel.coredns || {};
+  const api = cpTel.apiserver || {};
+  const rcodes = dns.rcodes1h || {};
+  slot.appendChild(cardMb(cardHeader("Live Kubernetes Control Plane — CoreDNS & K3s API Server Telemetry", `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}`, pageActions(
+    btnSm("What Changed?", openClusterChangesModal), btnSm("Namespace Density", openClusterDensityModal), btnSm("Kernel & PSI", openHostKernelModal), btnSm("Exit Forensics", openTerminationReasonsModal), btnSm("Cert Digest", openExecutiveDigestModal), btnSm("Vault ES Map", openVaultEsMapModal), btnSm("Alert Routing", openAlertRoutingModal), btnSm("Git Branches", openGitLabBranchesModal), btnSm("Registries", openImageRegistriesModal), btnSm("Unready Pods", openUnreadyPodsModal), btnSm("Pending Alerts", openPromAlertsStateModal), btnSm("Self-Check", openControlPlaneSelfCheckModal), btnSm("Quota Fit", openQuotaHeadroomModal), btnSm("CIS Caps", openLinuxCapsModal), btnSm("IAM Policy", openIamRealmPolicyModal), btnSm("Targets Triage", openPromTargetsHealthModal), btnSm("Asset CMDB", openInventoryExportModal), btnSm("Workload SAs", openWorkloadsSaModal), btnSm("Prom TSDB", openPromTsdbModal), btnSm("Weekly Brief", openWeeklyOpsModal), btnSm("Events Timeline", openEventsTimelineModal), btnSm("PullPolicy Audit", openImageAgesModal), btnSm("Prom Ingestion", openPromIngestionModal), btnSm("Latency Bench", openBackendLatencyModal), btnSm("RAM Breakdown", openHostMemBreakdownModal), btnSm("CM Usage", openConfigMapUsageModal), btnSm("Argo Gov", openArgoGovModal), btnSm("API Directory", openCapabilitiesDirModal), btnSm("PSS Labels", openPssLabelsModal), btnSm("Strategies", openDeployStrategiesModal), btnSm("Cron Durations", openCronJobDurationsModal), btnSm("Silences Audit", openSilencesAuditModal), btnSm("SLA Budget", openSloSummaryModal), btnSm("Stability Rank", openWorkloadStabilityModal), btnSm("Host Inodes", openHostFilesystemsModal), btnSm("Cert Issuers", openCertIssuersModal), btnSm("Alert Domains", openAlertCoverageModal), btnSm("Obs Pipeline", openObsCoverageModal),
+    btnSm("Diagnostics Hub (682)", openDiagnosticsHubModal, "btn btn-sm btn-primary"),
+    el("button", { class: "btn btn-sm", type: "button", text: "★ Pinned", title: "Open Diagnostics Hub filtered directly to your starred favorites", onclick: () => openDiagnosticsHubModal("Pinned") }),
+    el("button", { class: "btn btn-sm", type: "button", text: "⏱ Recent", title: "Open Diagnostics Hub filtered directly to your recently opened audits", onclick: () => openDiagnosticsHubModal("Recent") }),
+    btnSm("8-Domain Score", openPlatformScorecardModal), btnSm("Exec Pulse", openExecPulseModal), btnSm("Readiness Cert", openPlatformCertModal),
+    ..._buildNodesControlPlaneAuditButtons(),
     btnSm("ExternalSecrets Audit", _openExternalSecretsAuditModal),
     btnSm("Post-Mortem Timeline", _openIncidentPostmortemModal, "btn btn-sm btn-primary"),
     btnSm("Reboot / Drain Readiness", _openLiveDrainReadinessModal),
