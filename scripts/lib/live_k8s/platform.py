@@ -997,6 +997,34 @@ class PlatformMixin:
     _parse_cpu_cores = staticmethod(_parse_cpu_cores)
     _parse_mem_gib = staticmethod(_parse_mem_gib)
 
+    def _accumulate_pod_capacity(self, pods: list[dict[str, Any]], node_map: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        ns_map: dict[str, dict[str, Any]] = {}
+        for p in pods:
+            if (p.get("status") or {}).get("phase", "") in ("Succeeded", "Failed"):
+                continue
+            ns = (p.get("metadata") or {}).get("namespace", "")
+            node_name = (p.get("spec") or {}).get("nodeName", "")
+            req_cpu = req_mem = lim_cpu = lim_mem = 0.0
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                res = c.get("resources") or {}
+                reqs, lims = res.get("requests") or {}, res.get("limits") or {}
+                req_cpu += self._parse_cpu_cores(reqs.get("cpu"))
+                req_mem += self._parse_mem_gib(reqs.get("memory"))
+                lim_cpu += self._parse_cpu_cores(lims.get("cpu"))
+                lim_mem += self._parse_mem_gib(lims.get("memory"))
+            slot = ns_map.setdefault(ns, {
+                "namespace": ns, "activePods": 0,
+                "requestedCpuCores": 0.0, "requestedMemoryGiB": 0.0,
+                "limitCpuCores": 0.0, "limitMemoryGiB": 0.0,
+            })
+            for target in (slot, node_map[node_name]) if node_name in node_map else (slot,):
+                target["activePods"] += 1
+                target["requestedCpuCores"] += req_cpu
+                target["requestedMemoryGiB"] += req_mem
+                target["limitCpuCores"] += lim_cpu
+                target["limitMemoryGiB"] += lim_mem
+        return ns_map
+
     def get_cluster_capacity(self) -> dict[str, Any]:
         """Compute live cluster CPU/RAM/pod allocatable vs requested headroom per node and namespace."""
         if not self.available:
@@ -1012,71 +1040,29 @@ class PlatformMixin:
                 "allocatableCpuCores": round(self._parse_cpu_cores(alloc.get("cpu")), 2),
                 "allocatableMemoryGiB": round(self._parse_mem_gib(alloc.get("memory")), 2),
                 "allocatablePods": int(float(alloc.get("pods") or 110)),
-                "requestedCpuCores": 0.0,
-                "requestedMemoryGiB": 0.0,
-                "limitCpuCores": 0.0,
-                "limitMemoryGiB": 0.0,
-                "activePods": 0,
+                "requestedCpuCores": 0.0, "requestedMemoryGiB": 0.0,
+                "limitCpuCores": 0.0, "limitMemoryGiB": 0.0, "activePods": 0,
             }
-
-        ns_map: dict[str, dict[str, Any]] = {}
-        for p in (pods_raw.get("items") or []):
-            phase = (p.get("status") or {}).get("phase", "")
-            if phase in ("Succeeded", "Failed"):
-                continue
-            ns = (p.get("metadata") or {}).get("namespace", "")
-            node_name = (p.get("spec") or {}).get("nodeName", "")
-            req_cpu = req_mem = lim_cpu = lim_mem = 0.0
-            for c in ((p.get("spec") or {}).get("containers") or []):
-                res = c.get("resources") or {}
-                reqs = res.get("requests") or {}
-                lims = res.get("limits") or {}
-                req_cpu += self._parse_cpu_cores(reqs.get("cpu"))
-                req_mem += self._parse_mem_gib(reqs.get("memory"))
-                lim_cpu += self._parse_cpu_cores(lims.get("cpu"))
-                lim_mem += self._parse_mem_gib(lims.get("memory"))
-            slot = ns_map.setdefault(ns, {
-                "namespace": ns,
-                "activePods": 0,
-                "requestedCpuCores": 0.0,
-                "requestedMemoryGiB": 0.0,
-                "limitCpuCores": 0.0,
-                "limitMemoryGiB": 0.0,
-            })
-            slot["activePods"] += 1
-            slot["requestedCpuCores"] += req_cpu
-            slot["requestedMemoryGiB"] += req_mem
-            slot["limitCpuCores"] += lim_cpu
-            slot["limitMemoryGiB"] += lim_mem
-            if node_name in node_map:
-                nd = node_map[node_name]
-                nd["activePods"] += 1
-                nd["requestedCpuCores"] += req_cpu
-                nd["requestedMemoryGiB"] += req_mem
-                nd["limitCpuCores"] += lim_cpu
-                nd["limitMemoryGiB"] += lim_mem
+        ns_map = self._accumulate_pod_capacity(pods_raw.get("items") or [], node_map)
 
         nodes_out = []
         for nd in sorted(node_map.values(), key=lambda x: x["name"]):
-            nd["requestedCpuCores"] = round(nd["requestedCpuCores"], 2)
-            nd["requestedMemoryGiB"] = round(nd["requestedMemoryGiB"], 2)
-            nd["limitCpuCores"] = round(nd["limitCpuCores"], 2)
-            nd["limitMemoryGiB"] = round(nd["limitMemoryGiB"], 2)
+            for k in ("requestedCpuCores", "requestedMemoryGiB", "limitCpuCores", "limitMemoryGiB"):
+                nd[k] = round(nd[k], 2)
             nd["cpuRequestPct"] = round((nd["requestedCpuCores"] / nd["allocatableCpuCores"]) * 100.0, 1) if nd["allocatableCpuCores"] > 0 else 0.0
             nd["memoryRequestPct"] = round((nd["requestedMemoryGiB"] / nd["allocatableMemoryGiB"]) * 100.0, 1) if nd["allocatableMemoryGiB"] > 0 else 0.0
             nodes_out.append(nd)
 
-        ns_out = []
-        for s in sorted(ns_map.values(), key=lambda x: (-x["requestedMemoryGiB"], x["namespace"])):
-            ns_out.append({
-                "namespace": s["namespace"],
-                "activePods": s["activePods"],
+        ns_out = [
+            {
+                "namespace": s["namespace"], "activePods": s["activePods"],
                 "requestedCpuCores": round(s["requestedCpuCores"], 2),
                 "requestedMemoryGiB": round(s["requestedMemoryGiB"], 2),
                 "limitCpuCores": round(s["limitCpuCores"], 2),
                 "limitMemoryGiB": round(s["limitMemoryGiB"], 2),
-            })
-
+            }
+            for s in sorted(ns_map.values(), key=lambda x: (-x["requestedMemoryGiB"], x["namespace"]))
+        ]
         alloc_cpu = round(sum(n["allocatableCpuCores"] for n in nodes_out), 2)
         alloc_mem = round(sum(n["allocatableMemoryGiB"] for n in nodes_out), 2)
         alloc_pods = sum(n["allocatablePods"] for n in nodes_out)
@@ -1090,19 +1076,12 @@ class PlatformMixin:
         status = "tight" if peak_pct >= 85.0 else ("watch" if peak_pct >= 70.0 else "healthy")
         return _ok_resp({
             "totals": {
-                "allocatableCpuCores": alloc_cpu,
-                "requestedCpuCores": req_cpu_tot,
-                "cpuRequestPct": cpu_pct,
-                "allocatableMemoryGiB": alloc_mem,
-                "requestedMemoryGiB": req_mem_tot,
-                "memoryRequestPct": mem_pct,
-                "allocatablePods": alloc_pods,
-                "activePods": active_pods_tot,
-                "podUsagePct": pod_pct,
+                "allocatableCpuCores": alloc_cpu, "requestedCpuCores": req_cpu_tot, "cpuRequestPct": cpu_pct,
+                "allocatableMemoryGiB": alloc_mem, "requestedMemoryGiB": req_mem_tot, "memoryRequestPct": mem_pct,
+                "allocatablePods": alloc_pods, "activePods": active_pods_tot, "podUsagePct": pod_pct,
                 "headroomStatus": status,
             },
-            "nodes": nodes_out,
-            "namespaces": ns_out,
+            "nodes": nodes_out, "namespaces": ns_out,
         })
 
     def list_events(self, *, namespace: str | None = None, event_type: str | None = None, limit: int = 100) -> dict[str, Any]:

@@ -61,6 +61,57 @@ def _validate_cpu_fields(entry, label):
         _require(ratio >= 1.0, f"{label}: shared CPU sizes must have overcommitRatio >= 1.0")
 
 
+def _validate_size_entry_capacity(category, entry, label):
+    if category == "vm":
+        _validate_cpu_fields(entry, label)
+        _positive_int(entry, "transferTiB", label)
+        return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "rootDiskGiB", label))
+    if category == "volume":
+        _require(isinstance(entry.get("storageClass"), str) and entry["storageClass"], f"{label}: storageClass is required")
+        _positive_int(entry, "replicas", label)
+        return (_positive_int(entry, "sizeGiB", label), _positive_int(entry, "iopsLimit", label))
+    if category == "postgres":
+        _validate_cpu_fields(entry, label)
+        instances = _positive_int(entry, "instances", label)
+        ha = entry.get("ha")
+        _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
+        _require(isinstance(entry.get("pitr"), bool), f"{label}: pitr must be a boolean")
+        if ha:
+            _require(instances >= 2, f"{label}: ha=true requires instances >= 2")
+        _positive_int(entry, "maxConnections", label)
+        return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "storageGiB", label), instances)
+    if category == "kubernetes":
+        _validate_cpu_fields(entry, label)
+        _require(entry.get("controlPlaneMode") in ("kamaji", "vm"), f"{label}: controlPlaneMode must be 'kamaji' or 'vm'")
+        nodes = _positive_int(entry, "workerNodes", label)
+        wvcpu = _positive_int(entry, "workerVcpu", label)
+        wmem = _positive_int(entry, "workerMemoryMiB", label)
+        _positive_int(entry, "workerDiskGiB", label)
+        return (nodes * wvcpu, nodes * wmem)
+    if category == "bucket":
+        _require(isinstance(entry.get("versioning"), bool), f"{label}: versioning must be a boolean")
+        return (_positive_int(entry, "quotaGiB", label), _positive_int(entry, "transferTiB", label))
+    if category == "runner":
+        _validate_cpu_fields(entry, label)
+        return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "ephemeralDiskGiB", label))
+    if category == "loadbalancer":
+        return (_positive_int(entry, "maxTargets", label), _positive_int(entry, "transferTiB", label))
+    if category == "public_ip":
+        ver = entry.get("version")
+        _require(ver in (4, 6), f"{label}: version must be 4 or 6")
+        return (ver,)
+    if category in ("valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb"):
+        _validate_cpu_fields(entry, label)
+        instances = _positive_int(entry, "instances", label)
+        if category == "valkey":
+            ha = entry.get("ha")
+            _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
+            if ha:
+                _require(instances >= 3, f"{label}: ha=true requires instances >= 3")
+        return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "storageGiB", label), instances)
+    raise SizeCatalogueError(f"Unsupported category {category!r}")
+
+
 def validate_catalogue(data):
     """Validate structure, types, unique names and price monotonicity."""
     _require(isinstance(data, dict), "Size catalogue must be a mapping")
@@ -86,80 +137,15 @@ def validate_catalogue(data):
         for entry in entries:
             _require(isinstance(entry, dict), f"catalog.{category}: each size must be a mapping")
             name = entry.get("name")
-            _require(isinstance(name, str) and NAME_RE.fullmatch(name),
-                     f"catalog.{category}: invalid size name {name!r}")
+            _require(isinstance(name, str) and NAME_RE.fullmatch(name), f"catalog.{category}: invalid size name {name!r}")
             _require(name not in seen_names, f"Duplicate size name {name!r}")
             seen_names.add(name)
             label = f"{category}/{name}"
             family = entry.get("family")
             _require(isinstance(family, str) and family, f"{label}: family is required")
-            _require(isinstance(entry.get("description"), str) and entry["description"].strip(),
-                     f"{label}: description is required")
+            _require(isinstance(entry.get("description"), str) and entry["description"].strip(), f"{label}: description is required")
             price = _positive_number(entry, "monthlyEur", label)
-
-            if category == "vm":
-                _validate_cpu_fields(entry, label)
-                capacity_key = (_positive_int(entry, "vcpu", label),
-                                _positive_int(entry, "memoryMiB", label),
-                                _positive_int(entry, "rootDiskGiB", label))
-                _positive_int(entry, "transferTiB", label)
-            elif category == "volume":
-                _require(isinstance(entry.get("storageClass"), str) and entry["storageClass"],
-                         f"{label}: storageClass is required")
-                _positive_int(entry, "replicas", label)
-                capacity_key = (_positive_int(entry, "sizeGiB", label),
-                                _positive_int(entry, "iopsLimit", label))
-            elif category == "postgres":
-                _validate_cpu_fields(entry, label)
-                instances = _positive_int(entry, "instances", label)
-                ha = entry.get("ha")
-                _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
-                _require(isinstance(entry.get("pitr"), bool), f"{label}: pitr must be a boolean")
-                if ha:
-                    _require(instances >= 2, f"{label}: ha=true requires instances >= 2")
-                _positive_int(entry, "maxConnections", label)
-                capacity_key = (_positive_int(entry, "vcpu", label),
-                                _positive_int(entry, "memoryMiB", label),
-                                _positive_int(entry, "storageGiB", label),
-                                instances)
-            elif category == "kubernetes":
-                _validate_cpu_fields(entry, label)
-                _require(entry.get("controlPlaneMode") in ("kamaji", "vm"),
-                         f"{label}: controlPlaneMode must be 'kamaji' or 'vm'")
-                nodes = _positive_int(entry, "workerNodes", label)
-                wvcpu = _positive_int(entry, "workerVcpu", label)
-                wmem = _positive_int(entry, "workerMemoryMiB", label)
-                _positive_int(entry, "workerDiskGiB", label)
-                capacity_key = (nodes * wvcpu, nodes * wmem)
-            elif category == "bucket":
-                capacity_key = (_positive_int(entry, "quotaGiB", label),
-                                _positive_int(entry, "transferTiB", label))
-                _require(isinstance(entry.get("versioning"), bool), f"{label}: versioning must be a boolean")
-            elif category == "runner":
-                _validate_cpu_fields(entry, label)
-                capacity_key = (_positive_int(entry, "vcpu", label),
-                                _positive_int(entry, "memoryMiB", label),
-                                _positive_int(entry, "ephemeralDiskGiB", label))
-            elif category == "loadbalancer":
-                capacity_key = (_positive_int(entry, "maxTargets", label),
-                                _positive_int(entry, "transferTiB", label))
-            elif category == "public_ip":
-                ver = entry.get("version")
-                _require(ver in (4, 6), f"{label}: version must be 4 or 6")
-                capacity_key = (ver,)
-            elif category in ("valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb"):
-                _validate_cpu_fields(entry, label)
-                instances = _positive_int(entry, "instances", label)
-                if category == "valkey":
-                    ha = entry.get("ha")
-                    _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
-                    if ha:
-                        _require(instances >= 3, f"{label}: ha=true requires instances >= 3")
-                capacity_key = (_positive_int(entry, "vcpu", label),
-                                _positive_int(entry, "memoryMiB", label),
-                                _positive_int(entry, "storageGiB", label),
-                                instances)
-
+            capacity_key = _validate_size_entry_capacity(category, entry, label)
             by_family.setdefault(family, []).append((capacity_key, price, label))
 
         for family, items in by_family.items():
