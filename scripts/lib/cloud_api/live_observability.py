@@ -1539,6 +1539,21 @@ def _extract_prom_series_map(res, transform):
     return out
 
 
+def _fetch_probe_history_points(prom_base: str, target: str, mins_p: int, step_p: int) -> list[dict]:
+    end_ts = int(time.time())
+    start_ts = end_ts - mins_p * 60
+    lat_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_duration_seconds{{instance=\"{target}\"}} * 1000', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
+    up_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_success{{instance=\"{target}\"}}', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
+    with urlopen(lat_url, timeout=5) as r1:
+        lat_res = ((_read_http_json(r1).get("data") or {}).get("result") or [])
+    with urlopen(up_url, timeout=5) as r2:
+        up_res = ((_read_http_json(r2).get("data") or {}).get("result") or [])
+    lat_map = _extract_prom_series_map(lat_res, lambda fv: round(fv, 1))
+    up_map = _extract_prom_series_map(up_res, lambda fv: int(round(fv)))
+    all_ts = sorted(set(lat_map.keys()) | set(up_map.keys()))
+    return [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
+
+
 def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
     if parsed.path != "/v1/live/probes/history" or method != "GET":
         return False
@@ -1559,18 +1574,7 @@ def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
                 target = str((first_p[0].get("metric") or {}).get("instance") or "")
         if not target or not _PROBE_TARGET_RE.fullmatch(target):
             return self._send(400, {"error": "Invalid or missing probe target URL"})
-        end_ts = int(time.time())
-        start_ts = end_ts - mins_p * 60
-        lat_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_duration_seconds{{instance=\"{target}\"}} * 1000', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
-        up_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_success{{instance=\"{target}\"}}', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
-        with urlopen(lat_url, timeout=5) as r1:
-            lat_res = ((_read_http_json(r1).get("data") or {}).get("result") or [])
-        with urlopen(up_url, timeout=5) as r2:
-            up_res = ((_read_http_json(r2).get("data") or {}).get("result") or [])
-        lat_map = _extract_prom_series_map(lat_res, lambda fv: round(fv, 1))
-        up_map = _extract_prom_series_map(up_res, lambda fv: int(round(fv)))
-        all_ts = sorted(set(lat_map.keys()) | set(up_map.keys()))
-        pts = [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
+        pts = _fetch_probe_history_points(prom_base, target, mins_p, step_p)
         lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
         up_cnt = sum(1 for p in pts if p["up"] == 1)
         return ctx.ok(self, {
