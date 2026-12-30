@@ -343,7 +343,6 @@ def render_profiles(output, jobs):
 def render_onboarding(output):
     # Exercise the real renderer: raw YAML substitutions can silently turn valid
     # Git branch names into booleans/numbers or prevent a default-branch switch.
-    sys.path.insert(0, str(ROOT / "scripts/lib"))
     from repository_onboarding import OnboardingError, render
 
     fixture = output / "onboarding"

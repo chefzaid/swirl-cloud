@@ -61,7 +61,6 @@ LOCAL_ADMINS = [
 ]
 
 # kcadm prints JSON without a final newline; every marker starts on a new line.
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
 KEYCLOAK_SCRIPT = kcadm_script(r'''
@@ -548,7 +547,6 @@ def write_sheets(args, review, markdown, table, now):
     for suffix, content in (("md", markdown), ("csv", table.getvalue()), ("json", json.dumps(review, indent=2))):
         write_private(args.output_dir / f"access-review-{stamp}.{suffix}", content)
     print(f"Review sheets: {args.output_dir}/access-review-{stamp}.{{md,csv,json}}", file=sys.stderr)
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
     import access_sheets
     try:
         realm = kubectl_json("-n", "infra", "get", "configmap", "swirl-cloud-identity")["data"]["KEYCLOAK_REALM"]
@@ -606,7 +604,6 @@ def main():
 
 
 def record_duty(duty, note):
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
     import duties
     try:
         duties.record(duty, note)

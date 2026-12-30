@@ -45,7 +45,6 @@ EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f][^@\s.\x00-\x1f\x7f
 LOG = ("infra", "swirl-cloud-data-subject-requests", "requests.json")
 LIMIT = 10000
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
 KEYCLOAK = kcadm_script(r'''

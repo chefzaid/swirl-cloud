@@ -37,7 +37,6 @@ MAX_HOURS = 24
 MAX_DAYS = 366
 ADMIN_GROUP = "platform-admins"
 ACCESS_GROUP = re.compile(r"access-[a-z0-9][a-z0-9-]{0,60}")
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
 KEYCLOAK = kcadm_script(r'''

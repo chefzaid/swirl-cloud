@@ -28,8 +28,6 @@ _LIB_DIR = str(Path(__file__).resolve().parent / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
-
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from elastic_shell import ES_CURL  # noqa: E402
 
 PROXY = "/api/v1/namespaces/infra/services/prometheus:9090/proxy"

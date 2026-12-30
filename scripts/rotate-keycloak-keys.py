@@ -181,7 +181,6 @@ def main():
 
 
 def record_duty(note):
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
     import duties
     try:
         duties.record("signing-key-rotation", note)

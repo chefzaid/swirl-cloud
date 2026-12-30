@@ -36,9 +36,11 @@ from urllib.request import urlopen
 
 import yaml
 
-SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
-
 ROOT = Path(__file__).resolve().parents[1]
+_LIB_DIR = str(ROOT / "scripts/lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import SHA256_RE  # noqa: E402
 CATALOG = ROOT / "k8s/files/compliance-controls.yaml"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 PROXY = "/api/v1/namespaces/infra/services/prometheus:9090/proxy"
@@ -102,7 +104,6 @@ def duty_state(now=None, duties=None):
     """{duty id: "done" | "never done" | "overdue by N days"} from the control calendar,
     or None when the completions cannot be read (every manual control is then MANUAL)."""
     if duties is None:
-        sys.path.insert(0, str(ROOT / "scripts/lib"))
         import duties
     try:
         rows = duties.status(duties.catalog(), duties.recorded(), now)
@@ -280,7 +281,6 @@ def duty_records(now, duties=None):
     """The control calendar's periodic duties (config/control-calendar.yaml) with
     their last recorded completion, for the evidence pack."""
     if duties is None:
-        sys.path.insert(0, str(ROOT / "scripts/lib"))
         import duties
     try:
         catalog, completions = duties.catalog(), duties.recorded()
@@ -299,7 +299,6 @@ def duty_records(now, duties=None):
 
 def oscal_files(catalog_text, results, generated, platform):
     """oscal/catalog.json, oscal/system-security-plan.json, and oscal/assessment-results.json."""
-    sys.path.insert(0, str(ROOT / "scripts/lib"))
     import oscal
     version = platform.get("revision", "unknown")
     parsed = yaml.safe_load(catalog_text)
@@ -337,7 +336,6 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
                                                        "--format", "json"),
     }
     if isms_documents:
-        sys.path.insert(0, str(ROOT / "scripts/lib"))
         import isms_kit
         files["context/isms-documents.json"] = json.dumps(isms_kit.approvals(isms_documents), indent=2)
     files["context/duties.json"] = json.dumps(duty_records(generated), indent=2)

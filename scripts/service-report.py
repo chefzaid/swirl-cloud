@@ -23,12 +23,6 @@ import json
 import math
 import os
 from pathlib import Path
-import sys
-
-_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
-if _LIB_DIR not in sys.path:
-    sys.path.insert(0, _LIB_DIR)
-from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
 import re
 import statistics
 import subprocess
@@ -37,7 +31,10 @@ from urllib.parse import urlparse
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
 from elastic_shell import ES_CURL  # noqa: E402
 
 NAMESPACE = "infra"

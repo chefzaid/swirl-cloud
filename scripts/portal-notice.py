@@ -48,7 +48,6 @@ NAMESPACE, NAME = "infra", "portal-notices"
 WINDOWS = "swirl-cloud-maintenance-windows"
 KEEP_WINDOWS = timedelta(days=400)
 ADMINISTRATORS = "platform-admins"
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
 MEMBERS = kcadm_script(r'''

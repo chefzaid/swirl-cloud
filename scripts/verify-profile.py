@@ -71,7 +71,6 @@ def row(service, check, expected, observed):
             "result": "PASS" if expected == observed else "FAIL"}
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
 KEYCLOAK_GROUPS = kcadm_script(r'''
