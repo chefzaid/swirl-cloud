@@ -231,6 +231,8 @@ class SovereignAiGateway:
         self.strict_catalogue = strict_catalogue
         self.catalogue = list(catalogue) if catalogue is not None else load_model_catalogue(catalogue_path)
 
+    MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
     def _http_json(self, method: str, path: str, body: dict | None = None) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {"Accept": "application/json"}
@@ -239,9 +241,17 @@ class SovereignAiGateway:
         req = Request(f"{self.backend_url}{path}", data=data, method=method, headers=headers)
         try:
             with urlopen(req, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                raw = resp.read(self.MAX_RESPONSE_BYTES + 1)
+                if len(raw) > self.MAX_RESPONSE_BYTES:
+                    raise AiBackendError(
+                        f"AI backend {method} {path} response exceeded {self.MAX_RESPONSE_BYTES} bytes"
+                    )
+                try:
+                    return json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise AiBackendError(f"AI backend {method} {path} returned invalid JSON: {exc}") from None
         except HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
+            detail = exc.read(4096).decode("utf-8", errors="replace")
             exc.close()
             raise AiBackendError(f"AI backend {method} {path} returned {exc.code}: {detail[:240]}") from None
         except URLError as exc:

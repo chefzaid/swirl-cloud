@@ -23,6 +23,7 @@ if LIB_DIR.is_dir() and str(LIB_DIR) not in sys.path:
 import cloud_runner_broker as rb  # noqa: E402
 
 CONTENT_RANGE_RE = re.compile(r"^bytes\s+(\d+)-(\d+)/(\d+|\*)$")
+MAX_CONTROL_PLANE_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 def make_control_plane_callbacks(api_url: str, api_token: str):
@@ -33,7 +34,10 @@ def make_control_plane_callbacks(api_url: str, api_token: str):
         hdrs = {"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"}
         req = Request(f"{base}{path}", data=data, method=method, headers=hdrs)
         with urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read(MAX_CONTROL_PLANE_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_CONTROL_PLANE_RESPONSE_BYTES:
+                raise ValueError(f"Control-plane response for {method} {path} exceeded {MAX_CONTROL_PLANE_RESPONSE_BYTES} bytes")
+            return json.loads(raw.decode("utf-8"))
 
     def provision_fn(*, org_id: str, project_id: str, name: str, size: str, spec: dict) -> str:
         res = _call("POST", f"/v1/projects/{org_id}/{project_id}/resources", {

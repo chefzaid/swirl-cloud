@@ -143,10 +143,16 @@ def parse_checksum_manifest(text: str, filename: str) -> str | None:
     return None
 
 
-def fetch_text(url: str, *, timeout: float = 20.0) -> str:
+MAX_CHECKSUM_BYTES = 2 * 1024 * 1024
+
+
+def fetch_text(url: str, *, timeout: float = 20.0, max_bytes: int = MAX_CHECKSUM_BYTES) -> str:
     req = Request(url, headers={"User-Agent": "swirl-cloud-image-sync/1.0"})
     with urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+        raw = resp.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError(f"Checksum manifest at {url} exceeded {max_bytes} bytes")
+        return raw.decode("utf-8", errors="replace")
 
 
 def render_cdi_manifests(
