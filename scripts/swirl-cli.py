@@ -1101,6 +1101,30 @@ def _quota_updates_from_args(args):
     }.items() if v is not None}
 
 
+def _run_remote_host_or_key(args, base, proj_prefix):
+    if args.command == "host":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", "/v1/hosts", query={"region": args.region})["items"])
+        if args.action == "enroll":
+            return _print_json(_remote_request(base, "POST", "/v1/hosts", payload={
+                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
+                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
+                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
+            })["host"])
+        if args.action in ("drain", "retire"):
+            return _print_json(_remote_request(base, "POST", f"/v1/hosts/{_q(args.host_id)}/{args.action}"))
+    if args.command == "key":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/keys")["items"])
+        if args.action == "revoke":
+            return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{_q(args.key_id)}"))
+        scope = parse_tags(args.tag_scope) if args.tag_scope else None
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/keys", payload={
+            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
+        }))
+    return None
+
+
 def _run_remote_governance(args, base, proj_prefix):
     cmd = args.command
     if cmd == "approval":
@@ -1142,27 +1166,7 @@ def _run_remote_governance(args, base, proj_prefix):
             }))
         if args.action == "restore":
             return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots/{_q(args.snapshot_id)}/restore", payload={"name": args.name}))
-    if cmd == "host":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", "/v1/hosts", query={"region": args.region})["items"])
-        if args.action == "enroll":
-            return _print_json(_remote_request(base, "POST", "/v1/hosts", payload={
-                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
-                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
-                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
-            })["host"])
-        if args.action in ("drain", "retire"):
-            return _print_json(_remote_request(base, "POST", f"/v1/hosts/{_q(args.host_id)}/{args.action}"))
-    if cmd == "key":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/keys")["items"])
-        if args.action == "revoke":
-            return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{_q(args.key_id)}"))
-        scope = parse_tags(args.tag_scope) if args.tag_scope else None
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/keys", payload={
-            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
-        }))
-    return None
+    return _run_remote_host_or_key(args, base, proj_prefix)
 
 
 def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
@@ -1287,9 +1291,8 @@ def _run_local_resource(plane, args, kind):
     return _print_json({"resource": created, "operation": job})
 
 
-def _run_local_governance(plane, args):
-    cmd = args.command
-    if cmd == "org":
+def _run_local_org_or_host(plane, args):
+    if args.command == "org":
         if args.action == "quotas":
             return _print_json(plane.get_org_quota_rollup(args.org))
         if args.action == "policy-show":
@@ -1303,6 +1306,27 @@ def _run_local_governance(plane, args):
             return _print_json(plane.suspend_organization(args.org, reason=args.reason, actor=args.actor, role=args.role))
         if args.action == "unsuspend":
             return _print_json(plane.unsuspend_organization(args.org, actor=args.actor, role=args.role))
+    if args.command == "host":
+        if args.action == "list":
+            return _print_json(plane.list_hosts(region=args.region, actor=args.actor, role=args.role))
+        if args.action == "enroll":
+            return _print_json(plane.enroll_host(
+                name=args.name, region=args.region, zone=args.zone, arch=args.arch,
+                total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
+                total_disk_gib=args.disk_gib, total_gpus=args.gpus, actor=args.actor, role=args.role,
+            ))
+        if args.action == "drain":
+            return _print_json(plane.drain_host(args.host_id, actor=args.actor, role=args.role))
+        if args.action == "retire":
+            return _print_json(plane.retire_host(args.host_id, actor=args.actor, role=args.role))
+    return None
+
+
+def _run_local_governance(plane, args):
+    org_host = _run_local_org_or_host(plane, args)
+    if org_host is not None:
+        return org_host
+    cmd = args.command
     if cmd == "approval":
         if args.action == "list":
             return _print_json(plane.list_order_approvals(args.org, args.project, actor=args.actor, role=args.role))
@@ -1345,19 +1369,6 @@ def _run_local_governance(plane, args):
         if args.action == "restore":
             res, job = plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)
             return _print_json({"resource": res, "operation": job})
-    if cmd == "host":
-        if args.action == "list":
-            return _print_json(plane.list_hosts(region=args.region, actor=args.actor, role=args.role))
-        if args.action == "enroll":
-            return _print_json(plane.enroll_host(
-                name=args.name, region=args.region, zone=args.zone, arch=args.arch,
-                total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
-                total_disk_gib=args.disk_gib, total_gpus=args.gpus, actor=args.actor, role=args.role,
-            ))
-        if args.action == "drain":
-            return _print_json(plane.drain_host(args.host_id, actor=args.actor, role=args.role))
-        if args.action == "retire":
-            return _print_json(plane.retire_host(args.host_id, actor=args.actor, role=args.role))
     return None
 
 
