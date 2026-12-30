@@ -185,9 +185,9 @@ function _buildApp360Card(a, appTrf) {
 
 async function renderLiveTabApps360(slot, ctx) {
   const [a360, envMat, appTrf] = await Promise.all([
-    apiGet("/v1/live/apps").catch(() => ({ available: false, summary: {}, applications: [] })),
-    apiGet("/v1/live/apps/environments").catch(() => ({ available: false, summary: {}, families: [] })),
-    apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, services: [] })),
+    apiGetLive("/v1/live/apps", { summary: {}, applications: [] }),
+    apiGetLive("/v1/live/apps/environments", { summary: {}, families: [] }),
+    apiGetLive("/v1/live/routing/traffic?window=1h", { services: [] }),
   ]);
   if (!a360.available) {
     slot.appendChild(cardBox(callout("Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access.")));
@@ -605,11 +605,11 @@ function _renderWorkloadsInventoryCards(slot, workloads) {
 async function renderLiveTabWorkloads(slot, ctx) {
   const { workloads } = ctx;
   const [rstRes, thrRes, schRes, ageRes, stRes] = await Promise.all([
-    apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] })),
-    apiGet("/v1/live/workloads/throttling").catch(() => ({ available: false, summary: {}, items: [] })),
-    apiGet("/v1/live/workloads/scheduling").catch(() => ({ available: false, summary: {}, pendingPods: [], bestEffortPods: [] })),
-    apiGet("/v1/live/workloads/age-audit").catch(() => ({ available: false, summary: {}, oldestPods: [] })),
-    apiGet("/v1/live/workloads/stuck-pods").catch(() => ({ available: false, summary: {}, pods: [] })),
+    apiGetLive("/v1/live/workloads/restarts", { summary: {}, items: [] }),
+    apiGetLive("/v1/live/workloads/throttling", { summary: {}, items: [] }),
+    apiGetLive("/v1/live/workloads/scheduling", { summary: {}, pendingPods: [], bestEffortPods: [] }),
+    apiGetLive("/v1/live/workloads/age-audit", { summary: {}, oldestPods: [] }),
+    apiGetLive("/v1/live/workloads/stuck-pods", { summary: {}, pods: [] }),
   ]);
   _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes);
   _renderWorkloadsInventoryCards(slot, workloads);
@@ -689,8 +689,8 @@ function _buildCronJobRow(cj) {
 async function renderLiveTabCronjobs(slot, ctx) {
   const { workloads } = ctx;
   const [cjRes, cjHealth] = await Promise.all([
-    apiGet("/v1/live/cronjobs").catch(() => ({ available: false, cronJobs: [] })),
-    apiGet("/v1/live/cronjobs/health").catch(() => ({ available: false, summary: {}, items: [] })),
+    apiGetLive("/v1/live/cronjobs", { cronJobs: [] }),
+    apiGetLive("/v1/live/cronjobs/health", { summary: {}, items: [] }),
   ]);
   const cjs = cjRes.cronJobs || [];
   const cjActive = cjs.filter((c) => !c.suspend).length;
@@ -1462,11 +1462,11 @@ function _renderRoutingPoliciesAndServicesSection(slot, nps, svcRes) {
 
 async function renderLiveTabRouting(slot, ctx) {
   const [rt, npRes, probeRes, certInv, trfRes] = await Promise.all([
-    apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] })),
-    apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
-    apiGet("/v1/live/probes").catch(() => ({ available: false, summary: {}, availabilityProbes: [], pageProbes: [], signinProbes: [] })),
-    apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {}, httpsEndpoints: [], traefikCerts: [], k3sCerts: [] })),
-    apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, summary: {}, services: [] })),
+    apiGetLive("/v1/live/routing", { ingresses: [], certificates: [] }),
+    apiGetLive("/v1/live/networkpolicies", { namespaceSummary: [], policies: [] }),
+    apiGetLive("/v1/live/probes", { summary: {}, availabilityProbes: [], pageProbes: [], signinProbes: [] }),
+    apiGetLive("/v1/live/certificates", { summary: {}, httpsEndpoints: [], traefikCerts: [], k3sCerts: [] }),
+    apiGetLive("/v1/live/routing/traffic?window=1h", { summary: {}, services: [] }),
   ]);
   _renderRoutingTrafficSection(slot, trfRes);
   _renderRoutingNetworkTelemetrySection(slot);
@@ -1474,7 +1474,7 @@ async function renderLiveTabRouting(slot, ctx) {
   _renderRoutingNetpolSummaryCard(slot, npRes.namespaceSummary || [], npRes.policies || []);
   _renderRoutingIngressesSection(slot, rt.ingresses || []);
   _renderRoutingCertificatesSection(slot, certInv, rt.certificates || []);
-  const svcRes = await apiGet("/v1/live/services").catch(() => ({ available: false, services: [] }));
+  const svcRes = await apiGetLive("/v1/live/services", { services: [] });
   _renderRoutingPoliciesAndServicesSection(slot, npRes.policies || [], svcRes);
 }
 
@@ -1885,9 +1885,9 @@ function _renderAlertsRulesAndTargets(slot, pqIn, runPromql) {
 
 async function renderLiveTabAlerts(slot, ctx) {
   const [al, silRes, silAud] = await Promise.all([
-    apiGet("/v1/live/alerts").catch(() => ({ available: false, summary: {}, alerts: [], ruleGroups: [] })),
-    apiGet("/v1/live/alerts/silences").catch(() => ({ available: false, silences: [] })),
-    apiGet("/v1/live/alerts/silences/audit").catch(() => ({ available: false, summary: {}, longLivedSilences: [], suppressedAlerts: [] })),
+    apiGetLive("/v1/live/alerts", { summary: {}, alerts: [], ruleGroups: [] }),
+    apiGetLive("/v1/live/alerts/silences", { silences: [] }),
+    apiGetLive("/v1/live/alerts/silences/audit", { summary: {}, longLivedSilences: [], suppressedAlerts: [] }),
   ]);
   if (silAud && silAud.available && silAud.summary && ((silAud.summary.longLivedOver7d || 0) > 0 || (silAud.summary.suppressedAlertsCount || 0) > 0)) {
     const sas = silAud.summary;
