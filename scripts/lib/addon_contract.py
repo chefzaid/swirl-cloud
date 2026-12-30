@@ -85,12 +85,7 @@ def _validate_addon_subsections(name, addon):
         raise AddonContractError(f"Add-on {name!r} exitExport missing 'method'")
 
 
-def validate_addon_entry(addon, *, size_catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH, known_register_names=None):
-    """Validate a single add-on contract entry."""
-    if not isinstance(addon, dict):
-        raise AddonContractError("Add-on entry must be a mapping")
-    name = str(addon.get("name") or "<unnamed>")
-
+def _validate_addon_required_sections(name, addon):
     for key in REQUIRED_SECTIONS:
         if key not in addon:
             raise AddonContractError(f"Add-on {name!r} missing required contract section {key!r}")
@@ -110,6 +105,14 @@ def validate_addon_entry(addon, *, size_catalog_path=cloud_sizes.DEFAULT_CATALOG
                     f"(forbidden token {tok!r}, TODO §32)"
                 )
 
+
+def validate_addon_entry(addon, *, size_catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH, known_register_names=None):
+    """Validate a single add-on contract entry."""
+    if not isinstance(addon, dict):
+        raise AddonContractError("Add-on entry must be a mapping")
+    name = str(addon.get("name") or "<unnamed>")
+
+    _validate_addon_required_sections(name, addon)
     _validate_addon_subsections(name, addon)
 
     cat = addon.get("catalogCategory")
