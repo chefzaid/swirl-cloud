@@ -10,10 +10,13 @@ credentials, domains, or application data.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 import json
 import math
 import pathlib
 import re
+import secrets
 import sys
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
@@ -372,8 +375,6 @@ def enroll_installation(
     actor: str = "admin",
 ) -> dict:
     """Issue a dedicated HMAC-SHA256 signing key for an enrolled customer cluster heartbeat."""
-    import secrets as _secrets  # noqa: PLC0415
-
     ensure_fleet_schema(plane)
     if not INSTALL_ID_RE.fullmatch(str(installation_id or "")):
         raise FleetError(f"Invalid installation_id {installation_id!r}")
@@ -388,7 +389,7 @@ def enroll_installation(
             raise cp.AuthorizationError(
                 f"Installation {installation_id!r} belongs to another partner and cannot be re-enrolled"
             )
-    hmac_secret = f"swirl_flt_{_secrets.token_hex(24)}"
+    hmac_secret = f"swirl_flt_{secrets.token_hex(24)}"
     now_s = cp.iso(datetime.now(timezone.utc))
     plane.conn.execute(
         """
@@ -421,9 +422,6 @@ def verify_and_ingest_signed_heartbeat(
     signature_header: str,
 ) -> dict:
     """Verify HMAC-SHA256 signature on an outbound cluster heartbeat and record zero-PII telemetry."""
-    import hashlib as _hashlib  # noqa: PLC0415
-    import hmac as _hmac  # noqa: PLC0415
-
     ensure_fleet_schema(plane)
     row = plane.conn.execute(
         "SELECT partner_id, hmac_secret, revoked_at FROM fleet_enrollment_keys WHERE installation_id = ?",
@@ -432,8 +430,8 @@ def verify_and_ingest_signed_heartbeat(
     if not row or row[2] is not None:
         raise PermissionError(f"Unknown or revoked fleet installation {installation_id!r}")
     partner_id, secret = row[0], row[1]
-    expected = "sha256=" + _hmac.new(secret.encode("utf-8"), raw_body, _hashlib.sha256).hexdigest()
-    if not _hmac.compare_digest(expected, str(signature_header or "")):
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, str(signature_header or "")):
         raise PermissionError("Invalid X-Swirl-Signature-256 heartbeat signature")
     try:
         payload = json.loads(raw_body.decode("utf-8"))
