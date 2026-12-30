@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import quote, urlencode
 
 import yaml
 
@@ -342,6 +343,21 @@ def generate_trust_page(
     }
 
 
+def _query_live_prom_metric(kctl, expr):
+    qs = urlencode({"query": expr}, quote_via=quote)
+    rc, out = kctl("get", "--raw", f"/api/v1/namespaces/infra/services/prometheus:9090/proxy/api/v1/query?{qs}")
+    if rc != 0 or not out.strip():
+        return None
+    try:
+        res = json.loads(out).get("data", {}).get("result") or []
+        if not res:
+            return None
+        val = float(res[0]["value"][1])
+        return val if math.isfinite(val) else None
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
     """Collect strictly non-sensitive public Trust Page aggregates from the live cluster.
 
@@ -354,23 +370,8 @@ def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
         )
         return res.returncode, res.stdout
 
-    def _default_prom(expr):
-        from urllib.parse import quote, urlencode
-        qs = urlencode({"query": expr}, quote_via=quote)
-        rc, out = _kctl("get", "--raw", f"/api/v1/namespaces/infra/services/prometheus:9090/proxy/api/v1/query?{qs}")
-        if rc != 0 or not out.strip():
-            return None
-        try:
-            res = json.loads(out).get("data", {}).get("result") or []
-            if not res:
-                return None
-            val = float(res[0]["value"][1])
-            return val if math.isfinite(val) else None
-        except (ValueError, KeyError, IndexError, TypeError):
-            return None
-
     _kctl = kubectl_runner or _default_kubectl
-    _prom = prom_query or _default_prom
+    _prom = prom_query or (lambda expr: _query_live_prom_metric(_kctl, expr))
     meta = {}
 
     rc_id, out_id = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
