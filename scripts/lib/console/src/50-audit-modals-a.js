@@ -40,6 +40,114 @@ function openSealAuditModal(title, desc, path, slug, fallbackMilestone) {
   });
 }
 
+async function _copyAuditClipboard(text, okMsg) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast(okMsg, "ok");
+    }
+  } catch (_err) {
+    toast("Clipboard unavailable in this browser context", "warn");
+  }
+}
+
+function _attachAuditTableControls(bodySlot, exportSlug) {
+  const tbl = bodySlot.querySelector && bodySlot.querySelector("table");
+  if (!tbl || !tbl.tBodies || !tbl.tBodies[0] || !tbl.tBodies[0].rows) return;
+  const tbody = tbl.tBodies[0];
+  if (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0] && tbody.rows.length >= 2) {
+    const ths = Array.from(tbl.tHead.rows[0].cells);
+    let sortCol = -1;
+    let sortAsc = true;
+    ths.forEach((th, idx) => {
+      const baseLabel = th.textContent || "";
+      th.style.cursor = "pointer";
+      th.title = "Click to sort column";
+      th.addEventListener("click", () => {
+        sortAsc = sortCol === idx ? !sortAsc : true;
+        sortCol = idx;
+        const rowsNow = Array.from(tbody.rows);
+        rowsNow.sort((a, b) => {
+          const ta = ((a.cells[idx] && a.cells[idx].textContent) || "").trim();
+          const tb = ((b.cells[idx] && b.cells[idx].textContent) || "").trim();
+          const na = parseFloat(ta.replace(/[^0-9.\-]/g, ""));
+          const nb = parseFloat(tb.replace(/[^0-9.\-]/g, ""));
+          const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb))
+            ? (na - nb)
+            : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
+          return sortAsc ? cmp : -cmp;
+        });
+        rowsNow.forEach((r) => tbody.appendChild(r));
+        ths.forEach((h, i) => {
+          const orig = h.dataset ? (h.dataset.sortLabel || h.textContent || "") : "";
+          if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = orig;
+          h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
+        });
+      });
+      if (th.dataset) th.dataset.sortLabel = baseLabel;
+    });
+  }
+  if (tbody.rows.length >= 6) {
+    const allRows = Array.from(tbody.rows);
+    const fCount = el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${allRows.length}/${allRows.length} rows` });
+    const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` });
+    fInp.addEventListener("input", () => {
+      const fq = fInp.value.trim().toLowerCase();
+      let shown = 0;
+      allRows.forEach((tr) => {
+        const match = !fq || (tr.textContent || "").toLowerCase().includes(fq);
+        tr.style.display = match ? "" : "none";
+        if (match) shown += 1;
+      });
+      fCount.textContent = `${shown}/${allRows.length} rows`;
+    });
+    const fCsvBtn = el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "CSV Visible",
+      title: "Export currently filtered and sorted rows to CSV",
+      onclick: () => {
+        const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0])
+          ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim())
+          : [];
+        const visRows = Array.from(tbody.rows)
+          .filter((tr) => tr.style.display !== "none")
+          .map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
+        downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows);
+        toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
+      },
+    });
+    const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount, fCsvBtn);
+    if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
+  }
+}
+
+function _bindAuditModalShortcuts(wrap, bodySlot, handlers) {
+  if (typeof window === "undefined") return;
+  const guard = (fn) => () => {
+    if (!wrap.isConnected) return false;
+    fn();
+    return true;
+  };
+  window._swirlActiveAuditReload = guard(handlers.reload);
+  window._swirlActiveAuditToggleRaw = guard(() => handlers.rawBtn.click());
+  window._swirlActiveAuditCopyMd = guard(() => handlers.copyMdBtn.click());
+  window._swirlActiveAuditExportJson = guard(() => handlers.exportJsonBtn.click());
+  window._swirlActiveAuditExportCsv = guard(() => handlers.exportCsvBtn.click());
+  window._swirlActiveAuditFocusFilter = () => {
+    if (!wrap.isConnected) return false;
+    const inp = bodySlot.querySelector('input[type="search"]');
+    if (!inp) return false;
+    inp.focus();
+    inp.select();
+    return true;
+  };
+  window._swirlActiveAuditBackHub = guard(handlers.backHub);
+  window._swirlActiveAuditToggleAuto = guard(() => handlers.autoBtn.click());
+  window._swirlActiveAuditCopyCurl = guard(() => handlers.copyCurlBtn.click());
+  window._swirlActiveAuditCopyJson = guard(() => handlers.copyJsonBtn.click());
+}
+
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
   let latestPayload = null;
   let prevSummary = null;
@@ -75,75 +183,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${rttMs}ms`;
       bodySlot.textContent = "";
       renderBody(bodySlot, res);
-      const tbl = bodySlot.querySelector && bodySlot.querySelector("table");
-      if (tbl && tbl.tBodies && tbl.tBodies[0] && tbl.tBodies[0].rows) {
-        const tbody = tbl.tBodies[0];
-        if (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0] && tbody.rows.length >= 2) {
-          const ths = Array.from(tbl.tHead.rows[0].cells);
-          let sortCol = -1;
-          let sortAsc = true;
-          ths.forEach((th, idx) => {
-            const baseLabel = th.textContent || "";
-            th.style.cursor = "pointer";
-            th.title = "Click to sort column";
-            th.addEventListener("click", () => {
-              sortAsc = sortCol === idx ? !sortAsc : true;
-              sortCol = idx;
-              const rowsNow = Array.from(tbody.rows);
-              rowsNow.sort((a, b) => {
-                const ta = ((a.cells[idx] && a.cells[idx].textContent) || "").trim();
-                const tb = ((b.cells[idx] && b.cells[idx].textContent) || "").trim();
-                const na = parseFloat(ta.replace(/[^0-9.\-]/g, ""));
-                const nb = parseFloat(tb.replace(/[^0-9.\-]/g, ""));
-                const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb))
-                  ? (na - nb)
-                  : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
-                return sortAsc ? cmp : -cmp;
-              });
-              rowsNow.forEach((r) => tbody.appendChild(r));
-              ths.forEach((h, i) => {
-                const orig = h.dataset ? (h.dataset.sortLabel || h.textContent || "") : "";
-                if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = orig;
-                h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
-              });
-            });
-            if (th.dataset) th.dataset.sortLabel = baseLabel;
-          });
-        }
-        if (tbody.rows.length >= 6) {
-          const allRows = Array.from(tbody.rows);
-          const fCount = el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${allRows.length}/${allRows.length} rows` });
-          const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` });
-          fInp.addEventListener("input", () => {
-            const fq = fInp.value.trim().toLowerCase();
-            let shown = 0;
-            allRows.forEach((tr) => {
-              const match = !fq || (tr.textContent || "").toLowerCase().includes(fq);
-              tr.style.display = match ? "" : "none";
-              if (match) shown += 1;
-            });
-            fCount.textContent = `${shown}/${allRows.length} rows`;
-          });
-          const fCsvBtn = el("button", {
-            class: "btn btn-sm",
-            type: "button",
-            text: "CSV Visible",
-            title: "Export currently filtered and sorted rows to CSV",
-            onclick: () => {
-              const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0])
-                ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim())
-                : [];
-              const visRows = Array.from(tbody.rows)
-                .filter((tr) => tr.style.display !== "none")
-                .map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
-              downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows);
-              toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
-            },
-          });
-          const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount, fCsvBtn);
-          if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
-        }
-      }
+      _attachAuditTableControls(bodySlot, exportSlug);
     } catch (e) {
       if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
       bodySlot.textContent = "";
@@ -192,7 +232,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     type: "button",
     text: "Copy MD (C)",
     title: "Copy Markdown summary to clipboard (keyboard shortcut: C)",
-    onclick: async () => {
+    onclick: () => {
       if (!latestPayload) return;
       const sm = latestPayload.summary || {};
       const lines = [
@@ -203,14 +243,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       Object.entries(sm).forEach(([k, v]) => {
         lines.push(`- **${k}:** ${typeof v === "object" ? JSON.stringify(v) : v}`);
       });
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(lines.join("\n"));
-          toast("Markdown summary copied to clipboard", "ok");
-        }
-      } catch (_err) {
-        toast("Clipboard unavailable in this browser context", "warn");
-      }
+      _copyAuditClipboard(lines.join("\n"), "Markdown summary copied to clipboard");
     },
   });
   const exportCsvBtn = el("button", {
@@ -247,78 +280,14 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       toast(`Exported swirl-${exportSlug}.json`, "ok");
     },
   });
-  if (typeof window !== "undefined") {
-    window._swirlActiveAuditReload = () => {
-      if (!wrap.isConnected) return false;
-      load();
-      return true;
-    };
-    window._swirlActiveAuditToggleRaw = () => {
-      if (!wrap.isConnected) return false;
-      rawBtn.click();
-      return true;
-    };
-    window._swirlActiveAuditCopyMd = () => {
-      if (!wrap.isConnected) return false;
-      copyMdBtn.click();
-      return true;
-    };
-    window._swirlActiveAuditExportJson = () => {
-      if (!wrap.isConnected) return false;
-      exportJsonBtn.click();
-      return true;
-    };
-    window._swirlActiveAuditExportCsv = () => {
-      if (!wrap.isConnected) return false;
-      exportCsvBtn.click();
-      return true;
-    };
-    window._swirlActiveAuditFocusFilter = () => {
-      if (!wrap.isConnected) return false;
-      const inp = bodySlot.querySelector('input[type="search"]');
-      if (!inp) return false;
-      inp.focus();
-      inp.select();
-      return true;
-    };
-    window._swirlActiveAuditBackHub = () => {
-      if (!wrap.isConnected) return false;
-      stopAuto();
-      closeModal();
-      openDiagnosticsHubModal();
-      return true;
-    };
-    window._swirlActiveAuditToggleAuto = () => {
-      if (!wrap.isConnected) return false;
-      autoBtn.click();
-      return true;
-    };
-    window._swirlActiveAuditCopyCurl = () => {
-      if (!wrap.isConnected) return false;
-      copyCurlBtn.click();
-      return true;
-    };
-    window._swirlActiveAuditCopyJson = () => {
-      if (!wrap.isConnected) return false;
-      copyJsonBtn.click();
-      return true;
-    };
-  }
   const copyJsonBtn = el("button", {
     class: "btn btn-sm",
     type: "button",
     text: "Copy JSON (O)",
     title: "Copy full live audit JSON to clipboard (keyboard shortcut: O)",
-    onclick: async () => {
+    onclick: () => {
       if (!latestPayload) return;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(JSON.stringify(latestPayload, null, 2));
-          toast("Live audit JSON copied to clipboard", "ok");
-        }
-      } catch (_err) {
-        toast("Clipboard unavailable in this browser context", "warn");
-      }
+      _copyAuditClipboard(JSON.stringify(latestPayload, null, 2), "Live audit JSON copied to clipboard");
     },
   });
   const copyCurlBtn = el("button", {
@@ -326,35 +295,20 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     type: "button",
     text: "Copy cURL (U)",
     title: "Copy API cURL command to clipboard (keyboard shortcut: U)",
-    onclick: async () => {
+    onclick: () => {
       const origin = (typeof window !== "undefined" && window.location && window.location.origin) ? window.location.origin : "";
       const normPath = (API_BASE && apiPath.startsWith(API_BASE + "/")) ? apiPath.slice(API_BASE.length) : apiPath;
       const cmd = `curl -sS -H "Authorization: Bearer $SWIRL_CLOUD_API_KEY" "${origin}${API_BASE}${normPath}"`;
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(cmd);
-          toast("API cURL command copied to clipboard", "ok");
-        }
-      } catch (_err) {
-        toast("Clipboard unavailable in this browser context", "warn");
-      }
+      _copyAuditClipboard(cmd, "API cURL command copied to clipboard");
     },
   });
+  const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); };
+  _bindAuditModalShortcuts(wrap, bodySlot, {
+    reload: load, rawBtn, copyMdBtn, exportJsonBtn, exportCsvBtn, backHub, autoBtn, copyCurlBtn, copyJsonBtn,
+  });
   openModal(title, wrap, [
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "← Hub (H)",
-      title: "Return to Diagnostics Hub (keyboard shortcut: H)",
-      onclick: () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); },
-    }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Refresh (R)",
-      title: "Refresh live audit data (keyboard shortcut: R)",
-      onclick: () => load(),
-    }),
+    el("button", { class: "btn btn-sm", type: "button", text: "← Hub (H)", title: "Return to Diagnostics Hub (keyboard shortcut: H)", onclick: backHub }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Refresh (R)", title: "Refresh live audit data (keyboard shortcut: R)", onclick: () => load() }),
     autoBtn,
     rawBtn,
     copyCurlBtn,
