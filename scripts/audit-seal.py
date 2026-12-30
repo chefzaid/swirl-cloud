@@ -338,7 +338,7 @@ def pending_days(output=OUTPUT, today=None, limit=31):
     return [last + timedelta(days=offset) for offset in range(1, count + 1)]
 
 
-def main(argv=None):
+def _build_audit_seal_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     seal_parser = commands.add_parser("seal")
@@ -355,7 +355,11 @@ def main(argv=None):
     verify_parser.add_argument("--allowed-signers", type=Path)
     verify_parser.add_argument("--signer", default="evidence")
     verify_parser.add_argument("--tsa-ca", type=Path, help="check the time-stamp tokens against this authority")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv=None):
+    args = _build_audit_seal_parser().parse_args(argv)
     stamper = None
     if args.command in ("seal", "stamp") and args.tsa_url:
         if not args.tsa_ca or not args.tsa_ca.is_file():
