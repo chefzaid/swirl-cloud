@@ -390,6 +390,16 @@ def _handle_serial_ws_read(sock: socket.socket, buf: bytearray, out_stream) -> t
     return wrote, active, closed, False
 
 
+def _select_serial_ready(sock: socket.socket, in_fd, stdin_open: bool, eof_at: float | None, now_mono: float, last_activity: float, idle_timeout: float) -> list:
+    pending = getattr(sock, "pending", None)
+    if callable(pending) and pending() > 0:
+        return [sock]
+    watch = [sock] + ([in_fd] if stdin_open else [])
+    wait_s = 0.1 if eof_at is not None else min(0.5, max(0.05, idle_timeout - (now_mono - last_activity)))
+    ready, _, _ = select.select(watch, [], [], wait_s)
+    return ready
+
+
 def _run_serial_console_loop(
     sock: socket.socket,
     buf: bytearray,
@@ -422,13 +432,7 @@ def _run_serial_console_loop(
             if eof_at is not None and now_mono - eof_at >= eof_drain_seconds:
                 reason = "stdin_eof"
                 break
-            pending = getattr(sock, "pending", None)
-            if callable(pending) and pending() > 0:
-                ready = [sock]
-            else:
-                watch = [sock] + ([in_fd] if stdin_open else [])
-                wait_s = 0.1 if eof_at is not None else min(0.5, max(0.05, idle_timeout - (now_mono - last_activity)))
-                ready, _, _ = select.select(watch, [], [], wait_s)
+            ready = _select_serial_ready(sock, in_fd, stdin_open, eof_at, now_mono, last_activity, idle_timeout)
             if sock in ready:
                 wrote, active, closed, want_retry = _handle_serial_ws_read(sock, buf, out_stream)
                 if want_retry:
