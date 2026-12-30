@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_active_readable_pods, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_active_readable_pods, _iter_readable_items, _iter_running_pods, _pct, _ok_resp
 
 _CM_DIFF_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
 _CM_PATCH_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
@@ -94,11 +94,8 @@ class PlatformMixin:
             return {"available": False, "reason": "in-cluster credentials not mounted", "quotas": []}
         raw = self._request("GET", "/api/v1/resourcequotas")
         quotas = []
-        for rq in raw.get("items") or []:
+        for q_ns, rq in _iter_readable_items(raw):
             meta = rq.get("metadata") or {}
-            q_ns = meta.get("namespace", "")
-            if q_ns not in READABLE_NAMESPACES:
-                continue
             st = rq.get("status") or {}
             hard = st.get("hard") or (rq.get("spec") or {}).get("hard") or {}
             used = st.get("used") or {}
@@ -679,11 +676,8 @@ class PlatformMixin:
         lrs = []
         try:
             lr_raw = self._request("GET", "/api/v1/limitranges")
-            for item in lr_raw.get("items") or []:
+            for ns, item in _iter_readable_items(lr_raw):
                 meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
                 limits = [
                     {
                         "type": str(lim.get("type") or ""),
@@ -839,11 +833,8 @@ class PlatformMixin:
     def _search_storage_and_secrets(self, match_fn, hits: list[dict[str, Any]]) -> None:
         try:
             pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-            for pv in (pvc_raw.get("items") or []):
-                pmeta = pv.get("metadata") or {}
-                pns, pnm = str(pmeta.get("namespace") or ""), str(pmeta.get("name") or "")
-                if pns not in READABLE_NAMESPACES:
-                    continue
+            for pns, pv in _iter_readable_items(pvc_raw):
+                pnm = str((pv.get("metadata") or {}).get("name") or "")
                 if match_fn(f"pvc volume storage {pns} {pnm}"):
                     pst = pv.get("status") or {}
                     cap_s = str((pst.get("capacity") or {}).get("storage") or "")
@@ -1721,11 +1712,8 @@ class PlatformMixin:
         out: list[dict[str, Any]] = []
         try:
             rs_raw = self._request("GET", "/apis/apps/v1/replicasets")
-            for rs in (rs_raw.get("items") or []):
+            for ns, rs in _iter_readable_items(rs_raw):
                 meta = rs.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
                 ts = str(meta.get("creationTimestamp") or "")
                 parsed = _parse_iso_dt(ts)
                 if not parsed or parsed < cutoff:
@@ -1749,11 +1737,8 @@ class PlatformMixin:
         out: list[dict[str, Any]] = []
         try:
             ev_raw = self._request("GET", "/api/v1/events?fieldSelector=type=Warning")
-            for ev in (ev_raw.get("items") or []):
+            for ns, ev in _iter_readable_items(ev_raw):
                 meta = ev.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
                 ts = str(ev.get("lastTimestamp") or ev.get("eventTime") or meta.get("creationTimestamp") or "")
                 parsed = _parse_iso_dt(ts)
                 if not parsed or parsed < cutoff:
@@ -1849,12 +1834,8 @@ class PlatformMixin:
         findings = []
         code_buckets: dict[int, int] = {}
         oom_cnt = waiting_cnt = 0
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, pod in _iter_readable_items(raw):
+            pname = str((pod.get("metadata") or {}).get("name") or "")
             st = pod.get("status") or {}
             for kind_key in ("initContainerStatuses", "containerStatuses"):
                 for cs in (st.get(kind_key) or []):
@@ -1889,11 +1870,8 @@ class PlatformMixin:
         quotas: list[dict[str, Any]] = []
         try:
             rq_raw = self._request("GET", "/api/v1/resourcequotas")
-            for item in (rq_raw.get("items") or []):
+            for ns, item in _iter_readable_items(rq_raw):
                 meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
                 st = item.get("status") or {}
                 hard = st.get("hard") or {}
                 used = st.get("used") or {}
@@ -1936,11 +1914,8 @@ class PlatformMixin:
         limit_ranges: list[dict[str, Any]] = []
         try:
             lr_raw = self._request("GET", "/api/v1/limitranges")
-            for item in (lr_raw.get("items") or []):
+            for ns, item in _iter_readable_items(lr_raw):
                 meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
                 limits = (item.get("spec") or {}).get("limits") or []
                 limit_ranges.append({
                     "namespace": ns,
@@ -2041,11 +2016,8 @@ class PlatformMixin:
         type_l = str(event_type or "").strip().lower()
         out = []
         warn_cnt = norm_cnt = 0
-        for ev in (raw.get("items") or []):
+        for ns, ev in _iter_readable_items(raw):
             meta = ev.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             etype = str(ev.get("type") or "Normal")
             inv = ev.get("involvedObject") or {}
             ikind = str(inv.get("kind") or "")
@@ -2263,11 +2235,8 @@ class PlatformMixin:
                 raw = self._request("GET", ep)
             except LiveK8sError:
                 continue
-            for item in (raw.get("items") or []):
+            for ns, item in _iter_readable_items(raw):
                 meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
                 if kind_lbl == "Pod" and str((item.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                     continue
                 ann = meta.get("annotations") or {}
