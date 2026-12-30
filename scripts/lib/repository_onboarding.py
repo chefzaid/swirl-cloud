@@ -1084,6 +1084,24 @@ class Onboarding:
         state.pop("paused_application", None)
         save()
 
+    def _pause_and_publish_checkout(self, checkout, contract, app, existing, state, save):
+        paths = [*contract["files"], contract["application"], SETTINGS]
+        if self.environments:
+            paths.extend(self.environments.paths)
+        changed = bool(checkout.git("status", "--porcelain", "--", *paths))
+        if not self.environments and changed and existing and existing.get("spec", {}).get("syncPolicy", {}).get("automated") is not None:
+            state["paused_application"] = {"name": app["metadata"]["name"], "uid": existing["metadata"]["uid"],
+                "automated": existing["spec"]["syncPolicy"]["automated"], "source_sha": checkout.sha}
+            save()
+            self.kubectl("patch", "application", app["metadata"]["name"], "-n", "infra", "--type=json", "-p", json.dumps([
+                {"op": "test", "path": "/metadata/resourceVersion", "value": existing["metadata"]["resourceVersion"]},
+                {"op": "remove", "path": "/spec/syncPolicy/automated"}]))
+        try:
+            return checkout.publish(paths)
+        except BaseException:
+            self.restore_unpublished_pause(checkout, state, save)
+            raise
+
     def run(self, slug, project):
         cluster = self.kubectl("get", "namespace", "kube-system", "-o", "json")["metadata"]["uid"]
         base = public_context(self.runner, slug, project)
@@ -1123,22 +1141,7 @@ class Onboarding:
                 raise OnboardingError("GitLab rejected the rendered pipeline configuration")
             configuration = digest(settings)
             self.require_finished_pipeline(project_id, state, configuration)
-            paths = [*contract["files"], contract["application"], SETTINGS]
-            if self.environments:
-                paths.extend(self.environments.paths)
-            changed = bool(checkout.git("status", "--porcelain", "--", *paths))
-            if not self.environments and changed and existing and existing.get("spec", {}).get("syncPolicy", {}).get("automated") is not None:
-                state["paused_application"] = {"name": app["metadata"]["name"], "uid": existing["metadata"]["uid"],
-                    "automated": existing["spec"]["syncPolicy"]["automated"], "source_sha": checkout.sha}
-                save()
-                self.kubectl("patch", "application", app["metadata"]["name"], "-n", "infra", "--type=json", "-p", json.dumps([
-                    {"op": "test", "path": "/metadata/resourceVersion", "value": existing["metadata"]["resourceVersion"]},
-                    {"op": "remove", "path": "/spec/syncPolicy/automated"}]))
-            try:
-                sha = checkout.publish(paths)
-            except BaseException:
-                self.restore_unpublished_pause(checkout, state, save)
-                raise
+            sha = self._pause_and_publish_checkout(checkout, contract, app, existing, state, save)
             state.update(configuration=configuration, configured_sha=sha, phase="configured")
             save()
             services.provision(resolved, checkout.root)
