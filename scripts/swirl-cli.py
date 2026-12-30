@@ -1354,10 +1354,37 @@ def _run_local_org_or_host(plane, args):
     return None
 
 
+def _run_local_peering_or_snapshot(plane, args):
+    cmd = args.command
+    if cmd == "peering":
+        if args.action == "request":
+            return _print_json({"peering": plane.request_peering(
+                args.source_network_id, args.target_network_id,
+                endpoint_resource_id=args.endpoint_resource_id, endpoint_port=args.endpoint_port,
+                actor=args.actor, role=args.role,
+            )})
+        if args.action == "approve":
+            return _print_json(plane.approve_peering(
+                args.peering_id, actor=args.actor, role=args.role, approver_org_id=args.org, approver_project_id=args.project,
+            ))
+    if cmd == "snapshot":
+        if args.action == "list":
+            return _print_json(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role))
+        if args.action == "create":
+            return _print_json(plane.create_snapshot(args.resource_id, name=args.name, retention_days=args.retention_days, actor=args.actor, role=args.role))
+        if args.action == "restore":
+            res, job = plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)
+            return _print_json({"resource": res, "operation": job})
+    return None
+
+
 def _run_local_governance(plane, args):
     org_host = _run_local_org_or_host(plane, args)
     if org_host is not None:
         return org_host
+    peer_snap = _run_local_peering_or_snapshot(plane, args)
+    if peer_snap is not None:
+        return peer_snap
     cmd = args.command
     if cmd == "approval":
         if args.action == "list":
@@ -1378,29 +1405,10 @@ def _run_local_governance(plane, args):
             args.org, args.project, env=args.env, frozen=frozen,
             reason=args.reason if frozen else "cleared", actor=args.actor, role=args.role,
         ))
-    if cmd == "peering":
-        if args.action == "request":
-            return _print_json({"peering": plane.request_peering(
-                args.source_network_id, args.target_network_id,
-                endpoint_resource_id=args.endpoint_resource_id, endpoint_port=args.endpoint_port,
-                actor=args.actor, role=args.role,
-            )})
-        if args.action == "approve":
-            return _print_json(plane.approve_peering(
-                args.peering_id, actor=args.actor, role=args.role, approver_org_id=args.org, approver_project_id=args.project,
-            ))
     if cmd == "quota":
         if args.action == "show":
             return _print_json(plane.get_quota(args.org, args.project))
         return _print_json(plane.set_quota(args.org, args.project, _quota_updates_from_args(args), actor=args.actor, role=args.role))
-    if cmd == "snapshot":
-        if args.action == "list":
-            return _print_json(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role))
-        if args.action == "create":
-            return _print_json(plane.create_snapshot(args.resource_id, name=args.name, retention_days=args.retention_days, actor=args.actor, role=args.role))
-        if args.action == "restore":
-            res, job = plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)
-            return _print_json({"resource": res, "operation": job})
     return None
 
 
