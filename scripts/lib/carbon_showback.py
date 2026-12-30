@@ -79,6 +79,27 @@ def watts_to_monthly_kwh(watts: float, *, pue: float = 1.0, hours: float = HOURS
     return round(w * p * h / 1000.0, 4)
 
 
+def _build_carbon_node_map(nodes: list[dict], workloads: list[dict], pue: float) -> tuple[dict[str, dict], float]:
+    node_map: dict[str, dict] = {}
+    total_kwh = 0.0
+    for n in nodes:
+        nid = str(n["node"])
+        kwh = watts_to_monthly_kwh(n["average_watts"], pue=pue)
+        cpu_cap = _finite_float(n["allocatable_cpu"], f"node {nid!r} allocatable_cpu", minimum=0.0, strict_min=True)
+        mem_cap = _finite_float(n["allocatable_memory_gib"], f"node {nid!r} allocatable_memory_gib", minimum=0.0, strict_min=True)
+        node_map[nid] = {"kwh": kwh, "cpu_cap": cpu_cap, "mem_cap": mem_cap, "used_cpu": 0.0, "used_mem": 0.0}
+        total_kwh += kwh
+
+    # Sum allocations per node to guard against over-100% bursting sums (same rule as Cost Showback)
+    for w in workloads:
+        nid = str(w["node"])
+        if nid not in node_map:
+            raise CarbonShowbackError(f"Workload references unknown node {nid!r}")
+        node_map[nid]["used_cpu"] += _finite_float(w.get("cpu_cores", 0.0), "cpu_cores", minimum=0.0)
+        node_map[nid]["used_mem"] += _finite_float(w.get("memory_gib", 0.0), "memory_gib", minimum=0.0)
+    return node_map, total_kwh
+
+
 def compute_carbon_showback(
     *,
     nodes: list[dict],
@@ -97,24 +118,7 @@ def compute_carbon_showback(
         raise CarbonShowbackError("At least one node power measurement is required")
     grid = dict(intensity_override) if intensity_override else lookup_grid_intensity(country)
     gco2 = _finite_float(grid["gco2_per_kwh"], "gco2_per_kwh", minimum=0.0)
-
-    node_map = {}
-    total_kwh = 0.0
-    for n in nodes:
-        nid = str(n["node"])
-        kwh = watts_to_monthly_kwh(n["average_watts"], pue=pue)
-        cpu_cap = _finite_float(n["allocatable_cpu"], f"node {nid!r} allocatable_cpu", minimum=0.0, strict_min=True)
-        mem_cap = _finite_float(n["allocatable_memory_gib"], f"node {nid!r} allocatable_memory_gib", minimum=0.0, strict_min=True)
-        node_map[nid] = {"kwh": kwh, "cpu_cap": cpu_cap, "mem_cap": mem_cap, "used_cpu": 0.0, "used_mem": 0.0}
-        total_kwh += kwh
-
-    # Sum allocations per node to guard against over-100% bursting sums (same rule as Cost Showback)
-    for w in workloads:
-        nid = str(w["node"])
-        if nid not in node_map:
-            raise CarbonShowbackError(f"Workload references unknown node {nid!r}")
-        node_map[nid]["used_cpu"] += _finite_float(w.get("cpu_cores", 0.0), "cpu_cores", minimum=0.0)
-        node_map[nid]["used_mem"] += _finite_float(w.get("memory_gib", 0.0), "memory_gib", minimum=0.0)
+    node_map, total_kwh = _build_carbon_node_map(nodes, workloads, pue)
 
     ns_kwh: dict[str, float] = {}
     wl_rows = []
