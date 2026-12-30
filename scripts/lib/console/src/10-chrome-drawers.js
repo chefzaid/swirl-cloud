@@ -951,11 +951,9 @@ function openCommandPalette() {
 }
 
 /* ---------- Sidebar, Topbar & Scope Controls ---------- */
-function renderSidebar() {
-  const nav = document.getElementById("sidebar-nav");
-  nav.textContent = "";
+function _sidebarNavGroups() {
   const pendingAppr = state.approvals.filter((a) => a.status === "pending").length;
-  const groups = [
+  return [
     {
       label: t("grpPlatform"),
       items: [
@@ -1011,7 +1009,12 @@ function renderSidebar() {
       ],
     },
   ];
-  groups.forEach((g) => {
+}
+
+function renderSidebar() {
+  const nav = document.getElementById("sidebar-nav");
+  nav.textContent = "";
+  _sidebarNavGroups().forEach((g) => {
     const sec = el("div", { class: "nav-group" }, el("div", { class: "nav-group-label", text: g.label }));
     g.items.forEach((item) => {
       sec.appendChild(el("button", {
