@@ -1036,6 +1036,22 @@ function _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet
   });
 }
 
+function _renderDiagnosticsHubList(listSlot, filtered, activeCat, { pinnedSet, togglePin, launchItem }) {
+  listSlot.textContent = "";
+  if (!filtered.length) {
+    const emptyMsg = activeCat === "Pinned"
+      ? "No pinned diagnostics yet — click the star icon on any audit card to bookmark it."
+      : (activeCat === "Recent" ? "No recently opened diagnostics yet — launch any audit and it will appear here." : "No diagnostics match that filter.");
+    listSlot.appendChild(callout(emptyMsg));
+    return;
+  }
+  filtered.forEach((item) => {
+    listSlot.appendChild(_buildDiagnosticsHubCard(item, {
+      isPinned: pinnedSet.has(item.title), onTogglePin: togglePin, onLaunch: launchItem,
+    }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = DIAGNOSTICS_HUB_CATALOG;
   const prefs = _loadDiagnosticsHubPrefs();
@@ -1067,19 +1083,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
       onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); },
       onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
     });
-    listSlot.textContent = "";
-    if (!filtered.length) {
-      const emptyMsg = activeCat === "Pinned"
-        ? "No pinned diagnostics yet — click the star icon on any audit card to bookmark it."
-        : (activeCat === "Recent" ? "No recently opened diagnostics yet — launch any audit and it will appear here." : "No diagnostics match that filter.");
-      listSlot.appendChild(callout(emptyMsg));
-      return;
-    }
-    filtered.forEach((item) => {
-      listSlot.appendChild(_buildDiagnosticsHubCard(item, {
-        isPinned: pinnedSet.has(item.title), onTogglePin: togglePin, onLaunch: launchItem,
-      }));
-    });
+    _renderDiagnosticsHubList(listSlot, filtered, activeCat, { pinnedSet, togglePin, launchItem });
   };
   const wrap = el("div", {}, sweepBanner, topRow, chipBar, statusLine, listSlot);
   _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, {
