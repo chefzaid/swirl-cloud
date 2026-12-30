@@ -374,7 +374,7 @@ def _prom_host_security(ctx, parsed):
     }
 
 
-def _prom_host_storage(ctx, parsed):
+def _prom_host_filesystems(ctx) -> list[dict]:
     fs_filter = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs|proc|sysfs|devtmpfs|autofs|fuse.*"'
     sz_rows = ctx.query_prom_instant(f"node_filesystem_size_bytes{{{fs_filter}}}") or []
     av_map = {}
@@ -385,8 +385,7 @@ def _prom_host_storage(ctx, parsed):
     seen_fs = set()
     for r in sz_rows:
         m = r.get("metric") or {}
-        node = str(m.get("node") or "")
-        mp = str(m.get("mountpoint") or "")
+        node, mp = str(m.get("node") or ""), str(m.get("mountpoint") or "")
         if not mp or (node, mp) in seen_fs:
             continue
         seen_fs.add((node, mp))
@@ -395,7 +394,6 @@ def _prom_host_storage(ctx, parsed):
             continue
         av_b = av_map.get((node, mp), 0.0)
         used_b = max(0.0, sz_b - av_b)
-        pct = round((used_b / sz_b) * 100.0, 1)
         fs_out.append({
             "node": node,
             "device": str(m.get("device") or ""),
@@ -404,10 +402,13 @@ def _prom_host_storage(ctx, parsed):
             "sizeGiB": round(sz_b / (1024 ** 3), 2),
             "usedGiB": round(used_b / (1024 ** 3), 2),
             "availGiB": round(av_b / (1024 ** 3), 2),
-            "usedPct": pct,
+            "usedPct": round((used_b / sz_b) * 100.0, 1),
         })
     fs_out.sort(key=lambda x: (-x["usedPct"], x["mountpoint"]))
+    return fs_out
 
+
+def _prom_host_nvme_drives(ctx) -> list[dict]:
     wear_map = {}
     for r in (ctx.query_prom_instant("swirl_cloud_nvme_percentage_used") or []):
         dev = str((r.get("metric") or {}).get("device") or "").replace("/dev/", "")
@@ -426,8 +427,6 @@ def _prom_host_storage(ctx, parsed):
         m = r.get("metric") or {}
         dev = str(m.get("device") or "")
         wear = wear_map.get(dev)
-        rd_mbs = rd_map.get(f"{dev}n1", rd_map.get(dev, 0.0))
-        wr_mbs = wr_map.get(f"{dev}n1", wr_map.get(dev, 0.0))
         nvmes.append({
             "node": str(m.get("node") or ""),
             "device": dev,
@@ -437,13 +436,17 @@ def _prom_host_storage(ctx, parsed):
             "state": str(m.get("state") or "live"),
             "wearPct": wear,
             "remainingLifePct": (100 - wear) if wear is not None else None,
-            "readMBs": rd_mbs,
-            "writeMBs": wr_mbs,
+            "readMBs": rd_map.get(f"{dev}n1", rd_map.get(dev, 0.0)),
+            "writeMBs": wr_map.get(f"{dev}n1", wr_map.get(dev, 0.0)),
         })
     nvmes.sort(key=lambda x: x["device"])
+    return nvmes
 
-    temps = [prom_val(r) for r in (ctx.query_prom_instant("node_hwmon_temp_celsius") or [])]
-    temps = [t for t in temps if 0.0 < t < 130.0]
+
+def _prom_host_storage(ctx, parsed):
+    fs_out = _prom_host_filesystems(ctx)
+    nvmes = _prom_host_nvme_drives(ctx)
+    temps = [t for r in (ctx.query_prom_instant("node_hwmon_temp_celsius") or []) if 0.0 < (t := prom_val(r)) < 130.0]
     thermals = {
         "sensorCount": len(temps),
         "minC": round(min(temps), 1) if temps else None,
