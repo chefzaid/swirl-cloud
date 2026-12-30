@@ -126,6 +126,42 @@ def sign_attestation_report(report: dict, vcek_private_key: ec.EllipticCurvePriv
     return signed
 
 
+def _check_sev_snp_policy_and_tcb(
+    report: dict,
+    valid_measurements: set[str],
+    expected_nonce: str,
+    min_tcb: dict[str, int] | None,
+) -> tuple[str, dict | None, list[str]]:
+    errors: list[str] = []
+    if report.get("platform") != "amd-sev-snp":
+        errors.append(f"Unsupported confidential platform {report.get('platform')!r}")
+    if report.get("policy_debug_allowed", True) is not False:
+        errors.append("Guest debug mode is enabled (policy_debug_allowed must be false)")
+    vmpl_raw = report.get("vmpl", -1)
+    if isinstance(vmpl_raw, bool) or not isinstance(vmpl_raw, int) or vmpl_raw != 0:
+        errors.append(f"Invalid VMPL {vmpl_raw!r}; expected integer 0")
+    nonce_raw = report.get("report_data_nonce")
+    if not isinstance(nonce_raw, str) or not hmac.compare_digest(nonce_raw, expected_nonce):
+        errors.append("Challenge nonce mismatch (possible replay attack)")
+    measurement = str(report.get("measurement_sha384", ""))
+    if not measurement or measurement not in valid_measurements:
+        errors.append(f"Unexpected guest launch measurement {measurement!r}")
+
+    tcb_floor = min_tcb if min_tcb is not None else DEFAULT_MIN_TCB
+    reported_tcb = report.get("reported_tcb")
+    if not isinstance(reported_tcb, dict):
+        errors.append("Attestation report missing reported_tcb mapping")
+    else:
+        for field, minimum in tcb_floor.items():
+            raw_val = reported_tcb.get(field, -1)
+            if isinstance(raw_val, bool) or not isinstance(raw_val, int):
+                errors.append(f"Invalid TCB field {field}: {raw_val!r}")
+                continue
+            if raw_val < minimum:
+                errors.append(f"TCB rollback/below floor for {field}: {raw_val} < {minimum}")
+    return measurement, reported_tcb, errors
+
+
 def verify_sev_snp_attestation(
     report: dict,
     *,
@@ -154,34 +190,9 @@ def verify_sev_snp_attestation(
     except (InvalidSignature, ValueError, TypeError):
         raise AttestationError("VCEK ECDSA-P384 signature verification failed") from None
 
-    errors: list[str] = []
-    if report.get("platform") != "amd-sev-snp":
-        errors.append(f"Unsupported confidential platform {report.get('platform')!r}")
-    if report.get("policy_debug_allowed", True) is not False:
-        errors.append("Guest debug mode is enabled (policy_debug_allowed must be false)")
-    vmpl_raw = report.get("vmpl", -1)
-    if isinstance(vmpl_raw, bool) or not isinstance(vmpl_raw, int) or vmpl_raw != 0:
-        errors.append(f"Invalid VMPL {vmpl_raw!r}; expected integer 0")
-    nonce_raw = report.get("report_data_nonce")
-    if not isinstance(nonce_raw, str) or not hmac.compare_digest(nonce_raw, expected_nonce):
-        errors.append("Challenge nonce mismatch (possible replay attack)")
-    measurement = str(report.get("measurement_sha384", ""))
-    if not measurement or measurement not in valid_measurements:
-        errors.append(f"Unexpected guest launch measurement {measurement!r}")
-
-    tcb_floor = min_tcb if min_tcb is not None else DEFAULT_MIN_TCB
-    reported_tcb = report.get("reported_tcb")
-    if not isinstance(reported_tcb, dict):
-        errors.append("Attestation report missing reported_tcb mapping")
-    else:
-        for field, minimum in tcb_floor.items():
-            raw_val = reported_tcb.get(field, -1)
-            if isinstance(raw_val, bool) or not isinstance(raw_val, int):
-                errors.append(f"Invalid TCB field {field}: {raw_val!r}")
-                continue
-            if raw_val < minimum:
-                errors.append(f"TCB rollback/below floor for {field}: {raw_val} < {minimum}")
-
+    measurement, reported_tcb, errors = _check_sev_snp_policy_and_tcb(
+        report, valid_measurements, expected_nonce, min_tcb,
+    )
     if errors:
         raise AttestationError("; ".join(errors))
 
