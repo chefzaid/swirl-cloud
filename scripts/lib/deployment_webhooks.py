@@ -107,6 +107,33 @@ class DeploymentEventDispatcher:
         self._failing_keys: set[tuple[str, str, str]] = set()
         self.deliveries: list[dict] = []
 
+    def _dispatch_webhook_subscriptions(
+        self, *, event_type: str, project: str, env: str, body_bytes: bytes,
+    ) -> list[dict]:
+        dispatched: list[dict] = []
+        body_text = body_bytes.decode("utf-8")
+        for sub in self.subscriptions:
+            if sub["projects"] and project not in sub["projects"]:
+                continue
+            if sub["environments"] and env not in sub["environments"]:
+                continue
+            if event_type not in sub["events"]:
+                continue
+            sig = sign_payload(body_bytes, sub["secret"])
+            delivery = {
+                "subscription": sub["name"],
+                "url": sub["url"],
+                "headers": {
+                    "Content-Type": "application/json",
+                    "X-Swirl-Event": event_type,
+                    "X-Swirl-Signature-256": sig,
+                },
+                "body": body_text,
+            }
+            self.deliveries.append(delivery)
+            dispatched.append(delivery)
+        return dispatched
+
     def emit(
         self,
         *,
@@ -154,29 +181,9 @@ class DeploymentEventDispatcher:
         }
         body_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         annotation = build_grafana_annotation(payload)
-
-        dispatched = []
-        if not suppressed:
-            for sub in self.subscriptions:
-                if sub["projects"] and project not in sub["projects"]:
-                    continue
-                if sub["environments"] and env not in sub["environments"]:
-                    continue
-                if event_type not in sub["events"]:
-                    continue
-                sig = sign_payload(body_bytes, sub["secret"])
-                delivery = {
-                    "subscription": sub["name"],
-                    "url": sub["url"],
-                    "headers": {
-                        "Content-Type": "application/json",
-                        "X-Swirl-Event": event_type,
-                        "X-Swirl-Signature-256": sig,
-                    },
-                    "body": body_bytes.decode("utf-8"),
-                }
-                self.deliveries.append(delivery)
-                dispatched.append(delivery)
+        dispatched = [] if suppressed else self._dispatch_webhook_subscriptions(
+            event_type=event_type, project=project, env=env, body_bytes=body_bytes,
+        )
 
         return {
             "suppressed_duplicate_failure": suppressed,
