@@ -22,9 +22,20 @@ check_bootstrap_target() {
         error "Cannot use passwordless sudo on $target. Configure SSH keys and NOPASSWD sudo, or connect as root."
 }
 
+_wait_for_ssh_target() {
+    local target="$1"
+    for _ in {1..15}; do
+        if ssh "${ssh_options[@]}" "$target" true >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
 provision_vrack_target() {
     local bootstrap_target="$1" worker_ip="$2" private_interface="$3" interface_mac="$4" vlan_id="$5" ovh_server="$6"
-    local remote_dir quoted_dir remote_script quoted_script configured_interface detected_mac="" private_target reachable=false
+    local remote_dir quoted_dir remote_script quoted_script configured_interface detected_mac="" private_target
     local remote_command argument quoted_argument
 
     info "Checking public/bootstrap SSH before OVHcloud vRack configuration on $bootstrap_target..."
@@ -75,14 +86,7 @@ provision_vrack_target() {
     check_bootstrap_target "$bootstrap_target"
     cidr_contains_ip "$NODE_NETWORK_CIDR" "$worker_ip" || error "$worker_ip is outside $NODE_NETWORK_CIDR."
     private_target="$(build_target "$worker_ip")"
-    for _ in {1..15}; do
-        if ssh "${ssh_options[@]}" "$private_target" true >/dev/null 2>&1; then
-            reachable=true
-            break
-        fi
-        sleep 2
-    done
-    [[ "$reachable" == "true" ]] || \
+    _wait_for_ssh_target "$private_target" || \
         error "Private SSH did not become reachable at $private_target; bootstrap SSH remains available at $bootstrap_target and UFW was not changed."
     info "Private SSH is proven through $configured_interface; node UFW may now close public ingress."
     VRACK_TARGET="$private_target"
@@ -90,7 +94,7 @@ provision_vrack_target() {
 
 provision_tailscale_target() {
     local bootstrap_target="$1" requested_hostname="${2:-}" remote_dir remote_script quoted_dir quoted_script node_auth_key worker_ip detected_hostname
-    local tagged_target="" reachable=false
+    local tagged_target=""
 
     if [[ -z "$requested_hostname" ]]; then
         info "Checking bootstrap SSH access to $bootstrap_target..."
@@ -138,14 +142,7 @@ provision_tailscale_target() {
     "${LOCAL_SUDO[@]}" tailscale ping --c=3 --timeout=5s "$worker_ip" >/dev/null || \
         error "The control plane cannot reach new Tailscale peer $worker_ip."
     tagged_target="$(build_target "$worker_ip")"
-    for _ in {1..15}; do
-        if ssh "${ssh_options[@]}" "$tagged_target" true >/dev/null 2>&1; then
-            reachable=true
-            break
-        fi
-        sleep 2
-    done
-    [[ "$reachable" == "true" ]] || error "SSH did not become reachable over Tailscale at $tagged_target."
+    _wait_for_ssh_target "$tagged_target" || error "SSH did not become reachable over Tailscale at $tagged_target."
     TAILSCALE_TARGET="$tagged_target"
     TAILSCALE_WORKER_IP="$worker_ip"
 }
