@@ -44,6 +44,46 @@ def _path_exists(path: str, *, runner=subprocess.run) -> bool:
         return False
 
 
+def _read_host_file(path: str, *, runner=subprocess.run) -> str | None:
+    cmd = ["cat", path] if os.geteuid() == 0 else ["sudo", "-n", "cat", path]
+    res = _run(cmd, runner=runner)
+    return res.stdout if res.returncode == 0 else None
+
+
+def _probe_vault_listener_tls(pod: str, *, runner=subprocess.run) -> bool:
+    pod_json_res = _run(
+        ["kubectl", "--request-timeout=20s", "-n", "infra", "get", "pod", pod, "-o", "json"],
+        runner=runner,
+    )
+    if pod_json_res.returncode != 0:
+        return False
+    try:
+        pod_obj = json.loads(pod_json_res.stdout)
+        for c in pod_obj.get("spec", {}).get("containers", []):
+            if c.get("name") == "vault":
+                env_map = {e["name"]: e.get("value", "") for e in c.get("env", [])}
+                return env_map.get("VAULT_ADDR", "").startswith("https://")
+    except ValueError:
+        return False
+    return False
+
+
+def _probe_evidence_signer_mode(pod: str, root_token_present: bool, *, runner=subprocess.run) -> str:
+    if not root_token_present:
+        return "dedicated-transit-key"
+    raw_tok = _read_host_file("/var/lib/swirl-cloud/vault-bootstrap-token", runner=runner)
+    if raw_tok and raw_tok.strip():
+        key_res = _run(
+            ["kubectl", "--request-timeout=20s", "-n", "infra", "exec", "-i", pod, "-c", "vault", "--",
+             "sh", "-c", 'IFS= read -r VAULT_TOKEN; export VAULT_TOKEN; vault read -format=json transit/keys/swirl-evidence-signer >/dev/null 2>&1'],
+            stdin=raw_tok.strip() + "\n",
+            runner=runner,
+        )
+        if key_res.returncode == 0:
+            return "dedicated-transit-key"
+    return "root-token"
+
+
 def collect_live_custody_state(*, runner=subprocess.run) -> dict:
     """Inspect live Vault unseal parameters, host files, TLS, and evidence-signer custody read-only."""
     pod_res = _run(
@@ -57,9 +97,7 @@ def collect_live_custody_state(*, runner=subprocess.run) -> dict:
          "vault", "status", "-format=json"],
         runner=runner,
     )
-    seal_type = "shamir"
-    key_shares = 1
-    key_threshold = 1
+    seal_type, key_shares, key_threshold = "shamir", 1, 1
     if status_res.stdout.strip().startswith("{"):
         st = json.loads(status_res.stdout)
         seal_type = str(st.get("type") or "shamir")
@@ -71,51 +109,16 @@ def collect_live_custody_state(*, runner=subprocess.run) -> dict:
         if _path_exists(p, runner=runner)
     ]
 
-    # Recovery-kit presence decides whether nightly archives still copy Vault keys
     kit_exported = False
     if _path_exists("/var/lib/swirl-cloud/recovery-kit.json", runner=runner):
-        cat_cmd = (["cat", "/var/lib/swirl-cloud/recovery-kit.json"] if os.geteuid() == 0
-                   else ["sudo", "-n", "cat", "/var/lib/swirl-cloud/recovery-kit.json"])
-        kit_res = _run(cat_cmd, runner=runner)
-        if kit_res.returncode == 0:
+        kit_raw = _read_host_file("/var/lib/swirl-cloud/recovery-kit.json", runner=runner)
+        if kit_raw is not None:
             try:
-                kit_exported = bool(json.loads(kit_res.stdout).get("exported"))
+                kit_exported = bool(json.loads(kit_raw).get("exported"))
             except ValueError:
                 kit_exported = False
     archive_entries = [] if kit_exported else [f"vault/{Path(p).name}" for p in host_secret_files]
-
-    # Listener TLS: check pod VAULT_ADDR / container env
-    pod_json_res = _run(
-        ["kubectl", "--request-timeout=20s", "-n", "infra", "get", "pod", pod, "-o", "json"],
-        runner=runner,
-    )
-    listener_tls = False
-    if pod_json_res.returncode == 0:
-        try:
-            pod_obj = json.loads(pod_json_res.stdout)
-            for c in pod_obj.get("spec", {}).get("containers", []):
-                if c.get("name") == "vault":
-                    env_map = {e["name"]: e.get("value", "") for e in c.get("env", [])}
-                    listener_tls = env_map.get("VAULT_ADDR", "").startswith("https://")
-        except ValueError:
-            pass
-
-    # Evidence signer mode: dedicated Transit key vs KV/root-token signing
     root_token_present = "/var/lib/swirl-cloud/vault-bootstrap-token" in host_secret_files
-    signer_mode = "root-token" if root_token_present else "dedicated-transit-key"
-    if root_token_present:
-        tok_cmd = (["cat", "/var/lib/swirl-cloud/vault-bootstrap-token"] if os.geteuid() == 0
-                   else ["sudo", "-n", "cat", "/var/lib/swirl-cloud/vault-bootstrap-token"])
-        tok_res = _run(tok_cmd, runner=runner)
-        if tok_res.returncode == 0 and tok_res.stdout.strip():
-            key_res = _run(
-                ["kubectl", "--request-timeout=20s", "-n", "infra", "exec", "-i", pod, "-c", "vault", "--",
-                 "sh", "-c", 'IFS= read -r VAULT_TOKEN; export VAULT_TOKEN; vault read -format=json transit/keys/swirl-evidence-signer >/dev/null 2>&1'],
-                stdin=tok_res.stdout.strip() + "\n",
-                runner=runner,
-            )
-            if key_res.returncode == 0:
-                signer_mode = "dedicated-transit-key"
 
     return {
         "seal_type": seal_type,
@@ -124,8 +127,8 @@ def collect_live_custody_state(*, runner=subprocess.run) -> dict:
         "host_secret_files": host_secret_files,
         "archive_entries": archive_entries,
         "root_token_revoked": not root_token_present,
-        "evidence_signer_mode": signer_mode,
-        "listener_tls_enabled": listener_tls,
+        "evidence_signer_mode": _probe_evidence_signer_mode(pod, root_token_present, runner=runner),
+        "listener_tls_enabled": _probe_vault_listener_tls(pod, runner=runner),
     }
 
 
