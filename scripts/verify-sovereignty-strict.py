@@ -112,6 +112,95 @@ def summarize_component_jurisdictions(licences_path=LICENCES_REGISTER):
     }
 
 
+def _score_sov_governance_pillars(*, strict_clean, secnumcloud_iaas, iaas, in_eu, data_country, backup_country, non_eu_paths, transport, tls_source):
+    if strict_clean and secnumcloud_iaas:
+        sov1 = (4 if iaas == "on-premise-eu" else 3, "Self-hosted platform operated under EU/customer authority on qualified EU infrastructure.", [])
+    elif in_eu:
+        sov1 = (2, "Customer-operated platform hosted in the EU, but infrastructure provider qualification or strict isolation is not asserted.", ["Declare an EU/SecNumCloud IaaS or on-premise EU host and enable SOVEREIGNTY_MODE=strict"])
+    else:
+        sov1 = (0, f"Primary or backup residency ({data_country}/{backup_country}) falls outside the EU/EEA.", ["Move DATA_COUNTRY and BACKUP_COUNTRY inside the EU/EEA"])
+
+    if strict_clean and not non_eu_paths:
+        sov2 = (3, "EU/EEA residency enforced with zero active US/non-EU edge, tunnel, SMTP relay, or worker paths.", [])
+    elif in_eu and len(non_eu_paths) <= 2:
+        sov2 = (2, f"EU/EEA data residency applies, with {len(non_eu_paths)} remaining non-EU control/edge path(s).", list(non_eu_paths))
+    elif in_eu:
+        sov2 = (1, f"EU/EEA data residency applies, but {len(non_eu_paths)} non-EU third-party dependencies expose edge/control metadata.", list(non_eu_paths))
+    else:
+        sov2 = (0, "Data or backups reside outside EU jurisdiction.", ["Relocate data and backups to EU/EEA jurisdiction"])
+
+    if in_eu and strict_clean:
+        sov3 = (4, "All databases, object storage, Vault KMS keys, and optional local AI weights stay strictly inside customer-controlled EU storage.", [])
+    elif in_eu:
+        sov3 = (2, "Application data and Vault KMS stay on customer EU nodes, while edge/relay metadata may transit configured non-EU services.", [p for p in non_eu_paths if any(k in p.lower() for k in ("cloudflare", "smtp", "email"))])
+    else:
+        sov3 = (0, "Data residency is outside the EU/EEA.", ["Enforce EU/EEA DATA_COUNTRY and BACKUP_COUNTRY"])
+
+    op_gaps = []
+    if transport == "tailscale":
+        op_gaps.append("K3S_NODE_TRANSPORT=tailscale relies on non-EU coordination servers")
+    if tls_source == "cloudflare":
+        op_gaps.append("TLS_SOURCE=cloudflare routes public ingress through a US edge provider")
+    if strict_clean and not op_gaps:
+        sov4 = (3, "Day-2 operations, GitOps, IAM (Keycloak), and node mesh run autonomously on EU infrastructure without non-EU SaaS control planes.", [])
+    elif not op_gaps:
+        sov4 = (2, "Core control plane is self-hosted in the EU, but strict-mode enforcement is not enabled.", ["Enable SOVEREIGNTY_MODE=strict"])
+    else:
+        sov4 = (1, "Control plane is self-hosted, but networking or edge ingress depends on non-EU managed services.", op_gaps)
+
+    return [
+        ("SOV-1", "Strategic Sovereignty", sov1),
+        ("SOV-2", "Legal & Jurisdictional Sovereignty", sov2),
+        ("SOV-3", "Data & AI Sovereignty", sov3),
+        ("SOV-4", "Operational Sovereignty", sov4),
+    ]
+
+
+def _score_sov_technical_pillars(*, strict_clean, in_eu, image_mirror, component_summary, non_eu_paths, energy_metering):
+    sc_gaps = []
+    if not image_mirror:
+        sc_gaps.append("IMAGE_MIRROR_REGISTRY is unset (container images pull from global upstream registries)")
+    if component_summary["nonEuCommercial"] > 0:
+        sc_gaps.append(
+            f"{component_summary['nonEuCommercial']}/{component_summary['total']} registered components have non-EU commercial maintainers"
+        )
+    if image_mirror and strict_clean:
+        sov5 = (3, f"Local pull-through/offline image mirror configured ({image_mirror}) with pinned digests and SBOM/VEX register ({component_summary['total']} components); capped at SEAL-3 due to global server silicon and upstream OSS maintainers.", sc_gaps)
+    elif image_mirror:
+        sov5 = (2, f"Image mirror configured ({image_mirror}) with pinned digests and SBOM register.", sc_gaps)
+    else:
+        sov5 = (2 if in_eu else 1, f"Pinned image digests and SBOM/VEX register ({component_summary['total']} components) are active, but runtime pulls rely on external upstream registries.", sc_gaps)
+
+    non_osi_count = len(component_summary["nonOsiLicences"])
+    tech_gaps = (
+        [f"{non_osi_count} component(s) use non-OSI source-available licences (tracked in config/third-party-licences.yaml)"]
+        if non_osi_count
+        else []
+    )
+    sov6 = (
+        3 if non_osi_count <= 6 else 2,
+        "Open-standards Kubernetes, OpenTofu HCL export, NIST OSCAL evidence, and EU Data Act exit tooling eliminate hyperscaler lock-in.",
+        tech_gaps,
+    )
+
+    if strict_clean:
+        sov7 = (3, "Self-hosted SIEM, Prometheus compliance checks, Vault KMS, Trivy scanning, and hash-chained signed audit seals operate entirely inside EU control.", [])
+    else:
+        sov7 = (2, "Security tooling and compliance evidence pack are self-hosted, while non-strict mode permits external edge/outage integrations.", [p for p in non_eu_paths if any(k in p.lower() for k in ("outage", "status", "acme"))])
+
+    if energy_metering:
+        sov8 = (3, "Bare-metal consolidation, right-sized light/standard profiles, office-hours non-prod scheduling, and active per-node energy/carbon metering.", [])
+    else:
+        sov8 = (2, "Bare-metal consolidation, right-sized profiles, and office-hours non-prod scheduling reduce idle waste; hardware RAPL/BMC carbon metering is not yet enabled.", ["Enable ENERGY_METERING_ENABLED=true once per-node RAPL/BMC carbon showback (§34) is deployed"])
+
+    return [
+        ("SOV-5", "Supply Chain Sovereignty", sov5),
+        ("SOV-6", "Technological Sovereignty", sov6),
+        ("SOV-7", "Security & Compliance Sovereignty", sov7),
+        ("SOV-8", "Environmental Sustainability", sov8),
+    ]
+
+
 def score_eu_sovereignty_framework(config, *, violations, non_eu_paths, component_summary):
     """Score the installation against the 8 European Commission Cloud Sovereignty Framework objectives (SEAL-0..SEAL-4)."""
     mode = str(config.get("SOVEREIGNTY_MODE", "standard")).strip().lower()
@@ -127,95 +216,18 @@ def score_eu_sovereignty_framework(config, *, violations, non_eu_paths, componen
     secnumcloud_iaas = iaas in QUALIFIED_IAAS_PROVIDERS
     strict_clean = mode == "strict" and not violations
 
-    # SOV-1: Strategic Sovereignty
-    if strict_clean and secnumcloud_iaas:
-        sov1 = (4 if iaas == "on-premise-eu" else 3, "Self-hosted platform operated under EU/customer authority on qualified EU infrastructure.", [])
-    elif in_eu:
-        sov1 = (2, "Customer-operated platform hosted in the EU, but infrastructure provider qualification or strict isolation is not asserted.", ["Declare an EU/SecNumCloud IaaS or on-premise EU host and enable SOVEREIGNTY_MODE=strict"])
-    else:
-        sov1 = (0, f"Primary or backup residency ({data_country}/{backup_country}) falls outside the EU/EEA.", ["Move DATA_COUNTRY and BACKUP_COUNTRY inside the EU/EEA"])
-
-    # SOV-2: Legal & Jurisdictional Sovereignty
-    if strict_clean and not non_eu_paths:
-        sov2 = (3, "EU/EEA residency enforced with zero active US/non-EU edge, tunnel, SMTP relay, or worker paths.", [])
-    elif in_eu and len(non_eu_paths) <= 2:
-        sov2 = (2, f"EU/EEA data residency applies, with {len(non_eu_paths)} remaining non-EU control/edge path(s).", list(non_eu_paths))
-    elif in_eu:
-        sov2 = (1, f"EU/EEA data residency applies, but {len(non_eu_paths)} non-EU third-party dependencies expose edge/control metadata.", list(non_eu_paths))
-    else:
-        sov2 = (0, "Data or backups reside outside EU jurisdiction.", ["Relocate data and backups to EU/EEA jurisdiction"])
-
-    # SOV-3: Data & AI Sovereignty
-    if in_eu and strict_clean:
-        sov3 = (4, "All databases, object storage, Vault KMS keys, and optional local AI weights stay strictly inside customer-controlled EU storage.", [])
-    elif in_eu:
-        sov3 = (2, "Application data and Vault KMS stay on customer EU nodes, while edge/relay metadata may transit configured non-EU services.", [p for p in non_eu_paths if any(k in p.lower() for k in ("cloudflare", "smtp", "email"))])
-    else:
-        sov3 = (0, "Data residency is outside the EU/EEA.", ["Enforce EU/EEA DATA_COUNTRY and BACKUP_COUNTRY"])
-
-    # SOV-4: Operational Sovereignty
-    op_gaps = []
-    if transport == "tailscale":
-        op_gaps.append("K3S_NODE_TRANSPORT=tailscale relies on non-EU coordination servers")
-    if tls_source == "cloudflare":
-        op_gaps.append("TLS_SOURCE=cloudflare routes public ingress through a US edge provider")
-    if strict_clean and not op_gaps:
-        sov4 = (3, "Day-2 operations, GitOps, IAM (Keycloak), and node mesh run autonomously on EU infrastructure without non-EU SaaS control planes.", [])
-    elif not op_gaps:
-        sov4 = (2, "Core control plane is self-hosted in the EU, but strict-mode enforcement is not enabled.", ["Enable SOVEREIGNTY_MODE=strict"])
-    else:
-        sov4 = (1, "Control plane is self-hosted, but networking or edge ingress depends on non-EU managed services.", op_gaps)
-
-    # SOV-5: Supply Chain Sovereignty (honestly capped at SEAL-3 due to global silicon/upstream OSS)
-    sc_gaps = []
-    if not image_mirror:
-        sc_gaps.append("IMAGE_MIRROR_REGISTRY is unset (container images pull from global upstream registries)")
-    if component_summary["nonEuCommercial"] > 0:
-        sc_gaps.append(
-            f"{component_summary['nonEuCommercial']}/{component_summary['total']} registered components have non-EU commercial maintainers"
+    defs = (
+        _score_sov_governance_pillars(
+            strict_clean=strict_clean, secnumcloud_iaas=secnumcloud_iaas, iaas=iaas,
+            in_eu=in_eu, data_country=data_country, backup_country=backup_country,
+            non_eu_paths=non_eu_paths, transport=transport, tls_source=tls_source,
         )
-    if image_mirror and strict_clean:
-        sov5 = (3, f"Local pull-through/offline image mirror configured ({image_mirror}) with pinned digests and SBOM/VEX register ({component_summary['total']} components); capped at SEAL-3 due to global server silicon and upstream OSS maintainers.", sc_gaps)
-    elif image_mirror:
-        sov5 = (2, f"Image mirror configured ({image_mirror}) with pinned digests and SBOM register.", sc_gaps)
-    else:
-        sov5 = (2 if in_eu else 1, f"Pinned image digests and SBOM/VEX register ({component_summary['total']} components) are active, but runtime pulls rely on external upstream registries.", sc_gaps)
-
-    # SOV-6: Technological Sovereignty
-    non_osi_count = len(component_summary["nonOsiLicences"])
-    tech_gaps = (
-        [f"{non_osi_count} component(s) use non-OSI source-available licences (tracked in config/third-party-licences.yaml)"]
-        if non_osi_count
-        else []
+        + _score_sov_technical_pillars(
+            strict_clean=strict_clean, in_eu=in_eu, image_mirror=image_mirror,
+            component_summary=component_summary, non_eu_paths=non_eu_paths,
+            energy_metering=energy_metering,
+        )
     )
-    sov6 = (
-        3 if non_osi_count <= 6 else 2,
-        "Open-standards Kubernetes, OpenTofu HCL export, NIST OSCAL evidence, and EU Data Act exit tooling eliminate hyperscaler lock-in.",
-        tech_gaps,
-    )
-
-    # SOV-7: Security & Compliance Sovereignty
-    if strict_clean:
-        sov7 = (3, "Self-hosted SIEM, Prometheus compliance checks, Vault KMS, Trivy scanning, and hash-chained signed audit seals operate entirely inside EU control.", [])
-    else:
-        sov7 = (2, "Security tooling and compliance evidence pack are self-hosted, while non-strict mode permits external edge/outage integrations.", [p for p in non_eu_paths if any(k in p.lower() for k in ("outage", "status", "acme"))])
-
-    # SOV-8: Environmental Sustainability
-    if energy_metering:
-        sov8 = (3, "Bare-metal consolidation, right-sized light/standard profiles, office-hours non-prod scheduling, and active per-node energy/carbon metering.", [])
-    else:
-        sov8 = (2, "Bare-metal consolidation, right-sized profiles, and office-hours non-prod scheduling reduce idle waste; hardware RAPL/BMC carbon metering is not yet enabled.", ["Enable ENERGY_METERING_ENABLED=true once per-node RAPL/BMC carbon showback (§34) is deployed"])
-
-    defs = [
-        ("SOV-1", "Strategic Sovereignty", sov1),
-        ("SOV-2", "Legal & Jurisdictional Sovereignty", sov2),
-        ("SOV-3", "Data & AI Sovereignty", sov3),
-        ("SOV-4", "Operational Sovereignty", sov4),
-        ("SOV-5", "Supply Chain Sovereignty", sov5),
-        ("SOV-6", "Technological Sovereignty", sov6),
-        ("SOV-7", "Security & Compliance Sovereignty", sov7),
-        ("SOV-8", "Environmental Sustainability", sov8),
-    ]
     objectives = [
         {
             "id": oid,
