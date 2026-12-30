@@ -77,43 +77,39 @@ def sign_offline_licence(
     }
 
 
-def evaluate_offline_licence(
+def _community_fallback(status: str, reason: str) -> dict:
+    return {
+        "status": status,
+        "reason": reason,
+        "offline_verified": True,
+        "core_platform_enabled": True,
+        "running_workloads_affected": False,
+        "enabled_commercial_features": [],
+        "disabled_commercial_features": sorted(COMMERCIAL_FEATURES),
+    }
+
+
+def _verify_and_parse_licence_payload(
     envelope: dict | None,
-    *,
     public_key: Ed25519PublicKey,
-    as_of: str,
-) -> dict:
-    """Verify an offline licence locally; NEVER stops core platform or running workloads."""
-    check_date = date.fromisoformat(as_of)
-
-    def _community_fallback(status: str, reason: str) -> dict:
-        return {
-            "status": status,
-            "reason": reason,
-            "offline_verified": True,
-            "core_platform_enabled": True,
-            "running_workloads_affected": False,
-            "enabled_commercial_features": [],
-            "disabled_commercial_features": sorted(COMMERCIAL_FEATURES),
-        }
-
+) -> tuple[dict | None, dict | None]:
     if not envelope:
-        return _community_fallback("unlicensed", "No licence file present; community core active")
+        return None, _community_fallback("unlicensed", "No licence file present; community core active")
 
     payload = envelope.get("payload")
     sig_b64 = envelope.get("signature")
     if not isinstance(payload, dict) or not isinstance(sig_b64, str):
-        return _community_fallback("invalid", "Malformed licence envelope")
+        return None, _community_fallback("invalid", "Malformed licence envelope")
 
     alg = envelope.get("algorithm")
     if alg is not None and alg != "Ed25519":
-        return _community_fallback("invalid", f"Unsupported licence signature algorithm {alg!r}")
+        return None, _community_fallback("invalid", f"Unsupported licence signature algorithm {alg!r}")
 
     try:
         sig_bytes = base64.b64decode(sig_b64, validate=True)
         public_key.verify(sig_bytes, _canonical_bytes(payload))
     except (ValueError, InvalidSignature):
-        return _community_fallback("invalid_signature", "Ed25519 signature verification failed")
+        return None, _community_fallback("invalid_signature", "Ed25519 signature verification failed")
 
     try:
         iss_date = date.fromisoformat(str(payload["issuedOn"]))
@@ -124,32 +120,54 @@ def evaluate_offline_licence(
         if not licence_id or not customer or not tier or exp_date <= iss_date:
             raise ValueError("invalid licence metadata")
     except (KeyError, ValueError, TypeError):
-        return _community_fallback("invalid", "Signed licence payload has missing or malformed fields")
+        return None, _community_fallback("invalid", "Signed licence payload has missing or malformed fields")
 
-    if check_date < iss_date:
+    return {
+        "iss_date": iss_date,
+        "exp_date": exp_date,
+        "licence_id": licence_id,
+        "customer": customer,
+        "tier": tier,
+        "raw_features": payload.get("features"),
+    }, None
+
+
+def evaluate_offline_licence(
+    envelope: dict | None,
+    *,
+    public_key: Ed25519PublicKey,
+    as_of: str,
+) -> dict:
+    """Verify an offline licence locally; NEVER stops core platform or running workloads."""
+    check_date = date.fromisoformat(as_of)
+    parsed, fallback = _verify_and_parse_licence_payload(envelope, public_key)
+    if fallback is not None:
+        return fallback
+
+    if check_date < parsed["iss_date"]:
         return _community_fallback(
             "not_yet_valid",
-            f"Commercial licence is not valid until {iss_date.isoformat()}; running workloads untouched",
+            f"Commercial licence is not valid until {parsed['iss_date'].isoformat()}; running workloads untouched",
         )
 
-    if check_date > exp_date:
+    if check_date > parsed["exp_date"]:
         return _community_fallback(
             "expired",
-            f"Commercial licence expired on {exp_date.isoformat()}; running workloads untouched",
+            f"Commercial licence expired on {parsed['exp_date'].isoformat()}; running workloads untouched",
         )
 
-    raw_features = payload.get("features")
+    raw_features = parsed["raw_features"]
     if raw_features is not None and not isinstance(raw_features, list):
         return _community_fallback("invalid", "Signed licence features field must be a list")
     granted = sorted({str(f) for f in (raw_features or [])} & COMMERCIAL_FEATURES)
-    days_remaining = (exp_date - check_date).days
+    days_remaining = (parsed["exp_date"] - check_date).days
     return {
         "status": "active",
         "reason": "Valid offline Ed25519 licence",
         "offline_verified": True,
-        "licence_id": licence_id,
-        "customer": customer,
-        "tier": tier,
+        "licence_id": parsed["licence_id"],
+        "customer": parsed["customer"],
+        "tier": parsed["tier"],
         "days_remaining": days_remaining,
         "core_platform_enabled": True,
         "running_workloads_affected": False,
