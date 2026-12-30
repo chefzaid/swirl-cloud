@@ -31,6 +31,85 @@ def _hcl_map(mapping, indent=2):
     return "\n".join(lines)
 
 
+_KIND_ORDER = {
+    "network": 0, "public_ip": 1, "volume": 2, "vm": 3, "firewall": 4,
+    "postgres": 5, "valkey": 6, "clickhouse": 7, "mariadb": 7, "kafka": 7,
+    "rabbitmq": 7, "nats": 7, "opensearch": 7, "qdrant": 7, "ferretdb": 7,
+    "kubernetes": 8, "bucket": 9, "loadbalancer": 10, "runner": 11,
+}
+
+
+def _render_tofu_resource_lines(res, ident, id_to_ref):
+    kind = res["kind"]
+    spec = res.get("spec") or {}
+    lines = [
+        f'resource "swirlcloud_{kind}" "{ident}" {{',
+        f"  name   = {_hcl_string(res['name'])}",
+        f"  region = {_hcl_string(res['region'])}",
+    ]
+    if kind not in ("network", "firewall"):
+        lines.append(f"  size   = {_hcl_string(res['size'])}")
+    if kind == "network":
+        lines.append(f"  cidr   = {_hcl_string(spec.get('cidr', '10.240.0.0/24'))}")
+    elif kind == "volume":
+        if spec.get("accessMode"):
+            lines.append(f"  access_mode = {_hcl_string(spec['accessMode'])}")
+        if spec.get("storageClass"):
+            lines.append(f"  storage_class = {_hcl_string(spec['storageClass'])}")
+    elif kind == "vm":
+        lines.append(f"  image  = {_hcl_string(spec.get('image', 'ubuntu-24.04-lts'))}")
+        if spec.get("networkId"):
+            ref = id_to_ref.get(spec["networkId"])
+            lines.append(f"  network_id = {ref + '.id' if ref else _hcl_string(spec['networkId'])}")
+        if isinstance(spec.get("volumeIds"), list) and spec["volumeIds"]:
+            refs = [f"{id_to_ref[v]}.id" if v in id_to_ref else _hcl_string(v) for v in spec["volumeIds"]]
+            lines.append(f"  volume_ids = [{', '.join(refs)}]")
+        if spec.get("confidential") is True or spec.get("sevSnp") is True:
+            lines.append("  confidential_vm = true")
+        raw_gpus = spec.get("gpus")
+        if raw_gpus and not isinstance(raw_gpus, bool):
+            lines.append(f"  gpus = {int(raw_gpus)}")
+        if spec.get("gpuDeviceName"):
+            lines.append(f"  gpu_device_name = {_hcl_string(spec['gpuDeviceName'])}")
+    elif kind == "firewall":
+        if spec.get("targetResourceId"):
+            ref = id_to_ref.get(spec["targetResourceId"])
+            lines.append(f"  target_resource_id = {ref + '.id' if ref else _hcl_string(spec['targetResourceId'])}")
+        if spec.get("ingress"):
+            lines.append(f"  ingress_rules_json = {_hcl_string(json.dumps(spec['ingress'], sort_keys=True))}")
+        if spec.get("egress"):
+            lines.append(f"  egress_rules_json = {_hcl_string(json.dumps(spec['egress'], sort_keys=True))}")
+    elif kind == "postgres":
+        if spec.get("backupDestinationPath"):
+            lines.append(f"  backup_destination_path = {_hcl_string(spec['backupDestinationPath'])}")
+        if spec.get("extensions"):
+            exts = ", ".join(_hcl_string(e) for e in sorted(spec["extensions"]))
+            lines.append(f"  extensions = [{exts}]")
+        if spec.get("pitrTargetTime"):
+            lines.append(f"  pitr_target_time = {_hcl_string(spec['pitrTargetTime'])}")
+    elif kind == "valkey" and spec.get("passwordSecret"):
+        lines.append(f"  password_secret = {_hcl_string(spec['passwordSecret'])}")
+    elif kind == "kubernetes" and spec.get("version"):
+        lines.append(f"  kubernetes_version = {_hcl_string(spec['version'])}")
+    elif kind == "bucket" and spec.get("bucketClass"):
+        lines.append(f"  bucket_class = {_hcl_string(spec['bucketClass'])}")
+    elif kind == "loadbalancer":
+        if spec.get("visibility"):
+            lines.append(f"  visibility = {_hcl_string(spec['visibility'])}")
+        if spec.get("floatingIpId"):
+            ref = id_to_ref.get(spec["floatingIpId"])
+            lines.append(f"  floating_ip_id = {ref + '.id' if ref else _hcl_string(spec['floatingIpId'])}")
+    elif kind == "public_ip":
+        if spec.get("reverseDns"):
+            lines.append(f"  reverse_dns = {_hcl_string(spec['reverseDns'])}")
+        if spec.get("allowSmtpPort25") is True:
+            lines.append("  allow_smtp_port_25 = true")
+    if res.get("tags"):
+        lines.append(f"  tags = {_hcl_map(res['tags'], indent=2)}")
+    lines.extend(["}", ""])
+    return lines
+
+
 def render_opentofu(org_id, project_id, resources, *, endpoint="http://127.0.0.1:8090/v1"):
     """Return a deterministic OpenTofu HCL document representing a project's resources."""
     lines = [
@@ -68,14 +147,7 @@ def render_opentofu(org_id, project_id, resources, *, endpoint="http://127.0.0.1
 
     id_to_ref = {}
     used_idents = set()
-    ordered = sorted(resources, key=lambda r: (
-        {
-            "network": 0, "public_ip": 1, "volume": 2, "vm": 3, "firewall": 4,
-            "postgres": 5, "valkey": 6, "clickhouse": 7, "mariadb": 7, "kafka": 7, "rabbitmq": 7, "nats": 7, "opensearch": 7, "qdrant": 7, "ferretdb": 7, "kubernetes": 8,
-            "bucket": 9, "loadbalancer": 10, "runner": 11,
-        }.get(r["kind"], 99),
-        r["name"], r["id"],
-    ))
+    ordered = sorted(resources, key=lambda r: (_KIND_ORDER.get(r["kind"], 99), r["name"], r["id"]))
     for res in ordered:
         base = _tf_ident(res["name"])
         ident = base
@@ -87,75 +159,7 @@ def render_opentofu(org_id, project_id, resources, *, endpoint="http://127.0.0.1
         id_to_ref[res["id"]] = f"swirlcloud_{res['kind']}.{ident}"
 
     for res in ordered:
-        tf_type = f"swirlcloud_{res['kind']}"
         ident = id_to_ref[res["id"]].split(".", 1)[1]
-        spec = res.get("spec") or {}
-        lines.append(f'resource "{tf_type}" "{ident}" {{')
-        lines.append(f"  name   = {_hcl_string(res['name'])}")
-        lines.append(f"  region = {_hcl_string(res['region'])}")
-        if res["kind"] not in ("network", "firewall"):
-            lines.append(f"  size   = {_hcl_string(res['size'])}")
-        if res["kind"] == "network":
-            lines.append(f"  cidr   = {_hcl_string(spec.get('cidr', '10.240.0.0/24'))}")
-        elif res["kind"] == "volume":
-            if spec.get("accessMode"):
-                lines.append(f"  access_mode = {_hcl_string(spec['accessMode'])}")
-            if spec.get("storageClass"):
-                lines.append(f"  storage_class = {_hcl_string(spec['storageClass'])}")
-        elif res["kind"] == "vm":
-            lines.append(f"  image  = {_hcl_string(spec.get('image', 'ubuntu-24.04-lts'))}")
-            if spec.get("networkId"):
-                ref = id_to_ref.get(spec["networkId"])
-                lines.append(f"  network_id = {ref + '.id' if ref else _hcl_string(spec['networkId'])}")
-            if isinstance(spec.get("volumeIds"), list) and spec["volumeIds"]:
-                refs = [f"{id_to_ref[v]}.id" if v in id_to_ref else _hcl_string(v) for v in spec["volumeIds"]]
-                lines.append(f"  volume_ids = [{', '.join(refs)}]")
-            if spec.get("confidential") is True or spec.get("sevSnp") is True:
-                lines.append("  confidential_vm = true")
-            raw_gpus = spec.get("gpus")
-            if raw_gpus and not isinstance(raw_gpus, bool):
-                lines.append(f"  gpus = {int(raw_gpus)}")
-            if spec.get("gpuDeviceName"):
-                lines.append(f"  gpu_device_name = {_hcl_string(spec['gpuDeviceName'])}")
-        elif res["kind"] == "firewall":
-            if spec.get("targetResourceId"):
-                ref = id_to_ref.get(spec["targetResourceId"])
-                lines.append(f"  target_resource_id = {ref + '.id' if ref else _hcl_string(spec['targetResourceId'])}")
-            if spec.get("ingress"):
-                lines.append(f"  ingress_rules_json = {_hcl_string(json.dumps(spec['ingress'], sort_keys=True))}")
-            if spec.get("egress"):
-                lines.append(f"  egress_rules_json = {_hcl_string(json.dumps(spec['egress'], sort_keys=True))}")
-        elif res["kind"] == "postgres":
-            if spec.get("backupDestinationPath"):
-                lines.append(f"  backup_destination_path = {_hcl_string(spec['backupDestinationPath'])}")
-            if spec.get("extensions"):
-                exts = ", ".join(_hcl_string(e) for e in sorted(spec["extensions"]))
-                lines.append(f"  extensions = [{exts}]")
-            if spec.get("pitrTargetTime"):
-                lines.append(f"  pitr_target_time = {_hcl_string(spec['pitrTargetTime'])}")
-        elif res["kind"] == "valkey":
-            if spec.get("passwordSecret"):
-                lines.append(f"  password_secret = {_hcl_string(spec['passwordSecret'])}")
-        elif res["kind"] == "kubernetes":
-            if spec.get("version"):
-                lines.append(f"  kubernetes_version = {_hcl_string(spec['version'])}")
-        elif res["kind"] == "bucket":
-            if spec.get("bucketClass"):
-                lines.append(f"  bucket_class = {_hcl_string(spec['bucketClass'])}")
-        elif res["kind"] == "loadbalancer":
-            if spec.get("visibility"):
-                lines.append(f"  visibility = {_hcl_string(spec['visibility'])}")
-            if spec.get("floatingIpId"):
-                ref = id_to_ref.get(spec["floatingIpId"])
-                lines.append(f"  floating_ip_id = {ref + '.id' if ref else _hcl_string(spec['floatingIpId'])}")
-        elif res["kind"] == "public_ip":
-            if spec.get("reverseDns"):
-                lines.append(f"  reverse_dns = {_hcl_string(spec['reverseDns'])}")
-            if spec.get("allowSmtpPort25") is True:
-                lines.append("  allow_smtp_port_25 = true")
-        if res.get("tags"):
-            lines.append(f"  tags = {_hcl_map(res['tags'], indent=2)}")
-        lines.append("}")
-        lines.append("")
+        lines.extend(_render_tofu_resource_lines(res, ident, id_to_ref))
 
     return "\n".join(lines)
