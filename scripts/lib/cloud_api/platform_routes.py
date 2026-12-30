@@ -230,6 +230,20 @@ def _import_compose_manifest(content: str, addons: list[str], secret_keys: list[
     return port
 
 
+def _import_app_json_manifest(content: str, app_name: str, addons: list[str], secret_keys: list[str]) -> str:
+    doc = json.loads(content)
+    resolved_name = _IMPORT_SLUG_RE.sub("-", str(doc.get("name") or app_name).lower()).strip("-") or app_name
+    for a in (doc.get("addons") or []):
+        an = str(a.get("plan") if isinstance(a, dict) else a).lower()
+        for k, v in _IMPORT_ADDON_ALIASES.items():
+            if k in an and v not in addons:
+                addons.append(v)
+    for ek in (doc.get("env") or {}).keys():
+        if any(tok in ek.upper() for tok in _IMPORT_SECRET_TOKS):
+            secret_keys.append(ek.upper())
+    return resolved_name
+
+
 def _apps_import_manifest(body: dict) -> dict:
     fmt = str(body.get("format") or "procfile").lower()
     content = str(body.get("content") or "").strip()
@@ -239,16 +253,7 @@ def _apps_import_manifest(body: dict) -> dict:
     addons, secret_keys, processes = [], [], {}
     port = 8080
     if fmt == "app-json":
-        doc = json.loads(content)
-        app_name = _IMPORT_SLUG_RE.sub("-", str(doc.get("name") or app_name).lower()).strip("-") or app_name
-        for a in (doc.get("addons") or []):
-            an = str(a.get("plan") if isinstance(a, dict) else a).lower()
-            for k, v in _IMPORT_ADDON_ALIASES.items():
-                if k in an and v not in addons:
-                    addons.append(v)
-        for ek in (doc.get("env") or {}).keys():
-            if any(tok in ek.upper() for tok in _IMPORT_SECRET_TOKS):
-                secret_keys.append(ek.upper())
+        app_name = _import_app_json_manifest(content, app_name, addons, secret_keys)
     elif fmt == "compose":
         port = _import_compose_manifest(content, addons, secret_keys, port)
     else:
