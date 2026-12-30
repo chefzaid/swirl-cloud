@@ -1484,7 +1484,7 @@ function _renderNodesControlPlaneCard(slot, cpTel) {
   )));
 }
 
-function _renderNodesCapacityPostureMaint(slot, capRes, posture, maintRes) {
+function _renderNodesCapacityAndForecastCards(slot, capRes) {
   if (capRes && capRes.available && capRes.totals) {
     const ct = capRes.totals;
     const pillCls = ct.headroomStatus === "healthy" ? "pill-ok" : (ct.headroomStatus === "watch" ? "pill-warn" : "pill-err");
@@ -1517,6 +1517,9 @@ function _renderNodesCapacityPostureMaint(slot, capRes, posture, maintRes) {
       cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "warning" ? "warn" : "err")),
     ])));
   }).catch(() => {});
+}
+
+function _renderNodesPostureAndMaintCards(slot, posture, maintRes) {
   if (posture && posture.available) {
     const hw = posture.hardware || {};
     const slo = posture.slo || {};
@@ -1551,6 +1554,11 @@ function _renderNodesCapacityPostureMaint(slot, capRes, posture, maintRes) {
       cellPill(u.healthy ? "Succeeded" : "Failed", u.healthy ? "ok" : "err"),
     ])) : cardSub("No host systemd maintenance metrics reported.")));
   }
+}
+
+function _renderNodesCapacityPostureMaint(slot, capRes, posture, maintRes) {
+  _renderNodesCapacityAndForecastCards(slot, capRes);
+  _renderNodesPostureAndMaintCards(slot, posture, maintRes);
 }
 
 function _renderNodesResourceQuotasCard(slot, quotasRes) {
