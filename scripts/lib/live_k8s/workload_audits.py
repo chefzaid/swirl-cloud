@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
 
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
 _PULLED_IMAGE_RE = re.compile(r'image "([^"]+)"')
@@ -504,11 +504,8 @@ class WorkloadAuditsMixin:
         sched_map: dict[str, list[str]] = {}
         rows: list[dict[str, Any]] = []
         allow_conc = 0
-        for cj in (raw.get("items") or []):
+        for ns, cj in _iter_readable_items(raw):
             meta = cj.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             name = str(meta.get("name") or "")
             spec = cj.get("spec") or {}
             sched = str(spec.get("schedule") or "").strip()
@@ -600,11 +597,8 @@ class WorkloadAuditsMixin:
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         unready = []
         total_active = 0
-        for pod in (raw.get("items") or []):
+        for ns, pod in _iter_readable_items(raw):
             meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             st = pod.get("status") or {}
             phase = str(st.get("phase") or "")
             if phase == "Succeeded":
@@ -694,11 +688,8 @@ class WorkloadAuditsMixin:
             return err
         rows = []
         recreate_cnt = zero_downtime_cnt = high_rev_cnt = 0
-        for item in (raw.get("items") or []):
+        for ns, item in _iter_readable_items(raw):
             meta = item.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             spec = item.get("spec") or {}
             strat = spec.get("strategy") or {}
             stype = str(strat.get("type") or "RollingUpdate")
@@ -762,11 +753,8 @@ class WorkloadAuditsMixin:
         job_by_owner: dict[tuple[str, str], list[dict[str, Any]]] = {}
         try:
             jobs_raw = self._request("GET", "/apis/batch/v1/jobs")
-            for j in (jobs_raw.get("items") or []):
+            for jns, j in _iter_readable_items(jobs_raw):
                 jmeta = j.get("metadata") or {}
-                jns = str(jmeta.get("namespace") or "")
-                if jns not in READABLE_NAMESPACES:
-                    continue
                 for ow in (jmeta.get("ownerReferences") or []):
                     if ow.get("kind") == "CronJob":
                         job_by_owner.setdefault((jns, str(ow.get("name") or "")), []).append(j)
@@ -776,11 +764,8 @@ class WorkloadAuditsMixin:
         rows = []
         no_deadline = 0
         slow_cnt = 0
-        for cj in (cj_raw.get("items") or []):
+        for ns, cj in _iter_readable_items(cj_raw):
             meta = cj.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             name = str(meta.get("name") or "")
             spec = cj.get("spec") or {}
             jt_spec = (spec.get("jobTemplate") or {}).get("spec") or {}
@@ -877,12 +862,8 @@ class WorkloadAuditsMixin:
         raw = self._request("GET", "/api/v1/pods")
         rows = []
         failed_cnt = 0
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, pod in _iter_readable_items(raw):
+            pname = str((pod.get("metadata") or {}).get("name") or "")
             st = pod.get("status") or {}
             for ic in (st.get("initContainerStatuses") or []):
                 term = (ic.get("state") or {}).get("terminated") or (ic.get("lastState") or {}).get("terminated") or {}
@@ -1877,11 +1858,8 @@ class WorkloadAuditsMixin:
             return _err
         tot = zero_r = one_r = ha_r = paused_c = unready_c = 0
         rows: list[dict[str, Any]] = []
-        for d in (raw.get("items") or []):
+        for ns, d in _iter_readable_items(raw):
             meta = d.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             tot += 1
             spec = d.get("spec") or {}
             st = d.get("status") or {}
@@ -1930,11 +1908,8 @@ class WorkloadAuditsMixin:
             return _err
         rows: list[dict[str, Any]] = []
         tot = host_net = tol_all = rolling = 0
-        for ds in (raw.get("items") or []):
+        for ns, ds in _iter_readable_items(raw):
             meta = ds.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             tot += 1
             spec = ds.get("spec") or {}
             st = ds.get("status") or {}
@@ -1975,11 +1950,8 @@ class WorkloadAuditsMixin:
             return _err
         rows: list[dict[str, Any]] = []
         tot = susp = forbid = allow_c = high_hist = 0
-        for cj in (raw.get("items") or []):
+        for ns, cj in _iter_readable_items(raw):
             meta = cj.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             tot += 1
             spec = cj.get("spec") or {}
             is_susp = bool(spec.get("suspend"))
@@ -2022,10 +1994,7 @@ class WorkloadAuditsMixin:
             return _err
         tot = active_c = stale_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for rs in (raw.get("items") or []):
-            ns = str((rs.get("metadata") or {}).get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
+        for ns, rs in _iter_readable_items(raw):
             tot += 1
             reps = int((rs.get("spec") or {}).get("replicas") or 0)
             b = ns_map.setdefault(ns, {"total": 0, "active": 0, "retainedZero": 0})
@@ -2054,11 +2023,8 @@ class WorkloadAuditsMixin:
             return _err
         tot = act_c = suc_c = fail_c = with_ttl = with_dl = 0
         rows: list[dict[str, Any]] = []
-        for jb in (raw.get("items") or []):
+        for ns, jb in _iter_readable_items(raw):
             meta = jb.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             tot += 1
             spec = jb.get("spec") or {}
             st = jb.get("status") or {}
