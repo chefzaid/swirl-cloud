@@ -853,14 +853,10 @@ def _proj_alerts(ctx, self, method, parsed, parts, principal, org_id, project_id
     return self._send(200, {"manifest": rule_doc, "yaml": cozystack_driver._dump_doc(rule_doc)})
 
 
-def _proj_ai_config(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
-    plane = ctx.plane
-    docs_root = ctx.docs_root
-    webhook_transport = ctx.webhook_transport
-    actor = principal["actor"]
-    role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
-    if section == "ai" and len(parts) == 6 and parts[5] == "deploy-model" and method == "POST":
+def _proj_ai(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane, docs_root = ctx.plane, ctx.docs_root
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 6 and parts[5] == "deploy-model" and method == "POST":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
         if docs_root and (docs_root / "ai-models.json.gz").is_file():
@@ -870,364 +866,281 @@ def _proj_ai_config(ctx, self, method, parsed, parts, principal, org_id, project
         else:
             ai_path = ai_model_catalogue.DEFAULT_AI_MODELS_PATH
         docs = ai_model_catalogue.render_airgapped_model_deployment(
-            body["model_id"],
-            org_id=org_id,
-            project_id=project_id,
+            body["model_id"], org_id=org_id, project_id=project_id,
             quantization=body.get("quantization", "q4_k_m"),
             commercial_project=_strict_bool(body, "commercial_project", True),
             available_vram_gib=body.get("available_vram_gib"),
             air_gapped=_strict_bool(body, "air_gapped", True),
-            local_mirror_s3_uri=body.get("local_mirror_s3_uri"),
-            path=ai_path,
+            local_mirror_s3_uri=body.get("local_mirror_s3_uri"), path=ai_path,
         )
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
         applied_live = False
         if body.get("apply"):
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
-                return self._send(400, {"error": "Live AI model serving apply requires --driver kubectl"})
-            quota_info = plane.get_quota(org_id, project_id)
-            plane.driver.apply_tenant_manifests(
-                org_id, project_id, docs,
-                quota=quota_info.get("limits"),
+            ok = _apply_live_tenant_manifests(
+                plane, self, org_id, project_id, principal, docs,
+                driver_error="Live AI model serving apply requires --driver kubectl",
+                audit_action="ai.model.apply", resource_id=docs[0]["metadata"]["name"],
+                audit_meta={"model_id": body["model_id"], "quantization": body.get("quantization", "q4_k_m"), "manifests": len(docs)},
+                audit_reason="Air-gapped vLLM serving deployment reconciled live",
             )
-            model_dep = docs[0]["metadata"]["name"]
-            plane._record_audit(
-                actor, role, "ai.model.apply", org_id, project_id, model_dep,
-                None, {"model_id": body["model_id"], "quantization": body.get("quantization", "q4_k_m"), "manifests": len(docs)},
-                "allowed", "Air-gapped vLLM serving deployment reconciled live", None,
-            )
-            plane.conn.commit()
+            if ok is None:
+                return True
             applied_live = True
         return self._send(200, {
-            "applied": applied_live,
-            "applied_count": len(docs) if applied_live else 0,
-            "manifests": docs,
-            "yaml": yaml_text,
+            "applied": applied_live, "applied_count": len(docs) if applied_live else 0,
+            "manifests": docs, "yaml": _dump_yaml(docs),
         })
-    if section == "ai" and len(parts) == 7 and parts[5] == "training" and parts[6] == "compile" and method == "POST":
+    if len(parts) == 7 and parts[5] == "training" and parts[6] == "compile" and method == "POST":
         body = self._read_json()
         apply_live = _strict_bool(body, "apply", False)
-        plane._enforce(
-            actor, role, "resource.create" if apply_live else "resource.list",
-            org_id, project_id, allowed_actions=allowed_actions,
-        )
+        plane._enforce(actor, role, "resource.create" if apply_live else "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         dataset_uri = str(body.get("dataset_uri") or "")
         if not dataset_uri.startswith("s3://"):
             raise ValueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
         job = {
-            "id": cp.new_id("trn"),
-            "org_id": org_id,
-            "project_id": project_id,
-            "name": str(body.get("name") or "finetune-run"),
-            "base_model": str(body["base_model"]),
+            "id": cp.new_id("trn"), "org_id": org_id, "project_id": project_id,
+            "name": str(body.get("name") or "finetune-run"), "base_model": str(body["base_model"]),
             "image": str(body.get("image") or "ghcr.io/swirl-cloud/trainer:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000002000"),
-            "dataset_uri": dataset_uri,
-            "gpus": _strict_int(body, "gpus", 1),
-            "max_hours": _strict_float(body, "max_hours", 4.0),
-            "checkpoint_uri": body.get("checkpoint_uri") or None,
+            "dataset_uri": dataset_uri, "gpus": _strict_int(body, "gpus", 1),
+            "max_hours": _strict_float(body, "max_hours", 4.0), "checkpoint_uri": body.get("checkpoint_uri") or None,
         }
         docs = ai_training_queue.render_kueue_manifests(job, cluster_gpu_quota=_strict_int(body, "cluster_gpu_quota", 8))
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-        applied_live = False
-        applied_count = 0
-        skipped_cluster: list[str] = []
+        yaml_text = _dump_yaml(docs)
+        applied_live, applied_count, skipped_cluster = False, 0, []
         if apply_live:
             if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
                 return self._send(409, {
                     "error": "Live Kueue GPU training apply requires --driver kubectl (currently running in sandbox driver mode).",
-                    "applied": False,
-                    "job": job,
-                    "manifests": docs,
-                    "yaml": yaml_text,
+                    "applied": False, "job": job, "manifests": docs, "yaml": yaml_text,
                 })
             tenant_docs = [d for d in docs if (d.get("metadata") or {}).get("namespace")]
-            skipped_cluster = [
-                f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}"
-                for d in docs if not (d.get("metadata") or {}).get("namespace")
-            ]
-            quota_info = plane.get_quota(org_id, project_id)
-            plane.driver.apply_tenant_manifests(
-                org_id, project_id, tenant_docs,
-                required_apis=("kueue.x-k8s.io/v1beta1",),
-                quota=quota_info.get("limits"),
+            skipped_cluster = [f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}" for d in docs if not (d.get("metadata") or {}).get("namespace")]
+            _apply_live_tenant_manifests(
+                plane, self, org_id, project_id, principal, tenant_docs,
+                driver_error="", audit_action="ai.training.apply", resource_id=job["name"],
+                audit_meta={"job_id": job["id"], "base_model": job["base_model"], "gpus": job["gpus"], "manifests": len(tenant_docs), "skipped_cluster_scoped": skipped_cluster},
+                audit_reason="Kueue GPU training job reconciled live",
+                enforce_create=False, required_apis=("kueue.x-k8s.io/v1beta1",),
             )
-            plane._record_audit(
-                actor, role, "ai.training.apply", org_id, project_id, job["name"],
-                None, {
-                    "job_id": job["id"],
-                    "base_model": job["base_model"],
-                    "gpus": job["gpus"],
-                    "manifests": len(tenant_docs),
-                    "skipped_cluster_scoped": skipped_cluster,
-                }, "allowed", "Kueue GPU training job reconciled live", None,
-            )
-            plane.conn.commit()
-            applied_live = True
-            applied_count = len(tenant_docs)
+            applied_live, applied_count = True, len(tenant_docs)
         return self._send(200, {
-            "applied": applied_live,
-            "applied_count": applied_count,
-            "skipped_cluster_scoped": skipped_cluster,
-            "job": job,
-            "manifests": docs,
-            "yaml": yaml_text,
+            "applied": applied_live, "applied_count": applied_count,
+            "skipped_cluster_scoped": skipped_cluster, "job": job, "manifests": docs, "yaml": yaml_text,
         })
-    if section == "ai" and len(parts) == 7 and parts[5] == "rag" and parts[6] == "simulate" and method == "POST":
+    if len(parts) == 7 and parts[5] == "rag" and parts[6] == "simulate" and method == "POST":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
         idx = rag_acl_index.RagAclIndex()
         idx.ingest_document(
-            org_id=org_id, project_id=project_id,
-            doc_id="hr-handbook", source_type="bucket", source_uri="s3://corp/hr/handbook.md",
+            org_id=org_id, project_id=project_id, doc_id="hr-handbook",
+            source_type="bucket", source_uri="s3://corp/hr/handbook.md",
             text="Executive salary bands and confidential HR compensation review procedures for directors.",
             allowed_groups={"hr-admins"},
         )
         idx.ingest_document(
-            org_id=org_id, project_id=project_id,
-            doc_id="eng-runbook", source_type="gitlab-wiki", source_uri="gitlab://platform/runbooks/postgres",
+            org_id=org_id, project_id=project_id, doc_id="eng-runbook",
+            source_type="gitlab-wiki", source_uri="gitlab://platform/runbooks/postgres",
             text="PostgreSQL HA failover and Barman WAL PITR restore runbook for platform engineers.",
             allowed_groups={"engineering", "platform-admins"},
         )
         caller_groups = _strict_str_set(body, "caller_groups", ["engineering"])
         query_text = str(body.get("query") or "PostgreSQL PITR salary")
-        res = idx.query(
-            org_id=org_id, project_id=project_id,
-            question=query_text, user_groups=caller_groups, top_k=5,
-        )
+        res = idx.query(org_id=org_id, project_id=project_id, question=query_text, user_groups=caller_groups, top_k=5)
         return self._send(200, {
-            "caller_groups": sorted(caller_groups),
-            "query": query_text,
-            "hits": res["hits"],
-            "citations": res["citations"],
-            "pgvector_ddl": rag_acl_index.PGVECTOR_SCHEMA_SQL,
+            "caller_groups": sorted(caller_groups), "query": query_text,
+            "hits": res["hits"], "citations": res["citations"], "pgvector_ddl": rag_acl_index.PGVECTOR_SCHEMA_SQL,
         })
-    if section == "config":
-        if len(parts) == 5 and method == "GET":
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            query = parse_qs(parsed.query)
-            return self._send(200, console_governance.list_and_resolve_config(
-                plane, org_id=org_id, project_id=project_id,
-                env=query.get("env", ["int"])[0],
-                app=query.get("app", [""])[0],
-                actor=actor, role=role,
-            ))
-        if len(parts) == 5 and method == "POST":
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            body = self._read_json()
-            if "dotenv_text" in body:
-                imported = console_governance.import_dotenv_entries(
-                    plane, org_id=org_id, project_id=project_id,
-                    dotenv_text=body["dotenv_text"],
-                    scope=body.get("scope", "environment"),
-                    env=body.get("env", "int"),
-                    app=body.get("app", ""),
-                    actor=actor, role=role,
-                )
-                return self._send(201, {"imported": imported, "count": len(imported)})
-            entry = console_governance.set_config_entry(
-                plane, org_id=org_id, project_id=project_id,
-                scope=body.get("scope", "project"),
-                key=body["key"],
-                value=body["value"],
-                env=body.get("env", ""),
-                app=body.get("app", ""),
-                is_secret=_strict_bool(body, "is_secret", False),
-                actor=actor, role=role,
-            )
-            return self._send(201, {"entry": entry})
-        if len(parts) == 6 and method == "DELETE":
-            plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
-            res = console_governance.delete_config_entry(
-                plane, org_id=org_id, project_id=project_id,
-                entry_id=parts[5], actor=actor, role=role,
-            )
-            return self._send(200, res)
-    if section == "webhooks":
-        if len(parts) == 5 and method == "GET":
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            return self._send(200, {"items": console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
-        if len(parts) == 5 and method == "POST":
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            body = self._read_json()
-            wh = console_governance.create_webhook(
-                plane, org_id=org_id, project_id=project_id,
-                name=body["name"], url=body["url"], secret=body["secret"],
-                events=body.get("events"), environments=body.get("environments"),
-                actor=actor, role=role,
-            )
-            return self._send(201, {"webhook": wh})
-        if len(parts) == 6 and method == "DELETE":
-            plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
-            return self._send(200, console_governance.delete_webhook(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5], actor=actor, role=role))
-        if len(parts) == 7 and parts[6] == "deliveries" and method == "GET":
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            items = live_webhook_worker.list_webhook_deliveries(
-                plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
-            )
-            return self._send(200, {"items": items})
-        if len(parts) == 7 and parts[6] == "retries" and method == "GET":
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            items = live_webhook_worker.list_retry_queue(
-                plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
-            )
-            return self._send(200, {"items": items})
-        if len(parts) == 6 and parts[5] == "process-retries" and method == "POST":
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-            res = live_webhook_worker.process_due_retries(
-                plane,
-                transport=webhook_transport,
-                force_all=_strict_bool(body, "force", True),
-                org_id=org_id,
-                project_id=project_id,
-            )
-            return self._send(200, res)
-        if len(parts) == 7 and parts[6] == "test" and method == "POST":
-            body = self._read_json()
-            if body.get("live"):
-                plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-                hooks = console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)
-                hook = next((h for h in hooks if h["id"] == parts[5]), None)
-                if not hook:
-                    raise cp.NotFoundError(f"Webhook {parts[5]!r} not found")
-                delivery = live_webhook_worker.deliver_webhook_now(
-                    plane,
-                    webhook_id=hook["id"],
-                    org_id=org_id,
-                    project_id=project_id,
-                    event=str(body.get("event") or "deployment.succeeded"),
-                    url=hook["url"],
-                    signing_secret=str(body.get("signing_secret") or "swirl-live-test-signing-key"),
-                    payload={
-                        "org": org_id,
-                        "project": project_id,
-                        "app": str(body.get("app") or f"{project_id}-web"),
-                        "env": str(body.get("env") or "int"),
-                        "actor": actor,
-                        "message": "Live signed webhook delivery test from Swirl Cloud Console",
-                    },
-                    actor=actor,
-                    transport=webhook_transport,
-                    skip_ssrf_for_test=bool(webhook_transport is not None),
-                )
-                plane._record_audit(
-                    actor, role, "webhook.live_test", org_id, project_id, hook["id"], None,
-                    {"http_status": delivery["http_status"], "ok": delivery["ok"], "duration_ms": delivery["duration_ms"]},
-                    "allowed", "dispatched real signed webhook POST", None,
-                )
-                plane.conn.commit()
-                return self._send(200, {"live": True, "delivery": delivery})
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            ping = console_governance.build_webhook_test_ping(
-                plane, org_id=org_id, project_id=project_id,
-                webhook_id=parts[5],
-                signing_secret=body.get("signing_secret") or "test-preview-signing-key",
-                actor=actor, role=role,
-            )
-            return self._send(200, ping)
     return False
 
 
-def _proj_paas_workloads(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+def _proj_config(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
-    actor = principal["actor"]
-    role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
-    if section == "edge-rules" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5 and method == "GET":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        query = parse_qs(parsed.query)
+        return self._send(200, console_governance.list_and_resolve_config(
+            plane, org_id=org_id, project_id=project_id,
+            env=query.get("env", ["int"])[0], app=query.get("app", [""])[0], actor=actor, role=role,
+        ))
+    if len(parts) == 5 and method == "POST":
+        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
-        compiled = app_edge_rules.compile_edge_rules(
-            app_name=body.get("app_name") or f"{project_id}-web",
-            namespace=body.get("namespace") or f"tenant-{org_id}-{project_id}",
-            env=body.get("env", "prod"),
-            ip_allowlist=body.get("ip_allowlist") or None,
-            rate_limit=body.get("rate_limit") or None,
-            max_body_bytes=body.get("max_body_bytes"),
-            cors=body.get("cors") or None,
-            staff_gate=body.get("staff_gate"),
-            allow_public_preview=_strict_bool(body, "allow_public_preview", False),
-            sticky_sessions=_strict_bool(body, "sticky_sessions", False),
-            grpc_backend=_strict_bool(body, "grpc_backend", False),
-        )
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in (compiled.get("manifests") or []))
-        return self._send(200, {**compiled, "yaml": yaml_text})
-    if section == "jobs" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        docs = app_jobs_compiler.compile_scheduled_job(
-            app_name=body.get("app_name") or f"{project_id}-web",
-            namespace=body.get("namespace") or f"tenant-{org_id}-{project_id}",
-            job_name=body.get("job_name") or "nightly-cleanup",
-            schedule=body.get("schedule") or "0 3 * * *",
-            image=body.get("image") or "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000",
-            command=body.get("command") or ["/bin/sh", "-c", "echo cleanup"],
-            timezone_name=body.get("timezone") or "Europe/Paris",
-            concurrency_policy=body.get("concurrency_policy") or "Forbid",
-            secret_name=body.get("secret_name") or None,
-        )
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-        return self._send(200, {"manifests": docs, "yaml": yaml_text})
-    if section == "workspaces" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        docs = cloud_dev_workspace.compile_dev_workspace(
-            org=org_id,
-            project=project_id,
-            developer=body.get("developer") or actor.split("@")[0].replace(".", "-").lower(),
-            repo_url=body.get("repo_url") or "https://git.example.eu/acme/app.git",
-            size=body.get("size") or "medium",
-            idle_timeout_minutes=_strict_int(body, "idle_timeout_minutes", 30),
-            allowed_egress_cidrs=body.get("allowed_egress_cidrs") or None,
-        )
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-        applied_live = False
-        if body.get("apply"):
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
-                return self._send(400, {"error": "Live dev workspace apply requires --driver kubectl"})
-            quota_info = plane.get_quota(org_id, project_id)
-            plane.driver.apply_tenant_manifests(
-                org_id, project_id, docs,
-                required_apis=("external-secrets.io/v1",),
-                quota=quota_info.get("limits"),
+        if "dotenv_text" in body:
+            imported = console_governance.import_dotenv_entries(
+                plane, org_id=org_id, project_id=project_id, dotenv_text=body["dotenv_text"],
+                scope=body.get("scope", "environment"), env=body.get("env", "int"),
+                app=body.get("app", ""), actor=actor, role=role,
             )
-            ws_id = docs[1]["metadata"]["name"]
+            return self._send(201, {"imported": imported, "count": len(imported)})
+        entry = console_governance.set_config_entry(
+            plane, org_id=org_id, project_id=project_id, scope=body.get("scope", "project"),
+            key=body["key"], value=body["value"], env=body.get("env", ""), app=body.get("app", ""),
+            is_secret=_strict_bool(body, "is_secret", False), actor=actor, role=role,
+        )
+        return self._send(201, {"entry": entry})
+    if len(parts) == 6 and method == "DELETE":
+        plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, console_governance.delete_config_entry(
+            plane, org_id=org_id, project_id=project_id, entry_id=parts[5], actor=actor, role=role,
+        ))
+    return False
+
+
+def _proj_webhooks(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane, webhook_transport = ctx.plane, ctx.webhook_transport
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5 and method == "GET":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, {"items": console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
+    if len(parts) == 5 and method == "POST":
+        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+        body = self._read_json()
+        return self._send(201, {"webhook": console_governance.create_webhook(
+            plane, org_id=org_id, project_id=project_id, name=body["name"], url=body["url"], secret=body["secret"],
+            events=body.get("events"), environments=body.get("environments"), actor=actor, role=role,
+        )})
+    if len(parts) == 6 and method == "DELETE":
+        plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, console_governance.delete_webhook(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5], actor=actor, role=role))
+    if len(parts) == 6 and parts[5] == "process-retries" and method == "POST":
+        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+        return self._send(200, live_webhook_worker.process_due_retries(
+            plane, transport=webhook_transport, force_all=_strict_bool(body, "force", True), org_id=org_id, project_id=project_id,
+        ))
+    if len(parts) == 7 and parts[6] == "deliveries" and method == "GET":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, {"items": live_webhook_worker.list_webhook_deliveries(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5])})
+    if len(parts) == 7 and parts[6] == "retries" and method == "GET":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, {"items": live_webhook_worker.list_retry_queue(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5])})
+    if len(parts) == 7 and parts[6] == "test" and method == "POST":
+        body = self._read_json()
+        if body.get("live"):
+            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+            hook = next((h for h in console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role) if h["id"] == parts[5]), None)
+            if not hook:
+                raise cp.NotFoundError(f"Webhook {parts[5]!r} not found")
+            delivery = live_webhook_worker.deliver_webhook_now(
+                plane, webhook_id=hook["id"], org_id=org_id, project_id=project_id,
+                event=str(body.get("event") or "deployment.succeeded"), url=hook["url"],
+                signing_secret=str(body.get("signing_secret") or "swirl-live-test-signing-key"),
+                payload={"org": org_id, "project": project_id, "app": str(body.get("app") or f"{project_id}-web"), "env": str(body.get("env") or "int"), "actor": actor, "message": "Live signed webhook delivery test from Swirl Cloud Console"},
+                actor=actor, transport=webhook_transport, skip_ssrf_for_test=bool(webhook_transport is not None),
+            )
             plane._record_audit(
-                actor, role, "dev_workspace.apply", org_id, project_id, ws_id,
-                None, {"workspace": ws_id, "manifests": len(docs), "size": body.get("size") or "medium"},
-                "allowed", "Cloud dev workspace reconciled live", None,
+                actor, role, "webhook.live_test", org_id, project_id, hook["id"], None,
+                {"http_status": delivery["http_status"], "ok": delivery["ok"], "duration_ms": delivery["duration_ms"]},
+                "allowed", "dispatched real signed webhook POST", None,
             )
             plane.conn.commit()
-            applied_live = True
-        return self._send(200, {
-            "applied": applied_live,
-            "applied_count": len(docs) if applied_live else 0,
-            "manifests": docs,
-            "yaml": yaml_text,
-        })
-    if section == "clones" and len(parts) == 6 and parts[5] == "plan" and method == "POST":
+            return self._send(200, {"live": True, "delivery": delivery})
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        services = body.get("services") or [
-            {"name": "db-migrate", "stage": "jobs", "depends_on": []},
-            {"name": "api", "stage": "backends", "depends_on": ["db-migrate"]},
-            {"name": "web", "stage": "frontends", "depends_on": ["api"]},
-        ]
-        plan = env_clone.plan_environment_clone(
-            project=project_id,
-            source_env=body.get("source_env", "uat"),
-            clone_name=body.get("clone_name", "mr-42"),
-            base_domain=body.get("base_domain", "apps.example.eu"),
-            services=services,
-            volumes=body.get("volumes") or ["uploads"],
-            databases=body.get("databases") or ["appdb"],
-            source_custom_domains=body.get("source_custom_domains") or ["shop.example.eu"],
-            anonymize_sql_path=body.get("anonymize_sql_path") or None,
-            ttl_days=_strict_int(body, "ttl_days", 7),
+        return self._send(200, console_governance.build_webhook_test_ping(
+            plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
+            signing_secret=body.get("signing_secret") or "test-preview-signing-key", actor=actor, role=role,
+        ))
+    return False
+
+
+def _proj_edge_rules(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "compile" and method == "POST"):
+        return False
+    ctx.plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    body = self._read_json()
+    compiled = app_edge_rules.compile_edge_rules(
+        app_name=body.get("app_name") or f"{project_id}-web",
+        namespace=body.get("namespace") or f"tenant-{org_id}-{project_id}",
+        env=body.get("env", "prod"), ip_allowlist=body.get("ip_allowlist") or None,
+        rate_limit=body.get("rate_limit") or None, max_body_bytes=body.get("max_body_bytes"),
+        cors=body.get("cors") or None, staff_gate=body.get("staff_gate"),
+        allow_public_preview=_strict_bool(body, "allow_public_preview", False),
+        sticky_sessions=_strict_bool(body, "sticky_sessions", False),
+        grpc_backend=_strict_bool(body, "grpc_backend", False),
+    )
+    return self._send(200, {**compiled, "yaml": _dump_yaml(compiled.get("manifests") or [])})
+
+
+def _proj_jobs(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "compile" and method == "POST"):
+        return False
+    ctx.plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    body = self._read_json()
+    docs = app_jobs_compiler.compile_scheduled_job(
+        app_name=body.get("app_name") or f"{project_id}-web",
+        namespace=body.get("namespace") or f"tenant-{org_id}-{project_id}",
+        job_name=body.get("job_name") or "nightly-cleanup",
+        schedule=body.get("schedule") or "0 3 * * *",
+        image=body.get("image") or "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000",
+        command=body.get("command") or ["/bin/sh", "-c", "echo cleanup"],
+        timezone_name=body.get("timezone") or "Europe/Paris",
+        concurrency_policy=body.get("concurrency_policy") or "Forbid",
+        secret_name=body.get("secret_name") or None,
+    )
+    return self._send(200, {"manifests": docs, "yaml": _dump_yaml(docs)})
+
+
+def _proj_workspaces(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "compile" and method == "POST"):
+        return False
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+    body = self._read_json()
+    docs = cloud_dev_workspace.compile_dev_workspace(
+        org=org_id, project=project_id,
+        developer=body.get("developer") or actor.split("@")[0].replace(".", "-").lower(),
+        repo_url=body.get("repo_url") or "https://git.example.eu/acme/app.git",
+        size=body.get("size") or "medium",
+        idle_timeout_minutes=_strict_int(body, "idle_timeout_minutes", 30),
+        allowed_egress_cidrs=body.get("allowed_egress_cidrs") or None,
+    )
+    applied_live = False
+    if body.get("apply"):
+        ws_id = docs[1]["metadata"]["name"]
+        ok = _apply_live_tenant_manifests(
+            plane, self, org_id, project_id, principal, docs,
+            driver_error="Live dev workspace apply requires --driver kubectl",
+            audit_action="dev_workspace.apply", resource_id=ws_id,
+            audit_meta={"workspace": ws_id, "manifests": len(docs), "size": body.get("size") or "medium"},
+            audit_reason="Cloud dev workspace reconciled live",
+            required_apis=("external-secrets.io/v1",),
         )
-        return self._send(200, plan)
-    if section == "exec" and len(parts) == 6 and parts[5] == "jit-grant" and method == "POST":
+        if ok is None:
+            return True
+        applied_live = True
+    return self._send(200, {
+        "applied": applied_live, "applied_count": len(docs) if applied_live else 0,
+        "manifests": docs, "yaml": _dump_yaml(docs),
+    })
+
+
+def _proj_clones(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "plan" and method == "POST"):
+        return False
+    ctx.plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    body = self._read_json()
+    services = body.get("services") or [
+        {"name": "db-migrate", "stage": "jobs", "depends_on": []},
+        {"name": "api", "stage": "backends", "depends_on": ["db-migrate"]},
+        {"name": "web", "stage": "frontends", "depends_on": ["api"]},
+    ]
+    return self._send(200, env_clone.plan_environment_clone(
+        project=project_id, source_env=body.get("source_env", "uat"),
+        clone_name=body.get("clone_name", "mr-42"), base_domain=body.get("base_domain", "apps.example.eu"),
+        services=services, volumes=body.get("volumes") or ["uploads"],
+        databases=body.get("databases") or ["appdb"],
+        source_custom_domains=body.get("source_custom_domains") or ["shop.example.eu"],
+        anonymize_sql_path=body.get("anonymize_sql_path") or None, ttl_days=_strict_int(body, "ttl_days", 7),
+    ))
+
+
+def _proj_exec(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and method == "POST"):
+        return False
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if parts[5] == "jit-grant":
         if role not in ("admin", "owner", "operator"):
             raise cp.AuthorizationError("Only admins/owners/operators may issue production JIT grants")
         if allowed_actions is not None and "order.approve" not in allowed_actions:
@@ -1235,33 +1148,21 @@ def _proj_paas_workloads(ctx, self, method, parsed, parts, principal, org_id, pr
         body = self._read_json()
         try:
             grant = app_exec_broker.issue_prod_jit_grant(
-                grantee=body["grantee"],
-                approver=actor,
-                project=project_id,
-                reason=body.get("reason", ""),
-                ttl_minutes=_strict_int(body, "ttl_minutes", 60),
+                grantee=body["grantee"], approver=actor, project=project_id,
+                reason=body.get("reason", ""), ttl_minutes=_strict_int(body, "ttl_minutes", 60),
             )
         except app_exec_broker.ExecBrokerAuthError as exc:
             raise cp.AuthorizationError(str(exc)) from exc
         plane._record_audit(actor, role, "exec.jit_grant", org_id, project_id, grant["grant_id"], None, grant, "allowed", grant["reason"], None)
         plane.conn.commit()
         return self._send(201, {"grant": grant})
-    if section == "exec" and len(parts) == 6 and parts[5] == "session" and method == "POST":
+    if parts[5] == "session":
         body = self._read_json()
         req_action = str(body.get("action") or "logs").strip().lower()
-        plane._enforce(
-            actor, role,
-            "resource.list" if req_action == "logs" else "resource.update",
-            org_id, project_id, allowed_actions=allowed_actions,
-        )
-        raw_jit = body.get("jit_grant")
-        verified_jit = None
+        plane._enforce(actor, role, "resource.list" if req_action == "logs" else "resource.update", org_id, project_id, allowed_actions=allowed_actions)
+        raw_jit, verified_jit = body.get("jit_grant"), None
         if raw_jit is not None:
-            gid = (
-                str(raw_jit.get("grant_id") or "").strip()
-                if isinstance(raw_jit, dict)
-                else str(raw_jit).strip()
-            )
+            gid = str(raw_jit.get("grant_id") or "").strip() if isinstance(raw_jit, dict) else str(raw_jit).strip()
             if not gid:
                 raise cp.AuthorizationError("Invalid production JIT grant: missing grant_id")
             row = plane.conn.execute(
@@ -1271,20 +1172,13 @@ def _proj_paas_workloads(ctx, self, method, parsed, parts, principal, org_id, pr
                 (org_id, project_id, gid),
             ).fetchone()
             if row is None or not row["after_json"]:
-                raise cp.AuthorizationError(
-                    "Unrecognized or unverified production JIT grant; obtain an approved grant via /exec/jit-grant"
-                )
+                raise cp.AuthorizationError("Unrecognized or unverified production JIT grant; obtain an approved grant via /exec/jit-grant")
             verified_jit = json.loads(row["after_json"])
-        broker = app_exec_broker.AppExecBroker()
         try:
-            sess = broker.start_session(
-                actor=actor,
-                role=role,
-                caller_projects=[project_id],
-                action=body.get("action", "logs"),
-                project=project_id,
-                env=body.get("env", "int"),
-                target=body.get("target", f"{project_id}-web"),
+            sess = app_exec_broker.AppExecBroker().start_session(
+                actor=actor, role=role, caller_projects=[project_id],
+                action=body.get("action", "logs"), project=project_id,
+                env=body.get("env", "int"), target=body.get("target", f"{project_id}-web"),
                 target_kind="database" if body.get("is_database") else "pod",
                 personal_ephemeral_login=_strict_bool(body, "personal_db_login", False),
                 jit_grant=verified_jit,
@@ -1294,157 +1188,167 @@ def _proj_paas_workloads(ctx, self, method, parsed, parts, principal, org_id, pr
         plane._record_audit(actor, role, f"exec.{sess['action']}", org_id, project_id, sess["session_id"], None, sess, "allowed", f"{sess['env']}/{sess['target']}", None)
         cli_cmd = f"swirl {sess['action']} --org {org_id} --project {project_id} --env {sess['env']} --target {sess['target']} --session {sess['session_id']}"
         return self._send(200, {"session": sess, "cli": cli_cmd})
-    if section == "runners" and len(parts) == 6 and parts[5] == "parse-label" and method == "POST":
+    return False
+
+
+def _proj_runners(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 6 and parts[5] == "parse-label" and method == "POST":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
-        mapped = cloud_runner_cache.parse_github_runs_on(body.get("label", ""), catalog_path=plane.catalog_path)
-        return self._send(200, mapped)
-    if section == "runners" and len(parts) == 7 and parts[6] == "debug-ssh" and method == "POST":
+        return self._send(200, cloud_runner_cache.parse_github_runs_on(body.get("label", ""), catalog_path=plane.catalog_path))
+    if len(parts) == 7 and parts[6] == "debug-ssh" and method == "POST":
         plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
-        grant = cloud_runner_cache.grant_failed_job_ssh(
-            plane, org_id=org_id, project_id=project_id,
-            runner_id=parts[5], ttl_minutes=body.get("ttl_minutes", 30),
-            actor=actor, role=role, allowed_actions=allowed_actions,
-        )
-        return self._send(201, {"grant": grant})
-    if section == "volumes" and len(parts) == 6 and parts[5] == "shared-rwx" and method == "POST":
-        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        compiled = shared_volumes.render_shared_volume_claim(
-            plane,
-            org_id=org_id,
-            project_id=project_id,
-            name=str(body.get("name") or ""),
-            size_gib=_strict_int(body, "size_gib", 20),
-            storage_class=str(body.get("storage_class") or "longhorn-rwx"),
-            backup_group=str(body.get("backup_group") or "default"),
-        )
-        compiled["yaml"] = cozystack_driver._dump_doc(compiled["pvc"])
-        plane._record_audit(actor, role, "volume.shared_rwx.plan", org_id, project_id, compiled["pvc"]["metadata"]["name"], None, {"storage_class": compiled["storageClass"], "size_gib": compiled["sizeGiB"]}, "allowed", "compiled RWX PVC", None)
-        return self._send(200, compiled)
-    if section == "marketplace" and len(parts) == 6 and parts[5] == "install-plan" and method == "POST":
-        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        app_id = str(body.get("app_id") or "").strip().lower()
-        app_meta = next((a for a in SOVEREIGN_MARKETPLACE_APPS if a["id"] == app_id), None)
-        if not app_meta:
-            raise cp.NotFoundError(f"Unknown marketplace application {app_id!r}")
-        rel_name = str(body.get("release_name") or f"{app_id}-{project_id}").strip().lower()
-        if not shared_volumes.SLUG_RE.match(rel_name):
-            raise ValueError(f"Invalid release_name {rel_name!r}")
-        ns = f"tenant-{org_id}-{project_id}"
-        docs = [
-            {
-                "apiVersion": "apps/v1",
-                "kind": "Deployment",
-                "metadata": {"name": rel_name, "namespace": ns, "labels": {"app.kubernetes.io/name": app_id, "swirl-cloud.io/marketplace": "signed", "swirl-cloud.io/org": org_id, "swirl-cloud.io/project": project_id}},
-                "spec": {
-                    "replicas": 1,
-                    "selector": {"matchLabels": {"app.kubernetes.io/instance": rel_name}},
-                    "template": {
-                        "metadata": {"labels": {"app.kubernetes.io/instance": rel_name}},
-                        "spec": {
-                            "hostUsers": False,
-                            "automountServiceAccountToken": False,
-                            "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
-                            "containers": [{
-                                "name": app_id,
-                                "image": f"registry.swirl.local/marketplace/{app_id}@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                                "resources": {"requests": {"cpu": "100m", "memory": f"{app_meta['memoryMiB']}Mi"}, "limits": {"memory": f"{app_meta['memoryMiB']}Mi"}},
-                                "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
-                            }],
-                        },
+        return self._send(201, {"grant": cloud_runner_cache.grant_failed_job_ssh(
+            plane, org_id=org_id, project_id=project_id, runner_id=parts[5],
+            ttl_minutes=body.get("ttl_minutes", 30), actor=actor, role=role, allowed_actions=allowed_actions,
+        )})
+    return False
+
+
+def _proj_volumes(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "shared-rwx" and method == "POST"):
+        return False
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+    body = self._read_json()
+    compiled = shared_volumes.render_shared_volume_claim(
+        plane, org_id=org_id, project_id=project_id, name=str(body.get("name") or ""),
+        size_gib=_strict_int(body, "size_gib", 20),
+        storage_class=str(body.get("storage_class") or "longhorn-rwx"),
+        backup_group=str(body.get("backup_group") or "default"),
+    )
+    compiled["yaml"] = cozystack_driver._dump_doc(compiled["pvc"])
+    plane._record_audit(actor, role, "volume.shared_rwx.plan", org_id, project_id, compiled["pvc"]["metadata"]["name"], None, {"storage_class": compiled["storageClass"], "size_gib": compiled["sizeGiB"]}, "allowed", "compiled RWX PVC", None)
+    return self._send(200, compiled)
+
+
+def _proj_marketplace(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "install-plan" and method == "POST"):
+        return False
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+    body = self._read_json()
+    app_id = str(body.get("app_id") or "").strip().lower()
+    app_meta = next((a for a in SOVEREIGN_MARKETPLACE_APPS if a["id"] == app_id), None)
+    if not app_meta:
+        raise cp.NotFoundError(f"Unknown marketplace application {app_id!r}")
+    rel_name = str(body.get("release_name") or f"{app_id}-{project_id}").strip().lower()
+    if not shared_volumes.SLUG_RE.match(rel_name):
+        raise ValueError(f"Invalid release_name {rel_name!r}")
+    ns = f"tenant-{org_id}-{project_id}"
+    docs = [
+        {
+            "apiVersion": "apps/v1", "kind": "Deployment",
+            "metadata": {"name": rel_name, "namespace": ns, "labels": {"app.kubernetes.io/name": app_id, "swirl-cloud.io/marketplace": "signed", "swirl-cloud.io/org": org_id, "swirl-cloud.io/project": project_id}},
+            "spec": {
+                "replicas": 1, "selector": {"matchLabels": {"app.kubernetes.io/instance": rel_name}},
+                "template": {
+                    "metadata": {"labels": {"app.kubernetes.io/instance": rel_name}},
+                    "spec": {
+                        "hostUsers": False, "automountServiceAccountToken": False,
+                        "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+                        "containers": [{
+                            "name": app_id,
+                            "image": f"registry.swirl.local/marketplace/{app_id}@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                            "resources": {"requests": {"cpu": "100m", "memory": f"{app_meta['memoryMiB']}Mi"}, "limits": {"memory": f"{app_meta['memoryMiB']}Mi"}},
+                            "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
+                        }],
                     },
                 },
             },
+        },
+        {
+            "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
+            "metadata": {"name": f"{rel_name}-oidc", "namespace": ns},
+            "spec": {"secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}, "target": {"name": f"{rel_name}-oidc"}, "dataFrom": [{"extract": {"key": f"apps/{org_id}/{project_id}/{rel_name}/oidc"}}]},
+        },
+        *[
             {
-                "apiVersion": "external-secrets.io/v1",
-                "kind": "ExternalSecret",
-                "metadata": {"name": f"{rel_name}-oidc", "namespace": ns},
-                "spec": {"secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}, "target": {"name": f"{rel_name}-oidc"}, "dataFrom": [{"extract": {"key": f"apps/{org_id}/{project_id}/{rel_name}/oidc"}}]},
-            },
-        ]
-        for ad in app_meta["addons"]:
-            docs.append({
-                "apiVersion": "swirl.cloud/v1alpha1",
-                "kind": "AddonClaim",
+                "apiVersion": "swirl.cloud/v1alpha1", "kind": "AddonClaim",
                 "metadata": {"name": f"{rel_name}-{ad}", "namespace": ns},
                 "spec": {"addon": ad, "backupPolicy": app_meta["backup"], "deletePolicy": "soft-delete-7d"},
-            })
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-        plane._record_audit(actor, role, "marketplace.install_plan", org_id, project_id, rel_name, None, {"app_id": app_id, "addons": app_meta["addons"]}, "allowed", "compiled signed install plan", None)
-        return self._send(200, {
-            "app": app_meta,
-            "release_name": rel_name,
-            "namespace": ns,
-            "resources": [f"{d['kind']}/{d['metadata']['name']}" for d in docs],
-            "upgrade_policy": "Snapshot-first PVC/DB backup before rolling update; automatic health-check rollback on failed readiness probe.",
-            "uninstall_policy": "Zero-leftover cleanup of Deployment, Service, Ingress, ExternalSecret, and soft-deleted AddonClaims (7-day Recycle Bin).",
-            "manifests": docs,
-            "yaml": yaml_text,
-        })
-    if section == "deployments" and len(parts) == 5:
+            }
+            for ad in app_meta["addons"]
+        ],
+    ]
+    plane._record_audit(actor, role, "marketplace.install_plan", org_id, project_id, rel_name, None, {"app_id": app_id, "addons": app_meta["addons"]}, "allowed", "compiled signed install plan", None)
+    return self._send(200, {
+        "app": app_meta, "release_name": rel_name, "namespace": ns,
+        "resources": [f"{d['kind']}/{d['metadata']['name']}" for d in docs],
+        "upgrade_policy": "Snapshot-first PVC/DB backup before rolling update; automatic health-check rollback on failed readiness probe.",
+        "uninstall_policy": "Zero-leftover cleanup of Deployment, Service, Ingress, ExternalSecret, and soft-deleted AddonClaims (7-day Recycle Bin).",
+        "manifests": docs, "yaml": _dump_yaml(docs),
+    })
+
+
+def _proj_deployments(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5:
         if method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
             return self._send(200, {"items": console_governance.list_deployments(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
         if method == "POST":
             plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
             body = self._read_json()
-            dep = console_governance.record_deployment(
-                plane, org_id=org_id, project_id=project_id,
-                app_name=body.get("app_name", ""), env=body.get("env", "dev"),
-                git_sha=body.get("git_sha", "HEAD"), image_digest=body.get("image_digest", ""),
-                trivy_status=body.get("trivy_status", "passed"), actor=actor, role=role,
-            )
-            return self._send(201, {"deployment": dep})
-    if section == "deployments" and len(parts) == 6 and parts[5] == "plan-waves" and method == "POST":
+            return self._send(201, {"deployment": console_governance.record_deployment(
+                plane, org_id=org_id, project_id=project_id, app_name=body.get("app_name", ""),
+                env=body.get("env", "dev"), git_sha=body.get("git_sha", "HEAD"),
+                image_digest=body.get("image_digest", ""), trivy_status=body.get("trivy_status", "passed"),
+                actor=actor, role=role,
+            )})
+    if len(parts) == 6 and parts[5] == "plan-waves" and method == "POST":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
         plan = app_deployment_order.plan_deployment_waves(body.get("services") or [])
-        sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=_strict_str_set(body, "failing_services", []))
-        return self._send(200, {"plan": plan, "simulation": sim})
-    if section == "deployments" and len(parts) == 7 and parts[6] == "rollback" and method == "POST":
+        return self._send(200, {"plan": plan, "simulation": app_deployment_order.simulate_staged_deploy(plan, failing_services=_strict_str_set(body, "failing_services", []))})
+    if len(parts) == 7 and parts[6] == "rollback" and method == "POST":
         plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
-        dep = console_governance.rollback_deployment(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], actor=actor, role=role)
-        return self._send(201, {"deployment": dep})
-    if section == "deployments" and len(parts) == 7 and parts[6] == "action" and method == "POST":
+        return self._send(201, {"deployment": console_governance.rollback_deployment(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], actor=actor, role=role)})
+    if len(parts) == 7 and parts[6] == "action" and method == "POST":
         plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
-        dep = console_governance.deployment_lifecycle_action(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], action=str(body.get("action") or ""), actor=actor, role=role)
-        return self._send(200, {"deployment": dep})
-    if section == "previews" and len(parts) == 5:
+        return self._send(200, {"deployment": console_governance.deployment_lifecycle_action(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], action=str(body.get("action") or ""), actor=actor, role=role)})
+    return False
+
+
+def _proj_previews(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5:
         if method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
             return self._send(200, {"items": console_governance.list_ephemeral_previews(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
         if method == "POST":
             plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
             body = self._read_json()
-            prv = console_governance.create_ephemeral_preview(
-                plane, org_id=org_id, project_id=project_id,
-                app_name=body.get("app_name", ""), mr_number=_strict_int(body, "mr_number", 0),
-                branch=body.get("branch", ""), ttl_hours=_strict_int(body, "ttl_hours", 48),
-                actor=actor, role=role,
-            )
-            return self._send(201, {"preview": prv})
-    if section == "previews" and len(parts) == 6 and method == "DELETE":
+            return self._send(201, {"preview": console_governance.create_ephemeral_preview(
+                plane, org_id=org_id, project_id=project_id, app_name=body.get("app_name", ""),
+                mr_number=_strict_int(body, "mr_number", 0), branch=body.get("branch", ""),
+                ttl_hours=_strict_int(body, "ttl_hours", 48), actor=actor, role=role,
+            )})
+    if len(parts) == 6 and method == "DELETE":
         plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
         return self._send(200, console_governance.delete_ephemeral_preview(plane, org_id=org_id, project_id=project_id, preview_id=parts[5], actor=actor, role=role))
-    if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
-        plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        created = api_gateway_service.create_consumer_key(
-            plane,
-            org_id=org_id,
-            project_id=project_id,
-            api_name=parts[5],
-            consumer_name=body["consumer_name"],
-            rate_limit_rpm=_strict_int(body, "rate_limit_rpm", 60),
-            monthly_quota=_strict_int(body, "monthly_quota", 100000),
-            allowed_paths=body.get("allowed_paths"),
-        )
-        return self._send(201, created)
     return False
+
+
+def _proj_gateways(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 7 and parts[6] == "consumers" and method == "POST"):
+        return False
+    plane = ctx.plane
+    plane._enforce(principal["actor"], principal["role"], "api_key.create", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    body = self._read_json()
+    return self._send(201, api_gateway_service.create_consumer_key(
+        plane, org_id=org_id, project_id=project_id, api_name=parts[5],
+        consumer_name=body["consumer_name"], rate_limit_rpm=_strict_int(body, "rate_limit_rpm", 60),
+        monthly_quota=_strict_int(body, "monthly_quota", 100000), allowed_paths=body.get("allowed_paths"),
+    ))
 
 
 _SECTION_HANDLERS = {
@@ -1472,20 +1376,20 @@ _SECTION_HANDLERS = {
     "vpn": _proj_vpn,
     "buckets": _proj_buckets,
     "alerts": _proj_alerts,
-    "ai": _proj_ai_config,
-    "config": _proj_ai_config,
-    "webhooks": _proj_ai_config,
-    "edge-rules": _proj_paas_workloads,
-    "jobs": _proj_paas_workloads,
-    "workspaces": _proj_paas_workloads,
-    "clones": _proj_paas_workloads,
-    "exec": _proj_paas_workloads,
-    "runners": _proj_paas_workloads,
-    "volumes": _proj_paas_workloads,
-    "marketplace": _proj_paas_workloads,
-    "deployments": _proj_paas_workloads,
-    "previews": _proj_paas_workloads,
-    "gateways": _proj_paas_workloads,
+    "ai": _proj_ai,
+    "config": _proj_config,
+    "webhooks": _proj_webhooks,
+    "edge-rules": _proj_edge_rules,
+    "jobs": _proj_jobs,
+    "workspaces": _proj_workspaces,
+    "clones": _proj_clones,
+    "exec": _proj_exec,
+    "runners": _proj_runners,
+    "volumes": _proj_volumes,
+    "marketplace": _proj_marketplace,
+    "deployments": _proj_deployments,
+    "previews": _proj_previews,
+    "gateways": _proj_gateways,
 }
 
 
