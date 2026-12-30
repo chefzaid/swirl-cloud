@@ -27,21 +27,20 @@ def _slug(val: str, label: str) -> str:
     return cv.validate_slug(val, label, error_cls=GatewayApiError)
 
 
-def compile_http_exposure(
+def _validate_http_exposure(
     *,
     name: str,
     namespace: str,
     hostname: str,
     service_name: str,
-    service_port: int = 8080,
-    exposure: str = "public",
-    access_group: str = "",
-    path_prefix: str = "/",
-    public_gateway: str = "swirl-public-gateway",
-    private_gateway: str = "swirl-vpn-gateway",
-    gateway_namespace: str = "infra",
-) -> dict:
-    """Compile an HTTPRoute + exposure/DNS plan for public, staff-only, or private apps."""
+    service_port: int,
+    exposure: str,
+    access_group: str,
+    path_prefix: str,
+    public_gateway: str,
+    private_gateway: str,
+    gateway_namespace: str,
+) -> tuple[str, str, str, str, str, str, str]:
     name = _slug(name, "name")
     namespace = _slug(namespace, "namespace")
     service_name = _slug(service_name, "service_name")
@@ -64,40 +63,54 @@ def compile_http_exposure(
         raise GatewayApiError(f"Invalid path_prefix {path_prefix!r}: must start with '/' and contain no '..' or control characters")
     if exposure == "staff-only" and not access_group.strip():
         raise GatewayApiError("exposure='staff-only' requires a non-empty Keycloak access_group")
+    return name, namespace, service_name, public_gateway, private_gateway, gateway_namespace, hostname.lower()
 
-    host = hostname.lower()
+
+def compile_http_exposure(
+    *,
+    name: str,
+    namespace: str,
+    hostname: str,
+    service_name: str,
+    service_port: int = 8080,
+    exposure: str = "public",
+    access_group: str = "",
+    path_prefix: str = "/",
+    public_gateway: str = "swirl-public-gateway",
+    private_gateway: str = "swirl-vpn-gateway",
+    gateway_namespace: str = "infra",
+) -> dict:
+    """Compile an HTTPRoute + exposure/DNS plan for public, staff-only, or private apps."""
+    name, namespace, service_name, public_gateway, private_gateway, gateway_namespace, host = _validate_http_exposure(
+        name=name, namespace=namespace, hostname=hostname, service_name=service_name,
+        service_port=service_port, exposure=exposure, access_group=access_group,
+        path_prefix=path_prefix, public_gateway=public_gateway,
+        private_gateway=private_gateway, gateway_namespace=gateway_namespace,
+    )
     if exposure == "private":
-        parent_gw = private_gateway
-        section_name = "vpn-https"
-        create_public_dns = False
+        parent_gw, section_name, create_public_dns = private_gateway, "vpn-https", False
     else:
-        parent_gw = public_gateway
-        section_name = "websecure"
-        create_public_dns = True
+        parent_gw, section_name, create_public_dns = public_gateway, "websecure", True
 
-    filters = [
-        {
-            "type": "ResponseHeaderModifier",
-            "responseHeaderModifier": {
-                "set": [
-                    {"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains"},
-                    {"name": "X-Content-Type-Options", "value": "nosniff"},
-                    {"name": "X-Frame-Options", "value": "DENY"},
-                ]
-            },
-        }
-    ]
+    filters = [{
+        "type": "ResponseHeaderModifier",
+        "responseHeaderModifier": {
+            "set": [
+                {"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains"},
+                {"name": "X-Content-Type-Options", "value": "nosniff"},
+                {"name": "X-Frame-Options", "value": "DENY"},
+            ]
+        },
+    }]
     if exposure == "staff-only":
-        filters.append(
-            {
-                "type": "ExtensionRef",
-                "extensionRef": {
-                    "group": "traefik.io",
-                    "kind": "Middleware",
-                    "name": f"oauth2-proxy-{_slug(access_group.strip(), 'access_group')}",
-                },
-            }
-        )
+        filters.append({
+            "type": "ExtensionRef",
+            "extensionRef": {
+                "group": "traefik.io",
+                "kind": "Middleware",
+                "name": f"oauth2-proxy-{_slug(access_group.strip(), 'access_group')}",
+            },
+        })
 
     route = {
         "apiVersion": "gateway.networking.k8s.io/v1",
@@ -115,24 +128,15 @@ def compile_http_exposure(
             },
         },
         "spec": {
-            "parentRefs": [
-                {
-                    "name": parent_gw,
-                    "namespace": gateway_namespace,
-                    "sectionName": section_name,
-                }
-            ],
+            "parentRefs": [{"name": parent_gw, "namespace": gateway_namespace, "sectionName": section_name}],
             "hostnames": [host],
-            "rules": [
-                {
-                    "matches": [{"path": {"type": "PathPrefix", "value": path_prefix}}],
-                    "filters": filters,
-                    "backendRefs": [{"name": service_name, "port": int(service_port)}],
-                }
-            ],
+            "rules": [{
+                "matches": [{"path": {"type": "PathPrefix", "value": path_prefix}}],
+                "filters": filters,
+                "backendRefs": [{"name": service_name, "port": int(service_port)}],
+            }],
         },
     }
-
     return {
         "exposure": exposure,
         "hostname": host,
