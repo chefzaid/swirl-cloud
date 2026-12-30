@@ -343,7 +343,7 @@ install_capi() {
     printf '[dry-run] fetch, substitute defaults, and server-side apply Cluster API %s core-components.yaml\n' "${CAPI_VERSION}"
     return 0
   fi
-  curl -fsSL "https://github.com/kubernetes-sigs/cluster-api/releases/download/${CAPI_VERSION}/core-components.yaml" \
+  curl -fsSL --connect-timeout 15 --max-time 120 "https://github.com/kubernetes-sigs/cluster-api/releases/download/${CAPI_VERSION}/core-components.yaml" \
     | python3 -c 'import re, sys; print(re.sub(r"\$\{[A-Z0-9_]+:=([^}]*)\}", r"\1", sys.stdin.read()))' \
     | "$KUBECTL_BIN" apply --server-side --force-conflicts -f -
   "$KUBECTL_BIN" wait --for=condition=Established --timeout=120s crd/machinedeployments.cluster.x-k8s.io

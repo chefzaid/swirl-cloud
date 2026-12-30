@@ -45,12 +45,12 @@ python3 "${SCRIPT_DIR}/cloud-api.py" \
 API_PID=$!
 
 for _ in $(seq 1 30); do
-  if curl -sf "http://127.0.0.1:${PORT}/v1/health" >/dev/null 2>&1; then
+  if curl -sf --max-time 5 "http://127.0.0.1:${PORT}/v1/health" >/dev/null 2>&1; then
     break
   fi
   sleep 0.5
 done
-curl -sf "http://127.0.0.1:${PORT}/v1/health" >/dev/null
+curl -sf --max-time 5 "http://127.0.0.1:${PORT}/v1/health" >/dev/null
 
 mkdir -p "${TMP_DIR}/work"
 cat > "${TMP_DIR}/tofurc" <<EOF
