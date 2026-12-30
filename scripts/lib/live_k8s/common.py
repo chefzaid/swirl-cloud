@@ -70,6 +70,17 @@ def _valid_name(value: str, label: str) -> str:
     return val
 
 
+def _require_readable_ns(namespace: str | None, *, required: bool = False) -> str | None:
+    if not namespace:
+        if not required:
+            return None
+        raise LiveK8sError("Invalid namespace: ''", status_code=400)
+    ns = _valid_name(namespace, "namespace")
+    if ns not in READABLE_NAMESPACES:
+        raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+    return ns
+
+
 def _strict_int(value: Any, label: str) -> int:
     try:
         return cloud_validation.strict_int(value, label)
