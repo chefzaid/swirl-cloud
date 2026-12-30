@@ -390,32 +390,54 @@ def _query_live_prom_metric(kctl, expr):
         return None
 
 
+def _default_dora_kubectl(*args):
+    res = subprocess.run(
+        ["kubectl", "--request-timeout=30s", *args],
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
+    )
+    return res.returncode, res.stdout
+
+
+def _parse_iso_day(raw):
+    text = str(raw or "").strip()[:10]
+    try:
+        date.fromisoformat(text)
+        return text
+    except ValueError:
+        return None
+
+
+def _collect_dora_duties_dates(kctl):
+    audit_candidates = []
+    exit_test_date = None
+    rc_du, out_du = kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
+    if rc_du != 0 or not out_du.strip():
+        return exit_test_date, audit_candidates
+    try:
+        completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
+    except ValueError:
+        completions = {}
+    exit_test_date = _parse_iso_day((completions.get("restore-drill") or {}).get("done"))
+    for duty_id in ("access-review", "risk-review", "supplier-review", "policy-review", "game-day"):
+        done_day = _parse_iso_day((completions.get(duty_id) or {}).get("done"))
+        if done_day:
+            audit_candidates.append(done_day)
+    return exit_test_date, audit_candidates
+
+
 def collect_live_dora_metadata(*, kubectl_runner=None, prom_query=None):
     """Collect non-sensitive provider and test/audit dates from the live cluster.
 
     Reads ConfigMap/infra/swirl-cloud-identity, ConfigMap/infra/swirl-cloud-duties,
     and Prometheus restore-check / audit-seal timestamps. Never reads Secrets.
     """
-    def _default_kubectl(*args):
-        res = subprocess.run(
-            ["kubectl", "--request-timeout=30s", *args],
-            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
-        )
-        return res.returncode, res.stdout
+    kctl = kubectl_runner or _default_dora_kubectl
 
-    def _iso_day(raw):
-        text = str(raw or "").strip()[:10]
-        try:
-            date.fromisoformat(text)
-            return text
-        except ValueError:
-            return None
+    def _prom(expr):
+        return prom_query(expr) if prom_query is not None else _query_live_prom_metric(kctl, expr)
 
-    _kctl = kubectl_runner or _default_kubectl
-    _prom = prom_query or (lambda expr: _query_live_prom_metric(_kctl, expr))
     meta = {}
-
-    rc_id, out_id = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
+    rc_id, out_id = kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
     if rc_id == 0 and out_id.strip():
         try:
             data = json.loads(out_id).get("data") or {}
@@ -424,22 +446,10 @@ def collect_live_dora_metadata(*, kubectl_runner=None, prom_query=None):
         if data.get("ORGANIZATION_NAME"):
             meta["provider_name"] = str(data["ORGANIZATION_NAME"]).strip()
 
-    audit_candidates = []
-    rc_du, out_du = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
-    if rc_du == 0 and out_du.strip():
-        try:
-            completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
-        except ValueError:
-            completions = {}
-        rd = _iso_day((completions.get("restore-drill") or {}).get("done"))
-        if rd:
-            meta["last_exit_test_date"] = rd
-        for duty_id in ("access-review", "risk-review", "supplier-review", "policy-review", "game-day"):
-            done_day = _iso_day((completions.get(duty_id) or {}).get("done"))
-            if done_day:
-                audit_candidates.append(done_day)
-
-    if "last_exit_test_date" not in meta:
+    exit_test_date, audit_candidates = _collect_dora_duties_dates(kctl)
+    if exit_test_date:
+        meta["last_exit_test_date"] = exit_test_date
+    else:
         ts_restore = _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
         if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
             meta["last_exit_test_date"] = datetime.fromtimestamp(ts_restore, timezone.utc).strftime("%Y-%m-%d")
