@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_iso_dt, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 _ENV_SECRET_KEY_RE = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
 _ENV_BENIGN_KEY_RE = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
@@ -220,15 +220,10 @@ class SecurityMixin:
         """Audit running Pods for ServiceAccount token exposure (CIS K8s 5.1.5 / 5.1.6: default SA & automountServiceAccountToken)."""
         if not self.available:
             return {"available": False, "summary": {}, "accounts": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "accounts": []}
+        ns_filter = _require_readable_ns(namespace)
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, accounts=[])
+        if err is not None:
+            return err
         sa_map: dict[tuple[str, str], dict[str, Any]] = {}
         pods_total = default_automount = custom_automount = token_disabled = 0
         for p in (raw.get("items") or []):
@@ -321,15 +316,10 @@ class SecurityMixin:
         """Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath volumes, and dangerous capabilities."""
         if not self.available:
             return {"available": False, "summary": {}, "findings": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        ns_filter = _require_readable_ns(namespace)
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, findings=[])
+        if err is not None:
+            return err
         pods_scanned = priv_cnt = host_ns_cnt = host_path_cnt = root_cnt = 0
         findings: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -405,9 +395,7 @@ class SecurityMixin:
         """Map every ExternalSecret across readable namespaces to its Vault KV remoteRef.key paths (ZERO secret values)."""
         if not self.available:
             return {"available": False, "summary": {}, "mappings": [], "byVaultPath": []}
-        ns_filter = _valid_name(namespace, "namespace") if namespace else None
-        if ns_filter and ns_filter not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         try:
             es_raw = self._request(
                 "GET",
