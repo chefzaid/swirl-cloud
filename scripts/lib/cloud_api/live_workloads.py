@@ -1069,8 +1069,41 @@ def _net_routing_check(ctx, self, parsed):
         })
 
 
+def _collect_route_probe_info(ctx, host: str) -> dict:
+    if not ctx.prom_base or not host:
+        return {}
+    probe_info = {}
+    target_prefix = f"https://{host}"
+    now_ts = time.time()
+
+    def _first_match(expr):
+        for r in (ctx.query_prom_instant(expr) or []):
+            inst = str((r.get("metric") or {}).get("instance") or "")
+            if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                return inst, r
+        return None, None
+
+    try:
+        inst, r = _first_match("probe_success")
+        if r is not None:
+            probe_info["url"], probe_info["up"] = inst, prom_val(r) >= 1.0
+        for expr, key, conv in (
+            ("probe_http_status_code", "statusCode", lambda row: int(prom_val(row))),
+            ("probe_duration_seconds", "latencyMs", lambda row: round(prom_val(row) * 1000.0, 1)),
+            ("probe_tls_version_info", "tlsVersion", lambda row: str((row.get("metric") or {}).get("version") or "")),
+            ("probe_ssl_earliest_cert_expiry", "certDaysRemaining", lambda row: round((prom_val(row) - now_ts) / 86400.0, 1)),
+            ("swirl_cloud_slo:probe_success:ratio_rate6h", "slo6hPct", lambda row: round(prom_val(row) * 100.0, 2)),
+        ):
+            _, mr = _first_match(expr)
+            if mr is not None:
+                probe_info[key] = conv(mr)
+    except Exception:
+        pass
+    return probe_info
+
+
 def _net_routing_trace(ctx, self, parsed):
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    k8s_client = ctx.k8s_client
     q = parse_qs(parsed.query)
     ns = (q.get("namespace") or [""])[0].strip()
     host = (q.get("host") or [""])[0].strip()
@@ -1098,34 +1131,7 @@ def _net_routing_trace(ctx, self, parsed):
     base_pref = svc_name.rstrip("-")
     backing_pods = [p for p in (k8s_client.list_workloads(namespace=ns).get("pods") or []) if base_pref and (p["name"].startswith(f"{base_pref}-") or base_pref in p["name"])][:10]
     np_sum = next((x for x in (k8s_client.list_network_policies(namespace=ns).get("namespaceSummary") or []) if x.get("namespace") == ns), {})
-    probe_info = {}
-    if prom_base and host:
-        target_prefix = f"https://{host}"
-        now_ts = time.time()
-
-        def _first_match(expr):
-            for r in (ctx.query_prom_instant(expr) or []):
-                inst = str((r.get("metric") or {}).get("instance") or "")
-                if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                    return inst, r
-            return None, None
-
-        try:
-            inst, r = _first_match("probe_success")
-            if r is not None:
-                probe_info["url"], probe_info["up"] = inst, prom_val(r) >= 1.0
-            for expr, key, conv in (
-                ("probe_http_status_code", "statusCode", lambda row: int(prom_val(row))),
-                ("probe_duration_seconds", "latencyMs", lambda row: round(prom_val(row) * 1000.0, 1)),
-                ("probe_tls_version_info", "tlsVersion", lambda row: str((row.get("metric") or {}).get("version") or "")),
-                ("probe_ssl_earliest_cert_expiry", "certDaysRemaining", lambda row: round((prom_val(row) - now_ts) / 86400.0, 1)),
-                ("swirl_cloud_slo:probe_success:ratio_rate6h", "slo6hPct", lambda row: round(prom_val(row) * 100.0, 2)),
-            ):
-                _, mr = _first_match(expr)
-                if mr is not None:
-                    probe_info[key] = conv(mr)
-        except Exception:
-            pass
+    probe_info = _collect_route_probe_info(ctx, host)
     return self._send(200, {
         "available": True, "namespace": ns, "host": host, "serviceName": svc_name,
         "probe": probe_info, "ingresses": matched_ing, "service": svc_obj, "backingPods": backing_pods,
