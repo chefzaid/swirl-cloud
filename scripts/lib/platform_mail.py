@@ -15,8 +15,7 @@ def default_port(tls):
     return 465 if tls == "ssl" else 587
 
 
-def session(relay, password, timeout=20):
-    """Open an authenticated session to relay (host, port, tls, username, sender)."""
+def _validate_relay_config(relay):
     tls_mode = relay.get("tls")
     if tls_mode not in ("ssl", "starttls"):
         raise MailError(f"unsupported relay TLS mode {tls_mode!r}; expected 'ssl' or 'starttls'")
@@ -35,6 +34,12 @@ def session(relay, password, timeout=20):
     sender = str(relay.get("sender") or "")
     if any(c in sender for c in ("\r", "\n")):
         raise MailError("invalid relay sender address")
+    return tls_mode, host, port, sender
+
+
+def session(relay, password, timeout=20):
+    """Open an authenticated session to relay (host, port, tls, username, sender)."""
+    tls_mode, host, port, sender = _validate_relay_config(relay)
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     domain = sender.partition("@")[2] or None
