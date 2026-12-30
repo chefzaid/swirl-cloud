@@ -509,33 +509,24 @@ class WorkloadsMixin:
         if not self.available:
             return {}
         out: dict[str, dict[str, Any]] = {}
-        for kind, url in (
-            ("Deployment", "/apis/apps/v1/deployments"),
-            ("StatefulSet", "/apis/apps/v1/statefulsets"),
-        ):
-            try:
-                items = (self._request("GET", url) or {}).get("items") or []
-            except LiveK8sError:
-                items = []
-            for obj in items:
-                meta = obj.get("metadata") or {}
-                ns = meta.get("namespace", "")
-                if ns not in ("infra", "corp", "longhorn-system", "kube-system", "cert-manager"):
-                    continue
-                name = str(meta.get("name") or "")
-                spec = obj.get("spec") or {}
-                st = obj.get("status") or {}
-                reps = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
-                ready = int(st.get("readyReplicas") or 0)
-                if name:
-                    out[name] = {
-                        "name": name,
-                        "namespace": ns,
-                        "kind": kind,
-                        "replicas": reps,
-                        "readyReplicas": ready,
-                        "healthy": reps > 0 and ready >= reps,
-                    }
+        for kind, ns, obj in self._iter_apps_workloads(readable_only=False):
+            if ns not in ("infra", "corp", "longhorn-system", "kube-system", "cert-manager"):
+                continue
+            meta = obj.get("metadata") or {}
+            name = str(meta.get("name") or "")
+            spec = obj.get("spec") or {}
+            st = obj.get("status") or {}
+            reps = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
+            ready = int(st.get("readyReplicas") or 0)
+            if name:
+                out[name] = {
+                    "name": name,
+                    "namespace": ns,
+                    "kind": kind,
+                    "replicas": reps,
+                    "readyReplicas": ready,
+                    "healthy": reps > 0 and ready >= reps,
+                }
         return out
 
     def get_pod_logs(
