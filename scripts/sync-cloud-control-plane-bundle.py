@@ -129,48 +129,7 @@ DOCS_YAML_TO_JSON_CONFIGS = (
 )
 
 
-def compile_help_docs(root: Path = ROOT) -> dict:
-    """Compile help/sections.yaml and all help/<section>/*.md pages into offline JSON."""
-    help_root = root / "help"
-    sections_raw = yaml.safe_load((help_root / "sections.yaml").read_text(encoding="utf-8")) or []
-    sections = []
-    articles = []
-    for sec in sections_raw:
-        sec_id = sec["id"]
-        sec_dir = help_root / sec_id
-        sec_articles = []
-        if sec_dir.is_dir():
-            for md_path in sorted(sec_dir.glob("*.md")):
-                raw = md_path.read_text(encoding="utf-8")
-                meta = {}
-                body = raw
-                if raw.startswith("---\n"):
-                    parts = raw.split("\n---\n", 1)
-                    if len(parts) == 2:
-                        meta = yaml.safe_load(parts[0][4:]) or {}
-                        body = parts[1].strip()
-                slug = md_path.stem
-                entry = {
-                    "id": f"{sec_id}/{slug}",
-                    "section": sec_id,
-                    "slug": slug,
-                    "title": str(meta.get("title") or slug.replace("-", " ").title()),
-                    "description": str(meta.get("description") or ""),
-                    "order": int(meta.get("order") or 99),
-                    "updated": str(meta.get("updated") or ""),
-                    "body": body,
-                }
-                sec_articles.append(entry)
-        sec_articles.sort(key=lambda a: (a["order"], a["slug"]))
-        sections.append({
-            "id": sec_id,
-            "title": str(sec.get("title") or sec_id),
-            "description": str(sec.get("description") or ""),
-            "count": len(sec_articles),
-        })
-        articles.extend(sec_articles)
-
-    # Append auto-generated installed-release Cloud Reference page into the 'reference' section
+def _build_cloud_reference_article(root: Path) -> dict:
     ref_lines = [
         "This reference page is compiled directly from this installation's declarative catalogues (`config/cloud-sizes.yaml`, `config/runtime-support.yaml`, `config/addon-catalogue.yaml`, `config/ai-models.yaml`) with zero external dependencies.",
         "",
@@ -209,8 +168,7 @@ def compile_help_docs(root: Path = ROOT) -> dict:
                 vers = ", ".join(f"`{v.get('version', v)}`" if isinstance(v, dict) else f"`{v}`" for v in raw_vers)
             ref_lines.append(f"- **{rmeta.get('displayName', rname)}**: {vers}")
         ref_lines.append("")
-
-    ref_entry = {
+    return {
         "id": "reference/cloud-catalogue-api",
         "section": "reference",
         "slug": "cloud-catalogue-api",
@@ -220,7 +178,49 @@ def compile_help_docs(root: Path = ROOT) -> dict:
         "updated": "auto-generated",
         "body": "\n".join(ref_lines).strip(),
     }
-    articles.append(ref_entry)
+
+
+def compile_help_docs(root: Path = ROOT) -> dict:
+    """Compile help/sections.yaml and all help/<section>/*.md pages into offline JSON."""
+    help_root = root / "help"
+    sections_raw = yaml.safe_load((help_root / "sections.yaml").read_text(encoding="utf-8")) or []
+    sections = []
+    articles = []
+    for sec in sections_raw:
+        sec_id = sec["id"]
+        sec_dir = help_root / sec_id
+        sec_articles = []
+        if sec_dir.is_dir():
+            for md_path in sorted(sec_dir.glob("*.md")):
+                raw = md_path.read_text(encoding="utf-8")
+                meta = {}
+                body = raw
+                if raw.startswith("---\n"):
+                    parts = raw.split("\n---\n", 1)
+                    if len(parts) == 2:
+                        meta = yaml.safe_load(parts[0][4:]) or {}
+                        body = parts[1].strip()
+                slug = md_path.stem
+                sec_articles.append({
+                    "id": f"{sec_id}/{slug}",
+                    "section": sec_id,
+                    "slug": slug,
+                    "title": str(meta.get("title") or slug.replace("-", " ").title()),
+                    "description": str(meta.get("description") or ""),
+                    "order": int(meta.get("order") or 99),
+                    "updated": str(meta.get("updated") or ""),
+                    "body": body,
+                })
+        sec_articles.sort(key=lambda a: (a["order"], a["slug"]))
+        sections.append({
+            "id": sec_id,
+            "title": str(sec.get("title") or sec_id),
+            "description": str(sec.get("description") or ""),
+            "count": len(sec_articles),
+        })
+        articles.extend(sec_articles)
+
+    articles.append(_build_cloud_reference_article(root))
     for sec in sections:
         if sec["id"] == "reference":
             sec["count"] += 1
