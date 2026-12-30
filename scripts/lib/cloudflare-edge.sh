@@ -27,10 +27,33 @@ _reconcile_registry_sbfm_skip() {
     REGISTRY_BOT_STATUS="Super Bot Fight Mode skipped for $registry_host"
 }
 
+_fetch_bot_management_config() {
+    local bot_response
+    bot_response="$(cf_request GET "/zones/$ZONE_ID/bot_management")"
+    if ! jq -e '.success == true' <<< "$bot_response" >/dev/null 2>&1; then
+        if jq -e 'any(.errors[]?; .code == 10000)' <<< "$bot_response" >/dev/null 2>&1; then
+            error "Reading Bot Management failed. Add Zone -> Bot Management -> Read and Edit to the Cloudflare token; Docker clients cannot complete browser challenges."
+        fi
+        require_success "$bot_response" "Reading Bot Management configuration"
+    fi
+    printf '%s' "$bot_response"
+}
+
+_disable_basic_bot_fight_mode() {
+    local bot_setting_file="$WORK_DIR/registry-bot-management.json"
+    local update_response
+    # Basic Bot Fight Mode is zone-wide with no hostname exception. DDoS
+    # protection, custom WAF rules and rate limits stay on.
+    jq -n '{fight_mode:false}' > "$bot_setting_file"
+    update_response="$(cf_request PUT "/zones/$ZONE_ID/bot_management" "$bot_setting_file")"
+    require_success "$update_response" "Disabling basic Bot Fight Mode for Registry API compatibility"
+    info "Disabled basic Bot Fight Mode; it cannot exempt Docker Registry clients by hostname."
+}
+
 configure_registry_bot_compatibility() {
     local registry_host="${DEFAULT_K3S_REGISTRY_HOST:-registry.$ZONE_NAME}"
     local registry_is_published=false
-    local bot_response bot_setting_file update_response
+    local bot_response
     local fight_mode=false
     local sbfm_active=false
     local fqdn
@@ -53,23 +76,10 @@ configure_registry_bot_compatibility() {
     fi
 
     step "Reconciling Cloudflare bot protection for Registry API clients"
-    bot_response="$(cf_request GET "/zones/$ZONE_ID/bot_management")"
-    if ! jq -e '.success == true' <<< "$bot_response" >/dev/null 2>&1; then
-        if jq -e 'any(.errors[]?; .code == 10000)' <<< "$bot_response" >/dev/null 2>&1; then
-            error "Reading Bot Management failed. Add Zone -> Bot Management -> Read and Edit to the Cloudflare token; Docker clients cannot complete browser challenges."
-        fi
-        require_success "$bot_response" "Reading Bot Management configuration"
-    fi
-
+    bot_response="$(_fetch_bot_management_config)"
     fight_mode="$(jq -r '(.result.fight_mode // .result.stale_zone_configuration.fight_mode // false)' <<< "$bot_response")"
     if [[ "$fight_mode" == "true" ]]; then
-        # Basic Bot Fight Mode is zone-wide with no hostname exception. DDoS
-        # protection, custom WAF rules and rate limits stay on.
-        bot_setting_file="$WORK_DIR/registry-bot-management.json"
-        jq -n '{fight_mode:false}' > "$bot_setting_file"
-        update_response="$(cf_request PUT "/zones/$ZONE_ID/bot_management" "$bot_setting_file")"
-        require_success "$update_response" "Disabling basic Bot Fight Mode for Registry API compatibility"
-        info "Disabled basic Bot Fight Mode; it cannot exempt Docker Registry clients by hostname."
+        _disable_basic_bot_fight_mode
     fi
 
     if jq -e '.result |
