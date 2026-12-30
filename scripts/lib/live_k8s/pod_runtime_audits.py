@@ -184,6 +184,54 @@ class PodRuntimeAuditsMixin:
             "slowestPods": rows[:30],
         })
 
+    @staticmethod
+    def _build_pod_volume_map(spec: dict[str, Any]) -> dict[str, tuple[str, str, bool]]:
+        vol_map: dict[str, tuple[str, str, bool]] = {}
+        for v in (spec.get("volumes") or []):
+            vname = str(v.get("name") or "")
+            if "persistentVolumeClaim" in v:
+                vol_map[vname] = ("pvc", str((v["persistentVolumeClaim"] or {}).get("claimName") or ""), True)
+            elif "configMap" in v:
+                vol_map[vname] = ("configMap", str((v["configMap"] or {}).get("name") or ""), True)
+            elif "secret" in v:
+                vol_map[vname] = ("secret", str((v["secret"] or {}).get("secretName") or ""), True)
+            elif "emptyDir" in v:
+                ed = v["emptyDir"] or {}
+                sz = str(ed.get("sizeLimit") or "")
+                vol_map[vname] = ("emptyDir", f"sizeLimit={sz}" if sz else "unbounded", bool(sz))
+            elif "hostPath" in v:
+                vol_map[vname] = ("hostPath", str((v["hostPath"] or {}).get("path") or ""), True)
+            elif "projected" in v:
+                vol_map[vname] = ("projected", "projected", True)
+            else:
+                vol_map[vname] = ("other", "other", True)
+        return vol_map
+
+    @staticmethod
+    def _classify_volume_mount(
+        ns: str, pname: str, cname: str, vm: dict[str, Any], vol_map: dict[str, tuple[str, str, bool]]
+    ) -> dict[str, Any]:
+        vname = str(vm.get("name") or "")
+        vtype, vsrc, bounded = vol_map.get(vname, ("other", vname, True))
+        ro = bool(vm.get("readOnly"))
+        risk = "ok"
+        if vtype == "hostPath" and not ro:
+            risk = "writable-hostpath"
+        elif vtype == "emptyDir" and not bounded and not ro:
+            risk = "unbounded-emptydir"
+        return {
+            "namespace": ns,
+            "pod": pname,
+            "container": cname,
+            "volume": vname,
+            "type": vtype,
+            "source": vsrc,
+            "mountPath": str(vm.get("mountPath") or ""),
+            "subPath": str(vm.get("subPath") or ""),
+            "readOnly": ro,
+            "risk": risk,
+        }
+
     def audit_pod_volume_mounts(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit every live Pod volume and container volumeMount across readable namespaces."""
         if not self.available:
@@ -198,60 +246,18 @@ class PodRuntimeAuditsMixin:
         for pod in (raw.get("items") or []):
             meta = pod.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            phase = str((pod.get("status") or {}).get("phase") or "")
-            if phase in ("Succeeded", "Failed"):
+            if ns not in READABLE_NAMESPACES or str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                 continue
             pname = str(meta.get("name") or "")
             spec = pod.get("spec") or {}
-            vol_map: dict[str, tuple[str, str, bool]] = {}
-            for v in (spec.get("volumes") or []):
-                vname = str(v.get("name") or "")
-                if "persistentVolumeClaim" in v:
-                    vol_map[vname] = ("pvc", str((v["persistentVolumeClaim"] or {}).get("claimName") or ""), True)
-                elif "configMap" in v:
-                    vol_map[vname] = ("configMap", str((v["configMap"] or {}).get("name") or ""), True)
-                elif "secret" in v:
-                    vol_map[vname] = ("secret", str((v["secret"] or {}).get("secretName") or ""), True)
-                elif "emptyDir" in v:
-                    ed = v["emptyDir"] or {}
-                    sz = str(ed.get("sizeLimit") or "")
-                    vol_map[vname] = ("emptyDir", f"sizeLimit={sz}" if sz else "unbounded", bool(sz))
-                elif "hostPath" in v:
-                    vol_map[vname] = ("hostPath", str((v["hostPath"] or {}).get("path") or ""), True)
-                elif "projected" in v:
-                    vol_map[vname] = ("projected", "projected", True)
-                else:
-                    vol_map[vname] = ("other", "other", True)
+            vol_map = self._build_pod_volume_map(spec)
             for c in (spec.get("containers") or []):
                 cname = str(c.get("name") or "")
                 for vm in (c.get("volumeMounts") or []):
-                    vname = str(vm.get("name") or "")
-                    vtype, vsrc, bounded = vol_map.get(vname, ("other", vname, True))
-                    ro = bool(vm.get("readOnly"))
-                    mpath = str(vm.get("mountPath") or "")
-                    subp = str(vm.get("subPath") or "")
-                    counts[vtype] = counts.get(vtype, 0) + 1
-                    risk = "ok"
-                    if vtype == "hostPath" and not ro:
-                        risk = "writable-hostpath"
-                    elif vtype == "emptyDir" and not bounded and not ro:
-                        risk = "unbounded-emptydir"
-                    rec = {
-                        "namespace": ns,
-                        "pod": pname,
-                        "container": cname,
-                        "volume": vname,
-                        "type": vtype,
-                        "source": vsrc,
-                        "mountPath": mpath,
-                        "subPath": subp,
-                        "readOnly": ro,
-                        "risk": risk,
-                    }
+                    rec = self._classify_volume_mount(ns, pname, cname, vm, vol_map)
+                    counts[rec["type"]] = counts.get(rec["type"], 0) + 1
                     mounts.append(rec)
-                    if risk != "ok":
+                    if rec["risk"] != "ok":
                         risks.append(rec)
         risk_rank = {"writable-hostpath": 0, "unbounded-emptydir": 1, "ok": 2}
         risks.sort(key=lambda x: (risk_rank.get(x["risk"], 9), x["namespace"], x["pod"], x["mountPath"]))
