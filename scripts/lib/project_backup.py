@@ -75,6 +75,35 @@ def build_project_backup_manifest(
     }
 
 
+def _remap_ingress_doc(doc: dict[str, Any], new_host: str, target_ns: str, remapped_hosts: list[str]) -> None:
+    for rule in doc.get("spec", {}).get("rules", []):
+        if rule.get("host", ""):
+            rule["host"] = new_host
+            if new_host not in remapped_hosts:
+                remapped_hosts.append(new_host)
+    for tls in doc.get("spec", {}).get("tls", []):
+        if tls.get("hosts"):
+            tls["hosts"] = [new_host]
+            if new_host not in remapped_hosts:
+                remapped_hosts.append(new_host)
+        if tls.get("secretName"):
+            tls["secretName"] = f"{target_ns}-tls"
+
+
+def _remap_externalsecret_doc(doc: dict[str, Any], sandbox_suffix: str) -> None:
+    for item in doc.get("spec", {}).get("data", []):
+        ref = item.get("remoteRef") or {}
+        if ref.get("key"):
+            ref["key"] = f"sandbox/{sandbox_suffix}/{ref['key']}"
+    for item in doc.get("spec", {}).get("dataFrom", []):
+        ext = item.get("extract") or {}
+        if ext.get("key"):
+            ext["key"] = f"sandbox/{sandbox_suffix}/{ext['key']}"
+        find = item.get("find") or {}
+        if find.get("path"):
+            find["path"] = f"sandbox/{sandbox_suffix}/{find['path']}"
+
+
 def _remap_sandbox_manifest(
     raw: Any,
     *,
@@ -90,35 +119,14 @@ def _remap_sandbox_manifest(
     new_host = f"{target_ns}.{clean_domain}"
     kind = doc.get("kind")
     if kind == "Ingress":
-        for rule in doc.get("spec", {}).get("rules", []):
-            if rule.get("host", ""):
-                rule["host"] = new_host
-                if new_host not in remapped_hosts:
-                    remapped_hosts.append(new_host)
-        for tls in doc.get("spec", {}).get("tls", []):
-            if tls.get("hosts"):
-                tls["hosts"] = [new_host]
-                if new_host not in remapped_hosts:
-                    remapped_hosts.append(new_host)
-            if tls.get("secretName"):
-                tls["secretName"] = f"{target_ns}-tls"
+        _remap_ingress_doc(doc, new_host, target_ns, remapped_hosts)
     elif kind == "HTTPRoute":
         if doc.get("spec", {}).get("hostnames"):
             doc["spec"]["hostnames"] = [new_host]
             if new_host not in remapped_hosts:
                 remapped_hosts.append(new_host)
     elif kind == "ExternalSecret":
-        for item in doc.get("spec", {}).get("data", []):
-            ref = item.get("remoteRef") or {}
-            if ref.get("key"):
-                ref["key"] = f"sandbox/{sandbox_suffix}/{ref['key']}"
-        for item in doc.get("spec", {}).get("dataFrom", []):
-            ext = item.get("extract") or {}
-            if ext.get("key"):
-                ext["key"] = f"sandbox/{sandbox_suffix}/{ext['key']}"
-            find = item.get("find") or {}
-            if find.get("path"):
-                find["path"] = f"sandbox/{sandbox_suffix}/{find['path']}"
+        _remap_externalsecret_doc(doc, sandbox_suffix)
     return doc
 
 
