@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _require_readable_ns, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _require_readable_ns, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class PodRuntimeAuditsMixin:
@@ -20,18 +20,11 @@ class PodRuntimeAuditsMixin:
         pending_pods = []
         best_effort = []
         host_net_cnt = total_active = 0
-        for p in (raw.get("items") or []):
+        for ns, p in _iter_active_readable_pods(raw, namespace):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if namespace and ns != namespace:
-                continue
             spec = p.get("spec") or {}
             st = p.get("status") or {}
             phase = str(st.get("phase") or "")
-            if phase in ("Succeeded", "Failed"):
-                continue
             total_active += 1
             pname = str(meta.get("name") or "")
             qos = str(st.get("qosClass") or "BestEffort")
@@ -236,12 +229,8 @@ class PodRuntimeAuditsMixin:
         mounts = []
         risks = []
         counts = {"pvc": 0, "configMap": 0, "secret": 0, "emptyDir": 0, "hostPath": 0, "projected": 0, "other": 0}
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES or str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, pod in _iter_active_readable_pods(raw):
+            pname = str((pod.get("metadata") or {}).get("name") or "")
             spec = pod.get("spec") or {}
             vol_map = self._build_pod_volume_map(spec)
             for c in (spec.get("containers") or []):
@@ -278,13 +267,7 @@ class PodRuntimeAuditsMixin:
         pol_counts: dict[str, int] = {}
         custom_ndots = []
         tot = 0
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
+        for ns, pod in _iter_active_readable_pods(raw):
             tot += 1
             spec = pod.get("spec") or {}
             pol = str(spec.get("dnsPolicy") or "ClusterFirst")
@@ -294,7 +277,7 @@ class PodRuntimeAuditsMixin:
                 if opt.get("name") == "ndots":
                     custom_ndots.append({
                         "namespace": ns,
-                        "pod": str(meta.get("name") or ""),
+                        "pod": str((pod.get("metadata") or {}).get("name") or ""),
                         "dnsPolicy": pol,
                         "ndots": str(opt.get("value") or ""),
                     })
