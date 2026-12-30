@@ -760,54 +760,58 @@ def _print_json(obj):
     return 0
 
 
+def _run_remote_org_exit_bundle(args, base, org_q):
+    url = f"{_validate_base_url(base)}/v1/orgs/{org_q}/data-act/exit-bundle"
+    headers = {"Content-Type": "application/json"}
+    tok = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    payload = json.dumps({
+        "project_id": args.project,
+        "notice_days": args.notice_days,
+        "transition_days": args.transition_days,
+        "switching_fee_eur": 0.0,
+        "egress_fee_eur": 0.0,
+    }).encode("utf-8")
+    req = Request(url, data=payload, method="POST", headers=headers)
+    try:
+        with urlopen(req, timeout=30) as resp:
+            raw_gz = resp.read(64 * 1024 * 1024)
+            sha = (resp.headers.get("X-Swirl-Exit-Sha256") or "").strip().lower()
+    except HTTPError as err:
+        with err:
+            raise RemoteApiError(f"HTTP {err.code}: {err.read(65536).decode('utf-8', errors='replace')[:240]}") from err
+    computed_sha = hashlib.sha256(raw_gz).hexdigest()
+    if sha:
+        try:
+            with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
+                manifest_member = next(
+                    (m for m in tf.getmembers() if m.isfile() and m.name.endswith("/MANIFEST.json")),
+                    None,
+                )
+                if manifest_member is None:
+                    raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
+                extracted = tf.extractfile(manifest_member)
+                if extracted is None:
+                    raise RemoteApiError("Exit bundle MANIFEST.json is unreadable")
+                raw_manifest = extracted.read(4 * 1024 * 1024 + 1)
+                if len(raw_manifest) > 4 * 1024 * 1024:
+                    raise RemoteApiError("Exit bundle MANIFEST.json exceeds 4 MiB safety limit")
+                manifest_doc = json.loads(raw_manifest.decode("utf-8"))
+        except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
+        actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
+        if not hmac.compare_digest(actual_bundle_sha, sha) and not hmac.compare_digest(computed_sha, sha):
+            raise RemoteApiError(
+                f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
+            )
+    out_path = _safe_write_output(args.output, raw_gz)
+    return _print_json({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha or computed_sha})
+
+
 def _run_remote_org(args, base, org_q):
     if args.action == "exit-bundle":
-        url = f"{_validate_base_url(base)}/v1/orgs/{org_q}/data-act/exit-bundle"
-        headers = {"Content-Type": "application/json"}
-        tok = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
-        if tok:
-            headers["Authorization"] = f"Bearer {tok}"
-        payload = json.dumps({
-            "project_id": args.project,
-            "notice_days": args.notice_days,
-            "transition_days": args.transition_days,
-            "switching_fee_eur": 0.0,
-            "egress_fee_eur": 0.0,
-        }).encode("utf-8")
-        req = Request(url, data=payload, method="POST", headers=headers)
-        try:
-            with urlopen(req, timeout=30) as resp:
-                raw_gz = resp.read(64 * 1024 * 1024)
-                sha = (resp.headers.get("X-Swirl-Exit-Sha256") or "").strip().lower()
-        except HTTPError as err:
-            with err:
-                raise RemoteApiError(f"HTTP {err.code}: {err.read(65536).decode('utf-8', errors='replace')[:240]}") from err
-        computed_sha = hashlib.sha256(raw_gz).hexdigest()
-        if sha:
-            try:
-                with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
-                    manifest_member = next(
-                        (m for m in tf.getmembers() if m.isfile() and m.name.endswith("/MANIFEST.json")),
-                        None,
-                    )
-                    if manifest_member is None:
-                        raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
-                    extracted = tf.extractfile(manifest_member)
-                    if extracted is None:
-                        raise RemoteApiError("Exit bundle MANIFEST.json is unreadable")
-                    raw_manifest = extracted.read(4 * 1024 * 1024 + 1)
-                    if len(raw_manifest) > 4 * 1024 * 1024:
-                        raise RemoteApiError("Exit bundle MANIFEST.json exceeds 4 MiB safety limit")
-                    manifest_doc = json.loads(raw_manifest.decode("utf-8"))
-            except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
-            actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
-            if not hmac.compare_digest(actual_bundle_sha, sha) and not hmac.compare_digest(computed_sha, sha):
-                raise RemoteApiError(
-                    f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
-                )
-        out_path = _safe_write_output(args.output, raw_gz)
-        return _print_json({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha or computed_sha})
+        return _run_remote_org_exit_bundle(args, base, org_q)
     if args.action == "quotas":
         return _print_json(_remote_request(base, "GET", f"/v1/orgs/{org_q}/quotas"))
     if args.action == "policy-show":
@@ -1030,16 +1034,7 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
     return None
 
 
-def _run_remote_resource(args, base, proj_prefix, kind):
-    act = args.action
-    if act == "list":
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})["items"])
-    if act == "delete":
-        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}"))
-    if act in ("stop", "start"):
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}"))
-    if act == "resize":
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}))
+def _run_remote_resource_lifecycle(args, base, proj_prefix, kind, act):
     if act == "rebuild":
         payload = {"image": args.image}
         if args.ssh_key:
@@ -1069,6 +1064,22 @@ def _run_remote_resource(args, base, proj_prefix, kind):
         if args.target_time:
             payload["target_time"] = args.target_time
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/fork", payload=payload))
+    return None
+
+
+def _run_remote_resource(args, base, proj_prefix, kind):
+    act = args.action
+    if act == "list":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})["items"])
+    if act == "delete":
+        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}"))
+    if act in ("stop", "start"):
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}"))
+    if act == "resize":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}))
+    lc_res = _run_remote_resource_lifecycle(args, base, proj_prefix, kind, act)
+    if lc_res is not None:
+        return lc_res
     if act == "metrics":
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics"))
     if act == "imds":
