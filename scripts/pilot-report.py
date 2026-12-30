@@ -15,6 +15,9 @@ import sys
 from urllib.parse import quote, urlencode
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts/lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import safe_write_text  # noqa: E402
 
 REQUIRED_MILESTONES = (
     "strict_verify_passed",
@@ -320,12 +323,11 @@ def main(argv: list[str] | None = None) -> int:
             (jpath, json.dumps(card, indent=2, sort_keys=True) + "\n"),
             (mpath, card["markdown"]),
         ):
-            if target.is_symlink():
-                print(f"ERROR: refusing to write through symlink: {target}", file=sys.stderr)
+            try:
+                safe_write_text(target, payload, mode=0o600, label="pilot scorecard")
+            except (OSError, ValueError) as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
                 return 1
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-            with os.fdopen(os.open(target, flags, 0o600), "w", encoding="utf-8") as handle:
-                handle.write(payload)
         if args.sign_key:
             if str(args.sign_key).startswith("-") or str(jpath).startswith("-"):
                 print("ERROR: invalid --sign-key or output path", file=sys.stderr)

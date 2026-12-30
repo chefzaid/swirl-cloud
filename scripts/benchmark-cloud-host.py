@@ -23,6 +23,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
+from cloud_validation import safe_write_text  # noqa: E402
 
 DEFAULT_THRESHOLDS = {
     "min_cpu_ops_per_sec": 5000.0,
@@ -199,13 +200,9 @@ def main():
         text = json.dumps(report, indent=2, sort_keys=True)
         if args.output:
             out_path = Path(args.output)
-            if out_path.is_symlink() or out_path.parent.is_symlink():
+            if out_path.parent.is_symlink():
                 raise ValueError(f"Refusing to write benchmark report through symlink: {out_path}")
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(out_path, flags, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(text + "\n")
+            safe_write_text(out_path, text + "\n", mode=0o600, mkdir=True, label="benchmark report")
     except (ValueError, OSError, cp.NotFoundError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

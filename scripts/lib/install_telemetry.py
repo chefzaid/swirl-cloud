@@ -13,6 +13,11 @@ import subprocess
 import sys
 import uuid
 
+_LIB_DIR = str(pathlib.Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import safe_write_text  # noqa: E402
+
 ALLOWED_KEYS = frozenset({
     "schemaVersion",
     "installationUuid",
@@ -77,11 +82,7 @@ def set_telemetry_enabled(
         cur["installationUuid"] = str(uuid.uuid4())
     payload = json.dumps(cur, indent=2, sort_keys=True) + "\n"
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(p, flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(payload)
+        safe_write_text(p, payload, mode=0o600, mkdir=True, label="telemetry state", error_cls=TelemetryPolicyError)
         os.chmod(p, 0o600)
     except PermissionError:
         if os.geteuid() == 0:

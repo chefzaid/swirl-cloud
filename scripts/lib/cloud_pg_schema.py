@@ -38,6 +38,7 @@ import cloud_control_plane as cp  # noqa: E402
 import cloud_demo  # noqa: E402
 import cloud_fleet  # noqa: E402
 import cloud_hyok  # noqa: E402
+from cloud_validation import safe_write_text  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_rate_card  # noqa: E402
 import cloud_rag  # noqa: E402
@@ -500,13 +501,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         sql_text, summary = export_sqlite_to_pg_sql(args.db, include_ddl=not args.no_ddl)
     if args.output:
-        out_path = pathlib.Path(args.output)
-        if out_path.is_symlink():
-            raise SystemExit(f"ERROR: refusing to write SQL export through symlink: {out_path}")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(out_path, flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(sql_text)
+        try:
+            safe_write_text(args.output, sql_text, mode=0o600, label="SQL export")
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"ERROR: {exc}") from None
         if args.summary_json:
             print(json.dumps(summary, indent=2, sort_keys=True))
     else:

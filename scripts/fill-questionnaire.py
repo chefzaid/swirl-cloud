@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 import importlib.util
 import io
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -21,6 +20,9 @@ import sys
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts/lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import safe_write_text  # noqa: E402
 CATALOG_PATH = ROOT / "k8s/files/compliance-controls.yaml"
 QUESTIONNAIRES_DIR = ROOT / "config/questionnaires/forms"
 LIVE_STATUS_MAP = {
@@ -219,14 +221,14 @@ def main():
     text = render_csv(filled) if args.format == "csv" else json.dumps(filled, indent=2, sort_keys=True) + "\n"
     if args.output:
         out_path = Path(args.output)
-        if out_path.is_symlink() or out_path.parent.is_symlink():
+        if out_path.parent.is_symlink():
             print(f"ERROR: Refusing to write questionnaire output through symlink: {out_path}", file=sys.stderr)
             return 1
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(out_path, flags, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
+        try:
+            safe_write_text(out_path, text, mode=0o600, mkdir=True, label="questionnaire output")
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
     else:
         print(text, end="")
     return 0

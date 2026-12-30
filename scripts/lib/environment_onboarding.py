@@ -11,6 +11,7 @@ import tempfile
 
 import yaml
 
+from cloud_validation import safe_write_text
 from deployment_environments import validate_inventory, environment_context, inventory_json, application_hostname
 from onboarding_services import Services, ServiceError
 
@@ -324,10 +325,7 @@ class EnvironmentOnboarding:
                 "clusters": [{"name": "target", "cluster": {"server": data.get("apiServer", data["server"]), "certificate-authority-data": config["tlsClientConfig"]["caData"]}}],
                 "users": [{"name": "target", "user": {"token": config["bearerToken"]}}],
                 "contexts": [{"name": "target", "context": {"cluster": "target", "user": "target", "namespace": self.targets[environment]["namespace"]}}]})
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(path, flags, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(payload)
+            safe_write_text(path, payload, mode=0o600, label="target kubeconfig")
             yield str(path)
 
     def invoke(self, script, *arguments, environment=None):
