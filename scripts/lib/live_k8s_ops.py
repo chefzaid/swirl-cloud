@@ -141,6 +141,7 @@ class LiveK8sClient(
         path: str,
         *,
         reason: str = "kubernetes_not_configured",
+        error_key: str = "reason",
         **defaults: Any,
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Fetch a Kubernetes JSON payload or return a standard unavailable audit dict."""
@@ -153,7 +154,7 @@ class LiveK8sClient(
         try:
             return self._request("GET", path), None
         except Exception as exc:
-            return None, {"available": False, "reason": str(exc), **defaults}
+            return None, {"available": False, error_key: str(exc), **defaults}
 
     def _request(
         self,

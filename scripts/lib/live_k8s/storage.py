@@ -824,12 +824,9 @@ class StorageMixin:
 
     def list_longhorn_recurring_jobs(self) -> dict[str, Any]:
         """Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage."""
-        if not self.available:
-            return {"available": False, "summary": {}, "jobs": [], "uncoveredVolumes": []}
-        try:
-            rj_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "jobs": [], "uncoveredVolumes": []}
+        rj_raw, err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs", reason="", error_key="error", summary={}, jobs=[], uncoveredVolumes=[])
+        if err is not None:
+            return err
         try:
             vol_items = (self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes") or {}).get("items") or []
         except LiveK8sError:
@@ -878,12 +875,9 @@ class StorageMixin:
 
     def audit_storage_classes(self) -> dict[str, Any]:
         """Audit Kubernetes StorageClasses (provisioner, reclaimPolicy, expansion) joined with live PVC usage."""
-        if not self.available:
-            return {"available": False, "summary": {}, "storageClasses": []}
-        try:
-            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "storageClasses": []}
+        sc_raw, err = self._fetch_k8s_raw("/apis/storage.k8s.io/v1/storageclasses", reason="", error_key="error", summary={}, storageClasses=[])
+        if err is not None:
+            return err
 
         pvc_stats: dict[str, dict[str, Any]] = {}
         try:
@@ -940,12 +934,9 @@ class StorageMixin:
 
     def audit_longhorn_replicas(self) -> dict[str, Any]:
         """Audit Longhorn Volume thin-provisioning ratio (actualSize vs provisioned size), replica count, robustness, and encryption."""
-        if not self.available:
-            return {"available": False, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "volumes": []}
+        raw, err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", reason="", error_key="error", summary={}, volumes=[])
+        if err is not None:
+            return err
         rows = []
         tot_prov_gib = 0.0
         tot_act_gib = 0.0
@@ -995,12 +986,9 @@ class StorageMixin:
 
     def audit_backup_footprint(self) -> dict[str, Any]:
         """Rank off-site Longhorn BackupVolumes & Backups by stored GiB, retention span days, and backup counts."""
-        if not self.available:
-            return {"available": False, "summary": {}, "volumes": []}
-        try:
-            bv_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "volumes": []}
+        bv_raw, err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", reason="", error_key="error", summary={}, volumes=[])
+        if err is not None:
+            return err
         b_counts: dict[str, int] = {}
         oldest_at: dict[str, str] = {}
         try:
