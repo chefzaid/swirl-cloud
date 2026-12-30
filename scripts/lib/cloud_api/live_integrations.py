@@ -287,6 +287,29 @@ def _audit_iam(ctx, principal, action, target, res, reason):
     ctx.plane.conn.commit()
 
 
+def _int_iam_user_subroute(ctx, self, method, uid, sub, principal) -> bool:
+    kc_client, actor = ctx.kc_client, principal["actor"]
+    if sub == "sessions" and method == "GET":
+        return self._send(200, kc_client.list_user_sessions(uid))
+    if method != "POST":
+        return False
+    if sub == "logout":
+        res = kc_client.logout_user_sessions(uid, actor_email=actor)
+        _audit_iam(ctx, principal, "live.iam.user.logout", res["username"] or uid, res, "revoked all active Keycloak SSO sessions")
+        return self._send(200, res)
+    if sub == "enabled":
+        body = self._read_json()
+        res = kc_client.set_user_enabled(uid, _strict_bool(body, "enabled", True), actor_email=actor)
+        _audit_iam(ctx, principal, "live.iam.user.enabled", res["username"] or uid, res, f"set Keycloak user enabled={res['enabled']}")
+        return self._send(200, res)
+    if sub == "actions":
+        body = self._read_json()
+        res = kc_client.trigger_user_actions(uid, list(body.get("actions") or ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]), send_email=_strict_bool(body, "sendEmail", True))
+        _audit_iam(ctx, principal, "live.iam.user.actions", res["username"] or uid, res, "triggered Keycloak required actions")
+        return self._send(200, res)
+    return False
+
+
 def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
     if method == "GET":
         pub_fn = _IAM_PUBLIC_GET_HANDLERS.get(parsed.path)
@@ -312,24 +335,7 @@ def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
         _audit_iam(ctx, principal, "live.iam.user.invite", res["username"], res, "invited user in live Keycloak")
         return self._send(201, res)
     if len(parts) == 6 and parts[3] == "users":
-        uid, sub = parts[4], parts[5]
-        if sub == "sessions" and method == "GET":
-            return self._send(200, kc_client.list_user_sessions(uid))
-        if method == "POST":
-            if sub == "logout":
-                res = kc_client.logout_user_sessions(uid, actor_email=actor)
-                _audit_iam(ctx, principal, "live.iam.user.logout", res["username"] or uid, res, "revoked all active Keycloak SSO sessions")
-                return self._send(200, res)
-            if sub == "enabled":
-                body = self._read_json()
-                res = kc_client.set_user_enabled(uid, _strict_bool(body, "enabled", True), actor_email=actor)
-                _audit_iam(ctx, principal, "live.iam.user.enabled", res["username"] or uid, res, f"set Keycloak user enabled={res['enabled']}")
-                return self._send(200, res)
-            if sub == "actions":
-                body = self._read_json()
-                res = kc_client.trigger_user_actions(uid, list(body.get("actions") or ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]), send_email=_strict_bool(body, "sendEmail", True))
-                _audit_iam(ctx, principal, "live.iam.user.actions", res["username"] or uid, res, "triggered Keycloak required actions")
-                return self._send(200, res)
+        return _int_iam_user_subroute(ctx, self, method, parts[4], parts[5], principal)
     if len(parts) == 7 and parts[3] == "users" and parts[5] == "groups" and method in ("PUT", "DELETE"):
         member = method == "PUT"
         res = kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=actor)
