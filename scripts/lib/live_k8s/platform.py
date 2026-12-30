@@ -1327,6 +1327,19 @@ class PlatformMixin:
             "findings": findings[:150],
         })
 
+    def _collect_blast_radius_pvcs(self, ns: str, svc_filter: str) -> list[dict[str, Any]]:
+        pvcs_out: list[dict[str, Any]] = []
+        try:
+            pvc_raw = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims")
+            for p in (pvc_raw.get("items") or []):
+                pname = str((p.get("metadata") or {}).get("name") or "")
+                if svc_filter and svc_filter not in pname:
+                    continue
+                pvcs_out.append({"name": pname, "phase": (p.get("status") or {}).get("phase", ""), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage", "")})
+        except LiveK8sError:
+            pass
+        return pvcs_out
+
     def analyze_blast_radius(self, namespace: str, service: str = "") -> dict[str, Any]:
         """Compute dependency & blast-radius impact for a namespace or service across Ingresses, Services, Workloads, PVCs, and Argo CD."""
         if not self.available:
@@ -1356,17 +1369,7 @@ class PlatformMixin:
             if s.get("namespace") == ns and (not svc_filter or s["name"] == svc_filter or s["name"].startswith(f"{svc_filter}-"))
         ]
         workloads = deps + stss
-        pvcs_out = []
-        try:
-            pvc_raw = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims")
-            for p in (pvc_raw.get("items") or []):
-                pm = p.get("metadata") or {}
-                pname = str(pm.get("name") or "")
-                if svc_filter and svc_filter not in pname:
-                    continue
-                pvcs_out.append({"name": pname, "phase": (p.get("status") or {}).get("phase", ""), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage", "")})
-        except LiveK8sError:
-            pass
+        pvcs_out = self._collect_blast_radius_pvcs(ns, svc_filter)
         argo_apps = [a["name"] for a in (argo.get("applications") or []) if a.get("destinationNamespace") == ns or (svc_filter and svc_filter in str(a.get("name") or ""))]
         tier = "critical-edge" if (ns == "apps" and hosts) else ("critical-platform" if ns == "infra" else ("high" if hosts else "medium"))
         return _ok_resp({
@@ -1434,12 +1437,23 @@ class PlatformMixin:
             "uncoveredWorkloads": uncovered[:100],
         })
 
+    @staticmethod
+    def _scan_cm_suspicious_keys(ns: str, name: str, data: dict[str, Any]) -> list[dict[str, str]]:
+        secret_tokens = ("PASSWORD", "PASSWD", "SECRET", "API_KEY", "PRIVATE_KEY", "ACCESS_TOKEN")
+        safe_suffixes = ("_REF", "_PATH", "_FILE", "_URL", "_ENABLED", "_TIMEOUT", "_TTL", "_HEADER", "_NAME", "_KEY", "_MODE", "_TYPE", "_ID")
+        if name.startswith("kube-root-ca") or name.startswith("istio-"):
+            return []
+        found = []
+        for k in data.keys():
+            ku = str(k).upper()
+            if any(tok in ku for tok in secret_tokens) and not any(ku.endswith(sf) for sf in safe_suffixes):
+                found.append({"namespace": ns, "configMap": name, "key": str(k)})
+        return found
+
     def audit_configmaps_hygiene(self) -> dict[str, Any]:
         """Audit ConfigMap sizes (etcd 1 MiB ceiling watch) and flag suspicious secret-like key names without reading secret values."""
         if not self.available:
             return {"available": False, "summary": {}, "largestConfigMaps": [], "suspiciousKeys": []}
-        secret_tokens = ("PASSWORD", "PASSWD", "SECRET", "API_KEY", "PRIVATE_KEY", "ACCESS_TOKEN")
-        safe_suffixes = ("_REF", "_PATH", "_FILE", "_URL", "_ENABLED", "_TIMEOUT", "_TTL", "_HEADER", "_NAME", "_KEY", "_MODE", "_TYPE", "_ID")
         rows: list[dict[str, Any]] = []
         suspicious: list[dict[str, Any]] = []
         over_500 = over_750 = 0
@@ -1474,11 +1488,7 @@ class PlatformMixin:
                 "etcdLimitPct": round((size_kib / 1024.0) * 100.0, 1),
                 "status": st,
             })
-            if not name.startswith("kube-root-ca") and not name.startswith("istio-"):
-                for k in data.keys():
-                    ku = str(k).upper()
-                    if any(tok in ku for tok in secret_tokens) and not any(ku.endswith(sf) for sf in safe_suffixes):
-                        suspicious.append({"namespace": ns, "configMap": name, "key": str(k)})
+            suspicious.extend(self._scan_cm_suspicious_keys(ns, name, data))
         rows.sort(key=lambda x: (-x["sizeKiB"], x["namespace"], x["name"]))
         return _ok_resp({
             "summary": {
