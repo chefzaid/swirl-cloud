@@ -300,44 +300,39 @@ def _extract_clickhouse_status(obj: dict) -> dict:
     }
 
 
+_STATEFULSET_DEFAULT_PORTS: dict[str, int] = {
+    "valkey": 6379,
+    "mariadb": 3306,
+    "kafka": 9092,
+    "rabbitmq": 5672,
+    "nats": 4222,
+    "opensearch": 9200,
+    "qdrant": 6333,
+    "ferretdb": 27017,
+}
+
+_STATUS_EXTRACTORS = {
+    "runner": _extract_runner_status,
+    "volume": _extract_volume_status,
+    "postgres": _extract_postgres_status,
+    "loadbalancer": _extract_loadbalancer_status,
+    "kubernetes": _extract_kubernetes_status,
+    "bucket": _extract_bucket_status,
+    "public_ip": _extract_public_ip_status,
+    "network": _extract_network_status,
+    "clickhouse": _extract_clickhouse_status,
+}
+
+
 def extract_live_status(kind: str, obj: dict, *, secondary: dict | None = None) -> dict:
     """Map a live Kubernetes/Cozystack object into canonical control-plane state and endpoints."""
     if kind == "vm":
         return _extract_vm_status(obj, secondary=secondary)
-    if kind == "runner":
-        return _extract_runner_status(obj)
-    if kind == "volume":
-        return _extract_volume_status(obj)
-    if kind == "postgres":
-        return _extract_postgres_status(obj)
-    if kind == "valkey":
-        return _extract_statefulset_status(obj, default_port=6379)
-    if kind == "mariadb":
-        return _extract_statefulset_status(obj, default_port=3306)
-    if kind == "kafka":
-        return _extract_statefulset_status(obj, default_port=9092)
-    if kind == "rabbitmq":
-        return _extract_statefulset_status(obj, default_port=5672)
-    if kind == "nats":
-        return _extract_statefulset_status(obj, default_port=4222)
-    if kind == "opensearch":
-        return _extract_statefulset_status(obj, default_port=9200)
-    if kind == "qdrant":
-        return _extract_statefulset_status(obj, default_port=6333)
-    if kind == "ferretdb":
-        return _extract_statefulset_status(obj, default_port=27017)
-    if kind == "loadbalancer":
-        return _extract_loadbalancer_status(obj)
-    if kind == "kubernetes":
-        return _extract_kubernetes_status(obj)
-    if kind == "bucket":
-        return _extract_bucket_status(obj)
-    if kind == "public_ip":
-        return _extract_public_ip_status(obj)
-    if kind == "network":
-        return _extract_network_status(obj)
-    if kind == "clickhouse":
-        return _extract_clickhouse_status(obj)
+    if kind in _STATEFULSET_DEFAULT_PORTS:
+        return _extract_statefulset_status(obj, default_port=_STATEFULSET_DEFAULT_PORTS[kind])
+    extractor = _STATUS_EXTRACTORS.get(kind)
+    if extractor is not None:
+        return extractor(obj)
     if kind == "firewall":
         meta = obj.get("metadata") or {}
         return {
