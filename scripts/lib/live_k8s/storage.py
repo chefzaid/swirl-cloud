@@ -393,36 +393,8 @@ class StorageMixin:
         jobs.sort(key=lambda x: x.get("createdAt") or "", reverse=True)
         return {"available": True, "jobs": jobs}
 
-    def create_database_restore_job(
-        self,
-        engine: str,
-        database: str,
-        *,
-        mode: str = "verify",
-        actor: str = "admin",
-    ) -> dict[str, Any]:
-        """Launch a PSS-restricted PostgreSQL or MongoDB sandboxed restore verification/clone Job."""
-        eng = (engine or "").strip().lower()
-        if eng not in ("postgresql", "mongodb"):
-            raise LiveK8sError("engine must be 'postgresql' or 'mongodb'", status_code=400)
-        db = (database or "").strip()
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", db):
-            raise LiveK8sError(
-                f"Invalid database name {db!r}: must match ^[a-z][a-z0-9_]{{0,31}}$",
-                status_code=400,
-            )
-        if db in ("postgres", "template0", "template1", "admin", "local", "config"):
-            raise LiveK8sError(f"System database {db!r} cannot be targeted by sandbox restore jobs", status_code=400)
-        m = (mode or "verify").strip().lower()
-        if m not in ("verify", "clone"):
-            raise LiveK8sError("mode must be 'verify' (restore, compare & drop) or 'clone' (restore beside live)", status_code=400)
-
-        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dt%H%M%S")
-        suffix = "verify" if m == "verify" else "sandbox"
-        sandbox_db = f"{db}_{suffix}_{stamp}"[:60]
-        db_slug = re.sub(r"[^a-z0-9]+", "-", db).strip("-")[:20] or "db"
-        job_name = f"swirl-dbrestore-{eng[:2]}-{db_slug}-{stamp}"[:58].rstrip("-")
-
+    @staticmethod
+    def _build_db_restore_engine_spec(eng: str, db: str, sandbox_db: str, mode: str) -> tuple[str, str, list[dict[str, Any]]]:
         if eng == "postgresql":
             image = (
                 os.environ.get("POSTGRES_RESTORE_IMAGE")
@@ -451,42 +423,54 @@ class StorageMixin:
                 {"name": "POSTGRES_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "postgres-secret", "key": "POSTGRES_PASSWORD"}}},
                 {"name": "TARGET_DB", "value": db},
                 {"name": "SANDBOX_DB", "value": sandbox_db},
-                {"name": "RESTORE_MODE", "value": m},
+                {"name": "RESTORE_MODE", "value": mode},
             ]
-        else:
-            image = (
-                os.environ.get("MONGODB_RESTORE_IMAGE")
-                or "docker.io/library/mongo:9.0.8-resolute@sha256:1c2e2674ed3adde7edcfe83f7a7a5cbe0204521161d4199ab34e9ec3da2db5c4"
-            ).strip()
-            script = (
-                "set -euo pipefail; set +x; umask 077; "
-                "quoted=$(printf '%s' \"$MONGO_PASS\" | sed \"s/'/''/g\"); "
-                "printf \"password: '%s'\\n\" \"$quoted\" > /tmp/mongo.cfg; "
-                "for _i in $(seq 1 15); do mongosh --quiet --host mongodb --port 27017 --eval "
-                "'db.getSiblingDB(\"admin\").auth(process.env.MONGO_USER, process.env.MONGO_PASS); db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break; sleep 1; done; "
-                "t0=$(date +%s); "
-                "cleanup() { rm -f /tmp/mongo.cfg; if [ \"$RESTORE_MODE\" = \"verify\" ]; then mongosh --quiet --host mongodb --port 27017 --eval "
-                "'db.getSiblingDB(\"admin\").auth(process.env.MONGO_USER, process.env.MONGO_PASS); db.getSiblingDB(process.env.SANDBOX_DB).dropDatabase()' >/dev/null 2>&1 || true; fi; }; "
-                "trap cleanup EXIT; "
-                "echo \"[swirl-db-restore] Dumping MongoDB database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
-                "mongodump --host mongodb --port 27017 --username \"$MONGO_USER\" --config=/tmp/mongo.cfg --authenticationDatabase admin --db \"$TARGET_DB\" --archive=/tmp/db.archive --gzip; "
-                "dump_bytes=$(wc -c < /tmp/db.archive); "
-                "mongorestore --host mongodb --port 27017 --username \"$MONGO_USER\" --config=/tmp/mongo.cfg --authenticationDatabase admin --archive=/tmp/db.archive --gzip --nsFrom=\"${TARGET_DB}.*\" --nsTo=\"${SANDBOX_DB}.*\"; "
-                "t1=$(date +%s); "
-                "echo \"[swirl-db-restore] PASS engine=mongodb database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} rto_seconds=$((t1-t0))\""
-            )
-            env_vars = [
-                {"name": "MONGO_USER", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_USERNAME"}}},
-                {"name": "MONGO_PASS", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_PASSWORD"}}},
-                {"name": "TARGET_DB", "value": db},
-                {"name": "SANDBOX_DB", "value": sandbox_db},
-                {"name": "RESTORE_MODE", "value": m},
-            ]
+            return image, script, env_vars
 
-        if not PINNED_IMAGE_RE.fullmatch(image):
-            raise LiveK8sError("Database restore image must be pinned by @sha256:<64-hex> digest", status_code=400)
+        image = (
+            os.environ.get("MONGODB_RESTORE_IMAGE")
+            or "docker.io/library/mongo:9.0.8-resolute@sha256:1c2e2674ed3adde7edcfe83f7a7a5cbe0204521161d4199ab34e9ec3da2db5c4"
+        ).strip()
+        script = (
+            "set -euo pipefail; set +x; umask 077; "
+            "quoted=$(printf '%s' \"$MONGO_PASS\" | sed \"s/'/''/g\"); "
+            "printf \"password: '%s'\\n\" \"$quoted\" > /tmp/mongo.cfg; "
+            "for _i in $(seq 1 15); do mongosh --quiet --host mongodb --port 27017 --eval "
+            "'db.getSiblingDB(\"admin\").auth(process.env.MONGO_USER, process.env.MONGO_PASS); db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break; sleep 1; done; "
+            "t0=$(date +%s); "
+            "cleanup() { rm -f /tmp/mongo.cfg; if [ \"$RESTORE_MODE\" = \"verify\" ]; then mongosh --quiet --host mongodb --port 27017 --eval "
+            "'db.getSiblingDB(\"admin\").auth(process.env.MONGO_USER, process.env.MONGO_PASS); db.getSiblingDB(process.env.SANDBOX_DB).dropDatabase()' >/dev/null 2>&1 || true; fi; }; "
+            "trap cleanup EXIT; "
+            "echo \"[swirl-db-restore] Dumping MongoDB database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
+            "mongodump --host mongodb --port 27017 --username \"$MONGO_USER\" --config=/tmp/mongo.cfg --authenticationDatabase admin --db \"$TARGET_DB\" --archive=/tmp/db.archive --gzip; "
+            "dump_bytes=$(wc -c < /tmp/db.archive); "
+            "mongorestore --host mongodb --port 27017 --username \"$MONGO_USER\" --config=/tmp/mongo.cfg --authenticationDatabase admin --archive=/tmp/db.archive --gzip --nsFrom=\"${TARGET_DB}.*\" --nsTo=\"${SANDBOX_DB}.*\"; "
+            "t1=$(date +%s); "
+            "echo \"[swirl-db-restore] PASS engine=mongodb database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} rto_seconds=$((t1-t0))\""
+        )
+        env_vars = [
+            {"name": "MONGO_USER", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_USERNAME"}}},
+            {"name": "MONGO_PASS", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_PASSWORD"}}},
+            {"name": "TARGET_DB", "value": db},
+            {"name": "SANDBOX_DB", "value": sandbox_db},
+            {"name": "RESTORE_MODE", "value": mode},
+        ]
+        return image, script, env_vars
 
-        manifest = {
+    @staticmethod
+    def _build_db_restore_job_manifest(
+        *,
+        job_name: str,
+        eng: str,
+        db: str,
+        sandbox_db: str,
+        mode: str,
+        actor: str,
+        image: str,
+        script: str,
+        env_vars: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        return {
             "apiVersion": "batch/v1",
             "kind": "Job",
             "metadata": {
@@ -498,7 +482,7 @@ class StorageMixin:
                     "swirl-cloud.io/db-engine": eng,
                     "swirl-cloud.io/db-target": db,
                     "swirl-cloud.io/db-sandbox": sandbox_db,
-                    "swirl-cloud.io/db-restore-mode": m,
+                    "swirl-cloud.io/db-restore-mode": mode,
                 },
                 "annotations": {
                     "swirl-cloud.io/requested-by": actor[:120],
@@ -546,6 +530,52 @@ class StorageMixin:
                 },
             },
         }
+
+    def create_database_restore_job(
+        self,
+        engine: str,
+        database: str,
+        *,
+        mode: str = "verify",
+        actor: str = "admin",
+    ) -> dict[str, Any]:
+        """Launch a PSS-restricted PostgreSQL or MongoDB sandboxed restore verification/clone Job."""
+        eng = (engine or "").strip().lower()
+        if eng not in ("postgresql", "mongodb"):
+            raise LiveK8sError("engine must be 'postgresql' or 'mongodb'", status_code=400)
+        db = (database or "").strip()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", db):
+            raise LiveK8sError(
+                f"Invalid database name {db!r}: must match ^[a-z][a-z0-9_]{{0,31}}$",
+                status_code=400,
+            )
+        if db in ("postgres", "template0", "template1", "admin", "local", "config"):
+            raise LiveK8sError(f"System database {db!r} cannot be targeted by sandbox restore jobs", status_code=400)
+        m = (mode or "verify").strip().lower()
+        if m not in ("verify", "clone"):
+            raise LiveK8sError("mode must be 'verify' (restore, compare & drop) or 'clone' (restore beside live)", status_code=400)
+
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dt%H%M%S")
+        suffix = "verify" if m == "verify" else "sandbox"
+        sandbox_db = f"{db}_{suffix}_{stamp}"[:60]
+        db_slug = re.sub(r"[^a-z0-9]+", "-", db).strip("-")[:20] or "db"
+        job_name = f"swirl-dbrestore-{eng[:2]}-{db_slug}-{stamp}"[:58].rstrip("-")
+
+        image, script, env_vars = self._build_db_restore_engine_spec(eng, db, sandbox_db, m)
+        if not PINNED_IMAGE_RE.fullmatch(image):
+            raise LiveK8sError("Database restore image must be pinned by @sha256:<64-hex> digest", status_code=400)
+
+        manifest = self._build_db_restore_job_manifest(
+            job_name=job_name,
+            eng=eng,
+            db=db,
+            sandbox_db=sandbox_db,
+            mode=m,
+            actor=actor,
+            image=image,
+            script=script,
+            env_vars=env_vars,
+        )
         created = self._request("POST", "/apis/batch/v1/namespaces/infra/jobs", manifest)
         return {
             "created": True,
