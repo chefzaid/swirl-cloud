@@ -268,7 +268,9 @@ class WorkloadsMixin:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}
         ns = _require_readable_ns(namespace)
-        raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods" if ns else "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns}/pods" if ns else "/api/v1/pods", reason="in-cluster credentials not mounted", summary={}, images=[])
+        if err is not None:
+            return err
 
         agg: dict[str, dict[str, Any]] = {}
         total_containers = 0
@@ -1835,7 +1837,9 @@ class WorkloadsMixin:
         if not self.available:
             return {"available": False, "summary": {}, "items": []}
         ns_clean = _require_readable_ns(namespace)
-        raw = self._request("GET", f"/api/v1/namespaces/{ns_clean}/pods" if ns_clean else "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns_clean}/pods" if ns_clean else "/api/v1/pods", reason="", summary={}, items=[])
+        if err is not None:
+            return err
 
         items: list[dict[str, Any]] = []
         for p_ns, p in _iter_readable_items(raw):
