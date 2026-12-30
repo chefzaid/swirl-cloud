@@ -1403,7 +1403,7 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
   loadRagDocs();
 }
 
-function _renderAiGatewayTrainingAcl(slot, models) {
+function _renderAiGatewayEvaluatorCard(models) {
   const gwModelSel = el("select", null,
     ...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)),
     optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"),
@@ -1414,7 +1414,7 @@ function _renderAiGatewayTrainingAcl(slot, models) {
   const gwRefIn = el("input", { type: "text", placeholder: "Risk assessment ref (e.g. DPIA-2026-01)" });
   const gwErr = el("div");
   const gwOut = el("div");
-  slot.appendChild(cardMt(
+  return cardMt(
     cardHeader("Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator", null, cellPill("Zero Prompt Logging · Local-Only Confidential Routing", "ok")),
     gwErr,
     formRow(formField("Target Model", gwModelSel), formField("Data Classification", gwClassSel), formField("Declared Use Case", gwUseIn)),
@@ -1435,8 +1435,10 @@ function _renderAiGatewayTrainingAcl(slot, models) {
       } catch (e) { gwErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
     gwOut,
-  ));
+  );
+}
 
+function _renderAiTrainingCompilerCard(models) {
   const trNameIn = el("input", { type: "text", value: "domain-lora-v1" });
   const trModelSel = el("select", null, ...models.map((m) => optEl(m.id, m.displayName || m.id)));
   const trDataIn = el("input", { type: "text", value: `s3://${state.org}-datasets/training-v1/` });
@@ -1457,7 +1459,7 @@ function _renderAiGatewayTrainingAcl(slot, models) {
       ));
     } catch (e) { trOut.appendChild(renderActionableError(e)); }
   };
-  slot.appendChild(cardMt(
+  return cardMt(
     cardHeader("Kueue GPU Fair-Share Training & Fine-Tuning Compiler", null, cellPill("Preemptible · Checkpoint Resume · EU AI Act Lineage")),
     formRow(formField("Job Name", trNameIn), formField("Base Model", trModelSel), formField("Tenant S3 Dataset URI", trDataIn), formField("GPUs", trGpuIn)),
     el("div", { class: "btn-row" },
@@ -1465,12 +1467,14 @@ function _renderAiGatewayTrainingAcl(slot, models) {
       btnSm("Submit Live (kubectl)", () => runTrainingCompile(true)),
     ),
     trOut,
-  ));
+  );
+}
 
+function _renderAiRagAclWorkbenchCard() {
   const ragGrpIn = el("input", { type: "text", value: "engineering", placeholder: "Caller Keycloak groups (comma)" });
   const ragQIn = el("input", { type: "text", value: "PostgreSQL PITR and executive salary" });
   const ragOut = el("div");
-  slot.appendChild(cardMt(
+  return cardMt(
     cardHeader("ACL-Enforced RAG Workbench & pgvector HNSW Schema", null, cellPill("Source ACL Pre-Filtering · Zero Cross-Group Leaks", "ok")),
     formRow(formField("Caller Groups (try 'engineering' vs 'hr-admins')", ragGrpIn), formField("Test Retrieval Query", ragQIn)),
     btnSm("Run ACL-Filtered RAG Query & View pgvector DDL", async () => {
@@ -1491,7 +1495,13 @@ function _renderAiGatewayTrainingAcl(slot, models) {
       } catch (e) { ragOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     ragOut,
-  ));
+  );
+}
+
+function _renderAiGatewayTrainingAcl(slot, models) {
+  slot.appendChild(_renderAiGatewayEvaluatorCard(models));
+  slot.appendChild(_renderAiTrainingCompilerCard(models));
+  slot.appendChild(_renderAiRagAclWorkbenchCard());
 }
 
 async function renderAiHub(container) {
