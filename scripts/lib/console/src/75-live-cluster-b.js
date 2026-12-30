@@ -1668,6 +1668,36 @@ async function renderLiveTabNodes(slot, ctx) {
   _renderNodesQuotasSecretsAndEvents(slot, summary, quotasRes, eventsRes);
 }
 
+const _LIVE_CLUSTER_TABS = [
+  { id: "apps360", label: "Applications (360°)" },
+  { id: "workloads", label: "Workloads & Pod Logs" },
+  { id: "cronjobs", label: "CronJobs" },
+  { id: "routing", label: "Networking, Ingresses & TLS" },
+  { id: "alerts", label: "Alerts & PromQL" },
+  { id: "cves", label: "Security CVEs & Hardening" },
+  { id: "datastores", label: "Datastores & Storage" },
+  { id: "pipelines", label: "GitLab CI & Registry" },
+  { id: "argocd", label: "Argo CD GitOps Fleet" },
+  { id: "backups", label: "Longhorn Backups & Snapshots" },
+  { id: "db-access", label: "DB Access (Vault)" },
+  { id: "nodes", label: "Nodes, ExternalSecrets & Events" },
+];
+
+const _LIVE_CLUSTER_TAB_RENDERERS = {
+  apps360: renderLiveTabApps360,
+  workloads: renderLiveTabWorkloads,
+  cronjobs: renderLiveTabCronjobs,
+  routing: renderLiveTabRouting,
+  alerts: renderLiveTabAlerts,
+  cves: renderLiveTabCves,
+  datastores: renderLiveTabDatastores,
+  pipelines: renderLiveTabPipelines,
+  argocd: renderLiveTabArgocd,
+  "db-access": renderLiveTabDbAccess,
+  backups: renderLiveTabBackups,
+  nodes: renderLiveTabNodes,
+};
+
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
@@ -1675,21 +1705,7 @@ async function renderLiveCluster(container) {
     btnSm(t("refresh"), renderView),
   ]));
 
-  const tabs = [
-    { id: "apps360", label: "Applications (360°)" },
-    { id: "workloads", label: "Workloads & Pod Logs" },
-    { id: "cronjobs", label: "CronJobs" },
-    { id: "routing", label: "Networking, Ingresses & TLS" },
-    { id: "alerts", label: "Alerts & PromQL" },
-    { id: "cves", label: "Security CVEs & Hardening" },
-    { id: "datastores", label: "Datastores & Storage" },
-    { id: "pipelines", label: "GitLab CI & Registry" },
-    { id: "argocd", label: "Argo CD GitOps Fleet" },
-    { id: "backups", label: "Longhorn Backups & Snapshots" },
-    { id: "db-access", label: "DB Access (Vault)" },
-    { id: "nodes", label: "Nodes, ExternalSecrets & Events" },
-  ];
-  container.appendChild(el("div", { class: "tabs" }, tabs.map((tb) => el("button", {
+  container.appendChild(el("div", { class: "tabs" }, _LIVE_CLUSTER_TABS.map((tb) => el("button", {
     class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`,
     type: "button",
     text: tb.label,
@@ -1720,21 +1736,7 @@ async function renderLiveCluster(container) {
     slot.appendChild(kpiGrid(kpiCard("Cluster Nodes", `${c.nodesReady || 0} / ${c.nodesTotal || 0}`, (summary.nodes || []).map((n) => n.kubeletVersion).filter(Boolean)[0] || "K3s"), kpiCard("Deployments Ready", `${c.deploymentsReady || 0} / ${c.deploymentsTotal || 0}`, `${c.podsRunning || 0} / ${c.podsTotal || 0} pods running`), kpiCard("Argo CD Apps", `${(argo.applications || []).filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length} / ${(argo.applications || []).length}`, "Synced & Healthy"), kpiCard("ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, `${(backups.backupVolumes || []).length} Longhorn backups`)));
 
     const liveTabCtx = { summary, workloads, argo, backups, c };
-    const tabRenderers = {
-      apps360: renderLiveTabApps360,
-      workloads: renderLiveTabWorkloads,
-      cronjobs: renderLiveTabCronjobs,
-      routing: renderLiveTabRouting,
-      alerts: renderLiveTabAlerts,
-      cves: renderLiveTabCves,
-      datastores: renderLiveTabDatastores,
-      pipelines: renderLiveTabPipelines,
-      argocd: renderLiveTabArgocd,
-      "db-access": renderLiveTabDbAccess,
-      backups: renderLiveTabBackups,
-      nodes: renderLiveTabNodes,
-    };
-    const renderTab = tabRenderers[state.liveTab] || renderLiveTabNodes;
+    const renderTab = _LIVE_CLUSTER_TAB_RENDERERS[state.liveTab] || renderLiveTabNodes;
     await renderTab(slot, liveTabCtx);
   } catch (err) {
     slot.textContent = "";
