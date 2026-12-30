@@ -1,5 +1,5 @@
 /* ---------- Live Cluster Operations Studio (Real K3s / Argo CD / Longhorn Mutations) ---------- */
-function openLivePodLogsModal(pod) {
+function _createPodLogsControls(pod, handlers) {
   const contSel = el("select", { style: "max-width:200px" },
     ...(pod.containers && pod.containers.length ? pod.containers : [""]).map((c) => optEl(c, c || "(default)")),
   );
@@ -12,8 +12,36 @@ function openLivePodLogsModal(pod) {
   );
   const filterIn = el("input", { type: "search", placeholder: "Filter log lines…", style: "max-width:200px" });
   const prevCb = el("input", { type: "checkbox", checked: false });
+  const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" });
+  const toolbar = el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
+    contSel,
+    tailSel,
+    filterIn,
+    el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous (--previous)"),
+    btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }),
+    btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
+    btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }),
+    autoBtn,
+    btnSm("Refresh", () => handlers.onRefresh()),
+  );
+  contSel.addEventListener("change", () => handlers.onRefresh());
+  tailSel.addEventListener("change", () => handlers.onRefresh());
+  prevCb.addEventListener("change", () => handlers.onPrevChange());
+  filterIn.addEventListener("input", () => handlers.onFilter());
+  return { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar };
+}
+
+function openLivePodLogsModal(pod) {
   const pre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
   let rawLogs = "";
+  let autoTimer = null;
+
+  const controls = _createPodLogsControls(pod, {
+    onFilter: () => paintFiltered(),
+    onRefresh: () => fetchLogs(false),
+    onPrevChange: () => { if (controls.prevCb.checked) stopAutoTail(); fetchLogs(false); },
+  });
+  const { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar } = controls;
 
   function paintFiltered() {
     const q = filterIn.value.trim().toLowerCase();
@@ -24,9 +52,6 @@ function openLivePodLogsModal(pod) {
     const matched = rawLogs.split("\n").filter((l) => l.toLowerCase().includes(q));
     pre.textContent = matched.length ? matched.join("\n") : `(0 lines matched "${filterIn.value.trim()}")`;
   }
-
-  let autoTimer = null;
-  const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" });
 
   async function fetchLogs(silent = false) {
     if (!silent) pre.textContent = t("loading");
@@ -63,25 +88,7 @@ function openLivePodLogsModal(pod) {
     }
   };
 
-  contSel.addEventListener("change", () => fetchLogs(false));
-  tailSel.addEventListener("change", () => fetchLogs(false));
-  prevCb.addEventListener("change", () => { if (prevCb.checked) stopAutoTail(); fetchLogs(false); });
-  filterIn.addEventListener("input", paintFiltered);
-
-  openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, el("div", null,
-    el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
-      contSel,
-      tailSel,
-      filterIn,
-      el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous (--previous)"),
-      btnSm("Errors", () => { filterIn.value = "error"; paintFiltered(); }),
-      btnSm("Warn", () => { filterIn.value = "warn"; paintFiltered(); }),
-      btnSm("All", () => { filterIn.value = ""; paintFiltered(); }),
-      autoBtn,
-      btnSm("Refresh", () => fetchLogs(false)),
-    ),
-    pre,
-  ), [
+  openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, el("div", null, toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)),
     btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")),
     btn(t("close"), closeModal),
