@@ -98,6 +98,25 @@ def discover_application_assets(app: str, *, namespace: str | None = None, runne
     }
 
 
+def _validate_restore_targets(
+    app: str, assets: dict, databases: list[str] | None, from_time: str | None,
+) -> tuple[str, list[str], str | None, list[str], list[str]]:
+    app_clean = validate_slug(app, APP_RE, "application name")
+    dbs = [validate_slug(d, DB_RE, "database name") for d in (databases or [])]
+    for db in dbs:
+        if db in SYSTEM_DATABASES:
+            raise ValueError(f"System database {db!r} cannot be targeted by application restore")
+    clean_from = validate_slug(from_time, FROM_TIME_RE, "--from timestamp prefix") if from_time is not None else None
+    argo_apps = [validate_slug(a, NS_RE, "Argo CD application") for a in (assets.get("argocd_applications") or [])]
+    valid_pvcs: list[str] = []
+    for pvc in assets.get("pvcs") or []:
+        pns, sep, pname = str(pvc or "").partition("/")
+        if not sep or not NS_RE.fullmatch(pns) or not NS_RE.fullmatch(pname) or pns in RESERVED_PLATFORM_NAMESPACES:
+            raise ValueError(f"Invalid or reserved PVC target {pvc!r}")
+        valid_pvcs.append(f"{pns}/{pname}")
+    return app_clean, dbs, clean_from, argo_apps, valid_pvcs
+
+
 def build_restore_plan(
     app: str,
     *,
@@ -107,20 +126,7 @@ def build_restore_plan(
     in_place: bool = False,
 ) -> dict:
     """Build deterministic ordered recovery steps for an application."""
-    app_clean = validate_slug(app, APP_RE, "application name")
-    dbs = [validate_slug(d, DB_RE, "database name") for d in (databases or [])]
-    for db in dbs:
-        if db in SYSTEM_DATABASES:
-            raise ValueError(f"System database {db!r} cannot be targeted by application restore")
-    if from_time is not None:
-        from_time = validate_slug(from_time, FROM_TIME_RE, "--from timestamp prefix")
-    argo_apps = [validate_slug(a, NS_RE, "Argo CD application") for a in (assets.get("argocd_applications") or [])]
-    valid_pvcs: list[str] = []
-    for pvc in assets.get("pvcs") or []:
-        pns, sep, pname = str(pvc or "").partition("/")
-        if not sep or not NS_RE.fullmatch(pns) or not NS_RE.fullmatch(pname) or pns in RESERVED_PLATFORM_NAMESPACES:
-            raise ValueError(f"Invalid or reserved PVC target {pvc!r}")
-        valid_pvcs.append(f"{pns}/{pname}")
+    app_clean, dbs, from_time, argo_apps, valid_pvcs = _validate_restore_targets(app, assets, databases, from_time)
     steps: list[dict] = []
 
     has_targets = bool(dbs or valid_pvcs)
