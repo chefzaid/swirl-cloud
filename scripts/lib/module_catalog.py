@@ -834,6 +834,67 @@ def _resolve_dotted(data: dict[str, Any], path: str) -> Any:
     return cur
 
 
+def _audit_module_template(
+    repo_root: Path,
+    slug: str,
+    desc: ModuleDescriptor,
+    values: dict[str, Any],
+    licence_map: dict[str, tuple[str, str]],
+    *,
+    pod_sc_partial_ok: bool,
+    ctr_sc_partial_ok: bool,
+) -> tuple[list[str], bool]:
+    errors: list[str] = []
+    tpl_path = repo_root / "k8s" / "templates" / desc.helm_template
+    if not tpl_path.is_file():
+        return [f"{slug}: missing template {desc.helm_template}"], False
+
+    try:
+        toggle_val = _resolve_dotted(values, desc.values_toggle)
+    except KeyError:
+        errors.append(f"{slug}: missing k8s/values.yaml toggle {desc.values_toggle!r}")
+    else:
+        if toggle_val is not False:
+            errors.append(f"{slug}: toggle {desc.values_toggle!r} must default to false, got {toggle_val!r}")
+
+    if desc.deploys_workload:
+        txt = tpl_path.read_text(encoding="utf-8")
+        for marker in (
+            "hostUsers: false",
+            "runAsNonRoot: true",
+            "allowPrivilegeEscalation: false",
+            "kind: NetworkPolicy",
+        ):
+            if marker == "runAsNonRoot: true" and pod_sc_partial_ok and 'include "swirl-cloud.restricted-pod-security-context"' in txt:
+                continue
+            if marker == "allowPrivilegeEscalation: false" and ctr_sc_partial_ok and 'include "swirl-cloud.restricted-container-security-context"' in txt:
+                continue
+            if marker not in txt:
+                errors.append(f"{slug}: {desc.helm_template} missing {marker!r}")
+
+        images = sorted({m.group(1) for m in IMAGE_DIGEST_RE.finditer(txt)})
+        if not images:
+            errors.append(f"{slug}: {desc.helm_template} has no @sha256 digest-pinned image")
+        for img in images:
+            candidates = (img, img.removeprefix("docker.io/"), img.removeprefix("docker.io/library/"))
+            hit = next((licence_map[c] for c in candidates if c in licence_map), None)
+            if hit is None:
+                errors.append(f"{slug}: image {img!r} missing from config/third-party-licences.yaml")
+            else:
+                reg_spdx, customer_use = hit
+                if customer_use != "allowed":
+                    errors.append(f"{slug}: image {img!r} has customer_use={customer_use!r}")
+                if reg_spdx != desc.spdx_licence:
+                    errors.append(f"{slug}: spdx mismatch catalog={desc.spdx_licence!r} vs registry={reg_spdx!r}")
+        es_keys: set[str] = set()
+        for blk in txt.split("\n---"):
+            if "kind: ExternalSecret" in blk:
+                es_keys.update(re.findall(r"key:\s*([A-Za-z0-9_./-]+)", blk))
+        if es_keys and es_keys != {desc.vault_secret_path}:
+            errors.append(f"{slug}: vault_secret_path={desc.vault_secret_path!r} != ExternalSecret keys={sorted(es_keys)}")
+    return errors, True
+
+
 def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
     """Cross-verify all opt-in Helm templates, values.yaml toggles, PSS rules, and licences."""
     values = yaml.safe_load((repo_root / "k8s" / "values.yaml").read_text(encoding="utf-8"))
@@ -866,71 +927,14 @@ def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
                 errors.append(f"{slug}: unknown dependency {dep!r}")
         if not desc.helm_template:
             continue
-
         cataloged_templates.add(desc.helm_template)
-        tpl_path = repo_root / "k8s" / "templates" / desc.helm_template
-        if not tpl_path.is_file():
-            errors.append(f"{slug}: missing template {desc.helm_template}")
-            continue
-
-        try:
-            toggle_val = _resolve_dotted(values, desc.values_toggle)
-        except KeyError:
-            errors.append(f"{slug}: missing k8s/values.yaml toggle {desc.values_toggle!r}")
-        else:
-            if toggle_val is not False:
-                errors.append(
-                    f"{slug}: toggle {desc.values_toggle!r} must default to false, got {toggle_val!r}"
-                )
-
-        txt = tpl_path.read_text(encoding="utf-8")
-        if desc.deploys_workload:
-            for marker in (
-                "hostUsers: false",
-                "runAsNonRoot: true",
-                "allowPrivilegeEscalation: false",
-                "kind: NetworkPolicy",
-            ):
-                if marker == "runAsNonRoot: true" and pod_sc_partial_ok and 'include "swirl-cloud.restricted-pod-security-context"' in txt:
-                    continue
-                if marker == "allowPrivilegeEscalation: false" and ctr_sc_partial_ok and 'include "swirl-cloud.restricted-container-security-context"' in txt:
-                    continue
-                if marker not in txt:
-                    errors.append(f"{slug}: {desc.helm_template} missing {marker!r}")
-
-            images = sorted({m.group(1) for m in IMAGE_DIGEST_RE.finditer(txt)})
-            if not images:
-                errors.append(f"{slug}: {desc.helm_template} has no @sha256 digest-pinned image")
-            for img in images:
-                candidates = (
-                    img,
-                    img.removeprefix("docker.io/"),
-                    img.removeprefix("docker.io/library/"),
-                )
-                hit = next((licence_map[c] for c in candidates if c in licence_map), None)
-                if hit is None:
-                    errors.append(
-                        f"{slug}: image {img!r} missing from config/third-party-licences.yaml"
-                    )
-                else:
-                    reg_spdx, customer_use = hit
-                    if customer_use != "allowed":
-                        errors.append(
-                            f"{slug}: image {img!r} has customer_use={customer_use!r}"
-                        )
-                    if reg_spdx != desc.spdx_licence:
-                        errors.append(
-                            f"{slug}: spdx mismatch catalog={desc.spdx_licence!r} vs registry={reg_spdx!r}"
-                        )
-            es_keys: set[str] = set()
-            for blk in txt.split("\n---"):
-                if "kind: ExternalSecret" in blk:
-                    es_keys.update(re.findall(r"key:\s*([A-Za-z0-9_./-]+)", blk))
-            if es_keys and es_keys != {desc.vault_secret_path}:
-                errors.append(
-                    f"{slug}: vault_secret_path={desc.vault_secret_path!r} != ExternalSecret keys={sorted(es_keys)}"
-                )
-        verified_templates.append(desc.helm_template)
+        tpl_errors, ok = _audit_module_template(
+            repo_root, slug, desc, values, licence_map,
+            pod_sc_partial_ok=pod_sc_partial_ok, ctr_sc_partial_ok=ctr_sc_partial_ok,
+        )
+        errors.extend(tpl_errors)
+        if ok:
+            verified_templates.append(desc.helm_template)
 
     # Ensure no opt-in service template exists under k8s/templates/ without a catalog entry.
     on_disk = {
@@ -938,8 +942,7 @@ def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
         for p in (repo_root / "k8s" / "templates").glob("*.yaml")
         if p.name not in INFRASTRUCTURE_MODE_TEMPLATES
     }
-    uncataloged = sorted(on_disk - cataloged_templates)
-    for tpl in uncataloged:
+    for tpl in sorted(on_disk - cataloged_templates):
         errors.append(f"uncataloged opt-in Helm template: k8s/templates/{tpl}")
 
     return {
