@@ -57,10 +57,10 @@ def _build_drain_checklist(active_freezes, pvcs_list, stateful_impacts, pdb_bloc
 
 def _exec_drain_readiness(ctx, self):
     plane, k8s_client = ctx.plane, ctx.k8s_client
-    cs_dr = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": [], "counts": {}}
-    wl_dr = k8s_client.list_workloads() if k8s_client.available else {"available": False, "deployments": [], "statefulSets": [], "pods": []}
-    gov_dr = k8s_client.get_cluster_governance() if k8s_client.available else {"available": False, "podDisruptionBudgets": []}
-    bk_dr = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
+    cs_dr = ctx.k8s_call("get_cluster_summary", default={"available": False, "nodes": [], "counts": {}})
+    wl_dr = ctx.k8s_call("list_workloads", default={"available": False, "deployments": [], "statefulSets": [], "pods": []})
+    gov_dr = ctx.k8s_call("get_cluster_governance", default={"available": False, "podDisruptionBudgets": []})
+    bk_dr = ctx.k8s_call("list_backups_and_snapshots", default={"available": False, "pvcs": []})
     nodes_list = cs_dr.get("nodes") or []
     deps_list = wl_dr.get("deployments") or []
     sts_list = wl_dr.get("statefulSets") or wl_dr.get("statefulsets") or []
@@ -127,7 +127,7 @@ def _preflight_prom_gates(ctx, gate_fn) -> None:
 
 
 def _exec_deploy_preflight(ctx, self):
-    plane, k8s_client = ctx.plane, ctx.k8s_client
+    plane = ctx.plane
     checks = []
 
     def _gate(gid, label, passed, detail, *, blocking=True):
@@ -136,12 +136,12 @@ def _exec_deploy_preflight(ctx, self):
     frz = plane.conn.execute("SELECT org_id, project_id, env, reason FROM release_freezes WHERE env IN ('prod', 'all') LIMIT 1").fetchone()
     _gate("release-freeze", "No Production Release Freeze", frz is None, "No active prod freeze" if frz is None else f"Frozen: {frz['reason']}")
 
-    cs_pf = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}}
+    cs_pf = ctx.k8s_call("get_cluster_summary", default={"available": False, "counts": {}})
     cnts_pf = cs_pf.get("counts") or {}
     n_ready, n_tot = int(cnts_pf.get("nodesReady") or 0), int(cnts_pf.get("nodesTotal") or 0)
     _gate("k8s-nodes", "Kubernetes Nodes Ready", n_tot > 0 and n_ready == n_tot, f"{n_ready}/{n_tot} nodes Ready")
 
-    argo_pf = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
+    argo_pf = ctx.k8s_call("list_argocd_applications", default={"available": False, "applications": []})
     a_apps = argo_pf.get("applications") or []
     a_bad = [a["name"] for a in a_apps if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy"]
     _gate("argocd-fleet", "Argo CD Fleet Synced & Healthy", len(a_bad) == 0, f"{len(a_apps) - len(a_bad)}/{len(a_apps)} Synced & Healthy" if not a_bad else f"Unhealthy/OutOfSync: {', '.join(a_bad[:4])}")
@@ -168,7 +168,6 @@ def _exec_deploy_preflight(ctx, self):
 
 
 def _exec_platform_scorecard(ctx, self):
-    k8s_client = ctx.k8s_client
     ts_iso = utc_now_iso()
     ro_p = ctx.k8s_summary("audit_rollouts_health")
     ar_p = ctx.k8s_summary("audit_argocd_drift")
@@ -204,7 +203,7 @@ def _exec_platform_scorecard(ctx, self):
 
 
 def _exec_sre_handover(ctx, self):
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    prom_base = ctx.prom_base
     ts_iso = utc_now_iso()
     ro_s = ctx.k8s_summary("audit_rollouts_health")
     sp_s = ctx.k8s_summary("audit_stuck_pods")
@@ -308,8 +307,8 @@ def _collect_executive_prom_metrics(ctx) -> dict:
 def _exec_executive_report(ctx, self):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     ts_iso = utc_now_iso()
-    cnts = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
-    argo_apps = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    cnts = (ctx.k8s_call("get_cluster_summary", default={})).get("counts") or {}
+    argo_apps = (ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []
     argo_ok = sum(1 for a in argo_apps if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy")
     img_sm = ctx.k8s_summary("list_running_images")
     rst_sm = ctx.k8s_summary("list_container_restarts")
@@ -383,8 +382,7 @@ def _collect_cluster_density_metrics(ctx):
 
 
 def _exec_cluster_density(ctx, self):
-    k8s_client = ctx.k8s_client
-    ns_sum = k8s_client.summarize_namespaces() if k8s_client.available else {"available": False, "namespaces": []}
+    ns_sum = ctx.k8s_call("summarize_namespaces", default={"available": False, "namespaces": []})
     cpu_ns, mem_ns, pod_ns, pvc_ns = _collect_cluster_density_metrics(ctx)
     ns_rows, seen_ns = [], set()
     tot_cpu, tot_mem = sum(cpu_ns.values()) or 0.0, sum(mem_ns.values()) or 0.0
@@ -444,7 +442,7 @@ def _exec_platform_manifest(ctx, self):
 
 
 def _domains_scorecard_entries(ctx):
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    prom_base = ctx.prom_base
     unr = ctx.k8s_summary("audit_unready_pods")
     att = ctx.k8s_summary("audit_storage_attachments")
     tlsp = ctx.k8s_summary("audit_tls_posture")
@@ -452,7 +450,7 @@ def _domains_scorecard_entries(ctx):
     img = ctx.k8s_summary("audit_image_tags")
     nsh = ctx.k8s_summary("audit_namespaces_health")
     nd = ctx.k8s_summary("get_nodes_detail")
-    arg_apps = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    arg_apps = (ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []
     arg_ok = sum(1 for a in arg_apps if str(a.get("syncStatus") or "") == "Synced" and str(a.get("healthStatus") or "") == "Healthy")
     return [
         {"domain": "Compute", "score": round(float(unr.get("readyPct", 100.0)), 1), "detail": f"{unr.get('readyPct', 100.0)}% pods ready"},
@@ -477,7 +475,6 @@ def _exec_domains_scorecard(ctx, self):
 
 
 def _exec_executive_pulse(ctx, self):
-    k8s_client = ctx.k8s_client
     nd = ctx.k8s_summary("get_nodes_detail")
     unr = ctx.k8s_summary("audit_unready_pods")
     eh = ctx.k8s_summary("audit_env_secret_hygiene")
@@ -498,9 +495,8 @@ def _exec_executive_pulse(ctx, self):
 
 
 def _exec_platform_certificate(ctx, self):
-    k8s_client = ctx.k8s_client
     now_c = utc_now_iso()
-    oc = (k8s_client.audit_cluster_overcommit() if k8s_client.available else {}).get("overcommit") or {}
+    oc = (ctx.k8s_call("audit_cluster_overcommit", default={})).get("overcommit") or {}
     ag = ctx.k8s_summary("audit_argocd_governance")
     np_c = ctx.k8s_summary("audit_network_policy_coverage")
     ip_c = ctx.k8s_summary("audit_image_policy")
@@ -530,7 +526,6 @@ def _exec_platform_certificate(ctx, self):
 
 
 def _exec_weekly_ops(ctx, self):
-    k8s_client = ctx.k8s_client
     now_wo = utc_now_iso()
     vel = ctx.k8s_summary("audit_argocd_velocity")
     unr = ctx.k8s_summary("audit_unready_pods")
@@ -625,14 +620,13 @@ def _collect_prom_compliance_and_tls(ctx, *, include_slo: bool = False, include_
 
 
 def _collect_sovereignty_k8s_scores(ctx):
-    k8s_client = ctx.k8s_client
     np_s = ctx.k8s_summary("audit_network_policy_coverage")
     hard_s = ctx.k8s_summary("audit_workload_hardening")
     hyg_s = ctx.k8s_summary("audit_workload_hygiene")
     imgs_s = ctx.k8s_summary("list_running_images")
     es_s = ctx.k8s_summary("audit_externalsecrets")
-    argo_a = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-    bk_v = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+    argo_a = (ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []
+    bk_v = (ctx.k8s_call("list_backups_and_snapshots", default={})).get("backupVolumes") or []
 
     argo_ok = sum(1 for a in argo_a if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy")
     np_in_pct = float(np_s.get("ingressCoveragePct") or 0.0)
@@ -742,7 +736,7 @@ def _dora_tier_desc(val: float | None, elite: float, high: float, medium: float)
 def _exec_dora_metrics(ctx, self):
     k8s_client, gl_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.prom_base
     now_dt = datetime.now(timezone.utc)
-    argo_d = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
+    argo_d = ctx.k8s_call("list_argocd_applications", default={"available": False, "applications": []})
     dep_7d, dep_30d = _count_argo_deploys_windows(argo_d.get("applications") or [], now_dt)
     deploys_per_day = round(dep_7d / 7.0, 2)
     df_tier = "Elite" if deploys_per_day >= 1.0 else ("High" if dep_7d >= 1 else ("Medium" if dep_30d >= 1 else "Low"))
@@ -861,10 +855,10 @@ def _sec_audit_pack(ctx, self, parsed):
     k8s_client, kc_client, prom_base = ctx.k8s_client, ctx.kc_client, ctx.prom_base
     ts_iso = utc_now_iso()
     hard_s = ctx.k8s_summary("audit_workload_hardening")
-    np_a = k8s_client.list_network_policies() if k8s_client.available else {"namespaceSummary": [], "policies": []}
+    np_a = ctx.k8s_call("list_network_policies", default={"namespaceSummary": [], "policies": []})
     np_ns = np_a.get("namespaceSummary") or []
     imgs_s = ctx.k8s_summary("list_running_images")
-    bvs_a = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+    bvs_a = (ctx.k8s_call("list_backups_and_snapshots", default={})).get("backupVolumes") or []
     offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
     iam_users = []
     if kc_client.available:
@@ -915,7 +909,6 @@ def _sec_audit_pack(ctx, self, parsed):
 
 
 def _sec_exit_checklist(ctx, self, parsed):
-    k8s_client = ctx.k8s_client
     ts_iso = utc_now_iso()
     ar_e = ctx.k8s_summary("audit_argocd_drift")
     bk_e = ctx.k8s_summary("audit_backup_freshness")
@@ -991,7 +984,6 @@ def _sec_export_readiness(ctx, self, parsed):
 
 
 def _sec_executive_digest(ctx, self, parsed):
-    k8s_client = ctx.k8s_client
     now_ed = utc_now_iso()
     np_ed = ctx.k8s_summary("audit_network_policy_coverage")
     ip_ed = ctx.k8s_summary("audit_image_policy")
@@ -1024,12 +1016,12 @@ def _sec_executive_digest(ctx, self, parsed):
 
 
 def _sec_inventory_export(ctx, self, parsed):
-    k8s_client, gl_client = ctx.k8s_client, ctx.gl_client
+    gl_client = ctx.gl_client
     now_iv = utc_now_iso()
-    cs_iv = k8s_client.get_cluster_summary() if k8s_client.available else {"nodes": [], "counts": {}}
-    ns_iv = k8s_client.summarize_namespaces() if k8s_client.available else {"namespaces": []}
-    ar_iv = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
-    sc_iv = k8s_client.audit_storage_classes() if k8s_client.available else {"summary": {}}
+    cs_iv = ctx.k8s_call("get_cluster_summary", default={"nodes": [], "counts": {}})
+    ns_iv = ctx.k8s_call("summarize_namespaces", default={"namespaces": []})
+    ar_iv = ctx.k8s_call("list_argocd_applications", default={"applications": []})
+    sc_iv = ctx.k8s_call("audit_storage_classes", default={"summary": {}})
     gl_iv = gl_client.list_projects() if gl_client.available else {"projects": []}
     nodes, namespaces, argo_apps, gl_projs, counts = (
         cs_iv.get("nodes") or [], ns_iv.get("namespaces") or [], ar_iv.get("applications") or [],
@@ -1106,8 +1098,7 @@ def _stat_api_metrics(ctx, self, parsed, principal):
 
 
 def _stat_readiness_summary(ctx, self, parsed, principal):
-    k8s_client = ctx.k8s_client
-    cs_rs = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
+    cs_rs = (ctx.k8s_call("get_cluster_summary", default={})).get("counts") or {}
     ro_rs = ctx.k8s_summary("audit_rollouts_health")
     ar_rs = ctx.k8s_summary("audit_argocd_drift")
     np_rs = ctx.k8s_summary("audit_network_policy_coverage")
@@ -1157,9 +1148,8 @@ def _build_health_matrix_components(ctx, cnt_hm: dict, argo_hm: list, argo_bad: 
 
 
 def _stat_health_matrix(ctx, self, parsed, principal):
-    k8s_client = ctx.k8s_client
-    cnt_hm = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
-    argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    cnt_hm = (ctx.k8s_call("get_cluster_summary", default={})).get("counts") or {}
+    argo_hm = (ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []
     argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
     lh_hm = ctx.k8s_summary("list_longhorn_volumes_health")
     components = _build_health_matrix_components(ctx, cnt_hm, argo_hm, argo_bad, lh_hm)

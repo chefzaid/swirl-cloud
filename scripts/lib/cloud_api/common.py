@@ -317,11 +317,21 @@ class RouteContext:
             non_empty=non_empty,
         )
 
+    def k8s_call(
+        self,
+        method_name: str,
+        *args: Any,
+        default: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Call a live_k8s_ops method when available, otherwise return a fallback dict."""
+        if not self.k8s_client.available:
+            return dict(default) if default is not None else {"available": False}
+        return getattr(self.k8s_client, method_name)(*args, **kwargs) or {}
+
     def k8s_summary(self, method_name: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
         """Call a live_k8s_ops method when available and return its summary dict."""
-        if not self.k8s_client.available:
-            return {}
-        return (getattr(self.k8s_client, method_name)(*args, **kwargs) or {}).get("summary") or {}
+        return self.k8s_call(method_name, *args, default={}, **kwargs).get("summary") or {}
 
     def prom_node_num(
         self,
