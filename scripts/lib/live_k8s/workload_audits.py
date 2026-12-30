@@ -745,12 +745,9 @@ class WorkloadAuditsMixin:
 
     def audit_deployment_strategies(self) -> dict[str, Any]:
         """Audit Deployment rollout strategy (RollingUpdate vs Recreate), maxUnavailable, maxSurge, and revisionHistoryLimit."""
-        if not self.available:
-            return {"available": False, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "deployments": []}
+        raw, err = self._fetch_k8s_raw("/apis/apps/v1/deployments", reason="", error_key="error", summary={}, deployments=[])
+        if err is not None:
+            return err
         rows = []
         recreate_cnt = zero_downtime_cnt = high_rev_cnt = 0
         for item in (raw.get("items") or []):
@@ -815,12 +812,9 @@ class WorkloadAuditsMixin:
 
     def audit_cronjob_durations(self) -> dict[str, Any]:
         """Join CronJobs with recent Job executions to measure duration seconds and check activeDeadlineSeconds safety."""
-        if not self.available:
-            return {"available": False, "summary": {}, "cronjobs": []}
-        try:
-            cj_raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "cronjobs": []}
+        cj_raw, err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", reason="", error_key="error", summary={}, cronjobs=[])
+        if err is not None:
+            return err
         job_by_owner: dict[tuple[str, str], list[dict[str, Any]]] = {}
         try:
             jobs_raw = self._request("GET", "/apis/batch/v1/jobs")
