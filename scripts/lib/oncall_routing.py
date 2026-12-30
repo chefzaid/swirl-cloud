@@ -11,7 +11,7 @@ Compiles validated Alertmanager `route`, `receivers`, `mute_time_intervals`, and
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 import re
 from zoneinfo import ZoneInfo
 

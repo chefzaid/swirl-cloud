@@ -8,7 +8,7 @@ per-person PII/shaming exports), and renders Prometheus metrics + NIS2 evidence.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 import re
 from urllib.parse import urlparse
 
