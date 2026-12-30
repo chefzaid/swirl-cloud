@@ -459,12 +459,115 @@ async function renderLiveTabDatastores(slot, ctx) {
   return;
 }
 
+function _openPipelinesReleasesModal() {
+  openAsyncAuditModal("Live GitLab Project Release Tags & Activity", "Loading latest SemVer release tags across sovereign GitLab projects…", "/v1/live/gitlab/releases", (rSlot, res) => {
+    if (!res || !res.available) { rSlot.appendChild(callout((res && res.reason) || "GitLab release tags unavailable.", "warn")); return; }
+    const sm = res.summary || {};
+    rSlot.appendChild(kpiRow(kpiCard("Projects Scanned", String(sm.projectsScanned || 0), `${sm.taggedProjects || 0} tagged · ${sm.untaggedProjects || 0} untagged`)));
+    rSlot.appendChild(buildTable(["Project", "Default Branch", "Latest Tag", "Tag Date", "Last Activity"], (res.projects || []).map((p) => [
+      /^https:\/\//.test(p.webUrl || "") ? el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", text: p.pathWithNamespace || p.name }) : cellStrong(p.pathWithNamespace || p.name),
+      cellMono(p.defaultBranch),
+      el("span", { class: `pill ${p.latestTag ? "pill-ok" : "pill-muted"} mono`, text: p.latestTag || "untagged" }),
+      p.latestTagDate ? formatDate(p.latestTagDate) : "—",
+      p.lastActivityAt ? formatDate(p.lastActivityAt) : "—",
+    ])));
+  });
+}
+
+function _openPipelinesFailuresModal() {
+  openAsyncAuditModal("Live GitLab CI Failure & Flaky Project Forensics", "Analyzing recent GitLab CI pipeline success rates and failed branches…", "/v1/live/gitlab/ci/failures", (fSlot, res) => {
+    if (!res || !res.available) { fSlot.appendChild(callout((res && res.reason) || "GitLab CI failure forensics unavailable.", "warn")); return; }
+    const smF = res.summary || {};
+    const projs = res.projects || [];
+    const fails = res.recentFailures || [];
+    fSlot.appendChild(kpiRow(
+      kpiCard("Overall CI Pass Rate", `${smF.overallSuccessRatePct ?? 100}%`, `${smF.pipelinesScanned || 0} recent pipelines`),
+      kpiCard("Failed Pipelines", String(smF.failedCount || 0), `${smF.projectsTracked || 0} projects scanned`),
+    ));
+    if (projs.length) {
+      fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Per-Project CI Success Rate" }));
+      fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [
+        cellMono(p.project, true),
+        el("span", { class: `pill ${p.successRatePct >= 90 ? "pill-ok" : (p.successRatePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${p.successRatePct}%` }),
+        String(p.success), el("span", { class: `pill ${p.failed > 0 ? "pill-err" : "pill-ok"} mono`, text: String(p.failed) }), String(p.canceled),
+      ])));
+    }
+    if (fails.length) {
+      fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Recent Failed Pipelines" }));
+      fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
+        /^https:\/\//.test(f.webUrl || "") ? el("a", { href: f.webUrl, target: "_blank", rel: "noopener noreferrer", text: `#${f.id}` }) : `#${f.id}`,
+        cellMono(f.project, true), cellMono(`${f.ref} @ ${f.sha}`), formatDate(f.createdAt),
+      ])));
+    }
+  });
+}
+
+async function _openRegistryHygieneModal() {
+  const holder = cardSub("Cross-referencing Container Registry repositories against running Kubernetes pods…");
+  let cachedRh = null;
+  openModal("Sovereign Container Registry Hygiene Audit", holder, [
+    btnSm("Export CSV", () => {
+      if (!cachedRh) return;
+      downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location]));
+    }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const rh = await apiGet("/v1/live/gitlab/registry/hygiene");
+    cachedRh = rh;
+    const sm = rh.summary || {};
+    holder.textContent = "";
+    holder.appendChild(kpiRow(
+      kpiCard("Active App Repos", String(sm.activeAppRepos || 0), `${sm.activeClusterPodsUsingRegistry || 0} running pods`),
+      kpiCard("Unused App Repos", String(sm.unusedAppRepos || 0), "Cleanup review candidates"),
+      kpiCard("Build Cache Repos", String(sm.cacheRepos || 0), `${sm.repositoriesTotal || 0} total`),
+    ));
+    holder.appendChild(buildTable(["Repository", "Status", "Running Pods", "Location"], (rh.repositories || []).map((r) => [
+      cellMono(r.path, true),
+      cellPill(r.status, r.status === "active-in-cluster" ? "ok" : (r.status === "unused-in-cluster" ? "warn" : "muted")),
+      cellMono(String(r.activePodCount)), cellMonoSm(r.location),
+    ])));
+  } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit registry", "err")); }
+}
+
+function _renderPipelinesRegistryCard(slot, regRes) {
+  if (!regRes || !regRes.available) return;
+  const repos = regRes.repositories || [];
+  const gc = regRes.onlineGc || {};
+  const hideCache = el("input", { type: "checkbox", checked: true });
+  const regSlot = el("div");
+  function paintRepos() {
+    const rows = repos.filter((r) => !hideCache.checked || !r.isCache);
+    regSlot.textContent = "";
+    regSlot.appendChild(rows.length ? buildTable(["OCI Repository", "Type", "Location", "Action"], rows.map((r) => [
+      cellMono(r.path, true), cellPill(r.isCache ? "build cache" : "image", r.isCache ? "muted" : "ok"), cellMonoMd(r.location),
+      btnSm("Tags", () => openAsyncAuditModal(`OCI Tags — ${r.path}`, t("loading"), `/v1/live/gitlab/registry/${r.projectId}/${r.id}/tags`, (tSlot, tr) => {
+        const tlist = tr.tags || [];
+        tSlot.appendChild(tlist.length ? buildTable(["Tag", "Full OCI Reference", "Copy"], tlist.map((tg) => [
+          cellMono(tg.name, true), cellMonoMd(tg.location), btnSm("Copy", () => copyText(tg.location, tg.name)),
+        ])) : cardSub("No tags currently stored in this repository."));
+      })),
+    ])) : cardSub("No container repositories match this filter."));
+  }
+  hideCache.addEventListener("change", paintRepos);
+  paintRepos();
+  slot.appendChild(cardBox(
+    cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", pageActions(
+      btnSm("Audit Usage vs Cluster", _openRegistryHygieneModal),
+      el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"),
+      gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null,
+    )),
+    regSlot,
+  ));
+}
+
 async function renderLiveTabPipelines(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const [plRes, runRes, doraRes] = await Promise.all([
+  const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
     apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
     apiGet("/v1/live/gitlab/runners").catch(() => ({ available: false, summary: {}, runners: [] })),
     apiGet("/v1/live/dora/metrics").catch(() => ({ available: false })),
+    apiGet("/v1/live/gitlab/merge-requests").catch(() => ({ available: false, mergeRequests: [] })),
+    apiGet("/v1/live/gitlab/registry").catch(() => ({ available: false, repositories: [] })),
   ]);
   if (doraRes && doraRes.available) {
     const df = doraRes.deploymentFrequency || {};
@@ -472,75 +575,20 @@ async function renderLiveTabPipelines(slot, ctx) {
     const cf = doraRes.changeFailureRate || {};
     const rl = doraRes.reliability || {};
     const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
-    slot.appendChild(cardMb(cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }), btnSm("Release Tags", async () => {
-              const rSlot = cardSub("Loading latest SemVer release tags across sovereign GitLab projects…");
-              openModal("Live GitLab Project Release Tags & Activity", rSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/gitlab/releases");
-                rSlot.textContent = "";
-                if (!res || !res.available) {
-                  rSlot.appendChild(callout((res && res.reason) || "GitLab release tags unavailable.", "warn"));
-                  return;
-                }
-                const sm = res.summary || {};
-                const projs = res.projects || [];
-                rSlot.appendChild(kpiRow(kpiCard("Projects Scanned", String(sm.projectsScanned || 0), `${sm.taggedProjects || 0} tagged · ${sm.untaggedProjects || 0} untagged`),
-                ));
-                rSlot.appendChild(buildTable(["Project", "Default Branch", "Latest Tag", "Tag Date", "Last Activity"], projs.map((p) => [
-                  /^https:\/\//.test(p.webUrl || "") ? el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", text: p.pathWithNamespace || p.name }) : cellStrong(p.pathWithNamespace || p.name),
-                  cellMono(p.defaultBranch),
-                  el("span", { class: `pill ${p.latestTag ? "pill-ok" : "pill-muted"} mono`, text: p.latestTag || "untagged" }),
-                  p.latestTagDate ? formatDate(p.latestTagDate) : "—",
-                  p.lastActivityAt ? formatDate(p.lastActivityAt) : "—",
-                ])));
-              } catch (e) {
-                rSlot.textContent = "";
-                rSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("CI Failure Forensics", async () => {
-              const fSlot = cardSub("Analyzing recent GitLab CI pipeline success rates and failed branches…");
-              openModal("Live GitLab CI Failure & Flaky Project Forensics", fSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/gitlab/ci/failures");
-                fSlot.textContent = "";
-                if (!res || !res.available) {
-                  fSlot.appendChild(callout((res && res.reason) || "GitLab CI failure forensics unavailable.", "warn"));
-                  return;
-                }
-                const smF = res.summary || {};
-                const projs = res.projects || [];
-                const fails = res.recentFailures || [];
-                fSlot.appendChild(kpiRow(kpiCard("Overall CI Pass Rate", `${smF.overallSuccessRatePct ?? 100}%`, `${smF.pipelinesScanned || 0} recent pipelines`),
-                  kpiCard("Failed Pipelines", String(smF.failedCount || 0), `${smF.projectsTracked || 0} projects scanned`),
-                ));
-                if (projs.length) {
-                  fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Per-Project CI Success Rate" }));
-                  fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [
-                    cellMono(p.project, true),
-                    el("span", { class: `pill ${p.successRatePct >= 90 ? "pill-ok" : (p.successRatePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${p.successRatePct}%` }),
-                    String(p.success),
-                    el("span", { class: `pill ${p.failed > 0 ? "pill-err" : "pill-ok"} mono`, text: String(p.failed) }),
-                    String(p.canceled),
-                  ])));
-                }
-                if (fails.length) {
-                  fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Recent Failed Pipelines" }));
-                  fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
-                    /^https:\/\//.test(f.webUrl || "") ? el("a", { href: f.webUrl, target: "_blank", rel: "noopener noreferrer", text: `#${f.id}` }) : `#${f.id}`,
-                    cellMono(f.project, true),
-                    cellMono(`${f.ref} @ ${f.sha}`),
-                    formatDate(f.createdAt),
-                  ])));
-                }
-              } catch (e) {
-                fSlot.textContent = "";
-                fSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")))), kpiGrid(kpiCard("Deployment Frequency", `${df.deploys7d || 0} / 7d (${df.deploysPerDay ?? 0}/day)`, `Tier: ${df.tier || "—"} · ${df.deploys30d || 0} in 30d`), kpiCard("CI Lead Time (Avg)", lt.avgCiSeconds != null ? `${Math.round(lt.avgCiSeconds)}s` : "—", `Tier: ${lt.tier || "—"} · P95 ${lt.p95CiSeconds != null ? `${Math.round(lt.p95CiSeconds)}s` : "—"} · Argo ${lt.argocdReconcileP95Seconds ?? "—"}s`), kpiCard("Change Failure Rate", `${cf.failureRatePct ?? 0}%`, `Tier: ${cf.tier || "—"} · ${cf.failedPipelines || 0} fail / ${cf.evaluatedPipelines || 0} done`), kpiCard("SLO Reliability (6h)", rl.avgSlo6hPct != null ? `${rl.avgSlo6hPct}%` : "—", `Tier: ${rl.tier || "—"} · ${rl.endpointsMeetingSlo || 0}/${rl.endpointsTotal || 0} >=99.5%`))));
+    slot.appendChild(cardMb(
+      cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(
+        el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }),
+        btnSm("Release Tags", _openPipelinesReleasesModal),
+        btnSm("CI Failure Forensics", _openPipelinesFailuresModal),
+        btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")),
+      )),
+      kpiGrid(
+        kpiCard("Deployment Frequency", `${df.deploys7d || 0} / 7d (${df.deploysPerDay ?? 0}/day)`, `Tier: ${df.tier || "—"} · ${df.deploys30d || 0} in 30d`),
+        kpiCard("CI Lead Time (Avg)", lt.avgCiSeconds != null ? `${Math.round(lt.avgCiSeconds)}s` : "—", `Tier: ${lt.tier || "—"} · P95 ${lt.p95CiSeconds != null ? `${Math.round(lt.p95CiSeconds)}s` : "—"} · Argo ${lt.argocdReconcileP95Seconds ?? "—"}s`),
+        kpiCard("Change Failure Rate", `${cf.failureRatePct ?? 0}%`, `Tier: ${cf.tier || "—"} · ${cf.failedPipelines || 0} fail / ${cf.evaluatedPipelines || 0} done`),
+        kpiCard("SLO Reliability (6h)", rl.avgSlo6hPct != null ? `${rl.avgSlo6hPct}%` : "—", `Tier: ${rl.tier || "—"} · ${rl.endpointsMeetingSlo || 0}/${rl.endpointsTotal || 0} >=99.5%`),
+      ),
+    ));
   }
   const mrRadarCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   slot.appendChild(mrRadarCard);
@@ -549,12 +597,13 @@ async function renderLiveTabPipelines(slot, ctx) {
     const ms = mra.summary || {};
     const mrs = mra.mergeRequests || [];
     mrRadarCard.style.display = "";
-    mrRadarCard.appendChild(cardHeader(`Live GitLab Open Merge Requests & Stale MR Radar (${ms.openTotal || 0} open)`, `Stale (>7d): ${ms.staleOver7d || 0} · Draft/WIP: ${ms.draftCount || 0} · Active authors: ${ms.activeAuthors || 0}`, pageActions(el("span", { class: `pill ${(ms.staleOver7d || 0) > 0 ? "pill-warn" : "pill-ok"}`, text: (ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs" }), mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null)));
+    mrRadarCard.appendChild(cardHeader(`Live GitLab Open Merge Requests & Stale MR Radar (${ms.openTotal || 0} open)`, `Stale (>7d): ${ms.staleOver7d || 0} · Draft/WIP: ${ms.draftCount || 0} · Active authors: ${ms.activeAuthors || 0}`, pageActions(
+      el("span", { class: `pill ${(ms.staleOver7d || 0) > 0 ? "pill-warn" : "pill-ok"}`, text: (ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs" }),
+      mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null,
+    )));
     mrRadarCard.appendChild(mrs.length ? buildTable(["MR", "Author", "Branch", "Age", "State"], mrs.slice(0, 15).map((m) => [
       /^https:\/\//.test(m.webUrl || "") ? el("a", { href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: `!${m.iid} ${m.title}` }) : cellStrong(`!${m.iid} ${m.title}`),
-      cellMono(m.author),
-      cellMonoSm(`${m.sourceBranch} -> ${m.targetBranch}`),
-      m.ageDays != null ? `${m.ageDays}d` : "—",
+      cellMono(m.author), cellMonoSm(`${m.sourceBranch} -> ${m.targetBranch}`), m.ageDays != null ? `${m.ageDays}d` : "—",
       cellPill(m.stale ? "Stale >7d" : (m.draft ? "Draft" : "Active"), m.stale ? "warn" : (m.draft ? "muted" : "ok")),
     ])) : callout("Zero open Merge Requests across all GitLab repositories — clean review queue!", "ok"));
   }).catch(() => {});
@@ -567,97 +616,47 @@ async function renderLiveTabPipelines(slot, ctx) {
       kpiCard("Live Pipelines", String((plRes.pipelines || []).length), "Recent across platform repos"),
     ));
   }
-  if (!plRes.available) {
-    slot.appendChild(cardBox(callout("Live GitLab API credentials not configured.")));
-    return;
-  }
+  if (!plRes.available) { slot.appendChild(cardBox(callout("Live GitLab API credentials not configured."))); return; }
   const sm = plRes.summary || {};
   const pls = plRes.pipelines || [];
-  const projNames = Array.from(new Set(pls.map((p) => p.projectPath))).sort();
-  const pSel = el("select", { style: "max-width:220px" },
-    optEl("", "All repositories"),
-    ...projNames.map((n) => optEl(n, n)),
-  );
+  const pSel = el("select", { style: "max-width:220px" }, optEl("", "All repositories"), ...Array.from(new Set(pls.map((p) => p.projectPath))).sort().map((n) => optEl(n, n)));
   const pSlot = el("div");
-  const statusBadge = (st) => {
-    if (st === "success") return cellPill("success", "ok");
-    if (st === "running" || st === "pending" || st === "created") return cellPill(st);
-    if (st === "failed") return cellPill("failed", "err");
-    return cellPill(st || "—", "muted");
-  };
+  const statusBadge = (st) => st === "success" ? cellPill("success", "ok") : (["running", "pending", "created"].includes(st) ? cellPill(st) : (st === "failed" ? cellPill("failed", "err") : cellPill(st || "—", "muted")));
   function paintPipelines() {
     const pf = pSel.value;
     const rows = pls.filter((p) => !pf || p.projectPath === pf);
     pSlot.textContent = "";
     pSlot.appendChild(rows.length ? buildTable(["Repository", "Pipeline", "Status", "Branch / SHA", "Updated", "Actions"], rows.map((p) => {
-      const acts = pageActions(btnSm("Jobs", async () => {
-            const jSlot = el("div", { text: t("loading") });
-            openModal(`Pipeline #${p.pipelineId} Jobs — ${p.projectPath}`, jSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const jr = await apiGet(`/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/jobs`);
-              const jlist = jr.jobs || [];
-              jSlot.textContent = "";
-              jSlot.appendChild(jlist.length ? buildTable(["Stage", "Job", "Status", "Duration", "Log"], jlist.map((j) => [
-                j.stage,
-                cellMono(j.name, true),
-                statusBadge(j.status),
-                `${j.durationSeconds || 0}s`,
-                el("div", { class: "page-actions" },
-                  el("button", {
-                    class: "btn btn-sm btn-primary",
-                    type: "button",
-                    text: "Trace",
-                    onclick: async () => {
-                      const tPre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
-                      openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [
-                        el("button", { class: "btn btn-sm", type: "button", text: "Copy", onclick: () => copyText(tPre.textContent || "", `${j.name} trace`) }),
-                        btn(t("close"), closeModal),
-                      ]);
-                      try {
-                        const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`);
-                        tPre.textContent = tr.trace || "(empty job trace)";
-                        tPre.scrollTop = tPre.scrollHeight;
-                      } catch (err) { tPre.textContent = `Error: ${err.message}`; }
-                    },
-                  }),
-                  j.webUrl && /^https:\/\//.test(j.webUrl)
-                    ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab" })
-                    : null,
-                ),
-              ])) : cardSub("No jobs reported for this pipeline."));
-            } catch (e) { jSlot.textContent = ""; jSlot.appendChild(renderActionableError(e)); }
-          }));
-      if (p.webUrl && /^https:\/\//.test(p.webUrl)) {
-        acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
-      }
-      if (p.status === "running" || p.status === "pending" || p.status === "created") {
+      const acts = pageActions(btnSm("Jobs", () => openAsyncAuditModal(`Pipeline #${p.pipelineId} Jobs — ${p.projectPath}`, t("loading"), `/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/jobs`, (jSlot, jr) => {
+        const jlist = jr.jobs || [];
+        jSlot.appendChild(jlist.length ? buildTable(["Stage", "Job", "Status", "Duration", "Log"], jlist.map((j) => [
+          j.stage, cellMono(j.name, true), statusBadge(j.status), `${j.durationSeconds || 0}s`,
+          pageActions(
+            btnSm("Trace", async () => {
+              const tPre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+              openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [btnSm("Copy", () => copyText(tPre.textContent || "", `${j.name} trace`)), btn(t("close"), closeModal)]);
+              try {
+                const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`);
+                tPre.textContent = tr.trace || "(empty job trace)";
+                tPre.scrollTop = tPre.scrollHeight;
+              } catch (err) { tPre.textContent = `Error: ${err.message}`; }
+            }, "btn btn-sm btn-primary"),
+            j.webUrl && /^https:\/\//.test(j.webUrl) ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab" }) : null,
+          ),
+        ])) : cardSub("No jobs reported for this pipeline."));
+      })));
+      if (p.webUrl && /^https:\/\//.test(p.webUrl)) acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
+      if (["running", "pending", "created"].includes(p.status)) {
         acts.appendChild(btn("Cancel", async () => {
-            try {
-              const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/cancel`, {});
-              toast(`Canceled pipeline #${r.pipelineId} (${r.status})`, "warn");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"));
+          try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/cancel`, {}); toast(`Canceled pipeline #${r.pipelineId} (${r.status})`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger"));
       }
       if (p.status === "failed" || p.status === "canceled") {
         acts.appendChild(btnSm("Retry", async () => {
-            try {
-              const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/retry`, {});
-              toast(`Retried pipeline #${r.pipelineId} (${r.status})`, "ok");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"));
+          try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/retry`, {}); toast(`Retried pipeline #${r.pipelineId} (${r.status})`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-primary"));
       }
-      return [
-        cellStrong(p.projectPath),
-        cellMono(`#${p.pipelineId}`),
-        statusBadge(p.status),
-        cellMono(`${p.ref} · ${p.sha}`),
-        formatDate(p.updatedAt || p.createdAt),
-        acts,
-      ];
+      return [cellStrong(p.projectPath), cellMono(`#${p.pipelineId}`), statusBadge(p.status), cellMono(`${p.ref} · ${p.sha}`), formatDate(p.updatedAt || p.createdAt), acts];
     })) : cardSub("No matching pipelines."));
   }
   pSel.addEventListener("change", paintPipelines);
@@ -670,116 +669,34 @@ async function renderLiveTabPipelines(slot, ctx) {
     kpiCard("Failed", String(sm.failed || 0), sm.failed ? "1-click retry ready" : "0 failed pipelines"),
   ));
   const projMap = new Map();
-  for (const p of pls) {
-    if (p.projectId && p.projectPath && !projMap.has(p.projectId)) projMap.set(p.projectId, p.projectPath);
-  }
+  for (const p of pls) { if (p.projectId && p.projectPath && !projMap.has(p.projectId)) projMap.set(p.projectId, p.projectPath); }
   const runPipeBtn = btnSm("+ Run Pipeline", () => {
-      const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
-      const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
-      const errS = el("div");
-      openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null,
-        errS,
-        formField("Repository", rSel),
-        formField("Branch or Tag (ref)", refIn),
-      ), [
-        btn(t("cancel"), closeModal),
-        btn("Run Pipeline Now", async () => {
-            errS.textContent = "";
-            try {
-              const r = await apiRequest("POST", `/v1/live/gitlab/projects/${encodeURIComponent(rSel.value)}/pipeline`, { ref: refIn.value.trim() || "main" });
-              closeModal();
-              toast(`Triggered pipeline #${r.pipelineId} on ${r.ref} (${r.status})`, "ok");
-              renderView();
-            } catch (e) { errS.appendChild(renderActionableError(e)); }
-          }, "btn btn-primary"),
-      ]);
-    }, "btn btn-sm btn-primary");
+    const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
+    const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
+    const errS = el("div");
+    openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null, errS, formField("Repository", rSel), formField("Branch or Tag (ref)", refIn)), [
+      btn(t("cancel"), closeModal),
+      btn("Run Pipeline Now", async () => {
+        errS.textContent = "";
+        try {
+          const r = await apiRequest("POST", `/v1/live/gitlab/projects/${encodeURIComponent(rSel.value)}/pipeline`, { ref: refIn.value.trim() || "main" });
+          closeModal();
+          toast(`Triggered pipeline #${r.pipelineId} on ${r.ref} (${r.status})`, "ok");
+          renderView();
+        } catch (e) { errS.appendChild(renderActionableError(e)); }
+      }, "btn btn-primary"),
+    ]);
+  }, "btn btn-sm btn-primary");
   slot.appendChild(cardMb(cardHeader(`Live GitLab CI/CD Pipelines (${pls.length})`, "Real-time CI pipeline runs across all platform & application repositories in GitLab.", pageActions(pSel, projMap.size ? runPipeBtn : null)), pSlot));
 
-  const mrRes = await apiGet("/v1/live/gitlab/merge-requests").catch(() => ({ available: false, mergeRequests: [] }));
   if (mrRes && mrRes.available) {
     const mrs = mrRes.mergeRequests || [];
     slot.appendChild(cardMb(cardHeader(`Open GitLab Merge Requests (${mrs.length})`, "Active GitOps & application change proposals across the platform group.", mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "SourceBranch", "TargetBranch", "Author", "URL"], mrs.map((m) => [m.iid, m.title, m.sourceBranch, m.targetBranch, m.author, m.webUrl]))) : null), mrs.length ? buildTable(["MR", "Title", "Branches", "Author", "Action"], mrs.map((m) => [
-        cellMono(`!${m.iid}`),
-        cellStrong(m.title),
-        cellMonoMd(`${m.sourceBranch} → ${m.targetBranch}`),
-        m.author || "—",
-        m.webUrl && /^https:\/\//.test(m.webUrl)
-          ? el("a", { class: "btn btn-sm", href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: "Open MR ↗" })
-          : "—",
-      ])) : cardSub("Zero open Merge Requests in the group.")));
+      cellMono(`!${m.iid}`), cellStrong(m.title), cellMonoMd(`${m.sourceBranch} → ${m.targetBranch}`), m.author || "—",
+      m.webUrl && /^https:\/\//.test(m.webUrl) ? el("a", { class: "btn btn-sm", href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: "Open MR ↗" }) : "—",
+    ])) : cardSub("Zero open Merge Requests in the group.")));
   }
-
-  const regRes = await apiGet("/v1/live/gitlab/registry").catch(() => ({ available: false, repositories: [] }));
-  if (regRes && regRes.available) {
-    const repos = regRes.repositories || [];
-    const gc = regRes.onlineGc || {};
-    const hideCache = el("input", { type: "checkbox", checked: true });
-    const regSlot = el("div");
-    function paintRepos() {
-      const rows = repos.filter((r) => !hideCache.checked || !r.isCache);
-      regSlot.textContent = "";
-      regSlot.appendChild(rows.length ? buildTable(["OCI Repository", "Type", "Location", "Action"], rows.map((r) => [
-        cellMono(r.path, true),
-        cellPill(r.isCache ? "build cache" : "image", r.isCache ? "muted" : "ok"),
-        cellMonoMd(r.location),
-        btnSm("Tags", async () => {
-            const tSlot = el("div", { text: t("loading") });
-            openModal(`OCI Tags — ${r.path}`, tSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const tr = await apiGet(`/v1/live/gitlab/registry/${r.projectId}/${r.id}/tags`);
-              const tlist = tr.tags || [];
-              tSlot.textContent = "";
-              tSlot.appendChild(tlist.length ? buildTable(["Tag", "Full OCI Reference", "Copy"], tlist.map((tg) => [
-                cellMono(tg.name, true),
-                cellMonoMd(tg.location),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy", onclick: () => copyText(tg.location, tg.name) }),
-              ])) : cardSub("No tags currently stored in this repository."));
-            } catch (e) { tSlot.textContent = ""; tSlot.appendChild(renderActionableError(e)); }
-          }),
-      ])) : cardSub("No container repositories match this filter."));
-    }
-    hideCache.addEventListener("change", paintRepos);
-    paintRepos();
-    slot.appendChild(cardBox(cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", pageActions(btnSm("Audit Usage vs Cluster", async () => {
-              const holder = cardSub("Cross-referencing Container Registry repositories against running Kubernetes pods…");
-              let cachedRh = null;
-              openModal("Sovereign Container Registry Hygiene Audit", holder, [
-                el("button", {
-                  class: "btn btn-sm",
-                  type: "button",
-                  text: "Export CSV",
-                  onclick: () => {
-                    if (!cachedRh) return;
-                    downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location]));
-                  },
-                }),
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const rh = await apiGet("/v1/live/gitlab/registry/hygiene");
-                cachedRh = rh;
-                const sm = rh.summary || {};
-                holder.textContent = "";
-                holder.appendChild(kpiRow(kpiCard("Active App Repos", String(sm.activeAppRepos || 0), `${sm.activeClusterPodsUsingRegistry || 0} running pods`),
-                  kpiCard("Unused App Repos", String(sm.unusedAppRepos || 0), "Cleanup review candidates"),
-                  kpiCard("Build Cache Repos", String(sm.cacheRepos || 0), `${sm.repositoriesTotal || 0} total`),
-                ));
-                holder.appendChild(buildTable(["Repository", "Status", "Running Pods", "Location"], (rh.repositories || []).map((r) => [
-                  cellMono(r.path, true),
-                  cellPill(r.status, r.status === "active-in-cluster" ? "ok" : (r.status === "unused-in-cluster" ? "warn" : "muted")),
-                  cellMono(String(r.activePodCount)),
-                  cellMonoSm(r.location),
-                ])));
-              } catch (e) {
-                holder.textContent = "";
-                holder.appendChild(callout(e.message || "Failed to audit registry", "err"));
-              }
-            }), el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"), gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null)), regSlot));
-  }
-  return;
+  _renderPipelinesRegistryCard(slot, regRes);
 }
 
 function _openArgocdVelocityModal() {
