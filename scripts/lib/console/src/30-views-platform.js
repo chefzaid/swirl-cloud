@@ -1200,6 +1200,26 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
   ));
 }
 
+function _buildHierarchicalConfigTable(cfg, onChanged) {
+  if (!(cfg.resolved || []).length) {
+    return cardSub("No config keys or write-only secrets set for this project yet.");
+  }
+  return buildTable(["Key", "Effective Value", "Winning Scope", "Type", "Updated By", "Action"], cfg.resolved.map((e) => [
+    cellMono(e.key),
+    cellMono(e.value),
+    cellPill(`${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}`),
+    cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"),
+    e.updated_by,
+    btn(t("delete"), async () => {
+      try {
+        await apiRequest("DELETE", `${scopeBase()}/config/${encodeURIComponent(e.id)}`);
+        toast(`Deleted ${e.key}`, "warn");
+        onChanged();
+      } catch (err) { toast(err.message, "err"); }
+    }, "btn btn-sm btn-danger"),
+  ]));
+}
+
 function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, onChanged) {
   const cErr = el("div");
   const scopeSel = el("select", null,
@@ -1247,20 +1267,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
         }),
       ),
     ),
-    (cfg.resolved || []).length ? buildTable(["Key", "Effective Value", "Winning Scope", "Type", "Updated By", "Action"], cfg.resolved.map((e) => [
-      cellMono(e.key),
-      cellMono(e.value),
-      cellPill(`${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}`),
-      cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"),
-      e.updated_by,
-      btn(t("delete"), async () => {
-        try {
-          await apiRequest("DELETE", `${scopeBase()}/config/${encodeURIComponent(e.id)}`);
-          toast(`Deleted ${e.key}`, "warn");
-          onChanged();
-        } catch (err) { toast(err.message, "err"); }
-      }, "btn btn-sm btn-danger"),
-    ])) : cardSub("No config keys or write-only secrets set for this project yet."),
+    _buildHierarchicalConfigTable(cfg, onChanged),
   ));
 }
 
