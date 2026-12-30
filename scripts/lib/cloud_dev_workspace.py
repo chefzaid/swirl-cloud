@@ -50,6 +50,115 @@ def _slug(value: str, label: str) -> str:
     return cv.validate_slug(value, label, max_length=42, error_cls=DevWorkspaceError)
 
 
+def _validate_workspace_egress(allowed_egress_cidrs: list[str] | None) -> list[str]:
+    if allowed_egress_cidrs is not None and not isinstance(allowed_egress_cidrs, (list, tuple)):
+        raise DevWorkspaceError("allowed_egress_cidrs must be a list of CIDRs")
+    validated = []
+    for cidr in allowed_egress_cidrs or []:
+        try:
+            net = ipaddress.ip_network(str(cidr), strict=False)
+        except ValueError as exc:
+            raise DevWorkspaceError(f"Invalid egress CIDR {cidr!r}: {exc}") from None
+        if net.prefixlen <= 1:
+            raise DevWorkspaceError("Dev workspace egress allowlist may not use 0.0.0.0/0, ::/0, or /1 split-world CIDRs")
+        if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
+            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target loopback/link-local CIDR {cidr!r}")
+        if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):
+            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target internal cluster CIDR {cidr!r}")
+        if net.version == 6 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_V6_NETS):
+            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target internal IPv6 CIDR {cidr!r}")
+        validated.append(str(net))
+    return validated
+
+
+def _validate_workspace_vault_path(org: str, project: str, developer: str, vault_secret_path: str) -> str:
+    secret_path = str(vault_secret_path or f"cloud/{org}/{project}/workspaces/{developer}").strip()
+    segs = secret_path.split("/")
+    if (
+        len(segs) < 4 or segs[0] != "cloud" or segs[1] != org or segs[2] != project
+        or any(not _VAULT_SEG_RE.fullmatch(s) or s in (".", "..") for s in segs[3:])
+    ):
+        raise DevWorkspaceError(f"vault_secret_path {secret_path!r} must stay strictly under 'cloud/{org}/{project}/'")
+    return secret_path
+
+
+def _build_workspace_statefulset(
+    *, ws_name: str, ns: str, labels: dict, repo_url: str, idle_timeout_minutes: int,
+    image: str, secret_name: str, sz: dict, storage_class: str,
+) -> dict:
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "StatefulSet",
+        "metadata": {
+            "name": ws_name, "namespace": ns, "labels": labels,
+            "annotations": {
+                "swirl-cloud.io/idle-timeout-minutes": str(int(idle_timeout_minutes)),
+                "swirl-cloud.io/keycloak-oidc-required": "true",
+                "swirl-cloud.io/repo-url": repo_url,
+            },
+        },
+        "spec": {
+            "serviceName": ws_name, "replicas": 1,
+            "selector": {"matchLabels": {"app.kubernetes.io/instance": ws_name}},
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "automountServiceAccountToken": False, "hostUsers": False,
+                    "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
+                    "containers": [{
+                        "name": "code-server", "image": image,
+                        "ports": [{"name": "http", "containerPort": 8080, "protocol": "TCP"}],
+                        "env": [
+                            {"name": "SWIRL_REPO_URL", "value": repo_url},
+                            {"name": "SWIRL_IDLE_TIMEOUT_MINUTES", "value": str(int(idle_timeout_minutes))},
+                            {"name": "AUTH", "value": "none"},  # Enforced by Keycloak OAuth2 Proxy
+                        ],
+                        "envFrom": [{"secretRef": {"name": secret_name}}],
+                        "resources": {
+                            "requests": {"cpu": sz["cpu"], "memory": sz["memory"]},
+                            "limits": {"cpu": sz["cpu"], "memory": sz["memory"]},
+                        },
+                        "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
+                        "volumeMounts": [
+                            {"name": "workspace", "mountPath": "/home/coder/project"},
+                            {"name": "tmp", "mountPath": "/tmp"},
+                        ],
+                    }],
+                    "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "2Gi"}}],
+                },
+            },
+            "volumeClaimTemplates": [{
+                "metadata": {"name": "workspace"},
+                "spec": {"accessModes": ["ReadWriteOnce"], "storageClassName": storage_class, "resources": {"requests": {"storage": sz["storage"]}}},
+            }],
+        },
+    }
+
+
+def _build_workspace_netpol(ws_name: str, ns: str, labels: dict, validated_cidrs: list[str]) -> dict:
+    egress_rules = [
+        {
+            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
+            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+        },
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}], "ports": [{"protocol": "TCP", "port": 443}]},
+        *[{"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"protocol": "TCP", "port": 443}]} for cidr in validated_cidrs],
+    ]
+    return {
+        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+        "metadata": {"name": f"{ws_name}-netpol", "namespace": ns, "labels": labels},
+        "spec": {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/instance": ws_name}},
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [{
+                "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            }],
+            "egress": egress_rules,
+        },
+    }
+
+
 def compile_dev_workspace(
     *,
     org: str,
@@ -80,179 +189,34 @@ def compile_dev_workspace(
         raise DevWorkspaceError("Workspace container image must be pinned by a valid 64-hex @sha256 digest without whitespace")
 
     storage_class = cv.validate_slug(storage_class, "storage_class", error_cls=DevWorkspaceError)
-    if allowed_egress_cidrs is not None and not isinstance(allowed_egress_cidrs, (list, tuple)):
-        raise DevWorkspaceError("allowed_egress_cidrs must be a list of CIDRs")
-    validated_cidrs = []
-    for cidr in allowed_egress_cidrs or []:
-        try:
-            net = ipaddress.ip_network(str(cidr), strict=False)
-        except ValueError as exc:
-            raise DevWorkspaceError(f"Invalid egress CIDR {cidr!r}: {exc}") from None
-        if net.prefixlen <= 1:
-            raise DevWorkspaceError("Dev workspace egress allowlist may not use 0.0.0.0/0, ::/0, or /1 split-world CIDRs")
-        if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
-            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target loopback/link-local CIDR {cidr!r}")
-        if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):
-            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target internal cluster CIDR {cidr!r}")
-        if net.version == 6 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_V6_NETS):
-            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target internal IPv6 CIDR {cidr!r}")
-        validated_cidrs.append(str(net))
+    validated_cidrs = _validate_workspace_egress(allowed_egress_cidrs)
+    secret_path = _validate_workspace_vault_path(org, project, developer, vault_secret_path)
 
     ns = f"tenant-{org}-{project}"
     ws_name = f"cde-{developer}"
-    sz = WORKSPACE_SIZES[size]
     secret_name = f"{ws_name}-env"
-    secret_path = str(vault_secret_path or f"cloud/{org}/{project}/workspaces/{developer}").strip()
-    segs = secret_path.split("/")
-    if (
-        len(segs) < 4
-        or segs[0] != "cloud"
-        or segs[1] != org
-        or segs[2] != project
-        or any(not _VAULT_SEG_RE.fullmatch(s) or s in (".", "..") for s in segs[3:])
-    ):
-        raise DevWorkspaceError(
-            f"vault_secret_path {secret_path!r} must stay strictly under 'cloud/{org}/{project}/'"
-        )
-
     labels = {
-        "app.kubernetes.io/name": "swirl-dev-workspace",
-        "app.kubernetes.io/instance": ws_name,
+        "app.kubernetes.io/name": "swirl-dev-workspace", "app.kubernetes.io/instance": ws_name,
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-        "swirl-cloud.io/org": org,
-        "swirl-cloud.io/project": project,
-        "swirl-cloud.io/developer": developer,
+        "swirl-cloud.io/org": org, "swirl-cloud.io/project": project, "swirl-cloud.io/developer": developer,
     }
-
     external_secret = {
-        "apiVersion": "external-secrets.io/v1",
-        "kind": "ExternalSecret",
+        "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
         "metadata": {"name": secret_name, "namespace": ns, "labels": labels},
         "spec": {
-            "refreshInterval": "1h",
-            "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
+            "refreshInterval": "1h", "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
             "target": {"name": secret_name, "creationPolicy": "Owner"},
             "dataFrom": [{"extract": {"key": secret_path}}],
         },
     }
-
-    stateful_set = {
-        "apiVersion": "apps/v1",
-        "kind": "StatefulSet",
-        "metadata": {
-            "name": ws_name,
-            "namespace": ns,
-            "labels": labels,
-            "annotations": {
-                "swirl-cloud.io/idle-timeout-minutes": str(int(idle_timeout_minutes)),
-                "swirl-cloud.io/keycloak-oidc-required": "true",
-                "swirl-cloud.io/repo-url": repo_url,
-            },
-        },
-        "spec": {
-            "serviceName": ws_name,
-            "replicas": 1,
-            "selector": {"matchLabels": {"app.kubernetes.io/instance": ws_name}},
-            "template": {
-                "metadata": {"labels": labels},
-                "spec": {
-                    "automountServiceAccountToken": False,
-                    "hostUsers": False,
-                    "securityContext": {
-                        "runAsNonRoot": True,
-                        "runAsUser": 1000,
-                        "fsGroup": 1000,
-                        "seccompProfile": {"type": "RuntimeDefault"},
-                    },
-                    "containers": [
-                        {
-                            "name": "code-server",
-                            "image": image,
-                            "ports": [{"name": "http", "containerPort": 8080, "protocol": "TCP"}],
-                            "env": [
-                                {"name": "SWIRL_REPO_URL", "value": repo_url},
-                                {"name": "SWIRL_IDLE_TIMEOUT_MINUTES", "value": str(int(idle_timeout_minutes))},
-                                {"name": "AUTH", "value": "none"},  # Enforced by Keycloak OAuth2 Proxy
-                            ],
-                            "envFrom": [{"secretRef": {"name": secret_name}}],
-                            "resources": {
-                                "requests": {"cpu": sz["cpu"], "memory": sz["memory"]},
-                                "limits": {"cpu": sz["cpu"], "memory": sz["memory"]},
-                            },
-                            "securityContext": {
-                                "allowPrivilegeEscalation": False,
-                                "readOnlyRootFilesystem": True,
-                                "capabilities": {"drop": ["ALL"]},
-                            },
-                            "volumeMounts": [
-                                {"name": "workspace", "mountPath": "/home/coder/project"},
-                                {"name": "tmp", "mountPath": "/tmp"},
-                            ],
-                        }
-                    ],
-                    "volumes": [
-                        {"name": "tmp", "emptyDir": {"sizeLimit": "2Gi"}},
-                    ],
-                },
-            },
-            "volumeClaimTemplates": [
-                {
-                    "metadata": {"name": "workspace"},
-                    "spec": {
-                        "accessModes": ["ReadWriteOnce"],
-                        "storageClassName": storage_class,
-                        "resources": {"requests": {"storage": sz["storage"]}},
-                    },
-                }
-            ],
-        },
-    }
-
+    stateful_set = _build_workspace_statefulset(
+        ws_name=ws_name, ns=ns, labels=labels, repo_url=repo_url,
+        idle_timeout_minutes=idle_timeout_minutes, image=image,
+        secret_name=secret_name, sz=WORKSPACE_SIZES[size], storage_class=storage_class,
+    )
     service = {
-        "apiVersion": "v1",
-        "kind": "Service",
+        "apiVersion": "v1", "kind": "Service",
         "metadata": {"name": ws_name, "namespace": ns, "labels": labels},
-        "spec": {
-            "type": "ClusterIP",
-            "selector": {"app.kubernetes.io/instance": ws_name},
-            "ports": [{"name": "http", "port": 8080, "targetPort": 8080, "protocol": "TCP"}],
-        },
+        "spec": {"type": "ClusterIP", "selector": {"app.kubernetes.io/instance": ws_name}, "ports": [{"name": "http", "port": 8080, "targetPort": 8080, "protocol": "TCP"}]},
     }
-
-    egress_rules = [
-        {
-            "to": [{
-                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-            }],
-            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-        },
-        {
-            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
-            "ports": [{"protocol": "TCP", "port": 443}],
-        },
-    ]
-    for cidr in validated_cidrs:
-        egress_rules.append({"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"protocol": "TCP", "port": 443}]})
-
-    netpol = {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "metadata": {"name": f"{ws_name}-netpol", "namespace": ns, "labels": labels},
-        "spec": {
-            "podSelector": {"matchLabels": {"app.kubernetes.io/instance": ws_name}},
-            "policyTypes": ["Ingress", "Egress"],
-            "ingress": [
-                {
-                    "from": [{
-                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
-                        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
-                    }],
-                    "ports": [{"protocol": "TCP", "port": 8080}],
-                }
-            ],
-            "egress": egress_rules,
-        },
-    }
-
-    return [external_secret, stateful_set, service, netpol]
+    return [external_secret, stateful_set, service, _build_workspace_netpol(ws_name, ns, labels, validated_cidrs)]
