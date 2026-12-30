@@ -1250,17 +1250,7 @@ def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
     return None
 
 
-def _run_remote(args):
-    base = args.api_url
-    org_q = _q(args.org)
-    proj_prefix = f"/v1/projects/{org_q}/{_q(args.project)}"
-    cmd = args.command
-
-    cat_rc = _run_remote_catalog_or_ai(cmd, args, base, proj_prefix)
-    if cat_rc is not None:
-        return cat_rc
-    if cmd == "org":
-        return _run_remote_org(args, base, org_q)
+def _run_remote_project_ops(cmd, args, base, proj_prefix):
     if cmd == "render":
         res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{_q(args.resource_id)}")
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
@@ -1284,6 +1274,23 @@ def _run_remote(args):
         res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"limit": 500})
         print(cloud_tofu.render_opentofu(args.org, args.project, res["items"], endpoint=args.endpoint))
         return 0
+    return None
+
+
+def _run_remote(args):
+    base = args.api_url
+    org_q = _q(args.org)
+    proj_prefix = f"/v1/projects/{org_q}/{_q(args.project)}"
+    cmd = args.command
+
+    cat_rc = _run_remote_catalog_or_ai(cmd, args, base, proj_prefix)
+    if cat_rc is not None:
+        return cat_rc
+    if cmd == "org":
+        return _run_remote_org(args, base, org_q)
+    proj_rc = _run_remote_project_ops(cmd, args, base, proj_prefix)
+    if proj_rc is not None:
+        return proj_rc
     if cmd == "live":
         return _run_remote_live(args, base)
     gov_rc = _run_remote_governance(args, base, proj_prefix)
@@ -1412,23 +1419,27 @@ def _run_local_governance(plane, args):
     return None
 
 
+def _run_local_rate_card(plane, args):
+    if args.action == "show":
+        return _print_json(cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
+    if args.role not in ("owner", "admin"):
+        raise cp.AuthorizationError(f"Role {args.role!r} cannot change the rate card; owner or admin required")
+    if args.action == "reset":
+        before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=args.actor)
+        action_name, reason = "pricing.rate_card.reset", "rate card reset"
+    else:
+        before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, _build_rate_card_payload(args), actor=args.actor)
+        action_name, reason = "pricing.rate_card.update", "rate card updated"
+    plane._record_audit(args.actor, args.role, action_name, args.org, "pricing", "rate-card",
+                        cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", reason, None)
+    plane.conn.commit()
+    return _print_json(after)
+
+
 def _run_local(plane, args):
     cmd = args.command
     if cmd == "rate-card":
-        if args.action == "show":
-            return _print_json(cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
-        if args.role not in ("owner", "admin"):
-            raise cp.AuthorizationError(f"Role {args.role!r} cannot change the rate card; owner or admin required")
-        if args.action == "reset":
-            before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=args.actor)
-            action_name, reason = "pricing.rate_card.reset", "rate card reset"
-        else:
-            before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, _build_rate_card_payload(args), actor=args.actor)
-            action_name, reason = "pricing.rate_card.update", "rate card updated"
-        plane._record_audit(args.actor, args.role, action_name, args.org, "pricing", "rate-card",
-                            cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", reason, None)
-        plane.conn.commit()
-        return _print_json(after)
+        return _run_local_rate_card(plane, args)
     if cmd == "render":
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in plane.render_resource_manifests(args.resource_id)))
         return 0
