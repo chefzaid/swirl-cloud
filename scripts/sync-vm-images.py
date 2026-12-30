@@ -314,7 +314,10 @@ def main():
         if args.render_cdi:
             sys.stdout.write(rendered)
         if args.apply_cdi:
-            subprocess.run(["kubectl", "apply", "-f", "-"], input=rendered, text=True, check=True)
+            subprocess.run(
+                ["kubectl", "--request-timeout=30s", "apply", "-f", "-"],
+                input=rendered, text=True, check=True, timeout=120,
+            )
 
 
 if __name__ == "__main__":

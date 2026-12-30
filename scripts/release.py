@@ -508,7 +508,7 @@ def verify(path, allowed_signers, signer):
             with tarfile.open(path) as archive:
                 archive.extractall(directory, filter="data")
             top_entries = list(Path(directory).iterdir())
-            if len(top_entries) != 1 or not top_entries[0].is_dir():
+            if len(top_entries) != 1 or not top_entries[0].is_dir() or top_entries[0].is_symlink():
                 print("FAIL: release archive must contain a single top-level directory")
                 return 1
             path = top_entries[0]
