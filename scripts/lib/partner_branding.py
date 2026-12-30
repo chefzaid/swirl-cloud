@@ -94,8 +94,14 @@ def _parse_finite_float(raw, label: str) -> float:
     return val
 
 
-def compile_partner_branding(spec: dict) -> dict:
-    """Validate white-label partner specification and render portal CSS + Keycloak i18n properties."""
+_KEYCLOAK_MSG_TEMPLATES = {
+    "en": ("Sign in to {brand}", "{brand} Cloud Portal"),
+    "fr": ("Connexion a {brand}", "Portail Cloud {brand}"),
+    "de": ("Anmeldung bei {brand}", "{brand} Cloud-Portal"),
+}
+
+
+def _validate_partner_spec(spec: dict) -> tuple[str, str, str, str, str, str, list[str], float]:
     brand_name = str(spec.get("brandName", "")).strip()
     slug = str(spec.get("slug", "")).strip().lower()
     domain = str(spec.get("domain", "")).strip().lower()
@@ -124,7 +130,12 @@ def compile_partner_branding(spec: dict) -> dict:
     unknown_langs = sorted(set(languages) - SUPPORTED_LANGUAGES)
     if unknown_langs:
         raise BrandingError(f"Unsupported languages: {', '.join(unknown_langs)}")
+    return brand_name, slug, domain, support_email, primary, accent, languages, margin_pct
 
+
+def compile_partner_branding(spec: dict) -> dict:
+    """Validate white-label partner specification and render portal CSS + Keycloak i18n properties."""
+    brand_name, slug, domain, support_email, primary, accent, languages, margin_pct = _validate_partner_spec(spec)
     fg_primary, ratio_primary = pick_wcag_foreground(primary)
     fg_accent, ratio_accent = pick_wcag_foreground(accent)
     safe_svg = validate_svg_logo(spec.get("logoSvg", ""))
@@ -137,28 +148,17 @@ def compile_partner_branding(spec: dict) -> dict:
         f"  --brand-accent-fg: {fg_accent};\n"
         "}\n"
     )
-
     prop_brand = brand_name.replace("\\", "\\\\")
     prop_email = support_email.replace("\\", "\\\\")
-    keycloak_messages: dict[str, str] = {}
-    if "en" in languages:
-        keycloak_messages["messages_en.properties"] = (
-            f"loginTitle=Sign in to {prop_brand}\n"
-            f"loginAccountTitle={prop_brand} Cloud Portal\n"
+    keycloak_messages = {
+        f"messages_{lang}.properties": (
+            f"loginTitle={title_tpl.format(brand=prop_brand)}\n"
+            f"loginAccountTitle={acct_tpl.format(brand=prop_brand)}\n"
             f"supportContact={prop_email}\n"
         )
-    if "fr" in languages:
-        keycloak_messages["messages_fr.properties"] = (
-            f"loginTitle=Connexion a {prop_brand}\n"
-            f"loginAccountTitle=Portail Cloud {prop_brand}\n"
-            f"supportContact={prop_email}\n"
-        )
-    if "de" in languages:
-        keycloak_messages["messages_de.properties"] = (
-            f"loginTitle=Anmeldung bei {prop_brand}\n"
-            f"loginAccountTitle={prop_brand} Cloud-Portal\n"
-            f"supportContact={prop_email}\n"
-        )
+        for lang, (title_tpl, acct_tpl) in _KEYCLOAK_MSG_TEMPLATES.items()
+        if lang in languages
+    }
 
     return {
         "brandName": brand_name,
