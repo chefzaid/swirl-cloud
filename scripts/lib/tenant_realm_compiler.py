@@ -20,7 +20,7 @@ from typing import Any
 import cloud_validation as cv
 
 _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,36}[a-z0-9])?\Z")
-_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
+_DOMAIN_RE = cv.DOMAIN_RE
 _RESERVED_SLUGS = {"master", "infra", "platform", "swirl", "operator"}
 
 FORBIDDEN_DELEGATED_ROLES = frozenset(

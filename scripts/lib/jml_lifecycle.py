@@ -13,8 +13,10 @@ import hashlib
 import json
 import re
 
+import cloud_validation as cv
+
 SYSTEMS = ("keycloak", "gitlab", "odoo", "chat", "wiki", "mail")
-EMAIL_RE = re.compile(r"^[^@\s\x00-\x08\x0e-\x1f\x7f]+@[^@\s.\x00-\x08\x0e-\x1f\x7f]+(?:\.[^@\s.\x00-\x08\x0e-\x1f\x7f]+)+\Z")
+EMAIL_RE = cv.EMAIL_RE
 
 ROLE_GROUP_MATRIX: dict[str, dict[str, list[str]]] = {
     "engineer": {

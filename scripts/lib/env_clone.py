@@ -13,9 +13,10 @@ from datetime import datetime, timedelta, timezone
 import re
 
 import app_deployment_order as ado
+import cloud_validation as cv
 
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?\Z")
-DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
+DOMAIN_RE = cv.DOMAIN_RE
 
 
 class EnvCloneError(ValueError):

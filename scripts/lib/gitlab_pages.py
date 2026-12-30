@@ -12,8 +12,10 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
-_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+import cloud_validation as cv
+
+_DOMAIN_RE = cv.DOMAIN_RE
+_LABEL_RE = cv.DNS_LABEL_RE
 _BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
 
 

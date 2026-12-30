@@ -20,7 +20,7 @@ import addon_contract  # noqa: E402
 import cloud_validation as cv  # noqa: E402
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)\Z")
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+\Z")
+EMAIL_RE = cv.EMAIL_RE
 DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 PUBLISHER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}\Z")
 NAMESPACE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}\Z")

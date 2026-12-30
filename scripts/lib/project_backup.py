@@ -15,8 +15,10 @@ import json
 import re
 from typing import Any
 
-_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
+import cloud_validation as cv
+
+_DNS_LABEL_RE = cv.DNS_LABEL_RE
+_DOMAIN_RE = cv.DOMAIN_RE
 _SCRUB_META_KEYS = {"uid", "resourceVersion", "generation", "creationTimestamp", "managedFields"}
 
 

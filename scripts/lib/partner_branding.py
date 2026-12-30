@@ -8,10 +8,12 @@ from __future__ import annotations
 import math
 import re
 
+import cloud_validation as cv
+
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}\Z")
 DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}\Z")
 HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})\Z")
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+\Z")
+EMAIL_RE = cv.EMAIL_RE
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 MAX_SVG_BYTES = 65536
 DANGEROUS_SVG_RE = re.compile(
