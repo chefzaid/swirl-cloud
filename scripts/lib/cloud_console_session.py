@@ -423,6 +423,12 @@ def _handle_serial_stdin_read(
     return len(data), False, False
 
 
+def _drain_initial_serial_buf(sock: socket.socket, buf: bytearray, out_stream) -> tuple[int, bool, bool]:
+    if not buf:
+        return 0, False, False
+    return _drain_serial_ws_frames(sock, buf, out_stream)
+
+
 def _run_serial_console_loop(
     sock: socket.socket,
     buf: bytearray,
@@ -440,13 +446,12 @@ def _run_serial_console_loop(
     last_activity = time.monotonic()
 
     try:
-        if buf:
-            wrote, active, closed = _drain_serial_ws_frames(sock, buf, out_stream)
-            bytes_out += wrote
-            if active:
-                last_activity = time.monotonic()
-            if closed:
-                return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": "server_closed"}
+        wrote, active, closed = _drain_initial_serial_buf(sock, buf, out_stream)
+        bytes_out += wrote
+        if active:
+            last_activity = time.monotonic()
+        if closed:
+            return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": "server_closed"}
         while True:
             now_mono = time.monotonic()
             if now_mono - last_activity > idle_timeout:
