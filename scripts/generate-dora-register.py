@@ -126,6 +126,94 @@ def _validate_country(label, code):
     return c
 
 
+def _build_dora_tables(
+    *,
+    contract_ref,
+    entity_lei,
+    provider_name,
+    provider_id,
+    prov_cc,
+    data_cc,
+    law_cc,
+    annual_expense_eur,
+    start_s,
+    end_s,
+    notice_period_days,
+    audit_s,
+    exit_test_s,
+    critical_or_important,
+    subcontractors,
+):
+    b_02_01 = [{
+        "contract_reference_number": contract_ref,
+        "contract_type": "standalone_arrangement",
+        "currency": "EUR",
+        "annual_expense_eur": f"{float(annual_expense_eur):.2f}",
+        "start_date": start_s,
+        "end_date": end_s,
+        "notice_period_days": str(int(notice_period_days)),
+        "governing_law_country": law_cc,
+        "exit_plan_reference": "docs/guides/exit-plan.md",
+    }]
+    b_02_02 = [
+        {
+            "contract_reference_number": contract_ref,
+            "entity_lei": entity_lei,
+            "provider_id": provider_id,
+            "ict_service_type": svc_code,
+            "supported_function": func_desc,
+            "critical_or_important": "yes" if critical_or_important else "no",
+            "data_storage_country": data_cc,
+            "data_processing_country": data_cc,
+            "personal_data_processed": "yes",
+        }
+        for svc_code, func_desc in DEFAULT_SERVICES
+    ]
+    b_07_01 = [
+        {
+            "contract_reference_number": contract_ref,
+            "provider_id": provider_id,
+            "ict_service_type": svc_code,
+            "substitutability_assessment": "easily_substitutable",
+            "reason_if_not_substitutable": "",
+            "last_audit_date": audit_s,
+            "exit_plan_exists": "yes",
+            "exit_plan_reference": "docs/guides/exit-plan.md",
+            "last_exit_test_date": exit_test_s,
+            "reintegration_possibility": "easy",
+            "impact_of_discontinuing": "medium",
+        }
+        for svc_code, _func_desc in DEFAULT_SERVICES
+    ]
+    b_05_01 = [{
+        "provider_id": provider_id,
+        "provider_name": provider_name,
+        "provider_type": "legal_person",
+        "hq_country": prov_cc,
+        "currency": "EUR",
+        "ultimate_parent_name": provider_name,
+    }]
+    b_05_02 = [
+        {
+            "contract_reference_number": contract_ref,
+            "ict_service_type": "S07",
+            "provider_id": provider_id,
+            "rank_in_chain": str(idx),
+            "subcontractor_name": sub["provider"] or sub["service"],
+            "subcontractor_service": sub["service"],
+            "data_received": sub["data_received"],
+        }
+        for idx, sub in enumerate(subcontractors, start=1)
+    ]
+    return {
+        "B_02.01.csv": b_02_01,
+        "B_02.02.csv": b_02_02,
+        "B_05.01.csv": b_05_01,
+        "B_05.02.csv": b_05_02,
+        "B_07.01.csv": b_07_01,
+    }
+
+
 def generate_dora_register(
     output_dir,
     *,
@@ -166,76 +254,23 @@ def generate_dora_register(
     audit_s = _validate_iso_date("last_audit_date", last_audit_date or start_s)
     exit_test_s = _validate_iso_date("last_exit_test_date", last_exit_test_date or start_s)
 
-    subcontractors = _load_external_services(external_services_doc)
-
-    b_02_01 = [{
-        "contract_reference_number": contract_ref,
-        "contract_type": "standalone_arrangement",
-        "currency": "EUR",
-        "annual_expense_eur": f"{float(annual_expense_eur):.2f}",
-        "start_date": start_s,
-        "end_date": end_s,
-        "notice_period_days": str(int(notice_period_days)),
-        "governing_law_country": law_cc,
-        "exit_plan_reference": "docs/guides/exit-plan.md",
-    }]
-
-    b_02_02 = []
-    b_07_01 = []
-    for svc_code, func_desc in DEFAULT_SERVICES:
-        b_02_02.append({
-            "contract_reference_number": contract_ref,
-            "entity_lei": entity_lei,
-            "provider_id": provider_id,
-            "ict_service_type": svc_code,
-            "supported_function": func_desc,
-            "critical_or_important": "yes" if critical_or_important else "no",
-            "data_storage_country": data_cc,
-            "data_processing_country": data_cc,
-            "personal_data_processed": "yes",
-        })
-        b_07_01.append({
-            "contract_reference_number": contract_ref,
-            "provider_id": provider_id,
-            "ict_service_type": svc_code,
-            "substitutability_assessment": "easily_substitutable",
-            "reason_if_not_substitutable": "",
-            "last_audit_date": audit_s,
-            "exit_plan_exists": "yes",
-            "exit_plan_reference": "docs/guides/exit-plan.md",
-            "last_exit_test_date": exit_test_s,
-            "reintegration_possibility": "easy",
-            "impact_of_discontinuing": "medium",
-        })
-
-    b_05_01 = [{
-        "provider_id": provider_id,
-        "provider_name": provider_name,
-        "provider_type": "legal_person",
-        "hq_country": prov_cc,
-        "currency": "EUR",
-        "ultimate_parent_name": provider_name,
-    }]
-
-    b_05_02 = []
-    for idx, sub in enumerate(subcontractors, start=1):
-        b_05_02.append({
-            "contract_reference_number": contract_ref,
-            "ict_service_type": "S07",
-            "provider_id": provider_id,
-            "rank_in_chain": str(idx),
-            "subcontractor_name": sub["provider"] or sub["service"],
-            "subcontractor_service": sub["service"],
-            "data_received": sub["data_received"],
-        })
-
-    tables = {
-        "B_02.01.csv": b_02_01,
-        "B_02.02.csv": b_02_02,
-        "B_05.01.csv": b_05_01,
-        "B_05.02.csv": b_05_02,
-        "B_07.01.csv": b_07_01,
-    }
+    tables = _build_dora_tables(
+        contract_ref=contract_ref,
+        entity_lei=entity_lei,
+        provider_name=provider_name,
+        provider_id=provider_id,
+        prov_cc=prov_cc,
+        data_cc=data_cc,
+        law_cc=law_cc,
+        annual_expense_eur=annual_expense_eur,
+        start_s=start_s,
+        end_s=end_s,
+        notice_period_days=notice_period_days,
+        audit_s=audit_s,
+        exit_test_s=exit_test_s,
+        critical_or_important=critical_or_important,
+        subcontractors=_load_external_services(external_services_doc),
+    )
 
     out = Path(output_dir)
     if out.is_symlink():
@@ -259,7 +294,7 @@ def generate_dora_register(
     return {
         "output_dir": str(out),
         "tables": {k: len(v) for k, v in tables.items()},
-        "subcontractors_exported": len(b_05_02),
+        "subcontractors_exported": len(tables["B_05.02.csv"]),
         "validation": validation,
     }
 
