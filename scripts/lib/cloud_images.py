@@ -238,6 +238,53 @@ def _safe_dns_name(raw):
     return re.sub(r"[^a-z0-9-]+", "-", str(raw or "").lower()).strip("-")[:63].rstrip("-")
 
 
+def _build_golden_image_docs(iid, entry, arch, arch_meta, ns, reg, sc, base_labels):
+    ds_name = _safe_dns_name(iid)
+    dv_name = _safe_dns_name(f"{iid}-{arch}")
+    size_mib = int(arch_meta.get("sizeMiB") or 1024)
+    size_gib = max(2, (size_mib + 1023) // 1024 + 1)
+    digest = str(arch_meta["sha256"])
+    img_labels = {**base_labels, "swirl-cloud.io/image-id": ds_name, "swirl-cloud.io/arch": arch}
+    dv_doc = {
+        "apiVersion": "cdi.kubevirt.io/v1beta1",
+        "kind": "DataVolume",
+        "metadata": {
+            "name": dv_name,
+            "namespace": ns,
+            "labels": img_labels,
+            "annotations": {
+                "swirl-cloud.io/eol-date": str(entry["eolDate"]),
+                "swirl-cloud.io/built-at": str(entry["builtAt"]),
+                "swirl-cloud.io/sha256": digest,
+            },
+        },
+        "spec": {
+            "source": {
+                "registry": {
+                    "url": f"docker://{reg}/{ds_name}-{arch}@sha256:{digest}",
+                    "pullMethod": "node",
+                },
+            },
+            "storage": {
+                "accessModes": ["ReadWriteOnce"],
+                "storageClassName": sc,
+                "resources": {"requests": {"storage": f"{size_gib}Gi"}},
+            },
+        },
+    }
+    ds_doc = {
+        "apiVersion": "cdi.kubevirt.io/v1beta1",
+        "kind": "DataSource",
+        "metadata": {"name": ds_name, "namespace": ns, "labels": img_labels},
+        "spec": {"source": {"pvc": {"name": dv_name, "namespace": ns}}},
+    }
+    summary = {
+        "id": iid, "dataSource": ds_name, "dataVolume": dv_name,
+        "arch": arch, "sizeGiB": size_gib, "eolDate": str(entry["eolDate"]),
+    }
+    return dv_doc, ds_doc, summary
+
+
 def render_golden_image_manifests(
     catalog_path=DEFAULT_VM_IMAGES_PATH,
     *,
@@ -284,65 +331,18 @@ def render_golden_image_manifests(
             },
         },
     }]
-    skipped_eol = []
-    included = []
+    skipped_eol, included = [], []
     for iid in sorted(images):
         entry = images[iid]
-        eol = date.fromisoformat(str(entry["eolDate"]))
-        if eol < today:
+        if date.fromisoformat(str(entry["eolDate"])) < today:
             skipped_eol.append(iid)
             continue
         arch_meta = (entry.get("architectures") or {}).get(arch)
         if not arch_meta:
             continue
-        ds_name = _safe_dns_name(iid)
-        dv_name = _safe_dns_name(f"{iid}-{arch}")
-        size_mib = int(arch_meta.get("sizeMiB") or 1024)
-        size_gib = max(2, (size_mib + 1023) // 1024 + 1)
-        digest = str(arch_meta["sha256"])
-        img_labels = {
-            **base_labels,
-            "swirl-cloud.io/image-id": ds_name,
-            "swirl-cloud.io/arch": arch,
-        }
-        docs.append({
-            "apiVersion": "cdi.kubevirt.io/v1beta1",
-            "kind": "DataVolume",
-            "metadata": {
-                "name": dv_name,
-                "namespace": ns,
-                "labels": img_labels,
-                "annotations": {
-                    "swirl-cloud.io/eol-date": str(entry["eolDate"]),
-                    "swirl-cloud.io/built-at": str(entry["builtAt"]),
-                    "swirl-cloud.io/sha256": digest,
-                },
-            },
-            "spec": {
-                "source": {
-                    "registry": {
-                        "url": f"docker://{reg}/{ds_name}-{arch}@sha256:{digest}",
-                        "pullMethod": "node",
-                    },
-                },
-                "storage": {
-                    "accessModes": ["ReadWriteOnce"],
-                    "storageClassName": sc,
-                    "resources": {"requests": {"storage": f"{size_gib}Gi"}},
-                },
-            },
-        })
-        docs.append({
-            "apiVersion": "cdi.kubevirt.io/v1beta1",
-            "kind": "DataSource",
-            "metadata": {"name": ds_name, "namespace": ns, "labels": img_labels},
-            "spec": {
-                "source": {
-                    "pvc": {"name": dv_name, "namespace": ns},
-                },
-            },
-        })
-        included.append({"id": iid, "dataSource": ds_name, "dataVolume": dv_name, "arch": arch, "sizeGiB": size_gib, "eolDate": str(entry["eolDate"])})
+        dv_doc, ds_doc, summary = _build_golden_image_docs(iid, entry, arch, arch_meta, ns, reg, sc, base_labels)
+        docs.extend([dv_doc, ds_doc])
+        included.append(summary)
 
     if not included:
         raise VmImageError(f"No non-EOL VM images available for arch {arch!r} as of {today.isoformat()}")

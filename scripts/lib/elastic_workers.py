@@ -77,6 +77,66 @@ class ElasticPolicy:
                 raise ValueError(f"{label} must be a finite number in (0, 1]")
 
 
+def _validate_elastic_inputs(
+    cluster_cpu_utilization: float,
+    cluster_memory_utilization: float,
+    month_to_date_burst_eur: float,
+    ci_queue_depth: int,
+    pending_preview_pods: int,
+    burst_nodes: list[dict[str, Any]],
+) -> None:
+    for label, val in (
+        ("cluster_cpu_utilization", cluster_cpu_utilization),
+        ("cluster_memory_utilization", cluster_memory_utilization),
+        ("month_to_date_burst_eur", month_to_date_burst_eur),
+    ):
+        if isinstance(val, bool) or not math.isfinite(float(val)) or float(val) < 0:
+            raise ValueError(f"{label} must be a finite non-negative number")
+    for label, val in (
+        ("ci_queue_depth", ci_queue_depth),
+        ("pending_preview_pods", pending_preview_pods),
+    ):
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            raise ValueError(f"{label} must be a non-negative integer")
+    for node in burst_nodes:
+        rh = node.get("running_hours", 0.0)
+        if isinstance(rh, bool) or not math.isfinite(float(rh)) or float(rh) < 0:
+            raise ValueError(f"Burst node {node.get('name')!r} running_hours must be a finite non-negative number")
+
+
+def _select_scale_out_actions(
+    policy: ElasticPolicy,
+    pressure_reasons: list[str],
+    active_burst_count: int,
+    budget_remaining: float,
+    ci_queue_depth: int,
+    pending_preview_pods: int,
+) -> tuple[list[dict[str, Any]], str | None]:
+    if active_burst_count >= policy.max_burst_workers:
+        return [], "max_burst_workers_reached"
+    if budget_remaining < policy.hourly_rate_eur:
+        return [], "monthly_burst_budget_exhausted"
+    desired_add = 2 if (ci_queue_depth >= policy.scale_out_ci_queue_depth * 2 or pending_preview_pods >= 3) else 1
+    allowed_add = min(
+        desired_add,
+        policy.max_burst_workers - active_burst_count,
+        int(budget_remaining // policy.hourly_rate_eur),
+    )
+    return [
+        {
+            "action": "provision-eu-worker",
+            "provider": policy.provider,
+            "region": policy.region,
+            "tofuModule": APPROVED_EU_PROVIDERS[policy.provider]["module"],
+            "taint": "swirl-cloud.io/workload=burst:NoSchedule",
+            "hourlyRateEur": policy.hourly_rate_eur,
+            "workerIndex": active_burst_count + idx + 1,
+            "reasons": list(pressure_reasons),
+        }
+        for idx in range(allowed_add)
+    ], None
+
+
 def plan_elastic_workers(
     *,
     policy: ElasticPolicy,
@@ -97,49 +157,32 @@ def plan_elastic_workers(
       - active_workloads: int
     """
     policy.validate()
-    for label, val in (
-        ("cluster_cpu_utilization", cluster_cpu_utilization),
-        ("cluster_memory_utilization", cluster_memory_utilization),
-        ("month_to_date_burst_eur", month_to_date_burst_eur),
-    ):
-        if isinstance(val, bool) or not math.isfinite(float(val)) or float(val) < 0:
-            raise ValueError(f"{label} must be a finite non-negative number")
-    for label, val in (
-        ("ci_queue_depth", ci_queue_depth),
-        ("pending_preview_pods", pending_preview_pods),
-    ):
-        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
-            raise ValueError(f"{label} must be a non-negative integer")
     burst_nodes = [n for n in nodes if n.get("role") == "burst"]
     fixed_nodes = [n for n in nodes if n.get("role") != "burst"]
-
-    for node in burst_nodes:
-        rh = node.get("running_hours", 0.0)
-        if isinstance(rh, bool) or not math.isfinite(float(rh)) or float(rh) < 0:
-            raise ValueError(f"Burst node {node.get('name')!r} running_hours must be a finite non-negative number")
+    _validate_elastic_inputs(
+        cluster_cpu_utilization, cluster_memory_utilization, month_to_date_burst_eur,
+        ci_queue_depth, pending_preview_pods, burst_nodes,
+    )
 
     active_session_cost = round(
         sum(float(n.get("running_hours", 0.0)) * policy.hourly_rate_eur for n in burst_nodes),
         4,
     )
     total_month_burst_cost = round(month_to_date_burst_eur + active_session_cost, 4)
-
-    actions: list[dict[str, Any]] = []
     budget_remaining = round(policy.max_monthly_burst_budget_eur - total_month_burst_cost, 4)
 
     # 1. Scale-in idle burst nodes (never touch fixed nodes!)
+    actions: list[dict[str, Any]] = []
     drained_names: set[str] = set()
     for node in burst_nodes:
         if int(node.get("active_workloads", 0)) == 0 and int(node.get("idle_minutes", 0)) >= policy.idle_drain_minutes:
-            actions.append(
-                {
-                    "action": "drain-and-destroy",
-                    "node": node["name"],
-                    "provider": policy.provider,
-                    "region": policy.region,
-                    "reason": f"idle for {node['idle_minutes']}m >= {policy.idle_drain_minutes}m",
-                }
-            )
+            actions.append({
+                "action": "drain-and-destroy",
+                "node": node["name"],
+                "provider": policy.provider,
+                "region": policy.region,
+                "reason": f"idle for {node['idle_minutes']}m >= {policy.idle_drain_minutes}m",
+            })
             drained_names.add(node["name"])
 
     # 2. Check headroom exhaustion for CI or preview environments
@@ -155,34 +198,11 @@ def plan_elastic_workers(
 
     active_burst_count = len(burst_nodes) - len(drained_names)
     scale_blocked_reason: str | None = None
-
     if pressure_reasons and not drained_names:
-        if active_burst_count >= policy.max_burst_workers:
-            scale_blocked_reason = "max_burst_workers_reached"
-        elif budget_remaining < policy.hourly_rate_eur:
-            scale_blocked_reason = "monthly_burst_budget_exhausted"
-        else:
-            desired_add = 1
-            if ci_queue_depth >= policy.scale_out_ci_queue_depth * 2 or pending_preview_pods >= 3:
-                desired_add = 2
-            allowed_add = min(
-                desired_add,
-                policy.max_burst_workers - active_burst_count,
-                int(budget_remaining // policy.hourly_rate_eur),
-            )
-            for idx in range(allowed_add):
-                actions.append(
-                    {
-                        "action": "provision-eu-worker",
-                        "provider": policy.provider,
-                        "region": policy.region,
-                        "tofuModule": APPROVED_EU_PROVIDERS[policy.provider]["module"],
-                        "taint": "swirl-cloud.io/workload=burst:NoSchedule",
-                        "hourlyRateEur": policy.hourly_rate_eur,
-                        "workerIndex": active_burst_count + idx + 1,
-                        "reasons": list(pressure_reasons),
-                    }
-                )
+        add_actions, scale_blocked_reason = _select_scale_out_actions(
+            policy, pressure_reasons, active_burst_count, budget_remaining, ci_queue_depth, pending_preview_pods,
+        )
+        actions.extend(add_actions)
 
     # 3. Cost Showback attribution for burst spend
     return {
@@ -198,6 +218,6 @@ def plan_elastic_workers(
             "activeBurstSessionEur": active_session_cost,
             "monthToDateBurstEur": total_month_burst_cost,
             "monthlyBudgetCapEur": policy.max_monthly_burst_budget_eur,
-            "budgetRemainingEur": max(0.0, round(policy.max_monthly_burst_budget_eur - total_month_burst_cost, 4)),
+            "budgetRemainingEur": max(0.0, budget_remaining),
         },
     }
