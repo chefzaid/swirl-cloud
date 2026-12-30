@@ -187,6 +187,46 @@ def _validate_effective_catalogue(catalogue_path, prices):
         raise RateCardError(str(exc)) from None
 
 
+def _apply_metering_overrides(new_metering, metering):
+    if not isinstance(metering, dict):
+        raise RateCardError("metering must be an object of unit rates")
+    for key, value in metering.items():
+        if key not in DEFAULT_METERING_RATES:
+            raise RateCardError(f"Unknown metering rate {key!r}; choose from {', '.join(DEFAULT_METERING_RATES)}")
+        if value is None:
+            new_metering.pop(key, None)
+            continue
+        rate = _number(value, f"metering.{key}", minimum=0.0, maximum=MAX_UNIT_RATE, allow_zero=True)
+        if rate == DEFAULT_METERING_RATES[key]:
+            new_metering.pop(key, None)
+        else:
+            new_metering[key] = rate
+
+
+def _apply_price_overrides(prices, items, catalogue, known_sizes):
+    if not isinstance(items, list):
+        raise RateCardError("prices must be a list of {category, name, monthlyEur}")
+    if len(items) > 1000:
+        raise RateCardError("prices accepts at most 1000 entries per change")
+    defaults = {(cat, e["name"]): float(e["monthlyEur"]) for cat, entries in catalogue.items() for e in entries}
+    for item in items:
+        if not isinstance(item, dict):
+            raise RateCardError("each price must be an object")
+        key = (str(item.get("category") or ""), str(item.get("name") or ""))
+        if key not in known_sizes:
+            raise RateCardError(f"Unknown size {key[0]}/{key[1]}")
+        value = item.get("monthlyEur")
+        if value is None:
+            prices.pop(key, None)
+            continue
+        price = _number(value, f"{key[0]}/{key[1]} monthly price", minimum=0.0,
+                        maximum=MAX_MONTHLY_PRICE, allow_zero=False)
+        if price == defaults[key]:
+            prices.pop(key, None)
+        else:
+            prices[key] = price
+
+
 def apply_changes(conn, catalogue_path, body, *, actor):
     """Validate and persist a rate-card change atomically; return (before, after) snapshots.
 
@@ -219,44 +259,9 @@ def apply_changes(conn, catalogue_path, body, *, actor):
         new_currency = None if code == DEFAULT_CURRENCY else code
 
     if "metering" in body:
-        metering = body["metering"]
-        if not isinstance(metering, dict):
-            raise RateCardError("metering must be an object of unit rates")
-        for key, value in metering.items():
-            if key not in DEFAULT_METERING_RATES:
-                raise RateCardError(f"Unknown metering rate {key!r}; choose from {', '.join(DEFAULT_METERING_RATES)}")
-            if value is None:
-                new_metering.pop(key, None)
-                continue
-            rate = _number(value, f"metering.{key}", minimum=0.0, maximum=MAX_UNIT_RATE, allow_zero=True)
-            if rate == DEFAULT_METERING_RATES[key]:
-                new_metering.pop(key, None)
-            else:
-                new_metering[key] = rate
-
+        _apply_metering_overrides(new_metering, body["metering"])
     if "prices" in body:
-        items = body["prices"]
-        if not isinstance(items, list):
-            raise RateCardError("prices must be a list of {category, name, monthlyEur}")
-        if len(items) > 1000:
-            raise RateCardError("prices accepts at most 1000 entries per change")
-        defaults = {(cat, e["name"]): float(e["monthlyEur"]) for cat, entries in catalogue.items() for e in entries}
-        for item in items:
-            if not isinstance(item, dict):
-                raise RateCardError("each price must be an object")
-            key = (str(item.get("category") or ""), str(item.get("name") or ""))
-            if key not in known_sizes:
-                raise RateCardError(f"Unknown size {key[0]}/{key[1]}")
-            value = item.get("monthlyEur")
-            if value is None:
-                prices.pop(key, None)
-                continue
-            price = _number(value, f"{key[0]}/{key[1]} monthly price", minimum=0.0,
-                            maximum=MAX_MONTHLY_PRICE, allow_zero=False)
-            if price == defaults[key]:
-                prices.pop(key, None)
-            else:
-                prices[key] = price
+        _apply_price_overrides(prices, body["prices"], catalogue, known_sizes)
 
     _validate_effective_catalogue(catalogue_path, prices)
 
