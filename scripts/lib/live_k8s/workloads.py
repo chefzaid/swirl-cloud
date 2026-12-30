@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import cloud_validation
-from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _iter_active_readable_pods, _require_mutable_ns, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
+from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _iter_active_readable_pods, _iter_readable_items, _require_mutable_ns, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
 
 
 _LOG_FATAL_RE = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
@@ -230,11 +230,8 @@ class WorkloadsMixin:
 
         recent_jobs, all_jobs = self._summarize_cronjob_jobs(job_raw.get("items") or [])
         cronjobs = []
-        for cj in cj_raw.get("items") or []:
+        for c_ns, cj in _iter_readable_items(cj_raw):
             meta = cj.get("metadata") or {}
-            c_ns = meta.get("namespace", "")
-            if c_ns not in READABLE_NAMESPACES:
-                continue
             spec = cj.get("spec") or {}
             st = cj.get("status") or {}
             name = meta.get("name", "")
@@ -1841,11 +1838,8 @@ class WorkloadsMixin:
         raw = self._request("GET", f"/api/v1/namespaces/{ns_clean}/pods" if ns_clean else "/api/v1/pods")
 
         items: list[dict[str, Any]] = []
-        for p in raw.get("items") or []:
+        for p_ns, p in _iter_readable_items(raw):
             meta = p.get("metadata") or {}
-            p_ns = str(meta.get("namespace") or "")
-            if p_ns not in READABLE_NAMESPACES:
-                continue
             p_name = str(meta.get("name") or "")
             st = p.get("status") or {}
             phase = str(st.get("phase") or "Unknown")
