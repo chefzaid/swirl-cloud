@@ -1082,6 +1082,15 @@ def _run_remote_resource(args, base, proj_prefix, kind):
     ))
 
 
+def _quota_updates_from_args(args):
+    return {k: v for k, v in {
+        "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
+        "bucket_gib": args.bucket_gib, "resources": args.resources,
+        "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
+        "monthly_ceiling_eur": args.monthly_ceiling_eur,
+    }.items() if v is not None}
+
+
 def _run_remote_governance(args, base, proj_prefix):
     cmd = args.command
     if cmd == "approval":
@@ -1113,13 +1122,7 @@ def _run_remote_governance(args, base, proj_prefix):
     if cmd == "quota":
         if args.action == "show":
             return _print_json(_remote_request(base, "GET", f"{proj_prefix}/quotas"))
-        updates = {k: v for k, v in {
-            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
-            "bucket_gib": args.bucket_gib, "resources": args.resources,
-            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
-            "monthly_ceiling_eur": args.monthly_ceiling_eur,
-        }.items() if v is not None}
-        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates))
+        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=_quota_updates_from_args(args)))
     if cmd == "snapshot":
         if args.action == "list":
             return _print_json(_remote_request(base, "GET", f"{proj_prefix}/snapshots")["items"])
@@ -1267,23 +1270,8 @@ def _run_local_resource(plane, args, kind):
     return _print_json({"resource": created, "operation": job})
 
 
-def _run_local(plane, args):
+def _run_local_governance(plane, args):
     cmd = args.command
-    if cmd == "rate-card":
-        if args.action == "show":
-            return _print_json(cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
-        if args.role not in ("owner", "admin"):
-            raise cp.AuthorizationError(f"Role {args.role!r} cannot change the rate card; owner or admin required")
-        if args.action == "reset":
-            before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=args.actor)
-            action_name, reason = "pricing.rate_card.reset", "rate card reset"
-        else:
-            before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, _build_rate_card_payload(args), actor=args.actor)
-            action_name, reason = "pricing.rate_card.update", "rate card updated"
-        plane._record_audit(args.actor, args.role, action_name, args.org, "pricing", "rate-card",
-                            cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", reason, None)
-        plane.conn.commit()
-        return _print_json(after)
     if cmd == "org":
         if args.action == "quotas":
             return _print_json(plane.get_org_quota_rollup(args.org))
@@ -1331,13 +1319,48 @@ def _run_local(plane, args):
     if cmd == "quota":
         if args.action == "show":
             return _print_json(plane.get_quota(args.org, args.project))
-        updates = {k: v for k, v in {
-            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
-            "bucket_gib": args.bucket_gib, "resources": args.resources,
-            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
-            "monthly_ceiling_eur": args.monthly_ceiling_eur,
-        }.items() if v is not None}
-        return _print_json(plane.set_quota(args.org, args.project, updates, actor=args.actor, role=args.role))
+        return _print_json(plane.set_quota(args.org, args.project, _quota_updates_from_args(args), actor=args.actor, role=args.role))
+    if cmd == "snapshot":
+        if args.action == "list":
+            return _print_json(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role))
+        if args.action == "create":
+            return _print_json(plane.create_snapshot(args.resource_id, name=args.name, retention_days=args.retention_days, actor=args.actor, role=args.role))
+        if args.action == "restore":
+            res, job = plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)
+            return _print_json({"resource": res, "operation": job})
+    if cmd == "host":
+        if args.action == "list":
+            return _print_json(plane.list_hosts(region=args.region, actor=args.actor, role=args.role))
+        if args.action == "enroll":
+            return _print_json(plane.enroll_host(
+                name=args.name, region=args.region, zone=args.zone, arch=args.arch,
+                total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
+                total_disk_gib=args.disk_gib, total_gpus=args.gpus, actor=args.actor, role=args.role,
+            ))
+        if args.action == "drain":
+            return _print_json(plane.drain_host(args.host_id, actor=args.actor, role=args.role))
+        if args.action == "retire":
+            return _print_json(plane.retire_host(args.host_id, actor=args.actor, role=args.role))
+    return None
+
+
+def _run_local(plane, args):
+    cmd = args.command
+    if cmd == "rate-card":
+        if args.action == "show":
+            return _print_json(cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
+        if args.role not in ("owner", "admin"):
+            raise cp.AuthorizationError(f"Role {args.role!r} cannot change the rate card; owner or admin required")
+        if args.action == "reset":
+            before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=args.actor)
+            action_name, reason = "pricing.rate_card.reset", "rate card reset"
+        else:
+            before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, _build_rate_card_payload(args), actor=args.actor)
+            action_name, reason = "pricing.rate_card.update", "rate card updated"
+        plane._record_audit(args.actor, args.role, action_name, args.org, "pricing", "rate-card",
+                            cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", reason, None)
+        plane.conn.commit()
+        return _print_json(after)
     if cmd == "render":
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in plane.render_resource_manifests(args.resource_id)))
         return 0
@@ -1360,27 +1383,9 @@ def _run_local(plane, args):
         resources = plane.list_resources(args.org, args.project, actor=args.actor, role=args.role)
         print(cloud_tofu.render_opentofu(args.org, args.project, resources, endpoint=args.endpoint))
         return 0
-    if cmd == "snapshot":
-        if args.action == "list":
-            return _print_json(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role))
-        if args.action == "create":
-            return _print_json(plane.create_snapshot(args.resource_id, name=args.name, retention_days=args.retention_days, actor=args.actor, role=args.role))
-        if args.action == "restore":
-            res, job = plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)
-            return _print_json({"resource": res, "operation": job})
-    if cmd == "host":
-        if args.action == "list":
-            return _print_json(plane.list_hosts(region=args.region, actor=args.actor, role=args.role))
-        if args.action == "enroll":
-            return _print_json(plane.enroll_host(
-                name=args.name, region=args.region, zone=args.zone, arch=args.arch,
-                total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
-                total_disk_gib=args.disk_gib, total_gpus=args.gpus, actor=args.actor, role=args.role,
-            ))
-        if args.action == "drain":
-            return _print_json(plane.drain_host(args.host_id, actor=args.actor, role=args.role))
-        if args.action == "retire":
-            return _print_json(plane.retire_host(args.host_id, actor=args.actor, role=args.role))
+    gov_rc = _run_local_governance(plane, args)
+    if gov_rc is not None:
+        return gov_rc
     if cmd == "key":
         if args.action == "list":
             return _print_json(plane.list_api_keys(args.org, args.project, actor=args.actor, role=args.role))
