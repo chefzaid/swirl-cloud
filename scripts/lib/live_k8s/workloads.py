@@ -1264,6 +1264,90 @@ class WorkloadsMixin:
                 })
         return {"available": True, "items": items}
 
+    @staticmethod
+    def _build_office_hours_cronjob_manifest(
+        *,
+        cj_name: str,
+        ns: str,
+        dep: str,
+        schedule_expr: str,
+        timezone_name: str,
+        action: str,
+        target_rep: int,
+        image: str,
+    ) -> dict[str, Any]:
+        scale_py = (
+            "import json,os,ssl,urllib.request; "
+            "tok=open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip(); "
+            "ctx=ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'); "
+            "ns=os.environ['TARGET_NS']; dep=os.environ['TARGET_DEP']; rep=int(os.environ['TARGET_REPLICAS']); "
+            "url=f'https://kubernetes.default.svc/apis/apps/v1/namespaces/{ns}/deployments/{dep}/scale'; "
+            "req=urllib.request.Request(url,data=json.dumps({'spec':{'replicas':rep}}).encode(),method='PATCH',"
+            "headers={'Authorization':f'Bearer {tok}','Content-Type':'application/merge-patch+json'}); "
+            "resp=json.loads(urllib.request.urlopen(req,context=ctx,timeout=15).read()); "
+            "print(f'Scaled {ns}/{dep} -> replicas={resp.get(\"spec\",{}).get(\"replicas\")}')"
+        )
+        return {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {
+                "name": cj_name,
+                "namespace": ns,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/office-hours": "true",
+                    "swirl-cloud.io/deployment": dep,
+                    "swirl-cloud.io/office-hours-action": action,
+                    "swirl-cloud.io/target-replicas": str(target_rep),
+                },
+            },
+            "spec": {
+                "schedule": schedule_expr,
+                "timeZone": timezone_name,
+                "concurrencyPolicy": "Forbid",
+                "successfulJobsHistoryLimit": 2,
+                "failedJobsHistoryLimit": 2,
+                "jobTemplate": {
+                    "spec": {
+                        "ttlSecondsAfterFinished": 3600,
+                        "template": {
+                            "spec": {
+                                "serviceAccountName": "swirl-office-hours-scaler",
+                                "automountServiceAccountToken": True,
+                                "hostUsers": False,
+                                "restartPolicy": "OnFailure",
+                                "securityContext": {
+                                    "runAsNonRoot": True,
+                                    "runAsUser": 65532,
+                                    "runAsGroup": 65532,
+                                    "seccompProfile": {"type": "RuntimeDefault"},
+                                },
+                                "containers": [{
+                                    "name": "scaler",
+                                    "image": image,
+                                    "command": ["python3", "-c", scale_py],
+                                    "env": [
+                                        {"name": "TARGET_NS", "value": ns},
+                                        {"name": "TARGET_DEP", "value": dep},
+                                        {"name": "TARGET_REPLICAS", "value": str(target_rep)},
+                                    ],
+                                    "resources": {
+                                        "requests": {"cpu": "10m", "memory": "32Mi", "ephemeral-storage": "16Mi"},
+                                        "limits": {"cpu": "100m", "memory": "64Mi", "ephemeral-storage": "32Mi"},
+                                    },
+                                    "securityContext": {
+                                        "allowPrivilegeEscalation": False,
+                                        "readOnlyRootFilesystem": True,
+                                        "capabilities": {"drop": ["ALL"]},
+                                    },
+                                }],
+                            },
+                        },
+                    },
+                },
+            },
+        }
+
     def apply_office_hours_schedule(
         self,
         namespace: str,
@@ -1312,87 +1396,17 @@ class WorkloadsMixin:
 
         # Prefix fits well under Kubernetes 52-char CronJob name limit
         base_slug = f"swirl-oh-{dep}"[:45].rstrip("-")
-        wake_name = f"{base_slug}-wake"
-        sleep_name = f"{base_slug}-sleep"
         wake_cron = f"0 {sh} * * {cron_dows}"
         sleep_cron = f"0 {eh % 24} * * {cron_dows}"
 
-        scale_py = (
-            "import json,os,ssl,urllib.request; "
-            "tok=open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip(); "
-            "ctx=ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'); "
-            "ns=os.environ['TARGET_NS']; dep=os.environ['TARGET_DEP']; rep=int(os.environ['TARGET_REPLICAS']); "
-            "url=f'https://kubernetes.default.svc/apis/apps/v1/namespaces/{ns}/deployments/{dep}/scale'; "
-            "req=urllib.request.Request(url,data=json.dumps({'spec':{'replicas':rep}}).encode(),method='PATCH',"
-            "headers={'Authorization':f'Bearer {tok}','Content-Type':'application/merge-patch+json'}); "
-            "resp=json.loads(urllib.request.urlopen(req,context=ctx,timeout=15).read()); "
-            "print(f'Scaled {ns}/{dep} -> replicas={resp.get(\"spec\",{}).get(\"replicas\")}')"
-        )
-
-        def _make_manifest(cj_name: str, schedule_expr: str, action: str, target_rep: int) -> dict[str, Any]:
-            return {
-                "apiVersion": "batch/v1",
-                "kind": "CronJob",
-                "metadata": {
-                    "name": cj_name,
-                    "namespace": ns,
-                    "labels": {
-                        "swirl-cloud.io/managed-by": "cloud-control-plane",
-                        "swirl-cloud.io/office-hours": "true",
-                        "swirl-cloud.io/deployment": dep,
-                        "swirl-cloud.io/office-hours-action": action,
-                        "swirl-cloud.io/target-replicas": str(target_rep),
-                    },
-                },
-                "spec": {
-                    "schedule": schedule_expr,
-                    "timeZone": timezone_name,
-                    "concurrencyPolicy": "Forbid",
-                    "successfulJobsHistoryLimit": 2,
-                    "failedJobsHistoryLimit": 2,
-                    "jobTemplate": {
-                        "spec": {
-                            "ttlSecondsAfterFinished": 3600,
-                            "template": {
-                                "spec": {
-                                    "serviceAccountName": "swirl-office-hours-scaler",
-                                    "automountServiceAccountToken": True,
-                                    "hostUsers": False,
-                                    "restartPolicy": "OnFailure",
-                                    "securityContext": {
-                                        "runAsNonRoot": True,
-                                        "runAsUser": 65532,
-                                        "runAsGroup": 65532,
-                                        "seccompProfile": {"type": "RuntimeDefault"},
-                                    },
-                                    "containers": [{
-                                        "name": "scaler",
-                                        "image": image,
-                                        "command": ["python3", "-c", scale_py],
-                                        "env": [
-                                            {"name": "TARGET_NS", "value": ns},
-                                            {"name": "TARGET_DEP", "value": dep},
-                                            {"name": "TARGET_REPLICAS", "value": str(target_rep)},
-                                        ],
-                                        "resources": {
-                                            "requests": {"cpu": "10m", "memory": "32Mi", "ephemeral-storage": "16Mi"},
-                                            "limits": {"cpu": "100m", "memory": "64Mi", "ephemeral-storage": "32Mi"},
-                                        },
-                                        "securityContext": {
-                                            "allowPrivilegeEscalation": False,
-                                            "readOnlyRootFilesystem": True,
-                                            "capabilities": {"drop": ["ALL"]},
-                                        },
-                                    }],
-                                },
-                            },
-                        },
-                    },
-                },
-            }
-
-        wake_res = self.apply_namespaced_resource("cronjob", ns, _make_manifest(wake_name, wake_cron, "wake", replicas))
-        sleep_res = self.apply_namespaced_resource("cronjob", ns, _make_manifest(sleep_name, sleep_cron, "sleep", 0))
+        wake_res = self.apply_namespaced_resource("cronjob", ns, self._build_office_hours_cronjob_manifest(
+            cj_name=f"{base_slug}-wake", ns=ns, dep=dep, schedule_expr=wake_cron,
+            timezone_name=timezone_name, action="wake", target_rep=replicas, image=image,
+        ))
+        sleep_res = self.apply_namespaced_resource("cronjob", ns, self._build_office_hours_cronjob_manifest(
+            cj_name=f"{base_slug}-sleep", ns=ns, dep=dep, schedule_expr=sleep_cron,
+            timezone_name=timezone_name, action="sleep", target_rep=0, image=image,
+        ))
         return {
             "applied": True,
             "namespace": ns,
