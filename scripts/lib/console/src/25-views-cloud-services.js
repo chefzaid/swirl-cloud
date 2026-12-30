@@ -245,40 +245,52 @@ async function renderKeys(container) {
   }
 }
 
+async function _openAuditActivityDigestModal() {
+  const aSlot = cardSub("Aggregating platform audit activity by actor and action…");
+  openModal("Live Platform Audit Activity Digest", aSlot, [btn(t("close"), closeModal)]);
+  try {
+    const res = await apiGet("/v1/live/audit/summary");
+    const smA = res.summary || {};
+    aSlot.textContent = "";
+    aSlot.appendChild(kpiRow(
+      kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
+      kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
+    ));
+    if ((res.topActors || []).length) {
+      aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top Actors" }));
+      aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
+        cellMono(a.actor, true),
+        cellPill(a.role, "muted"),
+        String(a.total),
+        String(a.allowed),
+        el("span", { class: `pill ${a.denied > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.denied) }),
+      ])));
+    }
+    if ((res.topActions || []).length) {
+      aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top Actions" }));
+      aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [cellMono(x.action), String(x.count)])));
+    }
+  } catch (e) {
+    aSlot.textContent = "";
+    aSlot.appendChild(renderActionableError(e));
+  }
+}
+
+function _openAuditEventDetailModal(ev) {
+  const pre = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto;font-size:11.5px", text: JSON.stringify(ev, null, 2) });
+  openModal(`Audit Event — ${ev.action || "event"}`, el("div", null,
+    el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${formatDate(ev.timestamp)} · Actor: ${ev.actor} (${ev.role}) · Result: ${ev.result}` }),
+    pre,
+  ), [
+    btnSm("Copy JSON", () => copyText(JSON.stringify(ev, null, 2))),
+    btn(t("close"), closeModal),
+  ]);
+}
+
 async function renderAudit(container) {
   const mode = state.auditMode || (state.auditOnlyAgents ? "agents" : "live");
   container.appendChild(pageHeader(t("navAudit"), t("auditDesc"), "transparency", [
-    btnSm("Activity Analytics", async () => {
-        const aSlot = cardSub("Aggregating platform audit activity by actor and action…");
-        openModal("Live Platform Audit Activity Digest", aSlot, [
-          btn(t("close"), closeModal),
-        ]);
-        try {
-          const res = await apiGet("/v1/live/audit/summary");
-          const smA = res.summary || {};
-          aSlot.textContent = "";
-          aSlot.appendChild(kpiRow(kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
-            kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
-          ));
-          if ((res.topActors || []).length) {
-            aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top Actors" }));
-            aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
-              cellMono(a.actor, true),
-              cellPill(a.role, "muted"),
-              String(a.total),
-              String(a.allowed),
-              el("span", { class: `pill ${a.denied > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.denied) }),
-            ])));
-          }
-          if ((res.topActions || []).length) {
-            aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top Actions" }));
-            aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [cellMono(x.action), String(x.count)])));
-          }
-        } catch (e) {
-          aSlot.textContent = "";
-          aSlot.appendChild(renderActionableError(e));
-        }
-      }),
+    btnSm("Activity Analytics", _openAuditActivityDigestModal),
     el("button", {
       class: `filter-pill${mode === "live" ? " active" : ""}`,
       type: "button",
@@ -323,17 +335,6 @@ async function renderAudit(container) {
     const deniedCnt = items.filter((e) => String(e.result || "").toLowerCase() !== "allowed").length;
     const uniqActors = new Set(items.map((e) => e.actor).filter(Boolean)).size;
 
-    function openAuditDetailModal(ev) {
-      const pre = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto;font-size:11.5px", text: JSON.stringify(ev, null, 2) });
-      openModal(`Audit Event — ${ev.action || "event"}`, el("div", null,
-        el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${formatDate(ev.timestamp)} · Actor: ${ev.actor} (${ev.role}) · Result: ${ev.result}` }),
-        pre,
-      ), [
-        btnSm("Copy JSON", () => copyText(JSON.stringify(ev, null, 2))),
-        btn(t("close"), closeModal),
-      ]);
-    }
-
     function paintAudit() {
       const q = qIn.value.trim().toLowerCase();
       const cf = catSel.value;
@@ -367,7 +368,7 @@ async function renderAudit(container) {
           cellMono(e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—"),
           statusPill(e.result),
           e.reason || "—",
-          btnSm("JSON", () => openAuditDetailModal(e)),
+          btnSm("JSON", () => _openAuditEventDetailModal(e)),
         ])));
     }
     qIn.addEventListener("input", paintAudit);
