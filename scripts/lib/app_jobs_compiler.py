@@ -90,6 +90,40 @@ def _hardened_pod_spec(*, name: str, image: str, command: list[str], secret_name
     }
 
 
+def _build_scheduled_job_alert_rule(
+    app_name: str,
+    namespace: str,
+    full_name: str,
+    labels: dict[str, str],
+    max_missed_hours: int,
+) -> dict:
+    return {
+        "apiVersion": "monitoring.coreos.com/v1",
+        "kind": "PrometheusRule",
+        "metadata": {"name": f"{full_name}-alerts", "namespace": namespace, "labels": labels},
+        "spec": {
+            "groups": [
+                {
+                    "name": f"{namespace}.{full_name}",
+                    "rules": [
+                        {
+                            "alert": "AppScheduledJobFailedOrMissed",
+                            "expr": (
+                                f'(kube_job_status_failed{{namespace="{namespace}",job_name=~"{full_name}-.*"}} > 0) '
+                                f'or ((time() - kube_cronjob_status_last_successful_time{{namespace="{namespace}",cronjob="{full_name}"}}) '
+                                f'> {int(max_missed_hours) * 3600})'
+                            ),
+                            "for": "5m",
+                            "labels": {"severity": "warning", "application": app_name},
+                            "annotations": {"summary": f"Scheduled job {full_name} failed or missed schedule"},
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+
+
 def compile_scheduled_job(
     *,
     app_name: str,
@@ -155,32 +189,7 @@ def compile_scheduled_job(
             },
         },
     }
-
-    alert_rule = {
-        "apiVersion": "monitoring.coreos.com/v1",
-        "kind": "PrometheusRule",
-        "metadata": {"name": f"{full_name}-alerts", "namespace": namespace, "labels": labels},
-        "spec": {
-            "groups": [
-                {
-                    "name": f"{namespace}.{full_name}",
-                    "rules": [
-                        {
-                            "alert": "AppScheduledJobFailedOrMissed",
-                            "expr": (
-                                f'(kube_job_status_failed{{namespace="{namespace}",job_name=~"{full_name}-.*"}} > 0) '
-                                f'or ((time() - kube_cronjob_status_last_successful_time{{namespace="{namespace}",cronjob="{full_name}"}}) '
-                                f'> {int(max_missed_hours) * 3600})'
-                            ),
-                            "for": "5m",
-                            "labels": {"severity": "warning", "application": app_name},
-                            "annotations": {"summary": f"Scheduled job {full_name} failed or missed schedule"},
-                        }
-                    ],
-                }
-            ]
-        },
-    }
+    alert_rule = _build_scheduled_job_alert_rule(app_name, namespace, full_name, labels, max_missed_hours)
     return [cronjob, alert_rule]
 
 
