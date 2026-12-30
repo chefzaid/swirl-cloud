@@ -1281,7 +1281,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
     for (const c of (d.containers || [])) {
       const sc = c.securityContext || {};
       const pr = c.probes || {};
-      holder.appendChild(el("div", { class: "card", style: "margin-bottom:10px" },
+      holder.appendChild(cardMb(
         el("div", { class: "card-header" },
           cellMono(`Container: ${c.name}`, true),
           cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),

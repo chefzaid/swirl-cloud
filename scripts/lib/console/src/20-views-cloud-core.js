@@ -250,7 +250,7 @@ function _renderOverviewLiveHero(container, me) {
     kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
     kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
   );
-  container.appendChild(el("div", { class: "card", style: "margin-bottom:16px" },
+  container.appendChild(cardMb(
     cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
       btnSm("Incident Triage", openLiveIncidentTriageModal),
       buildAutoRefreshControl(),
@@ -276,10 +276,10 @@ function _renderOverviewLiveHero(container, me) {
 }
 
 function _renderOverviewLiveTrendsCard(container) {
-  const trendsCard = el("div", { class: "card", style: "margin-bottom:16px" });
+  const trendsCard = cardMb();
   const trendsGrid = el("div", { class: "grid-3" }, cardSub("Loading live Prometheus time-series…"));
   state.trendWindow = state.trendWindow || "6h";
-  const winBtns = el("div", { class: "page-actions" });
+  const winBtns = pageActions();
   async function loadTrends(win) {
     state.trendWindow = win;
     winBtns.textContent = "";

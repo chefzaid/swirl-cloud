@@ -1160,7 +1160,7 @@ function _renderBackupsPvcsAndSnapshots(slot, bvs, pvcs, snaps) {
     ])),
   ));
   slot.appendChild(cardBox(cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`), buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => {
-    const btns = el("div", { class: "page-actions" });
+    const btns = pageActions();
     if (p.storageClass === "longhorn" && !p.isRestoreSandbox) {
       btns.appendChild(btnSm("Snapshot Now", async () => {
         try {

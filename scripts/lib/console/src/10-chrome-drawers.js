@@ -1434,7 +1434,7 @@ function _renderResourceDrawerOverview(body, res) {
     el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` })),
   ));
   if (res.endpoints && Object.keys(res.endpoints).length) {
-    body.appendChild(el("div", { class: "card", style: "margin-bottom:12px" },
+    body.appendChild(cardMb(
       el("div", { class: "card-header" }, cellStrong("Live Synced Endpoints"), cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok")),
       buildTable(["Endpoint Field", "Live Value"], Object.entries(res.endpoints).map(([k, v]) => [cellMono(k), cellMono(typeof v === "object" ? JSON.stringify(v) : String(v))])),
     ));
