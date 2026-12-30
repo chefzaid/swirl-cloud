@@ -395,6 +395,31 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
     return archive_path, hashlib.sha256(manifest.encode()).hexdigest()
 
 
+def _verify_pack_signature(sums_path, signature, allowed_signers, signer):
+    if not signature.exists():
+        print("UNSIGNED: no SHA256SUMS.sig in the archive")
+        return 1 if allowed_signers else 0
+    if not allowed_signers:
+        print("SIGNED: pass --allowed-signers FILE --signer ID to verify the signature")
+        return 0
+    try:
+        safe_signers = _validate_ssh_arg(allowed_signers, "allowed_signers")
+        safe_signer = _validate_ssh_arg(signer, "signer")
+    except ValueError as error:
+        print(f"FAIL: {error}")
+        return 1
+    with sums_path.open("rb") as manifest:
+        try:
+            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
+                                     "-n", SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest,
+                                    capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            print("FAIL: ssh-keygen signature verification timed out")
+            return 1
+    print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
+    return result.returncode
+
+
 def verify_pack(archive_path, allowed_signers, signer):
     with tempfile.TemporaryDirectory(prefix="swirl-cloud-evidence-verify.") as directory, \
             tarfile.open(archive_path, "r:gz") as archive:
@@ -432,29 +457,7 @@ def verify_pack(archive_path, allowed_signers, signer):
             print("FAIL: " + "; ".join(problems))
             return 1
         print(f"PASS: {len(listed)} files match SHA256SUMS ({base.name})")
-        signature = base / "SHA256SUMS.sig"
-        if not signature.exists():
-            print("UNSIGNED: no SHA256SUMS.sig in the archive")
-            return 1 if allowed_signers else 0
-        if not allowed_signers:
-            print("SIGNED: pass --allowed-signers FILE --signer ID to verify the signature")
-            return 0
-        try:
-            safe_signers = _validate_ssh_arg(allowed_signers, "allowed_signers")
-            safe_signer = _validate_ssh_arg(signer, "signer")
-        except ValueError as error:
-            print(f"FAIL: {error}")
-            return 1
-        with sums_path.open("rb") as manifest:
-            try:
-                result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
-                                         "-n", SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest,
-                                        capture_output=True, text=True, timeout=30)
-            except subprocess.TimeoutExpired:
-                print("FAIL: ssh-keygen signature verification timed out")
-                return 1
-        print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
-        return result.returncode
+        return _verify_pack_signature(sums_path, base / "SHA256SUMS.sig", allowed_signers, signer)
 
 
 def evidence_pack(args, prometheus, catalog_text, results, summary, generated, platform):
