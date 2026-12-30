@@ -119,6 +119,50 @@ def sla_credit_fraction(measured_pct, target_pct=99.5):
     return 0.10
 
 
+def _validate_invoice_inputs(customer_country, eu_vat_valid, vat_rate, override_rates):
+    if not isinstance(eu_vat_valid, bool):
+        raise ValueError("eu_vat_valid must be a boolean")
+    if not isinstance(customer_country, str) or not customer_country.strip():
+        raise ValueError("customer_country must be a non-empty country code")
+    vat_val = _finite_number(vat_rate, "vat_rate")
+    if not (0.0 <= vat_val <= 1.0):
+        raise ValueError(f"vat_rate must be within [0.0, 1.0], got {vat_val}")
+    clean_overrides = dict(override_rates or {})
+    for sz_key, raw_rate in clean_overrides.items():
+        val = _finite_number(raw_rate, f"override_rates[{sz_key!r}]")
+        if val < 0.0:
+            raise ValueError(f"override_rates[{sz_key!r}] must be non-negative, got {val}")
+    return vat_val, clean_overrides
+
+
+def _build_invoice_line(row, period_start, period_end, month_hours, override_rates):
+    iv_start = cp.parse_iso(row["started_at"])
+    iv_end = cp.parse_iso(row["ended_at"]) if row["ended_at"] else period_end
+    overlap_start = max(iv_start, period_start)
+    overlap_end = min(iv_end, period_end)
+    if overlap_end <= overlap_start:
+        return None
+    promised_rate = float(row["monthly_eur"])
+    billed_rate = float(override_rates.get(row["size"], promised_rate))
+    if billed_rate > promised_rate + 1e-9:
+        raise PricePromiseViolationError(
+            f"Refusing invoice line for {row['resource_id']} ({row['size']}): "
+            f"rate {billed_rate:.2f} EUR exceeds order-time promised rate {promised_rate:.2f} EUR"
+        )
+    hours = (overlap_end - overlap_start).total_seconds() / 3600.0
+    amount = round(billed_rate * (hours / month_hours), 2)
+    return {
+        "project_id": row["project_id"],
+        "resource_id": row["resource_id"],
+        "kind": row["kind"],
+        "size": row["size"],
+        "hours": round(hours, 4),
+        "promised_monthly_eur": promised_rate,
+        "billed_monthly_eur": billed_rate,
+        "amount_eur": amount,
+    }
+
+
 def generate_monthly_invoice(plane, org_id, year, month, *,
                              customer_country="FR", eu_vat_valid=False,
                              vat_rate=0.20, override_rates=None,
@@ -130,18 +174,9 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
     order-time rate, raises PricePromiseViolationError.
     """
     period_start, period_end, month_hours = _month_bounds(year, month)
-    if not isinstance(eu_vat_valid, bool):
-        raise ValueError("eu_vat_valid must be a boolean")
-    if not isinstance(customer_country, str) or not customer_country.strip():
-        raise ValueError("customer_country must be a non-empty country code")
-    vat_val = _finite_number(vat_rate, "vat_rate")
-    if not (0.0 <= vat_val <= 1.0):
-        raise ValueError(f"vat_rate must be within [0.0, 1.0], got {vat_val}")
-    override_rates = dict(override_rates or {})
-    for sz_key, raw_rate in override_rates.items():
-        val = _finite_number(raw_rate, f"override_rates[{sz_key!r}]")
-        if val < 0.0:
-            raise ValueError(f"override_rates[{sz_key!r}] must be non-negative, got {val}")
+    vat_val, override_rates = _validate_invoice_inputs(
+        customer_country, eu_vat_valid, vat_rate, override_rates
+    )
     rows = plane.conn.execute(
         "SELECT * FROM metering_intervals WHERE org_id=? ORDER BY project_id ASC, started_at ASC",
         (org_id,),
@@ -150,33 +185,11 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
     lines = []
     subtotal_eur = 0.0
     for row in rows:
-        iv_start = cp.parse_iso(row["started_at"])
-        iv_end = cp.parse_iso(row["ended_at"]) if row["ended_at"] else period_end
-        overlap_start = max(iv_start, period_start)
-        overlap_end = min(iv_end, period_end)
-        if overlap_end <= overlap_start:
+        line = _build_invoice_line(row, period_start, period_end, month_hours, override_rates)
+        if line is None:
             continue
-
-        promised_rate = float(row["monthly_eur"])
-        billed_rate = float(override_rates.get(row["size"], promised_rate))
-        if billed_rate > promised_rate + 1e-9:
-            raise PricePromiseViolationError(
-                f"Refusing invoice line for {row['resource_id']} ({row['size']}): "
-                f"rate {billed_rate:.2f} EUR exceeds order-time promised rate {promised_rate:.2f} EUR"
-            )
-        hours = (overlap_end - overlap_start).total_seconds() / 3600.0
-        amount = round(billed_rate * (hours / month_hours), 2)
-        subtotal_eur = round(subtotal_eur + amount, 2)
-        lines.append({
-            "project_id": row["project_id"],
-            "resource_id": row["resource_id"],
-            "kind": row["kind"],
-            "size": row["size"],
-            "hours": round(hours, 4),
-            "promised_monthly_eur": promised_rate,
-            "billed_monthly_eur": billed_rate,
-            "amount_eur": amount,
-        })
+        subtotal_eur = round(subtotal_eur + line["amount_eur"], 2)
+        lines.append(line)
 
     credit_items = []
     if measured_availability_pct is not None:
