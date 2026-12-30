@@ -1448,6 +1448,18 @@ def _run_local_rate_card(plane, args):
     return _print_json(after)
 
 
+def _run_local_key_command(plane, args):
+    if args.action == "list":
+        return _print_json(plane.list_api_keys(args.org, args.project, actor=args.actor, role=args.role))
+    if args.action == "revoke":
+        return _print_json(plane.revoke_api_key(args.key_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role))
+    scope = parse_tags(args.tag_scope) if args.tag_scope else None
+    return _print_json(plane.create_api_key(
+        org_id=args.org, project_id=args.project, name=args.name, role=args.key_role,
+        tag_scope=scope, expires_days=args.expires_days, actor=args.actor, actor_role=args.role,
+    ))
+
+
 def _run_local(plane, args):
     cmd = args.command
     if cmd == "rate-card":
@@ -1478,15 +1490,7 @@ def _run_local(plane, args):
     if gov_rc is not None:
         return gov_rc
     if cmd == "key":
-        if args.action == "list":
-            return _print_json(plane.list_api_keys(args.org, args.project, actor=args.actor, role=args.role))
-        if args.action == "revoke":
-            return _print_json(plane.revoke_api_key(args.key_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role))
-        scope = parse_tags(args.tag_scope) if args.tag_scope else None
-        return _print_json(plane.create_api_key(
-            org_id=args.org, project_id=args.project, name=args.name, role=args.key_role,
-            tag_scope=scope, expires_days=args.expires_days, actor=args.actor, actor_role=args.role,
-        ))
+        return _run_local_key_command(plane, args)
     return _run_local_resource(plane, args, KIND_MAP[cmd])
 
 
