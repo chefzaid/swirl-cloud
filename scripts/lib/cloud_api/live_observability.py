@@ -1016,87 +1016,95 @@ def _prom_prometheus_alerts_state(ctx, parsed):
     }
 
 
+def _classify_warning_event(reason_s: str, msg_s: str) -> str:
+    s = f"{reason_s} {msg_s}".lower()
+    if "oom" in s or "evict" in s:
+        return "oom-eviction"
+    if "image" in s or "pull" in s:
+        return "image"
+    if "unhealthy" in s or "probe" in s or "backoff" in s:
+        return "probe-crash"
+    if "mount" in s or "volume" in s or "pvc" in s or "storage" in s:
+        return "storage"
+    if "schedul" in s or "quota" in s:
+        return "scheduling"
+    if "dns" in s or "network" in s or "tls" in s:
+        return "network"
+    return "other"
+
+
+def _obs_events_warnings(ctx, self, k8s_client):
+    ev_w = k8s_client.list_events(limit=300) if k8s_client.available else {"available": False, "events": []}
+    if not ev_w.get("available"):
+        return self._send(200, {"available": False, "summary": {}, "byCategory": {}, "warnings": []})
+    dedup: dict[tuple[str, str, str], dict[str, Any]] = {}
+    cats_w: dict[str, int] = {}
+    for e in (ev_w.get("events") or []):
+        if str(e.get("type") or "") != "Warning":
+            continue
+        ns_w = str(e.get("namespace") or "default")
+        obj_w = str(e.get("object") or "")
+        rsn_w = str(e.get("reason") or "Warning")
+        msg_w = str(e.get("message") or "")[:200]
+        cnt_w = max(1, int(e.get("count") or 1))
+        cat = _classify_warning_event(rsn_w, msg_w)
+        cats_w[cat] = cats_w.get(cat, 0) + cnt_w
+        key = (ns_w, obj_w, rsn_w)
+        rec = dedup.get(key)
+        if rec is None:
+            dedup[key] = {
+                "namespace": ns_w, "object": obj_w, "reason": rsn_w, "category": cat,
+                "occurrences": cnt_w, "lastSeen": str(e.get("lastTimestamp") or e.get("timestamp") or ""), "message": msg_w,
+            }
+        else:
+            rec["occurrences"] += cnt_w
+    warns = sorted(dedup.values(), key=lambda x: (-x["occurrences"], x["namespace"], x["object"]))
+    return ctx.ok(self, {
+        "summary": {"uniqueWarnings": len(warns), "totalOccurrences": sum(x["occurrences"] for x in warns), "affectedNamespaces": len({x["namespace"] for x in warns})},
+        "byCategory": cats_w,
+        "warnings": warns[:100],
+    })
+
+
+def _obs_events_summary(ctx, self, k8s_client):
+    ev_all = k8s_client.list_events(limit=250) if k8s_client.available else {"available": False, "events": []}
+    if not ev_all.get("available"):
+        return self._send(200, {"available": False, "summary": {}, "topReasons": [], "topObjects": [], "byNamespace": []})
+    evs = ev_all.get("events") or []
+    reasons_map: dict[tuple[str, str], int] = {}
+    objs_map: dict[tuple[str, str], dict[str, Any]] = {}
+    ns_map: dict[str, dict[str, int]] = {}
+    warn_tot = norm_tot = 0
+    for e in evs:
+        et = str(e.get("type") or "Normal")
+        cnt = max(1, int(e.get("count") or 1))
+        ns_e, rsn, obj = str(e.get("namespace") or "default"), str(e.get("reason") or "Unknown"), str(e.get("object") or "")
+        if et == "Warning":
+            warn_tot += cnt
+        else:
+            norm_tot += cnt
+        reasons_map[(et, rsn)] = reasons_map.get((et, rsn), 0) + cnt
+        nr = ns_map.setdefault(ns_e, {"normal": 0, "warning": 0})
+        nr["warning" if et == "Warning" else "normal"] += cnt
+        if et == "Warning" and obj:
+            orec = objs_map.setdefault((ns_e, obj), {"namespace": ns_e, "object": obj, "warnings": 0, "lastReason": rsn, "lastMessage": str(e.get("message") or "")[:160]})
+            orec["warnings"] += cnt
+    return ctx.ok(self, {
+        "summary": {"eventsScanned": len(evs), "warningOccurrences": warn_tot, "normalOccurrences": norm_tot, "distinctReasons": len(reasons_map), "noisyWarningObjects": len(objs_map)},
+        "topReasons": [{"type": k[0], "reason": k[1], "count": v} for k, v in sorted(reasons_map.items(), key=lambda kv: (0 if kv[0][0] == "Warning" else 1, -kv[1]))[:20]],
+        "topObjects": sorted(objs_map.values(), key=lambda x: -x["warnings"])[:15],
+        "byNamespace": [{"namespace": k, "warningCount": v["warning"], "normalCount": v["normal"]} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["warning"], kv[0]))],
+    })
+
+
 def _obs_events(ctx, self, method, parsed, parts, principal) -> bool:
     if method != "GET":
         return False
     k8s_client = ctx.k8s_client
     if parsed.path == "/v1/live/events/warnings":
-        ev_w = k8s_client.list_events(limit=300) if k8s_client.available else {"available": False, "events": []}
-        if not ev_w.get("available"):
-            return self._send(200, {"available": False, "summary": {}, "byCategory": {}, "warnings": []})
-        dedup: dict[tuple[str, str, str], dict[str, Any]] = {}
-        cats_w: dict[str, int] = {}
-
-        def _ev_cat(reason_s: str, msg_s: str) -> str:
-            s = f"{reason_s} {msg_s}".lower()
-            if "oom" in s or "evict" in s:
-                return "oom-eviction"
-            if "image" in s or "pull" in s:
-                return "image"
-            if "unhealthy" in s or "probe" in s or "backoff" in s:
-                return "probe-crash"
-            if "mount" in s or "volume" in s or "pvc" in s or "storage" in s:
-                return "storage"
-            if "schedul" in s or "quota" in s:
-                return "scheduling"
-            if "dns" in s or "network" in s or "tls" in s:
-                return "network"
-            return "other"
-
-        for e in (ev_w.get("events") or []):
-            if str(e.get("type") or "") != "Warning":
-                continue
-            ns_w = str(e.get("namespace") or "default")
-            obj_w = str(e.get("object") or "")
-            rsn_w = str(e.get("reason") or "Warning")
-            msg_w = str(e.get("message") or "")[:200]
-            cnt_w = max(1, int(e.get("count") or 1))
-            cat = _ev_cat(rsn_w, msg_w)
-            cats_w[cat] = cats_w.get(cat, 0) + cnt_w
-            key = (ns_w, obj_w, rsn_w)
-            rec = dedup.get(key)
-            if rec is None:
-                dedup[key] = {
-                    "namespace": ns_w, "object": obj_w, "reason": rsn_w, "category": cat,
-                    "occurrences": cnt_w, "lastSeen": str(e.get("lastTimestamp") or e.get("timestamp") or ""), "message": msg_w,
-                }
-            else:
-                rec["occurrences"] += cnt_w
-        warns = sorted(dedup.values(), key=lambda x: (-x["occurrences"], x["namespace"], x["object"]))
-        return ctx.ok(self, {
-            "summary": {"uniqueWarnings": len(warns), "totalOccurrences": sum(x["occurrences"] for x in warns), "affectedNamespaces": len({x["namespace"] for x in warns})},
-            "byCategory": cats_w,
-            "warnings": warns[:100],
-        })
+        return _obs_events_warnings(ctx, self, k8s_client)
     if parsed.path == "/v1/live/events/summary":
-        ev_all = k8s_client.list_events(limit=250) if k8s_client.available else {"available": False, "events": []}
-        if not ev_all.get("available"):
-            return self._send(200, {"available": False, "summary": {}, "topReasons": [], "topObjects": [], "byNamespace": []})
-        evs = ev_all.get("events") or []
-        reasons_map: dict[tuple[str, str], int] = {}
-        objs_map: dict[tuple[str, str], dict[str, Any]] = {}
-        ns_map: dict[str, dict[str, int]] = {}
-        warn_tot = norm_tot = 0
-        for e in evs:
-            et = str(e.get("type") or "Normal")
-            cnt = max(1, int(e.get("count") or 1))
-            ns_e, rsn, obj = str(e.get("namespace") or "default"), str(e.get("reason") or "Unknown"), str(e.get("object") or "")
-            if et == "Warning":
-                warn_tot += cnt
-            else:
-                norm_tot += cnt
-            reasons_map[(et, rsn)] = reasons_map.get((et, rsn), 0) + cnt
-            nr = ns_map.setdefault(ns_e, {"normal": 0, "warning": 0})
-            nr["warning" if et == "Warning" else "normal"] += cnt
-            if et == "Warning" and obj:
-                orec = objs_map.setdefault((ns_e, obj), {"namespace": ns_e, "object": obj, "warnings": 0, "lastReason": rsn, "lastMessage": str(e.get("message") or "")[:160]})
-                orec["warnings"] += cnt
-        return ctx.ok(self, {
-            "summary": {"eventsScanned": len(evs), "warningOccurrences": warn_tot, "normalOccurrences": norm_tot, "distinctReasons": len(reasons_map), "noisyWarningObjects": len(objs_map)},
-            "topReasons": [{"type": k[0], "reason": k[1], "count": v} for k, v in sorted(reasons_map.items(), key=lambda kv: (0 if kv[0][0] == "Warning" else 1, -kv[1]))[:20]],
-            "topObjects": sorted(objs_map.values(), key=lambda x: -x["warnings"])[:15],
-            "byNamespace": [{"namespace": k, "warningCount": v["warning"], "normalCount": v["normal"]} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["warning"], kv[0]))],
-        })
+        return _obs_events_summary(ctx, self, k8s_client)
     if parsed.path == "/v1/live/events":
         q = parse_qs(parsed.query)
         return self._send(200, k8s_client.list_events(
