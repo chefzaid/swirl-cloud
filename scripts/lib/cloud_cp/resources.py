@@ -28,43 +28,52 @@ class ResourcesMixin:
     """Cloud resource lifecycle, VM/Postgres ops, snapshots, peerings, and manifests."""
 
     @staticmethod
-    def _validate_resource_create_spec(kind, spec, role):
+    def _validate_lb_ports(raw_ports, allow_smtp):
+        if raw_ports is not None and not isinstance(raw_ports, list):
+            raise ControlPlaneError("Loadbalancer ports must be a list of port objects")
+        for port_cfg in raw_ports or []:
+            if not isinstance(port_cfg, dict):
+                raise ControlPlaneError("Loadbalancer port entry must be an object")
+            raw_p = port_cfg.get("port", 0)
+            if isinstance(raw_p, bool):
+                raise ControlPlaneError("Loadbalancer port must be an integer, not boolean")
+            if int(raw_p) == 25 and not allow_smtp:
+                raise AuthorizationError("Abuse policy blocks port 25 unless explicitly granted by an administrator")
+
+    @staticmethod
+    def _validate_firewall_egress(raw_egress, allow_smtp):
+        if raw_egress is not None and not isinstance(raw_egress, list):
+            raise ControlPlaneError("Firewall egress rules must be a list of rule objects")
+        for rule in raw_egress or []:
+            if not isinstance(rule, dict):
+                raise ControlPlaneError("Firewall egress rule must be an object")
+            raw_p = rule.get("port", 0)
+            raw_end = rule.get("endPort", raw_p)
+            if isinstance(raw_p, bool) or isinstance(raw_end, bool):
+                raise ControlPlaneError("Firewall port must be an integer, not boolean")
+            start_p = int(raw_p)
+            end_p = int(raw_end) if raw_end is not None else start_p
+            if start_p <= 25 <= end_p and not allow_smtp:
+                raise AuthorizationError("Abuse policy blocks outbound port 25 unless explicitly granted by an administrator")
+
+    @staticmethod
+    def _validate_pg_extensions(raw_exts):
+        if raw_exts is not None and not isinstance(raw_exts, list):
+            raise ControlPlaneError("PostgreSQL extensions must be a list of extension names")
+        disallowed = [e for e in (raw_exts or []) if e not in cozystack_driver.ALLOWED_PG_EXTENSIONS]
+        if disallowed:
+            raise ControlPlaneError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
+
+    @classmethod
+    def _validate_resource_create_spec(cls, kind, spec, role):
         # Abuse limit (TODO §54): port 25 is closed by default unless explicitly granted by an admin.
         allow_smtp = spec.get("allowSmtpPort25") is True and role in ("owner", "admin")
         if kind == "loadbalancer":
-            raw_ports = spec.get("ports")
-            if raw_ports is not None and not isinstance(raw_ports, list):
-                raise ControlPlaneError("Loadbalancer ports must be a list of port objects")
-            for port_cfg in raw_ports or []:
-                if not isinstance(port_cfg, dict):
-                    raise ControlPlaneError("Loadbalancer port entry must be an object")
-                raw_p = port_cfg.get("port", 0)
-                if isinstance(raw_p, bool):
-                    raise ControlPlaneError("Loadbalancer port must be an integer, not boolean")
-                if int(raw_p) == 25 and not allow_smtp:
-                    raise AuthorizationError("Abuse policy blocks port 25 unless explicitly granted by an administrator")
+            cls._validate_lb_ports(spec.get("ports"), allow_smtp)
         elif kind == "firewall":
-            raw_egress = spec.get("egress")
-            if raw_egress is not None and not isinstance(raw_egress, list):
-                raise ControlPlaneError("Firewall egress rules must be a list of rule objects")
-            for rule in raw_egress or []:
-                if not isinstance(rule, dict):
-                    raise ControlPlaneError("Firewall egress rule must be an object")
-                raw_p = rule.get("port", 0)
-                raw_end = rule.get("endPort", raw_p)
-                if isinstance(raw_p, bool) or isinstance(raw_end, bool):
-                    raise ControlPlaneError("Firewall port must be an integer, not boolean")
-                start_p = int(raw_p)
-                end_p = int(raw_end) if raw_end is not None else start_p
-                if start_p <= 25 <= end_p and not allow_smtp:
-                    raise AuthorizationError("Abuse policy blocks outbound port 25 unless explicitly granted by an administrator")
+            cls._validate_firewall_egress(spec.get("egress"), allow_smtp)
         elif kind == "postgres":
-            raw_exts = spec.get("extensions")
-            if raw_exts is not None and not isinstance(raw_exts, list):
-                raise ControlPlaneError("PostgreSQL extensions must be a list of extension names")
-            disallowed = [e for e in (raw_exts or []) if e not in cozystack_driver.ALLOWED_PG_EXTENSIONS]
-            if disallowed:
-                raise ControlPlaneError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
+            cls._validate_pg_extensions(spec.get("extensions"))
 
     def _enforce_order_quotas_and_approvals(self, org_id, project_id, footprint, monthly_eur, actor, approval_id):
         quota = self.get_quota(org_id, project_id)
