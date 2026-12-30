@@ -243,6 +243,49 @@ def export_customer_log(
     return doc
 
 
+def _verify_transparency_signature(
+    export_doc: dict,
+    allowed_signers_file: str | pathlib.Path,
+    signer_identity: str,
+    expected_namespace: str,
+    errors: list[str],
+) -> None:
+    safe_signers = _validate_ssh_arg(allowed_signers_file, "allowed_signers_file")
+    safe_identity = _validate_ssh_arg(signer_identity, "signer_identity")
+    safe_expected_ns = _validate_ssh_arg(expected_namespace, "expected_namespace")
+    sig_block = export_doc.get("signature")
+    if not isinstance(sig_block, dict) or not sig_block.get("sig"):
+        errors.append("Missing Ed25519 signature block")
+        return
+    ns_claim = str(sig_block.get("namespace") or "")
+    if ns_claim != safe_expected_ns:
+        errors.append(
+            f"Ed25519 signature namespace mismatch: got {ns_claim!r}, expected {safe_expected_ns!r}"
+        )
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "log.json"
+        s = pathlib.Path(td) / "log.json.sig"
+        p.write_bytes(_canonical_export_bytes(export_doc))
+        s.write_text(str(sig_block["sig"]), encoding="utf-8")
+        with p.open("rb") as fh:
+            try:
+                res = subprocess.run(
+                    [
+                        "ssh-keygen", "-Y", "verify",
+                        "-f", safe_signers,
+                        "-I", safe_identity,
+                        "-n", safe_expected_ns,
+                        "-s", str(s),
+                    ],
+                    stdin=fh, capture_output=True, text=True, check=False, timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                errors.append("Ed25519 signature verification timed out after 30s")
+                res = None
+        if res is not None and res.returncode != 0:
+            errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
+
+
 def verify_transparency_log(
     export_doc: dict,
     *,
@@ -285,40 +328,7 @@ def verify_transparency_log(
         errors.append("head_hash does not match final entry_hash (possible tail truncation)")
 
     if allowed_signers_file is not None:
-        safe_signers = _validate_ssh_arg(allowed_signers_file, "allowed_signers_file")
-        safe_identity = _validate_ssh_arg(signer_identity, "signer_identity")
-        safe_expected_ns = _validate_ssh_arg(expected_namespace, "expected_namespace")
-        sig_block = export_doc.get("signature")
-        if not isinstance(sig_block, dict) or not sig_block.get("sig"):
-            errors.append("Missing Ed25519 signature block")
-        else:
-            ns_claim = str(sig_block.get("namespace") or "")
-            if ns_claim != safe_expected_ns:
-                errors.append(
-                    f"Ed25519 signature namespace mismatch: got {ns_claim!r}, expected {safe_expected_ns!r}"
-                )
-            with tempfile.TemporaryDirectory() as td:
-                p = pathlib.Path(td) / "log.json"
-                s = pathlib.Path(td) / "log.json.sig"
-                p.write_bytes(_canonical_export_bytes(export_doc))
-                s.write_text(str(sig_block["sig"]), encoding="utf-8")
-                with p.open("rb") as fh:
-                    try:
-                        res = subprocess.run(
-                            [
-                                "ssh-keygen", "-Y", "verify",
-                                "-f", safe_signers,
-                                "-I", safe_identity,
-                                "-n", safe_expected_ns,
-                                "-s", str(s),
-                            ],
-                            stdin=fh, capture_output=True, text=True, check=False, timeout=30,
-                        )
-                    except subprocess.TimeoutExpired:
-                        errors.append("Ed25519 signature verification timed out after 30s")
-                        res = None
-                if res is not None and res.returncode != 0:
-                    errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
+        _verify_transparency_signature(export_doc, allowed_signers_file, signer_identity, expected_namespace, errors)
 
     return len(errors) == 0, errors
 
