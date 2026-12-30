@@ -37,6 +37,130 @@ def _validate_redirect_uri(uri: str) -> str:
     raise AuthClaimError(f"Redirect URI must use https:// with an exact host (or localhost): {uri!r}")
 
 
+def _validate_auth_branding(branding: dict, app_name: str) -> tuple[str, str, str]:
+    primary_color = str(branding.get("primaryColor", "#0F4C81"))
+    if not HEX_COLOR_RE.fullmatch(primary_color):
+        raise AuthClaimError(f"branding.primaryColor must be #RRGGBB hex, got {primary_color!r}")
+    logo_url = str(branding.get("logoUrl", "")).strip()
+    if logo_url:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in logo_url) or logo_url.startswith("//"):
+            raise AuthClaimError(f"branding.logoUrl must be https:// or relative path without control chars, got {logo_url!r}")
+        lp = urlparse(logo_url)
+        if lp.username or lp.password:
+            raise AuthClaimError(f"branding.logoUrl must not embed credentials: {logo_url!r}")
+        if (lp.scheme and lp.scheme != "https") or (not lp.scheme and lp.netloc):
+            raise AuthClaimError(f"branding.logoUrl must be https:// or relative path, got {logo_url!r}")
+    display_name = str(branding.get("displayName") or app_name)
+    return primary_color, logo_url, display_name
+
+
+def _build_keycloak_client_and_realm(
+    *,
+    mode: str,
+    realm_name: str,
+    client_id: str,
+    display_name: str,
+    public_client: bool,
+    redirects: list[str],
+    web_origins: list[str],
+    primary_color: str,
+    logo_url: str,
+    self_reg: bool,
+    verify_email: bool,
+    providers: list[str],
+) -> tuple[dict, dict | None]:
+    keycloak_client = {
+        "clientId": client_id,
+        "name": display_name,
+        "enabled": True,
+        "protocol": "openid-connect",
+        "publicClient": public_client,
+        "standardFlowEnabled": True,
+        "implicitFlowEnabled": False,
+        "directAccessGrantsEnabled": False,
+        "redirectUris": redirects,
+        "webOrigins": web_origins,
+        "attributes": {
+            "pkce.code.challenge.method": "S256",
+            "swirl.cloud/branding-primary-color": primary_color,
+            "swirl.cloud/branding-logo-url": logo_url,
+        },
+    }
+    keycloak_realm = None
+    if mode == "dedicated-realm":
+        keycloak_realm = {
+            "realm": realm_name,
+            "displayName": display_name,
+            "enabled": True,
+            "sslRequired": "external",
+            "registrationAllowed": self_reg,
+            "verifyEmail": verify_email,
+            "resetPasswordAllowed": True,
+            "bruteForceProtected": True,
+            "passwordPolicy": "length(12) and digits(1) and upperCase(1) and notUsername",
+            "attributes": {
+                "swirlPrimaryColor": primary_color,
+                "swirlLogoUrl": logo_url,
+            },
+            "identityProviders": [
+                {"alias": p, "providerId": p, "enabled": True} for p in sorted(providers)
+            ],
+            "clients": [keycloak_client],
+        }
+    return keycloak_client, keycloak_realm
+
+
+def _build_auth_k8s_manifests(
+    *,
+    app_name: str,
+    ns_clean: str,
+    mode: str,
+    issuer_url: str,
+    client_id: str,
+    realm_name: str,
+    vault_path: str,
+    public_client: bool,
+) -> tuple[dict, dict | None]:
+    configmap = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": f"{app_name}-oidc-config",
+            "namespace": ns_clean,
+            "labels": {"swirl.cloud/app": app_name, "swirl.cloud/auth-mode": mode},
+        },
+        "data": {
+            "OIDC_ISSUER_URL": issuer_url,
+            "OIDC_CLIENT_ID": client_id,
+            "OIDC_SCOPES": "openid profile email",
+            "OIDC_REALM": realm_name,
+        },
+    }
+    external_secret = None
+    if not public_client:
+        external_secret = {
+            "apiVersion": "external-secrets.io/v1",
+            "kind": "ExternalSecret",
+            "metadata": {
+                "name": f"{app_name}-oidc-secret",
+                "namespace": ns_clean,
+                "labels": {"swirl.cloud/app": app_name},
+            },
+            "spec": {
+                "refreshInterval": "1h",
+                "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
+                "target": {"name": f"{app_name}-oidc-secret", "creationPolicy": "Owner"},
+                "data": [
+                    {
+                        "secretKey": "OIDC_CLIENT_SECRET",
+                        "remoteRef": {"key": vault_path, "property": "client_secret"},
+                    }
+                ],
+            },
+        }
+    return configmap, external_secret
+
+
 def compile_auth_claim(
     *,
     org_id: str,
@@ -72,9 +196,7 @@ def compile_auth_claim(
     if not isinstance(raw_redirects, list) or not raw_redirects:
         raise AuthClaimError("auth claim requires at least one explicit redirectUris entry")
     redirects = [_validate_redirect_uri(u) for u in raw_redirects]
-    web_origins = sorted({
-        f"{urlparse(u).scheme}://{urlparse(u).netloc}" for u in redirects
-    })
+    web_origins = sorted({f"{urlparse(u).scheme}://{urlparse(u).netloc}" for u in redirects})
 
     self_reg = bool(claim.get("selfRegistration", False))
     verify_email = bool(claim.get("verifyEmail", True))
@@ -90,104 +212,37 @@ def compile_auth_claim(
     if unknown_p:
         raise AuthClaimError(f"Unsupported socialProviders: {', '.join(unknown_p)}")
 
-    branding = claim.get("branding") or {}
-    primary_color = str(branding.get("primaryColor", "#0F4C81"))
-    if not HEX_COLOR_RE.fullmatch(primary_color):
-        raise AuthClaimError(f"branding.primaryColor must be #RRGGBB hex, got {primary_color!r}")
-    logo_url = str(branding.get("logoUrl", "")).strip()
-    if logo_url:
-        if any(ord(ch) < 32 or ord(ch) == 127 for ch in logo_url) or logo_url.startswith("//"):
-            raise AuthClaimError(f"branding.logoUrl must be https:// or relative path without control chars, got {logo_url!r}")
-        lp = urlparse(logo_url)
-        if lp.username or lp.password:
-            raise AuthClaimError(f"branding.logoUrl must not embed credentials: {logo_url!r}")
-        if (lp.scheme and lp.scheme != "https") or (not lp.scheme and lp.netloc):
-            raise AuthClaimError(f"branding.logoUrl must be https:// or relative path, got {logo_url!r}")
-    display_name = str(branding.get("displayName") or app_name)
+    primary_color, logo_url, display_name = _validate_auth_branding(claim.get("branding") or {}, app_name)
 
     realm_name = customer_realm_name if mode == "customer-realm" else f"app-{org_id}-{app_name}"
     client_id = f"{org_id}-{app_name}"
     issuer_url = f"{kc_base.rstrip('/')}/realms/{realm_name}"
     vault_path = f"apps/{org_id}/{app_name}/auth"
 
-    keycloak_client = {
-        "clientId": client_id,
-        "name": display_name,
-        "enabled": True,
-        "protocol": "openid-connect",
-        "publicClient": public_client,
-        "standardFlowEnabled": True,
-        "implicitFlowEnabled": False,
-        "directAccessGrantsEnabled": False,
-        "redirectUris": redirects,
-        "webOrigins": web_origins,
-        "attributes": {
-            "pkce.code.challenge.method": "S256",
-            "swirl.cloud/branding-primary-color": primary_color,
-            "swirl.cloud/branding-logo-url": logo_url,
-        },
-    }
-
-    keycloak_realm = None
-    if mode == "dedicated-realm":
-        keycloak_realm = {
-            "realm": realm_name,
-            "displayName": display_name,
-            "enabled": True,
-            "sslRequired": "external",
-            "registrationAllowed": self_reg,
-            "verifyEmail": verify_email,
-            "resetPasswordAllowed": True,
-            "bruteForceProtected": True,
-            "passwordPolicy": "length(12) and digits(1) and upperCase(1) and notUsername",
-            "attributes": {
-                "swirlPrimaryColor": primary_color,
-                "swirlLogoUrl": logo_url,
-            },
-            "identityProviders": [
-                {"alias": p, "providerId": p, "enabled": True} for p in sorted(providers)
-            ],
-            "clients": [keycloak_client],
-        }
-
-    configmap = {
-        "apiVersion": "v1",
-        "kind": "ConfigMap",
-        "metadata": {
-            "name": f"{app_name}-oidc-config",
-            "namespace": ns_clean,
-            "labels": {"swirl.cloud/app": app_name, "swirl.cloud/auth-mode": mode},
-        },
-        "data": {
-            "OIDC_ISSUER_URL": issuer_url,
-            "OIDC_CLIENT_ID": client_id,
-            "OIDC_SCOPES": "openid profile email",
-            "OIDC_REALM": realm_name,
-        },
-    }
-
-    external_secret = None
-    if not public_client:
-        external_secret = {
-            "apiVersion": "external-secrets.io/v1",
-            "kind": "ExternalSecret",
-            "metadata": {
-                "name": f"{app_name}-oidc-secret",
-                "namespace": ns_clean,
-                "labels": {"swirl.cloud/app": app_name},
-            },
-            "spec": {
-                "refreshInterval": "1h",
-                "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
-                "target": {"name": f"{app_name}-oidc-secret", "creationPolicy": "Owner"},
-                "data": [
-                    {
-                        "secretKey": "OIDC_CLIENT_SECRET",
-                        "remoteRef": {"key": vault_path, "property": "client_secret"},
-                    }
-                ],
-            },
-        }
+    keycloak_client, keycloak_realm = _build_keycloak_client_and_realm(
+        mode=mode,
+        realm_name=realm_name,
+        client_id=client_id,
+        display_name=display_name,
+        public_client=public_client,
+        redirects=redirects,
+        web_origins=web_origins,
+        primary_color=primary_color,
+        logo_url=logo_url,
+        self_reg=self_reg,
+        verify_email=verify_email,
+        providers=providers,
+    )
+    configmap, external_secret = _build_auth_k8s_manifests(
+        app_name=app_name,
+        ns_clean=ns_clean,
+        mode=mode,
+        issuer_url=issuer_url,
+        client_id=client_id,
+        realm_name=realm_name,
+        vault_path=vault_path,
+        public_client=public_client,
+    )
 
     return {
         "mode": mode,
