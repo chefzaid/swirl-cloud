@@ -2149,10 +2149,7 @@ class PlatformMixin:
             "events": out[:lim],
         })
 
-    def audit_configmap_usage(self) -> dict[str, Any]:
-        """Cross-reference application ConfigMaps against running Pods (volumes, envFrom, env) to detect unused/orphan ConfigMaps."""
-        if not self.available:
-            return {"available": False, "summary": {}, "unusedConfigMaps": [], "activeConfigMaps": []}
+    def _collect_pod_configmap_refs(self) -> dict[tuple[str, str], set[str]]:
         used: dict[tuple[str, str], set[str]] = {}
         try:
             pods_raw = self._request("GET", "/api/v1/pods")
@@ -2184,6 +2181,13 @@ class PlatformMixin:
                             used.setdefault((ns, str(cm)), set()).add(pname)
         except LiveK8sError:
             pass
+        return used
+
+    def audit_configmap_usage(self) -> dict[str, Any]:
+        """Cross-reference application ConfigMaps against running Pods (volumes, envFrom, env) to detect unused/orphan ConfigMaps."""
+        if not self.available:
+            return {"available": False, "summary": {}, "unusedConfigMaps": [], "activeConfigMaps": []}
+        used = self._collect_pod_configmap_refs()
 
         unused = []
         active = []
