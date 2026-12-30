@@ -144,6 +144,28 @@ class SovereignAiGateway:
         self.project_spend_eur: dict[str, float] = {}
         self.metadata_logs: list[dict] = []
 
+    @staticmethod
+    def _check_sovereignty_routing(model_id: str, model: dict, data_class: str, allow_non_eu_public: bool) -> None:
+        if data_class in LOCAL_ONLY_CLASSES and model["hosting"] != "local":
+            raise AiGatewayPolicyError(
+                f"Data class {data_class!r} may ONLY be processed by local in-cluster models "
+                f"(refused {model_id!r} with hosting={model['hosting']!r})"
+            )
+        if model["hosting"] == "non-eu-external" and not (data_class == "public" and allow_non_eu_public):
+            raise AiGatewayPolicyError(
+                f"Non-EU external model {model_id!r} is refused for data_class={data_class!r}"
+            )
+
+    @staticmethod
+    def _build_art50_headers(model_id: str, model: dict) -> dict[str, str]:
+        return {
+            "X-Swirl-AI-Generated": "true",
+            "X-Swirl-AI-Model": model_id,
+            "X-Swirl-AI-Hosting": model["hosting"],
+            "X-Swirl-AI-Region": model["region"],
+            "X-Swirl-AI-Act-Notice": "EU-AI-Act-Art-50-Machine-Readable-Mark",
+        }
+
     def authorize_and_meter(
         self,
         *,
@@ -175,17 +197,7 @@ class SovereignAiGateway:
             oversight_owner=oversight_owner,
             risk_assessment_ref=risk_assessment_ref,
         )
-
-        # Hard data-sovereignty routing gate
-        if data_class in LOCAL_ONLY_CLASSES and model["hosting"] != "local":
-            raise AiGatewayPolicyError(
-                f"Data class {data_class!r} may ONLY be processed by local in-cluster models "
-                f"(refused {model_id!r} with hosting={model['hosting']!r})"
-            )
-        if model["hosting"] == "non-eu-external" and not (data_class == "public" and allow_non_eu_public):
-            raise AiGatewayPolicyError(
-                f"Non-EU external model {model_id!r} is refused for data_class={data_class!r}"
-            )
+        self._check_sovereignty_routing(model_id, model, data_class, allow_non_eu_public)
 
         p_tok = _non_negative_int(prompt_tokens, "prompt_tokens")
         c_tok = _non_negative_int(completion_tokens, "completion_tokens")
@@ -220,17 +232,10 @@ class SovereignAiGateway:
         }
         self.metadata_logs.append(log_entry)
 
-        art50_headers = {
-            "X-Swirl-AI-Generated": "true",
-            "X-Swirl-AI-Model": model_id,
-            "X-Swirl-AI-Hosting": model["hosting"],
-            "X-Swirl-AI-Region": model["region"],
-            "X-Swirl-AI-Act-Notice": "EU-AI-Act-Art-50-Machine-Readable-Mark",
-        }
         return {
             "allowed": True,
             "cost_eur": cost_eur,
             "project_spent_eur": self.project_spend_eur[project],
-            "response_headers": art50_headers,
+            "response_headers": self._build_art50_headers(model_id, model),
             "log_entry": log_entry,
         }
