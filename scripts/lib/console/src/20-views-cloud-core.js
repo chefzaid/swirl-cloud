@@ -1847,37 +1847,7 @@ function _renderFinopsBillQuote(container) {
   container.appendChild(qOut);
 }
 
-function _renderFinopsOfficeHours(container) {
-  const tzIn = el("input", { type: "text", value: "Europe/Paris" });
-  const startIn = el("input", { type: "number", value: "8", min: "0", max: "23" });
-  const endIn = el("input", { type: "number", value: "19", min: "1", max: "24" });
-  const atIn = el("input", { type: "text", value: "2026-12-13T21:00:00Z" });
-  const ohErr = el("div");
-  const ohOut = el("div");
-
-  async function runSim() {
-    ohErr.textContent = "";
-    ohOut.textContent = "";
-    try {
-      const res = await apiRequest("POST", "/finops/office-hours/simulate", {
-        name: "eu-office-hours", timezone: tzIn.value.trim() || "Europe/Paris",
-        start_hour: Number(startIn.value), end_hour: Number(endIn.value), at_utc: atIn.value.trim() || undefined,
-      });
-      const rec = res.reclaimed_monthly || {};
-      ohOut.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
-        kpiCard("Schedule State", res.within_office_hours ? "Active" : "Off-Hours"),
-        kpiCard("Off-Hours / Month", `${rec.off_hours_per_month ?? 0}h`),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed vCPU-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_vcpu_hours ?? 0) })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed RAM GiB-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_gib_hours ?? 0) })),
-      ));
-      ohOut.appendChild(cardBox(cardHeader("Per-Workload Scaling Decisions (Prod Strictly Protected)"), buildTable(["Workload", "Environment", "Base Replicas", "Target Replicas", "Decision"],
-        (res.decisions || []).map((d) => [
-          cellStrong(d.name), cellMono(d.env), String(d.base_replicas), String(d.target_replicas),
-          cellPill(d.action, d.action === "keep_prod_running" ? "ok" : (d.action === "scale_to_zero" ? "info" : "warn")),
-        ]))));
-    } catch (e) { ohErr.appendChild(renderActionableError(e)); }
-  }
-
+function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const liveOhSlot = el("div", { style: "margin-top:14px" });
   const ohNsSel = el("select", null, optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
   const ohDepIn = el("input", { type: "text", placeholder: "e.g. storefront-web" });
@@ -1936,12 +1906,45 @@ function _renderFinopsOfficeHours(container) {
       } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
   )), ohLiveTableSlot));
+  loadLiveOfficeHours();
+  return liveOhSlot;
+}
+
+function _renderFinopsOfficeHours(container) {
+  const tzIn = el("input", { type: "text", value: "Europe/Paris" });
+  const startIn = el("input", { type: "number", value: "8", min: "0", max: "23" });
+  const endIn = el("input", { type: "number", value: "19", min: "1", max: "24" });
+  const atIn = el("input", { type: "text", value: "2026-12-13T21:00:00Z" });
+  const ohErr = el("div");
+  const ohOut = el("div");
+
+  async function runSim() {
+    ohErr.textContent = "";
+    ohOut.textContent = "";
+    try {
+      const res = await apiRequest("POST", "/finops/office-hours/simulate", {
+        name: "eu-office-hours", timezone: tzIn.value.trim() || "Europe/Paris",
+        start_hour: Number(startIn.value), end_hour: Number(endIn.value), at_utc: atIn.value.trim() || undefined,
+      });
+      const rec = res.reclaimed_monthly || {};
+      ohOut.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
+        kpiCard("Schedule State", res.within_office_hours ? "Active" : "Off-Hours"),
+        kpiCard("Off-Hours / Month", `${rec.off_hours_per_month ?? 0}h`),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed vCPU-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_vcpu_hours ?? 0) })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed RAM GiB-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_gib_hours ?? 0) })),
+      ));
+      ohOut.appendChild(cardBox(cardHeader("Per-Workload Scaling Decisions (Prod Strictly Protected)"), buildTable(["Workload", "Environment", "Base Replicas", "Target Replicas", "Decision"],
+        (res.decisions || []).map((d) => [
+          cellStrong(d.name), cellMono(d.env), String(d.base_replicas), String(d.target_replicas),
+          cellPill(d.action, d.action === "keep_prod_running" ? "ok" : (d.action === "scale_to_zero" ? "info" : "warn")),
+        ]))));
+    } catch (e) { ohErr.appendChild(renderActionableError(e)); }
+  }
 
   container.appendChild(cardBox(cardHeader("Office-Hours Non-Prod Auto-Stop Simulator", null, cellPill("Prod Always Protected", "ok")), ohErr, formRow(formField("IANA Timezone", tzIn), formField("Start Hour (0-23)", startIn), formField("End Hour (1-24)", endIn), formField("Simulate At (UTC ISO)", atIn)), btn("Simulate Reclaimed Capacity", runSim, "btn btn-primary")));
   container.appendChild(ohOut);
-  container.appendChild(liveOhSlot);
+  container.appendChild(_renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn));
   runSim();
-  loadLiveOfficeHours();
 }
 
 async function _renderFinopsQuotas(container) {
