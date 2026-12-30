@@ -909,6 +909,22 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             return True
         return dispatch_public_routes(ctx, self, method, parsed, parts)
 
+    def _dispatch_authenticated_route(self, ctx, method, parsed, parts, principal):
+        if self._handle_core_authenticated_route(method, parsed, principal):
+            return
+        if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "live":
+            if dispatch_live(ctx, self, method, parsed, parts, principal):
+                return
+        if dispatch_platform_routes(ctx, self, method, parsed, parts, principal):
+            return
+        if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "orgs":
+            if dispatch_orgs(ctx, self, method, parsed, parts, principal):
+                return
+        if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
+            if dispatch_projects(ctx, self, method, parsed, parts, principal):
+                return
+        return self._send(404, {"error": "Not found"})
+
     def _dispatch(self, method):
         ctx = self._route_ctx
         parsed = urlparse(self.path)
@@ -929,20 +945,7 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             return self._send(429, {"error": "Rate limit exceeded"}, extra_headers={"Retry-After": retry_after})
 
         try:
-            if self._handle_core_authenticated_route(method, parsed, principal):
-                return
-            if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "live":
-                if dispatch_live(ctx, self, method, parsed, parts, principal):
-                    return
-            if dispatch_platform_routes(ctx, self, method, parsed, parts, principal):
-                return
-            if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "orgs":
-                if dispatch_orgs(ctx, self, method, parsed, parts, principal):
-                    return
-            if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
-                if dispatch_projects(ctx, self, method, parsed, parts, principal):
-                    return
-            return self._send(404, {"error": "Not found"})
+            return self._dispatch_authenticated_route(ctx, method, parsed, parts, principal)
         except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError, live_gitlab_ops.LiveGitLabError) as exc:
             return self._send(exc.status_code, {"error": str(exc)})
         except cozystack_driver.DriverCapabilityError as exc:
