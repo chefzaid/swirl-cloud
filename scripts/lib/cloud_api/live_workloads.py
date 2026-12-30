@@ -37,56 +37,39 @@ def _pod_prom_usage_maps(ctx):
         return {}, {}
 
 
-def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
+def _wl_handle_deployment_get(ctx, self, parsed, target_ns, target_dep, sub, actor, role) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    if target_dep.lower() in ("deployment", "deployments", "statefulset", "statefulsets", "daemonset", "daemonsets"):
+        return self._send(200, k8s_client.inspect_workload(target_ns, target_dep, sub))
+    if sub == "rollout":
+        return self._send(200, k8s_client.get_deployment_rollout_status(target_ns, target_dep))
+    if sub == "history":
+        return self._send(200, k8s_client.get_deployment_history(target_ns, target_dep))
+    if sub == "env-keys":
+        cns = (parse_qs(parsed.query).get("compareNamespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.inspect_deployment_env_keys(target_ns, target_dep, compare_namespace=cns))
+    if sub == "errors":
+        q = parse_qs(parsed.query)
+        tail = int(q.get("tail", ["250"])[0] or "250")
+        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+        return self._send(200, k8s_client.analyze_deployment_log_errors(target_ns, target_dep, tail_lines=tail, previous=previous))
+    if sub == "logs":
+        q = parse_qs(parsed.query)
+        tail = int(q.get("tail", ["100"])[0] or "100")
+        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+        res = k8s_client.get_deployment_logs(target_ns, target_dep, tail_lines=tail, previous=previous)
+        plane._record_audit(actor, role, "live.deployment.logs", "cluster", target_ns, f"{target_ns}/{target_dep}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    return False
+
+
+def _wl_handle_deployment_post(ctx, self, target_ns, target_dep, sub, principal) -> bool:
     plane, k8s_client, webhook_transport = ctx.plane, ctx.k8s_client, ctx.webhook_transport
     actor, role = principal["actor"], principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/workloads/changes" and method == "GET":
-        hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
-        return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
-    if parsed.path == "/v1/live/workloads" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        wl_res = k8s_client.list_workloads(namespace=ns)
-        if wl_res.get("available") and wl_res.get("pods"):
-            cpu_map, mem_map = _pod_prom_usage_maps(ctx)
-            for p in wl_res["pods"]:
-                k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
-                if k_np in mem_map:
-                    p["memoryMiB"] = mem_map[k_np]
-                if k_np in cpu_map:
-                    p["cpuMillicores"] = cpu_map[k_np]
-        return self._send(200, wl_res)
-    if len(parts) != 6:
-        return False
-    target_ns, target_dep, sub = parts[3], parts[4], parts[5]
-    if method == "GET":
-        if target_dep.lower() in ("deployment", "deployments", "statefulset", "statefulsets", "daemonset", "daemonsets"):
-            return self._send(200, k8s_client.inspect_workload(target_ns, target_dep, sub))
-        if sub == "rollout":
-            return self._send(200, k8s_client.get_deployment_rollout_status(target_ns, target_dep))
-        if sub == "history":
-            return self._send(200, k8s_client.get_deployment_history(target_ns, target_dep))
-        if sub == "env-keys":
-            cns = (parse_qs(parsed.query).get("compareNamespace", [""])[0] or "").strip() or None
-            return self._send(200, k8s_client.inspect_deployment_env_keys(target_ns, target_dep, compare_namespace=cns))
-        if sub == "errors":
-            q = parse_qs(parsed.query)
-            tail = int(q.get("tail", ["250"])[0] or "250")
-            previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
-            return self._send(200, k8s_client.analyze_deployment_log_errors(target_ns, target_dep, tail_lines=tail, previous=previous))
-        if sub == "logs":
-            q = parse_qs(parsed.query)
-            tail = int(q.get("tail", ["100"])[0] or "100")
-            previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
-            res = k8s_client.get_deployment_logs(target_ns, target_dep, tail_lines=tail, previous=previous)
-            plane._record_audit(actor, role, "live.deployment.logs", "cluster", target_ns, f"{target_ns}/{target_dep}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
-            plane.conn.commit()
-            return self._send(200, res)
-        return False
-    if method != "POST":
-        return False
     if sub == "rollback":
         _require_live_dev_or_admin()
         _check_any_active_freeze(target_ns)
@@ -121,6 +104,34 @@ def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
         plane._record_audit(actor, role, "live.deployment.scale", "cluster", "live", f"{target_ns}/{target_dep}", None, res, "allowed", f"scaled live deployment to {res['replicas']}", None)
         plane.conn.commit()
         return self._send(200, res)
+    return False
+
+
+def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
+    k8s_client = ctx.k8s_client
+    actor, role = principal["actor"], principal["role"]
+    if parsed.path == "/v1/live/workloads/changes" and method == "GET":
+        hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
+        return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
+    if parsed.path == "/v1/live/workloads" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        wl_res = k8s_client.list_workloads(namespace=ns)
+        if wl_res.get("available") and wl_res.get("pods"):
+            cpu_map, mem_map = _pod_prom_usage_maps(ctx)
+            for p in wl_res["pods"]:
+                k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+                if k_np in mem_map:
+                    p["memoryMiB"] = mem_map[k_np]
+                if k_np in cpu_map:
+                    p["cpuMillicores"] = cpu_map[k_np]
+        return self._send(200, wl_res)
+    if len(parts) != 6:
+        return False
+    target_ns, target_dep, sub = parts[3], parts[4], parts[5]
+    if method == "GET":
+        return _wl_handle_deployment_get(ctx, self, parsed, target_ns, target_dep, sub, actor, role)
+    if method == "POST":
+        return _wl_handle_deployment_post(ctx, self, target_ns, target_dep, sub, principal)
     return False
 
 
