@@ -45,8 +45,11 @@ def _file_nonempty(path: str, *, runner=subprocess.run) -> bool:
         return False
 
 
-def collect_live_observed(*, runner=subprocess.run) -> dict:
-    """Inspect all 7 secure-by-default controls read-only from the live host and cluster."""
+_SSHD_PASSWD_RE = re.compile(r"(?im)^passwordauthentication\s+(yes|no)\s*$")
+_AM_RECEIVER_RE = re.compile(r"(?m)^\s*receiver:\s*['\"]?([A-Za-z0-9_-]+)['\"]?\s*$")
+
+
+def _probe_live_mfa_and_ssh(*, runner) -> tuple[bool, bool]:
     # 1. admin-mfa: every enabled platform-admins member has OTP/WebAuthn (via admin-mfa.py status)
     mfa_res = _run([sys.executable, str(_SCRIPT_DIR / "admin-mfa.py"), "status"], runner=runner, timeout=60)
     mfa_lines = [line.strip() for line in mfa_res.stdout.splitlines() if line.strip() and not line.startswith("platform-admins")]
@@ -61,35 +64,30 @@ def collect_live_observed(*, runner=subprocess.run) -> dict:
     sshd_res = _run(sshd_cmd, runner=runner)
     ssh_password_auth = True
     if sshd_res.returncode == 0:
-        m = re.search(r"(?im)^passwordauthentication\s+(yes|no)\s*$", sshd_res.stdout)
+        m = _SSHD_PASSWD_RE.search(sshd_res.stdout)
         if m:
             ssh_password_auth = m.group(1).lower() == "yes"
+    return admin_mfa_ok, ssh_password_auth
 
-    # 3. alert-notifications: Alertmanager active route receiver is not "paused"
+
+def _probe_live_alertmanager(*, runner) -> bool:
     am_res = _run(
         ["kubectl", "--request-timeout=20s", "-n", "infra", "exec", "deploy/alertmanager", "--",
          "wget", "-qO-", "http://127.0.0.1:9093/api/v2/status"],
         runner=runner, timeout=45,
     )
-    alerts_enabled = False
-    if am_res.returncode == 0:
-        try:
-            original = json.loads(am_res.stdout).get("config", {}).get("original", "")
-            # Active notifications when root route does not route solely to receiver: paused
-            m_recv = re.search(r"(?m)^\s*receiver:\s*['\"]?([A-Za-z0-9_-]+)['\"]?\s*$", original)
-            alerts_enabled = bool(m_recv) and m_recv.group(1) != "paused"
-        except ValueError:
-            alerts_enabled = False
+    if am_res.returncode != 0:
+        return False
+    try:
+        original = json.loads(am_res.stdout).get("config", {}).get("original", "")
+        # Active notifications when root route does not route solely to receiver: paused
+        m_recv = _AM_RECEIVER_RE.search(original)
+        return bool(m_recv) and m_recv.group(1) != "paused"
+    except ValueError:
+        return False
 
-    # 4. offsite-backups: /etc/swirl-cloud/backup.env non-empty and verify timer enabled
-    verify_timer = _run(["systemctl", "is-enabled", "swirl-cloud-k3s-backup-verify.timer"], runner=runner)
-    offsite_ok = _file_nonempty("/etc/swirl-cloud/backup.env", runner=runner) and verify_timer.returncode == 0
 
-    # 5. evidence-pack-timer: swirl-cloud-evidence-pack.timer enabled
-    ev_timer = _run(["systemctl", "is-enabled", "swirl-cloud-evidence-pack.timer"], runner=runner)
-    evidence_timer_ok = ev_timer.returncode == 0
-
-    # 6. prod-policy-enforce: ValidatingAdmissionPolicyBinding swirl-cloud-application-workloads has Deny
+def _probe_live_k8s_policies(*, runner) -> tuple[str, bool]:
     vapb_res = _run(
         ["kubectl", "--request-timeout=20s", "get", "validatingadmissionpolicybindings.admissionregistration.k8s.io", "-o", "json"],
         runner=runner, timeout=45,
@@ -97,8 +95,7 @@ def collect_live_observed(*, runner=subprocess.run) -> dict:
     prod_action = "Warn"
     if vapb_res.returncode == 0:
         try:
-            items = json.loads(vapb_res.stdout).get("items", [])
-            for item in items:
+            for item in json.loads(vapb_res.stdout).get("items", []):
                 spec = item.get("spec") or {}
                 if spec.get("policyName") == "swirl-cloud-application-workloads":
                     actions = spec.get("validationActions") or []
@@ -109,7 +106,6 @@ def collect_live_observed(*, runner=subprocess.run) -> dict:
         except ValueError:
             pass
 
-    # 7. app-egress-restricted: default-deny egress NetworkPolicy present in apps
     np_res = _run(
         ["kubectl", "--request-timeout=20s", "-n", "apps", "get", "networkpolicies.networking.k8s.io", "-o", "json"],
         runner=runner, timeout=45,
@@ -119,13 +115,22 @@ def collect_live_observed(*, runner=subprocess.run) -> dict:
         try:
             for np in json.loads(np_res.stdout).get("items", []):
                 spec = np.get("spec") or {}
-                selector = spec.get("podSelector")
-                ptypes = spec.get("policyTypes") or []
-                if selector == {} and "Egress" in ptypes and not spec.get("egress"):
+                if spec.get("podSelector") == {} and "Egress" in (spec.get("policyTypes") or []) and not spec.get("egress"):
                     app_egress_ok = True
                     break
         except ValueError:
             pass
+    return prod_action, app_egress_ok
+
+
+def collect_live_observed(*, runner=subprocess.run) -> dict:
+    """Inspect all 7 secure-by-default controls read-only from the live host and cluster."""
+    admin_mfa_ok, ssh_password_auth = _probe_live_mfa_and_ssh(runner=runner)
+    alerts_enabled = _probe_live_alertmanager(runner=runner)
+    verify_timer = _run(["systemctl", "is-enabled", "swirl-cloud-k3s-backup-verify.timer"], runner=runner)
+    offsite_ok = _file_nonempty("/etc/swirl-cloud/backup.env", runner=runner) and verify_timer.returncode == 0
+    evidence_timer_ok = _run(["systemctl", "is-enabled", "swirl-cloud-evidence-pack.timer"], runner=runner).returncode == 0
+    prod_action, app_egress_ok = _probe_live_k8s_policies(runner=runner)
 
     return {
         "admin-mfa": admin_mfa_ok,
