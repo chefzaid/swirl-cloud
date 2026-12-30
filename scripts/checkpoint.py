@@ -345,9 +345,7 @@ def plan_rollback(checkpoint, namespaces=None):
     }
 
 
-def execute_rollback(plan, timeout=900, resume_argocd=False):
-    """Clone every checkpoint snapshot first, then pause Argo CD, scale down, swap PVs (Retain), and scale up."""
-    # Phase 1: pre-clone every VolumeSnapshot BEFORE pausing Argo CD or stopping live pods.
+def _clone_snapshot_pvcs(plan, timeout):
     cloned = []
     for vol in plan["volumes"]:
         ns, clone_name = vol["namespace"], vol["cloneClaim"]
@@ -362,16 +360,11 @@ def execute_rollback(plan, timeout=900, resume_argocd=False):
                 "storageClassName": vol["storageClass"],
                 "accessModes": vol["accessModes"],
                 "resources": {"requests": {"storage": vol["storage"]}},
-                "dataSource": {
-                    "apiGroup": "snapshot.storage.k8s.io",
-                    "kind": "VolumeSnapshot",
-                    "name": vol["snapshot"],
-                },
+                "dataSource": {"apiGroup": "snapshot.storage.k8s.io", "kind": "VolumeSnapshot", "name": vol["snapshot"]},
             },
         }
         run("kubectl", REQUEST_TIMEOUT, "apply", "-f", "-", stdin=json.dumps(clone_pvc))
         cloned.append(vol)
-
     for vol in cloned:
         ns, clone_name = vol["namespace"], vol["cloneClaim"]
 
@@ -381,7 +374,37 @@ def execute_rollback(plan, timeout=900, resume_argocd=False):
 
         vol["restoredVolume"] = wait_for(f"Clone PVC {ns}/{clone_name}", is_bound, timeout)
 
-    # Phase 2: pause automated Argo CD sync on affected applications.
+
+def _rebind_volume_to_restored_pv(vol):
+    ns, claim_name = vol["namespace"], vol["claim"]
+    old_pv, new_pv = vol["oldVolume"], vol["restoredVolume"]
+    for pv_name in (old_pv, new_pv):
+        run("kubectl", REQUEST_TIMEOUT, "patch", "pv", pv_name, "--type=merge",
+            "-p", '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}')
+    run("kubectl", REQUEST_TIMEOUT, "-n", ns, "delete", "pvc", vol["cloneClaim"])
+    run("kubectl", REQUEST_TIMEOUT, "-n", ns, "delete", "pvc", claim_name)
+    run("kubectl", REQUEST_TIMEOUT, "patch", "pv", new_pv, "--type=merge", "-p", '{"spec":{"claimRef":null}}')
+    meta = {"name": claim_name, "namespace": ns}
+    if vol["labels"]:
+        meta["labels"] = vol["labels"]
+    rebound = {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": meta,
+        "spec": {
+            "storageClassName": vol["storageClass"],
+            "accessModes": vol["accessModes"],
+            "volumeName": new_pv,
+            "resources": {"requests": {"storage": vol["storage"]}},
+        },
+    }
+    run("kubectl", REQUEST_TIMEOUT, "apply", "-f", "-", stdin=json.dumps(rebound))
+
+
+def execute_rollback(plan, timeout=900, resume_argocd=False):
+    """Clone every checkpoint snapshot first, then pause Argo CD, scale down, swap PVs (Retain), and scale up."""
+    _clone_snapshot_pvcs(plan, timeout)
+
     paused_apps = []
     for app in plan["argocdApps"]:
         if app.get("automated") is not None:
@@ -389,13 +412,11 @@ def execute_rollback(plan, timeout=900, resume_argocd=False):
                 "--type=json", "-p", '[{"op":"remove","path":"/spec/syncPolicy/automated"}]')
             paused_apps.append(app)
 
-    # Phase 3: scale down referencing workloads.
     scaled = [w for w in plan["workloads"] if w["replicas"] > 0]
     for w in scaled:
         run("kubectl", REQUEST_TIMEOUT, "-n", w["namespace"], "scale", w["kind"], w["name"], "--replicas=0")
 
     try:
-        # Wait until pods mounting any target PVC have terminated so volumes detach cleanly.
         target_claims = {(v["namespace"], v["claim"]) for v in plan["volumes"]}
         for ns in sorted({v["namespace"] for v in plan["volumes"]}):
             claims_in_ns = {c for n, c in target_claims if n == ns}
@@ -410,39 +431,13 @@ def execute_rollback(plan, timeout=900, resume_argocd=False):
 
             wait_for(f"Pods in {ns} mounting target claims to stop", pods_stopped, timeout)
 
-        # Phase 4: protect both old and restored PVs with Retain, then rebind live PVC to restored PV.
         for vol in plan["volumes"]:
-            ns, claim_name = vol["namespace"], vol["claim"]
-            old_pv, new_pv = vol["oldVolume"], vol["restoredVolume"]
-            for pv_name in (old_pv, new_pv):
-                run("kubectl", REQUEST_TIMEOUT, "patch", "pv", pv_name, "--type=merge",
-                    "-p", '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}')
-            run("kubectl", REQUEST_TIMEOUT, "-n", ns, "delete", "pvc", vol["cloneClaim"])
-            run("kubectl", REQUEST_TIMEOUT, "-n", ns, "delete", "pvc", claim_name)
-            run("kubectl", REQUEST_TIMEOUT, "patch", "pv", new_pv, "--type=merge",
-                "-p", '{"spec":{"claimRef":null}}')
-            meta = {"name": claim_name, "namespace": ns}
-            if vol["labels"]:
-                meta["labels"] = vol["labels"]
-            rebound = {
-                "apiVersion": "v1",
-                "kind": "PersistentVolumeClaim",
-                "metadata": meta,
-                "spec": {
-                    "storageClassName": vol["storageClass"],
-                    "accessModes": vol["accessModes"],
-                    "volumeName": new_pv,
-                    "resources": {"requests": {"storage": vol["storage"]}},
-                },
-            }
-            run("kubectl", REQUEST_TIMEOUT, "apply", "-f", "-", stdin=json.dumps(rebound))
+            _rebind_volume_to_restored_pv(vol)
     finally:
-        # Phase 5: always restore original workload replica counts.
         for w in scaled:
             run("kubectl", REQUEST_TIMEOUT, "-n", w["namespace"], "scale", w["kind"], w["name"],
                 f"--replicas={w['replicas']}")
 
-    # Phase 6: resume Argo CD auto-sync only if explicitly requested.
     if resume_argocd:
         for app in paused_apps:
             patch = json.dumps({"spec": {"syncPolicy": {"automated": app["automated"]}}})
