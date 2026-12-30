@@ -5,6 +5,7 @@ calculator, EN/FR/DE Keycloak theme overrides, and reseller margin calculator (T
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import math
 import re
 
@@ -216,11 +217,9 @@ def ensure_branding_schema(plane) -> None:
 
 
 def apply_runtime_branding(plane, spec: dict, *, actor: str = "admin") -> dict:
-    import datetime as _dt  # noqa: PLC0415
-
     compiled = compile_partner_branding(spec)
     ensure_branding_schema(plane)
-    now_s = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_s = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     primary = str(spec.get("primaryColor", "#0F4C81")).strip()
     accent = str(spec.get("accentColor", "#1B7A6E")).strip()
     plane.conn.execute(
