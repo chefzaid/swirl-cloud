@@ -665,6 +665,23 @@ def _exec_sovereignty_scorecard(ctx, self):
     return self._send(200, {"available": bool(k8s_client.available or prom_base), "generatedAt": ts_iso, "overallScore": overall_sc, "grade": grade, "pillars": pillars})
 
 
+def _parse_pipeline_durations(pls: list[dict]) -> list[float]:
+    durs = []
+    for p in pls:
+        if p.get("status") not in ("success", "failed") or not p.get("createdAt") or not p.get("updatedAt"):
+            continue
+        try:
+            t_end = datetime.fromisoformat(str(p["updatedAt"]).replace("Z", "+00:00"))
+            t_start = datetime.fromisoformat(str(p["createdAt"]).replace("Z", "+00:00"))
+            sec = (t_end - t_start).total_seconds()
+            if 0 < sec < 86400:
+                durs.append(sec)
+        except ValueError:
+            pass
+    durs.sort()
+    return durs
+
+
 def _compute_dora_ci_metrics(gl_client):
     pls = []
     if gl_client.available:
@@ -678,16 +695,7 @@ def _compute_dora_ci_metrics(gl_client):
     cfr_pct = round((pl_fail / pl_done) * 100.0, 1) if pl_done > 0 else 0.0
     cfr_tier = "Elite" if cfr_pct <= 5.0 else ("High" if cfr_pct <= 15.0 else ("Medium" if cfr_pct <= 30.0 else "Low"))
 
-    durs = []
-    for p in pls:
-        if p.get("status") in ("success", "failed") and p.get("createdAt") and p.get("updatedAt"):
-            try:
-                sec = (datetime.fromisoformat(str(p["updatedAt"]).replace("Z", "+00:00")) - datetime.fromisoformat(str(p["createdAt"]).replace("Z", "+00:00"))).total_seconds()
-                if 0 < sec < 86400:
-                    durs.append(sec)
-            except ValueError:
-                pass
-    durs.sort()
+    durs = _parse_pipeline_durations(pls)
     avg_ci_s = round(sum(durs) / len(durs), 1) if durs else None
     p95_ci_s = round(durs[int(0.95 * (len(durs) - 1))], 1) if durs else None
     lt_tier = "Elite" if (avg_ci_s is not None and avg_ci_s < 3600) else ("High" if (avg_ci_s is not None and avg_ci_s < 86400) else "Medium")
@@ -1103,22 +1111,30 @@ def _stat_readiness_summary(ctx, self, parsed, principal):
     })
 
 
+def _hm_row(cid: str, name: str, ok: bool, detail: str, *, fail_status: str = "degraded") -> dict:
+    return {"id": cid, "name": name, "status": "operational" if ok else fail_status, "detail": detail}
+
+
 def _build_health_matrix_components(ctx, cnt_hm: dict, argo_hm: list, argo_bad: int, lh_hm: dict) -> list[dict]:
     vault_un = _safe_prom_scalar(ctx, "vault_core_unsealed")
     es_col = _safe_prom_scalar(ctx, "elasticsearch_cluster_health_status{color='green'}")
     pg_up = _safe_prom_scalar(ctx, "pg_up")
     prom_down = _safe_prom_scalar(ctx, "count(up == 0)")
+    k3s_ok = cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")
+    vault_ok = ctx.vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")
+    argo_status = "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown")
+    lh_status = "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded")
     return [
-        {"id": "k3s", "name": "K3s Control Plane & Nodes", "status": "operational" if (cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")) else "degraded", "detail": f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"},
-        {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown"), "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
-        {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets", "status": "operational" if (ctx.vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")) else "degraded", "detail": f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"},
-        {"id": "keycloak", "name": "Keycloak OIDC & SSO", "status": "operational" if ctx.kc_client.available else "unknown", "detail": "OIDC ForwardAuth active" if ctx.kc_client.available else "Not configured"},
-        {"id": "gitlab", "name": "GitLab CI & OCI Registry", "status": "operational" if ctx.gl_client.available else "unknown", "detail": "GitOps & Container Registry connected" if ctx.gl_client.available else "Not configured"},
-        {"id": "storage", "name": "Longhorn Distributed Storage", "status": "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded"), "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
-        {"id": "datastores", "name": "PostgreSQL & Redis", "status": "operational" if (pg_up is None or pg_up >= 1.0) else "outage", "detail": "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active"},
-        {"id": "logging", "name": "Elasticsearch & Fluent Bit", "status": "operational" if (es_col is None or es_col >= 1.0) else "degraded", "detail": "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"},
-        {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(ctx.prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
-        {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if ctx.k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
+        _hm_row("k3s", "K3s Control Plane & Nodes", k3s_ok, f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"),
+        {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": argo_status, "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
+        _hm_row("vault-eso", "Vault KMS & ExternalSecrets", vault_ok, f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"),
+        _hm_row("keycloak", "Keycloak OIDC & SSO", ctx.kc_client.available, "OIDC ForwardAuth active" if ctx.kc_client.available else "Not configured", fail_status="unknown"),
+        _hm_row("gitlab", "GitLab CI & OCI Registry", ctx.gl_client.available, "GitOps & Container Registry connected" if ctx.gl_client.available else "Not configured", fail_status="unknown"),
+        {"id": "storage", "name": "Longhorn Distributed Storage", "status": lh_status, "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
+        _hm_row("datastores", "PostgreSQL & Redis", pg_up is None or pg_up >= 1.0, "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active", fail_status="outage"),
+        _hm_row("logging", "Elasticsearch & Fluent Bit", es_col is None or es_col >= 1.0, "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"),
+        _hm_row("observability", "Prometheus & Alertmanager", bool(ctx.prom_base) and (prom_down is None or prom_down == 0), f"{int(prom_down or 0)} scrape target(s) down"),
+        _hm_row("ingress", "Traefik HTTPS & TLS 1.3 Edge", ctx.k8s_client.available, "TLS 1.3 origin + zero-trust NetworkPolicies", fail_status="unknown"),
     ]
 
 
