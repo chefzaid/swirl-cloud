@@ -816,6 +816,23 @@ function _openArgocdRollbackModal(app) {
   ]);
 }
 
+function _renderArgocdOpenMrsCard(slot) {
+  if (!(state.me && state.me.live_gitlab)) return;
+  const mrSlot = cardSub(t("loading"));
+  slot.appendChild(cardBox(cardHeader("Live Open GitLab Merge Requests", null, cellPill("LIVE GITLAB", "ok")), mrSlot));
+  apiGet("/v1/live/gitlab/merge-requests?state=opened").then((res) => {
+    const mrs = res.mergeRequests || [];
+    mrSlot.textContent = "";
+    mrSlot.appendChild(mrs.length ? buildTable(["MR", "Title", "Branch", "Author", "Updated"], mrs.map((m) => [
+      cellMono(`!${m.iid}`),
+      cellStrong(m.title),
+      cellMono(`${m.sourceBranch} → ${m.targetBranch}`),
+      m.author || "—",
+      formatDate(m.updatedAt),
+    ])) : cardSub("No open Merge Requests in the GitLab group."));
+  }).catch((e) => { mrSlot.textContent = ""; mrSlot.appendChild(renderActionableError(e)); });
+}
+
 async function renderLiveTabArgocd(slot, ctx) {
   const { summary, workloads, argo, backups, c } = ctx;
   const apps = argo.applications || [];
@@ -858,22 +875,7 @@ async function renderLiveTabArgocd(slot, ctx) {
       (a.history && a.history.length > 1) ? btnSm("Rollback", () => _openArgocdRollbackModal(a)) : null,
     ),
   ]))));
-  if (state.me && state.me.live_gitlab) {
-    const mrSlot = cardSub(t("loading"));
-    slot.appendChild(cardBox(cardHeader("Live Open GitLab Merge Requests", null, cellPill("LIVE GITLAB", "ok")), mrSlot));
-    apiGet("/v1/live/gitlab/merge-requests?state=opened").then((res) => {
-      const mrs = res.mergeRequests || [];
-      mrSlot.textContent = "";
-      mrSlot.appendChild(mrs.length ? buildTable(["MR", "Title", "Branch", "Author", "Updated"], mrs.map((m) => [
-        cellMono(`!${m.iid}`),
-        cellStrong(m.title),
-        cellMono(`${m.sourceBranch} → ${m.targetBranch}`),
-        m.author || "—",
-        formatDate(m.updatedAt),
-      ])) : cardSub("No open Merge Requests in the GitLab group."));
-    }).catch((e) => { mrSlot.textContent = ""; mrSlot.appendChild(renderActionableError(e)); });
-  }
-  return;
+  _renderArgocdOpenMrsCard(slot);
 }
 
 async function renderLiveTabDbAccess(slot, ctx) {
