@@ -408,6 +408,23 @@ def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
     return meta
 
 
+def _load_trust_config(config_path: str) -> dict | None:
+    p = Path(config_path)
+    if p.is_symlink():
+        print(f"ERROR: Refusing symlinked config file: {p}", file=sys.stderr)
+        return None
+    try:
+        raw = p.read_text(encoding="utf-8")
+        cfg = json.loads(raw) if p.suffix.lower() == ".json" else yaml.safe_load(raw)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"ERROR: Failed to read config {p}: {exc}", file=sys.stderr)
+        return None
+    if not isinstance(cfg, dict):
+        print(f"ERROR: Config {p} must be a mapping", file=sys.stderr)
+        return None
+    return cfg
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", help="JSON or YAML trust page configuration file")
@@ -438,18 +455,8 @@ def main():
 
     cfg = {}
     if args.config:
-        p = Path(args.config)
-        if p.is_symlink():
-            print(f"ERROR: Refusing symlinked config file: {p}", file=sys.stderr)
-            return 1
-        try:
-            raw = p.read_text(encoding="utf-8")
-            cfg = json.loads(raw) if p.suffix.lower() == ".json" else yaml.safe_load(raw)
-        except (OSError, ValueError, yaml.YAMLError) as exc:
-            print(f"ERROR: Failed to read config {p}: {exc}", file=sys.stderr)
-            return 1
-        if not isinstance(cfg, dict):
-            print(f"ERROR: Config {p} must be a mapping", file=sys.stderr)
+        cfg = _load_trust_config(args.config)
+        if cfg is None:
             return 1
     if args.live:
         for k, v in collect_live_trust_metadata().items():
