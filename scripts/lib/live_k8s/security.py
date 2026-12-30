@@ -650,19 +650,21 @@ class SecurityMixin:
             "pullSecrets": rows[:60],
         })
 
-    def audit_externalsecrets_stores(self) -> dict[str, Any]:
-        """Group ExternalSecrets by SecretStore/ClusterSecretStore reference, refreshInterval, and creationPolicy."""
+    def _fetch_externalsecrets_raw(self, **defaults: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "stores": []}
-        raw = None
-        for ep in ("/apis/external-secrets.io/v1/externalsecrets", "/apis/external-secrets.io/v1beta1/externalsecrets"):
+            return None, {"available": False, "reason": self.disabled_reason, **defaults}
+        for ver in ("v1", "v1beta1"):
             try:
-                raw = self._request("GET", ep)
-                break
+                return self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets"), None
             except Exception:
                 continue
-        if raw is None:
-            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "stores": []}
+        return None, {"available": False, "reason": "ExternalSecrets API unavailable", **defaults}
+
+    def audit_externalsecrets_stores(self) -> dict[str, Any]:
+        """Group ExternalSecrets by SecretStore/ClusterSecretStore reference, refreshInterval, and creationPolicy."""
+        raw, err = self._fetch_externalsecrets_raw(summary={}, stores=[])
+        if err is not None:
+            return err
         st_map: dict[tuple[str, str], dict[str, Any]] = {}
         tot = synced_c = 0
         for es in (raw.get("items") or []):
@@ -697,17 +699,9 @@ class SecurityMixin:
 
     def audit_externalsecrets_refresh_intervals(self) -> dict[str, Any]:
         """Audit ExternalSecret refreshInterval cadences and creationPolicy hygiene across cluster namespaces."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byInterval": []}
-        raw = None
-        for ver in ("v1", "v1beta1"):
-            try:
-                raw = self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets")
-                break
-            except Exception:
-                continue
-        if raw is None:
-            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "byInterval": []}
+        raw, err = self._fetch_externalsecrets_raw(summary={}, byInterval=[])
+        if err is not None:
+            return err
         iv_map: dict[str, dict[str, int]] = {}
         tot = owner_pol = manual_zero = 0
         for es in (raw.get("items") or []):
@@ -739,17 +733,9 @@ class SecurityMixin:
 
     def audit_externalsecrets_sync_errors(self) -> dict[str, Any]:
         """Live ExternalSecret Ready/SecretSynced condition triage across all namespaces."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "externalSecrets": []}
-        raw = None
-        for ver in ("v1", "v1beta1"):
-            try:
-                raw = self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets")
-                break
-            except Exception:
-                continue
-        if raw is None:
-            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "externalSecrets": []}
+        raw, err = self._fetch_externalsecrets_raw(summary={}, externalSecrets=[])
+        if err is not None:
+            return err
         rows: list[dict[str, Any]] = []
         synced = failing = 0
         for es in (raw.get("items") or []):
