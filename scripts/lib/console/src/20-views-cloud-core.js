@@ -1157,52 +1157,151 @@ async function renderPeerings(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+function _openEnrollHostModal() {
+  const nameIn = el("input", { type: "text", placeholder: "hv-eu-west-01" });
+  const regSel = el("select", null, ...Object.keys(state.regions).map((r) => optEl(r, r)));
+  const cpuIn = el("input", { type: "number", value: "32" });
+  const memIn = el("input", { type: "number", value: "131072" });
+  const diskIn = el("input", { type: "number", value: "2000" });
+  const errSlot = el("div");
+  openModal("Enroll Hypervisor Host", el("div", null,
+    errSlot,
+    formRow(formField("Host Name", nameIn), formField("EU Region", regSel)),
+    formRow(formField("Total vCPU", cpuIn), formField("Total RAM (MiB)", memIn), formField("Total Disk (GiB)", diskIn)),
+  ), [
+    btn(t("cancel"), closeModal),
+    btn("Enroll", async () => {
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", "/hosts", {
+          name: nameIn.value.trim(), region: regSel.value || "eu-west-1",
+          total_vcpu: Number(cpuIn.value), total_memory_mib: Number(memIn.value), total_disk_gib: Number(diskIn.value),
+        });
+        closeModal();
+        toast(`Host ${nameIn.value.trim()} enrolled`, "ok");
+        renderView();
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+function _renderLiveNodesCard(slot, liveSum, liveCap, livePost) {
+  if (!(liveSum && liveSum.available && (liveSum.nodes || []).length)) return;
+  const ct = (liveCap && liveCap.totals) || {};
+  const hw = (livePost && livePost.hardware) || {};
+  const nvmes = hw.nvmeDevices || [];
+  slot.appendChild(cardMb(
+    cardHeader(
+      `Live Bare-Metal Kubernetes Cluster Nodes (${liveSum.nodes.length})`,
+      `Headroom: ${ct.headroomStatus || "—"} · CPU ${ct.requestedCpuCores ?? "—"}/${ct.allocatableCpuCores ?? "—"}c (${ct.cpuRequestPct ?? "—"}%) · RAM ${ct.requestedMemoryGiB ?? "—"}/${ct.allocatableMemoryGiB ?? "—"} GiB (${ct.memoryRequestPct ?? "—"}%) · Pods ${ct.activePods ?? "—"}/${ct.allocatablePods ?? "—"}`,
+      pageActions(
+        cellPill(nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s", "ok"),
+        btnSm("Open Node & Hardware Telemetry", () => { state.liveTab = "nodes"; navigate("live-cluster"); }),
+      ),
+    ),
+    buildTable(["Node", "Status", "K3s Version", "OS / Kernel", "Arch", "Allocatable Capacity", "Lynis / Firewall"], liveSum.nodes.map((n) => [
+      cellMono(n.name, true), cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"),
+      cellMono(n.kubeletVersion || "—"), n.osImage || "—", n.arch || "—", `${n.cpu} CPU · ${n.memory}`,
+      hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)}/100 · ${hw.hostFirewallActive ? "FW Active" : "FW Check"}` : "—",
+    ])),
+  ));
+}
+
+function _renderClusterGovernanceCard(slot, liveGov) {
+  if (!(liveGov && liveGov.available)) return;
+  const pcs = liveGov.priorityClasses || [];
+  const pdbs = liveGov.podDisruptionBudgets || [];
+  const lrs = liveGov.limitRanges || [];
+  const scs = liveGov.storageClasses || [];
+  if (!pcs.length && !pdbs.length && !scs.length) return;
+  const gs = liveGov.summary || {};
+  slot.appendChild(cardMb(
+    cardHeader(
+      "Live Cluster Scheduling Governance, Disruption Guards & Storage Classes",
+      `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`,
+      btnSm("Export Governance CSV", () => downloadCsv("swirl-cluster-governance.csv", ["Category", "Namespace", "Name", "ValueOrSpec", "StatusOrCount"], [
+        ...pcs.map((p) => ["PriorityClass", "cluster", p.name, String(p.value), `${p.activePods} pods (${p.preemptionPolicy})`]),
+        ...pdbs.map((p) => ["PodDisruptionBudget", p.namespace, p.name, `min=${p.minAvailable ?? "—"} maxUnavail=${p.maxUnavailable ?? "—"}`, `${p.currentHealthy}/${p.desiredHealthy} healthy, ${p.disruptionsAllowed} allowed`]),
+        ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
+      ])),
+    ),
+    pcs.length ? el("div", { style: "margin-bottom:12px" },
+      el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }),
+      buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
+        cellMono(p.name, true),
+        el("span", { class: `pill ${p.value >= 500000 ? "pill-info" : (p.value < 0 ? "pill-muted" : "pill-ok")} mono`, text: String(p.value) }),
+        p.preemptionPolicy, cellMono(String(p.activePods)),
+      ])),
+    ) : null,
+    pdbs.length ? el("div", { style: "margin-bottom:12px" },
+      el("h4", { style: "margin:0 0 6px", text: `PodDisruptionBudgets (${pdbs.length})` }),
+      buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
+        cellPillMono(p.namespace), cellMono(p.name, true),
+        cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
+        `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
+      ])),
+    ) : null,
+    scs.length ? el("div", { style: "margin-bottom:10px" },
+      el("h4", { style: "margin:0 0 6px", text: `StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})` }),
+      buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
+        el("div", { style: "display:flex;gap:6px;align-items:center" }, cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
+        cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
+        cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
+        cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
+      ])),
+    ) : null,
+    lrs.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, ...lrs.map((lr) => {
+      const first = (lr.limits && lr.limits[0]) || {};
+      const defLim = Object.entries(first.default || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+      const defReq = Object.entries(first.defaultRequest || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+      return cellPillMono(`LimitRange ${lr.namespace}/${lr.name}: req(${defReq || "—"}) lim(${defLim || "—"})`);
+    })) : null,
+  ));
+}
+
+function _renderHostHardwareCard(slot, liveStor) {
+  if (!(liveStor && liveStor.available)) return;
+  const fss = liveStor.filesystems || [];
+  const nvs = liveStor.nvmeDrives || [];
+  if (!fss.length && !nvs.length) return;
+  const ss = liveStor.summary || {};
+  const th = liveStor.thermals || {};
+  slot.appendChild(cardMb(
+    cardHeader(
+      `Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals`,
+      `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}`,
+      btnSm("Export Hardware CSV", () => downloadCsv("swirl-host-storage-hardware.csv", ["Kind", "Node", "DeviceOrMount", "Detail", "UsedOrWearPct", "Extra"], [
+        ...fss.map((f) => ["Filesystem", f.node, f.mountpoint, `${f.device} (${f.fstype})`, String(f.usedPct), `${f.usedGiB}/${f.sizeGiB} GiB`]),
+        ...nvs.map((n) => ["NVMe", n.node, n.device, `${n.model} fw=${n.firmware}`, String(n.wearPct ?? ""), `R=${n.readMBs}MB/s W=${n.writeMBs}MB/s`]),
+      ])),
+    ),
+    fss.length ? el("div", { style: "margin-bottom:12px" }, buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
+      cellMono(f.node), cellMono(f.mountpoint, true), cellMonoMd(`${f.device} (${f.fstype})`),
+      cellMono(`${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)`),
+      el("span", { class: `pill ${f.usedPct >= 85 ? "pill-err" : (f.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${f.usedPct}%` }),
+    ]))) : null,
+    nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
+      cellMono(`/dev/${n.device}`, true),
+      el("div", null, el("div", { text: n.model || "—" }), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
+      cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
+      n.wearPct != null ? el("span", { class: `pill ${n.wearPct >= 80 ? "pill-err" : (n.wearPct >= 50 ? "pill-warn" : "pill-ok")} mono`, text: `${n.wearPct}% used (${n.remainingLifePct}% left)` }) : "—",
+      cellMono(`R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s`),
+    ])) : null,
+  ));
+}
+
 async function renderHosts(container) {
   container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [
     btnSm("Sync Cluster Nodes", async () => {
-        try {
-          const s = await apiRequest("POST", "/sync/run", {});
-          const n = s.nodes || {};
-          toast(`Synced ${n.nodes || 0} Kubernetes node(s) (${n.enrolled || 0} enrolled, ${n.updated || 0} updated)`, "ok");
-          await refreshCoreData();
-          renderView();
-        } catch (e) { toast(String(e.message || e), "err"); }
-      }),
-    btn("+ Enroll Host", () => {
-        const nameIn = el("input", { type: "text", placeholder: "hv-eu-west-01" });
-        const regSel = el("select", null, ...Object.keys(state.regions).map((r) => optEl(r, r)));
-        const cpuIn = el("input", { type: "number", value: "32" });
-        const memIn = el("input", { type: "number", value: "131072" });
-        const diskIn = el("input", { type: "number", value: "2000" });
-        const errSlot = el("div");
-        openModal("Enroll Hypervisor Host", el("div", null,
-          errSlot,
-          formRow(formField("Host Name", nameIn), formField("EU Region", regSel)),
-          formRow(formField("Total vCPU", cpuIn), formField("Total RAM (MiB)", memIn), formField("Total Disk (GiB)", diskIn)),
-        ), [
-          el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-          el("button", {
-            class: "btn btn-primary",
-            type: "button",
-            text: "Enroll",
-            onclick: async () => {
-              errSlot.textContent = "";
-              try {
-                await apiRequest("POST", "/hosts", {
-                  name: nameIn.value.trim(),
-                  region: regSel.value || "eu-west-1",
-                  total_vcpu: Number(cpuIn.value),
-                  total_memory_mib: Number(memIn.value),
-                  total_disk_gib: Number(diskIn.value),
-                });
-                closeModal();
-                toast(`Host ${nameIn.value.trim()} enrolled`, "ok");
-                renderView();
-              } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-            },
-          }),
-        ]);
-      }, "btn btn-primary"),
+      try {
+        const s = await apiRequest("POST", "/sync/run", {});
+        const n = s.nodes || {};
+        toast(`Synced ${n.nodes || 0} Kubernetes node(s) (${n.enrolled || 0} enrolled, ${n.updated || 0} updated)`, "ok");
+        await refreshCoreData();
+        renderView();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }),
+    btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary"),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -1217,124 +1316,30 @@ async function renderHosts(container) {
     ]);
     const items = data.items || [];
     slot.textContent = "";
-    if (liveSum && liveSum.available && (liveSum.nodes || []).length) {
-      const ct = (liveCap && liveCap.totals) || {};
-      const hw = (livePost && livePost.hardware) || {};
-      const nvmes = hw.nvmeDevices || [];
-      slot.appendChild(cardMb(cardHeader(`Live Bare-Metal Kubernetes Cluster Nodes (${liveSum.nodes.length})`, `Headroom: ${ct.headroomStatus || "—"} · CPU ${ct.requestedCpuCores ?? "—"}/${ct.allocatableCpuCores ?? "—"}c (${ct.cpuRequestPct ?? "—"}%) · RAM ${ct.requestedMemoryGiB ?? "—"}/${ct.allocatableMemoryGiB ?? "—"} GiB (${ct.memoryRequestPct ?? "—"}%) · Pods ${ct.activePods ?? "—"}/${ct.allocatablePods ?? "—"}`, pageActions(cellPill(nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s", "ok"), btnSm("Open Node & Hardware Telemetry", () => { state.liveTab = "nodes"; navigate("live-cluster"); }))), buildTable(["Node", "Status", "K3s Version", "OS / Kernel", "Arch", "Allocatable Capacity", "Lynis / Firewall"], liveSum.nodes.map((n) => [
-          cellMono(n.name, true),
-          cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"),
-          cellMono(n.kubeletVersion || "—"),
-          n.osImage || "—",
-          n.arch || "—",
-          `${n.cpu} CPU · ${n.memory}`,
-          hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)}/100 · ${hw.hostFirewallActive ? "FW Active" : "FW Check"}` : "—",
-        ]))));
-    }
+    _renderLiveNodesCard(slot, liveSum, liveCap, livePost);
     slot.appendChild(cardMb(cardHeader("Multi-Node Production Cutover & Operator Substrate Kits", null, cellPill("Declarative · Idempotent · Flannel-Safe")), buildTable(["Kit", "Enables", "Command"], [
-        [cellStrong("IaaS Operator Substrate"), "CNPG, COSI, KubeVirt, CDI, MetalLB, ClickHouse, Kamaji, CAPI, Kueue", btnSm("Copy --status", () => copyText("bash scripts/reconcile-iaas-substrate.sh --status", "Substrate status CLI"))],
-        [cellStrong("Multi-Node SDN / Storage / MicroVM"), "Kube-OVN VPC (17/17 kinds), LINSTOR/DRBD, Kata microVM, MetalLB Dual-Stack, HA CNPG", btnSm("Copy --dry-run", () => copyText("bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha", "Multi-node cutover CLI"))],
-      ])));
-    if (liveGov && liveGov.available && ((liveGov.priorityClasses || []).length || (liveGov.podDisruptionBudgets || []).length || (liveGov.storageClasses || []).length)) {
-      const gs = liveGov.summary || {};
-      const pcs = liveGov.priorityClasses || [];
-      const pdbs = liveGov.podDisruptionBudgets || [];
-      const lrs = liveGov.limitRanges || [];
-      const scs = liveGov.storageClasses || [];
-      slot.appendChild(cardMb(cardHeader("Live Cluster Scheduling Governance, Disruption Guards & Storage Classes", `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`, btnSm("Export Governance CSV", () => downloadCsv(
-              "swirl-cluster-governance.csv",
-              ["Category", "Namespace", "Name", "ValueOrSpec", "StatusOrCount"],
-              [
-                ...pcs.map((p) => ["PriorityClass", "cluster", p.name, String(p.value), `${p.activePods} pods (${p.preemptionPolicy})`]),
-                ...pdbs.map((p) => ["PodDisruptionBudget", p.namespace, p.name, `min=${p.minAvailable ?? "—"} maxUnavail=${p.maxUnavailable ?? "—"}`, `${p.currentHealthy}/${p.desiredHealthy} healthy, ${p.disruptionsAllowed} allowed`]),
-                ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
-              ],
-            ))), pcs.length ? el("div", { style: "margin-bottom:12px" },
-          el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }),
-          buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
-            cellMono(p.name, true),
-            el("span", { class: `pill ${p.value >= 500000 ? "pill-info" : (p.value < 0 ? "pill-muted" : "pill-ok")} mono`, text: String(p.value) }),
-            p.preemptionPolicy,
-            cellMono(String(p.activePods)),
-          ])),
-        ) : null, pdbs.length ? el("div", { style: "margin-bottom:12px" },
-          el("h4", { style: "margin:0 0 6px", text: `PodDisruptionBudgets (${pdbs.length})` }),
-          buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
-            cellPillMono(p.namespace),
-            cellMono(p.name, true),
-            cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
-            `${p.currentHealthy} / ${p.desiredHealthy}`,
-            cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
-          ])),
-        ) : null, scs.length ? el("div", { style: "margin-bottom:10px" },
-          el("h4", { style: "margin:0 0 6px", text: `StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})` }),
-          buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
-            el("div", { style: "display:flex;gap:6px;align-items:center" }, cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
-            cellMono(s.provisioner),
-            `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
-            cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
-            cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
-          ])),
-        ) : null, lrs.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
-          ...lrs.map((lr) => {
-            const first = (lr.limits && lr.limits[0]) || {};
-            const defLim = Object.entries(first.default || {}).map(([k, v]) => `${k}=${v}`).join(", ");
-            const defReq = Object.entries(first.defaultRequest || {}).map(([k, v]) => `${k}=${v}`).join(", ");
-            return cellPillMono(`LimitRange ${lr.namespace}/${lr.name}: req(${defReq || "—"}) lim(${defLim || "—"})`);
-          }),
-        ) : null));
-    }
-    if (liveStor && liveStor.available && ((liveStor.filesystems || []).length || (liveStor.nvmeDrives || []).length)) {
-      const ss = liveStor.summary || {};
-      const th = liveStor.thermals || {};
-      const fss = liveStor.filesystems || [];
-      const nvs = liveStor.nvmeDrives || [];
-      slot.appendChild(cardMb(cardHeader(`Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals`, `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}`, btnSm("Export Hardware CSV", () => downloadCsv(
-              "swirl-host-storage-hardware.csv",
-              ["Kind", "Node", "DeviceOrMount", "Detail", "UsedOrWearPct", "Extra"],
-              [
-                ...fss.map((f) => ["Filesystem", f.node, f.mountpoint, `${f.device} (${f.fstype})`, String(f.usedPct), `${f.usedGiB}/${f.sizeGiB} GiB`]),
-                ...nvs.map((n) => ["NVMe", n.node, n.device, `${n.model} fw=${n.firmware}`, String(n.wearPct ?? ""), `R=${n.readMBs}MB/s W=${n.writeMBs}MB/s`]),
-              ],
-            ))), fss.length ? el("div", { style: "margin-bottom:12px" },
-          buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
-            cellMono(f.node),
-            cellMono(f.mountpoint, true),
-            cellMonoMd(`${f.device} (${f.fstype})`),
-            cellMono(`${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)`),
-            el("span", { class: `pill ${f.usedPct >= 85 ? "pill-err" : (f.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${f.usedPct}%` }),
-          ])),
-        ) : null, nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
-          cellMono(`/dev/${n.device}`, true),
-          el("div", null, el("div", { text: n.model || "—" }), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
-          cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
-          n.wearPct != null
-            ? el("span", { class: `pill ${n.wearPct >= 80 ? "pill-err" : (n.wearPct >= 50 ? "pill-warn" : "pill-ok")} mono`, text: `${n.wearPct}% used (${n.remainingLifePct}% left)` })
-            : "—",
-          cellMono(`R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s`),
-        ])) : null));
-    }
+      [cellStrong("IaaS Operator Substrate"), "CNPG, COSI, KubeVirt, CDI, MetalLB, ClickHouse, Kamaji, CAPI, Kueue", btnSm("Copy --status", () => copyText("bash scripts/reconcile-iaas-substrate.sh --status", "Substrate status CLI"))],
+      [cellStrong("Multi-Node SDN / Storage / MicroVM"), "Kube-OVN VPC (17/17 kinds), LINSTOR/DRBD, Kata microVM, MetalLB Dual-Stack, HA CNPG", btnSm("Copy --dry-run", () => copyText("bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha", "Multi-node cutover CLI"))],
+    ])));
+    _renderClusterGovernanceCard(slot, liveGov);
+    _renderHostHardwareCard(slot, liveStor);
     const hvCard = cardBox(cardHeader(`Enrolled KVM / Cozystack Hypervisor Hosts (${items.length})`));
     if (!items.length) {
       hvCard.appendChild(el("div", { class: "empty-state" },
         el("div", { class: "empty-title", text: "No additional KVM/Cozystack hypervisor hosts enrolled yet" }),
         el("div", { class: "empty-desc", text: "Enroll a KVM/Cozystack hypervisor node to schedule live bare-metal VMs alongside the active K3s cluster nodes above." }),
       ));
-      slot.appendChild(hvCard);
-      return;
-    }
-    hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"],
-      items.map((h) => [
-        cellStrong(h.name),
-        `${h.region}/${h.zone}`,
-        cellMono(h.arch),
+    } else {
+      hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"], items.map((h) => [
+        cellStrong(h.name), `${h.region}/${h.zone}`, cellMono(h.arch),
         el("div", null, el("span", { text: `${h.used_vcpu ?? 0}/${h.total_vcpu}` }), meter(h.used_vcpu || 0, h.total_vcpu || 1)),
-        `${h.used_memory_mib ?? 0}/${h.total_memory_mib}`,
-        `${h.used_disk_gib ?? 0}/${h.total_disk_gib}`,
-        statusPill(h.status),
-        pageActions(btnSm(t("drain"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/drain`, {}); toast(`Drained ${h.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }), btn(t("retire"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/retire`, {}); toast(`Retired ${h.name}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger")),
-      ]),
-    ));
+        `${h.used_memory_mib ?? 0}/${h.total_memory_mib}`, `${h.used_disk_gib ?? 0}/${h.total_disk_gib}`, statusPill(h.status),
+        pageActions(
+          btnSm(t("drain"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/drain`, {}); toast(`Drained ${h.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }),
+          btn(t("retire"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/retire`, {}); toast(`Retired ${h.name}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
+        ),
+      ])));
+    }
     slot.appendChild(hvCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
