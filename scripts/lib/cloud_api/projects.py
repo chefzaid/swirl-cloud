@@ -429,52 +429,63 @@ def _proj_packages_rag(ctx, self, method, parsed, parts, principal, org_id, proj
     return False
 
 
-def _proj_snapshots_and_peerings(plane, self, method, parts, principal, org_id, project_id, section) -> bool:
+def _proj_snapshots(plane, self, method, parts, principal, org_id, project_id) -> bool:
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5:
+        if method == "GET":
+            plane._enforce(actor, role, "snapshot.list", org_id, project_id, allowed_actions=allowed_actions)
+            return self._send(200, {"items": plane.list_snapshots(org_id, project_id, actor=actor, role=role)})
+        if method == "POST":
+            plane._enforce(actor, role, "snapshot.create", org_id, project_id, allowed_actions=allowed_actions)
+            body = self._read_json()
+            src = plane.get_resource(body["resource_id"], actor=actor, role=role)
+            if src["org_id"] != org_id or src["project_id"] != project_id:
+                raise cp.NotFoundError("Resource not in project")
+            snap = plane.create_snapshot(
+                body["resource_id"], name=body["name"],
+                retention_days=_strict_int(body, "retention_days", 14), actor=actor, role=role,
+            )
+            return self._send(201, snap)
+    if len(parts) == 7 and parts[6] == "restore" and method == "POST":
+        plane._enforce(actor, role, "snapshot.restore", org_id, project_id, allowed_actions=allowed_actions)
+        snap_id = parts[5]
+        snap_row = plane.conn.execute("SELECT org_id, project_id FROM snapshots WHERE id=?", (snap_id,)).fetchone()
+        if snap_row is None or snap_row["org_id"] != org_id or snap_row["project_id"] != project_id:
+            raise cp.NotFoundError("Snapshot not in project")
+        res, job = plane.restore_snapshot(snap_id, new_name=self._read_json()["name"], actor=actor, role=role)
+        return self._send(202, {"resource": res, "operation": job})
+    return False
+
+
+def _proj_peerings(plane, self, method, parts, principal, org_id, project_id) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5:
+        if method == "GET":
+            return self._send(200, {"items": plane.list_peerings(org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions)})
+        if method == "POST":
+            plane._enforce(actor, role, "peering.request", org_id, project_id, allowed_actions=allowed_actions)
+            body = self._read_json()
+            src = plane.get_resource(body["source_network_id"], actor=actor, role=role)
+            if src["org_id"] != org_id or src["project_id"] != project_id:
+                raise cp.NotFoundError("Source network not in project")
+            peer = plane.request_peering(
+                body["source_network_id"], body["target_network_id"],
+                endpoint_resource_id=body.get("endpoint_resource_id"),
+                endpoint_port=body.get("endpoint_port"), actor=actor, role=role,
+            )
+            return self._send(201, {"peering": peer})
+    if len(parts) == 7 and parts[6] == "approve" and method == "POST":
+        plane._enforce(actor, role, "peering.approve", org_id, project_id, allowed_actions=allowed_actions)
+        approved = plane.approve_peering(parts[5], actor=actor, role=role, approver_org_id=org_id, approver_project_id=project_id)
+        return self._send(200, approved)
+    return False
+
+
+def _proj_snapshots_and_peerings(plane, self, method, parts, principal, org_id, project_id, section) -> bool:
     if section == "snapshots":
-        if len(parts) == 5:
-            if method == "GET":
-                plane._enforce(actor, role, "snapshot.list", org_id, project_id, allowed_actions=allowed_actions)
-                return self._send(200, {"items": plane.list_snapshots(org_id, project_id, actor=actor, role=role)})
-            if method == "POST":
-                plane._enforce(actor, role, "snapshot.create", org_id, project_id, allowed_actions=allowed_actions)
-                body = self._read_json()
-                src = plane.get_resource(body["resource_id"], actor=actor, role=role)
-                if src["org_id"] != org_id or src["project_id"] != project_id:
-                    raise cp.NotFoundError("Resource not in project")
-                snap = plane.create_snapshot(
-                    body["resource_id"], name=body["name"],
-                    retention_days=_strict_int(body, "retention_days", 14), actor=actor, role=role,
-                )
-                return self._send(201, snap)
-        if len(parts) == 7 and parts[6] == "restore" and method == "POST":
-            plane._enforce(actor, role, "snapshot.restore", org_id, project_id, allowed_actions=allowed_actions)
-            snap_id = parts[5]
-            snap_row = plane.conn.execute("SELECT org_id, project_id FROM snapshots WHERE id=?", (snap_id,)).fetchone()
-            if snap_row is None or snap_row["org_id"] != org_id or snap_row["project_id"] != project_id:
-                raise cp.NotFoundError("Snapshot not in project")
-            res, job = plane.restore_snapshot(snap_id, new_name=self._read_json()["name"], actor=actor, role=role)
-            return self._send(202, {"resource": res, "operation": job})
+        return _proj_snapshots(plane, self, method, parts, principal, org_id, project_id)
     if section == "peerings":
-        if len(parts) == 5:
-            if method == "GET":
-                return self._send(200, {"items": plane.list_peerings(org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions)})
-            if method == "POST":
-                plane._enforce(actor, role, "peering.request", org_id, project_id, allowed_actions=allowed_actions)
-                body = self._read_json()
-                src = plane.get_resource(body["source_network_id"], actor=actor, role=role)
-                if src["org_id"] != org_id or src["project_id"] != project_id:
-                    raise cp.NotFoundError("Source network not in project")
-                peer = plane.request_peering(
-                    body["source_network_id"], body["target_network_id"],
-                    endpoint_resource_id=body.get("endpoint_resource_id"),
-                    endpoint_port=body.get("endpoint_port"), actor=actor, role=role,
-                )
-                return self._send(201, {"peering": peer})
-        if len(parts) == 7 and parts[6] == "approve" and method == "POST":
-            plane._enforce(actor, role, "peering.approve", org_id, project_id, allowed_actions=allowed_actions)
-            approved = plane.approve_peering(parts[5], actor=actor, role=role, approver_org_id=org_id, approver_project_id=project_id)
-            return self._send(200, approved)
+        return _proj_peerings(plane, self, method, parts, principal, org_id, project_id)
     return False
 
 
