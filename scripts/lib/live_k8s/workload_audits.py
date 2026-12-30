@@ -8,6 +8,8 @@ from typing import Any
 from urllib.parse import quote
 from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _valid_name, _iter_running_pods, _pct, _ok_resp
 
+_SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
+
 
 class WorkloadAuditsMixin:
     """Read-only Kubernetes workload, CronJob, ConfigMap, and controller audits."""
@@ -1000,7 +1002,6 @@ class WorkloadAuditsMixin:
             return {"available": False, "summary": {}, "images": []}
         rows = []
         counts = {"digest-pinned": 0, "semver": 0, "other-tag": 0, "floating": 0}
-        semver_re = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
         for im in (imgs.get("images") or []):
             ref = str(im.get("image") or "")
             pinned = bool(im.get("digestPinned"))
@@ -1009,7 +1010,7 @@ class WorkloadAuditsMixin:
                 cls = "digest-pinned"
             elif tag.lower() in ("", "latest", "main", "master", "edge", "dev", "nightly"):
                 cls = "floating"
-            elif semver_re.match(tag):
+            elif _SEMVER_TAG_RE.match(tag):
                 cls = "semver"
             else:
                 cls = "other-tag"

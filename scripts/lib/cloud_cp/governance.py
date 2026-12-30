@@ -20,6 +20,9 @@ from cloud_cp.common import (
 )
 
 
+_PROJECT_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}\Z")
+
+
 class GovernanceMixin:
     """Host capacity, quotas, org policies, approvals, freezes, and project directory."""
 
@@ -573,13 +576,12 @@ class GovernanceMixin:
                        environment="dev", default_region="eu-west-1",
                        actor="system", role="owner", allowed_actions=None, now=None):
         """Register or update an organization/project entry for console directory pickers."""
-        slug_re = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}\Z")
-        if not isinstance(org_id, str) or not isinstance(project_id, str) or not slug_re.match(org_id) or not slug_re.match(project_id):
+        if not isinstance(org_id, str) or not isinstance(project_id, str) or not _PROJECT_SLUG_RE.match(org_id) or not _PROJECT_SLUG_RE.match(project_id):
             raise ControlPlaneError("org_id and project_id must match ^[a-z0-9][a-z0-9-]{0,47}$")
         if project_id == "platform":
             raise ControlPlaneError("'platform' is a reserved internal project slug")
         env_clean = str(environment or "dev").strip().lower()
-        if not slug_re.match(env_clean):
+        if not _PROJECT_SLUG_RE.match(env_clean):
             raise ControlPlaneError("environment must be a lowercase slug (e.g. int, uat, prod, dev)")
         import cloud_regions
         if default_region not in cloud_regions.EU_REGIONS:

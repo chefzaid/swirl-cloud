@@ -257,6 +257,9 @@ def collect_canonical_tables() -> dict[str, list[dict[str, object]]]:
         conn.close()
 
 
+_CREATE_TABLE_RE = re.compile(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\"?([a-z0-9_]+)\"?", re.IGNORECASE)
+
+
 def generate_postgres_ddl() -> str:
     """Render the full PostgreSQL 16+ schema across every control-plane module."""
     canonical = collect_canonical_tables()
@@ -273,7 +276,6 @@ def generate_postgres_ddl() -> str:
         PG_MIGRATIONS_TABLE_DDL,
     ]
     seen_tables: set[str] = set()
-    create_tbl_re = re.compile(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\"?([a-z0-9_]+)\"?", re.IGNORECASE)
     for module_name, sql in ALL_SQLITE_SCHEMAS:
         translated = translate_sqlite_ddl_to_postgres(sql)
         kept_stmts: list[str] = []
@@ -281,7 +283,7 @@ def generate_postgres_ddl() -> str:
             stmt_clean = stmt.strip()
             if not stmt_clean:
                 continue
-            m = create_tbl_re.match(stmt_clean)
+            m = _CREATE_TABLE_RE.match(stmt_clean)
             if m:
                 tname = m.group(1).lower()
                 if tname in seen_tables:

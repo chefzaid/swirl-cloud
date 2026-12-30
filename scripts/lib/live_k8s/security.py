@@ -7,6 +7,9 @@ import re
 from typing import Any
 from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_iso_dt, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
+_ENV_SECRET_KEY_RE = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
+_ENV_BENIGN_KEY_RE = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
+
 
 class SecurityMixin:
     """RBAC, ServiceAccount, ExternalSecrets, Trivy, compliance, and privilege audits."""
@@ -547,8 +550,6 @@ class SecurityMixin:
         """Scan Deployments & StatefulSets for secret-like literal env key names (NEVER reads or returns values)."""
         if not self.available:
             return {"available": False, "summary": {}, "workloads": [], "suspiciousLiterals": []}
-        secret_pat = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
-        benign_pat = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
         suspicious = []
         workloads = []
         tot_keys = tot_secret_refs = tot_cm_refs = 0
@@ -577,7 +578,7 @@ class SecurityMixin:
                             w_cmref += 1
                         elif not vf:
                             w_lit += 1
-                            if secret_pat.search(ename) and not benign_pat.search(ename) and str(e.get("value") or "").strip():
+                            if _ENV_SECRET_KEY_RE.search(ename) and not _ENV_BENIGN_KEY_RE.search(ename) and str(e.get("value") or "").strip():
                                 suspicious.append({
                                     "namespace": ns,
                                     "workload": f"{kind_lbl}/{wname}",

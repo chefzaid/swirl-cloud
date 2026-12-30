@@ -8,6 +8,10 @@ from typing import Any
 from urllib.parse import quote
 from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
 
+_CM_DIFF_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
+_CM_PATCH_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
+_CM_KEY_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+
 
 class PlatformMixin:
     """Cluster summary, quotas, ConfigMaps, GitOps/Argo CD, observability, and FinOps operations."""
@@ -211,10 +215,9 @@ class PlatformMixin:
         if not res.get("available"):
             return {"available": False, "summary": {}, "families": []}
         env_map = {"apps-int": "int", "apps-uat": "uat", "apps": "prod", "corp": "corp"}
-        secret_key_re = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
 
         def _safe_val(k: str, v: str) -> str:
-            if secret_key_re.search(k):
+            if _CM_DIFF_SECRET_KEY_RE.search(k):
                 return "***REDACTED***"
             return v[:240]
 
@@ -295,11 +298,10 @@ class PlatformMixin:
             raise LiveK8sError("System trust ConfigMaps cannot be modified", status_code=403)
         if not isinstance(updates, dict) or not updates:
             raise LiveK8sError("Provide a non-empty 'data' map of key updates", status_code=400)
-        secret_key_re = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
         clean_data: dict[str, str | None] = {}
         for k, v in updates.items():
             ks = str(k or "").strip()
-            if not ks or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", ks):
+            if not ks or not _CM_KEY_NAME_RE.fullmatch(ks):
                 raise LiveK8sError(f"Invalid ConfigMap key {ks!r}", status_code=400)
             if v is None:
                 clean_data[ks] = None
@@ -307,7 +309,7 @@ class PlatformMixin:
             vs = str(v)
             if len(vs) > 16384:
                 raise LiveK8sError(f"Value for key {ks!r} exceeds 16 KiB limit", status_code=400)
-            if secret_key_re.search(ks) or contains_secret_value(vs) or vs.startswith(("hvs.", "hvb.", "glpat-", "glrt-", "cfut_")):
+            if _CM_PATCH_SECRET_KEY_RE.search(ks) or contains_secret_value(vs) or vs.startswith(("hvs.", "hvb.", "glpat-", "glrt-", "cfut_")):
                 raise LiveK8sError(
                     f"Refused writing secret-like key or credential material ({ks!r}) into a plaintext ConfigMap — store credentials in Write-Only Vault KV v2 instead.",
                     status_code=400,
