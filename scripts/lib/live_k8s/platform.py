@@ -817,12 +817,7 @@ class PlatformMixin:
                         "status": str(p.get("phase") or "Unknown"),
                         "detail": f"restarts={p.get('restarts', 0)} ready={p.get('ready', False)}",
                     })
-        except Exception:
-            pass
-
-        try:
-            sts = self.list_statefulsets_and_daemonsets()
-            for s in sts.get("statefulsets") or []:
+            for s in wl.get("statefulSets") or []:
                 sns, snm = str(s.get("namespace") or ""), str(s.get("name") or "")
                 if match_fn(f"statefulset {sns} {snm}"):
                     hits.append({
@@ -830,19 +825,19 @@ class PlatformMixin:
                         "status": f"{s.get('readyReplicas', 0)}/{s.get('replicas', 0)}",
                         "detail": (s.get("images") or [""])[0],
                     })
-            for ds in sts.get("daemonsets") or []:
+            for ds in wl.get("daemonSets") or []:
                 dns, dnm = str(ds.get("namespace") or ""), str(ds.get("name") or "")
                 if match_fn(f"daemonset {dns} {dnm}"):
                     hits.append({
                         "kind": "DaemonSet", "namespace": dns, "name": dnm,
-                        "status": f"{ds.get('numberReady', 0)}/{ds.get('desiredNumberScheduled', 0)}",
+                        "status": f"{ds.get('ready', 0)}/{ds.get('desired', 0)}",
                         "detail": (ds.get("images") or [""])[0],
                     })
         except Exception:
             pass
 
         try:
-            for cj in self.list_cronjobs().get("cronjobs") or []:
+            for cj in self.list_cronjobs().get("cronJobs") or []:
                 cns, cnm = str(cj.get("namespace") or ""), str(cj.get("name") or "")
                 if match_fn(f"cronjob {cns} {cnm}"):
                     hits.append({
@@ -904,7 +899,8 @@ class PlatformMixin:
         q = str(query or "").strip().lower()
         cap = max(1, min(300, int(limit or 60)))
         hits: list[dict[str, Any]] = []
-        match_fn = lambda haystack: (not q) or (q in haystack.lower())
+        def match_fn(haystack: str) -> bool:
+            return (not q) or (q in haystack.lower())
 
         self._search_argocd_and_ingresses(match_fn, hits)
         self._search_workloads_and_services(match_fn, hits)
