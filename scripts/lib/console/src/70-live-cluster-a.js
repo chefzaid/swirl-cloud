@@ -1392,66 +1392,72 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
   }
 }
 
-function _renderRoutingPoliciesAndServicesSection(slot, nps, svcRes) {
-  if (nps.length) {
-    const npSearch = el("input", { type: "search", placeholder: "Filter NetworkPolicy…", style: "max-width:220px" });
-    const npSlot = el("div");
-    function paintNps() {
-      const q = npSearch.value.trim().toLowerCase();
-      const rows = nps.filter((p) => !q || `${p.namespace} ${p.name} ${p.selector}`.toLowerCase().includes(q));
-      npSlot.textContent = "";
-      npSlot.appendChild(buildTable(["Namespace", "NetworkPolicy", "Target Pods", "Types", "Ports"], rows.map((p) => [
-        p.namespace,
-        cellMono(p.name, true),
-        cellMono(p.selector),
-        (p.policyTypes || []).join(", "),
-        cellMono([...(p.ingressPorts || []), ...(p.egressPorts || [])].slice(0, 6).join(", ") || "deny / any"),
-      ])));
-    }
-    npSearch.addEventListener("input", paintNps);
-    paintNps();
-    slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
-      el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-        el("div", null,
-          el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
-          cardSub("Expand to inspect pod selectors, policyTypes, and admitted ports."),
-        ),
-        cellPill("Expand Policies"),
+function _renderRoutingNetworkPoliciesCard(slot, nps) {
+  if (!nps.length) return;
+  const npSearch = el("input", { type: "search", placeholder: "Filter NetworkPolicy…", style: "max-width:220px" });
+  const npSlot = el("div");
+  function paintNps() {
+    const q = npSearch.value.trim().toLowerCase();
+    const rows = nps.filter((p) => !q || `${p.namespace} ${p.name} ${p.selector}`.toLowerCase().includes(q));
+    npSlot.textContent = "";
+    npSlot.appendChild(buildTable(["Namespace", "NetworkPolicy", "Target Pods", "Types", "Ports"], rows.map((p) => [
+      p.namespace,
+      cellMono(p.name, true),
+      cellMono(p.selector),
+      (p.policyTypes || []).join(", "),
+      cellMono([...(p.ingressPorts || []), ...(p.egressPorts || [])].slice(0, 6).join(", ") || "deny / any"),
+    ])));
+  }
+  npSearch.addEventListener("input", paintNps);
+  paintNps();
+  slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
+    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+      el("div", null,
+        el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
+        cardSub("Expand to inspect pod selectors, policyTypes, and admitted ports."),
       ),
-      el("div", { style: "margin:8px 0" }, npSearch),
-      npSlot,
-    ));
+      cellPill("Expand Policies"),
+    ),
+    el("div", { style: "margin:8px 0" }, npSearch),
+    npSlot,
+  ));
+}
+
+function _renderRoutingServicesCard(slot, svcRes) {
+  if (!svcRes || !svcRes.available) return;
+  const svcs = svcRes.services || [];
+  const sNsSet = Array.from(new Set(svcs.map((s) => s.namespace))).sort();
+  const sNsSel = el("select", { style: "max-width:170px" },
+    optEl("", "All namespaces"),
+    ...sNsSet.map((n) => optEl(n, n)),
+  );
+  const sUnhealthy = el("input", { type: "checkbox", checked: false });
+  const sSlot = el("div");
+  function paintSvcs() {
+    const nf = sNsSel.value;
+    const uo = sUnhealthy.checked;
+    const rows = svcs.filter((s) => (!nf || s.namespace === nf) && (!uo || !s.healthy));
+    sSlot.textContent = "";
+    sSlot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type / IP", "Ports", "Ready Endpoints"], rows.map((s) => [
+      cellPill(s.namespace, "muted"),
+      cellMono(s.name, true),
+      cellMono(`${s.type} · ${s.clusterIP || "Headless"}`),
+      cellMonoMd((s.ports || []).slice(0, 4).join(", ") || "—"),
+      el("span", {
+        class: `pill ${s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")}`,
+        text: !s.hasSelector ? "External / Headless" : (s.standbyOptional && s.readyEndpoints === 0 ? "Standby (0 on single-node)" : `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}`),
+      }),
+    ])) : callout("Zero matching unhealthy Services — all Service backends have Ready Endpoints.", "ok"));
   }
-  if (svcRes && svcRes.available) {
-    const svcs = svcRes.services || [];
-    const sNsSet = Array.from(new Set(svcs.map((s) => s.namespace))).sort();
-    const sNsSel = el("select", { style: "max-width:170px" },
-      optEl("", "All namespaces"),
-      ...sNsSet.map((n) => optEl(n, n)),
-    );
-    const sUnhealthy = el("input", { type: "checkbox", checked: false });
-    const sSlot = el("div");
-    function paintSvcs() {
-      const nf = sNsSel.value;
-      const uo = sUnhealthy.checked;
-      const rows = svcs.filter((s) => (!nf || s.namespace === nf) && (!uo || !s.healthy));
-      sSlot.textContent = "";
-      sSlot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type / IP", "Ports", "Ready Endpoints"], rows.map((s) => [
-        cellPill(s.namespace, "muted"),
-        cellMono(s.name, true),
-        cellMono(`${s.type} · ${s.clusterIP || "Headless"}`),
-        cellMonoMd((s.ports || []).slice(0, 4).join(", ") || "—"),
-        el("span", {
-          class: `pill ${s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")}`,
-          text: !s.hasSelector ? "External / Headless" : (s.standbyOptional && s.readyEndpoints === 0 ? "Standby (0 on single-node)" : `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}`),
-        }),
-      ])) : callout("Zero matching unhealthy Services — all Service backends have Ready Endpoints.", "ok"));
-    }
-    sNsSel.addEventListener("change", paintSvcs);
-    sUnhealthy.addEventListener("change", paintSvcs);
-    paintSvcs();
-    slot.appendChild(cardBox(cardHeader(`Live Kubernetes Services & Endpoint Health (${svcs.length})`, `${svcRes.unhealthyCount || 0} service(s) with 0 ready backend endpoints across readable namespaces.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"), sNsSel, btnSm("Export CSV", () => downloadCsv("swirl-live-services.csv", ["Namespace", "Service", "Type", "ClusterIP", "ReadyEndpoints", "NotReadyEndpoints", "Healthy"], svcs.map((s) => [s.namespace, s.name, s.type, s.clusterIP, s.readyEndpoints, s.notReadyEndpoints, s.healthy]))))), sSlot));
-  }
+  sNsSel.addEventListener("change", paintSvcs);
+  sUnhealthy.addEventListener("change", paintSvcs);
+  paintSvcs();
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Services & Endpoint Health (${svcs.length})`, `${svcRes.unhealthyCount || 0} service(s) with 0 ready backend endpoints across readable namespaces.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"), sNsSel, btnSm("Export CSV", () => downloadCsv("swirl-live-services.csv", ["Namespace", "Service", "Type", "ClusterIP", "ReadyEndpoints", "NotReadyEndpoints", "Healthy"], svcs.map((s) => [s.namespace, s.name, s.type, s.clusterIP, s.readyEndpoints, s.notReadyEndpoints, s.healthy]))))), sSlot));
+}
+
+function _renderRoutingPoliciesAndServicesSection(slot, nps, svcRes) {
+  _renderRoutingNetworkPoliciesCard(slot, nps);
+  _renderRoutingServicesCard(slot, svcRes);
 }
 
 async function renderLiveTabRouting(slot, ctx) {
