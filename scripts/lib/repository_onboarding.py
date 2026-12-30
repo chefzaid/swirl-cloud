@@ -26,6 +26,11 @@ CONTRACT = "infra/onboarding.json"
 SETTINGS = "infra/onboarding-values.json"
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_PG_ROLE_RE = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+_INPUT_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+_PIPELINE_VAR_RE = re.compile(r"[A-Z][A-Z0-9_]*")
+_SENSITIVE_VAR_RE = re.compile(r"TOKEN|PASSWORD|SECRET|CREDENTIAL|PRIVATE_KEY")
+_PUBLIC_DOMAIN_RE = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}")
 RBAC = "rbac.authorization.k8s.io"
 BOOTSTRAP_OWNER = "swirl-cloud.io/onboarding-application"
 # Version 1 bootstrap (applied with the operator's credentials) may only add to
@@ -117,7 +122,7 @@ def check_postgres(contract):
             raise OnboardingError("postgres is for version 1; each version-2 environment gets its own login from configure-application-data.py")
         roles = postgres.get("adoptRoles", []) if isinstance(postgres, dict) else None
         if (not isinstance(postgres, dict) or set(postgres) - {"adoptRoles"} or not isinstance(roles, list)
-                or not all(isinstance(role, str) and re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", role) for role in roles)):
+                or not all(isinstance(role, str) and _PG_ROLE_RE.fullmatch(role) for role in roles)):
             raise OnboardingError("postgres may only list adoptRoles, the application's existing PostgreSQL roles")
 
 
@@ -143,7 +148,7 @@ def check_inputs(contract):
     names = set()
     for item in inputs:
         if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
-                or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", item["name"])
+                or not _INPUT_NAME_RE.fullmatch(item["name"])
                 or item["name"] in names or item.get("type", "string") not in {"string", "subdomain", "cidrs"}
                 or not isinstance(item.get("label", item["name"]), str)
                 or any(type(item.get(flag, False)) is not bool for flag in ("secret", "required"))):
@@ -176,8 +181,8 @@ def check_pipeline(contract):
             or variables.get("APP_ONBOARDING") != "true"):
         raise OnboardingError("Declare automatic onboarding pipeline variables and required delivery jobs")
     for key, value in variables.items():
-        if (not re.fullmatch(r"[A-Z][A-Z0-9_]*", key) or not isinstance(value, str)
-                or re.search(r"TOKEN|PASSWORD|SECRET|CREDENTIAL|PRIVATE_KEY", key)):
+        if (not _PIPELINE_VAR_RE.fullmatch(key) or not isinstance(value, str)
+                or _SENSITIVE_VAR_RE.search(key)):
             raise OnboardingError("Pipeline variables must contain public configuration only")
     if set(variables) & {"ONBOARDING_EXPECTED_SHA", "ONBOARDING_RUN_ID"} or variables.get("SONAR_SCAN_ONLY") == "true":
         raise OnboardingError("Onboarding must run delivery with an orchestrator-owned expected revision")
@@ -226,7 +231,7 @@ def validate_contract(root):
 
 def public_context(runner, slug, project):
     domain = os.environ.get("PLATFORM_DOMAIN") or urlparse(runner.public_url).hostname.removeprefix("gitlab.")
-    if not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", domain):
+    if not _PUBLIC_DOMAIN_RE.fullmatch(domain):
         raise OnboardingError("PLATFORM_DOMAIN must be a public DNS zone")
     internal = "http://gitlab." + runner.internal_zone
     return {
