@@ -461,6 +461,22 @@ def _xz_pkg_launcher(xz_name: str, entry_name: str, pkg_prefix: str = "cloud_api
     )
 
 
+def _b64_xz(raw: bytes) -> str:
+    return base64.b64encode(lzma.compress(raw, preset=6)).decode("ascii")
+
+
+def _b64_gz(raw: bytes) -> str:
+    return base64.b64encode(gzip.compress(raw, compresslevel=9, mtime=0)).decode("ascii")
+
+
+def _collect_pkg_py_entries(pkg_dir: Path, lib_root: Path) -> list[tuple[str, bytes]]:
+    return [
+        (py_file.relative_to(lib_root).as_posix(), py_file.read_bytes())
+        for py_file in sorted(pkg_dir.rglob("*.py"))
+        if "__pycache__" not in py_file.parts
+    ]
+
+
 def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
     """Build a flat Kubernetes ConfigMap holding runtime scripts & core pricing/image JSON."""
     data: dict[str, str] = {}
@@ -468,31 +484,23 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
     zip_entries: list[tuple[str, bytes]] = []
     pkg_prefixes: list[str] = ["cloud_api"]
     xz_entries: list[tuple[str, bytes]] = []
+    lib_root = root / "scripts/lib"
     for rel_pkg in BUNDLE_PACKAGES:
         pkg_dir = root / rel_pkg
         if not pkg_dir.is_dir():
             raise FileNotFoundError(f"Missing bundle package: {pkg_dir}")
         pkg_prefixes.append(pkg_dir.name)
-        for py_file in sorted(pkg_dir.rglob("*.py")):
-            if "__pycache__" in py_file.parts:
-                continue
-            arcname = py_file.relative_to(root / "scripts/lib").as_posix()
-            xz_entries.append((arcname, py_file.read_bytes()))
+        xz_entries.extend(_collect_pkg_py_entries(pkg_dir, lib_root))
     for rel in BUNDLE_SCRIPTS:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle script: {src}")
         if src.name == "cloud-api.py":
             api_entries: list[tuple[str, bytes]] = [(src.name, src.read_bytes()), *xz_entries]
-            api_pkg = root / "scripts/lib/cloud_api"
+            api_pkg = lib_root / "cloud_api"
             if api_pkg.is_dir():
-                for py_file in sorted(api_pkg.rglob("*.py")):
-                    if "__pycache__" in py_file.parts:
-                        continue
-                    arcname = py_file.relative_to(root / "scripts/lib").as_posix()
-                    api_entries.append((arcname, py_file.read_bytes()))
-            xz_bytes = lzma.compress(_pack_deterministic_zip(api_entries, compression=zipfile.ZIP_STORED), preset=6)
-            binary_data["cloud-api.pkg.xz"] = base64.b64encode(xz_bytes).decode("ascii")
+                api_entries.extend(_collect_pkg_py_entries(api_pkg, lib_root))
+            binary_data["cloud-api.pkg.xz"] = _b64_xz(_pack_deterministic_zip(api_entries, compression=zipfile.ZIP_STORED))
             data[src.name] = _xz_pkg_launcher("cloud-api.pkg.xz", src.name)
             continue
         zip_entries.append((src.name, src.read_bytes()))
@@ -512,10 +520,7 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
     return _make_configmap(data, namespace=namespace, name=name, binary_data=binary_data or None)
 
 
-def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-docs") -> dict:
-    """Build a dedicated ConfigMap holding compiled offline Help Center pages, UI assets, compiler libs & catalogues."""
-    data: dict[str, str] = {}
-    binary_data: dict[str, str] = {}
+def _pack_docs_static_files(root: Path, data: dict[str, str], binary_data: dict[str, str]) -> None:
     for rel in DOCS_STATIC_FILES:
         src = root / rel
         if rel.endswith("/console/src") and src.is_dir():
@@ -523,20 +528,24 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
             if not js_parts:
                 raise FileNotFoundError(f"No console JS modules found in: {src}")
             raw_bytes = "".join(p.read_text(encoding="utf-8") for p in js_parts).encode("utf-8")
-            xz_bytes = lzma.compress(raw_bytes, preset=6)
-            binary_data["console.js.xz"] = base64.b64encode(xz_bytes).decode("ascii")
+            binary_data["console.js.xz"] = _b64_xz(raw_bytes)
             continue
         if not src.is_file():
             raise FileNotFoundError(f"Missing console UI asset: {src}")
         raw_bytes = src.read_bytes()
         if src.name == "console.js":
-            xz_bytes = lzma.compress(raw_bytes, preset=6)
-            binary_data["console.js.xz"] = base64.b64encode(xz_bytes).decode("ascii")
+            binary_data["console.js.xz"] = _b64_xz(raw_bytes)
         elif src.name == "console.css":
-            gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
-            binary_data[f"{src.name}.gz"] = base64.b64encode(gz_bytes).decode("ascii")
+            binary_data[f"{src.name}.gz"] = _b64_gz(raw_bytes)
         else:
             data[src.name] = raw_bytes.decode("utf-8")
+
+
+def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-docs") -> dict:
+    """Build a dedicated ConfigMap holding compiled offline Help Center pages, UI assets, compiler libs & catalogues."""
+    data: dict[str, str] = {}
+    binary_data: dict[str, str] = {}
+    _pack_docs_static_files(root, data, binary_data)
 
     docs_zip_entries: list[tuple[str, bytes]] = []
     for rel in DOCS_PYTHON_LIBS:
@@ -555,18 +564,15 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
             raise FileNotFoundError(f"Missing docs catalogue: {src}")
         parsed = yaml.safe_load(src.read_text(encoding="utf-8"))
         raw_j = (json.dumps(parsed, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
-        binary_data[f"{json_name}.gz"] = base64.b64encode(gzip.compress(raw_j, compresslevel=9, mtime=0)).decode("ascii")
+        binary_data[f"{json_name}.gz"] = _b64_gz(raw_j)
 
     if (root / "docs/help/sections.yaml").is_file():
-        docs_payload = compile_help_docs(root)
-        raw_docs = (json.dumps(docs_payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
-        xz_docs = lzma.compress(raw_docs, preset=6)
-        binary_data["help-docs.json.xz"] = base64.b64encode(xz_docs).decode("ascii")
+        raw_docs = (json.dumps(compile_help_docs(root), separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        binary_data["help-docs.json.xz"] = _b64_xz(raw_docs)
 
     if (root / "scripts/lib/module_catalog.py").is_file():
-        cat_payload = compile_module_catalog(root)
-        raw_cat = (json.dumps(cat_payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
-        binary_data["module-catalog.json.gz"] = base64.b64encode(gzip.compress(raw_cat, compresslevel=9, mtime=0)).decode("ascii")
+        raw_cat = (json.dumps(compile_module_catalog(root), separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        binary_data["module-catalog.json.gz"] = _b64_gz(raw_cat)
 
     return _make_configmap(data, namespace=namespace, name=name, binary_data=binary_data)
 
