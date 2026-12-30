@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _pct, _ok_resp
 
 
 def _matches_label_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
@@ -193,14 +193,8 @@ class NetworkMixin:
         ns_stats: dict[str, dict[str, Any]] = {}
         unprotected: list[dict[str, Any]] = []
         tot_pods = ing_prot = egr_prot = both_prot = 0
-        for p in (pod_raw.get("items") or []):
+        for ns, p in _iter_active_readable_pods(pod_raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            phase = str((p.get("status") or {}).get("phase") or "")
-            if phase in ("Succeeded", "Failed"):
-                continue
             pname = str(meta.get("name") or "")
             plabels = {str(k): str(v) for k, v in (meta.get("labels") or {}).items()}
             has_in, has_eg = self._check_pod_netpol_coverage(plabels, np_by_ns.get(ns, []))
