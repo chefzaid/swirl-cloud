@@ -15,10 +15,221 @@ function svgEl(tag, attrs, ...children) {
   return node;
 }
 
+function _renderTopologyDepGraph(slot, liveGraph) {
+  if (!liveGraph || !liveGraph.available || !(liveGraph.edges || []).length) return;
+  const gs = liveGraph.summary || {};
+  const allEdges = liveGraph.edges || [];
+  const nodeMap = Object.fromEntries((liveGraph.nodes || []).map((n) => [n.id, n]));
+  const gNsSet = Array.from(new Set((liveGraph.nodes || []).map((n) => n.namespace).filter(Boolean))).sort();
+  const gNsSel = el("select", { style: "max-width:165px" },
+    optEl("", `All namespaces (${allEdges.length} links)`),
+    ...gNsSet.map((n) => optEl(n, n)),
+  );
+  const gSlot = el("div");
+  function paintGraph() {
+    const nf = gNsSel.value;
+    const vis = allEdges.filter((e) => !nf || (nodeMap[e.from] && nodeMap[e.from].namespace === nf));
+    gSlot.textContent = "";
+    gSlot.appendChild(vis.length ? buildTable(["Namespace", "Source", "Relation", "Target", "Status"], vis.slice(0, 50).map((e) => {
+      const srcN = nodeMap[e.from] || { namespace: "", kind: "", label: e.from, status: "" };
+      const dstN = nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" };
+      return [
+        cellPillMono(srcN.namespace || "—"),
+        cellMono(`${srcN.kind}: ${srcN.label}`),
+        cellPill(e.relation),
+        cellMono(`${dstN.kind}: ${dstN.label}`, true),
+        cellPill(dstN.status || "active", dstN.status === "ready" || dstN.status === "linked" ? "ok" : "warn"),
+      ];
+    })) : cardSub("No live Ingress -> Service -> Deployment edges in this namespace."));
+  }
+  gNsSel.addEventListener("change", paintGraph);
+  paintGraph();
+  slot.appendChild(cardMb(cardHeader(
+    `Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`,
+    `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`,
+    pageActions(gNsSel, btnSm("Export Graph JSON", () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json"))),
+  ), gSlot));
+}
+
+function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal) {
+  if (!liveCap || !liveCap.available || !Array.isArray(liveCap.namespaces) || !liveCap.namespaces.length) return;
+  const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));
+  const svcByNs = {};
+  for (const s of (liveSvc.services || [])) {
+    svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1;
+  }
+  const routeCount = (liveRt.ingresses || []).reduce((acc, ing) => acc + ((ing.routes || []).length), 0);
+  const nsNodes = liveCap.namespaces.slice(0, 6);
+  const dsSummary = liveDs.summary || {};
+  const dsNodes = [
+    ...(liveDs.services || []).map((s) => ({ name: s.name, up: Boolean(s.up), detail: s.detail || (s.up ? "Healthy" : "Down") })),
+    { name: "Longhorn Storage", up: (dsSummary.longhornDegraded || 0) === 0, detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB` },
+  ];
+  const edgeItems = [
+    { name: "Cloudflare Edge", sub: "TLS 1.3 · Zero-Trust Tunnel", meta: `${routeCount} HTTPS routes`, ok: true },
+    { name: "Traefik Ingress", sub: `${(liveRt.ingresses || []).length} Ingresses · ${(liveSvc.services || []).length} Services`, meta: `${liveSvc.unhealthyCount || 0} unhealthy svcs`, ok: (liveSvc.unhealthyCount || 0) === 0 },
+    { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true },
+  ];
+
+  const colW = 186;
+  const gap = 16;
+  const maxCols = Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4);
+  const lSvgW = Math.max(920, maxCols * (colW + gap) + 56);
+  const lSvg = svgEl("svg", {
+    xmlns: "http://www.w3.org/2000/svg",
+    class: "topo-svg",
+    viewBox: `0 0 ${lSvgW} 446`,
+    role: "img",
+    "aria-label": "Live sovereign Kubernetes cluster network and datastore topology",
+  });
+  const drawLane = (y, h, label) => {
+    lSvg.appendChild(svgEl("rect", { x: 14, y, width: lSvgW - 28, height: h, rx: 10, fill: "none", stroke: pal.strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
+    lSvg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: label }));
+  };
+  drawLane(14, 110, "TIER 1 — PUBLIC EDGE, TRAEFIK INGRESS & KEYCLOAK SSO");
+  drawLane(144, 134, "TIER 2 — ZERO-TRUST SEGMENTED KUBERNETES NAMESPACES");
+  drawLane(298, 132, "TIER 3 — SOVEREIGN PLATFORM DATASTORES & LONGHORN STORAGE");
+
+  const placeLiveRow = (items, y, fill, border, onClickFn) => {
+    const total = items.length * colW + Math.max(0, items.length - 1) * gap;
+    const startX = Math.max(28, Math.floor((lSvgW - total) / 2));
+    return items.map((it, idx) => {
+      const x = startX + idx * (colW + gap);
+      const g = svgEl("g", { class: "topo-node", onclick: () => onClickFn(it) });
+      g.appendChild(svgEl("rect", { x, y, width: colW, height: 78, rx: 9, fill, stroke: border, "stroke-width": 1.4 }));
+      g.appendChild(svgEl("circle", { cx: x + 15, cy: y + 20, r: 4.5, fill: it.ok ? pal.okColor : pal.errColor }));
+      g.appendChild(svgEl("text", { x: x + 26, y: y + 24, fill: pal.inkMain, "font-size": 12.5, "font-weight": 700, text: String(it.name).slice(0, 21) }));
+      g.appendChild(svgEl("text", { x: x + 13, y: y + 45, fill: pal.inkSub, "font-size": 10.5, text: String(it.sub).slice(0, 29) }));
+      g.appendChild(svgEl("text", { x: x + 13, y: y + 64, fill: it.accent || pal.okColor, "font-size": 10.5, "font-weight": 600, text: String(it.meta).slice(0, 29) }));
+      lSvg.appendChild(g);
+      return { x: x + colW / 2, topY: y, botY: y + 78, item: it };
+    });
+  };
+
+  const edgePos = placeLiveRow(edgeItems.map((e) => Object.assign({ accent: pal.orange }, e)), 38, pal.fillCard, pal.orange, () => { state.liveTab = "routing"; navigate("live-cluster"); });
+  const nsPos = placeLiveRow(nsNodes.map((ns) => {
+    const np = npByNs[ns.namespace] || {};
+    return { name: ns.namespace, sub: `${ns.activePods} pods · ${ns.requestedCpuCores}c · ${ns.requestedMemoryGiB} GiB`, meta: `${svcByNs[ns.namespace] || 0} svcs · ${np.policyCount || 0} NetPol${np.defaultDenyIngress ? " · Deny" : ""}`, ok: true, accent: pal.plum };
+  }), 172, pal.fillVpc, pal.plum, () => { state.liveTab = "workloads"; navigate("live-cluster"); });
+  const dsPos = placeLiveRow(dsNodes.map((d) => ({
+    name: d.name, sub: d.detail, meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED", ok: d.up, accent: d.up ? pal.okColor : pal.errColor,
+  })), 326, pal.fillCard, pal.strokeMuted, () => { state.liveTab = "datastores"; navigate("live-cluster"); });
+
+  const traefikPos = edgePos[1] || edgePos[0];
+  nsPos.forEach((np) => {
+    const midY = (traefikPos.botY + np.topY) / 2;
+    lSvg.appendChild(svgEl("path", { d: `M ${traefikPos.x} ${traefikPos.botY} C ${traefikPos.x} ${midY}, ${np.x} ${midY}, ${np.x} ${np.topY}`, fill: "none", stroke: pal.orange, "stroke-width": 1.5, "stroke-dasharray": "5 3", "stroke-opacity": "0.8" }));
+  });
+  const infraNode = nsPos.find((n) => n.item.name === "infra") || nsPos[0];
+  dsPos.forEach((dp, idx) => {
+    const src = nsPos[idx % nsPos.length] || infraNode;
+    const midY = (src.botY + dp.topY) / 2;
+    lSvg.appendChild(svgEl("path", { d: `M ${src.x} ${src.botY} C ${src.x} ${midY}, ${dp.x} ${midY}, ${dp.x} ${dp.topY}`, fill: "none", stroke: pal.plum, "stroke-width": 1.5, "stroke-opacity": "0.65" }));
+  });
+
+  const ct = liveCap.totals || {};
+  slot.appendChild(cardMb(cardHeader(
+    "Live Sovereign Kubernetes Cluster Architecture Map",
+    `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`,
+    pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok")),
+  ), el("div", { class: "topo-wrap" }, lSvg)));
+}
+
+function _renderTopologyProjectVpcMap(slot, peerings, pal) {
+  if (!state.resources.length) {
+    slot.appendChild(cardBox(el("div", { class: "empty-state" },
+      el("div", { class: "empty-title", text: "No planned IaaS VPCs or VMs in this project yet" }),
+      el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to model Kube-OVN project isolation alongside the live cluster map above." }),
+      btn("+ Create Private VPC", () => openCreateView("network"), "btn btn-primary"),
+    )));
+    return;
+  }
+  const vpcs = state.resources.filter((r) => r.kind === "network");
+  const edgeNodes = state.resources.filter((r) => ["loadbalancer", "public_ip", "firewall"].includes(r.kind));
+  const workloads = state.resources.filter((r) => !["network", "loadbalancer", "public_ip", "firewall"].includes(r.kind));
+  const colW = 210;
+  const maxTier = Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3);
+  const svgW = Math.max(760, maxTier * (colW + 24) + 60);
+  const svgH = (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0);
+  const svg = svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" });
+  const drawBand = (y, h, label) => {
+    svg.appendChild(svgEl("rect", { x: 14, y, width: svgW - 28, height: h, rx: 10, fill: "none", stroke: pal.strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
+    svg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: label }));
+  };
+  const vpcY = edgeNodes.length ? 136 : 24;
+  const wlY = vpcY + 126;
+  if (edgeNodes.length) drawBand(16, 102, "EDGE, GATEWAY & SECURITY GROUPS");
+  drawBand(vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)");
+  drawBand(wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE");
+
+  const posMap = {};
+  const placeRow = (items, y, fill, borderColor) => {
+    const gap = 22;
+    const total = items.length * colW + Math.max(0, items.length - 1) * gap;
+    const startX = Math.max(32, Math.floor((svgW - total) / 2));
+    items.forEach((r, idx) => {
+      const x = startX + idx * (colW + gap);
+      posMap[r.id] = { x: x + colW / 2, topY: y, botY: y + 72, res: r };
+      const g = svgEl("g", { class: "topo-node", onclick: () => openResourceDrawer(r) });
+      g.appendChild(svgEl("rect", { x, y, width: colW, height: 72, rx: 9, fill, stroke: borderColor, "stroke-width": 1.4 }));
+      const statusCol = r.actual_state === "running" ? pal.okColor : (r.actual_state === "stopped" ? pal.inkSub : pal.orange);
+      g.appendChild(svgEl("circle", { cx: x + 16, cy: y + 20, r: 4.5, fill: statusCol }));
+      g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: pal.inkMain, "font-size": 13, "font-weight": 700, text: r.name.slice(0, 20) }));
+      const sub = r.kind === "network" ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region}` : `${r.kind.toUpperCase()} · ${r.size || "standard"}`;
+      g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: pal.inkSub, "font-size": 11, text: sub.slice(0, 28) }));
+      const rate = r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state;
+      g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? pal.plum : pal.okColor, "font-size": 11, "font-weight": 600, text: rate }));
+      svg.appendChild(g);
+    });
+  };
+  if (edgeNodes.length) placeRow(edgeNodes, 40, pal.fillCard, pal.orange);
+  if (vpcs.length) {
+    placeRow(vpcs, vpcY + 26, pal.fillVpc, pal.plum);
+  } else {
+    const gx = Math.floor((svgW - 260) / 2);
+    svg.appendChild(svgEl("rect", { x: gx, y: vpcY + 28, width: 260, height: 58, rx: 9, fill: pal.fillVpc, stroke: pal.strokeMuted, "stroke-dasharray": "5 3" }));
+    svg.appendChild(svgEl("text", { x: gx + 130, y: vpcY + 61, "text-anchor": "middle", fill: pal.inkSub, "font-size": 12, text: "Default Project Isolation (no custom VPC)" }));
+    posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
+  }
+  placeRow(workloads, wlY + 28, pal.fillCard, pal.strokeMuted);
+
+  const defaultVpcPos = vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc;
+  workloads.forEach((w) => {
+    const wp = posMap[w.id];
+    const netId = w.spec && (w.spec.network_id || w.spec.vpc_id);
+    const vp = (netId && posMap[netId]) || defaultVpcPos;
+    if (wp && vp) {
+      const midY = (vp.botY + wp.topY) / 2;
+      svg.appendChild(svgEl("path", { d: `M ${vp.x} ${vp.botY} C ${vp.x} ${midY}, ${wp.x} ${midY}, ${wp.x} ${wp.topY}`, fill: "none", stroke: pal.plum, "stroke-width": 1.6, "stroke-opacity": "0.75" }));
+    }
+  });
+  edgeNodes.forEach((e) => {
+    const ep = posMap[e.id];
+    if (ep && defaultVpcPos) {
+      const midY = (ep.botY + defaultVpcPos.topY) / 2;
+      svg.appendChild(svgEl("path", { d: `M ${ep.x} ${ep.botY} C ${ep.x} ${midY}, ${defaultVpcPos.x} ${midY}, ${defaultVpcPos.x} ${defaultVpcPos.topY}`, fill: "none", stroke: pal.orange, "stroke-width": 1.6, "stroke-dasharray": "5 3" }));
+    }
+  });
+  if (peerings.length) {
+    const py = wlY + 136;
+    svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
+    peerings.slice(0, 4).forEach((p, i) => {
+      const px = 26 + i * 240;
+      svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange }));
+      svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${p.direction.toUpperCase()} · ${p.status} · ${String(p.target_project_id || p.source_project_id).slice(0, 14)}` }));
+    });
+  }
+  slot.appendChild(cardBox(
+    cardHeader(`Live Project Network Graph (${state.org}/${state.project})`, null, cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`)),
+    el("div", { class: "topo-wrap" }, svg),
+    el("div", { class: "card-sub", style: "margin-top:8px", text: "Tip: Click any resource node on the map to open its live Detail Drawer (endpoints, Cozystack YAML, OpenTofu HCL, and lifecycle actions)." }),
+  ));
+}
+
 async function renderTopology(container) {
   container.appendChild(pageHeader(t("navTopology"), t("topologyDesc"), "topology", [
     btnSm("+ Private VPC", () => openCreateView("network")),
-    el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch VM", onclick: () => openCreateView("vm") }),
+    btnSm("+ Launch VM", () => openCreateView("vm"), "btn btn-primary btn-sm"),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -32,270 +243,22 @@ async function renderTopology(container) {
       apiGet("/v1/live/services").catch(() => ({ available: false, services: [] })),
       apiGet("/v1/live/topology/graph").catch(() => ({ available: false, summary: {}, nodes: [], edges: [] })),
     ]);
-    const peerings = peerData.items || [];
     slot.textContent = "";
-
     const isLight = state.theme === "light";
-    const strokeMuted = isLight ? "#c4bcd6" : "#3a3548";
-    const fillCard = isLight ? "#ffffff" : "#1c1a22";
-    const fillVpc = isLight ? "#f0e8fa" : "#251c35";
-    const inkMain = isLight ? "#1a181f" : "#f3f2f6";
-    const inkSub = isLight ? "#5e5770" : "#a39db3";
-    const plum = "#6a33a6";
-    const orange = "#e8650f";
-    const okColor = isLight ? "#15803d" : "#4ade80";
-    const errColor = isLight ? "#b91c1c" : "#f87171";
-
-    if (liveGraph && liveGraph.available && (liveGraph.edges || []).length) {
-      const gs = liveGraph.summary || {};
-      const allEdges = liveGraph.edges || [];
-      const nodeMap = Object.fromEntries((liveGraph.nodes || []).map((n) => [n.id, n]));
-      const gNsSet = Array.from(new Set((liveGraph.nodes || []).map((n) => n.namespace).filter(Boolean))).sort();
-      const gNsSel = el("select", { style: "max-width:165px" },
-        optEl("", `All namespaces (${allEdges.length} links)`),
-        ...gNsSet.map((n) => optEl(n, n)),
-      );
-      const gSlot = el("div");
-      function paintGraph() {
-        const nf = gNsSel.value;
-        const vis = allEdges.filter((e) => !nf || (nodeMap[e.from] && nodeMap[e.from].namespace === nf));
-        gSlot.textContent = "";
-        gSlot.appendChild(vis.length ? buildTable(["Namespace", "Source", "Relation", "Target", "Status"], vis.slice(0, 50).map((e) => {
-          const srcN = nodeMap[e.from] || { namespace: "", kind: "", label: e.from, status: "" };
-          const dstN = nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" };
-          return [
-            cellPillMono(srcN.namespace || "—"),
-            cellMono(`${srcN.kind}: ${srcN.label}`),
-            cellPill(e.relation),
-            cellMono(`${dstN.kind}: ${dstN.label}`, true),
-            cellPill(dstN.status || "active", dstN.status === "ready" || dstN.status === "linked" ? "ok" : "warn"),
-          ];
-        })) : cardSub("No live Ingress -> Service -> Deployment edges in this namespace."));
-      }
-      gNsSel.addEventListener("change", paintGraph);
-      paintGraph();
-      slot.appendChild(cardMb(cardHeader(`Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`, `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`, pageActions(gNsSel, btnSm("Export Graph JSON", () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json")))), gSlot));
-    }
-
-    if (liveCap && liveCap.available && Array.isArray(liveCap.namespaces) && liveCap.namespaces.length) {
-      const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));
-      const svcByNs = {};
-      for (const s of (liveSvc.services || [])) {
-        svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1;
-      }
-      const routeCount = (liveRt.ingresses || []).reduce((acc, ing) => acc + ((ing.routes || []).length), 0);
-      const nsNodes = liveCap.namespaces.slice(0, 6);
-      const dsSummary = liveDs.summary || {};
-      const dsNodes = [
-        ...(liveDs.services || []).map((s) => ({
-          name: s.name,
-          up: Boolean(s.up),
-          detail: s.detail || (s.up ? "Healthy" : "Down"),
-        })),
-        {
-          name: "Longhorn Storage",
-          up: (dsSummary.longhornDegraded || 0) === 0,
-          detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB`,
-        },
-      ];
-      const edgeItems = [
-        { name: "Cloudflare Edge", sub: "TLS 1.3 · Zero-Trust Tunnel", meta: `${routeCount} HTTPS routes`, ok: true },
-        { name: "Traefik Ingress", sub: `${(liveRt.ingresses || []).length} Ingresses · ${(liveSvc.services || []).length} Services`, meta: `${liveSvc.unhealthyCount || 0} unhealthy svcs`, ok: (liveSvc.unhealthyCount || 0) === 0 },
-        { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true },
-      ];
-
-      const colW = 186;
-      const gap = 16;
-      const maxCols = Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4);
-      const lSvgW = Math.max(920, maxCols * (colW + gap) + 56);
-      const lSvgH = 446;
-      const lSvg = svgEl("svg", {
-        xmlns: "http://www.w3.org/2000/svg",
-        class: "topo-svg",
-        viewBox: `0 0 ${lSvgW} ${lSvgH}`,
-        role: "img",
-        "aria-label": "Live sovereign Kubernetes cluster network and datastore topology",
-      });
-      const drawLane = (y, h, label) => {
-        lSvg.appendChild(svgEl("rect", { x: 14, y, width: lSvgW - 28, height: h, rx: 10, fill: "none", stroke: strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
-        lSvg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: inkSub, "font-size": 11, "font-weight": 700, text: label }));
-      };
-      drawLane(14, 110, "TIER 1 — PUBLIC EDGE, TRAEFIK INGRESS & KEYCLOAK SSO");
-      drawLane(144, 134, "TIER 2 — ZERO-TRUST SEGMENTED KUBERNETES NAMESPACES");
-      drawLane(298, 132, "TIER 3 — SOVEREIGN PLATFORM DATASTORES & LONGHORN STORAGE");
-
-      const placeLiveRow = (items, y, fill, border, onClickFn) => {
-        const total = items.length * colW + Math.max(0, items.length - 1) * gap;
-        const startX = Math.max(28, Math.floor((lSvgW - total) / 2));
-        return items.map((it, idx) => {
-          const x = startX + idx * (colW + gap);
-          const g = svgEl("g", { class: "topo-node", onclick: () => onClickFn(it) });
-          g.appendChild(svgEl("rect", { x, y, width: colW, height: 78, rx: 9, fill, stroke: border, "stroke-width": 1.4 }));
-          g.appendChild(svgEl("circle", { cx: x + 15, cy: y + 20, r: 4.5, fill: it.ok ? okColor : errColor }));
-          g.appendChild(svgEl("text", { x: x + 26, y: y + 24, fill: inkMain, "font-size": 12.5, "font-weight": 700, text: String(it.name).slice(0, 21) }));
-          g.appendChild(svgEl("text", { x: x + 13, y: y + 45, fill: inkSub, "font-size": 10.5, text: String(it.sub).slice(0, 29) }));
-          g.appendChild(svgEl("text", { x: x + 13, y: y + 64, fill: it.accent || okColor, "font-size": 10.5, "font-weight": 600, text: String(it.meta).slice(0, 29) }));
-          lSvg.appendChild(g);
-          return { x: x + colW / 2, topY: y, botY: y + 78, item: it };
-        });
-      };
-
-      const edgePos = placeLiveRow(edgeItems.map((e) => Object.assign({ accent: orange }, e)), 38, fillCard, orange, () => {
-        state.liveTab = "routing";
-        navigate("live-cluster");
-      });
-      const nsPos = placeLiveRow(nsNodes.map((ns) => {
-        const np = npByNs[ns.namespace] || {};
-        return {
-          name: ns.namespace,
-          sub: `${ns.activePods} pods · ${ns.requestedCpuCores}c · ${ns.requestedMemoryGiB} GiB`,
-          meta: `${svcByNs[ns.namespace] || 0} svcs · ${np.policyCount || 0} NetPol${np.defaultDenyIngress ? " · Deny" : ""}`,
-          ok: true,
-          accent: plum,
-        };
-      }), 172, fillVpc, plum, () => {
-        state.liveTab = "workloads";
-        navigate("live-cluster");
-      });
-      const dsPos = placeLiveRow(dsNodes.map((d) => ({
-        name: d.name,
-        sub: d.detail,
-        meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED",
-        ok: d.up,
-        accent: d.up ? okColor : errColor,
-      })), 326, fillCard, strokeMuted, () => {
-        state.liveTab = "datastores";
-        navigate("live-cluster");
-      });
-
-      // Connect Traefik Ingress -> all Namespaces (dashed orange)
-      const traefikPos = edgePos[1] || edgePos[0];
-      nsPos.forEach((np) => {
-        const midY = (traefikPos.botY + np.topY) / 2;
-        lSvg.appendChild(svgEl("path", {
-          d: `M ${traefikPos.x} ${traefikPos.botY} C ${traefikPos.x} ${midY}, ${np.x} ${midY}, ${np.x} ${np.topY}`,
-          fill: "none", stroke: orange, "stroke-width": 1.5, "stroke-dasharray": "5 3", "stroke-opacity": "0.8",
-        }));
-      });
-      // Connect app/infra Namespaces -> Datastores (solid plum)
-      const infraNode = nsPos.find((n) => n.item.name === "infra") || nsPos[0];
-      dsPos.forEach((dp, idx) => {
-        const src = nsPos[idx % nsPos.length] || infraNode;
-        const midY = (src.botY + dp.topY) / 2;
-        lSvg.appendChild(svgEl("path", {
-          d: `M ${src.x} ${src.botY} C ${src.x} ${midY}, ${dp.x} ${midY}, ${dp.x} ${dp.topY}`,
-          fill: "none", stroke: plum, "stroke-width": 1.5, "stroke-opacity": "0.65",
-        }));
-      });
-
-      const ct = liveCap.totals || {};
-      slot.appendChild(cardMb(cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok"))), el("div", { class: "topo-wrap" }, lSvg)));
-    }
-
-    const vpcs = state.resources.filter((r) => r.kind === "network");
-    const edgeNodes = state.resources.filter((r) => ["loadbalancer", "public_ip", "firewall"].includes(r.kind));
-    const workloads = state.resources.filter((r) => !["network", "loadbalancer", "public_ip", "firewall"].includes(r.kind));
-
-    if (!state.resources.length) {
-      slot.appendChild(cardBox(el("div", { class: "empty-state" },
-          el("div", { class: "empty-title", text: "No planned IaaS VPCs or VMs in this project yet" }),
-          el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to model Kube-OVN project isolation alongside the live cluster map above." }),
-          btn("+ Create Private VPC", () => openCreateView("network"), "btn btn-primary"),
-        )));
-      return;
-    }
-
-    const colW = 210;
-    const maxTier = Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3);
-    const svgW = Math.max(760, maxTier * (colW + 24) + 60);
-    const svgH = (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0);
-
-    const svg = svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" });
-
-    // Background lane bands
-    const drawBand = (y, h, label) => {
-      svg.appendChild(svgEl("rect", { x: 14, y, width: svgW - 28, height: h, rx: 10, fill: "none", stroke: strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
-      svg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: inkSub, "font-size": 11, "font-weight": 700, text: label }));
+    const pal = {
+      strokeMuted: isLight ? "#c4bcd6" : "#3a3548",
+      fillCard: isLight ? "#ffffff" : "#1c1a22",
+      fillVpc: isLight ? "#f0e8fa" : "#251c35",
+      inkMain: isLight ? "#1a181f" : "#f3f2f6",
+      inkSub: isLight ? "#5e5770" : "#a39db3",
+      plum: "#6a33a6",
+      orange: "#e8650f",
+      okColor: isLight ? "#15803d" : "#4ade80",
+      errColor: isLight ? "#b91c1c" : "#f87171",
     };
-
-    const vpcY = edgeNodes.length ? 136 : 24;
-    const wlY = vpcY + 126;
-    if (edgeNodes.length) drawBand(16, 102, "EDGE, GATEWAY & SECURITY GROUPS");
-    drawBand(vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)");
-    drawBand(wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE");
-
-    const posMap = {};
-    const placeRow = (items, y, fill, borderColor) => {
-      const gap = 22;
-      const total = items.length * colW + Math.max(0, items.length - 1) * gap;
-      const startX = Math.max(32, Math.floor((svgW - total) / 2));
-      items.forEach((r, idx) => {
-        const x = startX + idx * (colW + gap);
-        posMap[r.id] = { x: x + colW / 2, topY: y, botY: y + 72, res: r };
-        const g = svgEl("g", { class: "topo-node", onclick: () => openResourceDrawer(r) });
-        g.appendChild(svgEl("rect", { x, y, width: colW, height: 72, rx: 9, fill, stroke: borderColor, "stroke-width": 1.4 }));
-        const statusCol = r.actual_state === "running" ? okColor : (r.actual_state === "stopped" ? inkSub : orange);
-        g.appendChild(svgEl("circle", { cx: x + 16, cy: y + 20, r: 4.5, fill: statusCol }));
-        g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: inkMain, "font-size": 13, "font-weight": 700, text: r.name.slice(0, 20) }));
-        const sub = r.kind === "network"
-          ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region}`
-          : `${r.kind.toUpperCase()} · ${r.size || "standard"}`;
-        g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: inkSub, "font-size": 11, text: sub.slice(0, 28) }));
-        const rate = r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state;
-        g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? plum : okColor, "font-size": 11, "font-weight": 600, text: rate }));
-        svg.appendChild(g);
-      });
-    };
-
-    if (edgeNodes.length) placeRow(edgeNodes, 40, fillCard, orange);
-    if (vpcs.length) {
-      placeRow(vpcs, vpcY + 26, fillVpc, plum);
-    } else {
-      const gx = Math.floor((svgW - 260) / 2);
-      svg.appendChild(svgEl("rect", { x: gx, y: vpcY + 28, width: 260, height: 58, rx: 9, fill: fillVpc, stroke: strokeMuted, "stroke-dasharray": "5 3" }));
-      svg.appendChild(svgEl("text", { x: gx + 130, y: vpcY + 61, "text-anchor": "middle", fill: inkSub, "font-size": 12, text: "Default Project Isolation (no custom VPC)" }));
-      posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
-    }
-    placeRow(workloads, wlY + 28, fillCard, strokeMuted);
-
-    // Draw edges from workloads -> VPC (explicit spec.network_id or first VPC)
-    const defaultVpcPos = vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc;
-    workloads.forEach((w) => {
-      const wp = posMap[w.id];
-      const netId = w.spec && (w.spec.network_id || w.spec.vpc_id);
-      const vp = (netId && posMap[netId]) || defaultVpcPos;
-      if (wp && vp) {
-        const midY = (vp.botY + wp.topY) / 2;
-        svg.appendChild(svgEl("path", {
-          d: `M ${vp.x} ${vp.botY} C ${vp.x} ${midY}, ${wp.x} ${midY}, ${wp.x} ${wp.topY}`,
-          fill: "none", stroke: plum, "stroke-width": 1.6, "stroke-opacity": "0.75",
-        }));
-      }
-    });
-    edgeNodes.forEach((e) => {
-      const ep = posMap[e.id];
-      if (ep && defaultVpcPos) {
-        const midY = (ep.botY + defaultVpcPos.topY) / 2;
-        svg.appendChild(svgEl("path", {
-          d: `M ${ep.x} ${ep.botY} C ${ep.x} ${midY}, ${defaultVpcPos.x} ${midY}, ${defaultVpcPos.x} ${defaultVpcPos.topY}`,
-          fill: "none", stroke: orange, "stroke-width": 1.6, "stroke-dasharray": "5 3",
-        }));
-      }
-    });
-
-    // Peering banner at bottom of SVG if peerings exist
-    if (peerings.length) {
-      const py = wlY + 136;
-      svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
-      peerings.slice(0, 4).forEach((p, i) => {
-        const px = 26 + i * 240;
-        const active = p.status === "active";
-        svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: fillCard, stroke: active ? okColor : orange }));
-        svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: inkMain, "font-size": 11, text: `${p.direction.toUpperCase()} · ${p.status} · ${String(p.target_project_id || p.source_project_id).slice(0, 14)}` }));
-      });
-    }
-
-    slot.appendChild(cardBox(cardHeader(`Live Project Network Graph (${state.org}/${state.project})`, null, cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`)), el("div", { class: "topo-wrap" }, svg), el("div", { class: "card-sub", style: "margin-top:8px", text: "Tip: Click any resource node on the map to open its live Detail Drawer (endpoints, Cozystack YAML, OpenTofu HCL, and lifecycle actions)." })));
+    _renderTopologyDepGraph(slot, liveGraph);
+    _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal);
+    _renderTopologyProjectVpcMap(slot, peerData.items || [], pal);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
@@ -478,9 +441,241 @@ function renderVpn(container) {
 }
 
 /* ---------- S3 Object Storage, Bucket Policies & Telemetry Drains ---------- */
+function _renderS3KeysCard(buckets, keys) {
+  const secretBanner = el("div");
+  const bNameIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets`, placeholder: "bucket-name" });
+  const permSel = el("select", null, optEl("read-write", "read-write"), optEl("read-only", "read-only"));
+  const keyErr = el("div");
+  const keysTblSlot = el("div");
+  function paintKeysTable(rows) {
+    keysTblSlot.textContent = "";
+    if (!rows.length) {
+      keysTblSlot.appendChild(cardSub("No S3 access keys minted for this project yet."));
+      return;
+    }
+    keysTblSlot.appendChild(buildTable(["Access Key ID", "Bucket", "Permissions", "Status", "Created", "Action"], rows.map((k) => [
+      cellMono(k.access_key_id), cellMono(k.bucket_name), k.permissions,
+      statusPill(k.revoked_at ? "revoked" : "active"), formatDate(k.created_at),
+      k.revoked_at ? cellMono("—") : btn(t("revoke"), async () => {
+        try {
+          await apiRequest("POST", `${scopeBase()}/buckets/keys/${encodeURIComponent(k.id)}/revoke`, {});
+          toast(`Revoked S3 key ${k.access_key_id}`, "warn");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ])));
+  }
+  const keysCard = cardBox(
+    cardHeader(`Project-Scoped S3 Access Keys (${keys.length})`, null, cellPill(`${buckets.length} Active S3 Buckets`)),
+    secretBanner,
+    keyErr,
+    formRow(formField("Bucket Name", bNameIn), formField("Permissions", permSel), el("div", { class: "field", style: "justify-content:flex-end" },
+      btn("Mint S3 Access Key", async () => {
+        keyErr.textContent = "";
+        secretBanner.textContent = "";
+        try {
+          const issued = await apiRequest("POST", `${scopeBase()}/buckets/keys`, { bucket_name: bNameIn.value.trim(), permissions: permSel.value });
+          const creds = `AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}`;
+          secretBanner.appendChild(el("div", { class: "secret-once" },
+            cellStrong("Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:"),
+            el("div", { class: "mono", style: "margin-top:6px", text: creds }),
+            el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(creds, "S3 credentials") }),
+          ));
+          toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
+          const refreshed = await apiGet(`${scopeBase()}/buckets/keys`).catch(() => ({ items: [] }));
+          paintKeysTable(refreshed.items || []);
+        } catch (e) { keyErr.appendChild(renderActionableError(e)); }
+      }, "btn btn-primary"),
+    )),
+    keysTblSlot,
+  );
+  paintKeysTable(keys);
+  return keysCard;
+}
+
+function _renderS3PolicyAndWormCards(buckets) {
+  const defaultBucket = (buckets[0] && buckets[0].name) || `${state.project}-assets`;
+  const polBucketIn = el("input", { type: "text", value: defaultBucket });
+  const pubReadCb = el("input", { type: "checkbox" });
+  const expireDaysIn = el("input", { type: "number", value: "90" });
+  const polOut = el("div");
+  const policyCard = cardBox(
+    cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")),
+    formRow(formField("Bucket Name", polBucketIn), formField("Auto-Expire Objects After (days)", expireDaysIn)),
+    el("label", { class: "check-row", style: "margin-bottom:10px" }, pubReadCb, el("span", { text: "Allow explicit anonymous s3:GetObject (public static assets only)" })),
+    btnSm("Compile Policy & Lifecycle JSON", async () => {
+      polOut.textContent = "";
+      try {
+        const res = await apiRequest("POST", `${scopeBase()}/buckets/policy`, {
+          bucket_name: polBucketIn.value.trim(),
+          public_read: pubReadCb.checked,
+          lifecycle_rules: [{ id: "expire-old", prefix: "", expiration_days: Number(expireDaysIn.value) || 90, abort_incomplete_multipart_days: 7 }],
+        });
+        const txt = JSON.stringify({ policy: res.policy, lifecycle: res.lifecycle }, null, 2);
+        polOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy JSON", () => copyText(txt, "Bucket policy JSON")), el("pre", { class: "code-box", style: "margin-top:6px", text: txt })));
+      } catch (e) { polOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    polOut,
+  );
+
+  const wBktIn = el("input", { type: "text", value: `${state.org}-worm-backups` });
+  const wDaysIn = el("input", { type: "number", value: "35", min: "30" });
+  const wLegalCb = el("input", { type: "checkbox" });
+  wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
+  const wOut = el("div");
+  const wormCard = cardBox(
+    cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")),
+    formRow(formField("Off-Site Backup Bucket", wBktIn), formField("Retention Days (>=30 operational / >=3650 legal)", wDaysIn)),
+    el("label", { class: "check-row", style: "margin-bottom:10px" }, wLegalCb, el("span", { text: "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)" })),
+    btnSm("Compile WORM Object-Lock & Append-Only Writer Policy", async () => {
+      wOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, { bucket_name: wBktIn.value.trim(), retention_days: Number(wDaysIn.value), legal_archive: wLegalCb.checked });
+        const txt = JSON.stringify(r, null, 2);
+        wOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), el("pre", { class: "code-box", style: "margin-top:6px", text: txt })));
+      } catch (e) { wOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    wOut,
+  );
+  return [policyCard, wormCard];
+}
+
+function _renderTelemetryDrainsCard(drains) {
+  const dNameIn = el("input", { type: "text", value: "siem-logs" });
+  const dTypeSel = el("select", null, ...["otlp-http", "syslog-tls", "loki", "http-json"].map((x) => optEl(x, x)));
+  const dUrlIn = el("input", { type: "text", value: "https://siem.example.eu/v1/logs" });
+  const dAllowIn = el("input", { type: "text", value: "siem.example.eu" });
+  const dErr = el("div");
+  return cardBox(
+    cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")),
+    dErr,
+    formRow(formField("Drain Name", dNameIn), formField("Protocol", dTypeSel), formField("Encrypted Endpoint URL", dUrlIn), formField("Allowed Egress Hosts (comma)", dAllowIn)),
+    btnSm("Register Telemetry Drain", async () => {
+      dErr.textContent = "";
+      try {
+        const res = await apiRequest("POST", `${scopeBase()}/drains`, {
+          name: dNameIn.value.trim(), drain_type: dTypeSel.value, endpoint_url: dUrlIn.value.trim(),
+          allowed_egress_hosts: dAllowIn.value.split(",").map((s) => s.trim()).filter(Boolean), signals: ["logs", "metrics"],
+        });
+        toast(`Drain ${res.drain.name} created`, "ok");
+        renderView();
+      } catch (e) { dErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary btn-sm"),
+    drains.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"], drains.map((d) => [
+      cellStrong(d.name), cellMono(d.drain_type), cellMono(d.endpoint_url), (d.signals || []).join(", "), cellMono(d.vault_secret_path),
+      btnSm("View YAML", async () => {
+        try {
+          const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
+          const drainBtns = [btnSm("Copy YAML", () => copyText(m.yaml, "Drain manifests"))];
+          if (state.me && state.me.live_k8s) {
+            drainBtns.push(btnSm("Apply Live (apps-int)", async () => {
+              try {
+                const ap = await apiRequest("POST", "/v1/live/apply/log-drain", {
+                  namespace: "apps-int",
+                  manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml },
+                });
+                toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok");
+                closeModal();
+              } catch (e) { toast(e.message, "err"); }
+            }, "btn btn-sm btn-primary"));
+          }
+          if (state.me && state.me.live_gitlab) {
+            drainBtns.push(btnSm("Open GitOps MR", async () => {
+              try {
+                const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
+                toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+              } catch (e) { toast(e.message, "err"); }
+            }));
+          }
+          drainBtns.push(btn(t("close"), closeModal));
+          openModal(`Drain Manifests: ${d.name}`, codeBox(m.yaml), drainBtns);
+        } catch (e) { toast(e.message, "err"); }
+      }),
+    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No external telemetry drains configured for this project." }),
+  );
+}
+
+function _renderPresignAlertsRwxCards(buckets) {
+  const psBktIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets` });
+  const psKeyIn = el("input", { type: "text", value: "exports/report-2026.csv" });
+  const psMethSel = el("select", null, optEl("GET", "GET (download)"), optEl("PUT", "PUT (upload)"));
+  const psExpIn = el("input", { type: "number", value: "900", min: "60", max: "604800" });
+  const psAkIn = el("input", { type: "text", placeholder: "SWIRL... access key ID" });
+  const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
+  const psOut = el("div");
+  const presignCard = cardBox(
+    cardHeader("SigV4 Presigned S3 Object URL Minter", null, cellPill("HTTPS-Only · Max 7 Days (604800s)")),
+    formRow(formField("Bucket", psBktIn), formField("Object Key", psKeyIn), formField("Method", psMethSel), formField("Expiry (seconds)", psExpIn)),
+    formRow(formField("Access Key ID", psAkIn), formField("Secret Access Key", psSkIn)),
+    btnSm("Mint SigV4 Presigned URL", async () => {
+      psOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/buckets/presign`, {
+          bucket_name: psBktIn.value.trim(), object_key: psKeyIn.value.trim(), method: psMethSel.value,
+          expires_seconds: Number(psExpIn.value) || 900, access_key_id: psAkIn.value.trim(), secret_access_key: psSkIn.value,
+        });
+        psOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy URL", () => copyText(r.url, "Presigned URL")), el("pre", { class: "code-box", style: "margin-top:6px", text: r.url })));
+      } catch (e) { psOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    psOut,
+  );
+
+  const alCpuIn = el("input", { type: "number", value: "0.10", step: "0.01" });
+  const alVolIn = el("input", { type: "number", value: "0.85", step: "0.05" });
+  const alPgIn = el("input", { type: "number", value: "30", step: "5" });
+  const alBktIn = el("input", { type: "number", value: "0.85", step: "0.05" });
+  const alOut = el("div");
+  const alertsCard = cardBox(
+    cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")),
+    formRow(formField("VM CPU Steal Ratio (0.02..0.50)", alCpuIn), formField("Volume Used Ratio (0.50..0.95)", alVolIn), formField("PostgreSQL Lag (5..300s)", alPgIn), formField("S3 Quota Ratio (0.50..0.98)", alBktIn)),
+    btnSm("Compile Namespace-Isolated PrometheusRule", async () => {
+      alOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/alerts/compile`, {
+          thresholds: {
+            vm_cpu_steal_ratio: Number(alCpuIn.value), volume_used_ratio: Number(alVolIn.value),
+            postgres_lag_seconds: Number(alPgIn.value), bucket_used_ratio: Number(alBktIn.value),
+          },
+        });
+        alOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy PrometheusRule YAML", () => copyText(r.yaml, "PrometheusRule YAML")), el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml })));
+      } catch (e) { alOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    alOut,
+  );
+
+  const rwxNameIn = el("input", { type: "text", value: `${state.project}-shared-media`, placeholder: "shared-media" });
+  const rwxSizeIn = el("input", { type: "number", value: "25", min: "5", max: "2000" });
+  const rwxScSel = el("select", null,
+    optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"),
+    optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"),
+  );
+  const rwxOut = el("div");
+  const rwxCard = cardBox(
+    cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")),
+    formRow(formField("Volume Claim Name", rwxNameIn), formField("Size (GiB)", rwxSizeIn), formField("RWX StorageClass", rwxScSel)),
+    btnSm("Compile Quota-Checked RWX PVC", async () => {
+      rwxOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/volumes/shared-rwx`, { name: rwxNameIn.value.trim(), size_gib: Number(rwxSizeIn.value) || 25, storage_class: rwxScSel.value });
+        rwxOut.appendChild(el("div", { style: "margin-top:10px" },
+          el("div", { class: "page-actions", style: "margin-bottom:8px" },
+            cellPill(`Protocol: ${r.protocol}`, "ok"),
+            cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`),
+            btnSm("Copy PVC YAML", () => copyText(r.yaml, "RWX PVC YAML")),
+          ),
+          el("div", { class: "card-sub", style: "margin-bottom:6px", text: r.advisory }),
+          renderCodeBox(r.yaml, "yaml"),
+        ));
+      } catch (e) { rwxOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    rwxOut,
+  );
+  return [presignCard, alertsCard, rwxCard];
+}
+
 async function renderStorageDrains(container) {
   container.appendChild(pageHeader(t("navStorageDrains"), t("storageDrainsDesc"), "storage-drains", [
-    el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Create S3 Bucket", onclick: () => openCreateView("bucket") }),
+    btnSm("+ Create S3 Bucket", () => openCreateView("bucket"), "btn btn-primary btn-sm"),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -491,268 +686,16 @@ async function renderStorageDrains(container) {
     ]);
     slot.textContent = "";
     const buckets = state.resources.filter((r) => r.kind === "bucket");
-    const keys = keysRes.items || [];
-    const drains = drainsRes.items || [];
-
-    // 0. Sovereign S3 Storage Engines & Kubernetes COSI Substrate (ADR 0048)
     slot.appendChild(cardMb(cardHeader("Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)", null, pageActions(cellPill("BucketClass: swirl-s3-standard", "ok"), btnSm("Open Module Catalog", () => navigate("apps")))), buildTable(["Engine", "Licence", "Provisioning Mode", "Role"], [
-        [cellStrong("Garage S3 (v2.6.0)"), cellPill("AGPL-3.0-only (EU)"), cellMono("cosi-garage-provisioner (BucketClaim)"), "Default lightweight sovereign S3"],
-        [cellStrong("SeaweedFS (v4.59)"), cellPill("Apache-2.0", "ok"), cellMono("objectStorage.seaweedfs.enabled"), "Commercial multi-tenant S3 alternative"],
-      ])));
-
-    // 1. Project S3 Buckets & Scoped Keys
-    const secretBanner = el("div");
-    const bNameIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets`, placeholder: "bucket-name" });
-    const permSel = el("select", null,
-      optEl("read-write", "read-write"),
-      optEl("read-only", "read-only"),
-    );
-    const keyErr = el("div");
-    const keysCard = cardBox(cardHeader(`Project-Scoped S3 Access Keys (${keys.length})`, null, cellPill(`${buckets.length} Active S3 Buckets`)), secretBanner, keyErr, formRow(formField("Bucket Name", bNameIn), formField("Permissions", permSel), el("div", { class: "field", style: "justify-content:flex-end" },
-          btn("Mint S3 Access Key", async () => {
-              keyErr.textContent = "";
-              secretBanner.textContent = "";
-              try {
-                const issued = await apiRequest("POST", `${scopeBase()}/buckets/keys`, {
-                  bucket_name: bNameIn.value.trim(),
-                  permissions: permSel.value,
-                });
-                secretBanner.appendChild(el("div", { class: "secret-once" },
-                  cellStrong("Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:"),
-                  el("div", { class: "mono", style: "margin-top:6px", text: `AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}` }),
-                  el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(`AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}`, "S3 credentials") }),
-                ));
-                toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
-                const refreshed = await apiGet(`${scopeBase()}/buckets/keys`).catch(() => ({ items: [] }));
-                keysTblSlot.textContent = "";
-                paintKeysTable(refreshed.items || []);
-              } catch (e) { keyErr.appendChild(renderActionableError(e)); }
-            }, "btn btn-primary"),
-        )));
-    const keysTblSlot = el("div");
-    function paintKeysTable(rows) {
-      keysTblSlot.textContent = "";
-      if (!rows.length) {
-        keysTblSlot.appendChild(cardSub("No S3 access keys minted for this project yet."));
-        return;
-      }
-      keysTblSlot.appendChild(buildTable(["Access Key ID", "Bucket", "Permissions", "Status", "Created", "Action"],
-        rows.map((k) => [
-          cellMono(k.access_key_id),
-          cellMono(k.bucket_name),
-          k.permissions,
-          statusPill(k.revoked_at ? "revoked" : "active"),
-          formatDate(k.created_at),
-          k.revoked_at ? cellMono("—") : btn(t("revoke"), async () => {
-              try {
-                await apiRequest("POST", `${scopeBase()}/buckets/keys/${encodeURIComponent(k.id)}/revoke`, {});
-                toast(`Revoked S3 key ${k.access_key_id}`, "warn");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-danger"),
-        ]),
-      ));
-    }
-    paintKeysTable(keys);
-    keysCard.appendChild(keysTblSlot);
-
-    // 2. TLS-Only Bucket Policy & Lifecycle Compiler
-    const polBucketIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets` });
-    const pubReadCb = el("input", { type: "checkbox" });
-    const expireDaysIn = el("input", { type: "number", value: "90" });
-    const polOut = el("div");
-    const policyCard = cardBox(cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")), formRow(formField("Bucket Name", polBucketIn), formField("Auto-Expire Objects After (days)", expireDaysIn)), el("label", { class: "check-row", style: "margin-bottom:10px" }, pubReadCb, el("span", { text: "Allow explicit anonymous s3:GetObject (public static assets only)" })), btnSm("Compile Policy & Lifecycle JSON", async () => {
-          polOut.textContent = "";
-          try {
-            const res = await apiRequest("POST", `${scopeBase()}/buckets/policy`, {
-              bucket_name: polBucketIn.value.trim(),
-              public_read: pubReadCb.checked,
-              lifecycle_rules: [{ id: "expire-old", prefix: "", expiration_days: Number(expireDaysIn.value) || 90, abort_incomplete_multipart_days: 7 }],
-            });
-            const txt = JSON.stringify({ policy: res.policy, lifecycle: res.lifecycle }, null, 2);
-            polOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(txt, "Bucket policy JSON") }),
-              el("pre", { class: "code-box", style: "margin-top:6px", text: txt }),
-            ));
-          } catch (e) { polOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"), polOut);
-
-    // 3. Namespace-Isolated Telemetry Drains
-    const dNameIn = el("input", { type: "text", value: "siem-logs" });
-    const dTypeSel = el("select", null,
-      ...["otlp-http", "syslog-tls", "loki", "http-json"].map((x) => optEl(x, x)),
-    );
-    const dUrlIn = el("input", { type: "text", value: "https://siem.example.eu/v1/logs" });
-    const dAllowIn = el("input", { type: "text", value: "siem.example.eu" });
-    const dErr = el("div");
-    const drainsCard = cardBox(cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")), dErr, formRow(formField("Drain Name", dNameIn), formField("Protocol", dTypeSel), formField("Encrypted Endpoint URL", dUrlIn), formField("Allowed Egress Hosts (comma)", dAllowIn)), el("button", {
-        class: "btn btn-primary btn-sm",
-        type: "button",
-        text: "Register Telemetry Drain",
-        onclick: async () => {
-          dErr.textContent = "";
-          try {
-            const res = await apiRequest("POST", `${scopeBase()}/drains`, {
-              name: dNameIn.value.trim(),
-              drain_type: dTypeSel.value,
-              endpoint_url: dUrlIn.value.trim(),
-              allowed_egress_hosts: dAllowIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-              signals: ["logs", "metrics"],
-            });
-            toast(`Drain ${res.drain.name} created`, "ok");
-            renderView();
-          } catch (e) { dErr.appendChild(renderActionableError(e)); }
-        },
-      }), drains.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"],
-        drains.map((d) => [
-          cellStrong(d.name),
-          cellMono(d.drain_type),
-          cellMono(d.endpoint_url),
-          (d.signals || []).join(", "),
-          cellMono(d.vault_secret_path),
-          btnSm("View YAML", async () => {
-              try {
-                const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
-                const drainBtns = [
-                  el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(m.yaml, "Drain manifests") }),
-                ];
-                if (state.me && state.me.live_k8s) {
-                  drainBtns.push(el("button", {
-                    class: "btn btn-sm btn-primary",
-                    type: "button",
-                    text: "Apply Live (apps-int)",
-                    onclick: async () => {
-                      try {
-                        const ap = await apiRequest("POST", "/v1/live/apply/log-drain", {
-                          namespace: "apps-int",
-                          manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml },
-                        });
-                        toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok");
-                        closeModal();
-                      } catch (e) { toast(e.message, "err"); }
-                    },
-                  }));
-                }
-                if (state.me && state.me.live_gitlab) {
-                  drainBtns.push(el("button", {
-                    class: "btn btn-sm",
-                    type: "button",
-                    text: "Open GitOps MR",
-                    onclick: async () => {
-                      try {
-                        const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
-                        toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-                      } catch (e) { toast(e.message, "err"); }
-                    },
-                  }));
-                }
-                drainBtns.push(btn(t("close"), closeModal));
-                openModal(`Drain Manifests: ${d.name}`, codeBox(m.yaml), drainBtns);
-              } catch (e) { toast(e.message, "err"); }
-            }),
-        ]),
-      )) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No external telemetry drains configured for this project." }));
-
-    slot.appendChild(keysCard);
+      [cellStrong("Garage S3 (v2.6.0)"), cellPill("AGPL-3.0-only (EU)"), cellMono("cosi-garage-provisioner (BucketClaim)"), "Default lightweight sovereign S3"],
+      [cellStrong("SeaweedFS (v4.59)"), cellPill("Apache-2.0", "ok"), cellMono("objectStorage.seaweedfs.enabled"), "Commercial multi-tenant S3 alternative"],
+    ])));
+    slot.appendChild(_renderS3KeysCard(buckets, keysRes.items || []));
+    const [policyCard, wormCard] = _renderS3PolicyAndWormCards(buckets);
     slot.appendChild(policyCard);
-
-    // 2b. Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler
-    const wBktIn = el("input", { type: "text", value: `${state.org}-worm-backups` });
-    const wDaysIn = el("input", { type: "number", value: "35", min: "30" });
-    const wLegalCb = el("input", { type: "checkbox" });
-    wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
-    const wOut = el("div");
-    slot.appendChild(cardBox(cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")), formRow(formField("Off-Site Backup Bucket", wBktIn), formField("Retention Days (>=30 operational / >=3650 legal)", wDaysIn)), el("label", { class: "check-row", style: "margin-bottom:10px" }, wLegalCb, el("span", { text: "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)" })), btnSm("Compile WORM Object-Lock & Append-Only Writer Policy", async () => {
-          wOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, {
-              bucket_name: wBktIn.value.trim(),
-              retention_days: Number(wDaysIn.value),
-              legal_archive: wLegalCb.checked,
-            });
-            const txt = JSON.stringify(r, null, 2);
-            wOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy WORM Policy JSON", onclick: () => copyText(txt, "WORM policy JSON") }),
-              el("pre", { class: "code-box", style: "margin-top:6px", text: txt }),
-            ));
-          } catch (e) { wOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"), wOut));
-
-    slot.appendChild(drainsCard);
-
-    // 4. SigV4 Presigned S3 URL Minter & Tunable Tenant Alert Thresholds
-    const psBktIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets` });
-    const psKeyIn = el("input", { type: "text", value: "exports/report-2026.csv" });
-    const psMethSel = el("select", null, optEl("GET", "GET (download)"), optEl("PUT", "PUT (upload)"));
-    const psExpIn = el("input", { type: "number", value: "900", min: "60", max: "604800" });
-    const psAkIn = el("input", { type: "text", placeholder: "SWIRL... access key ID" });
-    const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
-    const psOut = el("div");
-    slot.appendChild(cardBox(cardHeader("SigV4 Presigned S3 Object URL Minter", null, cellPill("HTTPS-Only · Max 7 Days (604800s)")), formRow(formField("Bucket", psBktIn), formField("Object Key", psKeyIn), formField("Method", psMethSel), formField("Expiry (seconds)", psExpIn)), formRow(formField("Access Key ID", psAkIn), formField("Secret Access Key", psSkIn)), btnSm("Mint SigV4 Presigned URL", async () => {
-          psOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/buckets/presign`, {
-              bucket_name: psBktIn.value.trim(), object_key: psKeyIn.value.trim(),
-              method: psMethSel.value, expires_seconds: Number(psExpIn.value) || 900,
-              access_key_id: psAkIn.value.trim(), secret_access_key: psSkIn.value,
-            });
-            psOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy URL", onclick: () => copyText(r.url, "Presigned URL") }),
-              el("pre", { class: "code-box", style: "margin-top:6px", text: r.url }),
-            ));
-          } catch (e) { psOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"), psOut));
-
-    const alCpuIn = el("input", { type: "number", value: "0.10", step: "0.01" });
-    const alVolIn = el("input", { type: "number", value: "0.85", step: "0.05" });
-    const alPgIn = el("input", { type: "number", value: "30", step: "5" });
-    const alBktIn = el("input", { type: "number", value: "0.85", step: "0.05" });
-    const alOut = el("div");
-    slot.appendChild(cardBox(cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")), formRow(formField("VM CPU Steal Ratio (0.02..0.50)", alCpuIn), formField("Volume Used Ratio (0.50..0.95)", alVolIn), formField("PostgreSQL Lag (5..300s)", alPgIn), formField("S3 Quota Ratio (0.50..0.98)", alBktIn)), btnSm("Compile Namespace-Isolated PrometheusRule", async () => {
-          alOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/alerts/compile`, {
-              thresholds: {
-                vm_cpu_steal_ratio: Number(alCpuIn.value),
-                volume_used_ratio: Number(alVolIn.value),
-                postgres_lag_seconds: Number(alPgIn.value),
-                bucket_used_ratio: Number(alBktIn.value),
-              },
-            });
-            alOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy PrometheusRule YAML", onclick: () => copyText(r.yaml, "PrometheusRule YAML") }),
-              el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
-            ));
-          } catch (e) { alOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"), alOut));
-
-    // 5. Shared RWX File Volume Claim Compiler (Longhorn RWX / External NAS NFS)
-    const rwxNameIn = el("input", { type: "text", value: `${state.project}-shared-media`, placeholder: "shared-media" });
-    const rwxSizeIn = el("input", { type: "number", value: "25", min: "5", max: "2000" });
-    const rwxScSel = el("select", null,
-      optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"),
-      optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"),
-    );
-    const rwxOut = el("div");
-    slot.appendChild(cardBox(cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")), formRow(formField("Volume Claim Name", rwxNameIn), formField("Size (GiB)", rwxSizeIn), formField("RWX StorageClass", rwxScSel)), btnSm("Compile Quota-Checked RWX PVC", async () => {
-          rwxOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/volumes/shared-rwx`, {
-              name: rwxNameIn.value.trim(),
-              size_gib: Number(rwxSizeIn.value) || 25,
-              storage_class: rwxScSel.value,
-            });
-            rwxOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("div", { class: "page-actions", style: "margin-bottom:8px" },
-                cellPill(`Protocol: ${r.protocol}`, "ok"),
-                cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy PVC YAML", onclick: () => copyText(r.yaml, "RWX PVC YAML") }),
-              ),
-              el("div", { class: "card-sub", style: "margin-bottom:6px", text: r.advisory }),
-              renderCodeBox(r.yaml, "yaml"),
-            ));
-          } catch (e) { rwxOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"), rwxOut));
+    slot.appendChild(wormCard);
+    slot.appendChild(_renderTelemetryDrainsCard(drainsRes.items || []));
+    for (const c of _renderPresignAlertsRwxCards(buckets)) slot.appendChild(c);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
