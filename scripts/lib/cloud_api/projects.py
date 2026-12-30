@@ -351,13 +351,8 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
     return False
 
 
-def _proj_packages_rag(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
-    plane = ctx.plane
-    _load_bundle_json = ctx.load_bundle_json
-    actor = principal["actor"]
-    role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
-    if section == "packages" and len(parts) == 5:
+def _proj_packages(plane, self, method, parts, actor, role, allowed_actions, org_id, project_id) -> bool:
+    if len(parts) == 5:
         if method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
             return self._send(200, {"items": cloud_catalog_packages.list_installs(plane.conn, org_id, project_id)})
@@ -373,7 +368,7 @@ def _proj_packages_rag(ctx, self, method, parsed, parts, principal, org_id, proj
                 return self._send(201, {"install": inst})
             except cloud_catalog_packages.CatalogPackageError as exc:
                 return self._send(400, {"error": str(exc)})
-    if section == "packages" and len(parts) == 6 and method == "DELETE":
+    if len(parts) == 6 and method == "DELETE":
         plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
         try:
             out = cloud_catalog_packages.uninstall_package(
@@ -382,7 +377,11 @@ def _proj_packages_rag(ctx, self, method, parsed, parts, principal, org_id, proj
             return self._send(200, out)
         except cloud_catalog_packages.CatalogPackageError as exc:
             return self._send(404, {"error": str(exc)})
-    if section == "rag" and len(parts) == 6:
+    return False
+
+
+def _proj_rag(ctx, plane, self, method, parts, actor, role, allowed_actions, org_id, project_id) -> bool:
+    if len(parts) == 6:
         rag_op = parts[5]
         if rag_op == "documents" and method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
@@ -390,42 +389,43 @@ def _proj_packages_rag(ctx, self, method, parsed, parts, principal, org_id, proj
         if rag_op == "ingest" and method == "POST":
             plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
             body = self._read_json()
-            cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml") or {}
+            cat_doc = ctx.load_bundle_json("ai-models.json", "config/ai-models.yaml") or {}
             gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
             doc = cloud_rag.ingest_document(
-                plane.conn,
-                org_id=org_id,
-                project_id=project_id,
-                title=str(body.get("title") or ""),
-                content=str(body.get("content") or ""),
+                plane.conn, org_id=org_id, project_id=project_id,
+                title=str(body.get("title") or ""), content=str(body.get("content") or ""),
                 source_uri=str(body.get("source_uri") or ""),
                 embedding_model=str(body.get("embedding_model") or "local-trigram-v1"),
-                actor=actor,
-                gateway=gw,
+                actor=actor, gateway=gw,
             )
             return self._send(201, {"document": doc})
         if rag_op == "query" and method == "POST":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
             body = self._read_json()
-            cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml") or {}
+            cat_doc = ctx.load_bundle_json("ai-models.json", "config/ai-models.yaml") or {}
             gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
             res = cloud_rag.query_rag(
-                plane.conn,
-                org_id=org_id,
-                project_id=project_id,
-                question=str(body.get("question") or ""),
-                actor=actor,
-                top_k=_strict_int(body, "top_k", 3),
-                model=str(body.get("model") or ""),
-                gateway=gw,
+                plane.conn, org_id=org_id, project_id=project_id,
+                question=str(body.get("question") or ""), actor=actor,
+                top_k=_strict_int(body, "top_k", 3), model=str(body.get("model") or ""), gateway=gw,
             )
             return self._send(200, res)
-    if section == "rag" and len(parts) == 7 and parts[5] == "documents" and method == "DELETE":
+    if len(parts) == 7 and parts[5] == "documents" and method == "DELETE":
         plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
         deleted = cloud_rag.delete_document(plane.conn, org_id=org_id, project_id=project_id, document_id=parts[6])
         if not deleted:
             return self._send(404, {"error": "RAG document not found"})
         return self._send(200, {"deleted": parts[6]})
+    return False
+
+
+def _proj_packages_rag(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if section == "packages":
+        return _proj_packages(plane, self, method, parts, actor, role, allowed_actions, org_id, project_id)
+    if section == "rag":
+        return _proj_rag(ctx, plane, self, method, parts, actor, role, allowed_actions, org_id, project_id)
     return False
 
 
