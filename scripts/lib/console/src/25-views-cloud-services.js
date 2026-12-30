@@ -1623,6 +1623,49 @@ function _openComplianceControlModal(c, liveOk, liveChks) {
   ), [btn(t("close"), closeModal)]);
 }
 
+function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk, liveCtrls, liveChks }) {
+  const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
+  searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
+  const stFilter = state.complianceStatus || "all";
+  const term = state.complianceSearch.trim().toLowerCase();
+  const filtered = controls.filter((c) => {
+    if (state.complianceFw !== "all" && !(state.complianceFw in (c.frameworks || {}))) return false;
+    const isManual = (c.checks || []).length === 0;
+    const cv = liveCtrls[c.id];
+    if ((stFilter === "failing" && cv !== 0) || (stFilter === "passing" && cv !== 2) || (stFilter === "manual" && !isManual)) return false;
+    return !term || `${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term);
+  });
+  const statusPillBtn = (key, label) => el("button", {
+    class: `filter-pill${stFilter === key ? " active" : ""}`, type: "button", text: label,
+    onclick: () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); },
+  });
+
+  slot.appendChild(cardBox(
+    el("div", { class: "toolbar" },
+      el("div", { class: "filter-pills" },
+        el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
+        statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
+        state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
+      ),
+      searchIn,
+    ),
+    buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => {
+      const noChecks = (c.checks || []).length === 0;
+      const toolOnly = !noChecks && (c.checks || []).every((k) => k.proves === "tool");
+      return {
+        raw: c,
+        cells: [
+          el("div", null, cellStrong(c.title), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
+          liveOk ? _complianceStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
+          String((c.checks || []).length),
+          noChecks ? cellPill("Manual / Duty", "muted") : (toolOnly ? cellPill("Tool Proof Only", "warn") : cellPill("Control Verified", "ok")),
+          Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
+        ],
+      };
+    }), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) }),
+  ));
+}
+
 async function renderCompliance(container) {
   const exportConnector = async (tgt) => {
     try {
@@ -1687,47 +1730,7 @@ async function renderCompliance(container) {
     })));
 
     _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture);
-
-    const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
-    searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
-    const stFilter = state.complianceStatus || "all";
-    const term = state.complianceSearch.trim().toLowerCase();
-    const filtered = controls.filter((c) => {
-      if (state.complianceFw !== "all" && !(state.complianceFw in (c.frameworks || {}))) return false;
-      const isManual = (c.checks || []).length === 0;
-      const cv = liveCtrls[c.id];
-      if ((stFilter === "failing" && cv !== 0) || (stFilter === "passing" && cv !== 2) || (stFilter === "manual" && !isManual)) return false;
-      return !term || `${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term);
-    });
-    const statusPillBtn = (key, label) => el("button", {
-      class: `filter-pill${stFilter === key ? " active" : ""}`, type: "button", text: label,
-      onclick: () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); },
-    });
-
-    slot.appendChild(cardBox(
-      el("div", { class: "toolbar" },
-        el("div", { class: "filter-pills" },
-          el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
-          statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
-          state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
-        ),
-        searchIn,
-      ),
-      buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => {
-        const noChecks = (c.checks || []).length === 0;
-        const toolOnly = !noChecks && (c.checks || []).every((k) => k.proves === "tool");
-        return {
-          raw: c,
-          cells: [
-            el("div", null, cellStrong(c.title), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
-            liveOk ? _complianceStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
-            String((c.checks || []).length),
-            noChecks ? cellPill("Manual / Duty", "muted") : (toolOnly ? cellPill("Tool Proof Only", "warn") : cellPill("Control Verified", "ok")),
-            Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
-          ],
-        };
-      }), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) }),
-    ));
+    _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk, liveCtrls, liveChks });
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
