@@ -377,28 +377,27 @@ def _exec_cluster_density(ctx, self):
             pass
     ns_rows, seen_ns = [], set()
     tot_cpu, tot_mem = sum(cpu_ns.values()) or 0.0, sum(mem_ns.values()) or 0.0
+
+    def _density_row(nm: str, pods: int, n_item: dict | None = None) -> dict:
+        c_v, m_v = round(cpu_ns.get(nm, 0.0), 3), round(mem_ns.get(nm, 0.0), 2)
+        src = n_item or {}
+        return {
+            "namespace": nm, "cpuCores": c_v, "cpuSharePct": round(100.0 * c_v / tot_cpu, 1) if tot_cpu > 0 else 0.0,
+            "memoryGiB": m_v, "memorySharePct": round(100.0 * m_v / tot_mem, 1) if tot_mem > 0 else 0.0,
+            "pods": pods, "deployments": int(src.get("deployments") or 0),
+            "statefulSets": int(src.get("statefulSets") or 0), "services": int(src.get("services") or 0),
+            "ingresses": int(src.get("ingresses") or 0), "pvcs": pvc_ns.get(nm, 0),
+        }
+
     for n_item in (ns_sum.get("namespaces") or []):
         nm = str(n_item.get("namespace") or "")
         if not nm:
             continue
         seen_ns.add(nm)
-        c_v, m_v = round(cpu_ns.get(nm, 0.0), 3), round(mem_ns.get(nm, 0.0), 2)
-        ns_rows.append({
-            "namespace": nm, "cpuCores": c_v, "cpuSharePct": round(100.0 * c_v / tot_cpu, 1) if tot_cpu > 0 else 0.0,
-            "memoryGiB": m_v, "memorySharePct": round(100.0 * m_v / tot_mem, 1) if tot_mem > 0 else 0.0,
-            "pods": int(n_item.get("podsRunning") or n_item.get("podsTotal") or pod_ns.get(nm, 0)),
-            "deployments": int(n_item.get("deployments") or 0), "statefulSets": int(n_item.get("statefulSets") or 0),
-            "services": int(n_item.get("services") or 0), "ingresses": int(n_item.get("ingresses") or 0), "pvcs": pvc_ns.get(nm, 0),
-        })
+        ns_rows.append(_density_row(nm, int(n_item.get("podsRunning") or n_item.get("podsTotal") or pod_ns.get(nm, 0)), n_item))
     for nm in sorted(set(cpu_ns.keys()) | set(mem_ns.keys())):
-        if not nm or nm in seen_ns:
-            continue
-        c_v, m_v = round(cpu_ns.get(nm, 0.0), 3), round(mem_ns.get(nm, 0.0), 2)
-        ns_rows.append({
-            "namespace": nm, "cpuCores": c_v, "cpuSharePct": round(100.0 * c_v / tot_cpu, 1) if tot_cpu > 0 else 0.0,
-            "memoryGiB": m_v, "memorySharePct": round(100.0 * m_v / tot_mem, 1) if tot_mem > 0 else 0.0,
-            "pods": pod_ns.get(nm, 0), "deployments": 0, "statefulSets": 0, "services": 0, "ingresses": 0, "pvcs": pvc_ns.get(nm, 0),
-        })
+        if nm and nm not in seen_ns:
+            ns_rows.append(_density_row(nm, pod_ns.get(nm, 0)))
     ns_rows.sort(key=lambda x: (-x["memoryGiB"], -x["cpuCores"], x["namespace"]))
     return ctx.ok(self, {
         "summary": {
@@ -433,35 +432,33 @@ def _exec_platform_manifest(ctx, self):
     return self._send(200, {"available": True, "sha256": sha_m, "summary": {**body_m["surface"], **body_m["inventory"], "sha256Short": sha_m[:12]}, **body_m})
 
 
-def _exec_domains_scorecard(ctx, self):
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
-    unr = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
-    att = (k8s_client.audit_storage_attachments() if k8s_client.available else {}).get("summary") or {}
-    tlsp = (k8s_client.audit_tls_posture() if k8s_client.available else {}).get("summary") or {}
-    eh = (k8s_client.audit_env_secret_hygiene() if k8s_client.available else {}).get("summary") or {}
-    img = (k8s_client.audit_image_tags() if k8s_client.available else {}).get("summary") or {}
-    nsh = (k8s_client.audit_namespaces_health() if k8s_client.available else {}).get("summary") or {}
-    nd = (k8s_client.get_nodes_detail() if k8s_client.available else {}).get("summary") or {}
-    comp_s = round(float(unr.get("readyPct", 100.0)), 1)
-    stor_s = 100.0 if att.get("degradedCount", 0) == 0 else max(0.0, 100.0 - att.get("degradedCount", 0) * 20.0)
-    net_s = round(float(tlsp.get("tlsCoveragePct", 100.0)), 1)
-    sec_s = round(min(100.0, (float(img.get("immutablePct", 100.0)) * 0.5) + (50.0 if eh.get("suspiciousLiteralCount", 0) == 0 else 25.0)), 1)
-    host_s = 100.0 if nd.get("nodesWithPressure", 0) == 0 else 65.0
-    gov_s = 100.0 if nsh.get("terminatingCount", 0) == 0 else 70.0
-    obs_s = 100.0 if prom_base else 50.0
+def _domains_scorecard_entries(k8s_client, prom_base):
+    def _sum(fn):
+        return (fn() if k8s_client.available else {}).get("summary") or {}
+
+    unr = _sum(k8s_client.audit_unready_pods)
+    att = _sum(k8s_client.audit_storage_attachments)
+    tlsp = _sum(k8s_client.audit_tls_posture)
+    eh = _sum(k8s_client.audit_env_secret_hygiene)
+    img = _sum(k8s_client.audit_image_tags)
+    nsh = _sum(k8s_client.audit_namespaces_health)
+    nd = _sum(k8s_client.get_nodes_detail)
     arg_apps = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
     arg_ok = sum(1 for a in arg_apps if str(a.get("syncStatus") or "") == "Synced" and str(a.get("healthStatus") or "") == "Healthy")
-    git_s = round((arg_ok / len(arg_apps)) * 100.0, 1) if arg_apps else 100.0
-    domains = [
-        {"domain": "Compute", "score": comp_s, "detail": f"{unr.get('readyPct', 100.0)}% pods ready"},
-        {"domain": "Storage", "score": stor_s, "detail": f"{att.get('degradedCount', 0)} degraded volumes"},
-        {"domain": "Network", "score": net_s, "detail": f"{tlsp.get('tlsCoveragePct', 100.0)}% TLS coverage"},
-        {"domain": "Security", "score": sec_s, "detail": f"{img.get('immutablePct', 100.0)}% immutable · {eh.get('suspiciousLiteralCount', 0)} env leaks"},
-        {"domain": "Observability", "score": obs_s, "detail": "Prometheus live" if prom_base else "offline"},
-        {"domain": "GitOps", "score": git_s, "detail": f"{arg_ok}/{len(arg_apps)} Argo CD apps Synced+Healthy"},
-        {"domain": "Host", "score": host_s, "detail": f"{nd.get('nodesWithPressure', 0)} nodes with pressure"},
-        {"domain": "Governance", "score": gov_s, "detail": f"{nsh.get('namespacesTotal', 0)} active namespaces"},
+    return [
+        {"domain": "Compute", "score": round(float(unr.get("readyPct", 100.0)), 1), "detail": f"{unr.get('readyPct', 100.0)}% pods ready"},
+        {"domain": "Storage", "score": 100.0 if att.get("degradedCount", 0) == 0 else max(0.0, 100.0 - att.get("degradedCount", 0) * 20.0), "detail": f"{att.get('degradedCount', 0)} degraded volumes"},
+        {"domain": "Network", "score": round(float(tlsp.get("tlsCoveragePct", 100.0)), 1), "detail": f"{tlsp.get('tlsCoveragePct', 100.0)}% TLS coverage"},
+        {"domain": "Security", "score": round(min(100.0, (float(img.get("immutablePct", 100.0)) * 0.5) + (50.0 if eh.get("suspiciousLiteralCount", 0) == 0 else 25.0)), 1), "detail": f"{img.get('immutablePct', 100.0)}% immutable · {eh.get('suspiciousLiteralCount', 0)} env leaks"},
+        {"domain": "Observability", "score": 100.0 if prom_base else 50.0, "detail": "Prometheus live" if prom_base else "offline"},
+        {"domain": "GitOps", "score": round((arg_ok / len(arg_apps)) * 100.0, 1) if arg_apps else 100.0, "detail": f"{arg_ok}/{len(arg_apps)} Argo CD apps Synced+Healthy"},
+        {"domain": "Host", "score": 100.0 if nd.get("nodesWithPressure", 0) == 0 else 65.0, "detail": f"{nd.get('nodesWithPressure', 0)} nodes with pressure"},
+        {"domain": "Governance", "score": 100.0 if nsh.get("terminatingCount", 0) == 0 else 70.0, "detail": f"{nsh.get('namespacesTotal', 0)} active namespaces"},
     ]
+
+
+def _exec_domains_scorecard(ctx, self):
+    domains = _domains_scorecard_entries(ctx.k8s_client, ctx.prom_base)
     avg_s = round(sum(d["score"] for d in domains) / len(domains), 1)
     grade = "A+" if avg_s >= 95 else "A" if avg_s >= 90 else "B" if avg_s >= 80 else "C"
     return ctx.ok(self, {
