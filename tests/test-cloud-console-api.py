@@ -1351,6 +1351,87 @@ class CloudConsoleApiTests(unittest.TestCase):
                     seen_js[fn] = f"{path.name}:{lineno}"
         self.assertEqual([], js_dups, f"Shadowed duplicate Console JS definitions: {js_dups}")
 
+    def test_all_diagnostics_hub_modals_render_without_runtime_errors(self):
+        import shutil as _shutil
+        import subprocess as _subprocess
+
+        if not _shutil.which("node"):
+            self.skipTest("node not installed")
+        js_probe = r"""
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const srcDir = path.join(process.cwd(), "scripts/lib/console/src");
+const code = fs.readdirSync(srcDir).filter((f) => f.endsWith(".js")).sort()
+  .map((f) => fs.readFileSync(path.join(srcDir, f), "utf8")).join("\n");
+class MockNode {
+  constructor(tag) {
+    this.tagName = (tag || "div").toUpperCase();
+    this.style = {}; this.dataset = {}; this.className = "";
+    this.children = []; this.listeners = {}; this.isConnected = true;
+    this.value = ""; this.textContent = ""; this.attributes = {};
+    this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+  }
+  setAttribute(k, v) { this.attributes[k] = v; }
+  getAttribute(k) { return this.attributes[k]; }
+  appendChild(c) { if (c) { this.children.push(c); c.parentNode = this; } return c; }
+  insertBefore(c) { this.children.unshift(c); return c; }
+  remove() {}
+  addEventListener(ev, fn) { this.listeners[ev] = fn; }
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  click() {} focus() {} select() {}
+}
+const sandbox = {
+  console, Node: MockNode,
+  addEventListener: () => {}, removeEventListener: () => {},
+  setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+  Date, Math, JSON, Object, Array, String, Number, Boolean, RegExp, Map, Set, Promise, Error,
+  encodeURIComponent, decodeURIComponent, URLSearchParams,
+  navigator: { clipboard: { writeText: async () => {} } },
+  localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  location: { href: "https://console.example.test/", origin: "https://console.example.test", pathname: "/", search: "", hash: "" },
+  history: { replaceState() {}, pushState() {} },
+  document: {
+    documentElement: new MockNode("html"),
+    createElement: (tag) => new MockNode(tag),
+    createTextNode: (t) => { const n = new MockNode("#text"); n.textContent = String(t); return n; },
+    getElementById: () => new MockNode("div"),
+    querySelector: () => new MockNode("div"),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    body: new MockNode("body"),
+  },
+  fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ available: true, summary: {} }), text: async () => "{}" }),
+};
+sandbox.window = sandbox; sandbox.globalThis = sandbox;
+const ctx = vm.createContext(sandbox);
+vm.runInContext(code.replace(/boot\(\);\s*$/, "\n"), ctx);
+vm.runInContext(`(async () => {
+  const errs = [];
+  let cur = "";
+  apiRequest = async () => ({ available: true, summary: {} });
+  const __origErr = renderActionableError;
+  renderActionableError = (e) => { errs.push("RENDER " + cur + ": " + (e && e.name) + ": " + (e && e.message)); return __origErr(e); };
+  for (const item of DIAGNOSTICS_HUB_CATALOG) {
+    cur = item.title + " (" + (item.run && item.run.name) + ")";
+    try {
+      const r = item.run();
+      if (r && typeof r.then === "function") await r.catch((e) => errs.push("ASYNC " + cur + ": " + e.name + ": " + e.message));
+      await Promise.resolve(); await Promise.resolve();
+    } catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
+  }
+  console.log(JSON.stringify({ tested: DIAGNOSTICS_HUB_CATALOG.length, errs }));
+})();`, ctx);
+"""
+        proc = _subprocess.run(
+            ["node", "-e", js_probe], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True,
+        )
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertGreaterEqual(res["tested"], 600)
+        self.assertEqual([], res["errs"], f"Diagnostics Hub modal runtime errors: {res['errs'][:10]}")
+
 
 if __name__ == "__main__":
     unittest.main()
