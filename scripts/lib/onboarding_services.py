@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 import re
+
+_PORT_FORWARD_RE = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+) ->")
 import secrets
 import selectors
 import subprocess
@@ -86,7 +88,7 @@ def forward(resource, port):
             while process.poll() is None and time.monotonic() < deadline:
                 if not selector.select(timeout=1):
                     continue
-                match = re.search(r"Forwarding from 127\.0\.0\.1:(\d+) ->", process.stdout.readline())
+                match = _PORT_FORWARD_RE.search(process.stdout.readline())
                 if match:
                     yield "http://127.0.0.1:" + match[1]
                     return

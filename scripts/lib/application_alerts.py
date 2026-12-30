@@ -23,6 +23,7 @@ KEYWORDS = {"by", "without", "on", "ignoring", "group_left", "group_right", "boo
 LABEL_LISTS = {"by", "without", "on", "ignoring", "group_left", "group_right"}
 IDENT = re.compile(r"[A-Za-z_:][A-Za-z0-9_:]*")
 NAMESPACE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_NUM_TOKEN_RE = re.compile(r"\d[0-9a-zA-Z_.]*", re.ASCII)
 ALERT = re.compile(r"[A-Z][A-Za-z0-9]{2,80}")
 # The only templates a label or annotation may use: the alert's own value and
 # labels. Anything else (query, a range, a pipeline) could read other series.
@@ -118,7 +119,7 @@ def selectors(expr):
         elif IDENT.match(expr, i) and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] in "_.")):
             i = _word(expr, i, found)
         elif char.isdigit():
-            match = re.match(r"\d[0-9a-zA-Z_.]*", expr[i:], re.ASCII)
+            match = _NUM_TOKEN_RE.match(expr, i)
             i += len(match.group(0))
         else:
             i += 1

@@ -21,6 +21,7 @@ BRACE_BLOCK_RE = re.compile(r'\{([^{}]*)\}')
 STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`')
 LABEL_CLAUSE_RE = re.compile(r'\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^()]*\)', re.IGNORECASE)
 IDENT_TOKEN_RE = re.compile(r'(?<![A-Za-z0-9_:])([A-Za-z_:][A-Za-z0-9_:]*)(?![A-Za-z0-9_:])')
+_CUSTOM_ALERT_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{2,60}")
 PROMQL_KEYWORDS = frozenset({
     "and", "or", "unless", "by", "without", "on", "ignoring", "group_left", "group_right",
     "bool", "offset", "atan2", "inf", "nan",
@@ -175,7 +176,7 @@ def render_tenant_prometheus_rule(
 
     for extra in custom_rules or []:
         alert_name = str(extra.get("alert", "")).strip()
-        if not alert_name or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,60}", alert_name):
+        if not alert_name or not _CUSTOM_ALERT_NAME_RE.fullmatch(alert_name):
             raise TenantObservabilityError(f"Invalid custom alert name {alert_name!r}")
         expr = validate_tenant_promql(str(extra.get("expr", "")), ns)
         severity = str(extra.get("severity", "warning"))

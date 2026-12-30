@@ -13,6 +13,8 @@ import hashlib
 import json
 from pathlib import Path
 import re
+
+_RUNNER_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]+")
 from urllib.parse import quote
 
 import yaml
@@ -351,7 +353,7 @@ class ApplicationDelivery:
         runner_ids = []
         for lane in TAGS:
             identity, token = self.register_runner(lane, saved)
-            if not re.fullmatch(r"[A-Za-z0-9_.-]+", token):
+            if not _RUNNER_TOKEN_RE.fullmatch(token):
                 raise ServiceError("GitLab returned an unsupported runner token format")
             runner_ids.append(identity)
             saved.update({lane + "-id": str(identity), lane + "-token": token})

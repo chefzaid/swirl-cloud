@@ -7,6 +7,8 @@ config/platform.env pins, which are parsed as data. Nothing here changes state.
 import json
 from pathlib import Path
 import re
+
+_ENV_ASSIGN_RE = re.compile(r"([A-Z][A-Z0-9_]*)=(.*)")
 import shutil
 import subprocess
 
@@ -19,7 +21,7 @@ IDENTITY_ROW = "Installation identity"
 def platform_contract(root):
     values = {}
     for line in (Path(root) / "config/platform.env").read_text().splitlines():
-        match = re.fullmatch(r"([A-Z][A-Z0-9_]*)=(.*)", line.strip())
+        match = _ENV_ASSIGN_RE.fullmatch(line.strip())
         if match:
             values[match[1]] = match[2].strip().strip('"').strip("'")
     return values

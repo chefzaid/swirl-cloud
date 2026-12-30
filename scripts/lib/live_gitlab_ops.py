@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 BRANCH_RE = re.compile(r"^console/[a-z0-9][a-z0-9._/-]{2,70}\Z")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}\Z")
 SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z")
+_YAML_ENABLED_RE = re.compile(r"^\s{2}enabled:\s*(true|false)\b")
 YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -98,7 +99,7 @@ def patch_values_yaml_toggle(raw_yaml: str, values_toggle: str, enabled: bool) -
             if in_block:
                 if line and not line.startswith(" ") and not line.startswith("#"):
                     break
-                if re.match(r"^\s{2}enabled:\s*(true|false)\b", line):
+                if _YAML_ENABLED_RE.match(line):
                     lines[i] = f"  enabled: {val_str}"
                     return "\n".join(lines) + "\n"
         # Not found -> append cleanly at end
