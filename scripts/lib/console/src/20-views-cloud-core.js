@@ -206,38 +206,7 @@ async function _openOverviewHandoverModal() {
   }
 }
 
-function _renderOverviewLiveHero(container, me) {
-  const liveKpiSlot = el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
-    kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
-    kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"),
-    kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
-    kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
-    kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
-  );
-  container.appendChild(el("div", { class: "card", style: "margin-bottom:16px" },
-    cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
-      btnSm("Incident Triage", openLiveIncidentTriageModal),
-      buildAutoRefreshControl(),
-      cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
-      cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
-      cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
-      cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
-    )),
-    liveKpiSlot,
-    el("div", { class: "grid-3" }, [
-      { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
-      { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
-      { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
-      { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
-      { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
-      { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
-    ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
-      el("div", { class: "choice-title" }, el("span", { text: c.title }), cellPill(c.tag, "ok")),
-      el("div", { class: "choice-desc", text: c.desc }),
-    ))),
-  ));
-
+function _populateOverviewLiveKpis(liveKpiSlot) {
   Promise.all([
     apiGet("/v1/live/cluster/summary").catch(() => null),
     apiGet("/v1/live/capacity").catch(() => null),
@@ -271,6 +240,40 @@ function _renderOverviewLiveHero(container, me) {
       kpiCard("Live Monthly Metering", mt ? formatEur(mt.estimatedMonthlyEur) : "—", mt ? `${mt.cpuCores} vCPU · ${mt.memoryGiB} GiB · ${mt.storageGiB} GiB` : "Prometheus metering"),
     ]) liveKpiSlot.appendChild(c);
   });
+}
+
+function _renderOverviewLiveHero(container, me) {
+  const liveKpiSlot = el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+    kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
+    kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
+    kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"),
+    kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
+    kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
+    kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
+  );
+  container.appendChild(el("div", { class: "card", style: "margin-bottom:16px" },
+    cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
+      btnSm("Incident Triage", openLiveIncidentTriageModal),
+      buildAutoRefreshControl(),
+      cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
+      cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
+      cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
+      cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
+    )),
+    liveKpiSlot,
+    el("div", { class: "grid-3" }, [
+      { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
+      { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
+      { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
+      { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
+      { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
+      { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
+    ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
+      el("div", { class: "choice-title" }, el("span", { text: c.title }), cellPill(c.tag, "ok")),
+      el("div", { class: "choice-desc", text: c.desc }),
+    ))),
+  ));
+  _populateOverviewLiveKpis(liveKpiSlot);
 }
 
 function _renderOverviewLiveTrendsCard(container) {
@@ -720,6 +723,29 @@ function _buildCreateKindControls(kind) {
   return { row2, extra, buildSpec };
 }
 
+function _renderCreateImpactBox(nameIn, regSel, deltaEur) {
+  const usedEur = Number((state.quota && state.quota.used && state.quota.used.monthly_eur) || 0);
+  const ceilEur = Number((state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur) || 0);
+  const cliPre = el("pre", { class: "code-box" });
+  const tofuPre = el("pre", { class: "code-box", style: "margin-top:6px" });
+  function updateCli() {
+    const nm = nameIn.value.trim() || `app-${state.createKind}-01`;
+    const tfId = nm.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_|_$/g, "") || "res";
+    cliPre.textContent = `python3 scripts/swirl-cli.py --org ${state.org} --project ${state.project} create --kind ${state.createKind} --name ${nm} --size ${state.createSize} --region ${regSel.value || "eu-west-1"}`;
+    tofuPre.textContent = `resource "swirlcloud_${state.createKind}" "${tfId}" {\n  name   = "${nm}"\n  size   = "${state.createSize}"\n  region = "${regSel.value || "eu-west-1"}"\n}`;
+  }
+  nameIn.addEventListener("input", updateCli);
+  regSel.addEventListener("change", updateCli);
+  updateCli();
+  return el("div", { class: "impact-box" },
+    el("div", { class: "card-header", style: "margin-bottom:6px" },
+      cellStrong(`Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})`),
+      pageActions(btnSm(`${t("copy")} CLI`, () => copyText(cliPre.textContent)), btnSm("Copy OpenTofu", () => copyText(tofuPre.textContent, "OpenTofu HCL"))),
+    ),
+    meter(usedEur + deltaEur, ceilEur || 1), cliPre, tofuPre,
+  );
+}
+
 function renderCreatePanel(parent) {
   const card = cardBox();
   card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", btn(t("close"), () => { state.createOpen = false; renderView(); }, "btn btn-ghost btn-sm")));
@@ -733,28 +759,8 @@ function renderCreatePanel(parent) {
   const formRow1 = formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn));
   const { row2, extra, buildSpec } = _buildCreateKindControls(state.createKind);
 
-  const usedEur = Number((state.quota && state.quota.used && state.quota.used.monthly_eur) || 0);
-  const ceilEur = Number((state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur) || 0);
   const deltaEur = Number(activeSizeObj.monthlyEur || 0);
-  const cliPre = el("pre", { class: "code-box" });
-  const tofuPre = el("pre", { class: "code-box", style: "margin-top:6px" });
-  function updateCli() {
-    const nm = nameIn.value.trim() || `app-${state.createKind}-01`;
-    const tfId = nm.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_|_$/g, "") || "res";
-    cliPre.textContent = `python3 scripts/swirl-cli.py --org ${state.org} --project ${state.project} create --kind ${state.createKind} --name ${nm} --size ${state.createSize} --region ${regSel.value || "eu-west-1"}`;
-    tofuPre.textContent = `resource "swirlcloud_${state.createKind}" "${tfId}" {\n  name   = "${nm}"\n  size   = "${state.createSize}"\n  region = "${regSel.value || "eu-west-1"}"\n}`;
-  }
-  nameIn.addEventListener("input", updateCli);
-  regSel.addEventListener("change", updateCli);
-  updateCli();
-
-  const impact = el("div", { class: "impact-box" },
-    el("div", { class: "card-header", style: "margin-bottom:6px" },
-      cellStrong(`Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})`),
-      pageActions(btnSm(`${t("copy")} CLI`, () => copyText(cliPre.textContent)), btnSm("Copy OpenTofu", () => copyText(tofuPre.textContent, "OpenTofu HCL"))),
-    ),
-    meter(usedEur + deltaEur, ceilEur || 1), cliPre, tofuPre,
-  );
+  const impact = _renderCreateImpactBox(nameIn, regSel, deltaEur);
 
   card.appendChild(el("form", {
     onsubmit: async (ev) => {
@@ -787,6 +793,27 @@ function renderCreatePanel(parent) {
   parent.appendChild(card);
 }
 
+function _buildLiveWorkloadRow(r) {
+  const ok = r.ready >= r.desired && r.desired > 0;
+  const img = (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/");
+  return [
+    cellPillMono(r.namespace), cellPill(r.kind), cellMono(r.name, true),
+    el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${r.ready}/${r.desired}` }),
+    el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
+    pageActions(
+      btnSm("Spec", () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name)),
+      r.kind === "Deployment" ? btnSm("Rollout", () => openLiveRolloutWatchModal(r.namespace, r.name)) : null,
+      r.kind === "Deployment" ? btnSm("All Logs", () => openLiveDeploymentLogsModal(r.namespace, r.name)) : null,
+      r.canRestart ? btnSm("Restart", async () => {
+        try {
+          await apiRequest("POST", `/v1/live/workloads/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}/restart`, {});
+          toast(`Triggered live rollout restart on ${r.namespace}/${r.name}`, "ok");
+        } catch (e) { toast(e.message, "err"); }
+      }) : null,
+    ),
+  ];
+}
+
 function _renderLiveWorkloadsCard(liveResSlot) {
   if (!(state.me && state.me.live_k8s)) return;
   liveResSlot.appendChild(cardMb(cardSub("Loading live Kubernetes workloads & namespace quotas…")));
@@ -814,26 +841,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
       const ql = qLive.value.trim().toLowerCase();
       const vis = rowsAll.filter((r) => (!nf || r.namespace === nf) && (!ql || `${r.namespace} ${r.kind} ${r.name}`.toLowerCase().includes(ql)));
       tblHost.textContent = "";
-      tblHost.appendChild(vis.length ? buildTable(["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"], vis.slice(0, 60).map((r) => {
-        const ok = r.ready >= r.desired && r.desired > 0;
-        const img = (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/");
-        return [
-          cellPillMono(r.namespace), cellPill(r.kind), cellMono(r.name, true),
-          el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${r.ready}/${r.desired}` }),
-          el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
-          pageActions(
-            btnSm("Spec", () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name)),
-            r.kind === "Deployment" ? btnSm("Rollout", () => openLiveRolloutWatchModal(r.namespace, r.name)) : null,
-            r.kind === "Deployment" ? btnSm("All Logs", () => openLiveDeploymentLogsModal(r.namespace, r.name)) : null,
-            r.canRestart ? btnSm("Restart", async () => {
-              try {
-                await apiRequest("POST", `/v1/live/workloads/${encodeURIComponent(r.namespace)}/${encodeURIComponent(r.name)}/restart`, {});
-                toast(`Triggered live rollout restart on ${r.namespace}/${r.name}`, "ok");
-              } catch (e) { toast(e.message, "err"); }
-            }) : null,
-          ),
-        ];
-      })) : cardSub("No live workloads match the filter."));
+      tblHost.appendChild(vis.length ? buildTable(["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"], vis.slice(0, 60).map(_buildLiveWorkloadRow)) : cardSub("No live workloads match the filter."));
     }
     nsSel.addEventListener("change", paintLiveWorkloads);
     qLive.addEventListener("input", paintLiveWorkloads);
