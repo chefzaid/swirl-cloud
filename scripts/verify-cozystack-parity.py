@@ -156,6 +156,18 @@ def _check_valkey_invariants(docs: list[dict]) -> list[str]:
     return failures
 
 
+def _check_postgres_invariants(docs: list[dict]) -> list[str]:
+    failures: list[str] = []
+    pg = next((d for d in docs if d["kind"] == "Cluster"), None)
+    spec = (pg or {}).get("spec", {})
+    if spec.get("enableSuperuserAccess") is not False:
+        failures.append("postgres: CNPG Cluster must set enableSuperuserAccess=False")
+    seccomp = (spec.get("seccompProfile") or {}).get("type")
+    if int(spec.get("postgresUID") or 0) <= 0 or int(spec.get("postgresGID") or 0) <= 0 or seccomp != "RuntimeDefault":
+        failures.append("postgres: CNPG Cluster missing non-root UID/GID or RuntimeDefault seccomp hardening")
+    return failures
+
+
 def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
     failures: list[str] = []
     for doc in docs:
@@ -173,13 +185,7 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
     elif kind == "vm":
         failures.extend(_check_vm_invariants(docs))
     elif kind == "postgres":
-        pg = next((d for d in docs if d["kind"] == "Cluster"), None)
-        spec = (pg or {}).get("spec", {})
-        if spec.get("enableSuperuserAccess") is not False:
-            failures.append("postgres: CNPG Cluster must set enableSuperuserAccess=False")
-        seccomp = (spec.get("seccompProfile") or {}).get("type")
-        if int(spec.get("postgresUID") or 0) <= 0 or int(spec.get("postgresGID") or 0) <= 0 or seccomp != "RuntimeDefault":
-            failures.append("postgres: CNPG Cluster missing non-root UID/GID or RuntimeDefault seccomp hardening")
+        failures.extend(_check_postgres_invariants(docs))
     elif kind == "valkey":
         failures.extend(_check_valkey_invariants(docs))
     elif kind == "public_ip":
