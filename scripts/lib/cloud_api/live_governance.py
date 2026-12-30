@@ -615,28 +615,38 @@ def _collect_prom_compliance_and_tls(ctx, *, include_slo: bool = False, include_
     return out
 
 
+def _collect_sovereignty_k8s_scores(k8s_client):
+    def _summary(fn):
+        return (fn() if k8s_client.available else {}).get("summary") or {}
+
+    np_s = _summary(k8s_client.audit_network_policy_coverage)
+    hard_s = _summary(k8s_client.audit_workload_hardening)
+    hyg_s = _summary(k8s_client.audit_workload_hygiene)
+    imgs_s = _summary(k8s_client.list_running_images)
+    es_s = _summary(k8s_client.audit_externalsecrets)
+    argo_a = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    bk_v = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+
+    argo_ok = sum(1 for a in argo_a if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy")
+    np_in_pct = float(np_s.get("ingressCoveragePct") or 0.0)
+    np_eg_pct = float(np_s.get("egressCoveragePct") or 0.0)
+    return {
+        "hard_s": hard_s, "hyg_s": hyg_s, "imgs_s": imgs_s, "argo_a": argo_a, "argo_ok": argo_ok, "bk_v": bk_v,
+        "argo_pct": round((argo_ok / len(argo_a)) * 100.0, 1) if argo_a else 100.0,
+        "pin_pct": round((int(imgs_s.get("digestPinned") or 0) / max(1, int(imgs_s.get("uniqueImages") or 1))) * 100.0, 1) if imgs_s.get("uniqueImages") else 100.0,
+        "es_pct": round((int(es_s.get("synced") or 0) / max(1, int(es_s.get("total") or 1))) * 100.0, 1) if es_s.get("total") else 100.0,
+        "np_in_pct": np_in_pct, "np_eg_pct": np_eg_pct,
+        "zt_score": round((np_in_pct * 0.65) + (np_eg_pct * 0.35), 1),
+        "pss_score": float(hard_s.get("complianceScorePct") or 0.0),
+        "hyg_score": float(hyg_s.get("avgHygieneScorePct") or 0.0),
+        "dr_score": 100.0 if len(bk_v) >= 10 else round((len(bk_v) / 10.0) * 100.0, 1),
+    }
+
+
 def _exec_sovereignty_scorecard(ctx, self):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     ts_iso = utc_now_iso()
-    np_cov = k8s_client.audit_network_policy_coverage() if k8s_client.available else {"available": False, "summary": {}}
-    hard_s = (k8s_client.audit_workload_hardening() if k8s_client.available else {}).get("summary") or {}
-    hyg_s = (k8s_client.audit_workload_hygiene() if k8s_client.available else {}).get("summary") or {}
-    argo_a = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-    bk_v = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
-    imgs_s = (k8s_client.list_running_images() if k8s_client.available else {}).get("summary") or {}
-    es_s = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
-
-    argo_ok = sum(1 for a in argo_a if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy")
-    argo_pct = round((argo_ok / len(argo_a)) * 100.0, 1) if argo_a else 100.0
-    pin_pct = round((int(imgs_s.get("digestPinned") or 0) / max(1, int(imgs_s.get("uniqueImages") or 1))) * 100.0, 1) if imgs_s.get("uniqueImages") else 100.0
-    es_pct = round((int(es_s.get("synced") or 0) / max(1, int(es_s.get("total") or 1))) * 100.0, 1) if es_s.get("total") else 100.0
-    np_in_pct = float((np_cov.get("summary") or {}).get("ingressCoveragePct") or 0.0)
-    np_eg_pct = float((np_cov.get("summary") or {}).get("egressCoveragePct") or 0.0)
-    zt_score = round((np_in_pct * 0.65) + (np_eg_pct * 0.35), 1)
-    pss_score = float(hard_s.get("complianceScorePct") or 0.0)
-    hyg_score = float(hyg_s.get("avgHygieneScorePct") or 0.0)
-    dr_score = 100.0 if len(bk_v) >= 10 else round((len(bk_v) / 10.0) * 100.0, 1)
-
+    k = _collect_sovereignty_k8s_scores(k8s_client)
     pm = _collect_prom_compliance_and_tls(ctx, include_slo=True)
     comp_tot = pm["comp_pass"] + pm["comp_warn"] + pm["comp_fail"]
     tls_pct = round((pm["tls13_cnt"] / pm["https_cnt"]) * 100.0, 1) if pm["https_cnt"] else 100.0
@@ -644,14 +654,14 @@ def _exec_sovereignty_scorecard(ctx, self):
     slo_pct = pm["slo_pct"]
 
     pillars = [
-        {"id": "tls-kms", "label": "Encryption, TLS 1.3 & Vault ESO", "score": round((tls_pct + es_pct) / 2.0, 1), "detail": f"TLS 1.3: {tls_pct}% · ExternalSecrets Synced: {es_pct}%"},
-        {"id": "zero-trust", "label": "Zero-Trust NetworkPolicy Isolation", "score": zt_score, "detail": f"Ingress covered: {np_in_pct}% · Egress covered: {np_eg_pct}%"},
-        {"id": "pss-hardening", "label": "PSS-Restricted Workload Hardening", "score": pss_score, "detail": f"{hard_s.get('fullyHardened', 0)}/{hard_s.get('totalWorkloads', 0)} fully hardened"},
-        {"id": "sre-hygiene", "label": "SRE Probe & Resource Hygiene", "score": hyg_score, "detail": f"{hyg_s.get('fullyClean', 0)}/{hyg_s.get('totalWorkloads', 0)} clean · {hyg_s.get('mutableLatestTags', 0)} mutable tags"},
-        {"id": "supply-chain", "label": "Supply-Chain Digest Pinning", "score": pin_pct, "detail": f"{imgs_s.get('digestPinned', 0)}/{imgs_s.get('uniqueImages', 0)} pinned by @sha256:"},
-        {"id": "gitops", "label": "GitOps Determinism (Argo CD)", "score": argo_pct, "detail": f"{argo_ok}/{len(argo_a)} Synced & Healthy"},
+        {"id": "tls-kms", "label": "Encryption, TLS 1.3 & Vault ESO", "score": round((tls_pct + k["es_pct"]) / 2.0, 1), "detail": f"TLS 1.3: {tls_pct}% · ExternalSecrets Synced: {k['es_pct']}%"},
+        {"id": "zero-trust", "label": "Zero-Trust NetworkPolicy Isolation", "score": k["zt_score"], "detail": f"Ingress covered: {k['np_in_pct']}% · Egress covered: {k['np_eg_pct']}%"},
+        {"id": "pss-hardening", "label": "PSS-Restricted Workload Hardening", "score": k["pss_score"], "detail": f"{k['hard_s'].get('fullyHardened', 0)}/{k['hard_s'].get('totalWorkloads', 0)} fully hardened"},
+        {"id": "sre-hygiene", "label": "SRE Probe & Resource Hygiene", "score": k["hyg_score"], "detail": f"{k['hyg_s'].get('fullyClean', 0)}/{k['hyg_s'].get('totalWorkloads', 0)} clean · {k['hyg_s'].get('mutableLatestTags', 0)} mutable tags"},
+        {"id": "supply-chain", "label": "Supply-Chain Digest Pinning", "score": k["pin_pct"], "detail": f"{k['imgs_s'].get('digestPinned', 0)}/{k['imgs_s'].get('uniqueImages', 0)} pinned by @sha256:"},
+        {"id": "gitops", "label": "GitOps Determinism (Argo CD)", "score": k["argo_pct"], "detail": f"{k['argo_ok']}/{len(k['argo_a'])} Synced & Healthy"},
         {"id": "slo", "label": "Synthetic SLO Availability (6h)", "score": slo_pct, "detail": f"Avg 6h probe availability: {slo_pct}%"},
-        {"id": "compliance-dr", "label": "Live Compliance & Off-Site DR", "score": round((comp_pct + dr_score) / 2.0, 1), "detail": f"Compliance pass: {comp_pct}% · {len(bk_v)} off-site backup volumes"},
+        {"id": "compliance-dr", "label": "Live Compliance & Off-Site DR", "score": round((comp_pct + k["dr_score"]) / 2.0, 1), "detail": f"Compliance pass: {comp_pct}% · {len(k['bk_v'])} off-site backup volumes"},
     ]
     overall_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
     grade = "A+" if overall_sc >= 95.0 else ("A" if overall_sc >= 90.0 else ("B+" if overall_sc >= 85.0 else ("B" if overall_sc >= 80.0 else "C")))
