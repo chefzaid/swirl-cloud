@@ -61,17 +61,30 @@ def _render_vm_tofu_lines(spec, id_to_ref):
     return lines
 
 
-def _render_kind_tofu_lines(kind, spec, id_to_ref):
+_SIMPLE_STRING_ATTRS = {
+    "volume": (("accessMode", "access_mode"), ("storageClass", "storage_class")),
+    "valkey": (("passwordSecret", "password_secret"),),
+    "kubernetes": (("version", "kubernetes_version"),),
+    "bucket": (("bucketClass", "bucket_class"),),
+}
+
+
+def _render_postgres_tofu_lines(spec):
+    lines = []
+    if spec.get("backupDestinationPath"):
+        lines.append(f"  backup_destination_path = {_hcl_string(spec['backupDestinationPath'])}")
+    if spec.get("extensions"):
+        exts = ", ".join(_hcl_string(e) for e in sorted(spec["extensions"]))
+        lines.append(f"  extensions = [{exts}]")
+    if spec.get("pitrTargetTime"):
+        lines.append(f"  pitr_target_time = {_hcl_string(spec['pitrTargetTime'])}")
+    return lines
+
+
+def _render_edge_tofu_lines(kind, spec, id_to_ref):
     lines = []
     if kind == "network":
         lines.append(f"  cidr   = {_hcl_string(spec.get('cidr', '10.240.0.0/24'))}")
-    elif kind == "volume":
-        if spec.get("accessMode"):
-            lines.append(f"  access_mode = {_hcl_string(spec['accessMode'])}")
-        if spec.get("storageClass"):
-            lines.append(f"  storage_class = {_hcl_string(spec['storageClass'])}")
-    elif kind == "vm":
-        return _render_vm_tofu_lines(spec, id_to_ref)
     elif kind == "firewall":
         if spec.get("targetResourceId"):
             lines.append(f"  target_resource_id = {_hcl_ref(spec['targetResourceId'], id_to_ref)}")
@@ -79,20 +92,6 @@ def _render_kind_tofu_lines(kind, spec, id_to_ref):
             lines.append(f"  ingress_rules_json = {_hcl_string(json.dumps(spec['ingress'], sort_keys=True))}")
         if spec.get("egress"):
             lines.append(f"  egress_rules_json = {_hcl_string(json.dumps(spec['egress'], sort_keys=True))}")
-    elif kind == "postgres":
-        if spec.get("backupDestinationPath"):
-            lines.append(f"  backup_destination_path = {_hcl_string(spec['backupDestinationPath'])}")
-        if spec.get("extensions"):
-            exts = ", ".join(_hcl_string(e) for e in sorted(spec["extensions"]))
-            lines.append(f"  extensions = [{exts}]")
-        if spec.get("pitrTargetTime"):
-            lines.append(f"  pitr_target_time = {_hcl_string(spec['pitrTargetTime'])}")
-    elif kind == "valkey" and spec.get("passwordSecret"):
-        lines.append(f"  password_secret = {_hcl_string(spec['passwordSecret'])}")
-    elif kind == "kubernetes" and spec.get("version"):
-        lines.append(f"  kubernetes_version = {_hcl_string(spec['version'])}")
-    elif kind == "bucket" and spec.get("bucketClass"):
-        lines.append(f"  bucket_class = {_hcl_string(spec['bucketClass'])}")
     elif kind == "loadbalancer":
         if spec.get("visibility"):
             lines.append(f"  visibility = {_hcl_string(spec['visibility'])}")
@@ -104,6 +103,20 @@ def _render_kind_tofu_lines(kind, spec, id_to_ref):
         if spec.get("allowSmtpPort25") is True:
             lines.append("  allow_smtp_port_25 = true")
     return lines
+
+
+def _render_kind_tofu_lines(kind, spec, id_to_ref):
+    if kind == "vm":
+        return _render_vm_tofu_lines(spec, id_to_ref)
+    if kind == "postgres":
+        return _render_postgres_tofu_lines(spec)
+    if kind in _SIMPLE_STRING_ATTRS:
+        return [
+            f"  {hcl_attr} = {_hcl_string(spec[spec_key])}"
+            for spec_key, hcl_attr in _SIMPLE_STRING_ATTRS[kind]
+            if spec.get(spec_key)
+        ]
+    return _render_edge_tofu_lines(kind, spec, id_to_ref)
 
 
 def _render_tofu_resource_lines(res, ident, id_to_ref):
