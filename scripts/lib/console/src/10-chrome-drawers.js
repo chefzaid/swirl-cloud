@@ -1805,6 +1805,29 @@ async function openPgMetricsModal(res) {
   }
 }
 
+function _renderK8sNodePoolsTable(tblSlot, res, items, errSlot, onReload) {
+  tblSlot.textContent = "";
+  if (!items.length) {
+    tblSlot.appendChild(cardSub("Only default CAPI worker pool active. Add dedicated CPU or GPU node pools below."));
+    return;
+  }
+  tblSlot.appendChild(buildTable(["Pool", "VM Size", "Replicas", "GPUs", "Action"], items.map((p) => [
+    cellMono(p.name, true),
+    cellMono(p.vmSize || p.vm_size || "vm-standard-2"),
+    String(p.replicas || 1),
+    String(p.gpus || 0),
+    btn("Delete", async () => {
+      errSlot.textContent = "";
+      try {
+        await apiRequest("DELETE", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools/${encodeURIComponent(p.name)}`);
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+        toast(`Removed node pool ${p.name}`, "ok");
+        await onReload();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-sm btn-danger"),
+  ])));
+}
+
 async function openK8sNodePoolsModal(res) {
   const body = el("div", { text: "Loading worker node pools…" });
   const errSlot = el("div");
@@ -1817,27 +1840,7 @@ async function openK8sNodePoolsModal(res) {
   const tblSlot = el("div");
   async function loadPools() {
     const r = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`);
-    const items = r.items || [];
-    tblSlot.textContent = "";
-    if (!items.length) {
-      tblSlot.appendChild(cardSub("Only default CAPI worker pool active. Add dedicated CPU or GPU node pools below."));
-      return;
-    }
-    tblSlot.appendChild(buildTable(["Pool", "VM Size", "Replicas", "GPUs", "Action"], items.map((p) => [
-      cellMono(p.name, true),
-      cellMono(p.vmSize || p.vm_size || "vm-standard-2"),
-      String(p.replicas || 1),
-      String(p.gpus || 0),
-      btn("Delete", async () => {
-          errSlot.textContent = "";
-          try {
-            await apiRequest("DELETE", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools/${encodeURIComponent(p.name)}`);
-            await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-            toast(`Removed node pool ${p.name}`, "ok");
-            await loadPools();
-          } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-        }, "btn btn-sm btn-danger"),
-    ])));
+    _renderK8sNodePoolsTable(tblSlot, res, r.items || [], errSlot, loadPools);
   }
   openModal(`Managed Kubernetes Node Pools — ${res.name}`, body, [
     btn(t("close"), closeModal),
