@@ -268,19 +268,7 @@ def _build_postgres_spec(attrs: dict) -> dict[str, object]:
     return spec
 
 
-def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
-    attrs = res["attrs"]
-    kind = res["kind"]
-    if kind == "network":
-        return {"cidr": attrs.get("cidr", "10.240.0.0/24")}
-    if kind in _SIMPLE_SPEC_ATTRS:
-        return {spec_k: attrs[attr_k] for attr_k, spec_k in _SIMPLE_SPEC_ATTRS[kind] if attr_k in attrs}
-    if kind == "vm":
-        return _build_vm_spec(attrs, addr_to_id)
-    if kind == "firewall":
-        return _build_firewall_spec(attrs, addr_to_id)
-    if kind == "postgres":
-        return _build_postgres_spec(attrs)
+def _build_lb_or_public_ip_spec(kind: str, attrs: dict, addr_to_id: dict[str, str]) -> dict:
     spec: dict[str, object] = {}
     if kind == "loadbalancer":
         if "visibility" in attrs:
@@ -296,6 +284,22 @@ def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
             if attrs["allow_smtp_port_25"] is True:
                 spec["allowSmtpPort25"] = True
     return spec
+
+
+def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
+    attrs = res["attrs"]
+    kind = res["kind"]
+    if kind == "network":
+        return {"cidr": attrs.get("cidr", "10.240.0.0/24")}
+    if kind in _SIMPLE_SPEC_ATTRS:
+        return {spec_k: attrs[attr_k] for attr_k, spec_k in _SIMPLE_SPEC_ATTRS[kind] if attr_k in attrs}
+    if kind == "vm":
+        return _build_vm_spec(attrs, addr_to_id)
+    if kind == "firewall":
+        return _build_firewall_spec(attrs, addr_to_id)
+    if kind == "postgres":
+        return _build_postgres_spec(attrs)
+    return _build_lb_or_public_ip_spec(kind, attrs, addr_to_id)
 
 
 def compute_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False) -> dict:
