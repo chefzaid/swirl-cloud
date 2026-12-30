@@ -175,16 +175,30 @@ class LiveK8sClient(
         except Exception as exc:
             return None, {"available": False, error_key: str(exc), **defaults}
 
-    def _fetch_externalsecrets_raw(self, **defaults: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    def _fetch_externalsecrets_raw(
+        self,
+        *,
+        namespace: str | None = None,
+        error_key: str = "reason",
+        **defaults: Any,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Fetch ExternalSecrets trying v1 then v1beta1, or return an unavailable audit dict."""
         if not self.available:
             return None, {"available": False, "reason": self.disabled_reason, **defaults}
+        last_exc: Exception | None = None
         for ver in ("v1", "v1beta1"):
+            path = (
+                f"/apis/external-secrets.io/{ver}/namespaces/{namespace}/externalsecrets"
+                if namespace
+                else f"/apis/external-secrets.io/{ver}/externalsecrets"
+            )
             try:
-                return self._request("GET", f"/apis/external-secrets.io/{ver}/externalsecrets"), None
-            except Exception:
+                return self._request("GET", path), None
+            except Exception as exc:
+                last_exc = exc
                 continue
-        return None, {"available": False, "reason": "ExternalSecrets API unavailable", **defaults}
+        msg = str(last_exc) if (error_key != "reason" and last_exc is not None) else "ExternalSecrets API unavailable"
+        return None, {"available": False, error_key: msg, **defaults}
 
     def _iter_apps_workloads(
         self, *, include_daemonsets: bool = False, readable_only: bool = True
