@@ -9,6 +9,8 @@ from urllib.parse import quote
 from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
+_PULLED_IMAGE_RE = re.compile(r'image "([^"]+)"')
+_PULLED_DUR_RE = re.compile(r'in ([0-9.]+)(ms|s)')
 
 
 class WorkloadAuditsMixin:
@@ -793,6 +795,24 @@ class WorkloadAuditsMixin:
             "deployments": rows[:120],
         })
 
+    @staticmethod
+    def _summarize_cronjob_last_run(jobs: list[dict[str, Any]]) -> tuple[str, float | None]:
+        if not jobs:
+            return "no-recent-jobs", None
+        jobs.sort(key=lambda x: str((x.get("metadata") or {}).get("creationTimestamp") or ""), reverse=True)
+        jst = jobs[0].get("status") or {}
+        last_status = "no-recent-jobs"
+        if jst.get("succeeded"):
+            last_status = "succeeded"
+        elif jst.get("failed"):
+            last_status = "failed"
+        elif jst.get("active"):
+            last_status = "running"
+        d1 = _parse_iso_dt(str(jst.get("startTime") or ""))
+        d2 = _parse_iso_dt(str(jst.get("completionTime") or ""))
+        last_dur = round(max(0.0, (d2 - d1).total_seconds()), 1) if (d1 is not None and d2 is not None) else None
+        return last_status, last_dur
+
     def audit_cronjob_durations(self) -> dict[str, Any]:
         """Join CronJobs with recent Job executions to measure duration seconds and check activeDeadlineSeconds safety."""
         if not self.available:
@@ -830,25 +850,9 @@ class WorkloadAuditsMixin:
             if not deadline:
                 no_deadline += 1
             jobs = job_by_owner.get((ns, name), [])
-            jobs.sort(key=lambda x: str((x.get("metadata") or {}).get("creationTimestamp") or ""), reverse=True)
-            last_dur = None
-            last_status = "no-recent-jobs"
-            if jobs:
-                jst = jobs[0].get("status") or {}
-                st_t = str(jst.get("startTime") or "")
-                co_t = str(jst.get("completionTime") or "")
-                if jst.get("succeeded"):
-                    last_status = "succeeded"
-                elif jst.get("failed"):
-                    last_status = "failed"
-                elif jst.get("active"):
-                    last_status = "running"
-                d1 = _parse_iso_dt(st_t)
-                d2 = _parse_iso_dt(co_t)
-                if d1 is not None and d2 is not None:
-                    last_dur = round(max(0.0, (d2 - d1).total_seconds()), 1)
-                    if last_dur > 300.0:
-                        slow_cnt += 1
+            last_status, last_dur = self._summarize_cronjob_last_run(jobs)
+            if last_dur is not None and last_dur > 300.0:
+                slow_cnt += 1
             rows.append({
                 "namespace": ns,
                 "cronjob": name,
@@ -1729,7 +1733,6 @@ class WorkloadAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/events", summary={}, pulls=[])
         if _err is not None:
             return _err
-        import re as _re
         cached_cnt = pulled_cnt = 0
         pulls: list[dict[str, Any]] = []
         for ev in (raw.get("items") or []):
@@ -1740,13 +1743,13 @@ class WorkloadAuditsMixin:
             inv = ev.get("involvedObject") or {}
             ns = str(meta.get("namespace") or inv.get("namespace") or "")
             pod = str(inv.get("name") or "")
-            m_img = _re.search(r'image "([^"]+)"', msg)
+            m_img = _PULLED_IMAGE_RE.search(msg)
             img = m_img.group(1) if m_img else "unknown"
             if "already present" in msg.lower():
                 cached_cnt += 1
             else:
                 pulled_cnt += 1
-                m_dur = _re.search(r'in ([0-9.]+)(ms|s)', msg)
+                m_dur = _PULLED_DUR_RE.search(msg)
                 dur_s = 0.0
                 if m_dur:
                     val = float(m_dur.group(1))
