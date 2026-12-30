@@ -58,6 +58,24 @@ def _validate_profile_retention(pid, retention):
             raise SectorProfileError(f"Sector profile {pid!r} retention.{rkey} must be a positive integer")
 
 
+def _validate_profile_refs(pid, profile, known_frameworks, known_addons):
+    if known_frameworks is not None:
+        for fw in profile["complianceFrameworks"]:
+            if fw not in known_frameworks:
+                raise SectorProfileError(
+                    f"Sector profile {pid!r} references unknown compliance framework {fw!r}"
+                )
+    for cert in profile.get("extraCertifications") or []:
+        if cert not in ALLOWED_EXTRA_CERTS:
+            raise SectorProfileError(f"Sector profile {pid!r} unknown extraCertification {cert!r}")
+    if known_addons is not None:
+        for addon in profile["addons"]:
+            if addon not in known_addons:
+                raise SectorProfileError(
+                    f"Sector profile {pid!r} references unknown add-on {addon!r} (not in config/addon-catalogue.yaml)"
+                )
+
+
 def validate_profile(profile, *, known_frameworks=None, known_addons=None):
     if not isinstance(profile, dict):
         raise SectorProfileError("Sector profile must be a mapping")
@@ -71,24 +89,7 @@ def validate_profile(profile, *, known_frameworks=None, known_addons=None):
     if profile["sovereigntyMode"] not in ("strict", "standard"):
         raise SectorProfileError(f"Sector profile {pid!r} invalid sovereigntyMode {profile['sovereigntyMode']!r}")
 
-    if known_frameworks is not None:
-        for fw in profile["complianceFrameworks"]:
-            if fw not in known_frameworks:
-                raise SectorProfileError(
-                    f"Sector profile {pid!r} references unknown compliance framework {fw!r}"
-                )
-
-    for cert in profile.get("extraCertifications") or []:
-        if cert not in ALLOWED_EXTRA_CERTS:
-            raise SectorProfileError(f"Sector profile {pid!r} unknown extraCertification {cert!r}")
-
-    if known_addons is not None:
-        for addon in profile["addons"]:
-            if addon not in known_addons:
-                raise SectorProfileError(
-                    f"Sector profile {pid!r} references unknown add-on {addon!r} (not in config/addon-catalogue.yaml)"
-                )
-
+    _validate_profile_refs(pid, profile, known_frameworks, known_addons)
     _validate_profile_retention(pid, profile["retention"])
     return profile
 
