@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _require_readable_ns, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import MUTABLE_WORKLOAD_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
 
 
 class PodRuntimeAuditsMixin:
@@ -66,13 +66,8 @@ class PodRuntimeAuditsMixin:
         now_dt = dt.datetime.now(dt.timezone.utc)
         b_24h = b_7d = b_30d = b_stale = 0
         pods_out = []
-        for p in (raw.get("items") or []):
+        for ns, p in _iter_readable_items(raw, namespace):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if namespace and ns != namespace:
-                continue
             st = p.get("status") or {}
             phase = str(st.get("phase") or "")
             if phase != "Running":
@@ -124,13 +119,8 @@ class PodRuntimeAuditsMixin:
         if err is not None:
             return err
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
+        for ns, p in _iter_readable_items(raw, ns_filter):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if ns_filter and ns != ns_filter:
-                continue
             st = p.get("status") or {}
             if st.get("phase") != "Running":
                 continue
