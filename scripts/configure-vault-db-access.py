@@ -185,18 +185,7 @@ def build_hardening_statements(
     return statements
 
 
-def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc.cluster.local") -> dict:
-    host = str(internal_host or "").strip().lower()
-    if not PG_HOST_RE.fullmatch(host) or ".." in host:
-        raise ValueError(f"Unsafe PostgreSQL host: {internal_host!r}")
-    internal_host = host
-    if token_file.is_symlink():
-        raise ValueError(f"Refusing symlinked Vault bootstrap token file: {token_file}")
-    root_token = _run(["sudo", "cat", "--", str(token_file)]).strip()
-    if not root_token:
-        raise RuntimeError(f"Empty Vault bootstrap token in {token_file}")
-
-    # 1. Discover all live databases, their owners, and application *_provisioner roles
+def _discover_live_databases_and_provisioners() -> tuple[dict[str, str], list[str]]:
     rows_raw = _psql_exec(
         "SELECT d.datname || ':' || pg_get_userbyid(d.datdba) "
         "FROM pg_database d WHERE d.datistemplate = false ORDER BY d.datname;"
@@ -218,6 +207,60 @@ def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc
         for line in prov_raw.splitlines()
         if ROLE_IDENT_RE.fullmatch(line.strip()) and line.strip().endswith("_provisioner")
     })
+    return db_owners, provisioner_roles
+
+
+def _configure_vault_app_database(
+    root_token: str,
+    *,
+    db: str,
+    owner: str,
+    internal_host: str,
+    pg_user: str,
+    pg_pass: str,
+) -> list[str]:
+    is_non_prod = db.endswith(("_int", "_uat"))
+    modes = ["rw", "ro"] if is_non_prod else ["ro"]
+    role_names = [f"app-{db}-{m}" for m in modes]
+
+    cfg_payload = {
+        "plugin_name": "postgresql-database-plugin",
+        "allowed_roles": role_names,
+        "connection_url": f"postgresql://{{{{username}}}}:{{{{password}}}}@{internal_host}:5432/{db}?sslmode=disable",
+        "username": pg_user,
+        "password": pg_pass,
+    }
+    _vault_exec(root_token, ["write", f"database/config/{db}", "-"], stdin_text=json.dumps(cfg_payload))
+
+    configured: list[str] = []
+    for mode in modes:
+        rname = f"app-{db}-{mode}"
+        creation, revocation = build_role_statements(db, owner, mode=mode)
+        role_payload = {
+            "db_name": db,
+            "creation_statements": creation,
+            "revocation_statements": revocation,
+            "default_ttl": "1h",
+            "max_ttl": "4h",
+        }
+        _vault_exec(root_token, ["write", f"database/roles/{rname}", "-"], stdin_text=json.dumps(role_payload))
+        configured.append(rname)
+    return configured
+
+
+def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc.cluster.local") -> dict:
+    host = str(internal_host or "").strip().lower()
+    if not PG_HOST_RE.fullmatch(host) or ".." in host:
+        raise ValueError(f"Unsafe PostgreSQL host: {internal_host!r}")
+    internal_host = host
+    if token_file.is_symlink():
+        raise ValueError(f"Refusing symlinked Vault bootstrap token file: {token_file}")
+    root_token = _run(["sudo", "cat", "--", str(token_file)]).strip()
+    if not root_token:
+        raise RuntimeError(f"Empty Vault bootstrap token in {token_file}")
+
+    # 1. Discover all live databases, their owners, and application *_provisioner roles
+    db_owners, provisioner_roles = _discover_live_databases_and_provisioners()
 
     # 2. Hardening: revoke PUBLIC CONNECT on every non-template DB while preserving owner & *_provisioner CONNECT
     revoke_sql_lines = build_hardening_statements(db_owners, provisioner_roles)
@@ -240,34 +283,17 @@ def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc
     # 5. Configure per-database Vault connections & layered dynamic roles for app DBs ONLY
     app_dbs = sorted(dn for dn in db_owners if dn not in PLATFORM_EXCLUDED_DBS)
     configured_roles: list[str] = []
-
     for db in app_dbs:
-        owner = db_owners[db]
-        is_non_prod = db.endswith(("_int", "_uat"))
-        modes = ["rw", "ro"] if is_non_prod else ["ro"]
-        role_names = [f"app-{db}-{m}" for m in modes]
-
-        cfg_payload = {
-            "plugin_name": "postgresql-database-plugin",
-            "allowed_roles": role_names,
-            "connection_url": f"postgresql://{{{{username}}}}:{{{{password}}}}@{internal_host}:5432/{db}?sslmode=disable",
-            "username": pg_user,
-            "password": pg_pass,
-        }
-        _vault_exec(root_token, ["write", f"database/config/{db}", "-"], stdin_text=json.dumps(cfg_payload))
-
-        for mode in modes:
-            rname = f"app-{db}-{mode}"
-            creation, revocation = build_role_statements(db, owner, mode=mode)
-            role_payload = {
-                "db_name": db,
-                "creation_statements": creation,
-                "revocation_statements": revocation,
-                "default_ttl": "1h",
-                "max_ttl": "4h",
-            }
-            _vault_exec(root_token, ["write", f"database/roles/{rname}", "-"], stdin_text=json.dumps(role_payload))
-            configured_roles.append(rname)
+        configured_roles.extend(
+            _configure_vault_app_database(
+                root_token,
+                db=db,
+                owner=db_owners[db],
+                internal_host=internal_host,
+                pg_user=pg_user,
+                pg_pass=pg_pass,
+            )
+        )
 
     return {
         "hardenedDatabases": sorted(db_owners.keys()),
