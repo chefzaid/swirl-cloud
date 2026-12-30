@@ -840,13 +840,10 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_node_distribution(self) -> dict[str, Any]:
         """Compare running/pending pod count per Node against status.allocatable.pods (kubelet maxPods ceiling)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "nodes": []}
-        try:
-            n_raw = self._request("GET", "/api/v1/nodes")
-            p_raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "nodes": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/nodes", "/api/v1/pods", summary={}, nodes=[])
+        if err is not None:
+            return err
+        n_raw, p_raw = payloads
         pod_cnt: dict[str, int] = {}
         unsched = 0
         for p in (p_raw.get("items") or []):
