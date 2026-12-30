@@ -66,6 +66,61 @@ def load_form(form_path):
     return data
 
 
+def _evaluate_questionnaire_item(q, controls, evidence_map, default_date):
+    q_controls = list(q.get("controls") or [])
+    if not q_controls:
+        raise QuestionnaireError(f"Question {q.get('id')!r} has no mapped controls")
+    for cid in q_controls:
+        if cid not in controls:
+            raise QuestionnaireError(f"Question {q.get('id')!r} references unknown control {cid!r}")
+
+    per_ctrl = []
+    missing_or_failing = []
+    dates = []
+    for cid in q_controls:
+        c = controls[cid]
+        ev = evidence_map.get(cid)
+        if ev is not None:
+            status = str(ev.get("status", "no_evidence"))
+            ev_date = str(ev.get("date") or default_date)
+        else:
+            # Offline catalog baseline: automated checks count as configured, manual as attestation_needed.
+            status = "passing" if c.get("checks") else "manual"
+            ev_date = default_date
+        dates.append(ev_date)
+        per_ctrl.append({"control": cid, "title": c["title"], "status": status, "date": ev_date})
+        if status not in ("passing", "attested"):
+            missing_or_failing.append(cid)
+
+    if not missing_or_failing:
+        verdict = "Yes"
+    elif len(missing_or_failing) < len(q_controls):
+        verdict = "Partial"
+    else:
+        verdict = "No"
+
+    evidence_summary = "; ".join(f"{x['control']}={x['status']} ({x['date']})" for x in per_ctrl)
+    answer = {
+        "id": q["id"],
+        "domain": q["domain"],
+        "question": q["question"],
+        "answer": verdict,
+        "evidence_date": max(dates),
+        "impact": q.get("impact", "medium"),
+        "controls": per_ctrl,
+        "evidence_summary": evidence_summary,
+    }
+    improvement = None
+    if missing_or_failing:
+        improvement = {
+            "question_id": q["id"],
+            "impact": q.get("impact", "medium"),
+            "blocking_controls": missing_or_failing,
+            "action": q.get("improvementHint", f"Verify or attest controls: {', '.join(missing_or_failing)}"),
+        }
+    return answer, improvement
+
+
 def fill_questionnaire(form_path, *, evidence_map=None, catalog_path=CATALOG_PATH, as_of=None):
     """Fill every question from the control catalog + evidence statuses with dates and improvement hints."""
     controls = load_catalog(catalog_path)
@@ -76,59 +131,13 @@ def fill_questionnaire(form_path, *, evidence_map=None, catalog_path=CATALOG_PAT
     answers = []
     improvements = []
     passing_questions = 0
-
     for q in form["questions"]:
-        q_controls = list(q.get("controls") or [])
-        if not q_controls:
-            raise QuestionnaireError(f"Question {q.get('id')!r} has no mapped controls")
-        for cid in q_controls:
-            if cid not in controls:
-                raise QuestionnaireError(f"Question {q.get('id')!r} references unknown control {cid!r}")
-
-        per_ctrl = []
-        missing_or_failing = []
-        dates = []
-        for cid in q_controls:
-            c = controls[cid]
-            ev = evidence_map.get(cid)
-            if ev is not None:
-                status = str(ev.get("status", "no_evidence"))
-                ev_date = str(ev.get("date") or default_date)
-            else:
-                # Offline catalog baseline: automated checks count as configured, manual as attestation_needed.
-                status = "passing" if c.get("checks") else "manual"
-                ev_date = default_date
-            dates.append(ev_date)
-            per_ctrl.append({"control": cid, "title": c["title"], "status": status, "date": ev_date})
-            if status not in ("passing", "attested"):
-                missing_or_failing.append(cid)
-
-        if not missing_or_failing:
-            verdict = "Yes"
+        answer, improvement = _evaluate_questionnaire_item(q, controls, evidence_map, default_date)
+        answers.append(answer)
+        if answer["answer"] == "Yes":
             passing_questions += 1
-        elif len(missing_or_failing) < len(q_controls):
-            verdict = "Partial"
-        else:
-            verdict = "No"
-
-        evidence_summary = "; ".join(f"{x['control']}={x['status']} ({x['date']})" for x in per_ctrl)
-        answers.append({
-            "id": q["id"],
-            "domain": q["domain"],
-            "question": q["question"],
-            "answer": verdict,
-            "evidence_date": max(dates),
-            "impact": q.get("impact", "medium"),
-            "controls": per_ctrl,
-            "evidence_summary": evidence_summary,
-        })
-        if missing_or_failing:
-            improvements.append({
-                "question_id": q["id"],
-                "impact": q.get("impact", "medium"),
-                "blocking_controls": missing_or_failing,
-                "action": q.get("improvementHint", f"Verify or attest controls: {', '.join(missing_or_failing)}"),
-            })
+        if improvement is not None:
+            improvements.append(improvement)
 
     total = len(answers)
     score_pct = round((passing_questions / total) * 100.0, 1) if total else 0.0
