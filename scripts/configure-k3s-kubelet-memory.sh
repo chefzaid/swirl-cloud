@@ -149,8 +149,10 @@ logind_config() {
 
 # The kubelet's shutdown manager holds a delay lock on shutdown while it runs.
 shutdown_armed() {
-    busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager \
-        ListInhibitors 2>/dev/null | grep -Eq '"shutdown" "kubelet" "[^"]*" "delay"'
+    local inhibitors
+    inhibitors="$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager \
+        ListInhibitors 2>/dev/null || true)"
+    grep -Eq '"shutdown" "kubelet" "[^"]*" "delay"' <<< "$inhibitors"
 }
 
 unit() {

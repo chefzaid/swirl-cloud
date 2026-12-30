@@ -345,8 +345,9 @@ if kubectl get externalsecret gitlab-runner-token -n "$RUNNER_NAMESPACE" >/dev/n
   # The runner is recreated only after the previous one finishes its running CI jobs
   # (shutdown_timeout, up to two hours), so a drain in progress is not a failure.
   if ! kubectl rollout status deployment/gitlab-runner -n "$RUNNER_NAMESPACE" --timeout=5m >/dev/null; then
-    kubectl get pods -n "$RUNNER_NAMESPACE" -l app=gitlab-runner \
-      -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}{"\n"}{end}' | grep -q . || \
+    terminating_ts="$(kubectl get pods -n "$RUNNER_NAMESPACE" -l app=gitlab-runner \
+      -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}{"\n"}{end}' 2>/dev/null || true)"
+    grep -q . <<< "$terminating_ts" || \
       fail "The GitLab runner did not become ready after its restart"
     warn "The previous GitLab runner is still finishing its CI jobs; the restarted runner starts when they end"
   fi

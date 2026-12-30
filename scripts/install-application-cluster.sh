@@ -89,7 +89,8 @@ jq -e --arg address "$private_ip" '.BackendState == "Running" and (.Self.Tailsca
     "$work/tailscale.json" >/dev/null || die "Selected API address is not this host's running Tailscale identity"
 jq -e --arg address "$gateway" '.Peer | any(.[]; .Online == true and (.TailscaleIPs | index($address) != null))' \
     "$work/tailscale.json" >/dev/null || die "The platform gateway must be an online peer in the same tailnet"
-ip route get "$gateway" | head -1 | grep -Eq 'dev tailscale0([[:space:]]|$)' || die "The gateway is not routed over tailscale0"
+gateway_route="$(ip route get "$gateway" 2>/dev/null || true)"
+grep -Eq 'dev tailscale0([[:space:]]|$)' <<< "${gateway_route%%$'\n'*}" || die "The gateway is not routed over tailscale0"
 python3 - "$work/settings.json" "$private_ip" <<'PY'
 import ipaddress,json,sys
 data=json.load(open(sys.argv[1])); address=ipaddress.ip_address(sys.argv[2])
