@@ -1209,6 +1209,258 @@ function openNewProjectModal() {
 }
 
 /* ---------- Resource Detail Slide-Over Drawer ---------- */
+async function _openVmSerialConsoleModal(res, errSlot) {
+  errSlot.textContent = "";
+  try {
+    const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
+    const origin = window.location ? window.location.origin : "";
+    const cmd = `./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol serial --connect`;
+    const protoBadge = el("span", { class: "badge", text: "disconnected" });
+    const termOut = el("pre", { class: "code-box", style: "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap", text: "Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL)." });
+    const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
+    let activeWs = null;
+    let ticketConsumed = false;
+    const disconnectWs = () => {
+      if (activeWs) {
+        try { activeWs.close(); } catch (_e) {}
+        activeWs = null;
+      }
+      inputEl.disabled = true;
+    };
+    const connectWs = async () => {
+      disconnectWs();
+      let ticket = s.ticket;
+      let wsPath = s.session.websocket_path;
+      if (ticketConsumed) {
+        const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
+        ticket = fresh.ticket;
+        wsPath = fresh.session.websocket_path;
+      }
+      ticketConsumed = true;
+      if (typeof window.WebSocket !== "function") {
+        protoBadge.textContent = "WebSocket unsupported in this browser";
+        return;
+      }
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      protoBadge.textContent = "connecting...";
+      termOut.textContent = "";
+      const ws = new window.WebSocket(`${proto}//${window.location.host}${wsPath}`, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
+      ws.binaryType = "arraybuffer";
+      activeWs = ws;
+      ws.onopen = () => { protoBadge.textContent = "connected (serial)"; inputEl.disabled = false; inputEl.focus(); };
+      ws.onmessage = (ev) => {
+        const text = typeof ev.data === "string"
+          ? ev.data
+          : (typeof window.TextDecoder === "function" ? new window.TextDecoder("utf-8").decode(new Uint8Array(ev.data)) : String(ev.data));
+        termOut.textContent = (termOut.textContent + text).slice(-32768);
+        termOut.scrollTop = termOut.scrollHeight;
+      };
+      ws.onerror = () => { protoBadge.textContent = "unavailable (requires --driver kubectl + KubeVirt)"; };
+      ws.onclose = (ev) => {
+        if (protoBadge.textContent === "connected (serial)") protoBadge.textContent = `closed (${ev.code || 1000})`;
+        inputEl.disabled = true;
+        activeWs = null;
+      };
+    };
+    const sendLine = () => {
+      if (activeWs && activeWs.readyState === 1) {
+        activeWs.send(`${inputEl.value}\n`);
+        inputEl.value = "";
+      }
+    };
+    inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") sendLine(); });
+    const bodyNode = el("div", null,
+      el("div", { class: "secret-once" },
+        cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`),
+        el("pre", { class: "code-box", style: "margin-top:8px", text: cmd }),
+      ),
+      el("div", { style: "display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px" },
+        cellStrong("Live KubeVirt Serial WebSocket Stream"),
+        protoBadge,
+      ),
+      termOut,
+      el("div", { style: "display:flex;gap:8px;margin-top:8px" }, inputEl, btnSm("Send", sendLine)),
+    );
+    openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
+      btnSm("Connect Live Serial", () => { connectWs().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
+      btnSm("VNC Ticket", async () => {
+        try {
+          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "vnc", ttl_seconds: 600 });
+          await copyText(`./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol vnc`, "VNC console CLI");
+        } catch (e) { toast(String(e.message || e), "error"); }
+      }),
+      btnSm("Copy CLI", () => copyText(cmd, "Console ticket CLI")),
+      btn(t("close"), closeModal),
+    ], disconnectWs);
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
+function _buildResourceDrawerActions(res, errSlot) {
+  const actions = el("div", { class: "page-actions", style: "margin-bottom:14px" });
+  if (res.kind === "vm") {
+    actions.appendChild(btnSm(t("start"), () => doLifecycle(res, "start", errSlot), "btn btn-sm btn-ok"));
+    actions.appendChild(btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)));
+    actions.appendChild(btnSm("Reboot", () => openVmRebootModal(res)));
+    actions.appendChild(btnSm("Volumes", () => openVmVolumesModal(res)));
+    actions.appendChild(btnSm("IMDS", async () => {
+      errSlot.textContent = "";
+      try {
+        const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
+        openModal(`VM Instance Metadata (IMDS) — ${res.name}`, el("div", null,
+          el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false` }),
+          renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
+        ), [btnSm("Copy JSON", () => copyText(doc.json || "", "IMDS metadata"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }));
+    actions.appendChild(btnSm(t("rebuild"), () => openRebuildModal(res)));
+    actions.appendChild(btnSm("Console", () => _openVmSerialConsoleModal(res, errSlot), "btn btn-sm btn-primary"));
+  }
+  if ((state.sizes[res.kind] || []).length > 1) actions.appendChild(btnSm(t("resize"), () => openResizeModal(res)));
+  if (res.kind === "vm" || res.kind === "volume") actions.appendChild(btnSm(t("snapshot"), () => openCreateSnapshotModal(res)));
+  if (res.kind === "postgres") {
+    actions.appendChild(btnSm(t("pitr"), () => openPitrModal(res), "btn btn-sm btn-primary"));
+    actions.appendChild(btnSm("Read Replicas", () => openPgReplicasModal(res)));
+    actions.appendChild(btnSm("Major Upgrade", () => openPgUpgradeModal(res)));
+    actions.appendChild(btnSm("Instant Fork", () => openPgForkModal(res)));
+    actions.appendChild(btnSm("Live Metrics", () => openPgMetricsModal(res)));
+  }
+  if (res.kind === "kubernetes") {
+    actions.appendChild(btnSm("OIDC kubeconfig", async () => {
+      errSlot.textContent = "";
+      try {
+        const k = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/kubeconfig`);
+        downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml || k.yaml || "", "text/yaml");
+        toast(`Downloaded zero-static-cert Keycloak OIDC kubeconfig for ${res.name}`, "ok");
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"));
+    actions.appendChild(btnSm("Node Pools", () => openK8sNodePoolsModal(res)));
+    actions.appendChild(btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)));
+    actions.appendChild(btnSm("Tenant Add-ons (CCM/CSI)", async () => {
+      errSlot.textContent = "";
+      try {
+        const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
+        openModal(`Tenant Cluster Add-ons — ${res.name}`, el("div", null,
+          el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.` }),
+          el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
+          el("pre", { class: "code-box", style: "max-height:320px;overflow:auto", text: ad.yaml || "" }),
+        ), [
+          btnSm("Download YAML", () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml"), "btn btn-sm btn-primary"),
+          btnSm("Copy YAML", () => copyText(ad.yaml || "", "Tenant add-ons YAML")),
+          btn(t("close"), closeModal),
+        ]);
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }));
+  }
+  actions.appendChild(btn(t("delete"), () => openConfirmDeleteModal(res), "btn btn-sm btn-danger"));
+  return actions;
+}
+
+function _buildConnStringBox(res) {
+  const ns = `tenant-${state.org}-${state.project}`;
+  const host = `${res.name}.${ns}.svc.cluster.local`;
+  const dbName = res.name.replace(/-/g, "_");
+  const vp = `apps/${state.org}/${state.project}/${res.name}`;
+  const connTemplates = {
+    postgres: { masked: `postgresql://app:********@${host}:5432/${dbName}?sslmode=require`, revealed: `postgresql://app:<vault:${vp}#password>@${host}:5432/${dbName}?sslmode=require`, vault: `${vp}/database` },
+    valkey: { masked: `rediss://:********@${host}:6379/0`, revealed: `rediss://:<vault:${vp}#password>@${host}:6379/0`, vault: `${vp}/valkey` },
+    clickhouse: { masked: `https://app:********@${host}:8443/${dbName}`, revealed: `https://app:<vault:${vp}#password>@${host}:8443/${dbName}`, vault: `${vp}/clickhouse` },
+    mariadb: { masked: `mysql://app:********@${host}:3306/${dbName}?tls=true`, revealed: `mysql://app:<vault:${vp}#password>@${host}:3306/${dbName}?tls=true`, vault: `${vp}/mariadb` },
+    kafka: { masked: `kafka+ssl://${host}:9092 (KRaft SASL/SCRAM)`, revealed: `KAFKA_BOOTSTRAP_SERVERS=${host}:9092`, vault: `${vp}/kafka` },
+    rabbitmq: { masked: `amqps://app:********@${host}:5671/`, revealed: `amqps://app:<vault:${vp}#password>@${host}:5671/`, vault: `${vp}/rabbitmq` },
+    nats: { masked: `nats://${host}:4222 (JetStream enabled)`, revealed: `NATS_URL=nats://${host}:4222`, vault: `${vp}/nats` },
+    opensearch: { masked: `https://admin:********@${host}:9200`, revealed: `https://admin:<vault:${vp}#password>@${host}:9200`, vault: `${vp}/opensearch` },
+    qdrant: { masked: `http://${host}:6333 (gRPC :6334 · Apache-2.0 Vector DB)`, revealed: `QDRANT_URL=http://${host}:6333`, vault: `${vp}/qdrant` },
+    ferretdb: { masked: `mongodb://app:********@${host}:27017/app (Apache-2.0 over CNPG)`, revealed: `mongodb://app:<vault:${vp}#password>@${host}:27017/app`, vault: `${vp}/ferretdb` },
+    bucket: { masked: `s3://${res.name} (COSI Garage/SeaweedFS · TLS-only)`, revealed: `AWS_ENDPOINT_URL=https://s3.${res.region}.swirl.internal AWS_DEFAULT_REGION=${res.region} BUCKET=${res.name}`, vault: `${vp}/s3` },
+  };
+  const ct = connTemplates[res.kind];
+  if (!ct) return null;
+  let shown = false;
+  const connLine = el("div", { class: "mono", style: "word-break:break-all;margin:6px 0", text: ct.masked });
+  const toggleBtn = btnSm("Show Vault URI", () => {
+    shown = !shown;
+    connLine.textContent = shown ? ct.revealed : ct.masked;
+    toggleBtn.textContent = shown ? "Mask" : "Show Vault URI";
+  });
+  return el("div", { class: "conn-box" },
+    el("div", { class: "card-header", style: "margin-bottom:4px" },
+      cellStrong("Connection String & Vault ExternalSecret Path"),
+      pageActions(toggleBtn, btnSm(t("copy"), () => copyText(shown ? ct.revealed : ct.masked, "Connection string"))),
+    ),
+    connLine,
+    el("div", { class: "card-sub mono", text: `ExternalSecret Vault path: ${ct.vault} (never stored in Git or browser)` }),
+  );
+}
+
+function _renderResourceDrawerOverview(body, res) {
+  body.textContent = "";
+  const errSlot = el("div");
+  body.appendChild(errSlot);
+  body.appendChild(_buildResourceDrawerActions(res, errSlot));
+  body.appendChild(kpiGrid(
+    kpiCard("Fixed Price", formatEur(res.monthly_eur)),
+    el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` })),
+  ));
+  if (res.endpoints && Object.keys(res.endpoints).length) {
+    body.appendChild(el("div", { class: "card", style: "margin-bottom:12px" },
+      el("div", { class: "card-header" }, cellStrong("Live Synced Endpoints"), cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok")),
+      buildTable(["Endpoint Field", "Live Value"], Object.entries(res.endpoints).map(([k, v]) => [cellMono(k), cellMono(typeof v === "object" ? JSON.stringify(v) : String(v))])),
+    ));
+  }
+  const connBox = _buildConnStringBox(res);
+  if (connBox) body.appendChild(connBox);
+  body.appendChild(cardBox(
+    el("div", { class: "card-title", text: "Specifications & Metadata" }),
+    renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json"),
+  ));
+}
+
+async function _renderResourceDrawerTab(body, res, tab) {
+  if (tab === "overview") { _renderResourceDrawerOverview(body, res); return; }
+  const base = `${scopeBase()}/resources/${encodeURIComponent(res.id)}`;
+  if (tab === "metrics") {
+    const m = await apiGet(`${base}/metrics`);
+    body.textContent = "";
+    const mv = m.metrics || {};
+    const metricCard = (label, value) => el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: label }), el("div", { class: "kpi-value", style: "font-size:16px", text: value }));
+    body.appendChild(kpiGrid(
+      metricCard("CPU (5m avg)", mv.cpuCores != null ? `${mv.cpuCores} cores` : "—"),
+      metricCard("Memory Working Set", mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—"),
+      metricCard("Container Restarts", mv.restarts != null ? String(mv.restarts) : "0"),
+    ));
+    body.appendChild(cardBox(
+      el("div", { class: "card-header" }, cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`), el("span", { class: `pill ${m.prometheusAvailable ? "pill-ok" : "pill-warn"}`, text: m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline" })),
+      renderCodeBox(JSON.stringify(m, null, 2), "json"),
+    ));
+  } else if (tab === "yaml") {
+    const doc = await apiGet(`${base}/manifests`);
+    body.textContent = "";
+    body.appendChild(el("div", { class: "code-header" }, cellStrong("Rendered Cozystack / Kubernetes YAML"), btnSm(t("copy"), () => copyText(doc.yaml || ""))));
+    body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
+  } else if (tab === "tofu") {
+    const doc = await apiGet(`${base}/tofu`);
+    body.textContent = "";
+    body.appendChild(el("div", { class: "code-header" }, cellStrong("Equivalent swirl CLI Command"), btnSm(t("copy"), () => copyText(doc.cli || ""))));
+    body.appendChild(codeBox(doc.cli || ""));
+    body.appendChild(el("div", { class: "code-header", style: "margin-top:16px" }, cellStrong("OpenTofu HCL"), btnSm(t("copy"), () => copyText(doc.hcl || ""))));
+    body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
+  } else if (tab === "ops") {
+    const data = await apiGet(`${scopeBase()}/operations`);
+    const mine = (data.items || []).filter((j) => j.resource_id === res.id);
+    body.textContent = "";
+    body.appendChild(mine.length
+      ? buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"], mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at]))
+      : el("div", { class: "empty-state", text: "No durable jobs recorded for this resource yet." }));
+  } else if (tab === "audit") {
+    const data = await apiGet(`${scopeBase()}/events?limit=100`);
+    const mine = (data.items || []).filter((e) => e.resource_id === res.id);
+    body.textContent = "";
+    body.appendChild(mine.length
+      ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason]))
+      : el("div", { class: "empty-state", text: "No audit events recorded for this resource." }));
+  }
+}
+
 async function openResourceDrawer(res, tab = "overview") {
   state.selectedResource = res;
   state.drawerTab = tab;
@@ -1218,22 +1470,17 @@ async function openResourceDrawer(res, tab = "overview") {
   const body = el("div", { class: "drawer-body" }, el("div", { text: t("loading") }));
   const tabsBar = el("div", { class: "drawer-tabs" });
   const tabs = [
-    ["overview", "Overview & Actions"],
-    ["metrics", "Live Metrics"],
-    ["yaml", "Manifests (YAML)"],
-    ["tofu", "OpenTofu & CLI"],
-    ["ops", "Operations"],
-    ["audit", "Audit Timeline"],
+    ["overview", "Overview & Actions"], ["metrics", "Live Metrics"], ["yaml", "Manifests (YAML)"],
+    ["tofu", "OpenTofu & CLI"], ["ops", "Operations"], ["audit", "Audit Timeline"],
   ];
   tabs.forEach(([tid, label]) => {
     tabsBar.appendChild(el("button", {
-      class: `drawer-tab${tab === tid ? " active" : ""}`,
-      type: "button",
-      text: label,
+      class: `drawer-tab${tab === tid ? " active" : ""}`, type: "button", text: label,
       onclick: () => openResourceDrawer(res, tid),
     }));
   });
 
+  const closeDrawer = () => { root.textContent = ""; state.selectedResource = null; };
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
     el("div", { class: "drawer-header" },
       el("div", null,
@@ -1241,277 +1488,15 @@ async function openResourceDrawer(res, tab = "overview") {
         statusPill(res.actual_state),
         el("div", { class: "mono", style: "color:var(--muted)", text: `${res.id} · ${res.kind} · ${res.size} · ${res.region}` }),
       ),
-      el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { root.textContent = ""; state.selectedResource = null; } }),
+      btn(t("close"), closeDrawer, "btn btn-ghost btn-sm"),
     ),
     tabsBar,
     body,
   );
-  root.appendChild(el("div", { class: "backdrop", onclick: () => { root.textContent = ""; state.selectedResource = null; } }, drawer));
+  root.appendChild(el("div", { class: "backdrop", onclick: closeDrawer }, drawer));
 
   try {
-    if (tab === "overview") {
-      body.textContent = "";
-      const errSlot = el("div");
-      const actions = el("div", { class: "page-actions", style: "margin-bottom:14px" });
-      if (res.kind === "vm") {
-        actions.appendChild(el("button", { class: "btn btn-sm btn-ok", type: "button", text: t("start"), onclick: () => doLifecycle(res, "start", errSlot) }));
-        actions.appendChild(btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)));
-        actions.appendChild(btnSm("Reboot", () => openVmRebootModal(res)));
-        actions.appendChild(btnSm("Volumes", () => openVmVolumesModal(res)));
-        actions.appendChild(btnSm("IMDS", async () => {
-            errSlot.textContent = "";
-            try {
-              const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
-              openModal(`VM Instance Metadata (IMDS) — ${res.name}`, el("div", null,
-                el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false` }),
-                renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
-              ), [
-                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy JSON", onclick: () => copyText(doc.json || "", "IMDS metadata") }),
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          }));
-        actions.appendChild(btnSm(t("rebuild"), () => openRebuildModal(res)));
-        actions.appendChild(btnSm("Console", async () => {
-            errSlot.textContent = "";
-            try {
-              const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
-              const origin = window.location ? window.location.origin : "";
-              const cmd = `./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol serial --connect`;
-              const protoBadge = el("span", { class: "badge", text: "disconnected" });
-              const termOut = el("pre", { class: "code-box", style: "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap", text: "Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL)." });
-              const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
-              let activeWs = null;
-              let ticketConsumed = false;
-              const disconnectWs = () => {
-                if (activeWs) {
-                  try { activeWs.close(); } catch (_e) {}
-                  activeWs = null;
-                }
-                inputEl.disabled = true;
-              };
-              const connectWs = async () => {
-                disconnectWs();
-                let ticket = s.ticket;
-                let wsPath = s.session.websocket_path;
-                if (ticketConsumed) {
-                  const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
-                  ticket = fresh.ticket;
-                  wsPath = fresh.session.websocket_path;
-                }
-                ticketConsumed = true;
-                if (typeof window.WebSocket !== "function") {
-                  protoBadge.textContent = "WebSocket unsupported in this browser";
-                  return;
-                }
-                const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-                const wsUrl = `${proto}//${window.location.host}${wsPath}`;
-                protoBadge.textContent = "connecting...";
-                termOut.textContent = "";
-                const ws = new window.WebSocket(wsUrl, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
-                ws.binaryType = "arraybuffer";
-                activeWs = ws;
-                ws.onopen = () => {
-                  protoBadge.textContent = "connected (serial)";
-                  inputEl.disabled = false;
-                  inputEl.focus();
-                };
-                ws.onmessage = (ev) => {
-                  const text = typeof ev.data === "string"
-                    ? ev.data
-                    : (typeof window.TextDecoder === "function"
-                      ? new window.TextDecoder("utf-8").decode(new Uint8Array(ev.data))
-                      : String(ev.data));
-                  termOut.textContent = (termOut.textContent + text).slice(-32768);
-                  termOut.scrollTop = termOut.scrollHeight;
-                };
-                ws.onerror = () => {
-                  protoBadge.textContent = "unavailable (requires --driver kubectl + KubeVirt)";
-                };
-                ws.onclose = (ev) => {
-                  if (protoBadge.textContent === "connected (serial)") {
-                    protoBadge.textContent = `closed (${ev.code || 1000})`;
-                  }
-                  inputEl.disabled = true;
-                  activeWs = null;
-                };
-              };
-              inputEl.addEventListener("keydown", (ev) => {
-                if (ev.key === "Enter" && activeWs && activeWs.readyState === 1) {
-                  activeWs.send(`${inputEl.value}\n`);
-                  inputEl.value = "";
-                }
-              });
-              const bodyNode = el("div", null,
-                el("div", { class: "secret-once" },
-                  cellStrong("Single-use SHA-256 console ticket (expires " + formatDate(s.session.expires_at) + " · logged to audit_events):"),
-                  el("pre", { class: "code-box", style: "margin-top:8px", text: cmd }),
-                ),
-                el("div", { style: "display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px" },
-                  cellStrong("Live KubeVirt Serial WebSocket Stream"),
-                  protoBadge,
-                ),
-                termOut,
-                el("div", { style: "display:flex;gap:8px;margin-top:8px" },
-                  inputEl,
-                  el("button", { class: "btn btn-sm", type: "button", text: "Send", onclick: () => { if (activeWs && activeWs.readyState === 1) { activeWs.send(`${inputEl.value}\n`); inputEl.value = ""; } } }),
-                ),
-              );
-              openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
-                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Connect Live Serial", onclick: () => { connectWs().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); } }),
-                el("button", { class: "btn btn-sm", type: "button", text: "VNC Ticket", onclick: async () => {
-                  try {
-                    const v = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "vnc", ttl_seconds: 600 });
-                    await copyText(`./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol vnc`, "VNC console CLI");
-                  } catch (e) { toast(String(e.message || e), "error"); }
-                } }),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy CLI", onclick: () => copyText(cmd, "Console ticket CLI") }),
-                btn(t("close"), closeModal),
-              ], disconnectWs);
-            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          }, "btn btn-sm btn-primary"));
-      }
-      if ((state.sizes[res.kind] || []).length > 1) {
-        actions.appendChild(btnSm(t("resize"), () => openResizeModal(res)));
-      }
-      if (res.kind === "vm" || res.kind === "volume") {
-        actions.appendChild(btnSm(t("snapshot"), () => openCreateSnapshotModal(res)));
-      }
-      if (res.kind === "postgres") {
-        actions.appendChild(btnSm(t("pitr"), () => openPitrModal(res), "btn btn-sm btn-primary"));
-        actions.appendChild(btnSm("Read Replicas", () => openPgReplicasModal(res)));
-        actions.appendChild(btnSm("Major Upgrade", () => openPgUpgradeModal(res)));
-        actions.appendChild(btnSm("Instant Fork", () => openPgForkModal(res)));
-        actions.appendChild(btnSm("Live Metrics", () => openPgMetricsModal(res)));
-      }
-      if (res.kind === "kubernetes") {
-        actions.appendChild(btnSm("OIDC kubeconfig", async () => {
-            errSlot.textContent = "";
-            try {
-              const k = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/kubeconfig`);
-              downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml || k.yaml || "", "text/yaml");
-              toast(`Downloaded zero-static-cert Keycloak OIDC kubeconfig for ${res.name}`, "ok");
-            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          }, "btn btn-sm btn-primary"));
-        actions.appendChild(btnSm("Node Pools", () => openK8sNodePoolsModal(res)));
-        actions.appendChild(btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)));
-        actions.appendChild(btnSm("Tenant Add-ons (CCM/CSI)", async () => {
-            errSlot.textContent = "";
-            try {
-              const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
-              const bodyEl = el("div", null,
-                el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.` }),
-                el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
-                el("pre", { class: "code-box", style: "max-height:320px;overflow:auto", text: ad.yaml || "" }),
-              );
-              openModal(`Tenant Cluster Add-ons — ${res.name}`, bodyEl, [
-                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download YAML", onclick: () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml") }),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(ad.yaml || "", "Tenant add-ons YAML") }),
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          }));
-      }
-      actions.appendChild(btn(t("delete"), () => openConfirmDeleteModal(res), "btn btn-sm btn-danger"));
-
-      body.appendChild(errSlot);
-      body.appendChild(actions);
-      body.appendChild(kpiGrid(kpiCard("Fixed Price", formatEur(res.monthly_eur)), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` }))));
-      if (res.endpoints && Object.keys(res.endpoints).length) {
-        body.appendChild(el("div", { class: "card", style: "margin-bottom:12px" },
-          el("div", { class: "card-header" },
-            cellStrong("Live Synced Endpoints"),
-            cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok"),
-          ),
-          buildTable(["Endpoint Field", "Live Value"],
-            Object.entries(res.endpoints).map(([k, v]) => [cellMono(k), cellMono(typeof v === "object" ? JSON.stringify(v) : String(v))])),
-        ));
-      }
-      if (["postgres", "valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb", "bucket"].includes(res.kind)) {
-        const ns = `tenant-${state.org}-${state.project}`;
-        const host = `${res.name}.${ns}.svc.cluster.local`;
-        const connTemplates = {
-          postgres: { masked: `postgresql://app:********@${host}:5432/${res.name.replace(/-/g, "_")}?sslmode=require`, revealed: `postgresql://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:5432/${res.name.replace(/-/g, "_")}?sslmode=require`, vault: `apps/${state.org}/${state.project}/${res.name}/database` },
-          valkey: { masked: `rediss://:********@${host}:6379/0`, revealed: `rediss://:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:6379/0`, vault: `apps/${state.org}/${state.project}/${res.name}/valkey` },
-          clickhouse: { masked: `https://app:********@${host}:8443/${res.name.replace(/-/g, "_")}`, revealed: `https://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:8443/${res.name.replace(/-/g, "_")}`, vault: `apps/${state.org}/${state.project}/${res.name}/clickhouse` },
-          mariadb: { masked: `mysql://app:********@${host}:3306/${res.name.replace(/-/g, "_")}?tls=true`, revealed: `mysql://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:3306/${res.name.replace(/-/g, "_")}?tls=true`, vault: `apps/${state.org}/${state.project}/${res.name}/mariadb` },
-          kafka: { masked: `kafka+ssl://${host}:9092 (KRaft SASL/SCRAM)`, revealed: `KAFKA_BOOTSTRAP_SERVERS=${host}:9092`, vault: `apps/${state.org}/${state.project}/${res.name}/kafka` },
-          rabbitmq: { masked: `amqps://app:********@${host}:5671/`, revealed: `amqps://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:5671/`, vault: `apps/${state.org}/${state.project}/${res.name}/rabbitmq` },
-          nats: { masked: `nats://${host}:4222 (JetStream enabled)`, revealed: `NATS_URL=nats://${host}:4222`, vault: `apps/${state.org}/${state.project}/${res.name}/nats` },
-          opensearch: { masked: `https://admin:********@${host}:9200`, revealed: `https://admin:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:9200`, vault: `apps/${state.org}/${state.project}/${res.name}/opensearch` },
-          qdrant: { masked: `http://${host}:6333 (gRPC :6334 · Apache-2.0 Vector DB)`, revealed: `QDRANT_URL=http://${host}:6333`, vault: `apps/${state.org}/${state.project}/${res.name}/qdrant` },
-          ferretdb: { masked: `mongodb://app:********@${host}:27017/app (Apache-2.0 over CNPG)`, revealed: `mongodb://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:27017/app`, vault: `apps/${state.org}/${state.project}/${res.name}/ferretdb` },
-          bucket: { masked: `s3://${res.name} (COSI Garage/SeaweedFS · TLS-only)`, revealed: `AWS_ENDPOINT_URL=https://s3.${res.region}.swirl.internal AWS_DEFAULT_REGION=${res.region} BUCKET=${res.name}`, vault: `apps/${state.org}/${state.project}/${res.name}/s3` },
-        };
-        const ct = connTemplates[res.kind];
-        let shown = false;
-        const connLine = el("div", { class: "mono", style: "word-break:break-all;margin:6px 0", text: ct.masked });
-        const toggleBtn = btnSm("Show Vault URI", () => {
-            shown = !shown;
-            connLine.textContent = shown ? ct.revealed : ct.masked;
-            toggleBtn.textContent = shown ? "Mask" : "Show Vault URI";
-          });
-        body.appendChild(el("div", { class: "conn-box" },
-          el("div", { class: "card-header", style: "margin-bottom:4px" },
-            cellStrong("Connection String & Vault ExternalSecret Path"),
-            pageActions(toggleBtn, btnSm(t("copy"), () => copyText(shown ? ct.revealed : ct.masked, "Connection string"))),
-          ),
-          connLine,
-          el("div", { class: "card-sub mono", text: `ExternalSecret Vault path: ${ct.vault} (never stored in Git or browser)` }),
-        ));
-      }
-      body.appendChild(cardBox(el("div", { class: "card-title", text: "Specifications & Metadata" }), renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json")));
-    } else if (tab === "metrics") {
-      const m = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/metrics`);
-      body.textContent = "";
-      const mv = m.metrics || {};
-      body.appendChild(kpiGrid(el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "CPU (5m avg)" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.cpuCores != null ? `${mv.cpuCores} cores` : "—" })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Memory Working Set" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—" })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Container Restarts" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.restarts != null ? String(mv.restarts) : "0" }))));
-      body.appendChild(cardBox(el("div", { class: "card-header" },
-          cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`),
-          el("span", { class: `pill ${m.prometheusAvailable ? "pill-ok" : "pill-warn"}`, text: m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline" }),
-        ), renderCodeBox(JSON.stringify(m, null, 2), "json")));
-    } else if (tab === "yaml") {
-      const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/manifests`);
-      body.textContent = "";
-      body.appendChild(el("div", { class: "code-header" },
-        cellStrong("Rendered Cozystack / Kubernetes YAML"),
-        btnSm(t("copy"), () => copyText(doc.yaml || "")),
-      ));
-      body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
-    } else if (tab === "tofu") {
-      const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/tofu`);
-      body.textContent = "";
-      body.appendChild(el("div", { class: "code-header" },
-        cellStrong("Equivalent swirl CLI Command"),
-        btnSm(t("copy"), () => copyText(doc.cli || "")),
-      ));
-      body.appendChild(codeBox(doc.cli || ""));
-      body.appendChild(el("div", { class: "code-header", style: "margin-top:16px" },
-        cellStrong("OpenTofu HCL"),
-        btnSm(t("copy"), () => copyText(doc.hcl || "")),
-      ));
-      body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
-    } else if (tab === "ops") {
-      const data = await apiGet(`${scopeBase()}/operations`);
-      const mine = (data.items || []).filter((j) => j.resource_id === res.id);
-      body.textContent = "";
-      if (!mine.length) {
-        body.appendChild(el("div", { class: "empty-state", text: "No durable jobs recorded for this resource yet." }));
-      } else {
-        body.appendChild(buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"],
-          mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at])));
-      }
-    } else if (tab === "audit") {
-      const data = await apiGet(`${scopeBase()}/events?limit=100`);
-      const mine = (data.items || []).filter((e) => e.resource_id === res.id);
-      body.textContent = "";
-      if (!mine.length) {
-        body.appendChild(el("div", { class: "empty-state", text: "No audit events recorded for this resource." }));
-      } else {
-        body.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"],
-          mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason])));
-      }
-    }
+    await _renderResourceDrawerTab(body, res, tab);
   } catch (err) {
     body.textContent = "";
     body.appendChild(renderActionableError(err));
