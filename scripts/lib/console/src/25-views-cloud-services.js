@@ -46,7 +46,7 @@ async function renderApprovals(container) {
     const [appr, freeze, drift] = await Promise.all([
       apiGet(`${scopeBase()}/approvals`),
       apiGet(`${scopeBase()}/freeze?env=prod`),
-      apiGet("/drift/status").catch(() => ({ available: false })),
+      apiGetLive("/drift/status"),
     ]);
     slot.textContent = "";
     _renderApprovalsDriftAndFreezeCards(slot, drift, freeze);
@@ -106,10 +106,10 @@ function _openCreateApiKeyModal() {
 function _renderLiveIdentityVaultCard(liveKeySlot) {
   if (!(state.me && (state.me.live_k8s || state.me.live_vault || state.me.live_keycloak))) return;
   Promise.all([
-    apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
-    apiGet("/v1/live/db-access/roles").catch(() => ({ available: false, roles: [] })),
-    apiGet("/v1/live/vault/status").catch(() => ({ available: false, vault: {}, eso: {}, externalSecrets: [] })),
-    apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
+    apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
+    apiGetLive("/v1/live/db-access/roles", { roles: [] }),
+    apiGetLive("/v1/live/vault/status", { vault: {}, eso: {}, externalSecrets: [] }),
+    apiGetLive("/v1/live/certificates", { summary: {} }),
   ]).then(([oidc, dbr, vst, certs]) => {
     if (!((oidc && oidc.available) || (dbr && dbr.available) || (vst && vst.available) || (certs && certs.available))) return;
     const jwks = (oidc && oidc.keys) || [];
@@ -403,7 +403,7 @@ async function renderTransparency(container) {
   try {
     const [doc, maint, liveAud] = await Promise.all([
       apiGet(`/orgs/${encodeURIComponent(state.org)}/transparency-log`),
-      apiGet("/v1/live/host/maintenance").catch(() => ({ available: false, backups: {} })),
+      apiGetLive("/v1/live/host/maintenance", { backups: {} }),
       apiGet("/v1/live/audit?limit=100").catch(() => ({ items: [] })),
     ]);
     const entries = doc.entries || [];
@@ -445,9 +445,9 @@ function renderRegions(container) {
   const liveRegSlot = el("div");
   container.appendChild(liveRegSlot);
   Promise.all([
-    apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, nodes: [] })),
-    apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, finopsComparison: {} })),
-    apiGet("/v1/live/capacity").catch(() => ({ available: false, totals: {} })),
+    apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
+    apiGetLive("/v1/live/telemetry/posture", { finopsComparison: {} }),
+    apiGetLive("/v1/live/capacity", { totals: {} }),
   ]).then(([sum, post, cap]) => {
     if (!sum || !sum.available || !(sum.nodes || []).length) return;
     const fc = (post && post.finopsComparison) || {};
@@ -1764,8 +1764,8 @@ async function renderCompliance(container) {
   try {
     const [data, live, posture] = await Promise.all([
       apiGet("/compliance/controls"),
-      apiGet("/compliance/live").catch(() => ({ available: false, frameworks: {}, controls: {}, checks: {} })),
-      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, duties: [] })),
+      apiGetLive("/compliance/live", { frameworks: {}, controls: {}, checks: {} }),
+      apiGetLive("/v1/live/telemetry/posture", { duties: [] }),
     ]);
     const frameworks = data.frameworks || {};
     const counts = data.framework_counts || {};

@@ -287,7 +287,7 @@ function _renderOverviewLiveTrendsCard(container) {
     for (const wopt of ["1h", "6h", "24h", "7d"]) {
       winBtns.appendChild(el("button", { class: `filter-pill${state.trendWindow === wopt ? " active" : ""}`, type: "button", text: wopt, onclick: () => loadTrends(wopt) }));
     }
-    const tr = await apiGet(`/v1/live/metrics/trends?window=${encodeURIComponent(win)}`).catch(() => ({ available: false, series: [] }));
+    const tr = await apiGetLive(`/v1/live/metrics/trends?window=${encodeURIComponent(win)}`, { series: [] });
     trendsGrid.textContent = "";
     if (!tr || !tr.available || !(tr.series || []).length) { trendsCard.style.display = "none"; return; }
     trendsCard.style.display = "";
@@ -818,8 +818,8 @@ function _renderLiveWorkloadsCard(liveResSlot) {
   if (!(state.me && state.me.live_k8s)) return;
   liveResSlot.appendChild(cardMb(cardSub("Loading live Kubernetes workloads & namespace quotas…")));
   Promise.all([
-    apiGet("/v1/live/workloads").catch(() => ({ available: false, deployments: [], statefulSets: [], daemonSets: [], pods: [] })),
-    apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
+    apiGetLive("/v1/live/workloads", { deployments: [], statefulSets: [], daemonSets: [], pods: [] }),
+    apiGetLive("/v1/live/quotas", { quotas: [] }),
   ]).then(([wl, qt]) => {
     liveResSlot.textContent = "";
     if (!wl || !wl.available) return;
@@ -1092,8 +1092,8 @@ async function renderSnapshots(container) {
   try {
     const [data, liveBk, drRes] = await Promise.all([
       apiGet(`${scopeBase()}/snapshots`).catch(() => ({ items: [] })),
-      apiGet("/v1/live/backups").catch(() => ({ available: false, backupVolumes: [], snapshots: [], pvcs: [] })),
-      apiGet("/v1/live/dr/readiness").catch(() => ({ available: false, controls: [], volumes: [], summary: {} })),
+      apiGetLive("/v1/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
+      apiGetLive("/v1/live/dr/readiness", { controls: [], volumes: [], summary: {} }),
     ]);
     const items = data.items || [];
     slot.textContent = "";
@@ -1351,11 +1351,11 @@ async function renderHosts(container) {
   try {
     const [data, liveSum, liveCap, livePost, liveGov, liveStor] = await Promise.all([
       apiGet("/hosts").catch(() => ({ items: [] })),
-      apiGet("/v1/live/cluster/summary").catch(() => ({ available: false, nodes: [] })),
-      apiGet("/v1/live/capacity").catch(() => ({ available: false })),
-      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
-      apiGet("/v1/live/governance").catch(() => ({ available: false, summary: {}, priorityClasses: [], podDisruptionBudgets: [], limitRanges: [], storageClasses: [] })),
-      apiGet("/v1/live/host/storage").catch(() => ({ available: false, summary: {}, filesystems: [], nvmeDrives: [], thermals: {} })),
+      apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
+      apiGetLive("/v1/live/capacity"),
+      apiGetLive("/v1/live/telemetry/posture"),
+      apiGetLive("/v1/live/governance", { summary: {}, priorityClasses: [], podDisruptionBudgets: [], limitRanges: [], storageClasses: [] }),
+      apiGetLive("/v1/live/host/storage", { summary: {}, filesystems: [], nvmeDrives: [], thermals: {} }),
     ]);
     const items = data.items || [];
     slot.textContent = "";
@@ -1569,7 +1569,7 @@ function _renderFinopsEfficiencyCard(effSlot) {
 }
 
 async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
-  const cb = await apiGet(`/v1/live/finops/chargeback?monthlyEur=${encodeURIComponent(eurVal)}`).catch(() => ({ available: false, summary: {}, namespaces: [] }));
+  const cb = await apiGetLive(`/v1/live/finops/chargeback?monthlyEur=${encodeURIComponent(eurVal)}`, { summary: {}, namespaces: [] });
   cbSlot.textContent = "";
   if (!cb || !cb.available || !(cb.namespaces || []).length) return;
   const cs = cb.summary || {};
@@ -1688,7 +1688,7 @@ async function _renderFinopsLiveMetering(container) {
   try {
     const [m, posture] = await Promise.all([
       apiGet("/v1/live/metering"),
-      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
+      apiGetLive("/v1/live/telemetry/posture"),
     ]);
     mSlot.textContent = "";
     if (!m.available) {
