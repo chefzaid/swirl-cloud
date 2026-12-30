@@ -206,8 +206,7 @@ def _finops_rightsizing(ctx, self, parsed, principal):
 
 
 def _finops_waste(ctx, self, parsed, principal):
-    k8s_client = ctx.k8s_client
-    lh_w = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "volumes": []}
+    lh_w = ctx.k8s_call("list_longhorn_volumes_health", default={"available": False, "volumes": []})
     detached = [v for v in (lh_w.get("volumes") or []) if v.get("state") == "detached"]
     detached_gib = round(sum(float(v.get("nominalGiB") or 0.0) for v in detached), 2)
     opportunities = [
@@ -319,13 +318,13 @@ def _finops_apply_office_hours(ctx, self, parsed, principal):
 
 
 def _finops_savings_summary(ctx, self, parsed, principal):
-    plane, k8s_client = ctx.plane, ctx.k8s_client
+    plane = ctx.plane
     try:
         raw_b = float((parse_qs(parsed.query).get("monthlyEur") or ["180"])[0] or "180")
         bare_eur = max(10.0, min(100000.0, raw_b)) if math.isfinite(raw_b) else 180.0
     except ValueError:
         bare_eur = 180.0
-    cap = k8s_client.get_cluster_capacity() if k8s_client.available else {}
+    cap = ctx.k8s_call("get_cluster_capacity", default={})
     lh_s = ctx.k8s_summary("list_longhorn_volumes_health")
     cpu_cores = float(((cap.get("cluster") or {}).get("cpuAllocatableCores")) or 16.0)
     ram_gib = float(((cap.get("cluster") or {}).get("memoryAllocatableGiB")) or 125.0)

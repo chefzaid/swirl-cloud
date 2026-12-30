@@ -18,7 +18,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
     prom_base = ctx.prom_base
     _query_prom_instant = ctx.query_prom_instant
     if parsed.path == "/v1/live/host/info" and method == "GET":
-        cs_hi = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": []}
+        cs_hi = ctx.k8s_call("get_cluster_summary", default={"available": False, "nodes": []})
         nodes_hi = cs_hi.get("nodes") or []
         uptime_days = load1 = load5 = load15 = cpu_cores = ram_gib = None
         uname_rel = ""

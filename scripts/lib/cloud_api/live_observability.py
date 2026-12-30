@@ -1051,7 +1051,7 @@ def _classify_warning_event(reason_s: str, msg_s: str) -> str:
 
 
 def _obs_events_warnings(ctx, self, k8s_client):
-    ev_w = k8s_client.list_events(limit=300) if k8s_client.available else {"available": False, "events": []}
+    ev_w = ctx.k8s_call("list_events", limit=300, default={"available": False, "events": []})
     if not ev_w.get("available"):
         return self._send(200, {"available": False, "summary": {}, "byCategory": {}, "warnings": []})
     dedup: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -1084,7 +1084,7 @@ def _obs_events_warnings(ctx, self, k8s_client):
 
 
 def _obs_events_summary(ctx, self, k8s_client):
-    ev_all = k8s_client.list_events(limit=250) if k8s_client.available else {"available": False, "events": []}
+    ev_all = ctx.k8s_call("list_events", limit=250, default={"available": False, "events": []})
     if not ev_all.get("available"):
         return self._send(200, {"available": False, "summary": {}, "topReasons": [], "topObjects": [], "byNamespace": []})
     evs = ev_all.get("events") or []
@@ -1156,13 +1156,13 @@ def _count_recent_argo_deploys(argo_apps: list[dict], now_dt: datetime, days: in
 
 
 def _obs_slo_weekly_digest(ctx, self) -> bool:
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    prom_base = ctx.prom_base
     now_dt = datetime.now(timezone.utc)
     ts_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    argo_w = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    argo_w = (ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []
     dep_7d = _count_recent_argo_deploys(argo_w, now_dt, days=7)
     rst_w = ctx.k8s_summary("list_container_restarts")
-    bk_w = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+    bk_w = (ctx.k8s_call("list_backups_and_snapshots", default={})).get("backupVolumes") or []
     slo_vals, comp_p, comp_t = [], 0, 0
     if prom_base:
         try:
@@ -1256,7 +1256,7 @@ def _collect_postmortem_audit_events(plane, in_win, timeline: list[dict]) -> int
 
 
 def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[list[dict], int, int, int, int]:
-    plane, k8s_client = ctx.plane, ctx.k8s_client
+    plane = ctx.plane
     timeline = []
 
     def _in_win(iso_s: str) -> bool:
@@ -1268,7 +1268,7 @@ def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[l
             return False
 
     warn_cnt = 0
-    for ev in ((k8s_client.list_events(event_type="Warning", limit=150) if k8s_client.available else {}).get("events") or []):
+    for ev in ((ctx.k8s_call("list_events", event_type="Warning", limit=150, default={})).get("events") or []):
         ts_e = str(ev.get("lastSeen") or ev.get("firstSeen") or "")
         if ts_e and not _in_win(ts_e):
             continue
@@ -1278,7 +1278,7 @@ def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[l
             "subject": f"{ev.get('namespace')}/{ev.get('object')}", "summary": f"[{ev.get('reason')}] {str(ev.get('message') or '')[:160]}",
         })
     oom_cnt = 0
-    for r in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []):
+    for r in ((ctx.k8s_call("list_container_restarts", default={})).get("items") or []):
         ts_r = str(r.get("lastFinishedAt") or "")
         if ts_r and not _in_win(ts_r):
             continue
@@ -1290,7 +1290,7 @@ def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[l
             "summary": f"Container {r.get('container')} restarted ({r.get('restarts')}x · {r.get('lastTerminatedReason') or r.get('waitingReason') or 'restart'})",
         })
     dep_cnt = 0
-    for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []):
+    for a in ((ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []):
         for h in (a.get("history") or []):
             ts_d = str(h.get("deployedAt") or "")
             if _in_win(ts_d):
@@ -1337,9 +1337,8 @@ def _inc_postmortem(ctx, self, parsed):
 
 
 def _inc_runbooks(ctx, self, parsed):
-    k8s_client = ctx.k8s_client
     playbooks = []
-    oos_apps = [a["name"] for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []) if a.get("syncStatus") != "Synced"]
+    oos_apps = [a["name"] for a in ((ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []) if a.get("syncStatus") != "Synced"]
     if oos_apps:
         playbooks.append({
             "id": "argocd-outofsync", "severity": "warning", "title": f"Reconcile {len(oos_apps)} OutOfSync Argo CD Application(s)",
@@ -1347,7 +1346,7 @@ def _inc_runbooks(ctx, self, parsed):
             "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live argocd-sync-outofsync --dry-run",
             "steps": ["Inspect diff via Argo CD Resource Tree", "Verify 8/8 Release Pre-Flight gates pass", "Trigger audited Batch OutOfSync Reconcile (no pruning)"],
         })
-    oom_pods = [f"{x['namespace']}/{x['pod']}" for x in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []) if x.get("oomKilled") or x.get("crashLoop")]
+    oom_pods = [f"{x['namespace']}/{x['pod']}" for x in ((ctx.k8s_call("list_container_restarts", default={})).get("items") or []) if x.get("oomKilled") or x.get("crashLoop")]
     if oom_pods:
         playbooks.append({
             "id": "oom-crashloop", "severity": "critical", "title": f"Investigate {len(oom_pods)} OOMKilled / CrashLooping Pod(s)",
@@ -1355,7 +1354,7 @@ def _inc_runbooks(ctx, self, parsed):
             "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live rightsizing-patches",
             "steps": ["Open previous container logs (--previous) and Error Pattern Analyzer", "Inspect 24h Pod Memory Working Set sparkline", "Apply FinOps YAML right-sizing patch to raise memory limit via GitOps"],
         })
-    bad_es = [f"{x['namespace']}/{x['name']}" for x in ((k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("externalSecrets") or []) if not x.get("ready")]
+    bad_es = [f"{x['namespace']}/{x['name']}" for x in ((ctx.k8s_call("audit_externalsecrets", default={})).get("externalSecrets") or []) if not x.get("ready")]
     if bad_es:
         playbooks.append({
             "id": "externalsecret-sync", "severity": "critical", "title": f"Repair {len(bad_es)} Failing ExternalSecret(s)",
@@ -1363,7 +1362,7 @@ def _inc_runbooks(ctx, self, parsed):
             "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live es-audit",
             "steps": ["Confirm Vault KMS unsealed and active in Vault Operations Center", "Verify Vault KV path exists and ESO Kubernetes auth role permits read", "Trigger 1-click Force Sync for application ExternalSecrets"],
         })
-    bad_svc = [f"{s['namespace']}/{s['name']}" for s in ((k8s_client.list_services() if k8s_client.available else {}).get("services") or []) if not s.get("healthy")]
+    bad_svc = [f"{s['namespace']}/{s['name']}" for s in ((ctx.k8s_call("list_services", default={})).get("services") or []) if not s.get("healthy")]
     if bad_svc:
         playbooks.append({
             "id": "service-zero-endpoints", "severity": "warning", "title": f"Restore {len(bad_svc)} Service(s) with Zero Ready Endpoints",

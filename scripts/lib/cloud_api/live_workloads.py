@@ -530,8 +530,8 @@ def _collect_pvc_prom_maps(ctx) -> tuple[dict, dict, dict, dict, dict]:
 def _wl_storage_pvcs(ctx, self, method, parsed, parts, principal) -> bool:
     if not (parsed.path == "/v1/live/storage/pvcs" and method == "GET"):
         return False
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
-    bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
+    prom_base = ctx.prom_base
+    bk = ctx.k8s_call("list_backups_and_snapshots", default={"available": False, "pvcs": []})
     pvcs_raw = bk.get("pvcs") or []
     used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = _collect_pvc_prom_maps(ctx)
 
@@ -723,9 +723,8 @@ def _prom_datastores(ctx, parsed):
 
 
 def _wl_dr_report(ctx, self):
-    k8s_client = ctx.k8s_client
-    lh_r = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "summary": {}}
-    bk_r = k8s_client.audit_backup_freshness() if k8s_client.available else {"available": False, "summary": {}, "volumes": []}
+    lh_r = ctx.k8s_call("list_longhorn_volumes_health", default={"available": False, "summary": {}})
+    bk_r = ctx.k8s_call("audit_backup_freshness", default={"available": False, "summary": {}, "volumes": []})
     ls, bs, ts_iso = lh_r.get("summary") or {}, bk_r.get("summary") or {}, utc_now_iso()
     md_dr = [
         "# Swirl Cloud — Live Disaster Recovery & Continuity Evidence Report", "",
@@ -818,9 +817,9 @@ def _evaluate_dr_prom_controls(ctx, now_ts: float) -> list[dict]:
 
 
 def _wl_dr_readiness(ctx, self):
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    prom_base = ctx.prom_base
     now_ts = time.time()
-    bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []}
+    bk = ctx.k8s_call("list_backups_and_snapshots", default={"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []})
     bvs, snaps, pvcs = bk.get("backupVolumes") or [], bk.get("snapshots") or [], bk.get("pvcs") or []
     vol_rows, fresh_24h, stale_24h, excluded_empty, total_bytes = _score_dr_backup_volumes(bvs, now_ts)
     active_bvs_count = len(vol_rows)
@@ -934,7 +933,7 @@ def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
 
 def _net_services_audit(ctx, self, parsed):
     k8s_client = ctx.k8s_client
-    svc_r = k8s_client.list_services() if k8s_client.available else {"available": False, "services": []}
+    svc_r = ctx.k8s_call("list_services", default={"available": False, "services": []})
     if not svc_r.get("available"):
         return self._send(200, {"available": False, "summary": {}, "deadIngressBackends": [], "unhealthyServices": [], "exposedServices": []})
     rt_r = k8s_client.list_ingresses_and_certs()
