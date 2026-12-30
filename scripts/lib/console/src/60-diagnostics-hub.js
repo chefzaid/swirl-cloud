@@ -1168,7 +1168,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
   loadErrors();
 }
 
-function openLiveDeploymentLogsModal(namespace, deployment) {
+function _createDeploymentLogsControls(handlers) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[50, 100, 200, 300].map((n) => {
       const o = optEl(String(n), `${n} lines / pod`);
@@ -1179,11 +1179,37 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   const podFilter = el("select", { style: "max-width:210px" }, optEl("", "All pods (merged)"));
   const filterIn = el("input", { type: "search", placeholder: "Filter merged logs…", style: "max-width:200px" });
   const prevCb = el("input", { type: "checkbox", checked: false });
+  const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
+  const toolbar = el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
+    podFilter,
+    tailSel,
+    filterIn,
+    el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous"),
+    btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }),
+    btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
+    btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }),
+    autoBtn,
+    btnSm("Refresh", () => handlers.onRefresh()),
+  );
+  tailSel.addEventListener("change", () => handlers.onRefresh());
+  prevCb.addEventListener("change", () => handlers.onPrevChange());
+  podFilter.addEventListener("change", () => handlers.onFilter());
+  filterIn.addEventListener("input", () => handlers.onFilter());
+  return { tailSel, podFilter, filterIn, prevCb, autoBtn, toolbar };
+}
+
+function openLiveDeploymentLogsModal(namespace, deployment) {
   const metaLine = el("div", { class: "card-sub", style: "margin-bottom:8px", text: "Merging logs across all pods…" });
   const pre = el("pre", { class: "code-box", style: "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
   let rawLogs = "";
   let autoTimer = null;
-  const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
+
+  const controls = _createDeploymentLogsControls({
+    onFilter: () => paintMerged(),
+    onRefresh: () => loadMerged(false),
+    onPrevChange: () => { if (controls.prevCb.checked) stopAuto(); loadMerged(false); },
+  });
+  const { tailSel, podFilter, filterIn, prevCb, autoBtn, toolbar } = controls;
 
   function paintMerged() {
     const pf = podFilter.value;
@@ -1235,26 +1261,8 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
       autoTimer = setInterval(() => loadMerged(true), 5000);
     }
   };
-  tailSel.addEventListener("change", () => loadMerged(false));
-  prevCb.addEventListener("change", () => { if (prevCb.checked) stopAuto(); loadMerged(false); });
-  podFilter.addEventListener("change", paintMerged);
-  filterIn.addEventListener("input", paintMerged);
 
-  openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, el("div", null,
-    metaLine,
-    el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
-      podFilter,
-      tailSel,
-      filterIn,
-      el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous"),
-      btnSm("Errors", () => { filterIn.value = "error"; paintMerged(); }),
-      btnSm("Warn", () => { filterIn.value = "warn"; paintMerged(); }),
-      btnSm("All", () => { filterIn.value = ""; paintMerged(); }),
-      autoBtn,
-      btnSm("Refresh", () => loadMerged(false)),
-    ),
-    pre,
-  ), [
+  openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, el("div", null, metaLine, toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),
     btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")),
     btn(t("close"), closeModal),
