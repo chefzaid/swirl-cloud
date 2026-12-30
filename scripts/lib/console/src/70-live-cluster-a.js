@@ -1475,65 +1475,61 @@ function _openAlertSilenceModal(presetAlert) {
   ]);
 }
 
-function _renderAlertsTriageAndSlo(slot) {
-  slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
-    el("div", null,
-      cellStrong("Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?"),
-      cardSub("Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns."),
-    ),
-    pageActions(
-      btnSm("Notification Pipeline", () => openAsyncAuditModal(
-        "Live Alerting & Notification Pipeline Health",
-        "Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…",
-        "/v1/live/notifications/health",
-        (nhSlot, res) => {
-          const sm = res.summary || {};
-          nhSlot.appendChild(kpiRow(
-            kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
-            kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
+function _buildAlertsTriageAuditButtons() {
+  return [
+    btnSm("Notification Pipeline", () => openAsyncAuditModal(
+      "Live Alerting & Notification Pipeline Health",
+      "Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…",
+      "/v1/live/notifications/health",
+      (nhSlot, res) => {
+        const sm = res.summary || {};
+        nhSlot.appendChild(kpiRow(
+          kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
+          kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
+        ));
+        nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], (res.channels || []).map((c) => [
+          cellStrong(c.channel),
+          cellPill(c.status, c.status === "operational" ? "ok" : (c.status === "degraded" ? "err" : "muted")),
+          cellMonoMd(c.detail),
+        ])));
+      },
+    )),
+    btnSm("7d Alert Fatigue Audit", () => openAsyncAuditModal(
+      "Live 7-Day Alert Fatigue & Flapping Leaderboard",
+      "Computing 7-day Prometheus alert flapping and firing frequency…",
+      "/v1/live/alerts/noise",
+      (nSlot, res) => {
+        if (!res || !res.available) {
+          nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn"));
+          return;
+        }
+        const nsSm = res.summary || {};
+        const aRows = res.alerts || [];
+        nSlot.appendChild(kpiRow(
+          kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
+          kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
+          kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
+        ));
+        if (aRows.length) {
+          nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+            btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status]))),
           ));
-          nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], (res.channels || []).map((c) => [
-            cellStrong(c.channel),
-            cellPill(c.status, c.status === "operational" ? "ok" : (c.status === "degraded" ? "err" : "muted")),
-            cellMonoMd(c.detail),
+          nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
+            cellMonoMd(a.alertname, true),
+            cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
+            cellMono(String(a.flaps7d)),
+            cellMono(String(a.firingSamples7d)),
+            cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok")),
           ])));
-        },
-      )),
-      btnSm("7d Alert Fatigue Audit", () => openAsyncAuditModal(
-        "Live 7-Day Alert Fatigue & Flapping Leaderboard",
-        "Computing 7-day Prometheus alert flapping and firing frequency…",
-        "/v1/live/alerts/noise",
-        (nSlot, res) => {
-          if (!res || !res.available) {
-            nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn"));
-            return;
-          }
-          const nsSm = res.summary || {};
-          const aRows = res.alerts || [];
-          nSlot.appendChild(kpiRow(
-            kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
-            kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
-            kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
-          ));
-          if (aRows.length) {
-            nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-              btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status]))),
-            ));
-            nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
-              cellMonoMd(a.alertname, true),
-              cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
-              cellMono(String(a.flaps7d)),
-              cellMono(String(a.firingSamples7d)),
-              cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok")),
-            ])));
-          } else {
-            nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok"));
-          }
-        },
-      )),
-      btnSm("Run Incident Triage", openLiveIncidentTriageModal, "btn btn-sm btn-primary"),
-    ),
-  ));
+        } else {
+          nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok"));
+        }
+      },
+    )),
+  ];
+}
+
+function _renderAlertsSloBudgetCard(slot) {
   const sloCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   slot.appendChild(sloCard);
   apiGet("/v1/live/slo/budgets").then((sloRes) => {
@@ -1575,6 +1571,20 @@ function _renderAlertsTriageAndSlo(slot) {
       ];
     })));
   }).catch(() => {});
+}
+
+function _renderAlertsTriageAndSlo(slot) {
+  slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
+    el("div", null,
+      cellStrong("Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?"),
+      cardSub("Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns."),
+    ),
+    pageActions(
+      ..._buildAlertsTriageAuditButtons(),
+      btnSm("Run Incident Triage", openLiveIncidentTriageModal, "btn btn-sm btn-primary"),
+    ),
+  ));
+  _renderAlertsSloBudgetCard(slot);
 }
 
 function _renderAlertsActiveAndSilences(slot, al, silRes) {
