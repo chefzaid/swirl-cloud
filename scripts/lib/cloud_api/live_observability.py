@@ -11,7 +11,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlencode
 from urllib.request import Request, urlopen
-from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_int, prom_rows_map, prom_val
+from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_int, prom_val
 from cloud_api.openapi import openapi_spec
 
 _AM_MATCHER_NAME_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
@@ -1917,8 +1917,7 @@ def _prom_prometheus_jobs(ctx, parsed):
 
 def _prom_observability_prom_targets_scrape_relabel_drops(ctx, parsed):
     raw_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-    kept_r = ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
-    kept_m = prom_rows_map(kept_r, 'job', as_int=True, round_int=True)
+    kept_m = ctx.prom_label_map("sum by (job) (scrape_samples_post_metric_relabeling)", 'job', as_int=True, round_int=True)
     rows_rd = []
     tot_raw = tot_kept = 0
     for r in raw_r:
@@ -1977,10 +1976,8 @@ def _prom_observability_prom_targets_scrape_duration_top(ctx, parsed):
 
 
 def _prom_observability_prom_targets_up_ratio_by_job(ctx, parsed):
-    up_r = ctx.query_prom_instant("sum by (job) (up)") or []
-    tot_r = ctx.query_prom_instant("count by (job) (up)") or []
-    up_m = prom_rows_map(up_r, 'job', as_int=True)
-    tot_m = prom_rows_map(tot_r, 'job', as_int=True)
+    up_m = ctx.prom_label_map("sum by (job) (up)", 'job', as_int=True)
+    tot_m = ctx.prom_label_map("count by (job) (up)", 'job', as_int=True)
     jobs_up = []
     sum_up = sum_tot = degraded_j = 0
     for j in sorted(set(up_m) | set(tot_m)):
@@ -2032,10 +2029,8 @@ def _prom_observability_prom_targets_scrape_pool_targets(ctx, parsed):
 
 
 def _prom_observability_prom_targets_scrape_interval_audit(ctx, parsed):
-    samp_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-    dur_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-    samp_m = prom_rows_map(samp_r, 'job', as_int=True)
-    dur_m = prom_rows_map(dur_r, 'job', scale=1000.0, ndigits=2)
+    samp_m = ctx.prom_label_map("sum by (job) (scrape_samples_scraped)", 'job', as_int=True)
+    dur_m = ctx.prom_label_map("avg by (job) (scrape_duration_seconds)", 'job', scale=1000.0, ndigits=2)
     rows_si = []
     tot_s = 0
     for j in sorted(set(samp_m) | set(dur_m)):
@@ -2105,10 +2100,8 @@ def _prom_observability_prom_targets_scrape_timeout_pct(ctx, parsed):
 
 
 def _prom_observability_prom_targets_scrape_errors_rate(ctx, parsed):
-    tot_r = ctx.query_prom_instant("count by (job) (up)") or []
-    dn_r = ctx.query_prom_instant("count by (job) (up == 0)") or []
-    tot_m = prom_rows_map(tot_r, 'job', as_int=True)
-    dn_m = prom_rows_map(dn_r, 'job', as_int=True)
+    tot_m = ctx.prom_label_map("count by (job) (up)", 'job', as_int=True)
+    dn_m = ctx.prom_label_map("count by (job) (up == 0)", 'job', as_int=True)
     rows_er = []
     sum_t = sum_d = 0
     for j in sorted(set(tot_m) | set(dn_m)):
@@ -2204,12 +2197,9 @@ def _prom_observability_prom_targets_scrape_sample_limit_headroom(ctx, parsed):
 
 
 def _prom_observability_prom_targets_by_scrape_job_health(ctx, parsed):
-    cnt_r = ctx.query_prom_instant("count by (job) (up)") or []
-    avg_r = ctx.query_prom_instant("avg by (job) (scrape_samples_post_metric_relabeling)") or []
-    dur_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-    cnt_m = prom_rows_map(cnt_r, 'job', as_int=True)
-    avg_m = prom_rows_map(avg_r, 'job', ndigits=1)
-    dur_m = prom_rows_map(dur_r, 'job', scale=1000.0, ndigits=2)
+    cnt_m = ctx.prom_label_map("count by (job) (up)", 'job', as_int=True)
+    avg_m = ctx.prom_label_map("avg by (job) (scrape_samples_post_metric_relabeling)", 'job', ndigits=1)
+    dur_m = ctx.prom_label_map("avg by (job) (scrape_duration_seconds)", 'job', scale=1000.0, ndigits=2)
     rows_jh = []
     for j in sorted(set(cnt_m) | set(avg_m)):
         if not j:
@@ -2233,10 +2223,8 @@ def _prom_observability_prom_targets_by_scrape_job_health(ctx, parsed):
 
 
 def _prom_observability_prom_targets_scrape_body_and_meta(ctx, parsed):
-    add_r = ctx.query_prom_instant("sum by (job) (scrape_series_added)") or []
-    scr_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-    add_m = prom_rows_map(add_r, 'job', as_int=True)
-    scr_m = prom_rows_map(scr_r, 'job', as_int=True)
+    add_m = ctx.prom_label_map("sum by (job) (scrape_series_added)", 'job', as_int=True)
+    scr_m = ctx.prom_label_map("sum by (job) (scrape_samples_scraped)", 'job', as_int=True)
     rows_bm = []
     tot_a = tot_s = 0
     for j in sorted(set(add_m) | set(scr_m)):
@@ -2259,10 +2247,8 @@ def _prom_observability_prom_targets_scrape_body_and_meta(ctx, parsed):
 
 
 def _prom_observability_prom_rule_eval_failures_watch(ctx, parsed):
-    ef_r = ctx.query_prom_instant("sum by (rule_group) (prometheus_rule_evaluation_failures_total)") or []
-    ms_r = ctx.query_prom_instant("sum by (rule_group) (prometheus_rule_group_iterations_missed_total)") or []
-    ef_m = prom_rows_map(ef_r, 'rule_group', as_int=True)
-    ms_m = prom_rows_map(ms_r, 'rule_group', as_int=True)
+    ef_m = ctx.prom_label_map("sum by (rule_group) (prometheus_rule_evaluation_failures_total)", 'rule_group', as_int=True)
+    ms_m = ctx.prom_label_map("sum by (rule_group) (prometheus_rule_group_iterations_missed_total)", 'rule_group', as_int=True)
     rows_rf = []
     tot_f = tot_m = 0
     for g in sorted(set(ef_m) | set(ms_m)):
@@ -2664,8 +2650,7 @@ def _prom_observability_prom_targets_scrape_series_added(ctx, parsed):
 
 def _prom_observability_prom_alertmanager_notifications_rate(ctx, parsed):
     nt_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
-    nf_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
-    nf_m = prom_rows_map(nf_r, 'integration', as_int=True, round_int=True)
+    nf_m = ctx.prom_label_map("sum by (integration) (alertmanager_notifications_failed_total)", 'integration', as_int=True, round_int=True)
     rows_am = []
     tot_n = tot_f = 0
     for r in nt_r:
@@ -2751,8 +2736,7 @@ def _prom_observability_prom_targets_by_namespace(ctx, parsed):
 
 def _prom_observability_prom_targets_scrape_timeout_headroom(ctx, parsed):
     mx_r = ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or []
-    av_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-    av_m = prom_rows_map(av_r, 'job', scale=1000.0, ndigits=1)
+    av_m = ctx.prom_label_map("avg by (job) (scrape_duration_seconds)", 'job', scale=1000.0, ndigits=1)
     rows_th = []
     for r in mx_r:
         jb = str((r.get("metric") or {}).get("job") or "")
@@ -2845,12 +2829,9 @@ def _prom_observability_prom_targets_scrape_pool_sizes(ctx, parsed):
 
 
 def _prom_observability_prom_process_fds_and_mem(ctx, parsed):
-    of_r = ctx.query_prom_instant("max by (job) (process_open_fds)") or []
-    mf_r = ctx.query_prom_instant("max by (job) (process_max_fds)") or []
-    rs_r = ctx.query_prom_instant("max by (job) (process_resident_memory_bytes) / 1048576") or []
-    of_m = prom_rows_map(of_r, 'job', as_int=True, round_int=True)
-    mf_m = prom_rows_map(mf_r, 'job', as_int=True, round_int=True)
-    rs_m = prom_rows_map(rs_r, 'job', ndigits=1)
+    of_m = ctx.prom_label_map("max by (job) (process_open_fds)", 'job', as_int=True, round_int=True)
+    mf_m = ctx.prom_label_map("max by (job) (process_max_fds)", 'job', as_int=True, round_int=True)
+    rs_m = ctx.prom_label_map("max by (job) (process_resident_memory_bytes) / 1048576", 'job', ndigits=1)
     rows_pf = []
     for jb in sorted(set(of_m) | set(rs_m)):
         if not jb:
@@ -2878,10 +2859,8 @@ def _prom_observability_prom_process_fds_and_mem(ctx, parsed):
 
 
 def _prom_observability_prom_go_gc_pause_watch(ctx, parsed):
-    gc_r = ctx.query_prom_instant("sum by (job) (rate(go_gc_duration_seconds_sum[5m])) * 1000") or []
-    hp_r = ctx.query_prom_instant("max by (job) (go_memstats_heap_inuse_bytes) / 1048576") or []
-    gc_m = prom_rows_map(gc_r, 'job', ndigits=3)
-    hp_m = prom_rows_map(hp_r, 'job', ndigits=1)
+    gc_m = ctx.prom_label_map("sum by (job) (rate(go_gc_duration_seconds_sum[5m])) * 1000", 'job', ndigits=3)
+    hp_m = ctx.prom_label_map("max by (job) (go_memstats_heap_inuse_bytes) / 1048576", 'job', ndigits=1)
     rows_gc = [
         {"job": jb, "gcPauseMsPerSec": gc_m.get(jb, 0.0), "heapInuseMiB": hp_m.get(jb, 0.0)}
         for jb in sorted(set(gc_m) | set(hp_m)) if jb
@@ -2901,12 +2880,9 @@ def _prom_observability_prom_go_gc_pause_watch(ctx, parsed):
 
 
 def _prom_observability_prom_scrape_errors_watch(ctx, parsed):
-    d_r = ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or []
-    u_r = ctx.query_prom_instant("sum by (job) (up == 1)") or []
-    t_r = ctx.query_prom_instant("count by (job) (up)") or []
-    u_m = prom_rows_map(u_r, 'job', as_int=True, round_int=True)
-    t_m = prom_rows_map(t_r, 'job', as_int=True, round_int=True)
-    d_m = prom_rows_map(d_r, 'job', scale=1000.0, ndigits=1)
+    u_m = ctx.prom_label_map("sum by (job) (up == 1)", 'job', as_int=True, round_int=True)
+    t_m = ctx.prom_label_map("count by (job) (up)", 'job', as_int=True, round_int=True)
+    d_m = ctx.prom_label_map("max by (job) (scrape_duration_seconds)", 'job', scale=1000.0, ndigits=1)
     rows_se = []
     degraded_jobs = 0
     for jb in sorted(set(t_m) | set(d_m)):
@@ -2960,10 +2936,8 @@ def _prom_observability_prom_http_requests_rate(ctx, parsed):
 
 def _prom_observability_blackbox_http_status_matrix(ctx, parsed):
     sc_r = ctx.query_prom_instant("probe_http_status_code") or []
-    ok_r = ctx.query_prom_instant("probe_success") or []
-    du_r = ctx.query_prom_instant("probe_duration_seconds") or []
-    ok_m = prom_rows_map(ok_r, 'instance', as_int=True, round_int=True)
-    du_m = prom_rows_map(du_r, 'instance', scale=1000.0, ndigits=1)
+    ok_m = ctx.prom_label_map("probe_success", 'instance', as_int=True, round_int=True)
+    du_m = ctx.prom_label_map("probe_duration_seconds", 'instance', scale=1000.0, ndigits=1)
     rows_bb = []
     up_c = err5_c = 0
     for r in sc_r:
@@ -2994,8 +2968,7 @@ def _prom_observability_blackbox_http_status_matrix(ctx, parsed):
 
 def _prom_observability_prom_rule_groups_duration(ctx, parsed):
     d_r = ctx.query_prom_instant("prometheus_rule_group_last_duration_seconds") or []
-    c_r = ctx.query_prom_instant("prometheus_rule_group_rules") or []
-    c_m = prom_rows_map(c_r, 'rule_group', as_int=True, round_int=True)
+    c_m = ctx.prom_label_map("prometheus_rule_group_rules", 'rule_group', as_int=True, round_int=True)
     rows_rg = []
     for r in d_r:
         raw_g = str((r.get("metric") or {}).get("rule_group") or "")
@@ -3095,8 +3068,7 @@ def _prom_observability_prom_targets_down_watch(ctx, parsed):
 
 def _prom_observability_prom_cardinality_by_job(ctx, parsed):
     samp_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-    tgt_r = ctx.query_prom_instant("count by (job) (up)") or []
-    tgt_map = prom_rows_map(tgt_r, 'job', as_int=True, round_int=True)
+    tgt_map = ctx.prom_label_map("count by (job) (up)", 'job', as_int=True, round_int=True)
     rows_cj = []
     tot_s = 0
     for r in samp_r:
