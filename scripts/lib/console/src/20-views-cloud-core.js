@@ -1010,6 +1010,58 @@ function renderDirectory(container) {
   });
 }
 
+function _renderSnapshotsDrScorecard(slot, drRes) {
+  const ds = drRes.summary || {};
+  const drTone = drRes.drScore >= 85 ? "pill-ok" : (drRes.drScore >= 60 ? "pill-warn" : "pill-err");
+  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+    kpiCard("DR Confidence Score", `${drRes.drScore ?? 0} / 100`, `Status: ${(drRes.status || "unknown").toUpperCase()}`),
+    kpiCard("RPO Controls Passing", `${ds.controlsPassed || 0} / ${ds.controlsTotal || 0}`, "Automated DR & backup proofs"),
+    kpiCard("Off-Site Volumes Fresh", `${ds.backupVolumesFresh24h || 0} / ${ds.backupVolumesTotal || 0}`, `${ds.offsiteStoredMiB || 0} MiB stored off-site`),
+    kpiCard("Local CSI Snapshots", String(ds.csiSnapshotsTotal || 0), `${ds.pvcsTotal || 0} live Longhorn PVCs`),
+  ));
+  slot.appendChild(cardMb(cardHeader("Live Disaster Recovery & RPO Readiness Scorecard", `Last evaluated ${formatDate(drRes.checkedAt)} — live Longhorn off-site backups, weekly restore drill proof, cryptographic audit seal, and host backup timers.`, pageActions(
+    el("span", { class: `pill ${drTone}`, text: `DR Score ${drRes.drScore}/100` }),
+    btnSm("Export DR Proof CSV", () => downloadCsv(
+      "swirl-dr-readiness-proof.csv",
+      ["ControlID", "Control", "TargetSLA", "Observed", "Status", "Detail"],
+      (drRes.controls || []).map((c) => [c.id, c.label, c.target, c.observed, c.status, c.detail]),
+    )),
+  )), buildTable(
+    ["DR Control", "Target SLA / RPO", "Observed Live", "Status", "Detail"],
+    (drRes.controls || []).map((c) => [
+      cellStrong(c.label),
+      cellMonoMd(c.target),
+      cellMonoMd(c.observed),
+      cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
+      c.detail || "—",
+    ]),
+  )));
+}
+
+function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
+  const bvs = (drRes && drRes.volumes && drRes.volumes.length) ? drRes.volumes : (liveBk.backupVolumes || []);
+  const snaps = liveBk.snapshots || [];
+  const pvcs = liveBk.pvcs || [];
+  slot.appendChild(cardMb(cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length}) & CSI VolumeSnapshots (${snaps.length})`, `${pvcs.length} live Longhorn PVCs attached. Take live CSI snapshots or launch sandboxed volume restores directly in Live Cluster Ops.`, pageActions(
+    btnSm("Export CSV", () => downloadCsv("swirl-live-backups.csv", ["Volume", "LastBackup", "LastBackupAt", "AgeHours", "Fresh", "DataStoredBytes"], bvs.map((b) => [b.name, b.lastBackupName, b.lastBackupAt, b.ageHours ?? "", b.fresh ? "yes" : "no", b.dataStoredBytes ?? b.dataStored ?? ""]))),
+    btnSm("Manage Backups & Restores", () => { state.liveTab = "backups"; navigate("live-cluster"); }, "btn btn-sm btn-primary"),
+  )), bvs.length ? buildTable(["Longhorn Volume / PVC", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
+    const sz = b.dataStoredBytes ?? b.sizeBytes ?? b.dataStored ?? 0;
+    return [
+      el("div", null,
+        cellMono(b.pvcRef || b.name, true),
+        b.pvcRef ? el("div", { class: "mono card-sub", text: b.name }) : null,
+      ),
+      cellMono(b.lastBackupName || "—"),
+      el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
+        el("span", { text: formatDate(b.lastBackupAt) }),
+        b.ageHours != null ? el("span", { class: `pill ${b.fresh ? "pill-ok" : "pill-warn"}`, text: `${b.ageHours}h ago` }) : null,
+      ),
+      sz ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MiB` : "—",
+    ];
+  })) : cardSub("No off-site Longhorn backup volumes reported yet.")));
+}
+
 async function renderSnapshots(container) {
   container.appendChild(pageHeader(t("navSnapshots"), t("snapshotsDesc"), "resources", [
     btnSm("Open Longhorn Backup & Restore Studio", () => { state.liveTab = "backups"; navigate("live-cluster"); }, "btn btn-sm btn-primary"),
@@ -1024,50 +1076,8 @@ async function renderSnapshots(container) {
     ]);
     const items = data.items || [];
     slot.textContent = "";
-    if (drRes && drRes.available) {
-      const ds = drRes.summary || {};
-      const drTone = drRes.drScore >= 85 ? "pill-ok" : (drRes.drScore >= 60 ? "pill-warn" : "pill-err");
-      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-        kpiCard("DR Confidence Score", `${drRes.drScore ?? 0} / 100`, `Status: ${(drRes.status || "unknown").toUpperCase()}`),
-        kpiCard("RPO Controls Passing", `${ds.controlsPassed || 0} / ${ds.controlsTotal || 0}`, "Automated DR & backup proofs"),
-        kpiCard("Off-Site Volumes Fresh", `${ds.backupVolumesFresh24h || 0} / ${ds.backupVolumesTotal || 0}`, `${ds.offsiteStoredMiB || 0} MiB stored off-site`),
-        kpiCard("Local CSI Snapshots", String(ds.csiSnapshotsTotal || 0), `${ds.pvcsTotal || 0} live Longhorn PVCs`),
-      ));
-      slot.appendChild(cardMb(cardHeader("Live Disaster Recovery & RPO Readiness Scorecard", `Last evaluated ${formatDate(drRes.checkedAt)} — live Longhorn off-site backups, weekly restore drill proof, cryptographic audit seal, and host backup timers.`, pageActions(el("span", { class: `pill ${drTone}`, text: `DR Score ${drRes.drScore}/100` }), btnSm("Export DR Proof CSV", () => downloadCsv(
-                "swirl-dr-readiness-proof.csv",
-                ["ControlID", "Control", "TargetSLA", "Observed", "Status", "Detail"],
-                (drRes.controls || []).map((c) => [c.id, c.label, c.target, c.observed, c.status, c.detail]),
-              )))), buildTable(
-          ["DR Control", "Target SLA / RPO", "Observed Live", "Status", "Detail"],
-          (drRes.controls || []).map((c) => [
-            cellStrong(c.label),
-            cellMonoMd(c.target),
-            cellMonoMd(c.observed),
-            cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
-            c.detail || "—",
-          ]),
-        )));
-    }
-    if (liveBk && liveBk.available) {
-      const bvs = (drRes && drRes.volumes && drRes.volumes.length) ? drRes.volumes : (liveBk.backupVolumes || []);
-      const snaps = liveBk.snapshots || [];
-      const pvcs = liveBk.pvcs || [];
-      slot.appendChild(cardMb(cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length}) & CSI VolumeSnapshots (${snaps.length})`, `${pvcs.length} live Longhorn PVCs attached. Take live CSI snapshots or launch sandboxed volume restores directly in Live Cluster Ops.`, pageActions(btnSm("Export CSV", () => downloadCsv("swirl-live-backups.csv", ["Volume", "LastBackup", "LastBackupAt", "AgeHours", "Fresh", "DataStoredBytes"], bvs.map((b) => [b.name, b.lastBackupName, b.lastBackupAt, b.ageHours ?? "", b.fresh ? "yes" : "no", b.dataStoredBytes ?? b.dataStored ?? ""]))), btnSm("Manage Backups & Restores", () => { state.liveTab = "backups"; navigate("live-cluster"); }, "btn btn-sm btn-primary"))), bvs.length ? buildTable(["Longhorn Volume / PVC", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
-          const sz = b.dataStoredBytes ?? b.sizeBytes ?? b.dataStored ?? 0;
-          return [
-            el("div", null,
-              cellMono(b.pvcRef || b.name, true),
-              b.pvcRef ? el("div", { class: "mono card-sub", text: b.name }) : null,
-            ),
-            cellMono(b.lastBackupName || "—"),
-            el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
-              el("span", { text: formatDate(b.lastBackupAt) }),
-              b.ageHours != null ? el("span", { class: `pill ${b.fresh ? "pill-ok" : "pill-warn"}`, text: `${b.ageHours}h ago` }) : null,
-            ),
-            sz ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MiB` : "—",
-          ];
-        })) : cardSub("No off-site Longhorn backup volumes reported yet.")));
-    }
+    if (drRes && drRes.available) _renderSnapshotsDrScorecard(slot, drRes);
+    if (liveBk && liveBk.available) _renderSnapshotsLiveBackups(slot, liveBk, drRes);
     const projCard = cardBox(cardHeader(`Project IaaS Volume & VM Snapshots (${items.length})`));
     if (!items.length) {
       projCard.appendChild(el("div", { class: "empty-state" },
@@ -1086,15 +1096,15 @@ async function renderSnapshots(container) {
         s.size,
         s.expires_at,
         btnSm("Clone Restore", async () => {
-            const newName = `${s.name}-clone`;
-            try {
-              await apiRequest("POST", `${scopeBase()}/snapshots/${encodeURIComponent(s.id)}/restore`, { name: newName });
-              await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-              toast(`Restored snapshot into ${newName}`, "ok");
-              await refreshCoreData();
-              navigate("resources");
-            } catch (err) { toast(err.message, "err"); }
-          }, "btn btn-sm btn-primary"),
+          const newName = `${s.name}-clone`;
+          try {
+            await apiRequest("POST", `${scopeBase()}/snapshots/${encodeURIComponent(s.id)}/restore`, { name: newName });
+            await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+            toast(`Restored snapshot into ${newName}`, "ok");
+            await refreshCoreData();
+            navigate("resources");
+          } catch (err) { toast(err.message, "err"); }
+        }, "btn btn-sm btn-primary"),
       ]),
     ));
     slot.appendChild(projCard);
