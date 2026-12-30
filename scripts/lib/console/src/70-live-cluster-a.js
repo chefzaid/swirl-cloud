@@ -602,8 +602,56 @@ async function renderLiveTabWorkloads(slot, ctx) {
   _renderWorkloadsInventoryCards(slot, workloads);
 }
 
+async function _openCronjobsScheduleOverlapModal() {
+  const sSlot = cardSub("Auditing CronJob schedules for overlapping triggers and concurrency policies…");
+  openModal("Live CronJob Schedule Collision & Concurrency Audit", sSlot, [btn(t("close"), closeModal)]);
+  try {
+    const res = await apiGet("/v1/live/cronjobs/schedule");
+    const sm = res.summary || {};
+    const ovs = res.overlaps || [];
+    const rows = res.cronJobs || [];
+    sSlot.textContent = "";
+    sSlot.appendChild(kpiRow(
+      kpiCard("Active CronJobs", `${sm.activeCount || 0} / ${sm.cronJobsTotal || 0}`, `${sm.allowConcurrencyActive || 0} Allow concurrency`),
+      kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions"),
+    ));
+    if (ovs.length) {
+      sSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}` }));
+    }
+    sSlot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Concurrency", "History (OK/Fail)", "State"], rows.map((c) => [
+      cellMonoMd(`${c.namespace}/${c.name}`, true),
+      el("code", { class: "mono", text: c.schedule }),
+      cellPill(c.concurrencyPolicy, c.concurrencyPolicy === "Forbid" ? "ok" : "muted"),
+      `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`,
+      cellPill(c.suspend ? "Suspended" : "Active", c.suspend ? "warn" : "ok"),
+    ])));
+  } catch (e) {
+    sSlot.textContent = "";
+    sSlot.appendChild(renderActionableError(e));
+  }
+}
+
+function _renderRecentJobsTableCard(slot, rJobs, allPods) {
+  if (!rJobs.length) return;
+  slot.appendChild(cardMt(cardHeader(`Recent Kubernetes Job Executions (${rJobs.length})`, "Newest batch/v1 Jobs across readable namespaces with 1-click log inspection for retained Job pods.", btnSm("Export CSV", () => downloadCsv("swirl-live-jobs.csv", ["Namespace", "Job", "CronJob", "Status", "StartTime", "CompletionTime"], rJobs.map((j) => [j.namespace, j.name, j.cronJob, j.status, j.startTime, j.completionTime])))), buildTable(["Namespace", "Job", "CronJob", "Status", "Started", "Completed", "Logs"], rJobs.slice(0, 30).map((j) => {
+    const stCls = j.status === "Complete" ? "pill-ok" : (j.status === "Active" ? "pill-info" : (j.status === "Failed" ? "pill-err" : "pill-muted"));
+    const jobPod = allPods.find((p) => p.namespace === j.namespace && p.name.startsWith(`${j.name}-`));
+    return [
+      j.namespace,
+      cellMono(j.name, true),
+      cellMono(j.cronJob || "standalone"),
+      el("span", { class: `pill ${stCls}`, text: j.status }),
+      formatDate(j.startTime),
+      formatDate(j.completionTime),
+      jobPod
+        ? btnSm("View Logs", () => openLivePodLogsModal(jobPod))
+        : el("span", { class: "card-sub", text: "TTL cleaned" }),
+    ];
+  }))));
+}
+
 async function renderLiveTabCronjobs(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
+  const { workloads } = ctx;
   const [cjRes, cjHealth] = await Promise.all([
     apiGet("/v1/live/cronjobs").catch(() => ({ available: false, cronJobs: [] })),
     apiGet("/v1/live/cronjobs/health").catch(() => ({ available: false, summary: {}, items: [] })),
@@ -648,67 +696,25 @@ async function renderLiveTabCronjobs(slot, ctx) {
           cj.lastScheduleTime ? el("span", { class: "card-sub", style: "margin-left:6px", text: formatDate(cj.lastScheduleTime) }) : null,
         ),
         cj.canTrigger ? btnSm("Run Now", async () => {
-            try {
-              const r = await apiRequest("POST", `/v1/live/cronjobs/${encodeURIComponent(cj.namespace)}/${encodeURIComponent(cj.name)}/trigger`, {});
-              toast(`Triggered live Job ${r.namespace}/${r.jobName}`, "ok");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary") : cellPill("Read-only", "muted"),
+          try {
+            const r = await apiRequest("POST", `/v1/live/cronjobs/${encodeURIComponent(cj.namespace)}/${encodeURIComponent(cj.name)}/trigger`, {});
+            toast(`Triggered live Job ${r.namespace}/${r.jobName}`, "ok");
+            renderView();
+          } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-primary") : cellPill("Read-only", "muted"),
       ];
     })) : cardSub("No CronJobs match the current filter."));
   }
   cjNsSel.addEventListener("change", paintCronJobs);
   cjSearch.addEventListener("input", paintCronJobs);
   paintCronJobs();
-  slot.appendChild(cardBox(cardHeader(`Live Kubernetes CronJobs (${cjs.length})`, "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template.", pageActions(btnSm("Schedule & Overlap Audit", async () => {
-            const sSlot = cardSub("Auditing CronJob schedules for overlapping triggers and concurrency policies…");
-            openModal("Live CronJob Schedule Collision & Concurrency Audit", sSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/cronjobs/schedule");
-              const sm = res.summary || {};
-              const ovs = res.overlaps || [];
-              const rows = res.cronJobs || [];
-              sSlot.textContent = "";
-              sSlot.appendChild(kpiRow(kpiCard("Active CronJobs", `${sm.activeCount || 0} / ${sm.cronJobsTotal || 0}`, `${sm.allowConcurrencyActive || 0} Allow concurrency`),
-                kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions"),
-              ));
-              if (ovs.length) {
-                sSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}` }));
-              }
-              sSlot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Concurrency", "History (OK/Fail)", "State"], rows.map((c) => [
-                cellMonoMd(`${c.namespace}/${c.name}`, true),
-                el("code", { class: "mono", text: c.schedule }),
-                cellPill(c.concurrencyPolicy, c.concurrencyPolicy === "Forbid" ? "ok" : "muted"),
-                `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`,
-                cellPill(c.suspend ? "Suspended" : "Active", c.suspend ? "warn" : "ok"),
-              ])));
-            } catch (e) {
-              sSlot.textContent = "";
-              sSlot.appendChild(renderActionableError(e));
-            }
-          }), cjNsSel, cjSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cronjobs.csv", ["Namespace", "Name", "Schedule", "Suspended", "LastSchedule", "LastStatus"], cjs.map((c) => [c.namespace, c.name, c.schedule, c.suspend ? "yes" : "no", c.lastScheduleTime || "", (c.lastJob && c.lastJob.status) || ""]))))), cjTblSlot));
-  const rJobs = cjRes.recentJobs || [];
-  if (rJobs.length) {
-    const allPods = workloads.pods || [];
-    slot.appendChild(cardMt(cardHeader(`Recent Kubernetes Job Executions (${rJobs.length})`, "Newest batch/v1 Jobs across readable namespaces with 1-click log inspection for retained Job pods.", btnSm("Export CSV", () => downloadCsv("swirl-live-jobs.csv", ["Namespace", "Job", "CronJob", "Status", "StartTime", "CompletionTime"], rJobs.map((j) => [j.namespace, j.name, j.cronJob, j.status, j.startTime, j.completionTime])))), buildTable(["Namespace", "Job", "CronJob", "Status", "Started", "Completed", "Logs"], rJobs.slice(0, 30).map((j) => {
-        const stCls = j.status === "Complete" ? "pill-ok" : (j.status === "Active" ? "pill-info" : (j.status === "Failed" ? "pill-err" : "pill-muted"));
-        const jobPod = allPods.find((p) => p.namespace === j.namespace && p.name.startsWith(`${j.name}-`));
-        return [
-          j.namespace,
-          cellMono(j.name, true),
-          cellMono(j.cronJob || "standalone"),
-          el("span", { class: `pill ${stCls}`, text: j.status }),
-          formatDate(j.startTime),
-          formatDate(j.completionTime),
-          jobPod
-            ? btnSm("View Logs", () => openLivePodLogsModal(jobPod))
-            : el("span", { class: "card-sub", text: "TTL cleaned" }),
-        ];
-      }))));
-  }
-  return;
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes CronJobs (${cjs.length})`, "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template.", pageActions(
+    btnSm("Schedule & Overlap Audit", _openCronjobsScheduleOverlapModal),
+    cjNsSel,
+    cjSearch,
+    btnSm("Export CSV", () => downloadCsv("swirl-live-cronjobs.csv", ["Namespace", "Name", "Schedule", "Suspended", "LastSchedule", "LastStatus"], cjs.map((c) => [c.namespace, c.name, c.schedule, c.suspend ? "yes" : "no", c.lastScheduleTime || "", (c.lastJob && c.lastJob.status) || ""]))),
+  )), cjTblSlot));
+  _renderRecentJobsTableCard(slot, cjRes.recentJobs || [], workloads.pods || []);
 }
 
 function _openRoutingSliModal() {
