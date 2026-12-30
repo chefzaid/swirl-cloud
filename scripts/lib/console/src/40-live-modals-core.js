@@ -504,6 +504,45 @@ function _openDeploymentRevisionHistoryModal(namespace, deployment) {
   );
 }
 
+function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
+  bodySlot.textContent = "";
+  const stCls = r.state === "complete" ? "pill-ok" : (r.state === "degraded" ? "pill-err" : (r.state === "scaled-to-zero" ? "pill-muted" : "pill-info"));
+  const pct = r.replicas > 0 ? Math.min(100, Math.round((r.readyReplicas / r.replicas) * 100)) : 100;
+  bodySlot.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px" },
+    el("span", { class: `pill ${stCls}`, text: `Rollout: ${(r.state || "unknown").toUpperCase()}` }),
+    el("span", { class: "mono card-sub", text: `Gen ${r.observedGeneration}/${r.generation} · Checked ${formatDate(r.checkedAt)}` }),
+  ));
+  bodySlot.appendChild(el("div", { style: "height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px" },
+    el("div", { style: `height:100%;width:${pct}%;background:${r.state === "complete" ? "#16a34a" : (r.state === "degraded" ? "#ef4444" : "#e8650f")}` }),
+  ));
+  bodySlot.appendChild(kpiRow(kpiCard("Desired / Updated", `${r.updatedReplicas} / ${r.replicas}`, "Updated replica template"),
+    kpiCard("Ready / Available", `${r.readyReplicas} / ${r.availableReplicas}`, `${r.unavailableReplicas || 0} unavailable`),
+    kpiCard("Backing Pods", String((r.pods || []).length), "Live pod instances"),
+  ));
+  if ((r.conditions || []).length) {
+    bodySlot.appendChild(el("div", { style: "margin-bottom:12px" },
+      buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
+        cellStrong(c.type),
+        cellPill(c.status, c.status === "True" ? "ok" : "warn"),
+        cellMono(c.reason || "—"),
+        c.message || "—",
+      ])),
+    ));
+  }
+  if ((r.pods || []).length) {
+    bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => {
+      const pRef = { namespace, name: p.name, containers: [] };
+      return [
+        cellMono(p.name),
+        cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"),
+        cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
+        String(p.restarts || 0),
+        pageActions(btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }), btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); })),
+      ];
+    })));
+  }
+}
+
 function openLiveRolloutWatchModal(namespace, deployment) {
   const bodySlot = cardSub(`Inspecting rollout status for ${namespace}/${deployment}…`);
   let pollTimer = null;
@@ -513,42 +552,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
   async function refreshRollout() {
     try {
       const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollout`);
-      bodySlot.textContent = "";
-      const stCls = r.state === "complete" ? "pill-ok" : (r.state === "degraded" ? "pill-err" : (r.state === "scaled-to-zero" ? "pill-muted" : "pill-info"));
-      const pct = r.replicas > 0 ? Math.min(100, Math.round((r.readyReplicas / r.replicas) * 100)) : 100;
-      bodySlot.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px" },
-        el("span", { class: `pill ${stCls}`, text: `Rollout: ${(r.state || "unknown").toUpperCase()}` }),
-        el("span", { class: "mono card-sub", text: `Gen ${r.observedGeneration}/${r.generation} · Checked ${formatDate(r.checkedAt)}` }),
-      ));
-      bodySlot.appendChild(el("div", { style: "height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px" },
-        el("div", { style: `height:100%;width:${pct}%;background:${r.state === "complete" ? "#16a34a" : (r.state === "degraded" ? "#ef4444" : "#e8650f")}` }),
-      ));
-      bodySlot.appendChild(kpiRow(kpiCard("Desired / Updated", `${r.updatedReplicas} / ${r.replicas}`, "Updated replica template"),
-        kpiCard("Ready / Available", `${r.readyReplicas} / ${r.availableReplicas}`, `${r.unavailableReplicas || 0} unavailable`),
-        kpiCard("Backing Pods", String((r.pods || []).length), "Live pod instances"),
-      ));
-      if ((r.conditions || []).length) {
-        bodySlot.appendChild(el("div", { style: "margin-bottom:12px" },
-          buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
-            cellStrong(c.type),
-            cellPill(c.status, c.status === "True" ? "ok" : "warn"),
-            cellMono(c.reason || "—"),
-            c.message || "—",
-          ])),
-        ));
-      }
-      if ((r.pods || []).length) {
-        bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => {
-          const pRef = { namespace, name: p.name, containers: [] };
-          return [
-            cellMono(p.name),
-            cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"),
-            cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
-            String(p.restarts || 0),
-            pageActions(btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }), btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); })),
-          ];
-        })));
-      }
+      _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll);
       if (r.state === "complete" || r.state === "scaled-to-zero") stopPoll();
     } catch (e) {
       stopPoll();
