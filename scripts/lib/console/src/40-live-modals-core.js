@@ -400,8 +400,7 @@ async function renderLiveIam(container) {
       const privNoMfa = users.filter((u) => u.enabled && !u.totp && (u.groups || []).some((g) => /admin|ops|owner/i.test(g.name || "")));
 
       slot.textContent = "";
-      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-        kpiCard("Realm", uRes.realm || "—", "Keycloak OIDC"),
+      slot.appendChild(kpiRow(kpiCard("Realm", uRes.realm || "—", "Keycloak OIDC"),
         kpiCard("Users", String(users.length), `${enabledCount} enabled`),
         kpiCard("MFA / TOTP Coverage", `${totpCount}/${users.length} (${mfaPct}%)`, privNoMfa.length ? `${privNoMfa.length} privileged lacking TOTP` : "All privileged accounts protected"),
         kpiCard("Groups", String(cachedGroups.length), "Service & role access"),

@@ -260,8 +260,7 @@ async function renderLiveTabCves(slot, ctx) {
   vSearch.addEventListener("input", paintWks);
   paintWks();
 
-  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Image Critical CVEs", String(sm.imageCritical || 0), `${sm.imageHigh || 0} High across ${sm.workloadsWithFindings || 0} workloads`),
+  slot.appendChild(kpiRow(kpiCard("Image Critical CVEs", String(sm.imageCritical || 0), `${sm.imageHigh || 0} High across ${sm.workloadsWithFindings || 0} workloads`),
     kpiCard("Host Critical CVEs", String(sm.hostCritical || 0), `${sm.hostHigh || 0} High (${sm.hostTotal || 0} total host findings)`),
     kpiCard("Trivy DB Updated", sm.trivyDbUpdatedIso ? formatDate(sm.trivyDbUpdatedIso) : "—", "In-cluster Trivy Operator"),
     kpiCard("Export Report", "JSON", "Live Prometheus snapshot"),
@@ -431,8 +430,7 @@ async function renderLiveTabDatastores(slot, ctx) {
   const kfGroups = (ds.kafka && ds.kafka.consumerGroups) || [];
   const kfTopics = (ds.kafka && ds.kafka.topicList) || [];
   const lhVols = (ds.longhorn && ds.longhorn.volumes) || [];
-  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
+  slot.appendChild(kpiRow(kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
     kpiCard("PostgreSQL Fleet", `${sm.postgresDatabases || 0} DBs`, `${sm.postgresTotalMiB || 0} MiB · ${sm.postgresConnections || 0} conns`),
     kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
     kpiCard("Longhorn Storage", `${sm.longhornHealthy || 0} / ${sm.longhornVolumes || 0} Healthy`, `${sm.longhornDiskUsedGiB || 0} / ${sm.longhornDiskCapacityGiB || 0} GiB disk`),
@@ -696,8 +694,7 @@ async function renderLiveTabPipelines(slot, ctx) {
   _renderPipelinesMrRadarCard(slot);
   if (runRes && runRes.available && runRes.summary) {
     const rs = runRes.summary;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-      kpiCard("CI Runner Capacity", `${rs.activeJobs || 0} / ${rs.totalSlots || 0} busy`, `${rs.runnerPools || 0} active runner pool(s)`),
+    slot.appendChild(kpiRow(kpiCard("CI Runner Capacity", `${rs.activeJobs || 0} / ${rs.totalSlots || 0} busy`, `${rs.runnerPools || 0} active runner pool(s)`),
       kpiCard("24h CI Jobs", String(rs.jobs24h || 0), `${rs.passRate24hPct ?? 100}% pass · ${rs.failedJobs24h || 0} failed`),
       kpiCard("Runner Queue P90", rs.queueP90Seconds != null ? `${rs.queueP90Seconds}s` : "—", "6h CI job wait SLI"),
       kpiCard("Live Pipelines", String((plRes.pipelines || []).length), "Recent across platform repos"),
@@ -717,8 +714,7 @@ async function renderLiveTabPipelines(slot, ctx) {
   pSel.addEventListener("change", paintPipelines);
   paintPipelines();
 
-  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Recent Pipelines", String(sm.total || 0), `Group: ${plRes.group || "—"}`),
+  slot.appendChild(kpiRow(kpiCard("Recent Pipelines", String(sm.total || 0), `Group: ${plRes.group || "—"}`),
     kpiCard("Passing", String(sm.success || 0), "status=success"),
     kpiCard("Running / Pending", String(sm.running || 0), "Active CI runners"),
     kpiCard("Failed", String(sm.failed || 0), sm.failed ? "1-click retry ready" : "0 failed pipelines"),
@@ -839,8 +835,7 @@ async function renderLiveTabArgocd(slot, ctx) {
   const argoMet = await apiGetLive("/v1/live/argocd/metrics", { summary: {} });
   if (argoMet && argoMet.available && argoMet.summary) {
     const am = argoMet.summary;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-      kpiCard("GitOps Reconcile P95", am.reconcileP95Seconds != null ? `${am.reconcileP95Seconds}s` : "—", `${am.reconcilePerSec ?? 0} reconciles/s`),
+    slot.appendChild(kpiRow(kpiCard("GitOps Reconcile P95", am.reconcileP95Seconds != null ? `${am.reconcileP95Seconds}s` : "—", `${am.reconcilePerSec ?? 0} reconciles/s`),
       kpiCard("Git Fetch P95", am.gitFetchP95Ms != null ? `${am.gitFetchP95Ms} ms` : "—", `${am.gitFailures24h || 0} ls-remote failures (24h)`),
       kpiCard("24h GitOps Syncs", `${am.syncsSucceeded24h || 0} OK / ${am.syncsFailed24h || 0} Fail`, "Argo CD controller sync ledger"),
       kpiCard("Kube API P95", am.kubectlP95Ms != null ? `${am.kubectlP95Ms} ms` : "—", "Controller kubectl request latency"),
@@ -1671,8 +1666,7 @@ async function renderLiveTabNodes(slot, ctx) {
   if (hostInfo && hostInfo.available && hostInfo.host) {
     const hi = hostInfo.host;
     const n0 = (hostInfo.nodes || [])[0] || {};
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-      kpiCard("Host Uptime", hi.uptimeDays != null ? `${hi.uptimeDays} days` : "—", hi.kernelRelease || n0.kernelVersion || "Linux"),
+    slot.appendChild(kpiRow(kpiCard("Host Uptime", hi.uptimeDays != null ? `${hi.uptimeDays} days` : "—", hi.kernelRelease || n0.kernelVersion || "Linux"),
       kpiCard("Bare-Metal Hardware", `${hi.cpuCores || "?"} cores · ${hi.ramTotalGiB || "?"} GiB`, n0.osImage || "Bare-metal K3s"),
       kpiCard("Load Average (1/5/15m)", hi.load1 != null ? `${hi.load1} / ${hi.load5} / ${hi.load15}` : "—", n0.name || "swirl-node-01"),
       kpiCard("K3s / Container Runtime", n0.kubeletVersion || "—", n0.containerRuntime || "containerd"),

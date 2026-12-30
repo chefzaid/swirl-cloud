@@ -389,8 +389,7 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
     const ss = schRes.summary;
     const ag = (ageRes && ageRes.summary) || {};
     const stSm = (stRes && stRes.summary) || {};
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-      kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods (${ss.bestEffortPods || 0} BestEffort)`),
+    slot.appendChild(kpiRow(kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods (${ss.bestEffortPods || 0} BestEffort)`),
       kpiCard("Pending / Unscheduled", String(ss.pendingPods || 0), (schRes.pendingPods || []).map((p) => `${p.namespace}/${p.pod}`).slice(0, 2).join(", ") || "All pods scheduled"),
       kpiCard("Pod Runtime Age", `Avg ${ag.avgAgeDays ?? 0}d · Max ${ag.maxAgeDays ?? 0}d`, `${ag.under24h || 0} <24h · ${ag.staleOver30d || 0} stale >30d`),
       kpiCard("Stuck / Evicted Pods", String(stSm.stuckTotal || 0), stSm.stuckTotal ? `${stSm.critical || 0} critical · ${stSm.staleCompleted || 0} stale completed` : "Zero stuck or evicted pods"),
@@ -696,8 +695,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
   const cjActive = cjs.filter((c) => !c.suspend).length;
   const cjFailed = cjs.filter((c) => c.lastJob && c.lastJob.status === "Failed").length;
   const chs = (cjHealth && cjHealth.summary) || {};
-  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
+  slot.appendChild(kpiRow(kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
     kpiCard("SLA Healthy", String(chs.healthy ?? (cjActive - cjFailed)), `${chs.stale || 0} stale (>8d) · ${chs.neverRan || 0} never ran`),
     kpiCard("Failed Last Runs", String(cjFailed), cjFailed === 0 ? "All scheduled jobs healthy" : "Inspect failed Job logs below"),
     kpiCard("Recent Executions", String((cjRes.recentJobs || []).length), `${chs.activeRunning || 0} running now`),
@@ -1647,8 +1645,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
   }
   sevSel.addEventListener("change", paintAlerts);
   paintAlerts();
-  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`),
+  slot.appendChild(kpiRow(kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`),
     kpiCard("Critical", String(sm.critical || 0), sm.critical ? "Immediate attention" : "0 critical alerts"),
     kpiCard("Active Silences", silRes && silRes.available ? String(silences.length) : "—", "Alertmanager v2"),
     kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`),

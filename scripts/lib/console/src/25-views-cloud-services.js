@@ -411,8 +411,7 @@ async function renderTransparency(container) {
     const liveOps = (liveAud && liveAud.items) || [];
     slot.textContent = "";
     if (maint && maint.available) {
-      slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-        kpiCard("Daily Audit Log Seal", bk.auditSealAgeHours != null ? `${bk.auditSealAgeHours}h ago` : "—", bk.auditSealDayDocuments != null ? `${bk.auditSealDayDocuments} sealed docs` : "SHA-256 hash chain"),
+      slot.appendChild(kpiRow(kpiCard("Daily Audit Log Seal", bk.auditSealAgeHours != null ? `${bk.auditSealAgeHours}h ago` : "—", bk.auditSealDayDocuments != null ? `${bk.auditSealDayDocuments} sealed docs` : "SHA-256 hash chain"),
         kpiCard("Weekly Evidence Pack", bk.evidencePackAgeDays != null ? `${bk.evidencePackAgeDays}d ago` : "—", formatDate(bk.evidencePackLastSuccessAt)),
         kpiCard("Live Audited Actions", String(liveOps.length), "Recorded in SQLite ledger"),
         kpiCard("Org Hash Chain", doc.chain_valid !== false ? "VERIFIED" : "BROKEN", `${entries.length} org entries`),

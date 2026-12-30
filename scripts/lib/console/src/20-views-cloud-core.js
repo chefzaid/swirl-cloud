@@ -243,8 +243,7 @@ function _populateOverviewLiveKpis(liveKpiSlot) {
 }
 
 function _renderOverviewLiveHero(container, me) {
-  const liveKpiSlot = el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
+  const liveKpiSlot = kpiRow(kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
     kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
     kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"),
     kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
@@ -1034,8 +1033,7 @@ function renderDirectory(container) {
 function _renderSnapshotsDrScorecard(slot, drRes) {
   const ds = drRes.summary || {};
   const drTone = drRes.drScore >= 85 ? "pill-ok" : (drRes.drScore >= 60 ? "pill-warn" : "pill-err");
-  slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("DR Confidence Score", `${drRes.drScore ?? 0} / 100`, `Status: ${(drRes.status || "unknown").toUpperCase()}`),
+  slot.appendChild(kpiRow(kpiCard("DR Confidence Score", `${drRes.drScore ?? 0} / 100`, `Status: ${(drRes.status || "unknown").toUpperCase()}`),
     kpiCard("RPO Controls Passing", `${ds.controlsPassed || 0} / ${ds.controlsTotal || 0}`, "Automated DR & backup proofs"),
     kpiCard("Off-Site Volumes Fresh", `${ds.backupVolumesFresh24h || 0} / ${ds.backupVolumesTotal || 0}`, `${ds.offsiteStoredMiB || 0} MiB stored off-site`),
     kpiCard("Local CSI Snapshots", String(ds.csiSnapshotsTotal || 0), `${ds.pvcsTotal || 0} live Longhorn PVCs`),
@@ -1625,8 +1623,7 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
   const rows = m.namespaces || [];
   const fc = (posture && posture.available && posture.finopsComparison) || {};
   const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
-  mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-    kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
+  mSlot.appendChild(kpiRow(kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
     kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
     kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
     kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
