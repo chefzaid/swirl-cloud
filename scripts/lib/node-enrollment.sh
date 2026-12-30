@@ -193,23 +193,23 @@ _build_worker_remote_command() {
     shift 3
     local remote_installer="$remote_dir/scripts/install-k3s-worker.sh"
     local remote_hardener="$remote_dir/scripts/configure-node-security.sh"
-    local quoted_installer quoted_hardener remote_command argument quoted
+    local quoted_installer quoted_hardener built_command argument quoted
     printf -v quoted_installer '%q' "$remote_installer"
     printf -v quoted_hardener '%q' "$remote_hardener"
-    remote_command="chmod 700 $quoted_installer $quoted_hardener $(printf '%q' "$remote_dir/scripts/configure-k3s-apparmor.sh") $(printf '%q' "$remote_dir/scripts/configure-longhorn-host.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-registry-mirror.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-kubelet-memory.sh") $(printf '%q' "$remote_dir/scripts/configure-tailscale.sh") $(printf '%q' "$remote_dir/scripts/configure-ovh-vrack.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-control-plane-network.sh") && $quoted_installer"
-    remote_command="export K3S_REGISTRY_HOST=$(printf '%q' "$K3S_REGISTRY_HOST") K3S_REGISTRY_ENDPOINT=$(printf '%q' "$K3S_REGISTRY_ENDPOINT") K3S_INSTALL_SCRIPT_SHA256=$(printf '%q' "$(k3s_installer_checksum "$k3s_version")") SUPPORTED_SYSTEMS=$(printf '%q' "${SUPPORTED_SYSTEMS:-}") SUPPORTED_ARCHITECTURES=$(printf '%q' "${SUPPORTED_ARCHITECTURES:-}"); $remote_command"
+    built_command="chmod 700 $quoted_installer $quoted_hardener $(printf '%q' "$remote_dir/scripts/configure-k3s-apparmor.sh") $(printf '%q' "$remote_dir/scripts/configure-longhorn-host.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-registry-mirror.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-kubelet-memory.sh") $(printf '%q' "$remote_dir/scripts/configure-tailscale.sh") $(printf '%q' "$remote_dir/scripts/configure-ovh-vrack.sh") $(printf '%q' "$remote_dir/scripts/configure-k3s-control-plane-network.sh") && $quoted_installer"
+    built_command="export K3S_REGISTRY_HOST=$(printf '%q' "$K3S_REGISTRY_HOST") K3S_REGISTRY_ENDPOINT=$(printf '%q' "$K3S_REGISTRY_ENDPOINT") K3S_INSTALL_SCRIPT_SHA256=$(printf '%q' "$(k3s_installer_checksum "$k3s_version")") SUPPORTED_SYSTEMS=$(printf '%q' "${SUPPORTED_SYSTEMS:-}") SUPPORTED_ARCHITECTURES=$(printf '%q' "${SUPPORTED_ARCHITECTURES:-}"); $built_command"
     # Every node gets the same pod cap (configure-k3s-kubelet-memory.sh); unset keeps K3s's default.
     if [[ -n "${KUBELET_MAX_PODS+set}" ]]; then
-        remote_command="export KUBELET_MAX_PODS=$(printf '%q' "$KUBELET_MAX_PODS"); $remote_command"
+        built_command="export KUBELET_MAX_PODS=$(printf '%q' "$KUBELET_MAX_PODS"); $built_command"
     fi
     if [[ "$ENROLLMENT_ROLE" == control-plane && "${HIGH_AVAILABILITY_ENABLED:-false}" == true ]]; then
-        remote_command="export HIGH_AVAILABILITY_ENABLED=true; $remote_command"
+        built_command="export HIGH_AVAILABILITY_ENABLED=true; $built_command"
     fi
     for argument in "$@"; do
         printf -v quoted '%q' "$argument"
-        remote_command+=" $quoted"
+        built_command+=" $quoted"
     done
-    printf -v "$out_var" '%s' "$remote_command"
+    printf -v "$out_var" '%s' "$built_command"
 }
 
 install_worker() {
