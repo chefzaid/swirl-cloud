@@ -343,6 +343,46 @@ function _openWorkloadsProbesAuditModal() {
   });
 }
 
+function _renderWorkloadsStuckPodsCard(slot, stRes) {
+  if (!stRes || !stRes.available || !(stRes.pods || []).length) return;
+  const stSm = stRes.summary || {};
+  const stPods = stRes.pods || [];
+  slot.appendChild(cardMb(
+    cardHeader(`Live Stuck / Evicted / Stale Pod Hygiene (${stSm.stuckTotal || stPods.length})`, `${stSm.critical || 0} critical · ${stSm.warning || 0} warning · ${stSm.staleCompleted || 0} stale Completed pods`, btnSm("Export CSV", () => downloadCsv("swirl-stuck-pods.csv", ["Namespace", "Pod", "Category", "Severity", "Reason", "Owner", "AgeMin", "Hint"], stPods.map((p) => [p.namespace, p.pod, p.category, p.severity, p.reason, p.ownerKind, p.ageMinutes, p.hint])))),
+    buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
+      cellPillMono(p.namespace), cellMonoMd(p.pod, true),
+      cellPill(p.category, p.severity === "critical" ? "err" : (p.severity === "warning" ? "warn" : "info")),
+      `${p.ageMinutes}m`, el("span", { style: "font-size:12px;color:var(--muted)", text: p.hint }),
+      pageActions(btnSm("Logs", () => openLivePodLogsModal({ namespace: p.namespace, name: p.pod, containers: [] })), p.canRecreate ? btn("Recreate", async () => {
+        try { await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.pod)}`); toast(`Recreated stuck pod ${p.namespace}/${p.pod}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger") : null),
+    ])),
+  ));
+}
+
+function _renderWorkloadsThrottlingCard(slot, thrRes) {
+  if (!thrRes || !thrRes.available || !(thrRes.items || []).length) return;
+  const ts = thrRes.summary || {};
+  const tItems = thrRes.items || [];
+  const hotItems = tItems.filter((x) => x.severity !== "ok");
+  slot.appendChild(cardMb(
+    cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(
+      el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }),
+      btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))),
+    )),
+    buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], (hotItems.length ? hotItems : tItems.slice(0, 10)).slice(0, 15).map((x) => {
+      const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
+      return [
+        cellPillMono(x.namespace), el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
+        el("span", { class: `pill ${x.cpuThrottlePct >= 25 ? "pill-err" : (x.cpuThrottlePct >= 10 ? "pill-warn" : "pill-ok")} mono`, text: `${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)` }),
+        el("span", { class: `pill ${x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "pill-err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "pill-warn" : "pill-muted")} mono`, text: x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)` }),
+        el("span", { class: `pill ${sCls}`, text: x.severity }),
+        btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
+      ];
+    })),
+  ));
+}
+
 function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes) {
   if (schRes && schRes.available && schRes.summary) {
     const ss = schRes.summary;
@@ -355,42 +395,8 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
       kpiCard("Stuck / Evicted Pods", String(stSm.stuckTotal || 0), stSm.stuckTotal ? `${stSm.critical || 0} critical · ${stSm.staleCompleted || 0} stale completed` : "Zero stuck or evicted pods"),
     ));
   }
-  if (stRes && stRes.available && (stRes.pods || []).length) {
-    const stSm = stRes.summary || {};
-    const stPods = stRes.pods || [];
-    slot.appendChild(cardMb(
-      cardHeader(`Live Stuck / Evicted / Stale Pod Hygiene (${stSm.stuckTotal || stPods.length})`, `${stSm.critical || 0} critical · ${stSm.warning || 0} warning · ${stSm.staleCompleted || 0} stale Completed pods`, btnSm("Export CSV", () => downloadCsv("swirl-stuck-pods.csv", ["Namespace", "Pod", "Category", "Severity", "Reason", "Owner", "AgeMin", "Hint"], stPods.map((p) => [p.namespace, p.pod, p.category, p.severity, p.reason, p.ownerKind, p.ageMinutes, p.hint])))),
-      buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
-        cellPillMono(p.namespace), cellMonoMd(p.pod, true),
-        cellPill(p.category, p.severity === "critical" ? "err" : (p.severity === "warning" ? "warn" : "info")),
-        `${p.ageMinutes}m`, el("span", { style: "font-size:12px;color:var(--muted)", text: p.hint }),
-        pageActions(btnSm("Logs", () => openLivePodLogsModal({ namespace: p.namespace, name: p.pod, containers: [] })), p.canRecreate ? btn("Recreate", async () => {
-          try { await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.pod)}`); toast(`Recreated stuck pod ${p.namespace}/${p.pod}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger") : null),
-      ])),
-    ));
-  }
-  if (thrRes && thrRes.available && (thrRes.items || []).length) {
-    const ts = thrRes.summary || {};
-    const tItems = thrRes.items || [];
-    const hotItems = tItems.filter((x) => x.severity !== "ok");
-    slot.appendChild(cardMb(
-      cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(
-        el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }),
-        btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))),
-      )),
-      buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], (hotItems.length ? hotItems : tItems.slice(0, 10)).slice(0, 15).map((x) => {
-        const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
-        return [
-          cellPillMono(x.namespace), el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
-          el("span", { class: `pill ${x.cpuThrottlePct >= 25 ? "pill-err" : (x.cpuThrottlePct >= 10 ? "pill-warn" : "pill-ok")} mono`, text: `${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)` }),
-          el("span", { class: `pill ${x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "pill-err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "pill-warn" : "pill-muted")} mono`, text: x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)` }),
-          el("span", { class: `pill ${sCls}`, text: x.severity }),
-          btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
-        ];
-      })),
-    ));
-  }
+  _renderWorkloadsStuckPodsCard(slot, stRes);
+  _renderWorkloadsThrottlingCard(slot, thrRes);
   if (rstRes && rstRes.available && (rstRes.items || []).length) {
     const rs = rstRes.summary || {};
     const rItems = rstRes.items || [];
