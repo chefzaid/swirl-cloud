@@ -92,9 +92,9 @@ main() {
         *) error "Unknown mode: $mode" ;;
     esac
     [[ "${HIGH_AVAILABILITY_ENABLED:-false}" == true ]] || return 0
-    local option nodes addresses name address uid recorded_user target_user connection actual_source actual_target actual_port
+    local option nodes addresses name address uid recorded_user
     local FLEET_MEMBERSHIP
-    local target remote_dir command current annotation_patch
+    local target remote_dir current
     while (( $# )); do
         option="$1"; shift; (( $# )) || error "Missing value for $option"
         case "$option" in
@@ -137,55 +137,71 @@ main() {
         current="$(kubectl --request-timeout=10s get node "$name" -o json)"
         jq -e --arg uid "$uid" --arg address "$address" '.metadata.uid == $uid and any(.status.addresses[]?; .type == "InternalIP" and .address == $address)' <<< "$current" >/dev/null || error "Control-plane UID or address changed"
         if [[ "$address" == "$source_ip" ]]; then
-            prepare_local
-            if ! verify_local; then
-                restart_pending_local || error "Cannot verify $name's running policy; unchanged configuration will not trigger a restart. Review the current K3s startup logs."
-                fresh_majority "$name"
-                echo "[INFO] Restarting K3s on $name to require verified storage fencing"
-                sudo systemctl restart k3s
-                verify_local || error "Current K3s controller did not confirm the storage-safety flag"
-            fi
+            _reconcile_ha_member_local "$name"
         else
-            target_user="$account"; [[ "$recorded_user" == - ]] || target_user="$recorded_user"
-            [[ "$target_user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*\$?$ ]] || error "Invalid SSH account"
-            target="$target_user@$address"
-            connection="$(ssh -n "${ssh_options[@]}" "$target" 'sudo -n true && printf "%s" "$SSH_CONNECTION"')"
-            read -r actual_source _ actual_target actual_port <<< "$connection"
-            [[ "$actual_source" == "$source_ip" && "$actual_target" == "$address" && "$actual_port" == "$port" ]] || error "Private SSH identity mismatch"
-            remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-ha-control-plane.XXXXXX')"
-            [[ "$remote_dir" =~ ^/tmp/swirl-cloud-ha-control-plane\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory"
-            ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $(printf '%q' "$remote_dir/lib")"
-            scp "${scp_options[@]}" "$SCRIPT_DIR/configure-ha-control-planes.sh" "$target:$remote_dir/"
-            scp "${scp_options[@]}" "$SCRIPT_DIR/lib/platform-files.sh" "$target:$remote_dir/lib/"
-            printf -v command 'HIGH_AVAILABILITY_ENABLED=true bash %q' "$remote_dir/configure-ha-control-planes.sh"
-            ssh -n "${ssh_options[@]}" "$target" "$command --prepare-local"
-            if ! ssh -n "${ssh_options[@]}" "$target" "$command --verify-local"; then
-                ssh -n "${ssh_options[@]}" "$target" "$command --restart-pending-local" || \
-                    error "Cannot verify $name's running policy; unchanged configuration will not trigger a restart. Review the current K3s startup logs."
-                fresh_majority "$name"
-                echo "[INFO] Restarting K3s on $name to require verified storage fencing"
-                ssh -n "${ssh_options[@]}" "$target" "sudo -n systemctl restart k3s && $command --verify-local"
-            fi
-            ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")"
-            remote_dir=""
+            _reconcile_ha_member_remote "$name" "$address" "$recorded_user"
         fi
-        # A post-restart heartbeat is required before considering another host.
-        wait_fresh_ready "$name" "$uid" "$(date -u +%s)" || \
-            error "Control plane $name has not returned with a fresh Ready heartbeat"
-        current="$(kubectl --request-timeout=10s get node "$name" -o json)"
-        annotation_patch="$(jq -cn --arg uid "$uid" --arg key "$POLICY_KEY" --argjson current "$current" '
-            [{op:"test",path:"/metadata/uid",value:$uid},
-             {op:"test",path:"/metadata/resourceVersion",value:$current.metadata.resourceVersion},
-             {op:"add",path:"/metadata/annotations",value:(($current.metadata.annotations // {}) + {($key):"verified"})}]')"
-        kubectl --request-timeout=10s patch node "$name" --type=json -p "$annotation_patch" >/dev/null
-        fresh_majority ''
-        echo "[INFO] $name runs the verified fencing-based storage detach policy"
+        _annotate_verified_ha_node "$name" "$uid"
     done < <(jq -r --arg local "$source_ip" '[.items[] |
         select((.metadata.labels | has("node-role.kubernetes.io/control-plane")) or (.metadata.labels | has("node-role.kubernetes.io/master"))) |
         [.metadata.name, ([.status.addresses[] | select(.type == "InternalIP") | .address][0]), .metadata.uid,
          (.metadata.annotations["node.swirl-cloud.io/ssh-user"] // "-")]] |
         sort_by(.[1] == $local)[] | @tsv' <<< "$nodes")
     trap - EXIT HUP INT TERM
+}
+
+_reconcile_ha_member_local() {
+    local name="$1"
+    prepare_local
+    if ! verify_local; then
+        restart_pending_local || error "Cannot verify $name's running policy; unchanged configuration will not trigger a restart. Review the current K3s startup logs."
+        fresh_majority "$name"
+        echo "[INFO] Restarting K3s on $name to require verified storage fencing"
+        sudo systemctl restart k3s
+        verify_local || error "Current K3s controller did not confirm the storage-safety flag"
+    fi
+}
+
+_reconcile_ha_member_remote() {
+    local name="$1" address="$2" recorded_user="$3"
+    local target_user connection actual_source actual_target actual_port command
+    target_user="$account"; [[ "$recorded_user" == - ]] || target_user="$recorded_user"
+    [[ "$target_user" =~ ^[A-Za-z_][A-Za-z0-9_.-]*\$?$ ]] || error "Invalid SSH account"
+    target="$target_user@$address"
+    connection="$(ssh -n "${ssh_options[@]}" "$target" 'sudo -n true && printf "%s" "$SSH_CONNECTION"')"
+    read -r actual_source _ actual_target actual_port <<< "$connection"
+    [[ "$actual_source" == "$source_ip" && "$actual_target" == "$address" && "$actual_port" == "$port" ]] || error "Private SSH identity mismatch"
+    remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-ha-control-plane.XXXXXX')"
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-ha-control-plane\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory"
+    ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $(printf '%q' "$remote_dir/lib")"
+    scp "${scp_options[@]}" "$SCRIPT_DIR/configure-ha-control-planes.sh" "$target:$remote_dir/"
+    scp "${scp_options[@]}" "$SCRIPT_DIR/lib/platform-files.sh" "$target:$remote_dir/lib/"
+    printf -v command 'HIGH_AVAILABILITY_ENABLED=true bash %q' "$remote_dir/configure-ha-control-planes.sh"
+    ssh -n "${ssh_options[@]}" "$target" "$command --prepare-local"
+    if ! ssh -n "${ssh_options[@]}" "$target" "$command --verify-local"; then
+        ssh -n "${ssh_options[@]}" "$target" "$command --restart-pending-local" || \
+            error "Cannot verify $name's running policy; unchanged configuration will not trigger a restart. Review the current K3s startup logs."
+        fresh_majority "$name"
+        echo "[INFO] Restarting K3s on $name to require verified storage fencing"
+        ssh -n "${ssh_options[@]}" "$target" "sudo -n systemctl restart k3s && $command --verify-local"
+    fi
+    ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")"
+    remote_dir=""
+}
+
+_annotate_verified_ha_node() {
+    local name="$1" uid="$2" current annotation_patch
+    # A post-restart heartbeat is required before considering another host.
+    wait_fresh_ready "$name" "$uid" "$(date -u +%s)" || \
+        error "Control plane $name has not returned with a fresh Ready heartbeat"
+    current="$(kubectl --request-timeout=10s get node "$name" -o json)"
+    annotation_patch="$(jq -cn --arg uid "$uid" --arg key "$POLICY_KEY" --argjson current "$current" '
+        [{op:"test",path:"/metadata/uid",value:$uid},
+         {op:"test",path:"/metadata/resourceVersion",value:$current.metadata.resourceVersion},
+         {op:"add",path:"/metadata/annotations",value:(($current.metadata.annotations // {}) + {($key):"verified"})}]')"
+    kubectl --request-timeout=10s patch node "$name" --type=json -p "$annotation_patch" >/dev/null
+    fresh_majority ''
+    echo "[INFO] $name runs the verified fencing-based storage detach policy"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
