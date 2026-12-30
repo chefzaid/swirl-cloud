@@ -45,6 +45,68 @@ def compute_cra_deadlines(
     }
 
 
+_NOTICE_LOCALE = {
+    "en": {
+        "title": "Security Advisory",
+        "classification": "Classification:",
+        "affected": "Affected versions:",
+        "cves": "CVEs:",
+        "status": "Status:",
+        "fixed": "Fixed in version: {ver}",
+        "pending": "Corrective update in preparation.",
+        "summary_hdr": "Summary",
+        "action_hdr": "Recommended Customer Action",
+    },
+    "fr": {
+        "title": "Avis de sécurité",
+        "classification": "Classification :",
+        "affected": "Versions concernées :",
+        "cves": "CVE :",
+        "status": "Statut :",
+        "fixed": "Corrigé dans la version : {ver}",
+        "pending": "Correctif en cours de préparation.",
+        "summary_hdr": "Résumé",
+        "action_hdr": "Action recommandée pour les clients",
+    },
+    "de": {
+        "title": "Sicherheitshinweis",
+        "classification": "Klassifizierung:",
+        "affected": "Betroffene Versionen:",
+        "cves": "CVEs:",
+        "status": "Status:",
+        "fixed": "Behoben in Version: {ver}",
+        "pending": "Korrekturupdate in Vorbereitung.",
+        "summary_hdr": "Zusammenfassung",
+        "action_hdr": "Empfohlene Maßnahme für Kunden",
+    },
+}
+
+
+def _render_customer_notice(
+    lang: str,
+    *,
+    product_name: str,
+    incident_id: str,
+    event_type: str,
+    ver_str: str,
+    cve_str: str,
+    fixed_version: str | None,
+    summary: str,
+    mitigation: str,
+) -> str:
+    loc = _NOTICE_LOCALE[lang]
+    fix_line = loc["fixed"].format(ver=fixed_version) if fixed_version else loc["pending"]
+    return (
+        f"# {loc['title']} — {product_name} ({incident_id})\n\n"
+        f"- **{loc['classification']}** {event_type}\n"
+        f"- **{loc['affected']}** {ver_str}\n"
+        f"- **{loc['cves']}** {cve_str}\n"
+        f"- **{loc['status']}** {fix_line}\n\n"
+        f"## {loc['summary_hdr']}\n{summary}\n\n"
+        f"## {loc['action_hdr']}\n{mitigation}\n"
+    )
+
+
 def generate_cra_package(
     *,
     incident_id: str,
@@ -76,34 +138,14 @@ def generate_cra_package(
     deadlines = compute_cra_deadlines(
         event_type=event_type, aware_at=aware_at, fix_available_at=fix_available_at
     )
-    early_on_time = submitted_at <= (aware_at + timedelta(hours=24))
-    notif_on_time = submitted_at <= (aware_at + timedelta(hours=72))
-
-    cve_str = ", ".join(cve_ids) if cve_ids else "N/A"
-    ver_str = ", ".join(affected_versions)
-    fix_line_en = f"Fixed in version: {fixed_version}" if fixed_version else "Corrective update in preparation."
-    fix_line_fr = f"Corrigé dans la version : {fixed_version}" if fixed_version else "Correctif en cours de préparation."
-    fix_line_de = f"Behoben in Version: {fixed_version}" if fixed_version else "Korrekturupdate in Vorbereitung."
-
-    notice_en = (
-        f"# Security Advisory — {product_name} ({incident_id})\n\n"
-        f"- **Classification:** {event_type}\n"
-        f"- **Affected versions:** {ver_str}\n"
-        f"- **CVEs:** {cve_str}\n"
-        f"- **Status:** {fix_line_en}\n\n"
-        f"## Summary\n{summary_en}\n\n"
-        f"## Recommended Customer Action\n{mitigation_en}\n"
-    )
-    notice_fr = (
-        f"# Avis de sécurité — {product_name} ({incident_id})\n\n"
-        f"- **Classification :** {event_type}\n"
-        f"- **Versions concernées :** {ver_str}\n"
-        f"- **CVE :** {cve_str}\n"
-        f"- **Statut :** {fix_line_fr}\n\n"
-        f"## Résumé\n{summary_fr}\n\n"
-        f"## Action recommandée pour les clients\n{mitigation_fr}\n"
-    )
-
+    common = {
+        "product_name": product_name,
+        "incident_id": incident_id,
+        "event_type": event_type,
+        "ver_str": ", ".join(affected_versions),
+        "cve_str": ", ".join(cve_ids) if cve_ids else "N/A",
+        "fixed_version": fixed_version,
+    }
     package = {
         "schemaVersion": 1,
         "regulation": "EU 2024/2847 (Cyber Resilience Act Art. 14)",
@@ -116,19 +158,13 @@ def generate_cra_package(
         "deputy": deputy_name.strip(),
         "deadlines": deadlines,
         "submittedAt": _iso(submitted_at),
-        "within24hEarlyWarning": early_on_time,
-        "within72hNotification": notif_on_time,
-        "customerNoticeEn": notice_en,
-        "customerNoticeFr": notice_fr,
+        "within24hEarlyWarning": submitted_at <= (aware_at + timedelta(hours=24)),
+        "within72hNotification": submitted_at <= (aware_at + timedelta(hours=72)),
+        "customerNoticeEn": _render_customer_notice("en", summary=summary_en, mitigation=mitigation_en, **common),
+        "customerNoticeFr": _render_customer_notice("fr", summary=summary_fr, mitigation=mitigation_fr, **common),
     }
     if summary_de is not None or mitigation_de is not None:
-        package["customerNoticeDe"] = (
-            f"# Sicherheitshinweis — {product_name} ({incident_id})\n\n"
-            f"- **Klassifizierung:** {event_type}\n"
-            f"- **Betroffene Versionen:** {ver_str}\n"
-            f"- **CVEs:** {cve_str}\n"
-            f"- **Status:** {fix_line_de}\n\n"
-            f"## Zusammenfassung\n{summary_de or summary_en}\n\n"
-            f"## Empfohlene Maßnahme für Kunden\n{mitigation_de or mitigation_en}\n"
+        package["customerNoticeDe"] = _render_customer_notice(
+            "de", summary=summary_de or summary_en, mitigation=mitigation_de or mitigation_en, **common
         )
     return package
