@@ -1290,6 +1290,40 @@ function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, cert
   return tlWrap;
 }
 
+function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
+  return [
+    trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
+      cellStrong(c.cn || "—"),
+      cellMono(c.sans || "—"),
+      c.node || "—",
+      formatDate(c.expiresAt),
+      `${c.daysRemaining}d`,
+      el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+    ]))) : null,
+    httpsCerts.length ? el("details", { style: "margin-top:8px" },
+      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
+      el("div", { style: "margin-top:8px" }, buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
+        cellMono(c.url),
+        cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"),
+        formatDate(c.expiresAt),
+        `${c.daysRemaining}d`,
+        el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+      ]))),
+    ) : null,
+    k3sCerts.length ? el("details", { style: "margin-top:8px" },
+      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
+      el("div", { style: "margin-top:8px" }, buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
+        c.scope || "—",
+        cellMono(c.file),
+        c.isCa ? "CA" : "Leaf",
+        formatDate(c.expiresAt),
+        `${c.daysRemaining}d`,
+        el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+      ]))),
+    ) : null,
+  ];
+}
+
 function _renderRoutingCertificatesSection(slot, certInv, certs) {
   if (certInv && certInv.available) {
     const cs = certInv.summary || {};
@@ -1322,35 +1356,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
         kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
       ),
       tlWrap,
-      trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
-        cellStrong(c.cn || "—"),
-        cellMono(c.sans || "—"),
-        c.node || "—",
-        formatDate(c.expiresAt),
-        `${c.daysRemaining}d`,
-        el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
-      ]))) : null,
-      httpsCerts.length ? el("details", { style: "margin-top:8px" },
-        el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
-        el("div", { style: "margin-top:8px" }, buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
-          cellMono(c.url),
-          cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"),
-          formatDate(c.expiresAt),
-          `${c.daysRemaining}d`,
-          el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
-        ]))),
-      ) : null,
-      k3sCerts.length ? el("details", { style: "margin-top:8px" },
-        el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
-        el("div", { style: "margin-top:8px" }, buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
-          c.scope || "—",
-          cellMono(c.file),
-          c.isCa ? "CA" : "Leaf",
-          formatDate(c.expiresAt),
-          `${c.daysRemaining}d`,
-          el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
-        ]))),
-      ) : null,
+      ..._buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill),
     ));
   }
   if (certs.length) {
