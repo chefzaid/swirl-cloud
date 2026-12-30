@@ -1299,17 +1299,170 @@ def _run_remote(args):
     return _run_remote_resource(args, base, proj_prefix, KIND_MAP[cmd])
 
 
+def _run_local_resource(plane, args, kind):
+    if args.action == "list":
+        return _print_json(plane.list_resources(args.org, args.project, kind=kind, actor=args.actor, role=args.role))
+    if args.action == "delete":
+        after, job = plane.delete_resource(args.resource_id, actor=args.actor, role=args.role)
+        return _print_json({"resource": after, "operation": job})
+    if args.action in ("stop", "start"):
+        target = "stopped" if args.action == "stop" else "running"
+        after, job = plane.set_resource_state(args.resource_id, target, actor=args.actor, role=args.role)
+        return _print_json({"resource": after, "operation": job})
+    if args.action == "resize":
+        after, job = plane.resize_resource(args.resource_id, args.size, actor=args.actor, role=args.role)
+        return _print_json({"resource": after, "operation": job})
+    if args.action == "rebuild":
+        after, job = plane.rebuild_vm(args.resource_id, args.image, ssh_public_key=args.ssh_key, actor=args.actor, role=args.role)
+        return _print_json({"resource": after, "operation": job})
+    if args.action == "console":
+        if getattr(args, "connect", False):
+            raise ValueError("--connect requires --api-url targeting a live Swirl Cloud API")
+        import cloud_console_session  # noqa: PLC0415
+        return _print_json(cloud_console_session.open_console_session(
+            plane, args.resource_id, protocol=args.protocol, ttl_seconds=args.ttl, actor=args.actor, role=args.role,
+        ))
+    created, job = plane.create_resource(
+        org_id=args.org, project_id=args.project, kind=kind, name=args.name,
+        size=args.size, region=args.region, spec=_build_resource_spec(args, kind),
+        tags=parse_tags(args.tag), idempotency_key=args.idempotency_key, actor=args.actor, role=args.role,
+    )
+    return _print_json({"resource": created, "operation": job})
+
+
+def _run_local(plane, args):
+    cmd = args.command
+    if cmd == "rate-card":
+        if args.action == "show":
+            return _print_json(cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
+        if args.role not in ("owner", "admin"):
+            raise cp.AuthorizationError(f"Role {args.role!r} cannot change the rate card; owner or admin required")
+        if args.action == "reset":
+            before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=args.actor)
+            action_name, reason = "pricing.rate_card.reset", "rate card reset"
+        else:
+            before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, _build_rate_card_payload(args), actor=args.actor)
+            action_name, reason = "pricing.rate_card.update", "rate card updated"
+        plane._record_audit(args.actor, args.role, action_name, args.org, "pricing", "rate-card",
+                            cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", reason, None)
+        plane.conn.commit()
+        return _print_json(after)
+    if cmd == "org":
+        if args.action == "quotas":
+            return _print_json(plane.get_org_quota_rollup(args.org))
+        if args.action == "policy-show":
+            return _print_json(plane.get_org_order_policy(args.org))
+        if args.action == "policy-set":
+            return _print_json(plane.set_org_order_policy(
+                args.org, monthly_ceiling_eur=args.monthly_ceiling_eur,
+                dual_approval_threshold_eur=args.dual_approval_threshold_eur, actor=args.actor, role=args.role,
+            ))
+        if args.action == "suspend":
+            return _print_json(plane.suspend_organization(args.org, reason=args.reason, actor=args.actor, role=args.role))
+        if args.action == "unsuspend":
+            return _print_json(plane.unsuspend_organization(args.org, actor=args.actor, role=args.role))
+    if cmd == "approval":
+        if args.action == "list":
+            return _print_json(plane.list_order_approvals(args.org, args.project, actor=args.actor, role=args.role))
+        if args.action == "request":
+            return _print_json({"approval": plane.request_order_approval(
+                org_id=args.org, project_id=args.project, kind=args.kind, name=args.name,
+                size=args.size, region=args.region, spec=json.loads(args.spec_json),
+                tags=parse_tags(args.tag), actor=args.actor, role=args.role,
+            )})
+        if args.action == "approve":
+            return _print_json(plane.approve_order(args.approval_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role))
+    if cmd == "freeze":
+        if args.action == "show":
+            return _print_json(plane.get_release_freeze(args.org, args.project, env=args.env))
+        frozen = args.action == "set"
+        return _print_json(plane.set_release_freeze(
+            args.org, args.project, env=args.env, frozen=frozen,
+            reason=args.reason if frozen else "cleared", actor=args.actor, role=args.role,
+        ))
+    if cmd == "peering":
+        if args.action == "request":
+            return _print_json({"peering": plane.request_peering(
+                args.source_network_id, args.target_network_id,
+                endpoint_resource_id=args.endpoint_resource_id, endpoint_port=args.endpoint_port,
+                actor=args.actor, role=args.role,
+            )})
+        if args.action == "approve":
+            return _print_json(plane.approve_peering(
+                args.peering_id, actor=args.actor, role=args.role, approver_org_id=args.org, approver_project_id=args.project,
+            ))
+    if cmd == "quota":
+        if args.action == "show":
+            return _print_json(plane.get_quota(args.org, args.project))
+        updates = {k: v for k, v in {
+            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
+            "bucket_gib": args.bucket_gib, "resources": args.resources,
+            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
+            "monthly_ceiling_eur": args.monthly_ceiling_eur,
+        }.items() if v is not None}
+        return _print_json(plane.set_quota(args.org, args.project, updates, actor=args.actor, role=args.role))
+    if cmd == "render":
+        print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in plane.render_resource_manifests(args.resource_id)))
+        return 0
+    if cmd == "reconcile":
+        done = plane.reconcile_all(worker_id=args.worker_id)
+        return _print_json({"reconciled": [{"job_id": j, "resource_id": r, "state": s} for j, r, s in done]})
+    if cmd == "meter":
+        return _print_json(plane.metering_report(args.org, args.project, actor=args.actor, role=args.role))
+    if cmd == "invoice":
+        now_utc = cp.utcnow()
+        return _print_json(cloud_billing.generate_monthly_invoice(
+            plane, args.org, args.year or now_utc.year, args.month or now_utc.month,
+            customer_country=args.country, eu_vat_valid=args.eu_vat_valid,
+        ))
+    if cmd == "events":
+        return _print_json(plane.list_audit_events(args.org, args.project, actor=args.actor, role=args.role, role_filter=args.role_filter))
+    if cmd == "drift":
+        return _print_json(plane.reconcile_drift(actor=args.actor, role=args.role))
+    if cmd == "export-tofu":
+        resources = plane.list_resources(args.org, args.project, actor=args.actor, role=args.role)
+        print(cloud_tofu.render_opentofu(args.org, args.project, resources, endpoint=args.endpoint))
+        return 0
+    if cmd == "snapshot":
+        if args.action == "list":
+            return _print_json(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role))
+        if args.action == "create":
+            return _print_json(plane.create_snapshot(args.resource_id, name=args.name, retention_days=args.retention_days, actor=args.actor, role=args.role))
+        if args.action == "restore":
+            res, job = plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)
+            return _print_json({"resource": res, "operation": job})
+    if cmd == "host":
+        if args.action == "list":
+            return _print_json(plane.list_hosts(region=args.region, actor=args.actor, role=args.role))
+        if args.action == "enroll":
+            return _print_json(plane.enroll_host(
+                name=args.name, region=args.region, zone=args.zone, arch=args.arch,
+                total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
+                total_disk_gib=args.disk_gib, total_gpus=args.gpus, actor=args.actor, role=args.role,
+            ))
+        if args.action == "drain":
+            return _print_json(plane.drain_host(args.host_id, actor=args.actor, role=args.role))
+        if args.action == "retire":
+            return _print_json(plane.retire_host(args.host_id, actor=args.actor, role=args.role))
+    if cmd == "key":
+        if args.action == "list":
+            return _print_json(plane.list_api_keys(args.org, args.project, actor=args.actor, role=args.role))
+        if args.action == "revoke":
+            return _print_json(plane.revoke_api_key(args.key_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role))
+        scope = parse_tags(args.tag_scope) if args.tag_scope else None
+        return _print_json(plane.create_api_key(
+            org_id=args.org, project_id=args.project, name=args.name, role=args.key_role,
+            tag_scope=scope, expires_days=args.expires_days, actor=args.actor, actor_role=args.role,
+        ))
+    return _run_local_resource(plane, args, KIND_MAP[cmd])
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
     if args.command == "login":
-        cfg = {
-            "api_url": _validate_base_url(args.endpoint),
-            "token": args.token.strip(),
-            "org": args.org,
-            "project": args.project,
-        }
+        cfg = {"api_url": _validate_base_url(args.endpoint), "token": args.token.strip(), "org": args.org, "project": args.project}
         out = _safe_write_output(SWIRL_CONFIG_PATH, json.dumps(cfg, indent=2) + "\n")
         print(json.dumps({"saved": str(out), "api_url": cfg["api_url"], "org": cfg["org"], "project": cfg["project"]}, indent=2))
         return 0
@@ -1326,33 +1479,24 @@ def main(argv=None):
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
 
-    if args.command in ("ai-chat", "sync", "rag", "pkg"):
+    if args.command in ("ai-chat", "sync", "rag", "pkg", "live"):
         print(f"ERROR: '{args.command}' commands require --api-url URL (or SWIRL_CLOUD_API_URL) targeting a live Swirl Cloud API", file=sys.stderr)
         return 1
     if args.command == "sizes":
-        print(json.dumps(cloud_sizes.list_sizes(args.category), indent=2, sort_keys=True))
-        return 0
+        return _print_json(cloud_sizes.list_sizes(args.category))
     if args.command == "price-promise":
-        print(json.dumps(cloud_billing.load_and_validate_price_history(), indent=2, sort_keys=True))
-        return 0
+        return _print_json(cloud_billing.load_and_validate_price_history())
     if args.command == "image-manifests":
         res = cloud_images.render_golden_image_manifests(
-            arch=args.arch,
-            namespace=args.namespace,
-            storage_class=args.storage_class,
-            registry_prefix=args.registry_prefix,
+            arch=args.arch, namespace=args.namespace, storage_class=args.storage_class, registry_prefix=args.registry_prefix,
         )
-        print(res["yaml"] if args.yaml else json.dumps(res, indent=2, sort_keys=True))
-        return 0
+        if args.yaml:
+            print(res["yaml"])
+            return 0
+        return _print_json(res)
     if args.command == "driver-capabilities":
         drv = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
-        print(json.dumps({"driver": args.driver, "available": True, "kinds": drv.capabilities()}, indent=2, sort_keys=True))
-        return 0
-
-    if args.command == "live":
-        print("ERROR: 'live' commands require --api-url URL (or SWIRL_CLOUD_API_URL) targeting a live Swirl Cloud API", file=sys.stderr)
-        return 1
-
+        return _print_json({"driver": args.driver, "available": True, "kinds": drv.capabilities()})
     if not args.db:
         print("ERROR: specify either --db PATH or --api-url URL (or SWIRL_CLOUD_API_URL)", file=sys.stderr)
         return 1
@@ -1360,238 +1504,7 @@ def main(argv=None):
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
     plane = cp.CloudControlPlane(args.db, driver=driver)
     try:
-        if args.command == "rate-card":
-            if args.action == "show":
-                print(json.dumps(cloud_rate_card.snapshot(plane.conn, plane.catalog_path), indent=2, sort_keys=True))
-                return 0
-            if args.role not in ("owner", "admin"):
-                raise cp.AuthorizationError(f"Role {args.role!r} cannot change the rate card; owner or admin required")
-            if args.action == "reset":
-                before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=args.actor)
-                plane._record_audit(args.actor, args.role, "pricing.rate_card.reset", args.org, "pricing", "rate-card",
-                                    cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", "rate card reset", None)
-                plane.conn.commit()
-                print(json.dumps(after, indent=2, sort_keys=True))
-                return 0
-            before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, _build_rate_card_payload(args), actor=args.actor)
-            plane._record_audit(args.actor, args.role, "pricing.rate_card.update", args.org, "pricing", "rate-card",
-                                cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", "rate card updated", None)
-            plane.conn.commit()
-            print(json.dumps(after, indent=2, sort_keys=True))
-            return 0
-        if args.command == "org":
-            if args.action == "quotas":
-                print(json.dumps(plane.get_org_quota_rollup(args.org), indent=2, sort_keys=True))
-                return 0
-            if args.action == "policy-show":
-                print(json.dumps(plane.get_org_order_policy(args.org), indent=2, sort_keys=True))
-                return 0
-            if args.action == "policy-set":
-                print(json.dumps(plane.set_org_order_policy(
-                    args.org,
-                    monthly_ceiling_eur=args.monthly_ceiling_eur,
-                    dual_approval_threshold_eur=args.dual_approval_threshold_eur,
-                    actor=args.actor, role=args.role,
-                ), indent=2, sort_keys=True))
-                return 0
-            if args.action == "suspend":
-                print(json.dumps(plane.suspend_organization(args.org, reason=args.reason, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-            if args.action == "unsuspend":
-                print(json.dumps(plane.unsuspend_organization(args.org, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-        if args.command == "approval":
-            if args.action == "list":
-                print(json.dumps(plane.list_order_approvals(args.org, args.project, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-            if args.action == "request":
-                rec = plane.request_order_approval(
-                    org_id=args.org, project_id=args.project, kind=args.kind, name=args.name,
-                    size=args.size, region=args.region, spec=json.loads(args.spec_json),
-                    tags=parse_tags(args.tag), actor=args.actor, role=args.role,
-                )
-                print(json.dumps({"approval": rec}, indent=2, sort_keys=True))
-                return 0
-            if args.action == "approve":
-                print(json.dumps(plane.approve_order(
-                    args.approval_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role,
-                ), indent=2, sort_keys=True))
-                return 0
-        if args.command == "freeze":
-            if args.action == "show":
-                print(json.dumps(plane.get_release_freeze(args.org, args.project, env=args.env), indent=2, sort_keys=True))
-                return 0
-            frozen = args.action == "set"
-            reason = args.reason if frozen else "cleared"
-            print(json.dumps(plane.set_release_freeze(
-                args.org, args.project, env=args.env, frozen=frozen, reason=reason, actor=args.actor, role=args.role,
-            ), indent=2, sort_keys=True))
-            return 0
-        if args.command == "peering":
-            if args.action == "request":
-                peer = plane.request_peering(
-                    args.source_network_id, args.target_network_id,
-                    endpoint_resource_id=args.endpoint_resource_id, endpoint_port=args.endpoint_port,
-                    actor=args.actor, role=args.role,
-                )
-                print(json.dumps({"peering": peer}, indent=2, sort_keys=True))
-                return 0
-            if args.action == "approve":
-                print(json.dumps(plane.approve_peering(
-                    args.peering_id, actor=args.actor, role=args.role,
-                    approver_org_id=args.org, approver_project_id=args.project,
-                ), indent=2, sort_keys=True))
-                return 0
-        if args.command == "quota":
-            if args.action == "show":
-                print(json.dumps(plane.get_quota(args.org, args.project), indent=2, sort_keys=True))
-                return 0
-            updates = {k: v for k, v in {
-                "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
-                "bucket_gib": args.bucket_gib, "resources": args.resources,
-                "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
-                "monthly_ceiling_eur": args.monthly_ceiling_eur,
-            }.items() if v is not None}
-            print(json.dumps(plane.set_quota(args.org, args.project, updates, actor=args.actor, role=args.role),
-                             indent=2, sort_keys=True))
-            return 0
-        if args.command == "render":
-            manifests = plane.render_resource_manifests(args.resource_id)
-            print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in manifests))
-            return 0
-        if args.command == "reconcile":
-            done = plane.reconcile_all(worker_id=args.worker_id)
-            print(json.dumps({"reconciled": [{"job_id": j, "resource_id": r, "state": s} for j, r, s in done]},
-                             indent=2, sort_keys=True))
-            return 0
-        if args.command == "meter":
-            print(json.dumps(plane.metering_report(args.org, args.project, actor=args.actor, role=args.role),
-                             indent=2, sort_keys=True))
-            return 0
-        if args.command == "invoice":
-            now_utc = cp.utcnow()
-            inv = cloud_billing.generate_monthly_invoice(
-                plane, args.org, args.year or now_utc.year, args.month or now_utc.month,
-                customer_country=args.country, eu_vat_valid=args.eu_vat_valid,
-            )
-            print(json.dumps(inv, indent=2, sort_keys=True))
-            return 0
-        if args.command == "events":
-            print(json.dumps(plane.list_audit_events(
-                args.org, args.project, actor=args.actor, role=args.role, role_filter=args.role_filter
-            ), indent=2, sort_keys=True))
-            return 0
-        if args.command == "drift":
-            print(json.dumps(plane.reconcile_drift(actor=args.actor, role=args.role), indent=2, sort_keys=True))
-            return 0
-        if args.command == "export-tofu":
-            resources = plane.list_resources(args.org, args.project, actor=args.actor, role=args.role)
-            print(cloud_tofu.render_opentofu(args.org, args.project, resources, endpoint=args.endpoint))
-            return 0
-        if args.command == "snapshot":
-            if args.action == "list":
-                print(json.dumps(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-            if args.action == "create":
-                print(json.dumps(plane.create_snapshot(
-                    args.resource_id, name=args.name, retention_days=args.retention_days,
-                    actor=args.actor, role=args.role,
-                ), indent=2, sort_keys=True))
-                return 0
-            if args.action == "restore":
-                res, job = plane.restore_snapshot(
-                    args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role,
-                )
-                print(json.dumps({"resource": res, "operation": job}, indent=2, sort_keys=True))
-                return 0
-        if args.command == "host":
-            if args.action == "list":
-                print(json.dumps(plane.list_hosts(region=args.region, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-            if args.action == "enroll":
-                print(json.dumps(plane.enroll_host(
-                    name=args.name, region=args.region, zone=args.zone, arch=args.arch,
-                    total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
-                    total_disk_gib=args.disk_gib, total_gpus=args.gpus,
-                    actor=args.actor, role=args.role,
-                ), indent=2, sort_keys=True))
-                return 0
-            if args.action == "drain":
-                print(json.dumps(plane.drain_host(args.host_id, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-            if args.action == "retire":
-                print(json.dumps(plane.retire_host(args.host_id, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-        if args.command == "key":
-            if args.action == "list":
-                print(json.dumps(plane.list_api_keys(args.org, args.project, actor=args.actor, role=args.role),
-                                 indent=2, sort_keys=True))
-                return 0
-            if args.action == "revoke":
-                print(json.dumps(plane.revoke_api_key(args.key_id, org_id=args.org, project_id=args.project,
-                                                      actor=args.actor, role=args.role), indent=2, sort_keys=True))
-                return 0
-            scope = parse_tags(args.tag_scope) if args.tag_scope else None
-            print(json.dumps(plane.create_api_key(
-                org_id=args.org, project_id=args.project, name=args.name, role=args.key_role,
-                tag_scope=scope, expires_days=args.expires_days, actor=args.actor, actor_role=args.role,
-            ), indent=2, sort_keys=True))
-            return 0
-
-        kind = KIND_MAP[args.command]
-        if args.action == "list":
-            print(json.dumps(plane.list_resources(args.org, args.project, kind=kind,
-                                                  actor=args.actor, role=args.role), indent=2, sort_keys=True))
-            return 0
-        if args.action == "delete":
-            after, job = plane.delete_resource(args.resource_id, actor=args.actor, role=args.role)
-            print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
-            return 0
-        if args.action in ("stop", "start"):
-            target = "stopped" if args.action == "stop" else "running"
-            after, job = plane.set_resource_state(args.resource_id, target, actor=args.actor, role=args.role)
-            print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
-            return 0
-        if args.action == "resize":
-            after, job = plane.resize_resource(args.resource_id, args.size, actor=args.actor, role=args.role)
-            print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
-            return 0
-        if args.action == "rebuild":
-            after, job = plane.rebuild_vm(
-                args.resource_id, args.image, ssh_public_key=args.ssh_key, actor=args.actor, role=args.role
-            )
-            print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
-            return 0
-        if args.action == "console":
-            if getattr(args, "connect", False):
-                raise ValueError("--connect requires --api-url targeting a live Swirl Cloud API")
-            import cloud_console_session
-
-            issued = cloud_console_session.open_console_session(
-                plane,
-                args.resource_id,
-                protocol=args.protocol,
-                ttl_seconds=args.ttl,
-                actor=args.actor,
-                role=args.role,
-            )
-            print(json.dumps(issued, indent=2, sort_keys=True))
-            return 0
-        created, job = plane.create_resource(
-            org_id=args.org, project_id=args.project, kind=kind, name=args.name,
-            size=args.size, region=args.region, spec=_build_resource_spec(args, kind),
-            tags=parse_tags(args.tag), idempotency_key=args.idempotency_key,
-            actor=args.actor, role=args.role,
-        )
-        print(json.dumps({"resource": created, "operation": job}, indent=2, sort_keys=True))
-        return 0
+        return _run_local(plane, args)
     except (cp.ControlPlaneError, cloud_placement.CapacityError, cloud_sizes.SizeCatalogueError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
