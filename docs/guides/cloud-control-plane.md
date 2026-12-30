@@ -383,7 +383,7 @@ ample headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
   `U` Copy cURL, `C` Copy MD, `O` Copy JSON, `E` Export JSON, `V` Export CSV,
   `/` Filter, `Esc` Close).
 - **30-page built-in Offline Help Center (`/console/docs/`):** compiled
-  directly from `help/` into `ConfigMap/cloud-control-plane-docs` with instant
+  directly from `docs/help/` into `ConfigMap/cloud-control-plane-docs` with instant
   client-side full-text search and contextual `?` Help Drawer links.
 - **Scheduled drift sweep, Prometheus alerts & live tenant reconciliation:**
   a background drift-sweep daemon (`--drift-sweep-interval-seconds`, default

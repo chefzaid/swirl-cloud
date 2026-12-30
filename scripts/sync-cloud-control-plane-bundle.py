@@ -181,8 +181,8 @@ def _build_cloud_reference_article(root: Path) -> dict:
 
 
 def compile_help_docs(root: Path = ROOT) -> dict:
-    """Compile help/sections.yaml and all help/<section>/*.md pages into offline JSON."""
-    help_root = root / "help"
+    """Compile docs/help/sections.yaml and all docs/help/<section>/*.md pages into offline JSON."""
+    help_root = root / "docs/help"
     sections_raw = yaml.safe_load((help_root / "sections.yaml").read_text(encoding="utf-8")) or []
     sections = []
     articles = []
@@ -557,7 +557,7 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         raw_j = (json.dumps(parsed, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
         binary_data[f"{json_name}.gz"] = base64.b64encode(gzip.compress(raw_j, compresslevel=9, mtime=0)).decode("ascii")
 
-    if (root / "help/sections.yaml").is_file():
+    if (root / "docs/help/sections.yaml").is_file():
         docs_payload = compile_help_docs(root)
         raw_docs = (json.dumps(docs_payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
         xz_docs = lzma.compress(raw_docs, preset=6)

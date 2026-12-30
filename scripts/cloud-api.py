@@ -357,7 +357,7 @@ def _load_help_docs(search_dirs):
     loaded = _load_compressed_json("help-docs.json", search_dirs, exts=(".xz", ".gz", ""))
     if loaded is not None:
         return loaded
-    if (ROOT / "help/sections.yaml").is_file():
+    if (ROOT / "docs/help/sections.yaml").is_file():
         try:
             return _load_sync_bundle_module().compile_help_docs(ROOT)
         except Exception:

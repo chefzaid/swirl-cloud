@@ -15,8 +15,7 @@ only Odoo.
 | `config/` | Version and service inventories in `platform.env`, Helm release values and the public origin CA certificate. |
 | `config/application-cluster/` | Target firewall policy and temporary route/dependency probes used during registration. |
 | `config/host/` | AppArmor, K3s API audit policy, Longhorn multipath settings and systemd backup/unseal units copied onto hosts. |
-| `docs/` | Reader guides mirroring the application repositories; decisions in `docs/adr/`, long procedures in `docs/guides/`. |
-| `help/` | Customer-facing help center published on the company website (`/en/swirl-cloud/docs/`). |
+| `docs/` | Reader guides mirroring the application repositories; decisions in `docs/adr/`, long procedures in `docs/guides/`, legal templates in `docs/legal/`, and the customer-facing offline Console Help Center in `docs/help/`. |
 | `init-server/` | Initial server bootstrap utilities for provisioning a fresh Ubuntu host before installation. |
 | `k8s/` | The GitOps Helm chart and shared values. Argo CD uses `path: k8s`. |
 | `k8s/base/` | Namespaces, cluster identity, DNS and baseline admission/network/host policy. |

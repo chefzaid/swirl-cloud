@@ -10,7 +10,7 @@
   const language = "en";
   const t = (fr, de, en) => ({ fr, de }[language] || en);
   const label = t("Rechercher une application ou un service", "Apps und Dienste suchen", "Search apps and services");
-  // The help center (help/ in the repository), English only for now; portal-gate.mjs links it too.
+  // The help center (docs/help/ in the repository), English only for now; portal-gate.mjs links it too.
   const docsUrl = "https://swirlit.dev/en/swirl-cloud/docs/";
 
   // Homepage's own handler opens Quick Launch on a space typed on the page body.

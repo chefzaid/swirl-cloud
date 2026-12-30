@@ -43,3 +43,11 @@ is built. Neither repository keeps another copy.
   `SWIRL_CLOUD_HELP_DIR` lets it build from a local copy.
 - `docs/` stays the detailed reference. Help pages summarize it and do not link
   to repository files, which readers of the website cannot be assumed to see.
+
+## Amendment (2026-12-30)
+
+After `swirl-website` retired its build-time fetch of `/en/swirl-cloud/docs/`
+(2026-12-29) in favor of the offline Help Center inside the Swirl Cloud Web
+Console (`/console/docs/`), `help/` moved to `docs/help/` so all repository
+documentation lives under `docs/` while keeping the exact section structure,
+product-wording rules, and `tests/test-help-center.py` checks intact.

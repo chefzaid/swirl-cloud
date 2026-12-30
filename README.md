@@ -48,9 +48,9 @@ nodes ([node enrollment](docs/guides/node-enrollment.md)) and enabling
 
 ## Documentation
 
-The public help center (installation, migration, use and operations, in plain
-words) is [`help/`](help/README.md), published on the company website at
-`/en/swirl-cloud/docs/`. The engineering reference:
+The customer help center (installation, migration, use and operations, in plain
+words) is [`docs/help/`](docs/help/README.md), compiled offline into the Swirl
+Cloud Web Console at `/console/docs/`. The engineering reference:
 
 - [Features](./docs/features.md)
 - [Architecture Overview and ADR Index](./docs/architecture.md)
@@ -89,7 +89,6 @@ Specialized procedures:
 - [Releases](./docs/guides/releases.md): versioning, SBOM and signed bundles
 - [Exit plan](./docs/guides/exit-plan.md): operating without the vendor or moving data elsewhere
 - [Self-operation](./docs/guides/self-operation.md): routine checks, updates and credentials without the vendor
-- [Cloud control plane](./docs/guides/cloud-control-plane.md): Cozystack-first cloud API, CLI, sandbox, OpenTofu bridge and sovereign tooling
 - [SecNumCloud on partner IaaS](./docs/guides/secnumcloud-partner-iaas.md): `SOVEREIGNTY_MODE=strict` profile and shared-responsibility matrix
 
 ## Roadmap

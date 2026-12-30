@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The public help center (help/), rendered by the company website. Every section
+"""The customer help center (docs/help/), compiled into the Cloud Console (/console/docs/). Every section
 in sections.yaml has a folder of pages and every page belongs to a section; front
 matter fits search results (title <= 60, description <= 160 characters) with a
 unique order and a date; the body starts at H2 because the site shows the title;
@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ElementTree
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-HELP = ROOT / "help"
+HELP = ROOT / "docs/help"
 FENCE = re.compile(r"^```")
 LINK = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 # Words that belong to one installation, the cluster distribution's name or a

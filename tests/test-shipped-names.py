@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # What an installation runs or shows: the chart and its files, the installer and
 # its scripts, their configuration and the help center.
-SHIPPED = ("k8s", "scripts", "config", "ansible", "help", "install.sh", "install-control-plane.sh",
+SHIPPED = ("k8s", "scripts", "config", "ansible", "docs/help", "install.sh", "install-control-plane.sh",
            "prepare.md", "install.md", "README.md")
 OWNER = re.compile(r"indezy|thoughty|designxprint|travelmapster|swirl-demo-app|swirlit|chefzaid|\bzaid\b", re.IGNORECASE)
 BRANDING = "the sign-in and portal branding, waiting on Needs Input (whose name and logo)"

@@ -1,9 +1,10 @@
 # Swirl Cloud help center
 
-The public help center: human-readable pages for people who evaluate, install,
-run and use Swirl Cloud. The company website renders these files at
-`/en/swirl-cloud/docs/` (it fetches this folder when it is built), so they are
-the only copy: change a page here and the next website release shows it.
+The customer help center: human-readable pages for people who evaluate, install,
+run and use Swirl Cloud. `scripts/sync-cloud-control-plane-bundle.py` compiles
+these files into `ConfigMap/cloud-control-plane-docs` for the built-in offline
+Help Center in the Swirl Cloud Web Console (`/console/docs/`), so they are the
+only copy: change a page here and the next bundle sync shows it.
 
 The engineering documentation in `docs/` stays the detailed reference for
 contributors; a help page explains a task in plain words and links to the
@@ -11,7 +12,7 @@ vendor's documentation for standard components.
 
 ## Writing a page
 
-- One file per page: `help/<section>/<page>.md`, with sections listed in
+- One file per page: `docs/help/<section>/<page>.md`, with sections listed in
   `sections.yaml`. The file name is the page's address.
 - Front matter: `title` (at most 60 characters), `description` (at most 160),
   `order` (position in the section) and `updated` (the date you last checked

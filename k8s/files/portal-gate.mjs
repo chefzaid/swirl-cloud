@@ -22,7 +22,7 @@ const title = process.env.PORTAL_TITLE || "Cloud";
 const contact = process.env.ACCESS_CONTACT || "";
 const accountUrl = process.env.ACCOUNT_URL || "";
 const signOutUrl = process.env.SIGN_OUT_URL || "";
-// The Swirl Cloud help center on the Swirl website (help/ in this repository), English only for now.
+// The Swirl Cloud help center (docs/help/ in this repository), English only for now.
 const docsUrl = process.env.DOCS_URL || "https://swirlit.dev/en/swirl-cloud/docs/";
 const NOTICES = process.env.GATE_NOTICES || "/notices/notices.json";
 // Setup steps the installation still owes (./install.sh --status writes them to
