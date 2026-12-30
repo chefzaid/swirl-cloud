@@ -1426,6 +1426,32 @@ class WorkloadsMixin:
         self._request("DELETE", path)
         return {"deleted": True, "namespace": ns, "name": obj_name}
 
+    @staticmethod
+    def _parse_ws_upgrade_response(
+        buf: bytearray,
+        *,
+        expected_accept: str,
+        label: str,
+        map_404: bool,
+    ) -> tuple[bytes, str]:
+        sep_idx = buf.index(b"\r\n\r\n")
+        hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
+        leftover = bytes(buf[sep_idx + 4:])
+        hdr_lines = hdr_text.splitlines()
+        status_line = hdr_lines[0] if hdr_lines else ""
+        if " 101 " not in status_line:
+            body_hint = leftover[:240].decode("utf-8", errors="replace")
+            code = 403 if " 403 " in status_line else (404 if (map_404 and " 404 " in status_line) else 502)
+            raise LiveK8sError(f"{label} rejected ({status_line}): {body_hint}", status_code=code)
+        resp_hdrs: dict[str, str] = {}
+        for line in hdr_lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                resp_hdrs[k.strip().lower()] = v.strip()
+        if resp_hdrs.get("sec-websocket-accept") != expected_accept:
+            raise LiveK8sError(f"{label} handshake failed Sec-WebSocket-Accept verification", status_code=502)
+        return leftover, resp_hdrs.get("sec-websocket-protocol", "")
+
     def _open_k8s_websocket(
         self,
         path: str,
@@ -1492,23 +1518,10 @@ class WorkloadsMixin:
                 buf.extend(chunk)
                 if len(buf) > 32768:
                     raise LiveK8sError(f"{label} handshake headers too large", status_code=502)
-            sep_idx = buf.index(b"\r\n\r\n")
-            hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
-            leftover = bytes(buf[sep_idx + 4:])
-            hdr_lines = hdr_text.splitlines()
-            status_line = hdr_lines[0] if hdr_lines else ""
-            if " 101 " not in status_line:
-                body_hint = leftover[:240].decode("utf-8", errors="replace")
-                code = 403 if " 403 " in status_line else (404 if (map_404 and " 404 " in status_line) else 502)
-                raise LiveK8sError(f"{label} rejected ({status_line}): {body_hint}", status_code=code)
-            resp_hdrs: dict[str, str] = {}
-            for line in hdr_lines[1:]:
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    resp_hdrs[k.strip().lower()] = v.strip()
-            if resp_hdrs.get("sec-websocket-accept") != expected_accept:
-                raise LiveK8sError(f"{label} handshake failed Sec-WebSocket-Accept verification", status_code=502)
-            return sock, leftover, resp_hdrs.get("sec-websocket-protocol", "")
+            leftover, selected_proto = self._parse_ws_upgrade_response(
+                buf, expected_accept=expected_accept, label=label, map_404=map_404,
+            )
+            return sock, leftover, selected_proto
         except Exception:
             try:
                 sock.close()
