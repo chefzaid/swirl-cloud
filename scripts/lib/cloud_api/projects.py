@@ -852,102 +852,120 @@ def _proj_alerts(ctx, self, method, parsed, parts, principal, org_id, project_id
     return self._send(200, {"manifest": rule_doc, "yaml": cozystack_driver._dump_doc(rule_doc)})
 
 
-def _proj_ai(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+def _proj_ai_deploy_model(ctx, self, principal, org_id, project_id):
     plane, docs_root = ctx.plane, ctx.docs_root
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
-    if len(parts) == 6 and parts[5] == "deploy-model" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        if docs_root and (docs_root / "ai-models.json.gz").is_file():
-            ai_path = docs_root / "ai-models.json.gz"
-        elif docs_root and (docs_root / "ai-models.json").is_file():
-            ai_path = docs_root / "ai-models.json"
-        else:
-            ai_path = ai_model_catalogue.DEFAULT_AI_MODELS_PATH
-        docs = ai_model_catalogue.render_airgapped_model_deployment(
-            body["model_id"], org_id=org_id, project_id=project_id,
-            quantization=body.get("quantization", "q4_k_m"),
-            commercial_project=_strict_bool(body, "commercial_project", True),
-            available_vram_gib=body.get("available_vram_gib"),
-            air_gapped=_strict_bool(body, "air_gapped", True),
-            local_mirror_s3_uri=body.get("local_mirror_s3_uri"), path=ai_path,
+    plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+    body = self._read_json()
+    if docs_root and (docs_root / "ai-models.json.gz").is_file():
+        ai_path = docs_root / "ai-models.json.gz"
+    elif docs_root and (docs_root / "ai-models.json").is_file():
+        ai_path = docs_root / "ai-models.json"
+    else:
+        ai_path = ai_model_catalogue.DEFAULT_AI_MODELS_PATH
+    docs = ai_model_catalogue.render_airgapped_model_deployment(
+        body["model_id"], org_id=org_id, project_id=project_id,
+        quantization=body.get("quantization", "q4_k_m"),
+        commercial_project=_strict_bool(body, "commercial_project", True),
+        available_vram_gib=body.get("available_vram_gib"),
+        air_gapped=_strict_bool(body, "air_gapped", True),
+        local_mirror_s3_uri=body.get("local_mirror_s3_uri"), path=ai_path,
+    )
+    applied_live = False
+    if body.get("apply"):
+        ok = _apply_live_tenant_manifests(
+            plane, self, org_id, project_id, principal, docs,
+            driver_error="Live AI model serving apply requires --driver kubectl",
+            audit_action="ai.model.apply", resource_id=docs[0]["metadata"]["name"],
+            audit_meta={"model_id": body["model_id"], "quantization": body.get("quantization", "q4_k_m"), "manifests": len(docs)},
+            audit_reason="Air-gapped vLLM serving deployment reconciled live",
         )
-        applied_live = False
-        if body.get("apply"):
-            ok = _apply_live_tenant_manifests(
-                plane, self, org_id, project_id, principal, docs,
-                driver_error="Live AI model serving apply requires --driver kubectl",
-                audit_action="ai.model.apply", resource_id=docs[0]["metadata"]["name"],
-                audit_meta={"model_id": body["model_id"], "quantization": body.get("quantization", "q4_k_m"), "manifests": len(docs)},
-                audit_reason="Air-gapped vLLM serving deployment reconciled live",
-            )
-            if ok is None:
-                return True
-            applied_live = True
-        return self._send(200, {
-            "applied": applied_live, "applied_count": len(docs) if applied_live else 0,
-            "manifests": docs, "yaml": _dump_yaml(docs),
-        })
-    if len(parts) == 7 and parts[5] == "training" and parts[6] == "compile" and method == "POST":
-        body = self._read_json()
-        apply_live = _strict_bool(body, "apply", False)
-        plane._enforce(actor, role, "resource.create" if apply_live else "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        dataset_uri = str(body.get("dataset_uri") or "")
-        if not dataset_uri.startswith("s3://"):
-            raise ValueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
-        job = {
-            "id": cp.new_id("trn"), "org_id": org_id, "project_id": project_id,
-            "name": str(body.get("name") or "finetune-run"), "base_model": str(body["base_model"]),
-            "image": str(body.get("image") or "ghcr.io/swirl-cloud/trainer:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000002000"),
-            "dataset_uri": dataset_uri, "gpus": _strict_int(body, "gpus", 1),
-            "max_hours": _strict_float(body, "max_hours", 4.0), "checkpoint_uri": body.get("checkpoint_uri") or None,
-        }
-        docs = ai_training_queue.render_kueue_manifests(job, cluster_gpu_quota=_strict_int(body, "cluster_gpu_quota", 8))
-        yaml_text = _dump_yaml(docs)
-        applied_live, applied_count, skipped_cluster = False, 0, []
-        if apply_live:
-            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
-                return self._send(409, {
-                    "error": "Live Kueue GPU training apply requires --driver kubectl (currently running in sandbox driver mode).",
-                    "applied": False, "job": job, "manifests": docs, "yaml": yaml_text,
-                })
-            tenant_docs = [d for d in docs if (d.get("metadata") or {}).get("namespace")]
-            skipped_cluster = [f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}" for d in docs if not (d.get("metadata") or {}).get("namespace")]
-            _apply_live_tenant_manifests(
-                plane, self, org_id, project_id, principal, tenant_docs,
-                driver_error="", audit_action="ai.training.apply", resource_id=job["name"],
-                audit_meta={"job_id": job["id"], "base_model": job["base_model"], "gpus": job["gpus"], "manifests": len(tenant_docs), "skipped_cluster_scoped": skipped_cluster},
-                audit_reason="Kueue GPU training job reconciled live",
-                enforce_create=False, required_apis=("kueue.x-k8s.io/v1beta1",),
-            )
-            applied_live, applied_count = True, len(tenant_docs)
-        return self._send(200, {
-            "applied": applied_live, "applied_count": applied_count,
-            "skipped_cluster_scoped": skipped_cluster, "job": job, "manifests": docs, "yaml": yaml_text,
-        })
-    if len(parts) == 7 and parts[5] == "rag" and parts[6] == "simulate" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        idx = rag_acl_index.RagAclIndex()
-        idx.ingest_document(
-            org_id=org_id, project_id=project_id, doc_id="hr-handbook",
-            source_type="bucket", source_uri="s3://corp/hr/handbook.md",
-            text="Executive salary bands and confidential HR compensation review procedures for directors.",
-            allowed_groups={"hr-admins"},
+        if ok is None:
+            return True
+        applied_live = True
+    return self._send(200, {
+        "applied": applied_live, "applied_count": len(docs) if applied_live else 0,
+        "manifests": docs, "yaml": _dump_yaml(docs),
+    })
+
+
+def _proj_ai_training_compile(ctx, self, principal, org_id, project_id):
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    body = self._read_json()
+    apply_live = _strict_bool(body, "apply", False)
+    plane._enforce(actor, role, "resource.create" if apply_live else "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+    dataset_uri = str(body.get("dataset_uri") or "")
+    if not dataset_uri.startswith("s3://"):
+        raise ValueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
+    job = {
+        "id": cp.new_id("trn"), "org_id": org_id, "project_id": project_id,
+        "name": str(body.get("name") or "finetune-run"), "base_model": str(body["base_model"]),
+        "image": str(body.get("image") or "ghcr.io/swirl-cloud/trainer:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000002000"),
+        "dataset_uri": dataset_uri, "gpus": _strict_int(body, "gpus", 1),
+        "max_hours": _strict_float(body, "max_hours", 4.0), "checkpoint_uri": body.get("checkpoint_uri") or None,
+    }
+    docs = ai_training_queue.render_kueue_manifests(job, cluster_gpu_quota=_strict_int(body, "cluster_gpu_quota", 8))
+    yaml_text = _dump_yaml(docs)
+    applied_live, applied_count, skipped_cluster = False, 0, []
+    if apply_live:
+        if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+            return self._send(409, {
+                "error": "Live Kueue GPU training apply requires --driver kubectl (currently running in sandbox driver mode).",
+                "applied": False, "job": job, "manifests": docs, "yaml": yaml_text,
+            })
+        tenant_docs = [d for d in docs if (d.get("metadata") or {}).get("namespace")]
+        skipped_cluster = [f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}" for d in docs if not (d.get("metadata") or {}).get("namespace")]
+        _apply_live_tenant_manifests(
+            plane, self, org_id, project_id, principal, tenant_docs,
+            driver_error="", audit_action="ai.training.apply", resource_id=job["name"],
+            audit_meta={"job_id": job["id"], "base_model": job["base_model"], "gpus": job["gpus"], "manifests": len(tenant_docs), "skipped_cluster_scoped": skipped_cluster},
+            audit_reason="Kueue GPU training job reconciled live",
+            enforce_create=False, required_apis=("kueue.x-k8s.io/v1beta1",),
         )
-        idx.ingest_document(
-            org_id=org_id, project_id=project_id, doc_id="eng-runbook",
-            source_type="gitlab-wiki", source_uri="gitlab://platform/runbooks/postgres",
-            text="PostgreSQL HA failover and Barman WAL PITR restore runbook for platform engineers.",
-            allowed_groups={"engineering", "platform-admins"},
-        )
-        caller_groups = _strict_str_set(body, "caller_groups", ["engineering"])
-        query_text = str(body.get("query") or "PostgreSQL PITR salary")
-        res = idx.query(org_id=org_id, project_id=project_id, question=query_text, user_groups=caller_groups, top_k=5)
-        return self._send(200, {
-            "caller_groups": sorted(caller_groups), "query": query_text,
-            "hits": res["hits"], "citations": res["citations"], "pgvector_ddl": rag_acl_index.PGVECTOR_SCHEMA_SQL,
-        })
+        applied_live, applied_count = True, len(tenant_docs)
+    return self._send(200, {
+        "applied": applied_live, "applied_count": applied_count,
+        "skipped_cluster_scoped": skipped_cluster, "job": job, "manifests": docs, "yaml": yaml_text,
+    })
+
+
+def _proj_ai_rag_simulate(ctx, self, principal, org_id, project_id):
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+    body = self._read_json()
+    idx = rag_acl_index.RagAclIndex()
+    idx.ingest_document(
+        org_id=org_id, project_id=project_id, doc_id="hr-handbook",
+        source_type="bucket", source_uri="s3://corp/hr/handbook.md",
+        text="Executive salary bands and confidential HR compensation review procedures for directors.",
+        allowed_groups={"hr-admins"},
+    )
+    idx.ingest_document(
+        org_id=org_id, project_id=project_id, doc_id="eng-runbook",
+        source_type="gitlab-wiki", source_uri="gitlab://platform/runbooks/postgres",
+        text="PostgreSQL HA failover and Barman WAL PITR restore runbook for platform engineers.",
+        allowed_groups={"engineering", "platform-admins"},
+    )
+    caller_groups = _strict_str_set(body, "caller_groups", ["engineering"])
+    query_text = str(body.get("query") or "PostgreSQL PITR salary")
+    res = idx.query(org_id=org_id, project_id=project_id, question=query_text, user_groups=caller_groups, top_k=5)
+    return self._send(200, {
+        "caller_groups": sorted(caller_groups), "query": query_text,
+        "hits": res["hits"], "citations": res["citations"], "pgvector_ddl": rag_acl_index.PGVECTOR_SCHEMA_SQL,
+    })
+
+
+def _proj_ai(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if method != "POST":
+        return False
+    if len(parts) == 6 and parts[5] == "deploy-model":
+        return _proj_ai_deploy_model(ctx, self, principal, org_id, project_id)
+    if len(parts) == 7 and parts[5] == "training" and parts[6] == "compile":
+        return _proj_ai_training_compile(ctx, self, principal, org_id, project_id)
+    if len(parts) == 7 and parts[5] == "rag" and parts[6] == "simulate":
+        return _proj_ai_rag_simulate(ctx, self, principal, org_id, project_id)
     return False
 
 
