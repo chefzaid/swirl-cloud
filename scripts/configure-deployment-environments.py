@@ -906,6 +906,10 @@ def main():
     if local:
         register_local(args, inventory, context, platform, target, target_id)
         return
+    _register_remote_environment(args, inventory, context, services, platform, target, target_id)
+
+
+def _register_remote_environment(args, inventory, context, services, platform, target, target_id):
     installed = target.get("configmap", "application-cluster-identity", "infra", optional=True)
     expected = {"environment": args.environment, "clusterName": context["clusterName"], "podCIDR": context["podCIDR"], "platformDomain": context["platformDomain"]}
     if not installed or installed.get("data") != expected:
