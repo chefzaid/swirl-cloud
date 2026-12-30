@@ -18,6 +18,27 @@ from cloud_api.common import (
 )
 
 
+def _enrich_vault_info_from_prom(ctx, v_info: dict[str, Any]) -> tuple[float | None, float | None]:
+    if not ctx.prom_base:
+        return None, None
+    try:
+        _pv = ctx.prom_scalar
+        alloc_b = _pv("vault_runtime_alloc_bytes")
+        if alloc_b is not None:
+            v_info["runtimeAllocMiB"] = round(alloc_b / (1024 * 1024), 1)
+        if v_info["sealed"] is None:
+            un_v = _pv("vault_core_unsealed")
+            if un_v is not None:
+                v_info["sealed"] = un_v < 1.0
+        if v_info["active"] is None:
+            ac_v = _pv("vault_core_active")
+            if ac_v is not None:
+                v_info["active"] = (ac_v >= 1.0)
+        return _pv("sum(increase(externalsecret_sync_calls_total[24h]))"), _pv("sum(increase(externalsecret_sync_calls_error[24h]))")
+    except Exception:
+        return None, None
+
+
 def _vault_status_payload(ctx) -> dict[str, Any]:
     k8s_client = ctx.k8s_client
     vault_client = ctx.vault_client
@@ -36,25 +57,7 @@ def _vault_status_payload(ctx) -> dict[str, Any]:
             v_info["clusterName"] = str(v_data.get("cluster_name") or "")
         except Exception as exc:
             v_info["error"] = str(exc)[:180]
-    sync_24h, err_24h = None, None
-    if prom_base:
-        try:
-            _pv = ctx.prom_scalar
-            alloc_b = _pv("vault_runtime_alloc_bytes")
-            if alloc_b is not None:
-                v_info["runtimeAllocMiB"] = round(alloc_b / (1024 * 1024), 1)
-            if v_info["sealed"] is None:
-                un_v = _pv("vault_core_unsealed")
-                if un_v is not None:
-                    v_info["sealed"] = un_v < 1.0
-            if v_info["active"] is None:
-                ac_v = _pv("vault_core_active")
-                if ac_v is not None:
-                    v_info["active"] = (ac_v >= 1.0)
-            sync_24h = _pv("sum(increase(externalsecret_sync_calls_total[24h]))")
-            err_24h = _pv("sum(increase(externalsecret_sync_calls_error[24h]))")
-        except Exception:
-            pass
+    sync_24h, err_24h = _enrich_vault_info_from_prom(ctx, v_info)
     es_list = []
     if k8s_client.available:
         try:
