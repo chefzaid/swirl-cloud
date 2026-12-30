@@ -64,10 +64,7 @@ def verify_storage(volumes, replicas, engines):
             require(volume["status"].get("robustness") == "healthy", f"Longhorn {name}: attached volume is not healthy")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--require-fencing", action="store_true", help="Also require configured automatic recovery for storage hosts")
-    args = parser.parse_args()
+def _verify_control_planes_and_ingress():
     topology = get("configmap", "infra", "swirl-cloud-topology")["data"]
     require(topology.get("highAvailabilityEnabled") == "true", "HA is not enabled. Add servers and follow docs/guides/high-availability.md first.")
     nodes = get("nodes")["items"]
@@ -89,7 +86,10 @@ def main():
             "Public DNS publication has not been verified for the prepared ingress tunnel")
     run(["python3", str(ROOT / "scripts/configure-cloudflare-tunnel.py"), "--verify-origins", "--domain", ingress["domain"]])
     print("PASS: published tunnel identity and current origin TLS listeners")
+    return nodes
 
+
+def _verify_platform_workloads_and_datastores():
     infra = get("pods", "infra")["items"]
     for kind, name, count, namespace in [
         ("daemonset", "traefik", 3, "infra"),
@@ -123,6 +123,29 @@ def main():
     require(redis.startswith("OK"), "Shared Redis Sentinel cannot reach a failover quorum")
     print("PASS: PostgreSQL synchronous replication, Vault voters, Kafka replication and Redis quorum")
 
+
+def _verify_node_fencing(nodes):
+    app = get("application", "infra", "swirl-cloud")
+    fencing = app["spec"]["source"]["helm"]["valuesObject"].get("nodeFencing", {})
+    require(fencing.get("enabled") is True, "Automatic singleton recovery requires a verified fencing inventory")
+    eligible = {n["metadata"]["name"] for n in nodes if not any(t["effect"] in ("NoSchedule", "NoExecute") for t in n.get("spec", {}).get("taints", []))}
+    require(eligible <= set(fencing["nodeNames"]), "Fencing inventory does not cover every workload host")
+    job = get("cronjob", "infra", "node-fencing")
+    require(not job["spec"].get("suspend", False) and job.get("status", {}).get("lastSuccessfulTime"),
+            "Fencing controller has not completed its inventory/cluster checks successfully")
+    last_success = datetime.datetime.fromisoformat(job["status"]["lastSuccessfulTime"].replace("Z", "+00:00"))
+    age = (datetime.datetime.now(datetime.timezone.utc) - last_success).total_seconds()
+    require(0 <= age < 180, "Fencing controller has no recent successful inventory/cluster check")
+    print("PASS: automatic fencing covers every workload host; confirm BMC power control during acceptance")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-fencing", action="store_true", help="Also require configured automatic recovery for storage hosts")
+    args = parser.parse_args()
+    nodes = _verify_control_planes_and_ingress()
+    _verify_platform_workloads_and_datastores()
+
     volumes = get("volumes.longhorn.io", "longhorn-system")["items"]
     require(get("settings.longhorn.io", "longhorn-system", "node-down-pod-deletion-policy")["value"] == "do-nothing",
             "Longhorn must leave unreachable-node pod deletion to verified fencing")
@@ -130,18 +153,7 @@ def main():
                    get("engines.longhorn.io", "longhorn-system")["items"])
     print("PASS: every retained Longhorn volume has three healthy copies on distinct hosts")
     if args.require_fencing:
-        app = get("application", "infra", "swirl-cloud")
-        fencing = app["spec"]["source"]["helm"]["valuesObject"].get("nodeFencing", {})
-        require(fencing.get("enabled") is True, "Automatic singleton recovery requires a verified fencing inventory")
-        eligible = {n["metadata"]["name"] for n in nodes if not any(t["effect"] in ("NoSchedule", "NoExecute") for t in n.get("spec", {}).get("taints", []))}
-        require(eligible <= set(fencing["nodeNames"]), "Fencing inventory does not cover every workload host")
-        job = get("cronjob", "infra", "node-fencing")
-        require(not job["spec"].get("suspend", False) and job.get("status", {}).get("lastSuccessfulTime"),
-                "Fencing controller has not completed its inventory/cluster checks successfully")
-        last_success = datetime.datetime.fromisoformat(job["status"]["lastSuccessfulTime"].replace("Z", "+00:00"))
-        age = (datetime.datetime.now(datetime.timezone.utc) - last_success).total_seconds()
-        require(0 <= age < 180, "Fencing controller has no recent successful inventory/cluster check")
-        print("PASS: automatic fencing covers every workload host; confirm BMC power control during acceptance")
+        _verify_node_fencing(nodes)
     else:
         print("NOTE: singleton recovery is not certified; use --require-fencing after configuring power control.")
     print("Platform readiness checks passed. A controlled loss-of-one-host exercise is still required; see docs/guides/high-availability.md.")
