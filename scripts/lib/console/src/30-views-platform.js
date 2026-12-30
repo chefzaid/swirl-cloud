@@ -166,6 +166,26 @@ function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, po
   }
 }
 
+function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor, pal, posMap }) {
+  const gap = 22;
+  const total = items.length * colW + Math.max(0, items.length - 1) * gap;
+  const startX = Math.max(32, Math.floor((svgW - total) / 2));
+  items.forEach((r, idx) => {
+    const x = startX + idx * (colW + gap);
+    posMap[r.id] = { x: x + colW / 2, topY: y, botY: y + 72, res: r };
+    const g = svgEl("g", { class: "topo-node", onclick: () => openResourceDrawer(r) });
+    g.appendChild(svgEl("rect", { x, y, width: colW, height: 72, rx: 9, fill, stroke: borderColor, "stroke-width": 1.4 }));
+    const statusCol = r.actual_state === "running" ? pal.okColor : (r.actual_state === "stopped" ? pal.inkSub : pal.orange);
+    g.appendChild(svgEl("circle", { cx: x + 16, cy: y + 20, r: 4.5, fill: statusCol }));
+    g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: pal.inkMain, "font-size": 13, "font-weight": 700, text: r.name.slice(0, 20) }));
+    const sub = r.kind === "network" ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region}` : `${r.kind.toUpperCase()} · ${r.size || "standard"}`;
+    g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: pal.inkSub, "font-size": 11, text: sub.slice(0, 28) }));
+    const rate = r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state;
+    g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? pal.plum : pal.okColor, "font-size": 11, "font-weight": 600, text: rate }));
+    svg.appendChild(g);
+  });
+}
+
 function _renderTopologyProjectVpcMap(slot, peerings, pal) {
   if (!state.resources.length) {
     slot.appendChild(cardBox(el("div", { class: "empty-state" },
@@ -194,35 +214,16 @@ function _renderTopologyProjectVpcMap(slot, peerings, pal) {
   drawBand(wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE");
 
   const posMap = {};
-  const placeRow = (items, y, fill, borderColor) => {
-    const gap = 22;
-    const total = items.length * colW + Math.max(0, items.length - 1) * gap;
-    const startX = Math.max(32, Math.floor((svgW - total) / 2));
-    items.forEach((r, idx) => {
-      const x = startX + idx * (colW + gap);
-      posMap[r.id] = { x: x + colW / 2, topY: y, botY: y + 72, res: r };
-      const g = svgEl("g", { class: "topo-node", onclick: () => openResourceDrawer(r) });
-      g.appendChild(svgEl("rect", { x, y, width: colW, height: 72, rx: 9, fill, stroke: borderColor, "stroke-width": 1.4 }));
-      const statusCol = r.actual_state === "running" ? pal.okColor : (r.actual_state === "stopped" ? pal.inkSub : pal.orange);
-      g.appendChild(svgEl("circle", { cx: x + 16, cy: y + 20, r: 4.5, fill: statusCol }));
-      g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: pal.inkMain, "font-size": 13, "font-weight": 700, text: r.name.slice(0, 20) }));
-      const sub = r.kind === "network" ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region}` : `${r.kind.toUpperCase()} · ${r.size || "standard"}`;
-      g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: pal.inkSub, "font-size": 11, text: sub.slice(0, 28) }));
-      const rate = r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state;
-      g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? pal.plum : pal.okColor, "font-size": 11, "font-weight": 600, text: rate }));
-      svg.appendChild(g);
-    });
-  };
-  if (edgeNodes.length) placeRow(edgeNodes, 40, pal.fillCard, pal.orange);
+  if (edgeNodes.length) _placeTopologyProjectRow(svg, edgeNodes, 40, { colW, svgW, fill: pal.fillCard, borderColor: pal.orange, pal, posMap });
   if (vpcs.length) {
-    placeRow(vpcs, vpcY + 26, pal.fillVpc, pal.plum);
+    _placeTopologyProjectRow(svg, vpcs, vpcY + 26, { colW, svgW, fill: pal.fillVpc, borderColor: pal.plum, pal, posMap });
   } else {
     const gx = Math.floor((svgW - 260) / 2);
     svg.appendChild(svgEl("rect", { x: gx, y: vpcY + 28, width: 260, height: 58, rx: 9, fill: pal.fillVpc, stroke: pal.strokeMuted, "stroke-dasharray": "5 3" }));
     svg.appendChild(svgEl("text", { x: gx + 130, y: vpcY + 61, "text-anchor": "middle", fill: pal.inkSub, "font-size": 12, text: "Default Project Isolation (no custom VPC)" }));
     posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
   }
-  placeRow(workloads, wlY + 28, pal.fillCard, pal.strokeMuted);
+  _placeTopologyProjectRow(svg, workloads, wlY + 28, { colW, svgW, fill: pal.fillCard, borderColor: pal.strokeMuted, pal, posMap });
 
   const defaultVpcPos = vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc;
   _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos, wlY, pal });
