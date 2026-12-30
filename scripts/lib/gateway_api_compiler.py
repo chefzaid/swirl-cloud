@@ -149,6 +149,26 @@ def compile_http_exposure(
     }
 
 
+def _validate_l4_route_inputs(protocol: str, external_port: int, service_port: int, allowed_source_cidrs: list[str] | None) -> tuple[str, int, int, list[str]]:
+    proto = str(protocol).upper()
+    if proto not in ("TCP", "UDP"):
+        raise GatewayApiError(f"Unsupported L4 protocol {protocol!r}; expected TCP or UDP")
+    if isinstance(external_port, bool) or isinstance(service_port, bool):
+        raise GatewayApiError("Ports must be integers in 1..65535")
+    ext_p, svc_p = int(external_port), int(service_port)
+    if not (1 <= ext_p <= 65535) or not (1 <= svc_p <= 65535):
+        raise GatewayApiError("Ports must be in 1..65535")
+    if ext_p in RESERVED_HTTP_PORTS:
+        raise GatewayApiError(f"Port {ext_p} is reserved for HTTP/HTTPS web gateways")
+    if allowed_source_cidrs is not None and not isinstance(allowed_source_cidrs, (list, tuple)):
+        raise GatewayApiError("allowed_source_cidrs must be a list of CIDRs")
+    parsed_cidrs = [
+        str(cv.validate_cidr(raw, label="allowed_source_cidr", error_cls=GatewayApiError))
+        for raw in (allowed_source_cidrs or [])
+    ]
+    return proto, ext_p, svc_p, parsed_cidrs
+
+
 def compile_l4_route(
     *,
     name: str,
@@ -167,24 +187,7 @@ def compile_l4_route(
     service_name = _slug(service_name, "service_name")
     gateway_name = _slug(gateway_name, "gateway_name")
     gateway_namespace = _slug(gateway_namespace, "gateway_namespace")
-    proto = str(protocol).upper()
-    if proto not in ("TCP", "UDP"):
-        raise GatewayApiError(f"Unsupported L4 protocol {protocol!r}; expected TCP or UDP")
-    if isinstance(external_port, bool) or isinstance(service_port, bool):
-        raise GatewayApiError("Ports must be integers in 1..65535")
-    ext_p = int(external_port)
-    svc_p = int(service_port)
-    if not (1 <= ext_p <= 65535) or not (1 <= svc_p <= 65535):
-        raise GatewayApiError("Ports must be in 1..65535")
-    if ext_p in RESERVED_HTTP_PORTS:
-        raise GatewayApiError(f"Port {ext_p} is reserved for HTTP/HTTPS web gateways")
-
-    if allowed_source_cidrs is not None and not isinstance(allowed_source_cidrs, (list, tuple)):
-        raise GatewayApiError("allowed_source_cidrs must be a list of CIDRs")
-    parsed_cidrs = [
-        str(cv.validate_cidr(raw, label="allowed_source_cidr", error_cls=GatewayApiError))
-        for raw in (allowed_source_cidrs or [])
-    ]
+    proto, ext_p, svc_p, parsed_cidrs = _validate_l4_route_inputs(protocol, external_port, service_port, allowed_source_cidrs)
 
     kind = "TCPRoute" if proto == "TCP" else "UDPRoute"
     section = f"{proto.lower()}-{ext_p}"
