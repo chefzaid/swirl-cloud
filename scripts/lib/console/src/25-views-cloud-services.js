@@ -923,6 +923,30 @@ function _renderMarketplaceImportCard(container) {
   container.appendChild(cardBox(cardHeader("Import Existing App (Docker Compose / Heroku Procfile / app.json -> swirl-app.yaml)", null, cellPill("Auto-Maps Add-Ons & Vault Secrets")), wrap));
 }
 
+function _renderContractGitlabOnboardBar(previewSlot, appNameIn, res) {
+  if (!state.me || !state.me.live_gitlab) return;
+  const glProjSel = el("select", { style: "max-width:300px" }, optEl("", "Loading GitLab projects…"));
+  apiGet("/v1/live/gitlab/projects").then((gp) => {
+    glProjSel.textContent = "";
+    (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
+  }).catch(() => {});
+  previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
+    el("div", null, cellStrong("Live GitLab Onboarding MR"), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
+    el("div", { class: "check-row" }, glProjSel, btnSm("Open GitLab MR", async () => {
+      try {
+        const mr = await apiRequest("POST", "/v1/live/gitlab/onboard-mr", {
+          project: glProjSel.value, app_name: appNameIn.value.trim(), swirl_app_yaml: res.swirl_app_yaml, gitlab_ci_yaml: res.gitlab_ci_yaml,
+        });
+        toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+        openModal(`GitLab Onboarding MR !${mr.iid} Opened`, el("div", null,
+          callout(`Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.`, "ok"),
+          codeBox(mr.webUrl),
+        ), [btnSm("Copy MR URL", () => copyText(mr.webUrl, "MR URL")), btn(t("close"), closeModal)]);
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary")),
+  ));
+}
+
 function _renderMarketplaceContractStudio(slot, rtData) {
   const runtimes = rtData.runtimes || {};
   const rtKeys = Object.keys(runtimes);
@@ -970,28 +994,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
         previewSlot.appendChild(el("div", { class: `callout ${res.eol_status === "eol" ? "err" : "ok"}`, style: "margin-top:12px" },
           el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
         ));
-        if (state.me && state.me.live_gitlab) {
-          const glProjSel = el("select", { style: "max-width:300px" }, optEl("", "Loading GitLab projects…"));
-          apiGet("/v1/live/gitlab/projects").then((gp) => {
-            glProjSel.textContent = "";
-            (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
-          }).catch(() => {});
-          previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
-            el("div", null, cellStrong("Live GitLab Onboarding MR"), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
-            el("div", { class: "check-row" }, glProjSel, btnSm("Open GitLab MR", async () => {
-              try {
-                const mr = await apiRequest("POST", "/v1/live/gitlab/onboard-mr", {
-                  project: glProjSel.value, app_name: appNameIn.value.trim(), swirl_app_yaml: res.swirl_app_yaml, gitlab_ci_yaml: res.gitlab_ci_yaml,
-                });
-                toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-                openModal(`GitLab Onboarding MR !${mr.iid} Opened`, el("div", null,
-                  callout(`Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.`, "ok"),
-                  codeBox(mr.webUrl),
-                ), [btnSm("Copy MR URL", () => copyText(mr.webUrl, "MR URL")), btn(t("close"), closeModal)]);
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-primary")),
-          ));
-        }
+        _renderContractGitlabOnboardBar(previewSlot, appNameIn, res);
         previewSlot.appendChild(el("div", { class: "grid-2" },
           el("div", null, el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
           el("div", null, el("div", { class: "code-header" }, cellStrong(".gitlab-ci.yml"), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))), codeBox(res.gitlab_ci_yaml)),
