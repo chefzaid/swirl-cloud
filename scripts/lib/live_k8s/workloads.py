@@ -174,26 +174,12 @@ class WorkloadsMixin:
         statefulsets, daemonsets = self._summarize_sts_and_ds(sts_raw.get("items") or [], ds_raw.get("items") or [])
         return {"available": True, "deployments": deployments, "statefulSets": statefulsets, "daemonSets": daemonsets, "pods": pods}
 
-    def list_cronjobs(self, *, namespace: str | None = None) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "in-cluster credentials not mounted", "cronJobs": []}
-        if namespace:
-            ns = _valid_name(namespace, "namespace")
-            if ns not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
-            cj_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/cronjobs")
-            job_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/jobs")
-        else:
-            cj_raw = self._request("GET", "/apis/batch/v1/cronjobs")
-            job_raw = self._request("GET", "/apis/batch/v1/jobs")
-
-        # Index most recent Job status per CronJob (ownerReference or manual trigger label)
+    @staticmethod
+    def _summarize_cronjob_jobs(items: list[dict[str, Any]]) -> tuple[dict[tuple[str, str], dict[str, Any]], list[dict[str, Any]]]:
+        """Index most recent Job status per CronJob (ownerReference or manual trigger label)."""
         recent_jobs: dict[tuple[str, str], dict[str, Any]] = {}
         all_jobs: list[dict[str, Any]] = []
-        for j in sorted(
-            job_raw.get("items") or [],
-            key=lambda o: (o.get("metadata") or {}).get("creationTimestamp", ""),
-        ):
+        for j in sorted(items, key=lambda o: (o.get("metadata") or {}).get("creationTimestamp", "")):
             meta = j.get("metadata") or {}
             j_ns = meta.get("namespace", "")
             if j_ns not in READABLE_NAMESPACES:
@@ -213,7 +199,7 @@ class WorkloadsMixin:
                 jstatus = "Failed"
             else:
                 jstatus = "Pending"
-            j_entry = {
+            all_jobs.append({
                 "namespace": j_ns,
                 "name": meta.get("name", ""),
                 "cronJob": owner_name,
@@ -221,8 +207,7 @@ class WorkloadsMixin:
                 "startTime": st.get("startTime", ""),
                 "completionTime": st.get("completionTime", ""),
                 "createdAt": meta.get("creationTimestamp", ""),
-            }
-            all_jobs.append(j_entry)
+            })
             if owner_name:
                 recent_jobs[(j_ns, owner_name)] = {
                     "jobName": meta.get("name", ""),
@@ -230,7 +215,23 @@ class WorkloadsMixin:
                     "startTime": st.get("startTime", ""),
                     "completionTime": st.get("completionTime", ""),
                 }
+        all_jobs.reverse()
+        return recent_jobs, all_jobs
 
+    def list_cronjobs(self, *, namespace: str | None = None) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "in-cluster credentials not mounted", "cronJobs": []}
+        if namespace:
+            ns = _valid_name(namespace, "namespace")
+            if ns not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+            cj_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/cronjobs")
+            job_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/jobs")
+        else:
+            cj_raw = self._request("GET", "/apis/batch/v1/cronjobs")
+            job_raw = self._request("GET", "/apis/batch/v1/jobs")
+
+        recent_jobs, all_jobs = self._summarize_cronjob_jobs(job_raw.get("items") or [])
         cronjobs = []
         for cj in cj_raw.get("items") or []:
             meta = cj.get("metadata") or {}
@@ -252,7 +253,6 @@ class WorkloadsMixin:
                 "canTrigger": c_ns in ("infra", "apps", "apps-int", "apps-uat", "corp"),
             })
         cronjobs.sort(key=lambda x: (x["namespace"], x["name"]))
-        all_jobs.reverse()
         return {"available": True, "cronJobs": cronjobs, "count": len(cronjobs), "recentJobs": all_jobs[:50]}
 
     @staticmethod
