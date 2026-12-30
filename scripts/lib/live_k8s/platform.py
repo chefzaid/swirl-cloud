@@ -786,44 +786,7 @@ class PlatformMixin:
         except Exception:
             pass
 
-    def _search_workloads_and_services(self, match_fn, hits: list[dict[str, Any]]) -> None:
-        try:
-            wl = self.list_workloads()
-            for d in wl.get("deployments") or []:
-                dns, dnm = str(d.get("namespace") or ""), str(d.get("name") or "")
-                if match_fn(f"deployment {dns} {dnm}"):
-                    hits.append({
-                        "kind": "Deployment", "namespace": dns, "name": dnm,
-                        "status": f"{d.get('readyReplicas', 0)}/{d.get('replicas', 0)}",
-                        "detail": (d.get("images") or [""])[0],
-                    })
-            for p in wl.get("pods") or []:
-                pns, pnm = str(p.get("namespace") or ""), str(p.get("name") or "")
-                if match_fn(f"pod {pns} {pnm} {p.get('phase', '')}"):
-                    hits.append({
-                        "kind": "Pod", "namespace": pns, "name": pnm,
-                        "status": str(p.get("phase") or "Unknown"),
-                        "detail": f"restarts={p.get('restarts', 0)} ready={p.get('ready', False)}",
-                    })
-            for s in wl.get("statefulSets") or []:
-                sns, snm = str(s.get("namespace") or ""), str(s.get("name") or "")
-                if match_fn(f"statefulset {sns} {snm}"):
-                    hits.append({
-                        "kind": "StatefulSet", "namespace": sns, "name": snm,
-                        "status": f"{s.get('readyReplicas', 0)}/{s.get('replicas', 0)}",
-                        "detail": (s.get("images") or [""])[0],
-                    })
-            for ds in wl.get("daemonSets") or []:
-                dns, dnm = str(ds.get("namespace") or ""), str(ds.get("name") or "")
-                if match_fn(f"daemonset {dns} {dnm}"):
-                    hits.append({
-                        "kind": "DaemonSet", "namespace": dns, "name": dnm,
-                        "status": f"{ds.get('ready', 0)}/{ds.get('desired', 0)}",
-                        "detail": (ds.get("images") or [""])[0],
-                    })
-        except Exception:
-            pass
-
+    def _search_cronjobs_and_services(self, match_fn, hits: list[dict[str, Any]]) -> None:
         try:
             for cj in self.list_cronjobs().get("cronJobs") or []:
                 cns, cnm = str(cj.get("namespace") or ""), str(cj.get("name") or "")
@@ -847,6 +810,34 @@ class PlatformMixin:
                     })
         except Exception:
             pass
+
+    def _search_workloads_and_services(self, match_fn, hits: list[dict[str, Any]]) -> None:
+        try:
+            wl = self.list_workloads()
+            for list_key, kind, token, r_key, t_key in (
+                ("deployments", "Deployment", "deployment", "readyReplicas", "replicas"),
+                ("statefulSets", "StatefulSet", "statefulset", "readyReplicas", "replicas"),
+                ("daemonSets", "DaemonSet", "daemonset", "ready", "desired"),
+            ):
+                for item in wl.get(list_key) or []:
+                    ins, inm = str(item.get("namespace") or ""), str(item.get("name") or "")
+                    if match_fn(f"{token} {ins} {inm}"):
+                        hits.append({
+                            "kind": kind, "namespace": ins, "name": inm,
+                            "status": f"{item.get(r_key, 0)}/{item.get(t_key, 0)}",
+                            "detail": (item.get("images") or [""])[0],
+                        })
+            for p in wl.get("pods") or []:
+                pns, pnm = str(p.get("namespace") or ""), str(p.get("name") or "")
+                if match_fn(f"pod {pns} {pnm} {p.get('phase', '')}"):
+                    hits.append({
+                        "kind": "Pod", "namespace": pns, "name": pnm,
+                        "status": str(p.get("phase") or "Unknown"),
+                        "detail": f"restarts={p.get('restarts', 0)} ready={p.get('ready', False)}",
+                    })
+        except Exception:
+            pass
+        self._search_cronjobs_and_services(match_fn, hits)
 
     def _search_storage_and_secrets(self, match_fn, hits: list[dict[str, Any]]) -> None:
         try:
