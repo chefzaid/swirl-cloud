@@ -181,31 +181,7 @@ class ApiGatewayEnforcer:
         self._lock = threading.Lock()
         self._windows: dict[str, list[float]] = {}
 
-    def evaluate_request(
-        self,
-        *,
-        org_id: str,
-        project_id: str,
-        api_name: str,
-        raw_api_key: str,
-        method: str,
-        path: str,
-        body: dict | None = None,
-    ) -> dict:
-        """Authenticate consumer key, enforce isolated RPM + monthly quota, and validate OpenAPI."""
-        key_hash = _hash_key(raw_api_key)
-        row = self.plane.conn.execute(
-            """SELECT * FROM api_gateway_consumers
-                WHERE key_hash=? AND org_id=? AND project_id=? AND api_name=?""",
-            (key_hash, org_id, project_id, api_name),
-        ).fetchone()
-        if row is None or row["revoked_at"] is not None:
-            return {"allowed": False, "status": 401, "reason": "Invalid or revoked API consumer key"}
-
-        allowed_paths = json.loads(row["allowed_paths_json"])
-        if "*" not in allowed_paths and path not in allowed_paths:
-            return {"allowed": False, "status": 403, "reason": f"Consumer not permitted on path {path!r}"}
-
+    def _check_and_consume_quota(self, row, method: str, path: str, body: dict | None) -> dict:
         cid = row["id"]
         now = float(self._clock())
         with self._lock:
@@ -257,6 +233,33 @@ class ApiGatewayEnforcer:
                 "consumer_name": row["consumer_name"],
                 "quota_remaining": remaining,
             }
+
+    def evaluate_request(
+        self,
+        *,
+        org_id: str,
+        project_id: str,
+        api_name: str,
+        raw_api_key: str,
+        method: str,
+        path: str,
+        body: dict | None = None,
+    ) -> dict:
+        """Authenticate consumer key, enforce isolated RPM + monthly quota, and validate OpenAPI."""
+        key_hash = _hash_key(raw_api_key)
+        row = self.plane.conn.execute(
+            """SELECT * FROM api_gateway_consumers
+                WHERE key_hash=? AND org_id=? AND project_id=? AND api_name=?""",
+            (key_hash, org_id, project_id, api_name),
+        ).fetchone()
+        if row is None or row["revoked_at"] is not None:
+            return {"allowed": False, "status": 401, "reason": "Invalid or revoked API consumer key"}
+
+        allowed_paths = json.loads(row["allowed_paths_json"])
+        if "*" not in allowed_paths and path not in allowed_paths:
+            return {"allowed": False, "status": 403, "reason": f"Consumer not permitted on path {path!r}"}
+
+        return self._check_and_consume_quota(row, method, path, body)
 
 
 def render_gateway_manifests(
