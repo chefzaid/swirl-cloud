@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 _ENV_SECRET_KEY_RE = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
 _ENV_BENIGN_KEY_RE = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
@@ -23,13 +23,8 @@ class SecurityMixin:
         items = []
         synced = failed = stale24 = 0
         stores: set[str] = set()
-        for es in (raw.get("items") or []):
+        for ns, es in _iter_readable_items(raw, namespace):
             meta = es.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if namespace and ns != namespace:
-                continue
             spec = es.get("spec") or {}
             st = es.get("status") or {}
             store_ref = (spec.get("secretStoreRef") or {}).get("name") or "default"
@@ -216,13 +211,8 @@ class SecurityMixin:
             return err
         sa_map: dict[tuple[str, str], dict[str, Any]] = {}
         pods_total = default_automount = custom_automount = token_disabled = 0
-        for p in (raw.get("items") or []):
+        for ns, p in _iter_readable_items(raw, ns_filter):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if ns_filter and ns != ns_filter:
-                continue
             spec = p.get("spec") or {}
             sa = str(spec.get("serviceAccountName") or spec.get("serviceAccount") or "default")
             automount = spec.get("automountServiceAccountToken")
@@ -390,10 +380,7 @@ class SecurityMixin:
         by_path: dict[str, list[str]] = {}
         stores: set[str] = set()
         ready_cnt = 0
-        for item in (es_raw.get("items") or []):
-            ns = str((item.get("metadata") or {}).get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
+        for ns, item in _iter_readable_items(es_raw):
             rec, store_label = self._extract_externalsecret_record(ns, item)
             stores.add(store_label)
             if rec["ready"]:
