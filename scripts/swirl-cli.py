@@ -826,6 +826,66 @@ def _run_remote_org(args, base, org_q):
     raise ValueError(f"Unsupported org action: {args.action!r}")
 
 
+def _q(val):
+    return quote(str(val), safe="")
+
+
+def _build_live_json_request(act, args):
+    """Map simple JSON-returning live CLI actions to (method, path, query, payload) or None."""
+    if act == "exec":
+        payload = {"command": shlex.split(args.cmd)}
+        if args.container:
+            payload["container"] = args.container
+        if args.jit_grant_id:
+            payload["jit_grant_id"] = args.jit_grant_id
+        return ("POST", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}/exec", None, payload)
+    if act == "silence-create":
+        payload = {"alertname": args.alertname, "durationMinutes": args.duration_minutes, "comment": args.comment}
+        if args.namespace:
+            payload["namespace"] = args.namespace
+        return ("POST", "/v1/live/alerts/silences", None, payload)
+    simple = {
+        "workload-inspect": lambda: ("GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.kind)}/{_q(args.name)}", None, None),
+        "pod-detail": lambda: ("GET", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}/detail", None, None),
+        "delete-pod": lambda: ("DELETE", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}", None, None),
+        "restart": lambda: ("POST", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/restart", None, {}),
+        "scale": lambda: ("POST", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/scale", None, {"replicas": args.replicas}),
+        "app-timeline": lambda: ("GET", f"/v1/live/apps/{_q(args.application)}/timeline", None, None),
+        "argocd-details": lambda: ("GET", f"/v1/live/argocd/applications/{_q(args.application)}/details", None, None),
+        "trigger-cronjob": lambda: ("POST", f"/v1/live/cronjobs/{_q(args.namespace)}/{_q(args.name)}/trigger", None, {}),
+        "sync-secret": lambda: ("POST", f"/v1/live/externalsecrets/{_q(args.namespace)}/{_q(args.name)}/sync", None, {}),
+        "route-trace": lambda: ("GET", "/v1/live/routing/trace", {"namespace": args.namespace, "host": args.host, "service": args.service}, None),
+        "trends": lambda: ("GET", "/v1/live/metrics/trends", {"window": args.window}, None),
+        "promql": lambda: ("GET", "/v1/live/prometheus/query", {"query": args.query, "mode": "range" if args.is_range else "instant", "window": args.window}, None),
+        "db-restore": lambda: ("POST", "/v1/live/backups/database-restore", None, {"engine": args.engine, "database": args.database, "mode": args.mode}),
+        "silence-expire": lambda: ("DELETE", f"/v1/live/alerts/silences/{_q(args.silence_id)}", None, None),
+        "audit": lambda: ("GET", "/v1/live/audit", {"limit": args.limit, "action": args.action_prefix}, None),
+        "events": lambda: ("GET", "/v1/live/events", {"namespace": args.namespace, "type": args.event_type, "limit": args.limit}, None),
+        "pipeline-jobs": lambda: ("GET", f"/v1/live/gitlab/pipelines/{args.project_id}/{args.pipeline_id}/jobs", None, None),
+        "trigger-pipeline": lambda: ("POST", f"/v1/live/gitlab/projects/{args.project_id}/pipeline", None, {"ref": args.ref}),
+        "registry-tags": lambda: ("GET", f"/v1/live/gitlab/registry/{args.project_id}/{args.repository_id}/tags", None, None),
+        "iam-sessions": lambda: ("GET", f"/v1/live/iam/users/{_q(args.user_id)}/sessions", None, None),
+        "iam-logout": lambda: ("POST", f"/v1/live/iam/users/{_q(args.user_id)}/logout", None, {}),
+        "pod-metrics": lambda: ("GET", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}/metrics?window={_q(args.window)}", None, None),
+        "top": lambda: ("GET", f"/v1/live/metrics/top?limit={args.limit}", None, None),
+        "traffic": lambda: ("GET", f"/v1/live/routing/traffic?window={_q(args.window)}", None, None),
+        "search": lambda: ("GET", f"/v1/live/search?q={_q(args.query)}&limit={args.limit}", None, None),
+        "env-power": lambda: ("POST", "/v1/live/apps/sleep-env", None, {"namespace": args.namespace, "action": args.power_action}),
+        "rollout": lambda: ("GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/rollout", None, None),
+        "chargeback": lambda: ("GET", f"/v1/live/finops/chargeback?monthlyEur={args.monthly_eur}", None, None),
+        "check-host": lambda: ("GET", f"/v1/live/routing/check?host={_q(args.host)}", None, None),
+        "argocd-sync-outofsync": lambda: ("POST", "/v1/live/argocd/sync-outofsync", None, {"dryRun": bool(args.dry_run), "includeUnknown": bool(args.include_unknown)}),
+        "dep-errors": lambda: ("GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/errors?tail={args.tail}&previous={'true' if args.previous else 'false'}", None, None),
+        "dep-history": lambda: ("GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/history", None, None),
+        "dep-rollback": lambda: ("POST", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/rollback", None, {"revision": args.revision}),
+        "blast-radius": lambda: ("GET", f"/v1/live/topology/blast-radius?namespace={_q(args.namespace)}" + (f"&service={_q(args.service)}" if args.service else ""), None, None),
+        "slow-endpoints": lambda: ("GET", f"/v1/live/routing/slow-endpoints?window={_q(args.window)}", None, None),
+        "finops-savings": lambda: ("GET", f"/v1/live/finops/savings-summary?monthlyEur={args.monthly_eur}", None, None),
+    }
+    builder = simple.get(act)
+    return builder() if builder is not None else None
+
+
 def _run_remote_live(args, base):
     act = args.action
     if act in _LIVE_GET_ROUTES:
@@ -837,55 +897,34 @@ def _run_remote_live(args, base):
             sys.stdout.write(_md if (_md.endswith("\n") or not _md) else _md + "\n")
             return 0
         return _print_json(_res)
-    if act == "workload-inspect":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.kind, safe='')}/{quote(args.name, safe='')}"))
+    spec = _build_live_json_request(act, args)
+    if spec is not None:
+        method, path, query, payload = spec
+        return _print_json(_remote_request(base, method, path, query=query, payload=payload))
     if act == "deployment-logs":
         res = _remote_request(
-            base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/logs",
+            base, "GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/logs",
             query={"tail": args.tail, "previous": "true" if args.previous else None},
         )
         if args.raw:
             print(res.get("logs", ""))
             return 0
         return _print_json(res)
-    if act == "pod-detail":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/detail"))
-    if act == "delete-pod":
-        return _print_json(_remote_request(base, "DELETE", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}"))
     if act == "logs":
         res = _remote_request(
-            base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/logs",
+            base, "GET", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}/logs",
             query={"tail": args.tail, "container": args.container, "previous": "true" if args.previous else None},
         )
         if args.raw:
             print(res.get("logs", ""), end="" if str(res.get("logs", "")).endswith("\n") else "\n")
             return 0
         return _print_json(res)
-    if act == "exec":
-        payload = {"command": shlex.split(args.cmd)}
-        if args.container:
-            payload["container"] = args.container
-        if args.jit_grant_id:
-            payload["jit_grant_id"] = args.jit_grant_id
-        return _print_json(_remote_request(base, "POST", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/exec", payload=payload))
-    if act == "restart":
-        return _print_json(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/restart", payload={}))
-    if act == "scale":
-        return _print_json(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/scale", payload={"replicas": args.replicas}))
-    if act == "app-timeline":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/apps/{quote(args.application, safe='')}/timeline"))
-    if act == "argocd-details":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/argocd/applications/{quote(args.application, safe='')}/details"))
-    if act == "trigger-cronjob":
-        return _print_json(_remote_request(base, "POST", f"/v1/live/cronjobs/{quote(args.namespace, safe='')}/{quote(args.name, safe='')}/trigger", payload={}))
-    if act == "sync-secret":
-        return _print_json(_remote_request(base, "POST", f"/v1/live/externalsecrets/{quote(args.namespace, safe='')}/{quote(args.name, safe='')}/sync", payload={}))
-    if act == "route-trace":
-        return _print_json(_remote_request(base, "GET", "/v1/live/routing/trace", query={"namespace": args.namespace, "host": args.host, "service": args.service}))
-    if act == "trends":
-        return _print_json(_remote_request(base, "GET", "/v1/live/metrics/trends", query={"window": args.window}))
-    if act == "promql":
-        return _print_json(_remote_request(base, "GET", "/v1/live/prometheus/query", query={"query": args.query, "mode": "range" if args.is_range else "instant", "window": args.window}))
+    if act == "job-trace":
+        res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
+        if args.raw:
+            print(res.get("trace", ""))
+            return 0
+        return _print_json(res)
     if act == "db-creds":
         res = _remote_request(base, "POST", "/v1/live/db-access/issue", payload={"role": args.role})
         if args.export_env:
@@ -900,59 +939,6 @@ def _run_remote_live(args, base):
             ]))
             return 0
         return _print_json(res)
-    if act == "db-restore":
-        return _print_json(_remote_request(
-            base, "POST", "/v1/live/backups/database-restore",
-            payload={"engine": args.engine, "database": args.database, "mode": args.mode},
-        ))
-    if act == "silence-create":
-        payload = {"alertname": args.alertname, "durationMinutes": args.duration_minutes, "comment": args.comment}
-        if args.namespace:
-            payload["namespace"] = args.namespace
-        return _print_json(_remote_request(base, "POST", "/v1/live/alerts/silences", payload=payload))
-    if act == "silence-expire":
-        return _print_json(_remote_request(base, "DELETE", f"/v1/live/alerts/silences/{quote(args.silence_id, safe='')}"))
-    if act == "audit":
-        return _print_json(_remote_request(base, "GET", "/v1/live/audit", query={"limit": args.limit, "action": args.action_prefix}))
-    if act == "events":
-        return _print_json(_remote_request(base, "GET", "/v1/live/events", query={"namespace": args.namespace, "type": args.event_type, "limit": args.limit}))
-    if act == "pipeline-jobs":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/gitlab/pipelines/{args.project_id}/{args.pipeline_id}/jobs"))
-    if act == "trigger-pipeline":
-        return _print_json(_remote_request(base, "POST", f"/v1/live/gitlab/projects/{args.project_id}/pipeline", payload={"ref": args.ref}))
-    if act == "job-trace":
-        res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
-        if args.raw:
-            print(res.get("trace", ""))
-            return 0
-        return _print_json(res)
-    if act == "registry-tags":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/gitlab/registry/{args.project_id}/{args.repository_id}/tags"))
-    if act == "iam-sessions":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/sessions"))
-    if act == "iam-logout":
-        return _print_json(_remote_request(base, "POST", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/logout", payload={}))
-    if act == "pod-metrics":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/metrics?window={quote(args.window, safe='')}"))
-    if act == "top":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/metrics/top?limit={args.limit}"))
-    if act == "traffic":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/routing/traffic?window={quote(args.window, safe='')}"))
-    if act == "search":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/search?q={quote(args.query, safe='')}&limit={args.limit}"))
-    if act == "env-power":
-        return _print_json(_remote_request(base, "POST", "/v1/live/apps/sleep-env", payload={"namespace": args.namespace, "action": args.power_action}))
-    if act == "rollout":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollout"))
-    if act == "chargeback":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/finops/chargeback?monthlyEur={args.monthly_eur}"))
-    if act == "check-host":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/routing/check?host={quote(args.host, safe='')}"))
-    if act == "argocd-sync-outofsync":
-        return _print_json(_remote_request(base, "POST", "/v1/live/argocd/sync-outofsync", payload={"dryRun": bool(args.dry_run), "includeUnknown": bool(args.include_unknown)}))
-    if act == "dep-errors":
-        q_err = f"?tail={args.tail}&previous={'true' if args.previous else 'false'}"
-        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/errors{q_err}"))
     if act == "audit-pack":
         res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
         out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
@@ -968,17 +954,6 @@ def _run_remote_live(args, base):
             sys.stdout.write(res_pm.get("markdown") or "")
             return 0
         return _print_json(res_pm)
-    if act == "dep-history":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/history"))
-    if act == "dep-rollback":
-        return _print_json(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollback", payload={"revision": args.revision}))
-    if act == "blast-radius":
-        q = f"?namespace={quote(args.namespace, safe='')}" + (f"&service={quote(args.service, safe='')}" if args.service else "")
-        return _print_json(_remote_request(base, "GET", f"/v1/live/topology/blast-radius{q}"))
-    if act == "slow-endpoints":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/routing/slow-endpoints?window={quote(args.window, safe='')}"))
-    if act == "finops-savings":
-        return _print_json(_remote_request(base, "GET", f"/v1/live/finops/savings-summary?monthlyEur={args.monthly_eur}"))
     if act == "diagnostics":
         res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
         payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
