@@ -328,6 +328,44 @@ def _pg_literal(val: object, col_name: str) -> str:
     return lit
 
 
+def _export_table_rows_sql(
+    conn: sqlite3.Connection,
+    table: str,
+    canonical_table_cols: list[dict],
+) -> tuple[list[str], int, str | None]:
+    col_info = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
+    cols = [c[1] for c in col_info]
+    canonical_cols = {c["name"] for c in canonical_table_cols}
+    unknown_cols = sorted(set(cols) - canonical_cols)
+    if unknown_cols:
+        raise SchemaMigrationError(f"Unknown columns in {table}: {', '.join(unknown_cols)}")
+
+    order_cols = [c[1] for c in sorted((c for c in col_info if c[5] > 0), key=lambda x: x[5])]
+    order_clause = ", ".join(f'"{c}"' for c in order_cols) if order_cols else "rowid"
+    rows = conn.execute(
+        f'SELECT {", ".join(f"\"{c}\"" for c in cols)} FROM "{table}" ORDER BY {order_clause}'
+    ).fetchall()
+    if not rows:
+        return [], 0, None
+
+    col_list = ", ".join(f'"{c}"' for c in cols)
+    out = [f"-- Table: {table} ({len(rows)} rows)"]
+    for row in rows:
+        vals = ", ".join(_pg_literal(row[c], c) for c in cols)
+        out.append(f'INSERT INTO "{table}" ({col_list}) VALUES ({vals}) ON CONFLICT DO NOTHING;')
+    out.append("")
+
+    serial_reset = None
+    if len(order_cols) == 1 and order_cols[0] == "id":
+        id_col = next(c for c in col_info if c[1] == "id")
+        if str(id_col[2]).upper() == "INTEGER":
+            serial_reset = (
+                f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                f"COALESCE((SELECT MAX(id) FROM \"{table}\"), 1), true);"
+            )
+    return out, len(rows), serial_reset
+
+
 def export_sqlite_to_pg_sql(
     sqlite_db_path: str | pathlib.Path,
     *,
@@ -354,9 +392,10 @@ def export_sqlite_to_pg_sql(
                 f"Unknown SQLite tables not present in canonical schema: {', '.join(unknown_tables)}"
             )
 
+        digest = schema_sha256()
         lines: list[str] = [
             "-- Swirl Cloud SQLite -> PostgreSQL 16+ deterministic migration dump",
-            f"-- Schema SHA-256: {schema_sha256()}",
+            f"-- Schema SHA-256: {digest}",
             "BEGIN;",
             "",
         ]
@@ -365,53 +404,21 @@ def export_sqlite_to_pg_sql(
 
         row_counts: dict[str, int] = {}
         serial_resets: list[str] = []
-
         for table in TABLE_EXPORT_ORDER:
             if table not in present_tables:
                 row_counts[table] = 0
                 continue
-            col_info = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
-            cols = [c[1] for c in col_info]
-            canonical_cols = {c["name"] for c in canonical[table]}
-            unknown_cols = sorted(set(cols) - canonical_cols)
-            if unknown_cols:
-                raise SchemaMigrationError(
-                    f"Unknown columns in {table}: {', '.join(unknown_cols)}"
-                )
-
-            order_cols = [c[1] for c in sorted((c for c in col_info if c[5] > 0), key=lambda x: x[5])]
-            order_clause = ", ".join(f'"{c}"' for c in order_cols) if order_cols else "rowid"
-            rows = conn.execute(
-                f'SELECT {", ".join(f"\"{c}\"" for c in cols)} FROM "{table}" ORDER BY {order_clause}'
-            ).fetchall()
-            row_counts[table] = len(rows)
-            if not rows:
-                continue
-
-            col_list = ", ".join(f'"{c}"' for c in cols)
-            lines.append(f"-- Table: {table} ({len(rows)} rows)")
-            for row in rows:
-                vals = ", ".join(_pg_literal(row[c], c) for c in cols)
-                lines.append(
-                    f'INSERT INTO "{table}" ({col_list}) VALUES ({vals}) ON CONFLICT DO NOTHING;'
-                )
-            lines.append("")
-
-            # Check for BIGSERIAL id column (SQLite INTEGER PRIMARY KEY AUTOINCREMENT)
-            if len(order_cols) == 1 and order_cols[0] == "id":
-                id_col = next(c for c in col_info if c[1] == "id")
-                if str(id_col[2]).upper() == "INTEGER":
-                    serial_resets.append(
-                        f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
-                        f"COALESCE((SELECT MAX(id) FROM \"{table}\"), 1), true);"
-                    )
+            tbl_lines, count, reset_sql = _export_table_rows_sql(conn, table, canonical[table])
+            row_counts[table] = count
+            lines.extend(tbl_lines)
+            if reset_sql:
+                serial_resets.append(reset_sql)
 
         if serial_resets:
             lines.append("-- Synchronize BIGSERIAL sequences")
             lines.extend(serial_resets)
             lines.append("")
 
-        digest = schema_sha256()
         lines.append(
             "INSERT INTO swirl_cloud_schema_migrations (version, schema_sha256) "
             f"VALUES ('v1-sqlite-export', '{digest}') ON CONFLICT (version) DO NOTHING;"
