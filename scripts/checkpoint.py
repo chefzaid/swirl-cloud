@@ -450,18 +450,7 @@ def execute_rollback(plan, timeout=900, resume_argocd=False):
     return plan
 
 
-def rollback(args):
-    validate_checkpoint_id(args.id)
-    if args.apply and args.confirm != args.id:
-        raise SystemExit(f"--apply requires --confirm {args.id} to prevent accidental live rollbacks.")
-    if not 30 <= args.timeout <= 7200:
-        raise SystemExit("--timeout must be between 30 and 7200 seconds")
-    plan = plan_rollback(args.id, set(args.namespace or []))
-    if args.apply:
-        plan = execute_rollback(plan, timeout=args.timeout, resume_argocd=args.resume_argocd)
-    if args.format == "json":
-        print(json.dumps(plan, indent=2, sort_keys=True))
-        return
+def _print_rollback_plan(plan):
     mode = "Rolled back" if plan["applied"] else "Dry-run rollback plan for"
     print(f"{mode} checkpoint {plan['checkpoint']} ({len(plan['volumes'])} volume(s), {len(plan['workloads'])} workload(s)).")
     for vol in plan["volumes"]:
@@ -479,6 +468,21 @@ def rollback(args):
     elif not plan.get("resumedArgocd") and plan.get("pausedArgocdApps"):
         print("Argo CD automated sync remains paused on: " + ", ".join(plan["pausedArgocdApps"])
               + " (revert Git first, then re-enable automated sync).")
+
+
+def rollback(args):
+    validate_checkpoint_id(args.id)
+    if args.apply and args.confirm != args.id:
+        raise SystemExit(f"--apply requires --confirm {args.id} to prevent accidental live rollbacks.")
+    if not 30 <= args.timeout <= 7200:
+        raise SystemExit("--timeout must be between 30 and 7200 seconds")
+    plan = plan_rollback(args.id, set(args.namespace or []))
+    if args.apply:
+        plan = execute_rollback(plan, timeout=args.timeout, resume_argocd=args.resume_argocd)
+    if args.format == "json":
+        print(json.dumps(plan, indent=2, sort_keys=True))
+        return
+    _print_rollback_plan(plan)
 
 
 def main():
