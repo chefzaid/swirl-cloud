@@ -125,6 +125,37 @@ def _sample_resource(kind: str) -> dict:
     }
 
 
+def _check_vm_invariants(docs: list[dict]) -> list[str]:
+    failures: list[str] = []
+    vm = next((d for d in docs if d["kind"] == "VirtualMachine"), None)
+    vols = (vm or {}).get("spec", {}).get("template", {}).get("spec", {}).get("volumes", [])
+    ci = next((v.get("cloudInitNoCloud", {}).get("userData", "") for v in vols if "cloudInitNoCloud" in v), "")
+    if "ssh_pwauth: false" not in ci.lower():
+        failures.append("vm: cloud-init must disable ssh_pwauth")
+    # A bootable root disk: a CDI DataVolume cloned from a golden-image DataSource.
+    dvts = (vm or {}).get("spec", {}).get("dataVolumeTemplates", [])
+    root_dv = next((t for t in dvts if t.get("spec", {}).get("sourceRef", {}).get("kind") == "DataSource"), None)
+    if not root_dv or not any(v.get("dataVolume", {}).get("name") == root_dv["metadata"]["name"] for v in vols):
+        failures.append("vm: root disk must be a DataVolume cloned from a golden-image DataSource")
+    return failures
+
+
+def _check_valkey_invariants(docs: list[dict]) -> list[str]:
+    failures: list[str] = []
+    sts = next((d for d in docs if d["kind"] == "StatefulSet"), None)
+    pod_spec = (sts or {}).get("spec", {}).get("template", {}).get("spec", {})
+    if pod_spec.get("automountServiceAccountToken") is not False:
+        failures.append("valkey: StatefulSet must disable automountServiceAccountToken")
+    if not pod_spec.get("securityContext", {}).get("runAsNonRoot"):
+        failures.append("valkey: StatefulSet must set runAsNonRoot=True")
+    containers = pod_spec.get("containers") or []
+    if not containers or "@sha256:" not in str(containers[0].get("image", "")):
+        failures.append("valkey: StatefulSet container must pin a digest-immutable image")
+    if not any(m.get("mountPath") == "/data" for m in (containers[0].get("volumeMounts") or [] if containers else [])):
+        failures.append("valkey: StatefulSet container must mount /data volume")
+    return failures
+
+
 def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
     failures: list[str] = []
     for doc in docs:
@@ -140,16 +171,7 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
         if not subnet or not subnet["spec"].get("private"):
             failures.append("network: Kube-OVN Subnet must set spec.private=True")
     elif kind == "vm":
-        vm = next((d for d in docs if d["kind"] == "VirtualMachine"), None)
-        vols = (vm or {}).get("spec", {}).get("template", {}).get("spec", {}).get("volumes", [])
-        ci = next((v.get("cloudInitNoCloud", {}).get("userData", "") for v in vols if "cloudInitNoCloud" in v), "")
-        if "ssh_pwauth: false" not in ci.lower():
-            failures.append("vm: cloud-init must disable ssh_pwauth")
-        # A bootable root disk: a CDI DataVolume cloned from a golden-image DataSource.
-        dvts = (vm or {}).get("spec", {}).get("dataVolumeTemplates", [])
-        root_dv = next((t for t in dvts if t.get("spec", {}).get("sourceRef", {}).get("kind") == "DataSource"), None)
-        if not root_dv or not any(v.get("dataVolume", {}).get("name") == root_dv["metadata"]["name"] for v in vols):
-            failures.append("vm: root disk must be a DataVolume cloned from a golden-image DataSource")
+        failures.extend(_check_vm_invariants(docs))
     elif kind == "postgres":
         pg = next((d for d in docs if d["kind"] == "Cluster"), None)
         spec = (pg or {}).get("spec", {})
@@ -159,17 +181,7 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
         if int(spec.get("postgresUID") or 0) <= 0 or int(spec.get("postgresGID") or 0) <= 0 or seccomp != "RuntimeDefault":
             failures.append("postgres: CNPG Cluster missing non-root UID/GID or RuntimeDefault seccomp hardening")
     elif kind == "valkey":
-        sts = next((d for d in docs if d["kind"] == "StatefulSet"), None)
-        pod_spec = (sts or {}).get("spec", {}).get("template", {}).get("spec", {})
-        if pod_spec.get("automountServiceAccountToken") is not False:
-            failures.append("valkey: StatefulSet must disable automountServiceAccountToken")
-        if not pod_spec.get("securityContext", {}).get("runAsNonRoot"):
-            failures.append("valkey: StatefulSet must set runAsNonRoot=True")
-        containers = pod_spec.get("containers") or []
-        if not containers or "@sha256:" not in str(containers[0].get("image", "")):
-            failures.append("valkey: StatefulSet container must pin a digest-immutable image")
-        if not any(m.get("mountPath") == "/data" for m in (containers[0].get("volumeMounts") or [] if containers else [])):
-            failures.append("valkey: StatefulSet container must mount /data volume")
+        failures.extend(_check_valkey_invariants(docs))
     elif kind == "public_ip":
         eip = next((d for d in docs if d["kind"] == "OvnEip"), None)
         ann = (eip or {}).get("metadata", {}).get("annotations", {})
