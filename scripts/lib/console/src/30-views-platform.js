@@ -1760,367 +1760,328 @@ async function renderSecurityTrust(container) {
 }
 
 /* ---------- Dev Workspaces, Gateway Edge Rules & Scheduled CronJobs Studio ---------- */
-function renderDevStudio(container) {
-  container.appendChild(pageHeader(t("navDevStudio"), t("devStudioDesc"), "overview", []));
-  const tabs = [
-    ["workspaces", "Cloud Dev Workspaces (code-server)"],
-    ["edge", "Gateway Edge Rules (Traefik)"],
-    ["jobs", "Scheduled CronJobs & Alerts"],
-    ["clones", "GDPR Env Clone Planner"],
-    ["exec", "Audited Pod Shell / Logs & Prod JIT"],
-    ["runners", "Disposable CI Runners & Debug SSH"],
-    ["api-explorer", "Live OpenAPI Explorer"],
-  ];
-  container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
-    el("button", {
-      class: `filter-pill${state.devTab === id ? " active" : ""}`,
-      type: "button",
-      text: lbl,
-      onclick: () => { state.devTab = id; renderView(); },
-    })
-  )));
+function _renderDevTabWorkspaces(container, errSlot, outSlot) {
+  const devIn = el("input", { type: "text", value: ((state.me && state.me.actor) || "dev").split("@")[0].replace(/[^a-z0-9-]/gi, "-").toLowerCase() });
+  const repoIn = el("input", { type: "text", value: "https://git.example.eu/acme/storefront.git" });
+  const sizeSel = el("select", null,
+    optEl("small", "small (2 vCPU / 4 GiB / 20 GiB)"),
+    el("option", { value: "medium", text: "medium (4 vCPU / 8 GiB / 50 GiB)", selected: "selected" }),
+    optEl("large", "large (8 vCPU / 16 GiB / 100 GiB)"),
+  );
+  const idleIn = el("input", { type: "number", value: "30", min: "5", max: "480" });
+  const runWorkspace = async (applyLive) => {
+    errSlot.textContent = "";
+    outSlot.textContent = "";
+    try {
+      const r = await apiRequest("POST", `${scopeBase()}/workspaces/compile`, {
+        developer: devIn.value.trim(), repo_url: repoIn.value.trim(),
+        size: sizeSel.value, idle_timeout_minutes: Number(idleIn.value) || 30, apply: Boolean(applyLive),
+      });
+      outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+        cardHeader(`Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests"))),
+        codeBox(r.yaml),
+      ));
+      toast(r.applied ? `Cloud Dev Workspace applied live (${r.applied_count} objects)` : "Cloud Dev Workspace manifests compiled", "ok");
+    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+  };
+  container.appendChild(cardBox(
+    cardHeader("PSS-Restricted Cloud Dev Workspace Compiler", null, cellPill("Keycloak OIDC · Idle Auto-Stop", "ok")),
+    errSlot,
+    formRow(formField("Developer Slug", devIn), formField("Workspace Size", sizeSel), formField("Idle Auto-Stop (minutes)", idleIn)),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Git Repository HTTPS URL" }), repoIn),
+    pageActions(btn("Compile Dev Workspace Manifests", () => runWorkspace(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => runWorkspace(true))),
+  ));
+  container.appendChild(outSlot);
+}
 
-  const errSlot = el("div");
-  const outSlot = el("div");
-
-  if (state.devTab === "workspaces") {
-    const devIn = el("input", { type: "text", value: ((state.me && state.me.actor) || "dev").split("@")[0].replace(/[^a-z0-9-]/gi, "-").toLowerCase() });
-    const repoIn = el("input", { type: "text", value: "https://git.example.eu/acme/storefront.git" });
-    const sizeSel = el("select", null,
-      optEl("small", "small (2 vCPU / 4 GiB / 20 GiB)"),
-      el("option", { value: "medium", text: "medium (4 vCPU / 8 GiB / 50 GiB)", selected: "selected" }),
-      optEl("large", "large (8 vCPU / 16 GiB / 100 GiB)"),
-    );
-    const idleIn = el("input", { type: "number", value: "30", min: "5", max: "480" });
-    const runWorkspace = async (applyLive) => {
+function _renderDevTabEdge(container, errSlot, outSlot) {
+  const appIn = el("input", { type: "text", value: `${state.project}-web` });
+  const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => optEl(x, x)));
+  const nsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
+  const ipIn = el("input", { type: "text", value: "198.51.100.0/24", placeholder: "Optional CIDRs (comma-separated)" });
+  const avgIn = el("input", { type: "number", value: "100" });
+  const burstIn = el("input", { type: "number", value: "200" });
+  const staffCb = el("input", { type: "checkbox" });
+  const liveSlot = el("div");
+  const isLive = Boolean(state.me && state.me.live_k8s);
+  const loadManagedMiddlewares = async () => {
+    if (!isLive) return;
+    liveSlot.textContent = "";
+    try {
+      const items = (await apiRequest("GET", `/v1/live/apply/middleware?namespace=${encodeURIComponent(nsSel.value)}`)).items || [];
+      liveSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+        cardHeader(`Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
+        items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
+          cellMono(m.name), (m.specKeys || []).join(", ") || "—", formatDate(m.createdAt),
+          btn("Delete Live", async () => {
+            try {
+              await apiRequest("DELETE", `/v1/live/apply/middleware/${encodeURIComponent(m.namespace)}/${encodeURIComponent(m.name)}`);
+              toast(`Deleted live Middleware ${m.namespace}/${m.name}`, "ok");
+              loadManagedMiddlewares();
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-danger"),
+        ])) : cardSub(`No console-managed Traefik Middlewares in ${nsSel.value} yet.`),
+      ));
+    } catch (e) { liveSlot.appendChild(renderActionableError(e)); }
+  };
+  nsSel.onchange = loadManagedMiddlewares;
+  container.appendChild(cardBox(
+    cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")),
+    errSlot,
+    formRow(formField("App Name", appIn), formField("Environment", envSel), formField("Live Cluster Namespace", nsSel), formField("IP Allowlist CIDRs", ipIn)),
+    formRow(formField("Rate Limit Average (/s)", avgIn), formField("Rate Limit Burst", burstIn)),
+    el("label", { class: "check-row", style: "margin-bottom:10px" }, staffCb, el("span", { text: "Require Keycloak staff sign-in gate (oauth2-proxy-staff)" })),
+    btn("Compile Traefik Middlewares", async () => {
       errSlot.textContent = "";
       outSlot.textContent = "";
       try {
-        const r = await apiRequest("POST", `${scopeBase()}/workspaces/compile`, {
-          developer: devIn.value.trim(),
-          repo_url: repoIn.value.trim(),
-          size: sizeSel.value,
-          idle_timeout_minutes: Number(idleIn.value) || 30,
-          apply: Boolean(applyLive),
+        const cidrs = ipIn.value.split(",").map((s) => s.trim()).filter(Boolean);
+        const r = await apiRequest("POST", `${scopeBase()}/edge-rules/compile`, {
+          app_name: appIn.value.trim(), namespace: nsSel.value, env: envSel.value,
+          ip_allowlist: cidrs.length ? cidrs : null,
+          rate_limit: { average: Number(avgIn.value) || 100, burst: Number(burstIn.value) || 200, period: "1s" },
+          staff_gate: staffCb.checked ? true : null,
+        });
+        const middlewares = (r.manifests || []).filter((d) => d && d.kind === "Middleware");
+        const actions = [btnSm("Copy YAML", () => copyText(r.yaml, "Edge rules YAML"))];
+        if (isLive && middlewares.length) {
+          actions.push(btnSm(`Apply ${middlewares.length} Live to ${nsSel.value}`, async () => {
+            try {
+              const results = [];
+              for (const mw of middlewares) {
+                const applied = await apiRequest("POST", "/v1/live/apply/middleware", { namespace: nsSel.value, manifest: mw });
+                results.push(`${applied.action} ${applied.namespace}/${applied.name}`);
+              }
+              toast(`Applied live: ${results.join(", ")}`, "ok");
+              loadManagedMiddlewares();
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-primary"));
+        }
+        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+          cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
+          codeBox(r.yaml || JSON.stringify(r, null, 2)),
+        ));
+        toast("Gateway edge rules compiled", "ok");
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ));
+  container.appendChild(outSlot);
+  container.appendChild(liveSlot);
+  loadManagedMiddlewares();
+}
+
+function _renderDevTabClones(container, errSlot, outSlot) {
+  const srcSel = el("select", null, ...["uat", "int", "prod"].map((x) => optEl(x, x)));
+  const cnameIn = el("input", { type: "text", value: "mr-42" });
+  const ttlIn = el("input", { type: "number", value: "7", min: "1", max: "30" });
+  const anonIn = el("input", { type: "text", placeholder: "Required if cloning from prod (e.g. sql/anonymize-pii.sql)" });
+  container.appendChild(cardBox(
+    cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")),
+    errSlot,
+    formRow(formField("Source Environment", srcSel), formField("Clone Name", cnameIn), formField("TTL Days (1-30)", ttlIn)),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Anonymization SQL Path (GDPR Art. 5(1)(c) — mandatory for prod)" }), anonIn),
+    btn("Build Environment Clone Plan", async () => {
+      errSlot.textContent = "";
+      outSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/clones/plan`, {
+          source_env: srcSel.value, clone_name: cnameIn.value.trim(),
+          ttl_days: Number(ttlIn.value) || 7, anonymize_sql_path: anonIn.value.trim() || null,
         });
         outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          cardHeader(`Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests"))),
-          codeBox(r.yaml),
+          cardHeader(`Clone Plan: ${r.target_namespace} (expires ${r.expires_at})`, null, cellPill(r.clone_hostname)),
+          codeBox(JSON.stringify(r, null, 2)),
         ));
-        toast(r.applied ? `Cloud Dev Workspace applied live (${r.applied_count} objects)` : "Cloud Dev Workspace manifests compiled", "ok");
+        toast("Environment clone plan generated", "ok");
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    };
-    container.appendChild(cardBox(cardHeader("PSS-Restricted Cloud Dev Workspace Compiler", null, cellPill("Keycloak OIDC · Idle Auto-Stop", "ok")), errSlot, formRow(formField("Developer Slug", devIn), formField("Workspace Size", sizeSel), formField("Idle Auto-Stop (minutes)", idleIn)), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Git Repository HTTPS URL" }), repoIn), pageActions(btn("Compile Dev Workspace Manifests", () => runWorkspace(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => runWorkspace(true)))), outSlot);
-    return;
-  }
+    }, "btn btn-primary"),
+  ));
+  container.appendChild(outSlot);
+}
 
-  if (state.devTab === "edge") {
-    const appIn = el("input", { type: "text", value: `${state.project}-web` });
-    const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => optEl(x, x)));
-    const nsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
-    const ipIn = el("input", { type: "text", value: "198.51.100.0/24", placeholder: "Optional CIDRs (comma-separated)" });
-    const avgIn = el("input", { type: "number", value: "100" });
-    const burstIn = el("input", { type: "number", value: "200" });
-    const staffCb = el("input", { type: "checkbox" });
-    const liveSlot = el("div");
-    const isLive = Boolean(state.me && state.me.live_k8s);
-    const loadManagedMiddlewares = async () => {
-      if (!isLive) return;
-      liveSlot.textContent = "";
+function _renderDevTabExec(container, errSlot, outSlot) {
+  const actSel = el("select", null, ...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
+  const envSel = el("select", null, ...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
+  const tgtIn = el("input", { type: "text", value: `${state.project}-web` });
+  const dbCb = el("input", { type: "checkbox" });
+  const persCb = el("input", { type: "checkbox" });
+  const granteeIn = el("input", { type: "text", placeholder: "developer@example.eu (must differ from approver)" });
+  const reasonIn = el("input", { type: "text", value: "Investigate prod latency spike (INC-402)" });
+  const jitTtlIn = el("input", { type: "number", value: "60", min: "5", max: "240" });
+  let lastJitGrant = null;
+  const jitOut = el("div");
+
+  container.appendChild(cardBox(
+    cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")),
+    formRow(formField("Grantee Identity", granteeIn), formField("Reason / Incident ID", reasonIn), formField("TTL Minutes (5-240)", jitTtlIn)),
+    btnSm("Issue Prod JIT Grant", async () => {
+      jitOut.textContent = "";
       try {
-        const res = await apiRequest("GET", `/v1/live/apply/middleware?namespace=${encodeURIComponent(nsSel.value)}`);
-        const items = res.items || [];
-        liveSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          cardHeader(`Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
-          items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
-            cellMono(m.name),
-            (m.specKeys || []).join(", ") || "—",
-            formatDate(m.createdAt),
-            btn("Delete Live", async () => {
-                try {
-                  await apiRequest("DELETE", `/v1/live/apply/middleware/${encodeURIComponent(m.namespace)}/${encodeURIComponent(m.name)}`);
-                  toast(`Deleted live Middleware ${m.namespace}/${m.name}`, "ok");
-                  loadManagedMiddlewares();
-                } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-danger"),
-          ])) : cardSub(`No console-managed Traefik Middlewares in ${nsSel.value} yet.`),
-        ));
-      } catch (e) { liveSlot.appendChild(renderActionableError(e)); }
-    };
-    nsSel.onchange = loadManagedMiddlewares;
-    container.appendChild(cardBox(cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")), errSlot, formRow(formField("App Name", appIn), formField("Environment", envSel), formField("Live Cluster Namespace", nsSel), formField("IP Allowlist CIDRs", ipIn)), formRow(formField("Rate Limit Average (/s)", avgIn), formField("Rate Limit Burst", burstIn)), el("label", { class: "check-row", style: "margin-bottom:10px" }, staffCb, el("span", { text: "Require Keycloak staff sign-in gate (oauth2-proxy-staff)" })), btn("Compile Traefik Middlewares", async () => {
-          errSlot.textContent = "";
-          outSlot.textContent = "";
-          try {
-            const cidrs = ipIn.value.split(",").map((s) => s.trim()).filter(Boolean);
-            const r = await apiRequest("POST", `${scopeBase()}/edge-rules/compile`, {
-              app_name: appIn.value.trim(),
-              namespace: nsSel.value,
-              env: envSel.value,
-              ip_allowlist: cidrs.length ? cidrs : null,
-              rate_limit: { average: Number(avgIn.value) || 100, burst: Number(burstIn.value) || 200, period: "1s" },
-              staff_gate: staffCb.checked ? true : null,
-            });
-            const middlewares = (r.manifests || []).filter((d) => d && d.kind === "Middleware");
-            const actions = [
-              btnSm("Copy YAML", () => copyText(r.yaml, "Edge rules YAML")),
-            ];
-            if (isLive && middlewares.length) {
-              actions.push(btnSm(`Apply ${middlewares.length} Live to ${nsSel.value}`, async () => {
-                  try {
-                    const results = [];
-                    for (const mw of middlewares) {
-                      const applied = await apiRequest("POST", "/v1/live/apply/middleware", { namespace: nsSel.value, manifest: mw });
-                      results.push(`${applied.action} ${applied.namespace}/${applied.name}`);
-                    }
-                    toast(`Applied live: ${results.join(", ")}`, "ok");
-                    loadManagedMiddlewares();
-                  } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-sm btn-primary"));
-            }
-            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-              cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
-              codeBox(r.yaml || JSON.stringify(r, null, 2)),
-            ));
-            toast("Gateway edge rules compiled", "ok");
-          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary")), outSlot, liveSlot);
-    loadManagedMiddlewares();
-    return;
-  }
-
-  // Tab 4: GDPR-Safe Temporary Environment Clone Planner
-  if (state.devTab === "clones") {
-    const srcSel = el("select", null, ...["uat", "int", "prod"].map((x) => optEl(x, x)));
-    const cnameIn = el("input", { type: "text", value: "mr-42" });
-    const ttlIn = el("input", { type: "number", value: "7", min: "1", max: "30" });
-    const anonIn = el("input", { type: "text", placeholder: "Required if cloning from prod (e.g. sql/anonymize-pii.sql)" });
-    container.appendChild(cardBox(cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")), errSlot, formRow(formField("Source Environment", srcSel), formField("Clone Name", cnameIn), formField("TTL Days (1-30)", ttlIn)), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Anonymization SQL Path (GDPR Art. 5(1)(c) — mandatory for prod)" }), anonIn), btn("Build Environment Clone Plan", async () => {
-          errSlot.textContent = "";
-          outSlot.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/clones/plan`, {
-              source_env: srcSel.value,
-              clone_name: cnameIn.value.trim(),
-              ttl_days: Number(ttlIn.value) || 7,
-              anonymize_sql_path: anonIn.value.trim() || null,
-            });
-            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-              cardHeader(`Clone Plan: ${r.target_namespace} (expires ${r.expires_at})`, null, cellPill(r.clone_hostname)),
-              codeBox(JSON.stringify(r, null, 2)),
-            ));
-            toast("Environment clone plan generated", "ok");
-          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary")), outSlot);
-    return;
-  }
-
-  // Tab 5: Audited Pod Logs / Shell / Port-Forward & Production JIT Broker
-  if (state.devTab === "exec") {
-    const actSel = el("select", null, ...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
-    const envSel = el("select", null, ...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
-    const tgtIn = el("input", { type: "text", value: `${state.project}-web` });
-    const dbCb = el("input", { type: "checkbox" });
-    const persCb = el("input", { type: "checkbox" });
-    const granteeIn = el("input", { type: "text", placeholder: "developer@example.eu (must differ from approver)" });
-    const reasonIn = el("input", { type: "text", value: "Investigate prod latency spike (INC-402)" });
-    const jitTtlIn = el("input", { type: "number", value: "60", min: "5", max: "240" });
-    let lastJitGrant = null;
-    const jitOut = el("div");
-
-    container.appendChild(cardBox(cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")), formRow(formField("Grantee Identity", granteeIn), formField("Reason / Incident ID", reasonIn), formField("TTL Minutes (5-240)", jitTtlIn)), btnSm("Issue Prod JIT Grant", async () => {
-          jitOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/exec/jit-grant`, {
-              grantee: granteeIn.value.trim(),
-              reason: reasonIn.value.trim(),
-              ttl_minutes: Number(jitTtlIn.value) || 60,
-            });
-            lastJitGrant = r.grant;
-            jitOut.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}` }));
-            toast(`Issued prod JIT grant ${r.grant.grant_id}`, "ok");
-          } catch (e) { jitOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"), jitOut));
-
-    container.appendChild(cardBox(cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")), errSlot, formRow(formField("Action", actSel), formField("Environment", envSel), formField("Target App / DB", tgtIn)), el("div", { class: "check-row", style: "margin-bottom:10px" },
-        el("label", { class: "check-row" }, dbCb, el("span", { text: "Target is a database" })),
-        el("label", { class: "check-row" }, persCb, el("span", { text: "Using personal short-lived DB login" })),
-      ), btn("Authorize Session & Generate CLI Command", async () => {
-          errSlot.textContent = "";
-          outSlot.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/exec/session`, {
-              action: actSel.value,
-              env: envSel.value,
-              target: tgtIn.value.trim(),
-              is_database: dbCb.checked,
-              personal_db_login: persCb.checked,
-              jit_grant: envSel.value === "prod" ? lastJitGrant : null,
-            });
-            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-              cardHeader(`Session Authorized: ${r.session.session_id}`, null, btnSm("Copy Command", () => copyText(r.cli, "Session CLI"))),
-              codeBox(r.cli),
-            ));
-            toast(`Authorized ${r.session.action} session ${r.session.session_id}`, "ok");
-          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary")), outSlot);
-    return;
-  }
-
-  // Tab 7: Live Zero-CDN Interactive OpenAPI Explorer
-  if (state.devTab === "api-explorer") {
-    const expCard = el("div", { class: "card", text: t("loading") });
-    container.appendChild(expCard);
-    apiGet("/openapi.json").then((spec) => {
-      expCard.textContent = "";
-      const paths = (spec && spec.paths) || {};
-      const entries = [];
-      for (const [p, ops] of Object.entries(paths)) {
-        for (const [m, meta] of Object.entries(ops || {})) {
-          entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" });
-        }
-      }
-      entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-      const mSel = el("select", { style: "max-width:120px" },
-        optEl("", `All (${entries.length})`),
-        ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm)),
-      );
-      const qIn = el("input", { type: "search", placeholder: "Search path or summary (e.g. /v1/live/)…", style: "max-width:260px" });
-      let domFilter = "all";
-      const domPills = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
-      const tblSlot = el("div");
-      const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
-
-      function openTryGetModal(pathTemplate) {
-        const paramNames = Array.from(pathTemplate.matchAll(/\{([^}]+)\}/g)).map((m) => m[1]);
-        const paramInputs = {};
-        const paramRow = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" });
-        for (const pn of paramNames) {
-          const defVal = pn === "namespace" ? "apps" : "";
-          const inp = el("input", { type: "text", class: "mono", placeholder: pn, value: defVal, style: "max-width:160px" });
-          paramInputs[pn] = inp;
-          paramRow.appendChild(el("label", { style: "display:flex;flex-direction:column;font-size:11px;gap:2px" }, pn, inp));
-        }
-        const metaBar = el("div", { class: "card-sub mono", style: "margin-bottom:6px", text: "Ready" });
-        const resSlot = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto", text: paramNames.length ? "Fill path parameter(s) above and click Run GET." : "Executing live GET…" });
-        async function execGet() {
-          let resolved = pathTemplate;
-          for (const pn of paramNames) {
-            const v = (paramInputs[pn].value || "").trim();
-            if (!v) { metaBar.textContent = `Missing required parameter: ${pn}`; return; }
-            resolved = resolved.replace(`{${pn}}`, encodeURIComponent(v));
-          }
-          metaBar.textContent = `GET ${resolved} …`;
-          resSlot.textContent = "Executing live GET…";
-          const t0 = performance.now();
-          try {
-            const out = await apiGet(resolved);
-            const txt = JSON.stringify(out, null, 2);
-            const ms = Math.round(performance.now() - t0);
-            metaBar.textContent = `HTTP 200 · ${ms} ms · ${(txt.length / 1024).toFixed(1)} KiB · ${resolved}`;
-            resSlot.textContent = txt;
-          } catch (err) {
-            const ms = Math.round(performance.now() - t0);
-            metaBar.textContent = `HTTP ${err.status || "error"} · ${ms} ms · ${resolved}`;
-            resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
-          }
-        }
-        const modalBody = el("div", null,
-          paramNames.length ? el("div", { style: "display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap" }, paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null,
-          metaBar,
-          resSlot,
-        );
-        openModal(`Live API Explorer — GET ${pathTemplate}`, modalBody, [
-          btnSm("Copy JSON", () => copyText(resSlot.textContent, pathTemplate)),
-          btn(t("close"), closeModal),
-        ]);
-        if (!paramNames.length) execGet();
-      }
-
-      function paintApi() {
-        const mf = mSel.value;
-        const q = qIn.value.trim().toLowerCase();
-        domPills.textContent = "";
-        for (const [did, dlbl] of [
-          ["all", `All (${entries.length})`],
-          ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`],
-          ["security", "Security / IAM / Vault"],
-          ["compliance", "Compliance / Audit"],
-          ["mutations", "Mutations (POST/PATCH/DEL)"],
-        ]) {
-          domPills.appendChild(el("button", {
-            class: `filter-pill${domFilter === did ? " active" : ""}`,
-            type: "button",
-            text: dlbl,
-            onclick: () => { domFilter = did; paintApi(); },
-          }));
-        }
-        const rows = entries.filter((e) => {
-          if (mf && e.method !== mf) return false;
-          if (domFilter === "live" && !e.path.startsWith("/v1/live/")) return false;
-          if (domFilter === "security" && !/(iam|vault|security|cert|networkpolic|routing\/check)/i.test(e.path)) return false;
-          if (domFilter === "compliance" && !/(compliance|audit|oscal|transparency|dr\/|postmortem)/i.test(e.path)) return false;
-          if (domFilter === "mutations" && e.method === "GET") return false;
-          if (q && !`${e.method} ${e.path} ${e.summary}`.toLowerCase().includes(q)) return false;
-          return true;
+        const r = await apiRequest("POST", `${scopeBase()}/exec/jit-grant`, { grantee: granteeIn.value.trim(), reason: reasonIn.value.trim(), ttl_minutes: Number(jitTtlIn.value) || 60 });
+        lastJitGrant = r.grant;
+        jitOut.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}` }));
+        toast(`Issued prod JIT grant ${r.grant.grant_id}`, "ok");
+      } catch (e) { jitOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    jitOut,
+  ));
+  container.appendChild(cardBox(
+    cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")),
+    errSlot,
+    formRow(formField("Action", actSel), formField("Environment", envSel), formField("Target App / DB", tgtIn)),
+    el("div", { class: "check-row", style: "margin-bottom:10px" },
+      el("label", { class: "check-row" }, dbCb, el("span", { text: "Target is a database" })),
+      el("label", { class: "check-row" }, persCb, el("span", { text: "Using personal short-lived DB login" })),
+    ),
+    btn("Authorize Session & Generate CLI Command", async () => {
+      errSlot.textContent = "";
+      outSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/exec/session`, {
+          action: actSel.value, env: envSel.value, target: tgtIn.value.trim(),
+          is_database: dbCb.checked, personal_db_login: persCb.checked, jit_grant: envSel.value === "prod" ? lastJitGrant : null,
         });
-        tblSlot.textContent = "";
-        tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 150).map((e) => {
-          const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
-          return [
-            el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
-            cellMonoMd(e.path, true),
-            el("span", { style: "font-size:12.5px", text: e.summary }),
-            pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => openTryGetModal(e.path), "btn btn-sm btn-primary") : null),
-          ];
-        })) : cardSub("No matching OpenAPI endpoints."));
+        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+          cardHeader(`Session Authorized: ${r.session.session_id}`, null, btnSm("Copy Command", () => copyText(r.cli, "Session CLI"))),
+          codeBox(r.cli),
+        ));
+        toast(`Authorized ${r.session.action} session ${r.session.session_id}`, "ok");
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ));
+  container.appendChild(outSlot);
+}
+
+function _openDevApiTryGetModal(pathTemplate) {
+  const paramNames = Array.from(pathTemplate.matchAll(/\{([^}]+)\}/g)).map((m) => m[1]);
+  const paramInputs = {};
+  const paramRow = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" });
+  for (const pn of paramNames) {
+    const inp = el("input", { type: "text", class: "mono", placeholder: pn, value: pn === "namespace" ? "apps" : "", style: "max-width:160px" });
+    paramInputs[pn] = inp;
+    paramRow.appendChild(el("label", { style: "display:flex;flex-direction:column;font-size:11px;gap:2px" }, pn, inp));
+  }
+  const metaBar = el("div", { class: "card-sub mono", style: "margin-bottom:6px", text: "Ready" });
+  const resSlot = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto", text: paramNames.length ? "Fill path parameter(s) above and click Run GET." : "Executing live GET…" });
+  async function execGet() {
+    let resolved = pathTemplate;
+    for (const pn of paramNames) {
+      const v = (paramInputs[pn].value || "").trim();
+      if (!v) { metaBar.textContent = `Missing required parameter: ${pn}`; return; }
+      resolved = resolved.replace(`{${pn}}`, encodeURIComponent(v));
+    }
+    metaBar.textContent = `GET ${resolved} …`;
+    resSlot.textContent = "Executing live GET…";
+    const t0 = performance.now();
+    try {
+      const txt = JSON.stringify(await apiGet(resolved), null, 2);
+      metaBar.textContent = `HTTP 200 · ${Math.round(performance.now() - t0)} ms · ${(txt.length / 1024).toFixed(1)} KiB · ${resolved}`;
+      resSlot.textContent = txt;
+    } catch (err) {
+      metaBar.textContent = `HTTP ${err.status || "error"} · ${Math.round(performance.now() - t0)} ms · ${resolved}`;
+      resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
+    }
+  }
+  openModal(`Live API Explorer — GET ${pathTemplate}`, el("div", null,
+    paramNames.length ? el("div", { style: "display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap" }, paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null,
+    metaBar, resSlot,
+  ), [btnSm("Copy JSON", () => copyText(resSlot.textContent, pathTemplate)), btn(t("close"), closeModal)]);
+  if (!paramNames.length) execGet();
+}
+
+function _renderDevTabApiExplorer(container) {
+  const expCard = el("div", { class: "card", text: t("loading") });
+  container.appendChild(expCard);
+  apiGet("/openapi.json").then((spec) => {
+    expCard.textContent = "";
+    const paths = (spec && spec.paths) || {};
+    const entries = [];
+    for (const [p, ops] of Object.entries(paths)) {
+      for (const [m, meta] of Object.entries(ops || {})) entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" });
+    }
+    entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+    const mSel = el("select", { style: "max-width:120px" }, optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm)));
+    const qIn = el("input", { type: "search", placeholder: "Search path or summary (e.g. /v1/live/)…", style: "max-width:260px" });
+    let domFilter = "all";
+    const domPills = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+    const tblSlot = el("div");
+    const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
+    function paintApi() {
+      const mf = mSel.value;
+      const q = qIn.value.trim().toLowerCase();
+      domPills.textContent = "";
+      for (const [did, dlbl] of [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]]) {
+        domPills.appendChild(el("button", { class: `filter-pill${domFilter === did ? " active" : ""}`, type: "button", text: dlbl, onclick: () => { domFilter = did; paintApi(); } }));
       }
-      mSel.addEventListener("change", paintApi);
-      qIn.addEventListener("input", paintApi);
-      paintApi();
-      expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(mSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))), btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")))));
-      expCard.appendChild(domPills);
-      expCard.appendChild(tblSlot);
-    }).catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
-    return;
-  }
+      const rows = entries.filter((e) => {
+        if (mf && e.method !== mf) return false;
+        if (domFilter === "live" && !e.path.startsWith("/v1/live/")) return false;
+        if (domFilter === "security" && !/(iam|vault|security|cert|networkpolic|routing\/check)/i.test(e.path)) return false;
+        if (domFilter === "compliance" && !/(compliance|audit|oscal|transparency|dr\/|postmortem)/i.test(e.path)) return false;
+        if (domFilter === "mutations" && e.method === "GET") return false;
+        return !q || `${e.method} ${e.path} ${e.summary}`.toLowerCase().includes(q);
+      });
+      tblSlot.textContent = "";
+      tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 150).map((e) => {
+        const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
+        return [
+          el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
+          cellMonoMd(e.path, true),
+          el("span", { style: "font-size:12.5px", text: e.summary }),
+          pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => _openDevApiTryGetModal(e.path), "btn btn-sm btn-primary") : null),
+        ];
+      })) : cardSub("No matching OpenAPI endpoints."));
+    }
+    mSel.addEventListener("change", paintApi);
+    qIn.addEventListener("input", paintApi);
+    paintApi();
+    expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(
+      mSel, qIn,
+      btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
+      btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")),
+    )));
+    expCard.appendChild(domPills);
+    expCard.appendChild(tblSlot);
+  }).catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
+}
 
-  // Tab 6: Disposable KubeVirt CI Runners & Audited Debug SSH
-  if (state.devTab === "runners") {
-    const lblIn = el("input", { type: "text", value: "swirl-2x8-arm64" });
-    const runners = state.resources.filter((r) => r.kind === "runner");
-    container.appendChild(cardBox(cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, pageActions(btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")), el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch CI Runner", onclick: () => openCreateView("runner") }))), el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py)." }), errSlot, formRow(formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn), el("div", { class: "field", style: "justify-content:flex-end" },
-          btnSm("Resolve Runner Size & Arch", async () => {
-              errSlot.textContent = "";
-              outSlot.textContent = "";
-              try {
-                const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() });
-                outSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM` }));
-              } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-            }),
-        )), outSlot, runners.length ? el("div", { style: "margin-top:12px" }, buildTable(["Runner", "Size", "Region", "State", "Debug SSH"],
-        runners.map((rn) => [
-          cellStrong(rn.name),
-          cellMono(rn.size),
-          rn.region,
-          statusPill(rn.actual_state),
-          btnSm("Grant 30m Debug SSH", async () => {
-              try {
-                const g = await apiRequest("POST", `${scopeBase()}/runners/${encodeURIComponent(rn.id)}/debug-ssh`, { ttl_minutes: 30 });
-                openModal(`Audited CI Runner Debug SSH — ${rn.name}`, el("div", null,
-                  callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"),
-                  codeBox(g.grant.command_hint),
-                ), [
-                  el("button", { class: "btn btn-sm", type: "button", text: "Copy SSH Command", onclick: () => copyText(g.grant.command_hint, "SSH debug command") }),
-                  btn(t("close"), closeModal),
-                ]);
-              } catch (e) { toast(e.message, "err"); }
-            }),
-        ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No disposable CI runners provisioned in this project yet." })));
-    return;
-  }
+function _renderDevTabRunners(container, errSlot, outSlot) {
+  const lblIn = el("input", { type: "text", value: "swirl-2x8-arm64" });
+  const runners = state.resources.filter((r) => r.kind === "runner");
+  container.appendChild(cardBox(
+    cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, pageActions(
+      btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")),
+      btnSm("+ Launch CI Runner", () => openCreateView("runner"), "btn btn-primary btn-sm"),
+    )),
+    el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py)." }),
+    errSlot,
+    formRow(formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn), el("div", { class: "field", style: "justify-content:flex-end" },
+      btnSm("Resolve Runner Size & Arch", async () => {
+        errSlot.textContent = "";
+        outSlot.textContent = "";
+        try {
+          const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() });
+          outSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM` }));
+        } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+      }),
+    )),
+    outSlot,
+    runners.length ? el("div", { style: "margin-top:12px" }, buildTable(["Runner", "Size", "Region", "State", "Debug SSH"], runners.map((rn) => [
+      cellStrong(rn.name), cellMono(rn.size), rn.region, statusPill(rn.actual_state),
+      btnSm("Grant 30m Debug SSH", async () => {
+        try {
+          const g = await apiRequest("POST", `${scopeBase()}/runners/${encodeURIComponent(rn.id)}/debug-ssh`, { ttl_minutes: 30 });
+          openModal(`Audited CI Runner Debug SSH — ${rn.name}`, el("div", null,
+            callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"),
+            codeBox(g.grant.command_hint),
+          ), [btnSm("Copy SSH Command", () => copyText(g.grant.command_hint, "SSH debug command")), btn(t("close"), closeModal)]);
+        } catch (e) { toast(e.message, "err"); }
+      }),
+    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No disposable CI runners provisioned in this project yet." }),
+  ));
+}
 
-  // Tab 3: Scheduled CronJobs
+function _renderDevTabJobs(container, errSlot, outSlot) {
   const jAppIn = el("input", { type: "text", value: `${state.project}-web` });
   const jNsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
   const jNameIn = el("input", { type: "text", value: "nightly-cleanup" });
@@ -2134,84 +2095,107 @@ function renderDevStudio(container) {
     if (!isLive) return;
     liveJobsSlot.textContent = "";
     try {
-      const res = await apiRequest("GET", `/v1/live/apply/cronjob?namespace=${encodeURIComponent(jNsSel.value)}`);
-      const items = res.items || [];
+      const items = (await apiRequest("GET", `/v1/live/apply/cronjob?namespace=${encodeURIComponent(jNsSel.value)}`)).items || [];
       liveJobsSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
         cardHeader(`Live Console-Managed CronJobs in ${jNsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
         items.length ? buildTable(["CronJob", "Schedule", "Last Schedule", "Actions"], items.map((j) => [
-          cellMono(j.name),
-          cellMono(j.schedule),
-          j.lastScheduleTime ? formatDate(j.lastScheduleTime) : "Not yet run",
+          cellMono(j.name), cellMono(j.schedule), j.lastScheduleTime ? formatDate(j.lastScheduleTime) : "Not yet run",
           btn("Delete Live", async () => {
-              try {
-                await apiRequest("DELETE", `/v1/live/apply/cronjob/${encodeURIComponent(j.namespace)}/${encodeURIComponent(j.name)}`);
-                toast(`Deleted live CronJob ${j.namespace}/${j.name}`, "ok");
-                loadManagedCronJobs();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-danger"),
+            try {
+              await apiRequest("DELETE", `/v1/live/apply/cronjob/${encodeURIComponent(j.namespace)}/${encodeURIComponent(j.name)}`);
+              toast(`Deleted live CronJob ${j.namespace}/${j.name}`, "ok");
+              loadManagedCronJobs();
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-danger"),
         ])) : cardSub(`No console-managed CronJobs in ${jNsSel.value} yet.`),
       ));
     } catch (e) { liveJobsSlot.appendChild(renderActionableError(e)); }
   };
   jNsSel.onchange = loadManagedCronJobs;
-  container.appendChild(cardBox(cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")), errSlot, formRow(formField("App Name", jAppIn), formField("Live Namespace", jNsSel), formField("Job Name", jNameIn), formField("5-Field Cron", jSchedIn), formField("IANA Timezone", jTzIn)), el("div", { class: "field", style: "margin-bottom:8px" }, el("label", { text: "Digest-Pinned Image (@sha256:...)" }), jImgIn), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Command" }), jCmdIn), btn("Compile CronJob & PrometheusRule", async () => {
-        errSlot.textContent = "";
-        outSlot.textContent = "";
-        try {
-          const r = await apiRequest("POST", `${scopeBase()}/jobs/compile`, {
-            app_name: jAppIn.value.trim(),
-            namespace: jNsSel.value,
-            job_name: jNameIn.value.trim(),
-            schedule: jSchedIn.value.trim(),
-            timezone: jTzIn.value.trim(),
-            image: jImgIn.value.trim(),
-            command: jCmdIn.value.trim().split(/\s+/),
-          });
-          const cronDoc = (r.manifests || []).find((d) => d && d.kind === "CronJob");
-          const alertDoc = (r.manifests || []).find((d) => d && d.kind === "PrometheusRule");
-          const actions = [
-            btnSm("Copy YAML", () => copyText(r.yaml, "CronJob YAML")),
-          ];
-          if (isLive && cronDoc) {
-            actions.push(btnSm(`Apply CronJob Live to ${jNsSel.value}`, async () => {
-                try {
-                  const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace: jNsSel.value, manifest: cronDoc });
-                  toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok");
-                  loadManagedCronJobs();
-                } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-primary"));
-          }
-          if (isLive && alertDoc) {
-            actions.push(btnSm(`Apply Alert Rule Live`, async () => {
-                try {
-                  const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", {
-                    namespace: jNsSel.value,
-                    manifest: { metadata: alertDoc.metadata || { name: jNameIn.value.trim() }, spec: alertDoc.spec || alertDoc },
-                  });
-                  toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
-                } catch (e) { toast(e.message, "err"); }
-              }));
-          }
-          if (state.me && state.me.live_gitlab && alertDoc) {
-            actions.push(btnSm("Open Alert GitOps MR", async () => {
-                try {
-                  const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", {
-                    kind: "alert-rule",
-                    name: `${jAppIn.value.trim()}-${jNameIn.value.trim()}`.toLowerCase(),
-                    yaml: r.yaml,
-                  });
-                  toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-                } catch (e) { toast(e.message, "err"); }
-              }));
-          }
-          outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-            cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
-            codeBox(r.yaml),
-          ));
-          toast("Scheduled CronJob & PrometheusRule compiled", "ok");
-        } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-      }, "btn btn-primary")), outSlot, liveJobsSlot);
+  container.appendChild(cardBox(
+    cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")),
+    errSlot,
+    formRow(formField("App Name", jAppIn), formField("Live Namespace", jNsSel), formField("Job Name", jNameIn), formField("5-Field Cron", jSchedIn), formField("IANA Timezone", jTzIn)),
+    el("div", { class: "field", style: "margin-bottom:8px" }, el("label", { text: "Digest-Pinned Image (@sha256:...)" }), jImgIn),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Command" }), jCmdIn),
+    btn("Compile CronJob & PrometheusRule", async () => {
+      errSlot.textContent = "";
+      outSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/jobs/compile`, {
+          app_name: jAppIn.value.trim(), namespace: jNsSel.value, job_name: jNameIn.value.trim(),
+          schedule: jSchedIn.value.trim(), timezone: jTzIn.value.trim(), image: jImgIn.value.trim(),
+          command: jCmdIn.value.trim().split(/\s+/),
+        });
+        const cronDoc = (r.manifests || []).find((d) => d && d.kind === "CronJob");
+        const alertDoc = (r.manifests || []).find((d) => d && d.kind === "PrometheusRule");
+        const actions = [btnSm("Copy YAML", () => copyText(r.yaml, "CronJob YAML"))];
+        if (isLive && cronDoc) {
+          actions.push(btnSm(`Apply CronJob Live to ${jNsSel.value}`, async () => {
+            try {
+              const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace: jNsSel.value, manifest: cronDoc });
+              toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok");
+              loadManagedCronJobs();
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-primary"));
+        }
+        if (isLive && alertDoc) {
+          actions.push(btnSm("Apply Alert Rule Live", async () => {
+            try {
+              const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", {
+                namespace: jNsSel.value, manifest: { metadata: alertDoc.metadata || { name: jNameIn.value.trim() }, spec: alertDoc.spec || alertDoc },
+              });
+              toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
+            } catch (e) { toast(e.message, "err"); }
+          }));
+        }
+        if (state.me && state.me.live_gitlab && alertDoc) {
+          actions.push(btnSm("Open Alert GitOps MR", async () => {
+            try {
+              const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "alert-rule", name: `${jAppIn.value.trim()}-${jNameIn.value.trim()}`.toLowerCase(), yaml: r.yaml });
+              toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+            } catch (e) { toast(e.message, "err"); }
+          }));
+        }
+        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+          cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
+          codeBox(r.yaml),
+        ));
+        toast("Scheduled CronJob & PrometheusRule compiled", "ok");
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ));
+  container.appendChild(outSlot);
+  container.appendChild(liveJobsSlot);
   loadManagedCronJobs();
+}
+
+const _DEV_STUDIO_TABS = {
+  workspaces: _renderDevTabWorkspaces,
+  edge: _renderDevTabEdge,
+  clones: _renderDevTabClones,
+  exec: _renderDevTabExec,
+  "api-explorer": _renderDevTabApiExplorer,
+  runners: _renderDevTabRunners,
+  jobs: _renderDevTabJobs,
+};
+
+function renderDevStudio(container) {
+  container.appendChild(pageHeader(t("navDevStudio"), t("devStudioDesc"), "overview", []));
+  const tabs = [
+    ["workspaces", "Cloud Dev Workspaces (code-server)"],
+    ["edge", "Gateway Edge Rules (Traefik)"],
+    ["jobs", "Scheduled CronJobs & Alerts"],
+    ["clones", "GDPR Env Clone Planner"],
+    ["exec", "Audited Pod Shell / Logs & Prod JIT"],
+    ["runners", "Disposable CI Runners & Debug SSH"],
+    ["api-explorer", "Live OpenAPI Explorer"],
+  ];
+  container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
+    el("button", { class: `filter-pill${state.devTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.devTab = id; renderView(); } }),
+  )));
+  const renderTab = _DEV_STUDIO_TABS[state.devTab] || _renderDevTabJobs;
+  renderTab(container, el("div"), el("div"));
 }
 
 /* ---------- MSP / Reseller Partner White-Label & Fleet Health Studio ---------- */
