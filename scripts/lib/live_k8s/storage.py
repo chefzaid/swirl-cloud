@@ -619,6 +619,15 @@ class StorageMixin:
         items.sort(key=lambda x: x["createdAt"], reverse=True)
         return {"available": True, "previews": items}
 
+    def _post_if_absent(self, path: str, manifest: dict[str, Any]) -> str:
+        try:
+            self._request("POST", path, manifest)
+            return "created"
+        except LiveK8sError as exc:
+            if exc.status_code != 409:
+                raise
+            return "existing"
+
     def create_ephemeral_preview_namespace(
         self,
         app_name: str,
@@ -655,13 +664,7 @@ class StorageMixin:
                 },
             },
         }
-        try:
-            self._request("POST", "/api/v1/namespaces", ns_manifest)
-            action = "created"
-        except LiveK8sError as exc:
-            if exc.status_code != 409:
-                raise
-            action = "existing"
+        action = self._post_if_absent("/api/v1/namespaces", ns_manifest)
 
         # Enforce hard ResourceQuota & default-deny-ingress inside the preview namespace
         quota = {
@@ -670,11 +673,7 @@ class StorageMixin:
             "metadata": {"name": "preview-quota", "namespace": ns_name},
             "spec": {"hard": {"pods": "10", "requests.cpu": "2", "requests.memory": "2Gi", "limits.cpu": "4", "limits.memory": "4Gi"}},
         }
-        try:
-            self._request("POST", f"/api/v1/namespaces/{ns_name}/resourcequotas", quota)
-        except LiveK8sError as exc:
-            if exc.status_code != 409:
-                raise
+        self._post_if_absent(f"/api/v1/namespaces/{ns_name}/resourcequotas", quota)
 
         netpol = {
             "apiVersion": "networking.k8s.io/v1",
@@ -682,11 +681,7 @@ class StorageMixin:
             "metadata": {"name": "default-deny-ingress", "namespace": ns_name},
             "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
         }
-        try:
-            self._request("POST", f"/apis/networking.k8s.io/v1/namespaces/{ns_name}/networkpolicies", netpol)
-        except LiveK8sError as exc:
-            if exc.status_code != 409:
-                raise
+        self._post_if_absent(f"/apis/networking.k8s.io/v1/namespaces/{ns_name}/networkpolicies", netpol)
 
         return {
             "action": action,
