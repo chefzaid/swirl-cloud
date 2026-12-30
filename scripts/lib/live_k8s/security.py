@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 _ENV_SECRET_KEY_RE = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
 _ENV_BENIGN_KEY_RE = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
@@ -75,13 +75,8 @@ class SecurityMixin:
 
     def sync_external_secret(self, namespace: str, name: str, *, actor: str) -> dict[str, Any]:
         """Trigger an immediate External Secrets Operator sync via the force-sync annotation (application namespaces only, never infra)."""
-        ns = _valid_name(namespace, "namespace")
         es_name = _valid_name(name, "externalsecret")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"ExternalSecret force-sync is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "ExternalSecret force-sync")
         token = str(int(dt.datetime.now(dt.timezone.utc).timestamp()))
         patch = {
             "metadata": {
@@ -139,12 +134,7 @@ class SecurityMixin:
         ticket_ref: str = "",
     ) -> dict[str, Any]:
         """Bind an approved vendor support engineer to read-only Role/swirl-support-readonly (ZERO secrets)."""
-        ns = _valid_name(namespace, "namespace")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Support-access RBAC is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Support-access RBAC")
         subject_email = (engineer_email or "").strip()
         if (
             not EMAIL_SUBJECT_RE.fullmatch(subject_email)
