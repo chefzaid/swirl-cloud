@@ -44,63 +44,70 @@ def load_runtime_support(path=RUNTIME_SUPPORT_PATH):
     return data
 
 
+_SLUG_RE = re.compile(r"[^a-z0-9-]+")
+_POM_JAVA_RE = re.compile(r"<java\.version>\s*([0-9]+)\s*</java\.version>")
+_GRADLE_JAVA_RE = re.compile(r"JavaLanguageVersion\.of\(\s*([0-9]+)\s*\)")
+_GRADLE_COMPAT_RE = re.compile(r"sourceCompatibility\s*=\s*['\"]?(?:JavaVersion\.VERSION_)?([0-9]+)['\"]?")
+_NODE_VER_RE = re.compile(r"([0-9]+)")
+_PY_VER_RE = re.compile(r"\b([0-9]+\.[0-9]+)")
+_PYPROJECT_REQ_RE = re.compile(r'requires-python\s*=\s*["\'][^"\'0-9]*([0-9]+\.[0-9]+)')
+_GO_VER_RE = re.compile(r"^go\s+([0-9]+\.[0-9]+)", re.M)
+_CSPROJ_NET_RE = re.compile(r"<TargetFramework>net([0-9]+\.[0-9]+)</TargetFramework>")
+
+
 def _slugify(name):
-    slug = re.sub(r"[^a-z0-9-]+", "-", str(name or "app").strip().lower()).strip("-")
+    slug = _SLUG_RE.sub("-", str(name or "app").strip().lower()).strip("-")
     if not slug or not slug[0].isalnum():
         slug = f"app-{slug}"
     return slug[:40].rstrip("-")
+
+
+def _detect_java_version(root: Path):
+    if (root / "pom.xml").exists():
+        m = _POM_JAVA_RE.search((root / "pom.xml").read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+    for gfile in ("build.gradle.kts", "build.gradle"):
+        if (root / gfile).exists():
+            gtext = (root / gfile).read_text(encoding="utf-8")
+            gm = _GRADLE_JAVA_RE.search(gtext) or _GRADLE_COMPAT_RE.search(gtext)
+            return gm.group(1) if gm else None
+    return None
+
+
+def _detect_node_version(root: Path):
+    if (root / ".nvmrc").exists():
+        m = _NODE_VER_RE.search((root / ".nvmrc").read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+    try:
+        pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RuntimeEolError(f"Malformed package.json in {root}: {exc}") from exc
+    eng = str((pkg.get("engines") or {}).get("node") or "") if isinstance(pkg, dict) else ""
+    m = _NODE_VER_RE.search(eng)
+    return m.group(1) if m else None
+
+
+def _detect_python_version(root: Path):
+    if (root / ".python-version").exists():
+        m = _PY_VER_RE.search((root / ".python-version").read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+    if (root / "pyproject.toml").exists():
+        m = _PYPROJECT_REQ_RE.search((root / "pyproject.toml").read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+    return None
 
 
 def detect_runtime(src_dir):
     """Inspect a source directory and return (runtime_id, detected_version_or_None)."""
     root = Path(src_dir)
     if (root / "pom.xml").exists() or (root / "build.gradle").exists() or (root / "build.gradle.kts").exists():
-        ver = None
-        if (root / "pom.xml").exists():
-            m = re.search(r"<java\.version>\s*([0-9]+)\s*</java\.version>", (root / "pom.xml").read_text(encoding="utf-8"))
-            if m:
-                ver = m.group(1)
-        else:
-            for gfile in ("build.gradle.kts", "build.gradle"):
-                if (root / gfile).exists():
-                    gtext = (root / gfile).read_text(encoding="utf-8")
-                    gm = (
-                        re.search(r"JavaLanguageVersion\.of\(\s*([0-9]+)\s*\)", gtext)
-                        or re.search(r"sourceCompatibility\s*=\s*['\"]?(?:JavaVersion\.VERSION_)?([0-9]+)['\"]?", gtext)
-                    )
-                    if gm:
-                        ver = gm.group(1)
-                    break
-        return "java", ver
+        return "java", _detect_java_version(root)
     if (root / "package.json").exists():
-        ver = None
-        if (root / ".nvmrc").exists():
-            m = re.search(r"([0-9]+)", (root / ".nvmrc").read_text(encoding="utf-8"))
-            if m:
-                ver = m.group(1)
-        else:
-            try:
-                pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
-            except json.JSONDecodeError as exc:
-                raise RuntimeEolError(f"Malformed package.json in {root}: {exc}") from exc
-            eng = str((pkg.get("engines") or {}).get("node") or "") if isinstance(pkg, dict) else ""
-            m = re.search(r"([0-9]+)", eng)
-            if m:
-                ver = m.group(1)
-        return "nodejs", ver
+        return "nodejs", _detect_node_version(root)
     if (root / "pyproject.toml").exists() or (root / "requirements.txt").exists():
-        ver = None
-        if (root / ".python-version").exists():
-            m = re.search(r"\b([0-9]+\.[0-9]+)", (root / ".python-version").read_text(encoding="utf-8"))
-            if m:
-                ver = m.group(1)
-        elif (root / "pyproject.toml").exists():
-            m = re.search(r'requires-python\s*=\s*["\'][^"\'0-9]*([0-9]+\.[0-9]+)', (root / "pyproject.toml").read_text(encoding="utf-8"))
-            if m:
-                ver = m.group(1)
-        return "python", ver
+        return "python", _detect_python_version(root)
     if (root / "go.mod").exists():
-        m = re.search(r"^go\s+([0-9]+\.[0-9]+)", (root / "go.mod").read_text(encoding="utf-8"), re.M)
+        m = _GO_VER_RE.search((root / "go.mod").read_text(encoding="utf-8"))
         return "go", (m.group(1) if m else None)
     if (root / "Cargo.toml").exists():
         return "rust", None
@@ -110,8 +117,7 @@ def detect_runtime(src_dir):
         return "ruby", None
     csproj = next(root.glob("*.csproj"), None)
     if csproj is not None:
-        cs = csproj.read_text(encoding="utf-8")
-        m = re.search(r"<TargetFramework>net([0-9]+\.[0-9]+)</TargetFramework>", cs)
+        m = _CSPROJ_NET_RE.search(csproj.read_text(encoding="utf-8"))
         return "dotnet", (m.group(1) if m else None)
     if (root / "index.html").exists() or (root / "public/index.html").exists():
         return "static", None
