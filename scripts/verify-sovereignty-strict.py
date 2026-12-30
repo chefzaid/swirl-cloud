@@ -251,13 +251,7 @@ def score_eu_sovereignty_framework(config, *, violations, non_eu_paths, componen
     }
 
 
-def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC, licences_path=LICENCES_REGISTER):
-    """Validate installation config against SOVEREIGNTY_MODE=strict and build a sovereignty report."""
-    mode = str(config.get("SOVEREIGNTY_MODE", "standard")).strip().lower()
-    violations = []
-    warnings = []
-    non_eu_paths = []
-
+def _collect_sovereignty_findings(mode: str, config: dict) -> tuple[list[str], list[str], list[str], str, str, str]:
     tls_source = str(config.get("TLS_SOURCE", "cloudflare")).strip().lower()
     transport = str(config.get("K3S_NODE_TRANSPORT", "tailscale")).strip().lower()
     iaas = str(config.get("IAAS_PROVIDER", "")).strip().lower()
@@ -271,40 +265,22 @@ def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC,
     acme_country = str(config.get("ACME_ISSUER_COUNTRY", "")).strip().upper()
     status_country = str(config.get("STATUS_PAGE_COUNTRY", "")).strip().upper()
 
-    if tls_source == "cloudflare":
-        non_eu_paths.append("TLS_SOURCE=cloudflare (US edge proxy & DNS)")
-    if transport == "tailscale":
-        non_eu_paths.append("K3S_NODE_TRANSPORT=tailscale (US coordination plane)")
-    if github_mirror:
-        non_eu_paths.append("GITHUB_MIRROR_ENABLED=true (US GitHub mirror)")
-    if cf_watch:
-        non_eu_paths.append("OUTAGE_WATCH_CLOUDFLARE=true (US Cloudflare Worker outage watch)")
-    if cf_email_worker:
-        non_eu_paths.append("EMAIL_WORKER_CLOUDFLARE=true (US Cloudflare Email Worker)")
-    if smtp_country and smtp_country not in EU_COUNTRIES:
-        non_eu_paths.append(f"SMTP_PROVIDER_COUNTRY={smtp_country} (non-EU SMTP relay)")
-    if tls_source == "acme" and acme_country and acme_country not in EU_COUNTRIES:
-        non_eu_paths.append(f"ACME_ISSUER_COUNTRY={acme_country} (non-EU ACME CA)")
-    if status_country and status_country not in EU_COUNTRIES:
-        non_eu_paths.append(f"STATUS_PAGE_COUNTRY={status_country} (non-EU external status page)")
+    non_eu_rules = (
+        (tls_source == "cloudflare", "TLS_SOURCE=cloudflare (US edge proxy & DNS)", "TLS_SOURCE=cloudflare is forbidden in SOVEREIGNTY_MODE=strict; use acme or private-ca"),
+        (transport == "tailscale", "K3S_NODE_TRANSPORT=tailscale (US coordination plane)", "K3S_NODE_TRANSPORT=tailscale is forbidden in SOVEREIGNTY_MODE=strict; use wireguard or private-vpc"),
+        (github_mirror, "GITHUB_MIRROR_ENABLED=true (US GitHub mirror)", "GITHUB_MIRROR_ENABLED=true is forbidden in SOVEREIGNTY_MODE=strict"),
+        (cf_watch, "OUTAGE_WATCH_CLOUDFLARE=true (US Cloudflare Worker outage watch)", "OUTAGE_WATCH_CLOUDFLARE=true is forbidden in SOVEREIGNTY_MODE=strict"),
+        (cf_email_worker, "EMAIL_WORKER_CLOUDFLARE=true (US Cloudflare Email Worker)", "EMAIL_WORKER_CLOUDFLARE=true is forbidden in SOVEREIGNTY_MODE=strict; use an EU mail handler"),
+        (bool(smtp_country and smtp_country not in EU_COUNTRIES), f"SMTP_PROVIDER_COUNTRY={smtp_country} (non-EU SMTP relay)", f"SMTP_PROVIDER_COUNTRY={smtp_country!r} is outside the EU/EEA; use an EU SMTP relay or self-hosted mail"),
+        (bool(tls_source == "acme" and acme_country and acme_country not in EU_COUNTRIES), f"ACME_ISSUER_COUNTRY={acme_country} (non-EU ACME CA)", f"ACME_ISSUER_COUNTRY={acme_country!r} is outside the EU/EEA; choose an EU ACME CA or private-ca"),
+        (bool(status_country and status_country not in EU_COUNTRIES), f"STATUS_PAGE_COUNTRY={status_country} (non-EU external status page)", f"STATUS_PAGE_COUNTRY={status_country!r} is outside the EU/EEA; host the status page in the EU"),
+    )
 
+    non_eu_paths = [path_msg for active, path_msg, _ in non_eu_rules if active]
+    violations: list[str] = []
+    warnings: list[str] = []
     if mode == "strict":
-        if tls_source == "cloudflare":
-            violations.append("TLS_SOURCE=cloudflare is forbidden in SOVEREIGNTY_MODE=strict; use acme or private-ca")
-        if transport == "tailscale":
-            violations.append("K3S_NODE_TRANSPORT=tailscale is forbidden in SOVEREIGNTY_MODE=strict; use wireguard or private-vpc")
-        if github_mirror:
-            violations.append("GITHUB_MIRROR_ENABLED=true is forbidden in SOVEREIGNTY_MODE=strict")
-        if cf_watch:
-            violations.append("OUTAGE_WATCH_CLOUDFLARE=true is forbidden in SOVEREIGNTY_MODE=strict")
-        if cf_email_worker:
-            violations.append("EMAIL_WORKER_CLOUDFLARE=true is forbidden in SOVEREIGNTY_MODE=strict; use an EU mail handler")
-        if smtp_country and smtp_country not in EU_COUNTRIES:
-            violations.append(f"SMTP_PROVIDER_COUNTRY={smtp_country!r} is outside the EU/EEA; use an EU SMTP relay or self-hosted mail")
-        if tls_source == "acme" and acme_country and acme_country not in EU_COUNTRIES:
-            violations.append(f"ACME_ISSUER_COUNTRY={acme_country!r} is outside the EU/EEA; choose an EU ACME CA or private-ca")
-        if status_country and status_country not in EU_COUNTRIES:
-            violations.append(f"STATUS_PAGE_COUNTRY={status_country!r} is outside the EU/EEA; host the status page in the EU")
+        violations.extend(viol_msg for active, _, viol_msg in non_eu_rules if active)
         if data_country not in EU_COUNTRIES:
             violations.append(f"DATA_COUNTRY={data_country!r} is outside the EU/EEA")
         if backup_country not in EU_COUNTRIES:
@@ -313,6 +289,13 @@ def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC,
             violations.append("IMAGE_MIRROR_REGISTRY must point to a local/EU registry mirror in SOVEREIGNTY_MODE=strict")
         if iaas and iaas not in QUALIFIED_IAAS_PROVIDERS:
             warnings.append(f"IAAS_PROVIDER={iaas!r} is not in the pre-catalogued SecNumCloud/EU partner list")
+    return non_eu_paths, violations, warnings, iaas, data_country, backup_country
+
+
+def evaluate_sovereignty(config, *, external_services_doc=EXTERNAL_SERVICES_DOC, licences_path=LICENCES_REGISTER):
+    """Validate installation config against SOVEREIGNTY_MODE=strict and build a sovereignty report."""
+    mode = str(config.get("SOVEREIGNTY_MODE", "standard")).strip().lower()
+    non_eu_paths, violations, warnings, iaas, data_country, backup_country = _collect_sovereignty_findings(mode, config)
 
     services = classify_external_services(external_services_doc)
     counts = {}
