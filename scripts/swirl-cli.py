@@ -1459,6 +1459,25 @@ def _run_local(plane, args):
     return _run_local_resource(plane, args, KIND_MAP[cmd])
 
 
+def _run_offline_catalog_command(args):
+    if args.command == "sizes":
+        return _print_json(cloud_sizes.list_sizes(args.category))
+    if args.command == "price-promise":
+        return _print_json(cloud_billing.load_and_validate_price_history())
+    if args.command == "image-manifests":
+        res = cloud_images.render_golden_image_manifests(
+            arch=args.arch, namespace=args.namespace, storage_class=args.storage_class, registry_prefix=args.registry_prefix,
+        )
+        if args.yaml:
+            print(res["yaml"])
+            return 0
+        return _print_json(res)
+    if args.command == "driver-capabilities":
+        drv = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
+        return _print_json({"driver": args.driver, "available": True, "kinds": drv.capabilities()})
+    return None
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -1484,21 +1503,9 @@ def main(argv=None):
     if args.command in ("ai-chat", "sync", "rag", "pkg", "live"):
         print(f"ERROR: '{args.command}' commands require --api-url URL (or SWIRL_CLOUD_API_URL) targeting a live Swirl Cloud API", file=sys.stderr)
         return 1
-    if args.command == "sizes":
-        return _print_json(cloud_sizes.list_sizes(args.category))
-    if args.command == "price-promise":
-        return _print_json(cloud_billing.load_and_validate_price_history())
-    if args.command == "image-manifests":
-        res = cloud_images.render_golden_image_manifests(
-            arch=args.arch, namespace=args.namespace, storage_class=args.storage_class, registry_prefix=args.registry_prefix,
-        )
-        if args.yaml:
-            print(res["yaml"])
-            return 0
-        return _print_json(res)
-    if args.command == "driver-capabilities":
-        drv = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
-        return _print_json({"driver": args.driver, "available": True, "kinds": drv.capabilities()})
+    offline_rc = _run_offline_catalog_command(args)
+    if offline_rc is not None:
+        return offline_rc
     if not args.db:
         print("ERROR: specify either --db PATH or --api-url URL (or SWIRL_CLOUD_API_URL)", file=sys.stderr)
         return 1
