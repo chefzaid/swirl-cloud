@@ -11,6 +11,7 @@ from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_
 _CM_DIFF_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
 _CM_PATCH_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
 _CM_KEY_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+_ENV_SUFFIX_RE = re.compile(r"-(int|uat|prod)$")
 
 
 class PlatformMixin:
@@ -224,7 +225,7 @@ class PlatformMixin:
         grouped: dict[str, dict[str, dict[str, Any]]] = {}
         for cm in res.get("configMaps") or []:
             env = env_map.get(cm["namespace"], cm["namespace"])
-            fam = re.sub(r"-(int|uat|prod)$", "", cm["name"])
+            fam = _ENV_SUFFIX_RE.sub("", cm["name"])
             grouped.setdefault(fam, {})[env] = cm
 
         families = []
@@ -2227,12 +2228,9 @@ class PlatformMixin:
 
     def audit_argocd_governance(self) -> dict[str, Any]:
         """Audit Argo CD Application GitOps governance: automated sync, prune, selfHeal, ServerSideApply, and pinned targetRevision."""
-        if not self.available:
-            return {"available": False, "summary": {}, "applications": []}
-        try:
-            raw = self._request("GET", "/apis/argoproj.io/v1alpha1/namespaces/infra/applications")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "applications": []}
+        raw, err = self._fetch_k8s_raw("/apis/argoproj.io/v1alpha1/namespaces/infra/applications", reason="", error_key="error", summary={}, applications=[])
+        if err is not None:
+            return err
         rows = []
         auto_cnt = prune_cnt = heal_cnt = head_cnt = 0
         for item in (raw.get("items") or []):
