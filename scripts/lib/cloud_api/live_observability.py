@@ -1369,7 +1369,7 @@ def _inc_runbooks(ctx, self, parsed):
     return ctx.ok(self, {"activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"), "playbooks": playbooks})
 
 
-def _triage_collect_k8s(k8s_client, add_finding):
+def _triage_collect_pods_and_argo(k8s_client, add_finding):
     try:
         for p in (k8s_client.list_workloads().get("pods") or []):
             pns, pname, phase, restarts = str(p.get("namespace") or ""), str(p.get("name") or ""), str(p.get("phase") or ""), int(p.get("restarts") or 0)
@@ -1388,6 +1388,10 @@ def _triage_collect_k8s(k8s_client, add_finding):
                 add_finding("warning", "argocd", aname, f"Argo CD app {a.get('syncStatus')}", f"Health={a.get('healthStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
     except Exception:
         pass
+
+
+def _triage_collect_k8s(k8s_client, add_finding):
+    _triage_collect_pods_and_argo(k8s_client, add_finding)
     try:
         for e in (k8s_client.get_cluster_summary().get("externalSecrets") or []):
             if not e.get("ready"):
