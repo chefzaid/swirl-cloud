@@ -1220,6 +1220,60 @@ function openNewProjectModal() {
 }
 
 /* ---------- Resource Detail Slide-Over Drawer ---------- */
+function _createVmSerialWsController(res, initialSession, protoBadge, termOut, inputEl) {
+  let activeWs = null;
+  let ticketConsumed = false;
+  const disconnect = () => {
+    if (activeWs) {
+      try { activeWs.close(); } catch (_e) {}
+      activeWs = null;
+    }
+    inputEl.disabled = true;
+  };
+  const connect = async () => {
+    disconnect();
+    let ticket = initialSession.ticket;
+    let wsPath = initialSession.session.websocket_path;
+    if (ticketConsumed) {
+      const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
+      ticket = fresh.ticket;
+      wsPath = fresh.session.websocket_path;
+    }
+    ticketConsumed = true;
+    if (typeof window.WebSocket !== "function") {
+      protoBadge.textContent = "WebSocket unsupported in this browser";
+      return;
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    protoBadge.textContent = "connecting...";
+    termOut.textContent = "";
+    const ws = new window.WebSocket(`${proto}//${window.location.host}${wsPath}`, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
+    ws.binaryType = "arraybuffer";
+    activeWs = ws;
+    ws.onopen = () => { protoBadge.textContent = "connected (serial)"; inputEl.disabled = false; inputEl.focus(); };
+    ws.onmessage = (ev) => {
+      const text = typeof ev.data === "string"
+        ? ev.data
+        : (typeof window.TextDecoder === "function" ? new window.TextDecoder("utf-8").decode(new Uint8Array(ev.data)) : String(ev.data));
+      termOut.textContent = (termOut.textContent + text).slice(-32768);
+      termOut.scrollTop = termOut.scrollHeight;
+    };
+    ws.onerror = () => { protoBadge.textContent = "unavailable (requires --driver kubectl + KubeVirt)"; };
+    ws.onclose = (ev) => {
+      if (protoBadge.textContent === "connected (serial)") protoBadge.textContent = `closed (${ev.code || 1000})`;
+      inputEl.disabled = true;
+      activeWs = null;
+    };
+  };
+  const sendLine = () => {
+    if (activeWs && activeWs.readyState === 1) {
+      activeWs.send(`${inputEl.value}\n`);
+      inputEl.value = "";
+    }
+  };
+  return { connect, disconnect, sendLine };
+}
+
 async function _openVmSerialConsoleModal(res, errSlot) {
   errSlot.textContent = "";
   try {
@@ -1229,57 +1283,8 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     const protoBadge = el("span", { class: "badge", text: "disconnected" });
     const termOut = el("pre", { class: "code-box", style: "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap", text: "Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL)." });
     const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
-    let activeWs = null;
-    let ticketConsumed = false;
-    const disconnectWs = () => {
-      if (activeWs) {
-        try { activeWs.close(); } catch (_e) {}
-        activeWs = null;
-      }
-      inputEl.disabled = true;
-    };
-    const connectWs = async () => {
-      disconnectWs();
-      let ticket = s.ticket;
-      let wsPath = s.session.websocket_path;
-      if (ticketConsumed) {
-        const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
-        ticket = fresh.ticket;
-        wsPath = fresh.session.websocket_path;
-      }
-      ticketConsumed = true;
-      if (typeof window.WebSocket !== "function") {
-        protoBadge.textContent = "WebSocket unsupported in this browser";
-        return;
-      }
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      protoBadge.textContent = "connecting...";
-      termOut.textContent = "";
-      const ws = new window.WebSocket(`${proto}//${window.location.host}${wsPath}`, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
-      ws.binaryType = "arraybuffer";
-      activeWs = ws;
-      ws.onopen = () => { protoBadge.textContent = "connected (serial)"; inputEl.disabled = false; inputEl.focus(); };
-      ws.onmessage = (ev) => {
-        const text = typeof ev.data === "string"
-          ? ev.data
-          : (typeof window.TextDecoder === "function" ? new window.TextDecoder("utf-8").decode(new Uint8Array(ev.data)) : String(ev.data));
-        termOut.textContent = (termOut.textContent + text).slice(-32768);
-        termOut.scrollTop = termOut.scrollHeight;
-      };
-      ws.onerror = () => { protoBadge.textContent = "unavailable (requires --driver kubectl + KubeVirt)"; };
-      ws.onclose = (ev) => {
-        if (protoBadge.textContent === "connected (serial)") protoBadge.textContent = `closed (${ev.code || 1000})`;
-        inputEl.disabled = true;
-        activeWs = null;
-      };
-    };
-    const sendLine = () => {
-      if (activeWs && activeWs.readyState === 1) {
-        activeWs.send(`${inputEl.value}\n`);
-        inputEl.value = "";
-      }
-    };
-    inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") sendLine(); });
+    const wsCtrl = _createVmSerialWsController(res, s, protoBadge, termOut, inputEl);
+    inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
     const bodyNode = el("div", null,
       el("div", { class: "secret-once" },
         cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`),
@@ -1290,10 +1295,10 @@ async function _openVmSerialConsoleModal(res, errSlot) {
         protoBadge,
       ),
       termOut,
-      el("div", { style: "display:flex;gap:8px;margin-top:8px" }, inputEl, btnSm("Send", sendLine)),
+      el("div", { style: "display:flex;gap:8px;margin-top:8px" }, inputEl, btnSm("Send", wsCtrl.sendLine)),
     );
     openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
-      btnSm("Connect Live Serial", () => { connectWs().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
+      btnSm("Connect Live Serial", () => { wsCtrl.connect().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
       btnSm("VNC Ticket", async () => {
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "vnc", ttl_seconds: 600 });
@@ -1302,7 +1307,7 @@ async function _openVmSerialConsoleModal(res, errSlot) {
       }),
       btnSm("Copy CLI", () => copyText(cmd, "Console ticket CLI")),
       btn(t("close"), closeModal),
-    ], disconnectWs);
+    ], wsCtrl.disconnect);
   } catch (e) { errSlot.appendChild(renderActionableError(e)); }
 }
 
