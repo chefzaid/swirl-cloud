@@ -4,7 +4,6 @@
 import gzip
 import json
 from pathlib import Path
-import re
 
 try:
     import yaml
@@ -156,44 +155,8 @@ def _validate_airgap_model_request(
     return model, qcfg, mirror_uri
 
 
-def render_airgapped_model_deployment(
-    model_id,
-    *,
-    org_id,
-    project_id,
-    quantization="q4_k_m",
-    commercial_project=True,
-    allowed_models=None,
-    available_vram_gib=None,
-    air_gapped=True,
-    local_mirror_s3_uri=None,
-    path=DEFAULT_AI_MODELS_PATH,
-):
-    """Validate licence, allowlist, VRAM and air-gap constraints, then render serving manifests."""
-    model, qcfg, mirror_uri = _validate_airgap_model_request(
-        model_id,
-        org_id=org_id,
-        project_id=project_id,
-        quantization=quantization,
-        commercial_project=commercial_project,
-        allowed_models=allowed_models,
-        available_vram_gib=available_vram_gib,
-        air_gapped=air_gapped,
-        local_mirror_s3_uri=local_mirror_s3_uri,
-        path=path,
-    )
-
-    ns = f"tenant-{org_id}-{project_id}"
-    safe_name = f"llm-{model_id}".replace(".", "-")[:52].rstrip("-")
-    labels = {
-        "app.kubernetes.io/name": safe_name,
-        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-        "swirl.cloud/model-id": model_id,
-        "swirl.cloud/quantization": quantization,
-        "swirl.cloud/air-gapped": str(air_gapped).lower(),
-    }
-
-    deployment = {
+def _build_inference_deployment(safe_name, ns, labels, model, qcfg, mirror_uri):
+    return {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
         "metadata": {
@@ -246,7 +209,9 @@ def render_airgapped_model_deployment(
         },
     }
 
-    netpol = {
+
+def _build_airgap_network_policy(safe_name, ns, labels):
+    return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
         "metadata": {"name": f"{safe_name}-airgap", "namespace": ns, "labels": labels},
@@ -266,4 +231,44 @@ def render_airgapped_model_deployment(
             ],
         },
     }
-    return [deployment, netpol]
+
+
+def render_airgapped_model_deployment(
+    model_id,
+    *,
+    org_id,
+    project_id,
+    quantization="q4_k_m",
+    commercial_project=True,
+    allowed_models=None,
+    available_vram_gib=None,
+    air_gapped=True,
+    local_mirror_s3_uri=None,
+    path=DEFAULT_AI_MODELS_PATH,
+):
+    """Validate licence, allowlist, VRAM and air-gap constraints, then render serving manifests."""
+    model, qcfg, mirror_uri = _validate_airgap_model_request(
+        model_id,
+        org_id=org_id,
+        project_id=project_id,
+        quantization=quantization,
+        commercial_project=commercial_project,
+        allowed_models=allowed_models,
+        available_vram_gib=available_vram_gib,
+        air_gapped=air_gapped,
+        local_mirror_s3_uri=local_mirror_s3_uri,
+        path=path,
+    )
+    ns = f"tenant-{org_id}-{project_id}"
+    safe_name = f"llm-{model_id}".replace(".", "-")[:52].rstrip("-")
+    labels = {
+        "app.kubernetes.io/name": safe_name,
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl.cloud/model-id": model_id,
+        "swirl.cloud/quantization": quantization,
+        "swirl.cloud/air-gapped": str(air_gapped).lower(),
+    }
+    return [
+        _build_inference_deployment(safe_name, ns, labels, model, qcfg, mirror_uri),
+        _build_airgap_network_policy(safe_name, ns, labels),
+    ]
