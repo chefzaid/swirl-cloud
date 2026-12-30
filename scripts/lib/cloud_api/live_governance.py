@@ -141,7 +141,7 @@ def _exec_deploy_preflight(ctx, self):
     a_bad = [a["name"] for a in a_apps if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy"]
     _gate("argocd-fleet", "Argo CD Fleet Synced & Healthy", len(a_bad) == 0, f"{len(a_apps) - len(a_bad)}/{len(a_apps)} Synced & Healthy" if not a_bad else f"Unhealthy/OutOfSync: {', '.join(a_bad[:4])}")
 
-    r_sm = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
+    r_sm = ctx.k8s_summary("list_container_restarts")
     oom_c, crash_c = int(r_sm.get("oomKilledCount") or 0), int(r_sm.get("crashLoopCount") or 0)
     _gate("workload-stability", "Zero Active CrashLoops or OOMKills", oom_c == 0 and crash_c == 0, f"OOMKilled={oom_c}, CrashLoop/ImagePull={crash_c}")
 
@@ -165,12 +165,12 @@ def _exec_deploy_preflight(ctx, self):
 def _exec_platform_scorecard(ctx, self):
     k8s_client = ctx.k8s_client
     ts_iso = utc_now_iso()
-    ro_p = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-    ar_p = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-    bk_p = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
-    np_p = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-    ip_p = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-    rt_p = (k8s_client.audit_routing_posture() if k8s_client.available else {}).get("summary") or {}
+    ro_p = ctx.k8s_summary("audit_rollouts_health")
+    ar_p = ctx.k8s_summary("audit_argocd_drift")
+    bk_p = ctx.k8s_summary("audit_backup_freshness")
+    np_p = ctx.k8s_summary("audit_network_policy_coverage")
+    ip_p = ctx.k8s_summary("audit_image_policy")
+    rt_p = ctx.k8s_summary("audit_routing_posture")
 
     def _ps(d, k, default=100.0):
         v = d.get(k)
@@ -201,9 +201,9 @@ def _exec_platform_scorecard(ctx, self):
 def _exec_sre_handover(ctx, self):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     ts_iso = utc_now_iso()
-    ro_s = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-    sp_s = (k8s_client.audit_stuck_pods() if k8s_client.available else {}).get("summary") or {}
-    ar_s = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+    ro_s = ctx.k8s_summary("audit_rollouts_health")
+    sp_s = ctx.k8s_summary("audit_stuck_pods")
+    ar_s = ctx.k8s_summary("audit_argocd_drift")
     firing_names = []
     if prom_base:
         try:
@@ -306,9 +306,9 @@ def _exec_executive_report(ctx, self):
     cnts = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
     argo_apps = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
     argo_ok = sum(1 for a in argo_apps if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy")
-    img_sm = (k8s_client.list_running_images() if k8s_client.available else {}).get("summary") or {}
-    rst_sm = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
-    hard_sm = (k8s_client.audit_workload_hardening() if k8s_client.available else {}).get("summary") or {}
+    img_sm = ctx.k8s_summary("list_running_images")
+    rst_sm = ctx.k8s_summary("list_container_restarts")
+    hard_sm = ctx.k8s_summary("audit_workload_hardening")
     m = _collect_executive_prom_metrics(ctx)
 
     def _ri(v, default=None):
@@ -361,9 +361,9 @@ def _exec_cluster_density(ctx, self):
     pod_ns: dict[str, int] = {}
     if prom_base:
         try:
-            cpu_ns = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or [])}
-            mem_ns = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) / (1024.0 ** 3) for r in (ctx.query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})') or [])}
-            pod_ns = {str((r.get("metric") or {}).get("namespace") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)') or [])}
+            cpu_ns = ctx.prom_label_map('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))', 'namespace')
+            mem_ns = ctx.prom_label_map('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})', 'namespace', div=1024.0 ** 3)
+            pod_ns = ctx.prom_label_map('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)', 'namespace', as_int=True, round_int=True)
         except Exception:
             pass
     pvc_ns: dict[str, int] = {}
@@ -411,9 +411,9 @@ def _exec_cluster_density(ctx, self):
 def _exec_platform_manifest(ctx, self):
     k8s_client = ctx.k8s_client
     now_m = utc_now_iso()
-    topo_m = (k8s_client.audit_ns_topology() if k8s_client.available else {}).get("summary") or {}
-    pvc_m = (k8s_client.audit_pvc_health() if k8s_client.available else {}).get("summary") or {}
-    es_m = (k8s_client.audit_es_freshness() if k8s_client.available else {}).get("summary") or {}
+    topo_m = ctx.k8s_summary("audit_ns_topology")
+    pvc_m = ctx.k8s_summary("audit_pvc_health")
+    es_m = ctx.k8s_summary("audit_es_freshness")
     body_m = {
         "product": "Swirl Cloud Control Plane", "generatedAt": now_m,
         "surface": {"openapiPaths": len(openapi_spec()["paths"]), "liveMcpTools": LIVE_MCP_TOOLS_COUNT, "diagnosticsHubAudits": DIAGNOSTICS_HUB_AUDITS_COUNT},
@@ -469,10 +469,10 @@ def _exec_domains_scorecard(ctx, self):
 
 def _exec_executive_pulse(ctx, self):
     k8s_client = ctx.k8s_client
-    nd = (k8s_client.get_nodes_detail() if k8s_client.available else {}).get("summary") or {}
-    unr = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
-    eh = (k8s_client.audit_env_secret_hygiene() if k8s_client.available else {}).get("summary") or {}
-    orp = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
+    nd = ctx.k8s_summary("get_nodes_detail")
+    unr = ctx.k8s_summary("audit_unready_pods")
+    eh = ctx.k8s_summary("audit_env_secret_hygiene")
+    orp = ctx.k8s_summary("audit_routing_orphans")
     ok_all = (nd.get("nodesWithPressure", 0) == 0 and unr.get("unreadyPodsCount", 0) == 0 and eh.get("suspiciousLiteralCount", 0) == 0 and orp.get("brokenIngressBackends", 0) == 0)
     return ctx.ok(self, {
         "status": "green" if ok_all else "attention",
@@ -492,11 +492,11 @@ def _exec_platform_certificate(ctx, self):
     k8s_client = ctx.k8s_client
     now_c = utc_now_iso()
     oc = (k8s_client.audit_cluster_overcommit() if k8s_client.available else {}).get("overcommit") or {}
-    ag = (k8s_client.audit_argocd_governance() if k8s_client.available else {}).get("summary") or {}
-    np_c = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-    ip_c = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-    orp_c = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
-    unr_c = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
+    ag = ctx.k8s_summary("audit_argocd_governance")
+    np_c = ctx.k8s_summary("audit_network_policy_coverage")
+    ip_c = ctx.k8s_summary("audit_image_policy")
+    orp_c = ctx.k8s_summary("audit_routing_orphans")
+    unr_c = ctx.k8s_summary("audit_unready_pods")
     api_cnt = len(openapi_spec()["paths"])
     md_text = "\n".join([
         "# Swirl Sovereign Cloud — Enterprise Platform Readiness Certificate", "",
@@ -523,13 +523,13 @@ def _exec_platform_certificate(ctx, self):
 def _exec_weekly_ops(ctx, self):
     k8s_client = ctx.k8s_client
     now_wo = utc_now_iso()
-    vel = (k8s_client.audit_argocd_velocity() if k8s_client.available else {}).get("summary") or {}
-    unr = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
-    rep = (k8s_client.audit_longhorn_replicas() if k8s_client.available else {}).get("summary") or {}
-    rj = (k8s_client.list_longhorn_recurring_jobs() if k8s_client.available else {}).get("summary") or {}
-    np_s = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-    ip_s = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-    orp_s = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
+    vel = ctx.k8s_summary("audit_argocd_velocity")
+    unr = ctx.k8s_summary("audit_unready_pods")
+    rep = ctx.k8s_summary("audit_longhorn_replicas")
+    rj = ctx.k8s_summary("list_longhorn_recurring_jobs")
+    np_s = ctx.k8s_summary("audit_network_policy_coverage")
+    ip_s = ctx.k8s_summary("audit_image_policy")
+    orp_s = ctx.k8s_summary("audit_routing_orphans")
     metrics_wo = {
         "argocdDeploys7d": vel.get("deploys7d", 0), "argocdActiveApps7d": vel.get("activeApps7d", 0),
         "podReadinessPct": unr.get("readyPct", 100.0), "unreadyPods": unr.get("unreadyPodsCount", 0),
@@ -837,10 +837,10 @@ def _sec_posture(ctx, self, parsed):
 def _sec_audit_pack(ctx, self, parsed):
     k8s_client, kc_client, prom_base = ctx.k8s_client, ctx.kc_client, ctx.prom_base
     ts_iso = utc_now_iso()
-    hard_s = (k8s_client.audit_workload_hardening() if k8s_client.available else {}).get("summary") or {}
+    hard_s = ctx.k8s_summary("audit_workload_hardening")
     np_a = k8s_client.list_network_policies() if k8s_client.available else {"namespaceSummary": [], "policies": []}
     np_ns = np_a.get("namespaceSummary") or []
-    imgs_s = (k8s_client.list_running_images() if k8s_client.available else {}).get("summary") or {}
+    imgs_s = ctx.k8s_summary("list_running_images")
     bvs_a = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
     offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
     iam_users = []
@@ -894,11 +894,11 @@ def _sec_audit_pack(ctx, self, parsed):
 def _sec_exit_checklist(ctx, self, parsed):
     k8s_client = ctx.k8s_client
     ts_iso = utc_now_iso()
-    ar_e = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-    bk_e = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
-    es_e = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
-    np_e = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-    ip_e = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+    ar_e = ctx.k8s_summary("audit_argocd_drift")
+    bk_e = ctx.k8s_summary("audit_backup_freshness")
+    es_e = ctx.k8s_summary("audit_externalsecrets")
+    np_e = ctx.k8s_summary("audit_network_policy_coverage")
+    ip_e = ctx.k8s_summary("audit_image_policy")
     checks_e = [
         {"control": "Declarative GitOps Convergence", "status": "pass" if float(ar_e.get("fleetSyncPct") or 0) >= 95.0 else "warn", "evidence": f"{ar_e.get('resourcesSynced', 0)}/{ar_e.get('resourcesTotal', 0)} K8s manifests tracked in Git ({ar_e.get('fleetSyncPct', 0)}%)"},
         {"control": "Off-Site Portable Volume Backups", "status": "pass" if float(bk_e.get("backupCoveragePct") or 0) >= 70.0 else "warn", "evidence": f"{bk_e.get('backedUpCount', 0)}/{bk_e.get('volumesTotal', 0)} Longhorn volumes backed up (max RPO {bk_e.get('maxRpoAgeHours', 0)}h)"},
@@ -970,12 +970,12 @@ def _sec_export_readiness(ctx, self, parsed):
 def _sec_executive_digest(ctx, self, parsed):
     k8s_client = ctx.k8s_client
     now_ed = utc_now_iso()
-    np_ed = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-    ip_ed = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-    ro_ed = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-    or_ed = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
-    bk_ed = (k8s_client.list_longhorn_recurring_jobs() if k8s_client.available else {}).get("summary") or {}
-    ar_ed = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+    np_ed = ctx.k8s_summary("audit_network_policy_coverage")
+    ip_ed = ctx.k8s_summary("audit_image_policy")
+    ro_ed = ctx.k8s_summary("audit_rollouts_health")
+    or_ed = ctx.k8s_summary("audit_routing_orphans")
+    bk_ed = ctx.k8s_summary("list_longhorn_recurring_jobs")
+    ar_ed = ctx.k8s_summary("audit_argocd_drift")
     bk_cov = float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0
     pillars = [
         {"pillar": "Zero-Trust NetworkPolicy Coverage", "scorePct": float(np_ed.get("ingressCoveragePct", 100.0)), "status": "pass" if float(np_ed.get("ingressCoveragePct", 100.0)) >= 95.0 else "warn"},
@@ -1085,11 +1085,11 @@ def _stat_api_metrics(ctx, self, parsed, principal):
 def _stat_readiness_summary(ctx, self, parsed, principal):
     k8s_client = ctx.k8s_client
     cs_rs = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
-    ro_rs = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-    ar_rs = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-    np_rs = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-    ip_rs = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-    lh_rs = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+    ro_rs = ctx.k8s_summary("audit_rollouts_health")
+    ar_rs = ctx.k8s_summary("audit_argocd_drift")
+    np_rs = ctx.k8s_summary("audit_network_policy_coverage")
+    ip_rs = ctx.k8s_summary("audit_image_policy")
+    lh_rs = ctx.k8s_summary("list_longhorn_volumes_health")
     all_ok = (cs_rs.get("nodesReady", 0) >= 1 and ro_rs.get("stalled", 0) == 0 and lh_rs.get("faulted", 0) == 0)
     return ctx.ok(self, {
         "overallStatus": "operational" if all_ok else "degraded",
@@ -1130,7 +1130,7 @@ def _stat_health_matrix(ctx, self, parsed, principal):
     cnt_hm = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
     argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
     argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
-    lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+    lh_hm = ctx.k8s_summary("list_longhorn_volumes_health")
     components = _build_health_matrix_components(ctx, cnt_hm, argo_hm, argo_bad, lh_hm)
     overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
     return ctx.ok(self, {"overallStatus": overall_st, "operationalCount": sum(1 for c in components if c["status"] == "operational"), "totalComponents": len(components), "components": components})
@@ -1673,10 +1673,10 @@ def _prom_security_rotation_calendar(ctx, parsed):
 
 
 def _prom_cluster_apiserver(ctx, parsed):
-    verb_rps = {str((r.get("metric") or {}).get("verb") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (verb) (rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or [])}
+    verb_rps = ctx.prom_label_map('sum by (verb) (rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))', 'verb')
     if not verb_rps:
-        verb_rps = {str((r.get("metric") or {}).get("verb") or ""): prom_val(r) for r in (ctx.query_prom_instant("sum by (verb) (rate(apiserver_request_total[5m]))") or [])}
-    verb_err = {str((r.get("metric") or {}).get("verb") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (verb) (rate(apiserver_request_total{code=~"5.."}[5m]))') or [])}
+        verb_rps = ctx.prom_label_map("sum by (verb) (rate(apiserver_request_total[5m]))", 'verb')
+    verb_err = ctx.prom_label_map('sum by (verb) (rate(apiserver_request_total{code=~"5.."}[5m]))', 'verb')
     inflight_r = ctx.query_prom_instant("sum(apiserver_current_inflight_requests)") or []
     inflight = int(round(prom_val(inflight_r[0]))) if inflight_r else 0
     p95_r = ctx.query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
@@ -1812,9 +1812,9 @@ def _prom_telemetry_posture(ctx, parsed):
 
 
 def _prom_cluster_workqueues(ctx, parsed):
-    dep_m = {str((r.get("metric") or {}).get("name") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("max by (name) (workqueue_depth)") or [])}
-    ret_m = {str((r.get("metric") or {}).get("name") or ""): round(prom_val(r), 3) for r in (ctx.query_prom_instant("sum by (name) (rate(workqueue_retries_total[5m]))") or [])}
-    add_m = {str((r.get("metric") or {}).get("name") or ""): round(prom_val(r), 2) for r in (ctx.query_prom_instant("sum by (name) (rate(workqueue_adds_total[5m]))") or [])}
+    dep_m = ctx.prom_label_map("max by (name) (workqueue_depth)", 'name', as_int=True, round_int=True)
+    ret_m = ctx.prom_label_map("sum by (name) (rate(workqueue_retries_total[5m]))", 'name', ndigits=3)
+    add_m = ctx.prom_label_map("sum by (name) (rate(workqueue_adds_total[5m]))", 'name', ndigits=2)
     all_q = sorted(set(dep_m) | set(ret_m) | set(add_m))
     rows_q = [
         {"queue": q, "depth": dep_m.get(q, 0), "retriesPerSec": ret_m.get(q, 0.0), "addsPerSec": add_m.get(q, 0.0)}
