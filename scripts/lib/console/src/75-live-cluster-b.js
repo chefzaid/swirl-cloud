@@ -1304,110 +1304,130 @@ async function _openExternalSecretsAuditModal() {
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit ExternalSecrets", "err")); }
 }
 
+function _openApiServerDeepDiveModal() {
+  openAsyncAuditModal(
+    "Live K3s API Server Deep-Dive",
+    "Querying live K3s API server verb throughput, P95 latency, and inflight requests…",
+    "/v1/live/cluster/apiserver",
+    (aSlot, res) => {
+      const sm = res.summary || {};
+      aSlot.appendChild(kpiRow(
+        kpiCard("API Throughput (5m)", `${sm.totalRps5m ?? 0} req/s`, `Inflight: ${sm.inflightRequests || 0}`),
+        kpiCard("Non-Watch P95 / 5xx", sm.nonWatchP95Ms != null ? `${sm.nonWatchP95Ms} ms` : "—", `5xx: ${sm.total5xxRps ?? 0}/s`),
+      ));
+      aSlot.appendChild(buildTable(["HTTP Verb", "5m RPS", "5xx RPS"], (res.byVerb || []).map((x) => [
+        cellMono(x.verb, true), `${x.rps5m}/s`,
+        el("span", { class: `pill ${x.err5xxRps > 0 ? "pill-err" : "pill-ok"} mono`, text: `${x.err5xxRps}/s` }),
+      ])));
+    },
+  );
+}
+
+function _openWarningEventsRadarModal() {
+  openAsyncAuditModal(
+    "Live Kubernetes Warning Events Radar",
+    "Scanning and deduplicating live Kubernetes Warning events…",
+    "/v1/live/events/warnings",
+    (wSlot, res) => {
+      const sm = res.summary || {};
+      const rows = res.warnings || [];
+      wSlot.appendChild(kpiRow(
+        kpiCard("Unique Warnings", String(sm.uniqueWarnings || 0), `${sm.totalOccurrences || 0} total occurrences`),
+        kpiCard("Affected Namespaces", String(sm.affectedNamespaces || 0), "Scoped readable cluster"),
+      ));
+      if (rows.length) {
+        wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+          btnSm("Export CSV", () => downloadCsv("swirl-warning-events.csv", ["Namespace", "Object", "Category", "Reason", "Occurrences", "LastSeen", "Message"], rows.map((r) => [r.namespace, r.object, r.category, r.reason, r.occurrences, r.lastSeen, r.message]))),
+        ));
+        wSlot.appendChild(buildTable(["Namespace / Object", "Category", "Reason", "Count", "Message"], rows.slice(0, 60).map((r) => [
+          cellMonoMd(`${r.namespace}/${r.object}`, true), cellPill(r.category, "warn"), cellMono(r.reason),
+          String(r.occurrences), el("span", { style: "font-size:11.5px;color:var(--muted)", text: r.message }),
+        ])));
+      } else {
+        wSlot.appendChild(callout("Zero active Kubernetes Warning events across all readable namespaces.", "ok"));
+      }
+    },
+  );
+}
+
+function _openNamespaceDirectoryModal() {
+  openAsyncAuditModal(
+    "Live Kubernetes Namespace Multi-Tenant Directory",
+    "Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…",
+    "/v1/live/namespaces/summary",
+    (nSlot, res) => {
+      const sm = res.summary || {};
+      const rows = res.namespaces || [];
+      nSlot.appendChild(kpiRow(
+        kpiCard("Active Namespaces", String(sm.namespacesActive || 0), `${sm.totalPods || 0} pods · ${sm.totalDeployments || 0} deployments`),
+        kpiCard("Services / Ingresses", `${sm.totalServices || 0} / ${sm.totalIngresses || 0}`, "Scoped cluster view"),
+      ));
+      nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+        btnSm("Export CSV", () => downloadCsv("swirl-namespaces-summary.csv", ["Namespace", "PodsRunning", "PodsTotal", "Deployments", "StatefulSets", "Services", "Ingresses", "NetworkPolicies"], rows.map((r) => [r.namespace, r.podsRunning, r.podsTotal, r.deployments, r.statefulSets, r.services, r.ingresses, r.networkPolicies]))),
+      ));
+      nSlot.appendChild(buildTable(["Namespace", "Pods (Run/Tot)", "Deploy / STS", "Services", "Ingresses", "NetPols"], rows.map((r) => [
+        cellMono(r.namespace, true), `${r.podsRunning} / ${r.podsTotal}`, `${r.deployments} / ${r.statefulSets}`,
+        String(r.services), String(r.ingresses),
+        el("span", { class: `pill ${r.networkPolicies > 0 ? "pill-ok" : "pill-warn"} mono`, text: String(r.networkPolicies) }),
+      ])));
+    },
+  );
+}
+
+function _openPdbCoverageAuditModal() {
+  openAsyncAuditModal(
+    "Live PodDisruptionBudget Coverage & Drain Blockers",
+    "Auditing multi-replica HA workloads against PodDisruptionBudgets…",
+    "/v1/live/cluster/pdb-audit",
+    (pSlot, res) => {
+      const smP = res.summary || {};
+      const uncov = res.uncoveredWorkloads || [];
+      const blks = res.blockingPdbs || [];
+      pSlot.appendChild(kpiRow(
+        kpiCard("HA PDB Coverage", `${smP.pdbCoveragePct ?? 100}%`, `${smP.haWorkloadsCovered || 0} / ${smP.haWorkloadsTotal || 0} HA workloads`),
+        kpiCard("Active PDBs", String(smP.pdbsTotal || 0), `${smP.blockingPdbsCount || 0} drain-blocking (0 allowed)`),
+      ));
+      if (blks.length) {
+        pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Drain-Blocking PDBs (disruptionsAllowed = 0)" }));
+        pSlot.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired"], blks.map((b) => [b.namespace, cellMono(b.name, true), `${b.currentHealthy} / ${b.desiredHealthy}`])));
+      }
+      if (uncov.length) {
+        pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Multi-Replica Workloads Missing a PDB" }));
+        pSlot.appendChild(buildTable(["Namespace", "Kind", "Name", "Replicas"], uncov.map((w) => [w.namespace, w.kind, cellMono(w.name, true), String(w.replicas)])));
+      } else {
+        pSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:8px", text: "All multi-replica Deployments and StatefulSets have PodDisruptionBudget protection." }));
+      }
+    },
+  );
+}
+
+function _openHostSecurityAuditModal() {
+  openAsyncAuditModal(
+    "Live Bare-Metal Host Hardening & Integrity Audit",
+    "Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…",
+    "/v1/live/host/security",
+    (hsSlot, res) => {
+      if (!res || !res.available) { hsSlot.appendChild(callout((res && res.reason) || "Host security telemetry unavailable.", "warn")); return; }
+      const smH = res.summary || {};
+      hsSlot.appendChild(kpiRow(
+        kpiCard("Host Hardening Score", `${res.score ?? 0} / 100`, `${smH.passed || 0}/${smH.total || 0} checks passed`),
+        kpiCard("Warnings / Failures", `${smH.warned || 0} / ${smH.failed || 0}`, "Bare-metal swirl-node-01"),
+      ));
+      hsSlot.appendChild(buildTable(["Security Check", "Live Value", "Status"], (res.checks || []).map((c) => [
+        cellStrong(c.name), cellMono(c.value),
+        cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
+      ])));
+    },
+  );
+}
+
 function _buildNodesControlPlaneAuditButtons() {
   return [
-    btnSm("API Server Deep-Dive", () => openAsyncAuditModal(
-      "Live K3s API Server Deep-Dive",
-      "Querying live K3s API server verb throughput, P95 latency, and inflight requests…",
-      "/v1/live/cluster/apiserver",
-      (aSlot, res) => {
-        const sm = res.summary || {};
-        aSlot.appendChild(kpiRow(
-          kpiCard("API Throughput (5m)", `${sm.totalRps5m ?? 0} req/s`, `Inflight: ${sm.inflightRequests || 0}`),
-          kpiCard("Non-Watch P95 / 5xx", sm.nonWatchP95Ms != null ? `${sm.nonWatchP95Ms} ms` : "—", `5xx: ${sm.total5xxRps ?? 0}/s`),
-        ));
-        aSlot.appendChild(buildTable(["HTTP Verb", "5m RPS", "5xx RPS"], (res.byVerb || []).map((x) => [
-          cellMono(x.verb, true), `${x.rps5m}/s`,
-          el("span", { class: `pill ${x.err5xxRps > 0 ? "pill-err" : "pill-ok"} mono`, text: `${x.err5xxRps}/s` }),
-        ])));
-      },
-    )),
-    btnSm("Warning Events Radar", () => openAsyncAuditModal(
-      "Live Kubernetes Warning Events Radar",
-      "Scanning and deduplicating live Kubernetes Warning events…",
-      "/v1/live/events/warnings",
-      (wSlot, res) => {
-        const sm = res.summary || {};
-        const rows = res.warnings || [];
-        wSlot.appendChild(kpiRow(
-          kpiCard("Unique Warnings", String(sm.uniqueWarnings || 0), `${sm.totalOccurrences || 0} total occurrences`),
-          kpiCard("Affected Namespaces", String(sm.affectedNamespaces || 0), "Scoped readable cluster"),
-        ));
-        if (rows.length) {
-          wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-            btnSm("Export CSV", () => downloadCsv("swirl-warning-events.csv", ["Namespace", "Object", "Category", "Reason", "Occurrences", "LastSeen", "Message"], rows.map((r) => [r.namespace, r.object, r.category, r.reason, r.occurrences, r.lastSeen, r.message]))),
-          ));
-          wSlot.appendChild(buildTable(["Namespace / Object", "Category", "Reason", "Count", "Message"], rows.slice(0, 60).map((r) => [
-            cellMonoMd(`${r.namespace}/${r.object}`, true), cellPill(r.category, "warn"), cellMono(r.reason),
-            String(r.occurrences), el("span", { style: "font-size:11.5px;color:var(--muted)", text: r.message }),
-          ])));
-        } else {
-          wSlot.appendChild(callout("Zero active Kubernetes Warning events across all readable namespaces.", "ok"));
-        }
-      },
-    )),
-    btnSm("Namespace Directory", () => openAsyncAuditModal(
-      "Live Kubernetes Namespace Multi-Tenant Directory",
-      "Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…",
-      "/v1/live/namespaces/summary",
-      (nSlot, res) => {
-        const sm = res.summary || {};
-        const rows = res.namespaces || [];
-        nSlot.appendChild(kpiRow(
-          kpiCard("Active Namespaces", String(sm.namespacesActive || 0), `${sm.totalPods || 0} pods · ${sm.totalDeployments || 0} deployments`),
-          kpiCard("Services / Ingresses", `${sm.totalServices || 0} / ${sm.totalIngresses || 0}`, "Scoped cluster view"),
-        ));
-        nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-          btnSm("Export CSV", () => downloadCsv("swirl-namespaces-summary.csv", ["Namespace", "PodsRunning", "PodsTotal", "Deployments", "StatefulSets", "Services", "Ingresses", "NetworkPolicies"], rows.map((r) => [r.namespace, r.podsRunning, r.podsTotal, r.deployments, r.statefulSets, r.services, r.ingresses, r.networkPolicies]))),
-        ));
-        nSlot.appendChild(buildTable(["Namespace", "Pods (Run/Tot)", "Deploy / STS", "Services", "Ingresses", "NetPols"], rows.map((r) => [
-          cellMono(r.namespace, true), `${r.podsRunning} / ${r.podsTotal}`, `${r.deployments} / ${r.statefulSets}`,
-          String(r.services), String(r.ingresses),
-          el("span", { class: `pill ${r.networkPolicies > 0 ? "pill-ok" : "pill-warn"} mono`, text: String(r.networkPolicies) }),
-        ])));
-      },
-    )),
-    btnSm("PDB Coverage Audit", () => openAsyncAuditModal(
-      "Live PodDisruptionBudget Coverage & Drain Blockers",
-      "Auditing multi-replica HA workloads against PodDisruptionBudgets…",
-      "/v1/live/cluster/pdb-audit",
-      (pSlot, res) => {
-        const smP = res.summary || {};
-        const uncov = res.uncoveredWorkloads || [];
-        const blks = res.blockingPdbs || [];
-        pSlot.appendChild(kpiRow(
-          kpiCard("HA PDB Coverage", `${smP.pdbCoveragePct ?? 100}%`, `${smP.haWorkloadsCovered || 0} / ${smP.haWorkloadsTotal || 0} HA workloads`),
-          kpiCard("Active PDBs", String(smP.pdbsTotal || 0), `${smP.blockingPdbsCount || 0} drain-blocking (0 allowed)`),
-        ));
-        if (blks.length) {
-          pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Drain-Blocking PDBs (disruptionsAllowed = 0)" }));
-          pSlot.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired"], blks.map((b) => [b.namespace, cellMono(b.name, true), `${b.currentHealthy} / ${b.desiredHealthy}`])));
-        }
-        if (uncov.length) {
-          pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Multi-Replica Workloads Missing a PDB" }));
-          pSlot.appendChild(buildTable(["Namespace", "Kind", "Name", "Replicas"], uncov.map((w) => [w.namespace, w.kind, cellMono(w.name, true), String(w.replicas)])));
-        } else {
-          pSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:8px", text: "All multi-replica Deployments and StatefulSets have PodDisruptionBudget protection." }));
-        }
-      },
-    )),
-    btnSm("Host Security Audit", () => openAsyncAuditModal(
-      "Live Bare-Metal Host Hardening & Integrity Audit",
-      "Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…",
-      "/v1/live/host/security",
-      (hsSlot, res) => {
-        if (!res || !res.available) { hsSlot.appendChild(callout((res && res.reason) || "Host security telemetry unavailable.", "warn")); return; }
-        const smH = res.summary || {};
-        hsSlot.appendChild(kpiRow(
-          kpiCard("Host Hardening Score", `${res.score ?? 0} / 100`, `${smH.passed || 0}/${smH.total || 0} checks passed`),
-          kpiCard("Warnings / Failures", `${smH.warned || 0} / ${smH.failed || 0}`, "Bare-metal swirl-node-01"),
-        ));
-        hsSlot.appendChild(buildTable(["Security Check", "Live Value", "Status"], (res.checks || []).map((c) => [
-          cellStrong(c.name), cellMono(c.value),
-          cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
-        ])));
-      },
-    )),
+    btnSm("API Server Deep-Dive", _openApiServerDeepDiveModal),
+    btnSm("Warning Events Radar", _openWarningEventsRadarModal),
+    btnSm("Namespace Directory", _openNamespaceDirectoryModal),
+    btnSm("PDB Coverage Audit", _openPdbCoverageAuditModal),
+    btnSm("Host Security Audit", _openHostSecurityAuditModal),
   ];
 }
 
