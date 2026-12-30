@@ -142,6 +142,36 @@ def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_
     return model
 
 
+def _render_trust_tables_sections(model):
+    e = html.escape
+    blocks = []
+    if "controls" in model:
+        c = model["controls"]
+        fw_names = ", ".join(e(v) for v in c["frameworks"].values())
+        rows = "".join(
+            f"<tr><td>{e(item['id'])}</td><td>{e(item['title'])}</td>"
+            f"<td>{e(', '.join(item['frameworks']))}</td><td>{item['automated_checks']}</td></tr>"
+            for item in c["items"]
+        )
+        blocks.append(
+            f"<section id='controls'><h2>Verified Security Controls ({c['totalControls']})</h2>"
+            f"<p><strong>Frameworks mapped:</strong> {fw_names}</p>"
+            f"<table><thead><tr><th>ID</th><th>Control</th><th>Frameworks</th><th>Checks</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></section>"
+        )
+    if "subprocessors" in model:
+        rows = "".join(
+            f"<tr><td>{e(s['service'])}</td><td>{e(s['provider'])}</td><td>{e(s['purpose'])}</td></tr>"
+            for s in model["subprocessors"]
+        )
+        blocks.append(
+            f"<section id='subprocessors'><h2>Subprocessors &amp; External Services ({len(model['subprocessors'])})</h2>"
+            f"<table><thead><tr><th>Service</th><th>Provider</th><th>Purpose</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></section>"
+        )
+    return blocks
+
+
 def render_trust_html(model):
     """Render a zero-external-dependency, strictly HTML-escaped static Trust Page."""
     e = html.escape
@@ -175,31 +205,7 @@ def render_trust_html(model):
             f"</ul></section>"
         )
 
-    if "controls" in model:
-        c = model["controls"]
-        fw_names = ", ".join(e(v) for v in c["frameworks"].values())
-        rows = "".join(
-            f"<tr><td>{e(item['id'])}</td><td>{e(item['title'])}</td>"
-            f"<td>{e(', '.join(item['frameworks']))}</td><td>{item['automated_checks']}</td></tr>"
-            for item in c["items"]
-        )
-        blocks.append(
-            f"<section id='controls'><h2>Verified Security Controls ({c['totalControls']})</h2>"
-            f"<p><strong>Frameworks mapped:</strong> {fw_names}</p>"
-            f"<table><thead><tr><th>ID</th><th>Control</th><th>Frameworks</th><th>Checks</th></tr></thead>"
-            f"<tbody>{rows}</tbody></table></section>"
-        )
-
-    if "subprocessors" in model:
-        rows = "".join(
-            f"<tr><td>{e(s['service'])}</td><td>{e(s['provider'])}</td><td>{e(s['purpose'])}</td></tr>"
-            for s in model["subprocessors"]
-        )
-        blocks.append(
-            f"<section id='subprocessors'><h2>Subprocessors &amp; External Services ({len(model['subprocessors'])})</h2>"
-            f"<table><thead><tr><th>Service</th><th>Provider</th><th>Purpose</th></tr></thead>"
-            f"<tbody>{rows}</tbody></table></section>"
-        )
+    blocks.extend(_render_trust_tables_sections(model))
 
     if "assurancePack" in model:
         ap = model["assurancePack"]
