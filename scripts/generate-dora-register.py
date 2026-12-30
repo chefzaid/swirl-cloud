@@ -333,6 +333,25 @@ def generate_dora_register(
     }
 
 
+def _validate_dora_cross_refs(loaded):
+    errors = []
+    contracts = {r["contract_reference_number"] for r in loaded["B_02.01.csv"]}
+    providers = {r["provider_id"] for r in loaded["B_05.01.csv"]}
+    for fname in ("B_02.02.csv", "B_05.02.csv", "B_07.01.csv"):
+        for r in loaded[fname]:
+            if r["contract_reference_number"] not in contracts:
+                errors.append(f"{fname}: unknown contract_reference_number {r['contract_reference_number']!r}")
+            if r["provider_id"] not in providers:
+                errors.append(f"{fname}: unknown provider_id {r['provider_id']!r}")
+    for r in loaded["B_02.02.csv"]:
+        if not ISO_COUNTRY_RE.fullmatch(r["data_storage_country"]):
+            errors.append(f"B_02.02.csv: invalid data_storage_country {r['data_storage_country']!r}")
+    for r in loaded["B_07.01.csv"]:
+        if r["exit_plan_exists"] != "yes" or not r["exit_plan_reference"]:
+            errors.append("B_07.01.csv: exit plan must exist and be referenced")
+    return errors
+
+
 def validate_dora_register(register_dir):
     """Validate all 5 ESA DORA Register of Information CSV tables and cross-table references."""
     root = Path(register_dir)
@@ -357,20 +376,7 @@ def validate_dora_register(register_dir):
             loaded[fname] = rows
 
     if not errors:
-        contracts = {r["contract_reference_number"] for r in loaded["B_02.01.csv"]}
-        providers = {r["provider_id"] for r in loaded["B_05.01.csv"]}
-        for fname in ("B_02.02.csv", "B_05.02.csv", "B_07.01.csv"):
-            for r in loaded[fname]:
-                if r["contract_reference_number"] not in contracts:
-                    errors.append(f"{fname}: unknown contract_reference_number {r['contract_reference_number']!r}")
-                if r["provider_id"] not in providers:
-                    errors.append(f"{fname}: unknown provider_id {r['provider_id']!r}")
-        for r in loaded["B_02.02.csv"]:
-            if not ISO_COUNTRY_RE.fullmatch(r["data_storage_country"]):
-                errors.append(f"B_02.02.csv: invalid data_storage_country {r['data_storage_country']!r}")
-        for r in loaded["B_07.01.csv"]:
-            if r["exit_plan_exists"] != "yes" or not r["exit_plan_reference"]:
-                errors.append("B_07.01.csv: exit plan must exist and be referenced")
+        errors.extend(_validate_dora_cross_refs(loaded))
 
     return {"valid": len(errors) == 0, "tables_checked": len(loaded), "errors": errors}
 
