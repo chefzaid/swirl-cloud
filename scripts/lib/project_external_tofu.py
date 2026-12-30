@@ -26,7 +26,7 @@ APPROVED_PROVIDERS = {
 ALLOWED_RESOURCE_KINDS = ("dns_zone", "provider_bucket", "managed_service")
 
 
-def compile_project_external_tofu(
+def _validate_external_tofu_inputs(
     *,
     app_name: str,
     environment: str,
@@ -34,9 +34,8 @@ def compile_project_external_tofu(
     region: str,
     resources: list[dict[str, Any]],
     gitlab_project_api_url: str,
-    vault_output_path: str | None = None,
-) -> dict[str, Any]:
-    """Compile encrypted-state OpenTofu CI jobs and Vault handoff for a project."""
+    vault_output_path: str | None,
+) -> tuple[str, str]:
     if not isinstance(app_name, str) or not _APP_RE.fullmatch(app_name) or not isinstance(environment, str) or not _ENV_RE.fullmatch(environment):
         raise ValueError(f"Invalid app_name ({app_name!r}) or environment ({environment!r})")
     if provider not in APPROVED_PROVIDERS:
@@ -70,7 +69,29 @@ def compile_project_external_tofu(
     parsed_gl = urlparse(gl_url)
     if parsed_gl.scheme != "https" or not parsed_gl.hostname or parsed_gl.username or parsed_gl.password:
         raise ValueError(f"gitlab_project_api_url must be a credential-free https:// URL, got {gitlab_project_api_url!r}")
+    return target_vault_path, gl_url
 
+
+def compile_project_external_tofu(
+    *,
+    app_name: str,
+    environment: str,
+    provider: str,
+    region: str,
+    resources: list[dict[str, Any]],
+    gitlab_project_api_url: str,
+    vault_output_path: str | None = None,
+) -> dict[str, Any]:
+    """Compile encrypted-state OpenTofu CI jobs and Vault handoff for a project."""
+    target_vault_path, gl_url = _validate_external_tofu_inputs(
+        app_name=app_name,
+        environment=environment,
+        provider=provider,
+        region=region,
+        resources=resources,
+        gitlab_project_api_url=gitlab_project_api_url,
+        vault_output_path=vault_output_path,
+    )
     state_name = f"{app_name}-{environment}-external"
     state_address = f"{gl_url.rstrip('/')}/terraform/state/{state_name}"
 
