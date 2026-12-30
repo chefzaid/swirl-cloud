@@ -1623,11 +1623,55 @@ async function openLiveAppTimelineModal(appName) {
   }
 }
 
+function _renderArgocdResourceTreeBody(holder, appName, d) {
+  const sm = d.summary || {};
+  const resources = d.resources || [];
+  const conditions = d.conditions || [];
+  const onlyIssues = el("input", { type: "checkbox", checked: (sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0 });
+  const qIn = el("input", { type: "search", placeholder: "Filter Kind / Namespace / Name…", style: "max-width:240px" });
+  const tblSlot = el("div", { style: "max-height:360px;overflow:auto;margin-top:8px" });
+  function paintRes() {
+    const q = qIn.value.trim().toLowerCase();
+    const io = onlyIssues.checked;
+    const rows = resources.filter((r) => (!io || r.status !== "Synced" || (r.health && r.health !== "Healthy")) && (!q || `${r.kind} ${r.namespace} ${r.name} ${r.healthMessage}`.toLowerCase().includes(q)));
+    tblSlot.textContent = "";
+    tblSlot.appendChild(rows.length ? buildTable(["Kind", "Namespace", "Name", "Sync", "Health", "Message"], rows.slice(0, 200).map((r) => [
+      cellMono(r.kind),
+      r.namespace || "cluster",
+      cellMono(r.name, true),
+      cellPill(r.status, r.status === "Synced" ? "ok" : "warn"),
+      r.health ? cellPill(r.health, r.health === "Healthy" ? "ok" : "warn") : "—",
+      el("span", { style: "font-size:12px;color:var(--muted)", text: r.healthMessage || "—" }),
+    ])) : callout("All managed resources are Synced and Healthy.", "ok"));
+  }
+  onlyIssues.addEventListener("change", paintRes);
+  qIn.addEventListener("input", paintRes);
+  paintRes();
+  holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+    kpiCard("Sync / Health", `${d.syncStatus} / ${d.healthStatus}`, `${d.targetRevision || "HEAD"} @ ${d.revision || "?"}`),
+    kpiCard("Managed Resources", `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} Synced`, `${sm.resourcesOutOfSync || 0} OutOfSync · ${sm.resourcesUnhealthy || 0} Unhealthy`),
+    kpiCard("Operation Phase", d.operationPhase || "—", formatDate(d.finishedAt)),
+  ));
+  if (d.operationMessage) {
+    holder.appendChild(el("div", { class: "callout info", style: "margin-bottom:10px", text: d.operationMessage }));
+  }
+  if (conditions.length) {
+    holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px" },
+      cellStrong(`Active Conditions (${conditions.length}): `),
+      conditions.map((c) => `${c.type}: ${c.message}`).join(" · "),
+    ));
+  }
+  holder.appendChild(el("div", { class: "page-actions", style: "margin-bottom:8px" },
+    qIn,
+    el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, onlyIssues, "OutOfSync / Unhealthy only"),
+    btnSm("Export CSV", () => downloadCsv(`argocd-${appName}-resources.csv`, ["Kind", "Namespace", "Name", "Sync", "Health", "Message"], resources.map((r) => [r.kind, r.namespace, r.name, r.status, r.health, r.healthMessage]))),
+  ));
+  holder.appendChild(tblSlot);
+}
+
 async function openLiveArgocdDetailsModal(appName) {
   const holder = cardSub(`Loading managed resource tree for ${appName}…`);
-  openModal(`Argo CD Resource Tree — ${appName}`, holder, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Argo CD Resource Tree — ${appName}`, holder, [btn(t("close"), closeModal)]);
   try {
     const d = await apiGet(`/v1/live/argocd/applications/${encodeURIComponent(appName)}/details`);
     holder.textContent = "";
@@ -1635,49 +1679,7 @@ async function openLiveArgocdDetailsModal(appName) {
       holder.appendChild(callout(d.reason || "Application details unavailable.", "warn"));
       return;
     }
-    const sm = d.summary || {};
-    const resources = d.resources || [];
-    const conditions = d.conditions || [];
-    const onlyIssues = el("input", { type: "checkbox", checked: (sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0 });
-    const qIn = el("input", { type: "search", placeholder: "Filter Kind / Namespace / Name…", style: "max-width:240px" });
-    const tblSlot = el("div", { style: "max-height:360px;overflow:auto;margin-top:8px" });
-    function paintRes() {
-      const q = qIn.value.trim().toLowerCase();
-      const io = onlyIssues.checked;
-      const rows = resources.filter((r) => (!io || r.status !== "Synced" || (r.health && r.health !== "Healthy")) && (!q || `${r.kind} ${r.namespace} ${r.name} ${r.healthMessage}`.toLowerCase().includes(q)));
-      tblSlot.textContent = "";
-      tblSlot.appendChild(rows.length ? buildTable(["Kind", "Namespace", "Name", "Sync", "Health", "Message"], rows.slice(0, 200).map((r) => [
-        cellMono(r.kind),
-        r.namespace || "cluster",
-        cellMono(r.name, true),
-        cellPill(r.status, r.status === "Synced" ? "ok" : "warn"),
-        r.health ? cellPill(r.health, r.health === "Healthy" ? "ok" : "warn") : "—",
-        el("span", { style: "font-size:12px;color:var(--muted)", text: r.healthMessage || "—" }),
-      ])) : callout("All managed resources are Synced and Healthy.", "ok"));
-    }
-    onlyIssues.addEventListener("change", paintRes);
-    qIn.addEventListener("input", paintRes);
-    paintRes();
-    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
-      kpiCard("Sync / Health", `${d.syncStatus} / ${d.healthStatus}`, `${d.targetRevision || "HEAD"} @ ${d.revision || "?"}`),
-      kpiCard("Managed Resources", `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} Synced`, `${sm.resourcesOutOfSync || 0} OutOfSync · ${sm.resourcesUnhealthy || 0} Unhealthy`),
-      kpiCard("Operation Phase", d.operationPhase || "—", formatDate(d.finishedAt)),
-    ));
-    if (d.operationMessage) {
-      holder.appendChild(el("div", { class: "callout info", style: "margin-bottom:10px", text: d.operationMessage }));
-    }
-    if (conditions.length) {
-      holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px" },
-        cellStrong(`Active Conditions (${conditions.length}): `),
-        conditions.map((c) => `${c.type}: ${c.message}`).join(" · "),
-      ));
-    }
-    holder.appendChild(el("div", { class: "page-actions", style: "margin-bottom:8px" },
-      qIn,
-      el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, onlyIssues, "OutOfSync / Unhealthy only"),
-      btnSm("Export CSV", () => downloadCsv(`argocd-${appName}-resources.csv`, ["Kind", "Namespace", "Name", "Sync", "Health", "Message"], resources.map((r) => [r.kind, r.namespace, r.name, r.status, r.health, r.healthMessage]))),
-    ));
-    holder.appendChild(tblSlot);
+    _renderArgocdResourceTreeBody(holder, appName, d);
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "err-callout", text: e.message }));
