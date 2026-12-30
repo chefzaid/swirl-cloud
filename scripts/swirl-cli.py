@@ -525,61 +525,7 @@ def _add_platform_parsers(sub):
     sr.add_argument("--name", required=True)
 
 
-def _add_live_parsers(sub):
-    live_p = sub.add_parser("live", help="Operate the live Swirl Cloud cluster via --api-url (K8s, Argo CD, Vault DB creds, FinOps, compliance)")
-    live_sub = live_p.add_subparsers(dest="action", required=True)
-    for _spec in _LIVE_GET_SPECS:
-        _act, _path, _help, _mode = _spec[:4]
-        _arg_help = _spec[4] if len(_spec) > 4 else None
-        _lp = live_sub.add_parser(_act, help=_help)
-        if _mode == "ns":
-            _lp.add_argument("--namespace", default="", help=_arg_help or "Optional namespace filter")
-        elif _mode == "md":
-            _lp.add_argument("--markdown", action="store_true", help=_arg_help or "Print Markdown instead of JSON")
-
-    def _ns_arg(name, second, help_txt):
-        p = live_sub.add_parser(name, help=help_txt)
-        p.add_argument("namespace")
-        p.add_argument(second)
-        return p
-
-    lwi = live_sub.add_parser("workload-inspect", help="Safely inspect a live Deployment, StatefulSet, or DaemonSet (strategy, probes, security, env key sources — zero secret values)")
-    lwi.add_argument("namespace")
-    lwi.add_argument("kind", choices=("deployment", "statefulset", "daemonset"))
-    lwi.add_argument("name")
-
-    ldl = _ns_arg("deployment-logs", "deployment", "Aggregate chronologically merged logs across all pods of a Deployment")
-    ldl.add_argument("--tail", type=int, default=100)
-    ldl.add_argument("--previous", action="store_true")
-    ldl.add_argument("--raw", action="store_true")
-
-    ll = _ns_arg("logs", "pod", "Fetch live pod container logs")
-    ll.add_argument("--tail", type=int, default=100)
-    ll.add_argument("--container")
-    ll.add_argument("--previous", action="store_true", help="Fetch previous terminated container logs (--previous)")
-    ll.add_argument("--raw", action="store_true", help="Print raw log lines instead of JSON wrapper")
-
-    _ns_arg("pod-detail", "pod", "Inspect live pod status, container resources/security, volumes, and events")
-    _ns_arg("delete-pod", "pod", "Safely delete a controller-owned pod in apps/apps-int/apps-uat/corp for recreation")
-
-    le = _ns_arg("exec", "pod", "Execute an audited command inside a live app pod (prod requires JIT grant)")
-    le.add_argument("--cmd", required=True, help="Shell/diagnostic command string to execute")
-    le.add_argument("--container")
-    le.add_argument("--jit", dest="jit_grant_id", help="Approved JIT grant ID (required for prod namespaces)")
-
-    _ns_arg("restart", "deployment", "Trigger a rolling restart on a live Kubernetes Deployment")
-    _ns_arg("scale", "deployment", "Scale a live non-prod Kubernetes Deployment").add_argument("--replicas", type=int, required=True)
-    live_sub.add_parser("app-timeline", help="Show unified change & incident timeline (Argo CD deploys, K8s events, audit) for a live application").add_argument("application", help="Application name (e.g. shop, orders-prod)")
-    live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history").add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
-    _ns_arg("trigger-cronjob", "name", "Trigger a manual one-off Job from a live CronJob")
-    _ns_arg("sync-secret", "name", "Trigger an immediate ExternalSecret Vault sync (apps/apps-int/apps-uat/corp only)")
-
-    lrt = live_sub.add_parser("route-trace", help="Trace a live published HTTPS route end-to-end across Probe, Ingress, Service, Pods, and NetworkPolicies")
-    lrt.add_argument("namespace")
-    lrt.add_argument("--host", default="")
-    lrt.add_argument("--service", default="")
-    live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)").add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
-
+def _add_live_ops_parsers(live_sub, _ns_arg):
     lpq = live_sub.add_parser("promql", help="Execute a read-only live Prometheus PromQL instant or range query")
     lpq.add_argument("query", help="PromQL expression (<= 600 chars)")
     lpq.add_argument("--range", dest="is_range", action="store_true", help="Run a query_range time-series query")
@@ -660,6 +606,64 @@ def _add_live_parsers(sub):
     lbr.add_argument("--service", default="", help="Optional service or deployment prefix")
     live_sub.add_parser("slow-endpoints", help="Rank slowest Traefik HTTP backends (P50/P95/P99 ms) and 4xx/5xx error hotspots").add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
     live_sub.add_parser("finops-savings", help="Calculate Sovereign Cloud ROI and annual EUR savings vs equivalent hyperscaler services").add_argument("--monthly-eur", type=float, default=180.0, help="Bare-metal monthly EUR cost baseline")
+
+
+def _add_live_parsers(sub):
+    live_p = sub.add_parser("live", help="Operate the live Swirl Cloud cluster via --api-url (K8s, Argo CD, Vault DB creds, FinOps, compliance)")
+    live_sub = live_p.add_subparsers(dest="action", required=True)
+    for _spec in _LIVE_GET_SPECS:
+        _act, _path, _help, _mode = _spec[:4]
+        _arg_help = _spec[4] if len(_spec) > 4 else None
+        _lp = live_sub.add_parser(_act, help=_help)
+        if _mode == "ns":
+            _lp.add_argument("--namespace", default="", help=_arg_help or "Optional namespace filter")
+        elif _mode == "md":
+            _lp.add_argument("--markdown", action="store_true", help=_arg_help or "Print Markdown instead of JSON")
+
+    def _ns_arg(name, second, help_txt):
+        p = live_sub.add_parser(name, help=help_txt)
+        p.add_argument("namespace")
+        p.add_argument(second)
+        return p
+
+    lwi = live_sub.add_parser("workload-inspect", help="Safely inspect a live Deployment, StatefulSet, or DaemonSet (strategy, probes, security, env key sources — zero secret values)")
+    lwi.add_argument("namespace")
+    lwi.add_argument("kind", choices=("deployment", "statefulset", "daemonset"))
+    lwi.add_argument("name")
+
+    ldl = _ns_arg("deployment-logs", "deployment", "Aggregate chronologically merged logs across all pods of a Deployment")
+    ldl.add_argument("--tail", type=int, default=100)
+    ldl.add_argument("--previous", action="store_true")
+    ldl.add_argument("--raw", action="store_true")
+
+    ll = _ns_arg("logs", "pod", "Fetch live pod container logs")
+    ll.add_argument("--tail", type=int, default=100)
+    ll.add_argument("--container")
+    ll.add_argument("--previous", action="store_true", help="Fetch previous terminated container logs (--previous)")
+    ll.add_argument("--raw", action="store_true", help="Print raw log lines instead of JSON wrapper")
+
+    _ns_arg("pod-detail", "pod", "Inspect live pod status, container resources/security, volumes, and events")
+    _ns_arg("delete-pod", "pod", "Safely delete a controller-owned pod in apps/apps-int/apps-uat/corp for recreation")
+
+    le = _ns_arg("exec", "pod", "Execute an audited command inside a live app pod (prod requires JIT grant)")
+    le.add_argument("--cmd", required=True, help="Shell/diagnostic command string to execute")
+    le.add_argument("--container")
+    le.add_argument("--jit", dest="jit_grant_id", help="Approved JIT grant ID (required for prod namespaces)")
+
+    _ns_arg("restart", "deployment", "Trigger a rolling restart on a live Kubernetes Deployment")
+    _ns_arg("scale", "deployment", "Scale a live non-prod Kubernetes Deployment").add_argument("--replicas", type=int, required=True)
+    live_sub.add_parser("app-timeline", help="Show unified change & incident timeline (Argo CD deploys, K8s events, audit) for a live application").add_argument("application", help="Application name (e.g. shop, orders-prod)")
+    live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history").add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
+    _ns_arg("trigger-cronjob", "name", "Trigger a manual one-off Job from a live CronJob")
+    _ns_arg("sync-secret", "name", "Trigger an immediate ExternalSecret Vault sync (apps/apps-int/apps-uat/corp only)")
+
+    lrt = live_sub.add_parser("route-trace", help="Trace a live published HTTPS route end-to-end across Probe, Ingress, Service, Pods, and NetworkPolicies")
+    lrt.add_argument("namespace")
+    lrt.add_argument("--host", default="")
+    lrt.add_argument("--service", default="")
+    live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)").add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
+
+    _add_live_ops_parsers(live_sub, _ns_arg)
 
 
 def build_parser():
