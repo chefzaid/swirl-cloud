@@ -1765,6 +1765,26 @@ function _renderDevTabWorkspaces(container, errSlot, outSlot) {
   container.appendChild(outSlot);
 }
 
+async function _loadManagedTraefikMiddlewares(nsSel, liveSlot) {
+  liveSlot.textContent = "";
+  try {
+    const items = (await apiRequest("GET", `/v1/live/apply/middleware?namespace=${encodeURIComponent(nsSel.value)}`)).items || [];
+    liveSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+      cardHeader(`Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
+      items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
+        cellMono(m.name), (m.specKeys || []).join(", ") || "—", formatDate(m.createdAt),
+        btn("Delete Live", async () => {
+          try {
+            await apiRequest("DELETE", `/v1/live/apply/middleware/${encodeURIComponent(m.namespace)}/${encodeURIComponent(m.name)}`);
+            toast(`Deleted live Middleware ${m.namespace}/${m.name}`, "ok");
+            _loadManagedTraefikMiddlewares(nsSel, liveSlot);
+          } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger"),
+      ])) : cardSub(`No console-managed Traefik Middlewares in ${nsSel.value} yet.`),
+    ));
+  } catch (e) { liveSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderDevTabEdge(container, errSlot, outSlot) {
   const appIn = el("input", { type: "text", value: `${state.project}-web` });
   const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => optEl(x, x)));
@@ -1775,26 +1795,7 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
   const staffCb = el("input", { type: "checkbox" });
   const liveSlot = el("div");
   const isLive = Boolean(state.me && state.me.live_k8s);
-  const loadManagedMiddlewares = async () => {
-    if (!isLive) return;
-    liveSlot.textContent = "";
-    try {
-      const items = (await apiRequest("GET", `/v1/live/apply/middleware?namespace=${encodeURIComponent(nsSel.value)}`)).items || [];
-      liveSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-        cardHeader(`Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
-        items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
-          cellMono(m.name), (m.specKeys || []).join(", ") || "—", formatDate(m.createdAt),
-          btn("Delete Live", async () => {
-            try {
-              await apiRequest("DELETE", `/v1/live/apply/middleware/${encodeURIComponent(m.namespace)}/${encodeURIComponent(m.name)}`);
-              toast(`Deleted live Middleware ${m.namespace}/${m.name}`, "ok");
-              loadManagedMiddlewares();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"),
-        ])) : cardSub(`No console-managed Traefik Middlewares in ${nsSel.value} yet.`),
-      ));
-    } catch (e) { liveSlot.appendChild(renderActionableError(e)); }
-  };
+  const loadManagedMiddlewares = () => { if (isLive) _loadManagedTraefikMiddlewares(nsSel, liveSlot); };
   nsSel.onchange = loadManagedMiddlewares;
   container.appendChild(cardBox(
     cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")),
