@@ -142,7 +142,8 @@ def identity(start, end):
         {"term": {"event_category": "admin"}}, window_filter(start, end)],
         "must_not": [{"term": {"keycloak.operationType": "ACTION"}}]}},
         "aggs": {"changes": {"multi_terms": {"terms": [{"field": "keycloak.operationType"}, {"field": "keycloak.resourceType"}], "size": 20}}}})
-    bucket = lambda response, name: [(b["key"], b["doc_count"]) for b in response["aggregations"][name]["buckets"]]
+    def bucket(response, name):
+        return [(b["key"], b["doc_count"]) for b in response["aggregations"][name]["buckets"]]
     return {"failed_logins": failures["hits"]["total"]["value"], "failed_users": bucket(failures, "users"),
             "failed_addresses": bucket(failures, "addresses"), "logins": bucket(logins, "users"),
             "admin_changes": [(" ".join(k), c) for k, c in bucket(admin, "changes")]}

@@ -58,7 +58,8 @@ python3 "$@"
             "GITLAB_PROJECT_PATH": project["path_with_namespace"], "PUBLIC_DOMAIN": installed["PLATFORM_DOMAIN"],
             "INTERNAL_DNS_ZONE": installed["INTERNAL_DNS_ZONE"],
             "GITLAB_REPOSITORY_URL": "http://gitlab." + installed["INTERNAL_DNS_ZONE"] + "/" + project["path_with_namespace"] + ".git"}
-        kubectl = lambda *arguments, **kwargs: operations.Replicator.kubectl(None, *arguments, **kwargs)
+        def kubectl(*arguments, **kwargs):
+            return operations.Replicator.kubectl(None, *arguments, **kwargs)
         document = kubectl("get", "configmap", "deployment-environments", "-n", "infra", "--ignore-not-found", "-o", "json")
         targets = {}
         if document:
