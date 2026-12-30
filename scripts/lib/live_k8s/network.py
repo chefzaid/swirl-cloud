@@ -170,6 +170,19 @@ class NetworkMixin:
         ns_summary = sorted(ns_map.values(), key=lambda x: x["namespace"])
         return {"available": True, "count": len(policies), "namespaceSummary": ns_summary, "policies": policies}
 
+    @staticmethod
+    def _check_pod_netpol_coverage(
+        plabels: dict[str, str], ns_policies: list[tuple[str, dict[str, Any], set[str]]],
+    ) -> tuple[bool, bool]:
+        has_in = has_eg = False
+        for _, sel, ptypes in ns_policies:
+            if _matches_label_selector(plabels, sel):
+                if "Ingress" in ptypes:
+                    has_in = True
+                if "Egress" in ptypes:
+                    has_eg = True
+        return has_in, has_eg
+
     def audit_network_policy_coverage(self) -> dict[str, Any]:
         """Audit exact pod-level NetworkPolicy Ingress & Egress selector coverage across all readable namespaces."""
         if not self.available:
@@ -195,13 +208,7 @@ class NetworkMixin:
                 continue
             pname = str(meta.get("name") or "")
             plabels = {str(k): str(v) for k, v in (meta.get("labels") or {}).items()}
-            has_in = has_eg = False
-            for _, sel, ptypes in np_by_ns.get(ns, []):
-                if _matches_label_selector(plabels, sel):
-                    if "Ingress" in ptypes:
-                        has_in = True
-                    if "Egress" in ptypes:
-                        has_eg = True
+            has_in, has_eg = self._check_pod_netpol_coverage(plabels, np_by_ns.get(ns, []))
             tot_pods += 1
             if has_in:
                 ing_prot += 1
