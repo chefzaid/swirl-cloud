@@ -31,10 +31,33 @@ function _createPodLogsControls(pod, handlers) {
   return { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar };
 }
 
+function _bindPodLogsAutoTail(autoBtn, fetchLogs) {
+  let autoTimer = null;
+  function stopAutoTail() {
+    if (autoTimer) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+      autoBtn.textContent = "Auto-Tail (3s): OFF";
+      autoBtn.className = "btn btn-sm";
+    }
+  }
+  autoBtn.onclick = () => {
+    if (autoTimer) {
+      stopAutoTail();
+    } else {
+      autoBtn.textContent = "Auto-Tail (3s): ON";
+      autoBtn.className = "btn btn-sm btn-primary";
+      fetchLogs(true);
+      autoTimer = setInterval(() => fetchLogs(true), 3000);
+    }
+  };
+  return stopAutoTail;
+}
+
 function openLivePodLogsModal(pod) {
   const pre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
   let rawLogs = "";
-  let autoTimer = null;
+  let stopAutoTail = () => {};
 
   const controls = _createPodLogsControls(pod, {
     onFilter: () => paintFiltered(),
@@ -68,26 +91,7 @@ function openLivePodLogsModal(pod) {
     }
   }
 
-  function stopAutoTail() {
-    if (autoTimer) {
-      clearInterval(autoTimer);
-      autoTimer = null;
-      autoBtn.textContent = "Auto-Tail (3s): OFF";
-      autoBtn.className = "btn btn-sm";
-    }
-  }
-
-  autoBtn.onclick = () => {
-    if (autoTimer) {
-      stopAutoTail();
-    } else {
-      autoBtn.textContent = "Auto-Tail (3s): ON";
-      autoBtn.className = "btn btn-sm btn-primary";
-      fetchLogs(true);
-      autoTimer = setInterval(() => fetchLogs(true), 3000);
-    }
-  };
-
+  stopAutoTail = _bindPodLogsAutoTail(autoBtn, fetchLogs);
   openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, el("div", null, toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)),
     btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")),
