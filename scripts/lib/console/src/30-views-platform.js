@@ -759,34 +759,141 @@ function renderVmwareMigration(container) {
 }
 
 /* ---------- Organization Governance & EU Data Act Zero-Fee Exit Hub ---------- */
+async function _openExitProofModal() {
+  const eSlot = cardSub("Generating SHA-256 EU Data Act live exit & portability proof…");
+  let cachedMd = "";
+  openModal("Swirl Cloud — EU Data Act Live Exit & Portability Checklist", eSlot, [
+    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-eu-data-act-exit-proof.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/exit/checklist");
+    cachedMd = res.markdown || "";
+    const sm = res.summary || {};
+    eSlot.textContent = "";
+    eSlot.appendChild(kpiRow(
+      kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`),
+      kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
+    ));
+    eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
+      cellStrong(c.control), cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : "warn"), cellMonoMd(c.evidence),
+    ])));
+  } catch (e) { eSlot.textContent = ""; eSlot.appendChild(renderActionableError(e)); }
+}
+
+function _renderOrgPolicyCard(orgPolicy) {
+  const polErr = el("div");
+  const orgCeilIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000) });
+  const dualIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250) });
+  return cardBox(
+    cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, pageActions(
+      btn("Suspend Org", () => openConfirmModal(
+        `Suspend Organization ${state.org}`,
+        `Type "${state.org}" to trigger the abuse kill-switch (stops workloads and revokes org keys).`,
+        state.org,
+        async () => {
+          await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/suspend`, { reason: "console operator kill-switch" });
+          toast(`Organization ${state.org} SUSPENDED`, "warn");
+          renderView();
+        },
+      ), "btn btn-sm btn-danger"),
+      btnSm("Unsuspend Org", async () => {
+        try {
+          await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/unsuspend`, { reason: "console operator lift" });
+          toast(`Organization ${state.org} unsuspended`, "ok");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-ok"),
+    )),
+    polErr,
+    formRow(formField(`Org Monthly Spending Ceiling (${activeCurrency()})`, orgCeilIn), formField(`Dual-Approval Order Threshold (${activeCurrency()})`, dualIn)),
+    btnSm("Save Org Policy", async () => {
+      polErr.textContent = "";
+      try {
+        await apiRequest("PUT", `/orgs/${encodeURIComponent(state.org)}/policy`, {
+          monthly_ceiling_eur: Number(orgCeilIn.value), dual_approval_threshold_eur: Number(dualIn.value),
+        });
+        toast("Organization policy updated", "ok");
+      } catch (e) { polErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary btn-sm"),
+  );
+}
+
+function _renderDataActExitCard() {
+  const noticeIn = el("input", { type: "number", value: "30", min: "1", max: "60" });
+  const transIn = el("input", { type: "number", value: "30", min: "30", max: "210" });
+  const retIn = el("input", { type: "number", value: "30", min: "30" });
+  const exitErr = el("div");
+  const exitOut = el("div");
+  const exitPayload = () => ({
+    notice_days: Number(noticeIn.value), transition_days: Number(transIn.value), post_exit_retrieval_days: Number(retIn.value),
+    switching_fee_eur: 0.0, egress_fee_eur: 0.0, project_id: state.project,
+  });
+  return cardBox(
+    cardHeader("EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)", null, cellPill(`${activeCurrency()} 0.00 Switching & Egress Fee`, "ok")),
+    exitErr,
+    formRow(formField("Notice Period (<=60d)", noticeIn), formField("Transition Window (>=30d)", transIn), formField("Post-Exit Retrieval (>=30d)", retIn)),
+    btn("Generate SHA-256 Exit Schedule & OpenTofu Export", async () => {
+      exitErr.textContent = "";
+      exitOut.textContent = "";
+      try {
+        const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/data-act/exit`, exitPayload());
+        const sch = res.schedule;
+        exitOut.appendChild(el("div", { style: "margin-top:12px" },
+          el("div", { class: "page-actions", style: "margin-bottom:10px" },
+            btnSm("Download Exit Schedule JSON", () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json"), "btn btn-sm btn-ok"),
+            btnSm("Download Signed Exit Bundle (.tar.gz)", async () => {
+              try {
+                const headers = { "Content-Type": "application/json" };
+                if (state.token) headers.Authorization = "Bearer " + state.token;
+                const r = await fetch(`${API_BASE}/orgs/${encodeURIComponent(state.org)}/data-act/exit-bundle`, {
+                  method: "POST", headers, credentials: "same-origin", body: JSON.stringify(exitPayload()),
+                });
+                if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+                const url = URL.createObjectURL(await r.blob());
+                const a = el("a", { href: url, download: `swirl-exit-${state.org}.tar.gz` });
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                const sha = r.headers.get("X-Swirl-Exit-Sha256") || "";
+                toast(`Downloaded signed exit bundle${sha ? ` (SHA-256 ${sha.slice(0, 12)}…)` : ""}`, "ok");
+              } catch (e) { toast(e.message, "err"); }
+            }, "btn btn-sm btn-primary"),
+            res.opentofu_hcl ? btnSm("Download Full Org OpenTofu (.tf)", () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain")) : null,
+            el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...` }),
+          ),
+          cardSub(`Transition completes by ${sch.transitionCompletesBy} · Cryptographic erasure after ${sch.cryptographicErasureDate} · ${res.resource_count} exported resources`),
+          buildTable(["Data Class", "Open Standard Format"], (sch.exportableDataInventory || []).map((d) => [cellMono(d.id), d.format])),
+        ));
+        toast("EU Data Act zero-fee exit package generated", "ok");
+      } catch (e) { exitErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+    exitOut,
+  );
+}
+
+function _renderExportReadinessCard(slot) {
+  const expSlot = cardSub(t("loading"));
+  slot.appendChild(cardBox(cardHeader("Live 11-Domain Sovereign Exit Export Readiness (./install.sh --export)", "Verifies live availability across all 11 Data Act sovereign export domains with mandatory customer-key encryption for Vault KV and offline SHA-256 manifest verification.", cellPill("11-Domain Contract", "ok")), expSlot));
+  apiGet("/v1/live/export/readiness").then((er) => {
+    expSlot.textContent = "";
+    expSlot.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
+      el("span", { class: `pill ${er.readyDomains === er.totalDomains ? "pill-ok" : "pill-info"}`, text: `${er.readyDomains}/${er.totalDomains} Domains Ready` }),
+      btnSm("Copy Export CLI", () => copyText(er.cliCommand || "", "Export CLI command")),
+      btnSm("Copy Offline Verify CLI", () => copyText(er.verifyCommand || "", "Offline verify command")),
+    ));
+    expSlot.appendChild(el("pre", { class: "code-box", style: "margin-bottom:10px", text: `${er.cliCommand}\n${er.verifyCommand}` }));
+    expSlot.appendChild(buildTable(["Export Domain", "Status", "Live Cluster Evidence"], (er.domains || []).map((d) => [
+      cellMono(d.domain, true), cellPill(d.ready ? "Ready" : "Offline", d.ready ? "ok" : "muted"), d.liveEvidence || "—",
+    ])));
+  }).catch((e) => { expSlot.textContent = ""; expSlot.appendChild(renderActionableError(e)); });
+}
+
 async function renderOrgExit(container) {
   container.appendChild(pageHeader(t("navOrgExit"), t("orgExitDesc"), "org-exit", [
-    (state.me && state.me.live_k8s) ? btnSm("EU Data Act Exit Proof (.md)", async () => {
-        const eSlot = cardSub("Generating SHA-256 EU Data Act live exit & portability proof…");
-        let cachedMd = "";
-        openModal("Swirl Cloud — EU Data Act Live Exit & Portability Checklist", eSlot, [
-          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-eu-data-act-exit-proof.md", cachedMd, "text/markdown"); } }),
-          el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
-          btn(t("close"), closeModal),
-        ]);
-        try {
-          const res = await apiGet("/v1/live/exit/checklist");
-          cachedMd = res.markdown || "";
-          const sm = res.summary || {};
-          eSlot.textContent = "";
-          eSlot.appendChild(kpiRow(kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`),
-            kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
-          ));
-          eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
-            cellStrong(c.control),
-            cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : "warn"),
-            cellMonoMd(c.evidence),
-          ])));
-        } catch (e) {
-          eSlot.textContent = "";
-          eSlot.appendChild(renderActionableError(e));
-        }
-      }, "btn btn-sm btn-primary") : null,
+    (state.me && state.me.live_k8s) ? btnSm("EU Data Act Exit Proof (.md)", _openExitProofModal, "btn btn-sm btn-primary") : null,
   ].filter(Boolean)));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -796,131 +903,13 @@ async function renderOrgExit(container) {
       apiGet(`/orgs/${encodeURIComponent(state.org)}/policy`).catch(() => null),
     ]);
     slot.textContent = "";
-
     if (orgQuotas) {
       const u = orgQuotas.used || {};
       slot.appendChild(kpiGrid(kpiCard(`Org ${state.org} Active Spend`, formatEur(u.monthly_eur)), kpiCard("Org Total vCPU", String(u.vcpu ?? 0)), kpiCard("Org Total RAM (MiB)", String(u.memory_mib ?? 0)), kpiCard("Org Storage (GiB)", String(u.volume_gib ?? 0))));
     }
-
-    // Org Policy & Kill-Switch Card
-    const polErr = el("div");
-    const orgCeilIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000) });
-    const dualIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250) });
-    slot.appendChild(cardBox(cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, pageActions(btn("Suspend Org", () => openConfirmModal(
-              `Suspend Organization ${state.org}`,
-              `Type "${state.org}" to trigger the abuse kill-switch (stops workloads and revokes org keys).`,
-              state.org,
-              async () => {
-                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/suspend`, { reason: "console operator kill-switch" });
-                toast(`Organization ${state.org} SUSPENDED`, "warn");
-                renderView();
-              },
-            ), "btn btn-sm btn-danger"), el("button", {
-            class: "btn btn-sm btn-ok",
-            type: "button",
-            text: "Unsuspend Org",
-            onclick: async () => {
-              try {
-                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/unsuspend`, { reason: "console operator lift" });
-                toast(`Organization ${state.org} unsuspended`, "ok");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            },
-          }))), polErr, formRow(formField(`Org Monthly Spending Ceiling (${activeCurrency()})`, orgCeilIn), formField(`Dual-Approval Order Threshold (${activeCurrency()})`, dualIn)), el("button", {
-        class: "btn btn-primary btn-sm",
-        type: "button",
-        text: "Save Org Policy",
-        onclick: async () => {
-          polErr.textContent = "";
-          try {
-            await apiRequest("PUT", `/orgs/${encodeURIComponent(state.org)}/policy`, {
-              monthly_ceiling_eur: Number(orgCeilIn.value),
-              dual_approval_threshold_eur: Number(dualIn.value),
-            });
-            toast("Organization policy updated", "ok");
-          } catch (e) { polErr.appendChild(renderActionableError(e)); }
-        },
-      })));
-
-    // EU Data Act Zero-Fee Exit Generator
-    const noticeIn = el("input", { type: "number", value: "30", min: "1", max: "60" });
-    const transIn = el("input", { type: "number", value: "30", min: "30", max: "210" });
-    const retIn = el("input", { type: "number", value: "30", min: "30" });
-    const exitErr = el("div");
-    const exitOut = el("div");
-    slot.appendChild(cardBox(cardHeader("EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)", null, cellPill(`${activeCurrency()} 0.00 Switching & Egress Fee`, "ok")), exitErr, formRow(formField("Notice Period (<=60d)", noticeIn), formField("Transition Window (>=30d)", transIn), formField("Post-Exit Retrieval (>=30d)", retIn)), btn("Generate SHA-256 Exit Schedule & OpenTofu Export", async () => {
-          exitErr.textContent = "";
-          exitOut.textContent = "";
-          try {
-            const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/data-act/exit`, {
-              notice_days: Number(noticeIn.value),
-              transition_days: Number(transIn.value),
-              post_exit_retrieval_days: Number(retIn.value),
-              switching_fee_eur: 0.0,
-              egress_fee_eur: 0.0,
-              project_id: state.project,
-            });
-            const sch = res.schedule;
-            exitOut.appendChild(el("div", { style: "margin-top:12px" },
-              el("div", { class: "page-actions", style: "margin-bottom:10px" },
-                el("button", { class: "btn btn-sm btn-ok", type: "button", text: "Download Exit Schedule JSON", onclick: () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json") }),
-                btnSm("Download Signed Exit Bundle (.tar.gz)", async () => {
-                    try {
-                      const headers = { "Content-Type": "application/json" };
-                      if (state.token) headers.Authorization = "Bearer " + state.token;
-                      const r = await fetch(`${API_BASE}/orgs/${encodeURIComponent(state.org)}/data-act/exit-bundle`, {
-                        method: "POST",
-                        headers,
-                        credentials: "same-origin",
-                        body: JSON.stringify({
-                          notice_days: Number(noticeIn.value),
-                          transition_days: Number(transIn.value),
-                          post_exit_retrieval_days: Number(retIn.value),
-                          switching_fee_eur: 0.0,
-                          egress_fee_eur: 0.0,
-                          project_id: state.project,
-                        }),
-                      });
-                      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
-                      const blob = await r.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = el("a", { href: url, download: `swirl-exit-${state.org}.tar.gz` });
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      URL.revokeObjectURL(url);
-                      const sha = r.headers.get("X-Swirl-Exit-Sha256") || "";
-                      toast(`Downloaded signed exit bundle${sha ? ` (SHA-256 ${sha.slice(0, 12)}…)` : ""}`, "ok");
-                    } catch (e) { toast(e.message, "err"); }
-                  }, "btn btn-sm btn-primary"),
-                res.opentofu_hcl ? btnSm("Download Full Org OpenTofu (.tf)", () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain")) : null,
-                el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...` }),
-              ),
-              cardSub(`Transition completes by ${sch.transitionCompletesBy} · Cryptographic erasure after ${sch.cryptographicErasureDate} · ${res.resource_count} exported resources`),
-              buildTable(["Data Class", "Open Standard Format"],
-                (sch.exportableDataInventory || []).map((d) => [cellMono(d.id), d.format])),
-            ));
-            toast("EU Data Act zero-fee exit package generated", "ok");
-          } catch (e) { exitErr.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary"), exitOut));
-
-    // Live 11-Domain Sovereign Exit Readiness Matrix (./install.sh --export)
-    const expSlot = cardSub(t("loading"));
-    slot.appendChild(cardBox(cardHeader("Live 11-Domain Sovereign Exit Export Readiness (./install.sh --export)", "Verifies live availability across all 11 Data Act sovereign export domains with mandatory customer-key encryption for Vault KV and offline SHA-256 manifest verification.", cellPill("11-Domain Contract", "ok")), expSlot));
-    apiGet("/v1/live/export/readiness").then((er) => {
-      expSlot.textContent = "";
-      expSlot.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
-        el("span", { class: `pill ${er.readyDomains === er.totalDomains ? "pill-ok" : "pill-info"}`, text: `${er.readyDomains}/${er.totalDomains} Domains Ready` }),
-        btnSm("Copy Export CLI", () => copyText(er.cliCommand || "", "Export CLI command")),
-        btnSm("Copy Offline Verify CLI", () => copyText(er.verifyCommand || "", "Offline verify command")),
-      ));
-      expSlot.appendChild(el("pre", { class: "code-box", style: "margin-bottom:10px", text: `${er.cliCommand}\n${er.verifyCommand}` }));
-      expSlot.appendChild(buildTable(["Export Domain", "Status", "Live Cluster Evidence"], (er.domains || []).map((d) => [
-        cellMono(d.domain, true),
-        cellPill(d.ready ? "Ready" : "Offline", d.ready ? "ok" : "muted"),
-        d.liveEvidence || "—",
-      ])));
-    }).catch((e) => { expSlot.textContent = ""; expSlot.appendChild(renderActionableError(e)); });
+    slot.appendChild(_renderOrgPolicyCard(orgPolicy));
+    slot.appendChild(_renderDataActExitCard());
+    _renderExportReadinessCard(slot);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
