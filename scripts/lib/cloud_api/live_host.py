@@ -57,16 +57,15 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _prom_host_maintenance(ctx, parsed):
-    now_ts = time.time()
-    _one_f = ctx.prom_scalar
+def _fmt_epoch_iso(ts_v) -> str:
+    return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if (ts_v and ts_v > 0) else ""
 
-    def _iso_or_empty(ts_v):
-        return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if (ts_v and ts_v > 0) else ""
 
-    def _age_h(ts_v):
-        return round((now_ts - ts_v) / 3600.0, 1) if (ts_v and ts_v > 0) else None
+def _fmt_age_hours(now_ts: float, ts_v):
+    return round((now_ts - ts_v) / 3600.0, 1) if (ts_v and ts_v > 0) else None
 
+
+def _collect_host_systemd_units(ctx, now_ts: float) -> list[dict]:
     u_ok = ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
     u_run = {
         (str((r.get("metric") or {}).get("node") or ""), str((r.get("metric") or {}).get("unit") or "")): prom_val(r)
@@ -79,20 +78,25 @@ def _prom_host_maintenance(ctx, parsed):
     units = []
     for r in u_ok:
         m = r.get("metric") or {}
-        node = str(m.get("node") or "")
-        unit = str(m.get("unit") or "")
-        ok = prom_val(r) >= 1.0
+        node, unit = str(m.get("node") or ""), str(m.get("unit") or "")
         run_ts = u_run.get((node, unit), 0.0)
         suc_ts = u_suc.get((node, unit), 0.0)
         units.append({
             "node": node,
             "unit": unit,
-            "healthy": ok,
-            "lastRunAt": _iso_or_empty(run_ts),
-            "lastSuccessAt": _iso_or_empty(suc_ts),
-            "lastSuccessAgeHours": _age_h(suc_ts),
+            "healthy": prom_val(r) >= 1.0,
+            "lastRunAt": _fmt_epoch_iso(run_ts),
+            "lastSuccessAt": _fmt_epoch_iso(suc_ts),
+            "lastSuccessAgeHours": _fmt_age_hours(now_ts, suc_ts),
         })
     units.sort(key=lambda x: (x["healthy"], x["node"], x["unit"]))
+    return units
+
+
+def _prom_host_maintenance(ctx, parsed):
+    now_ts = time.time()
+    _one_f = ctx.prom_scalar
+    units = _collect_host_systemd_units(ctx, now_ts)
 
     aide_rows = ctx.query_prom_instant("swirl_cloud_aide_entries") or []
     aide_counts = {str((r.get("metric") or {}).get("change") or ""): int(prom_val(r)) for r in aide_rows}
@@ -122,17 +126,17 @@ def _prom_host_maintenance(ctx, parsed):
         },
         "systemdUnits": units,
         "integrity": {
-            "aideReportAt": _iso_or_empty(aide_ts),
-            "aideAgeHours": _age_h(aide_ts),
+            "aideReportAt": _fmt_epoch_iso(aide_ts),
+            "aideAgeHours": _fmt_age_hours(now_ts, aide_ts),
             "aideEntries": aide_counts,
         },
         "backups": {
-            "auditSealLastSuccessAt": _iso_or_empty(seal_ts),
-            "auditSealAgeHours": _age_h(seal_ts),
+            "auditSealLastSuccessAt": _fmt_epoch_iso(seal_ts),
+            "auditSealAgeHours": _fmt_age_hours(now_ts, seal_ts),
             "auditSealDayDocuments": int(seal_docs) if seal_docs is not None else None,
-            "evidencePackLastSuccessAt": _iso_or_empty(ev_ts),
+            "evidencePackLastSuccessAt": _fmt_epoch_iso(ev_ts),
             "evidencePackAgeDays": round((now_ts - ev_ts) / 86400.0, 1) if (ev_ts and ev_ts > 0) else None,
-            "restoreDrillLastSuccessAt": _iso_or_empty(rc_ts),
+            "restoreDrillLastSuccessAt": _fmt_epoch_iso(rc_ts),
             "restoreDrillAgeDays": round((now_ts - rc_ts) / 86400.0, 1) if (rc_ts and rc_ts > 0) else None,
             "restoreDrillDatabase": rc_db,
             "restoreDrillDurationSeconds": round(rc_dur, 1) if rc_dur is not None else None,
