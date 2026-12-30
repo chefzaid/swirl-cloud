@@ -185,13 +185,10 @@ class NetworkMixin:
 
     def audit_network_policy_coverage(self) -> dict[str, Any]:
         """Audit exact pod-level NetworkPolicy Ingress & Egress selector coverage across all readable namespaces."""
-        if not self.available:
-            return {"available": False, "summary": {}, "namespaces": [], "unprotectedPods": []}
-        try:
-            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-            pod_raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": [], "unprotectedPods": []}
+        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/networkpolicies", "/api/v1/pods", reason="", summary={}, namespaces=[], unprotectedPods=[])
+        if err is not None:
+            return err
+        np_raw, pod_raw = payloads
 
         np_by_ns = _index_network_policies_by_namespace(np_raw)
 
@@ -968,14 +965,10 @@ class NetworkMixin:
 
     def audit_ingress_backends_audit(self) -> dict[str, Any]:
         """Cross-join Ingress rules (host, path -> Service) with live Endpoints ready IP counts (handling ExternalName services)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "routes": []}
-        try:
-            ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-            ep_raw = self._request("GET", "/api/v1/endpoints")
-            svc_raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "routes": []}
+        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/ingresses", "/api/v1/endpoints", "/api/v1/services", summary={}, routes=[])
+        if err is not None:
+            return err
+        ing_raw, ep_raw, svc_raw = payloads
         ext_svcs: set[tuple[str, str]] = set()
         for sv in (svc_raw.get("items") or []):
             sm = sv.get("metadata") or {}
@@ -1116,13 +1109,10 @@ class NetworkMixin:
 
     def audit_networkpolicy_coverage_detail(self) -> dict[str, Any]:
         """Verify per-namespace Zero-Trust default-deny-ingress and default-deny-egress NetworkPolicies."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-            ns_raw = self._request("GET", "/api/v1/namespaces")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/networkpolicies", "/api/v1/namespaces", summary={}, byNamespace=[])
+        if err is not None:
+            return err
+        np_raw, ns_raw = payloads
         active_ns = sorted({str((n.get("metadata") or {}).get("name") or "") for n in (ns_raw.get("items") or []) if str((n.get("metadata") or {}).get("name") or "") in READABLE_NAMESPACES})
         ns_map: dict[str, dict[str, Any]] = {
             ns: {"namespace": ns, "policies": 0, "defaultDenyIngress": False, "defaultDenyEgress": False}
@@ -1377,13 +1367,10 @@ class NetworkMixin:
 
     def audit_service_endpoints_balance(self) -> dict[str, Any]:
         """Service load-balancing health matrix: zero-endpoint, single-replica SPOF, vs multi-replica HA endpoints."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            svcs = self._request("GET", "/api/v1/services")
-            eps = self._request("GET", "/api/v1/endpoints")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/services", "/api/v1/endpoints", summary={}, byNamespace=[])
+        if err is not None:
+            return err
+        svcs, eps = payloads
         ep_ready: dict[tuple[str, str], int] = {}
         for e in (eps.get("items") or []):
             m = e.get("metadata") or {}
@@ -1540,13 +1527,10 @@ class NetworkMixin:
 
     def audit_networkpolicy_egress_rules(self) -> dict[str, Any]:
         """Per-namespace Egress NetworkPolicy posture audit (Egress rules & default-deny-egress coverage)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            nps = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-            nss = self._request("GET", "/api/v1/namespaces")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/networkpolicies", "/api/v1/namespaces", summary={}, byNamespace=[])
+        if err is not None:
+            return err
+        nps, nss = payloads
         ns_map: dict[str, dict[str, Any]] = {}
         for n in (nss.get("items") or []):
             nm = str((n.get("metadata") or {}).get("name") or "")
@@ -1792,13 +1776,10 @@ class NetworkMixin:
 
     def audit_service_selector_orphans(self) -> dict[str, Any]:
         """Pinpoint Services with pod selectors that currently resolve to ZERO ready Endpoints."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "orphans": []}
-        try:
-            svcs = self._request("GET", "/api/v1/services")
-            eps = self._request("GET", "/api/v1/endpoints")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "orphans": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/services", "/api/v1/endpoints", summary={}, orphans=[])
+        if err is not None:
+            return err
+        svcs, eps = payloads
         ep_ready: dict[tuple[str, str], int] = {}
         for e in (eps.get("items") or []):
             m = e.get("metadata") or {}
@@ -1834,13 +1815,10 @@ class NetworkMixin:
 
     def audit_ingress_backend_services_verify(self) -> dict[str, Any]:
         """Cross-reference every Ingress HTTP rule backend.service.name against live Services to catch 503 dangling routes."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "dangling": []}
-        try:
-            ings = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-            svcs = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "dangling": []}
+        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/ingresses", "/api/v1/services", summary={}, dangling=[])
+        if err is not None:
+            return err
+        ings, svcs = payloads
         svc_set: set[tuple[str, str]] = {
             (str((s.get("metadata") or {}).get("namespace") or ""), str((s.get("metadata") or {}).get("name") or ""))
             for s in (svcs.get("items") or [])
@@ -1916,13 +1894,10 @@ class NetworkMixin:
 
     def audit_networkpolicy_default_deny_egress(self) -> dict[str, Any]:
         """Audit every active namespace for an explicit default-deny egress NetworkPolicy."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
-        try:
-            nss = self._request("GET", "/api/v1/namespaces")
-            nps = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/namespaces", "/apis/networking.k8s.io/v1/networkpolicies", summary={}, namespaces=[])
+        if err is not None:
+            return err
+        nss, nps = payloads
         deny_egress_ns: set[str] = set()
         any_egress_ns: dict[str, int] = {}
         for np in (nps.get("items") or []):
@@ -2723,13 +2698,10 @@ class NetworkMixin:
 
     def audit_networkpolicy_namespace_gaps_list(self) -> dict[str, Any]:
         """Identify active workload namespaces with Running pods that have zero NetworkPolicies."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "namespaces": []}
-        try:
-            pods_raw = self._request("GET", "/api/v1/pods")
-            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/pods", "/apis/networking.k8s.io/v1/networkpolicies", summary={}, namespaces=[])
+        if err is not None:
+            return err
+        pods_raw, np_raw = payloads
         pod_counts: dict[str, int] = {}
         for p in (pods_raw.get("items") or []):
             if str((p.get("status") or {}).get("phase") or "") != "Running":
@@ -2847,13 +2819,10 @@ class NetworkMixin:
 
     def audit_service_endpoint_port_mismatch_watch(self) -> dict[str, Any]:
         """Cross-check selector-backed Services against Endpoints to spot zero-ready-address blackholes."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "blackholeServices": []}
-        try:
-            svc_raw = self._request("GET", "/api/v1/services")
-            ep_raw = self._request("GET", "/api/v1/endpoints")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "blackholeServices": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/services", "/api/v1/endpoints", summary={}, blackholeServices=[])
+        if err is not None:
+            return err
+        svc_raw, ep_raw = payloads
         ep_ready: dict[tuple[str, str], int] = {}
         for ep in (ep_raw.get("items") or []):
             meta = ep.get("metadata") or {}
