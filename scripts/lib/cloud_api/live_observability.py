@@ -1229,6 +1229,24 @@ def _obs_slo(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
+def _collect_postmortem_audit_events(plane, in_win, timeline: list[dict]) -> int:
+    aud_cnt = 0
+    try:
+        for ts_a, act_a, role_a, action_a, res_a, result_a, reason_a in plane.conn.execute(
+            "SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events ORDER BY timestamp DESC LIMIT 120"
+        ).fetchall():
+            if not in_win(str(ts_a or "")) or not str(action_a or "").startswith("live.") or str(action_a or "").endswith(".logs"):
+                continue
+            aud_cnt += 1
+            timeline.append({
+                "timestamp": str(ts_a), "source": "operator-audit", "severity": "warn" if str(result_a) != "allowed" else "info",
+                "subject": str(res_a or action_a), "summary": f"{act_a} ({role_a}): {action_a} -> {result_a} ({str(reason_a or '')[:100]})",
+            })
+    except Exception:
+        pass
+    return aud_cnt
+
+
 def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[list[dict], int, int, int, int]:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     timeline = []
@@ -1270,20 +1288,7 @@ def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[l
             if _in_win(ts_d):
                 dep_cnt += 1
                 timeline.append({"timestamp": ts_d, "source": "argocd-deploy", "severity": "info", "subject": str(a.get("name") or ""), "summary": f"Synced revision {str(h.get('revision') or '')[:12]}"})
-    aud_cnt = 0
-    try:
-        for ts_a, act_a, role_a, action_a, res_a, result_a, reason_a in plane.conn.execute(
-            "SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events ORDER BY timestamp DESC LIMIT 120"
-        ).fetchall():
-            if not _in_win(str(ts_a or "")) or not str(action_a or "").startswith("live.") or str(action_a or "").endswith(".logs"):
-                continue
-            aud_cnt += 1
-            timeline.append({
-                "timestamp": str(ts_a), "source": "operator-audit", "severity": "warn" if str(result_a) != "allowed" else "info",
-                "subject": str(res_a or action_a), "summary": f"{act_a} ({role_a}): {action_a} -> {result_a} ({str(reason_a or '')[:100]})",
-            })
-    except Exception:
-        pass
+    aud_cnt = _collect_postmortem_audit_events(plane, _in_win, timeline)
     timeline.sort(key=lambda x: x["timestamp"], reverse=True)
     return timeline[:120], warn_cnt, oom_cnt, dep_cnt, aud_cnt
 
