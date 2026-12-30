@@ -214,6 +214,60 @@ def _build_dora_tables(
     }
 
 
+def _validate_dora_inputs(
+    *,
+    contract_ref,
+    entity_lei,
+    provider_country,
+    data_country,
+    governing_law,
+    annual_expense_eur,
+    start_date,
+    end_date,
+    notice_period_days,
+    last_audit_date,
+    last_exit_test_date,
+    critical_or_important,
+):
+    if not str(contract_ref).strip():
+        raise DoraRegisterError("contract_ref is required")
+    if not str(entity_lei).strip() or len(str(entity_lei).strip()) < 8:
+        raise DoraRegisterError("entity_lei must be a valid LEI or entity identifier (>= 8 chars)")
+    prov_cc = _validate_country("provider_country", provider_country)
+    data_cc = _validate_country("data_country", data_country)
+    law_cc = _validate_country("governing_law", governing_law)
+    start_s = _validate_iso_date("start_date", start_date)
+    end_s = _validate_iso_date("end_date", end_date)
+    if end_s < start_s:
+        raise DoraRegisterError("end_date cannot precede start_date")
+    if isinstance(annual_expense_eur, bool) or not math.isfinite(float(annual_expense_eur)) or float(annual_expense_eur) < 0:
+        raise DoraRegisterError(f"annual_expense_eur must be a finite non-negative number, got {annual_expense_eur!r}")
+    if isinstance(notice_period_days, bool) or int(notice_period_days) < 0:
+        raise DoraRegisterError(f"notice_period_days must be a non-negative integer, got {notice_period_days!r}")
+    if not isinstance(critical_or_important, bool):
+        raise DoraRegisterError(f"critical_or_important must be a boolean, got {critical_or_important!r}")
+    audit_s = _validate_iso_date("last_audit_date", last_audit_date or start_s)
+    exit_test_s = _validate_iso_date("last_exit_test_date", last_exit_test_date or start_s)
+    return prov_cc, data_cc, law_cc, start_s, end_s, audit_s, exit_test_s
+
+
+def _write_dora_csv_tables(out: Path, tables: dict) -> None:
+    if out.is_symlink():
+        raise DoraRegisterError(f"Refusing to write DORA register through symlinked directory: {out}")
+    out.mkdir(parents=True, exist_ok=True)
+    for fname, rows in tables.items():
+        cols = TABLE_SCHEMAS[fname]
+        dest = out / fname
+        if dest.is_symlink():
+            raise DoraRegisterError(f"Refusing to write DORA register CSV through symlink: {dest}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(dest, flags, 0o600), "w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=cols)
+            writer.writeheader()
+            for r in rows:
+                writer.writerow({k: _spreadsheet_safe(r.get(k, "")) for k in cols})
+
+
 def generate_dora_register(
     output_dir,
     *,
@@ -234,26 +288,20 @@ def generate_dora_register(
     external_services_doc=EXTERNAL_SERVICES_DOC,
 ):
     """Render DORA ITS Register of Information CSV tables into output_dir."""
-    if not str(contract_ref).strip():
-        raise DoraRegisterError("contract_ref is required")
-    if not str(entity_lei).strip() or len(str(entity_lei).strip()) < 8:
-        raise DoraRegisterError("entity_lei must be a valid LEI or entity identifier (>= 8 chars)")
-    prov_cc = _validate_country("provider_country", provider_country)
-    data_cc = _validate_country("data_country", data_country)
-    law_cc = _validate_country("governing_law", governing_law)
-    start_s = _validate_iso_date("start_date", start_date)
-    end_s = _validate_iso_date("end_date", end_date)
-    if end_s < start_s:
-        raise DoraRegisterError("end_date cannot precede start_date")
-    if isinstance(annual_expense_eur, bool) or not math.isfinite(float(annual_expense_eur)) or float(annual_expense_eur) < 0:
-        raise DoraRegisterError(f"annual_expense_eur must be a finite non-negative number, got {annual_expense_eur!r}")
-    if isinstance(notice_period_days, bool) or int(notice_period_days) < 0:
-        raise DoraRegisterError(f"notice_period_days must be a non-negative integer, got {notice_period_days!r}")
-    if not isinstance(critical_or_important, bool):
-        raise DoraRegisterError(f"critical_or_important must be a boolean, got {critical_or_important!r}")
-    audit_s = _validate_iso_date("last_audit_date", last_audit_date or start_s)
-    exit_test_s = _validate_iso_date("last_exit_test_date", last_exit_test_date or start_s)
-
+    prov_cc, data_cc, law_cc, start_s, end_s, audit_s, exit_test_s = _validate_dora_inputs(
+        contract_ref=contract_ref,
+        entity_lei=entity_lei,
+        provider_country=provider_country,
+        data_country=data_country,
+        governing_law=governing_law,
+        annual_expense_eur=annual_expense_eur,
+        start_date=start_date,
+        end_date=end_date,
+        notice_period_days=notice_period_days,
+        last_audit_date=last_audit_date,
+        last_exit_test_date=last_exit_test_date,
+        critical_or_important=critical_or_important,
+    )
     tables = _build_dora_tables(
         contract_ref=contract_ref,
         entity_lei=entity_lei,
@@ -271,23 +319,8 @@ def generate_dora_register(
         critical_or_important=critical_or_important,
         subcontractors=_load_external_services(external_services_doc),
     )
-
     out = Path(output_dir)
-    if out.is_symlink():
-        raise DoraRegisterError(f"Refusing to write DORA register through symlinked directory: {out}")
-    out.mkdir(parents=True, exist_ok=True)
-    for fname, rows in tables.items():
-        cols = TABLE_SCHEMAS[fname]
-        dest = out / fname
-        if dest.is_symlink():
-            raise DoraRegisterError(f"Refusing to write DORA register CSV through symlink: {dest}")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        with os.fdopen(os.open(dest, flags, 0o600), "w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=cols)
-            writer.writeheader()
-            for r in rows:
-                writer.writerow({k: _spreadsheet_safe(r.get(k, "")) for k in cols})
-
+    _write_dora_csv_tables(out, tables)
     validation = validate_dora_register(out)
     if not validation["valid"]:
         raise DoraRegisterError(f"Generated register failed self-validation: {validation['errors']}")
