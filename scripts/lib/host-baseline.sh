@@ -20,13 +20,12 @@ ssh_post_quantum_kex() {
   (IFS=,; printf '%s\n' "${offered[*]}")
 }
 
-configure_sshd() {
-  local config_path="/etc/ssh/sshd_config.d/40-swirl-cloud-hardening.conf"
-  local backup_path="/var/backups/swirl-cloud/config${config_path}.bak"
-  local kex
+_resolve_sshd_kex_and_ca() {
+  local config_path="$1" kex_var="$2" ca_var="$3"
+  local kex current_ssh_cfg=""
+  local fallback="${SSH_CLASSICAL_KEX_FALLBACK:-}"
+  local ca_keys="${SSH_TRUSTED_USER_CA_KEYS_FILE:-}"
 
-  [[ "$SSH_ALLOWED_USERS" =~ ^[a-zA-Z0-9_.@-]+([[:space:]]+[a-zA-Z0-9_.@-]+)*$ ]] || \
-    err "SSH_ALLOWED_USERS must be a space-separated list of local usernames"
   # A session recorded today must not reveal its password to a future quantum
   # computer, so classical key exchange is refused.
   kex="$(ssh_post_quantum_kex)" || \
@@ -35,9 +34,6 @@ configure_sshd() {
   # a client that has none (an SFTP panel, an older terminal), at the cost of
   # classical key exchange for that client. Unset, a rerun keeps the server's
   # current choice, so it never locks out a client that works today.
-  local current_ssh_cfg=""
-  local fallback="${SSH_CLASSICAL_KEX_FALLBACK:-}"
-  local ca_keys="${SSH_TRUSTED_USER_CA_KEYS_FILE:-}"
   if [[ -z "$fallback" || -z "$ca_keys" ]]; then
     current_ssh_cfg="$(sudo cat "$config_path" 2>/dev/null || true)"
   fi
@@ -61,6 +57,18 @@ configure_sshd() {
     sudo test -f "$ca_keys" || \
       err "SSH_TRUSTED_USER_CA_KEYS_FILE does not exist on host: $ca_keys"
   fi
+  printf -v "$kex_var" '%s' "$kex"
+  printf -v "$ca_var" '%s' "$ca_keys"
+}
+
+configure_sshd() {
+  local config_path="/etc/ssh/sshd_config.d/40-swirl-cloud-hardening.conf"
+  local backup_path="/var/backups/swirl-cloud/config${config_path}.bak"
+  local sshd_kex="" sshd_ca_keys=""
+
+  [[ "$SSH_ALLOWED_USERS" =~ ^[a-zA-Z0-9_.@-]+([[:space:]]+[a-zA-Z0-9_.@-]+)*$ ]] || \
+    err "SSH_ALLOWED_USERS must be a space-separated list of local usernames"
+  _resolve_sshd_kex_and_ca "$config_path" sshd_kex sshd_ca_keys
 
   backup_file_if_exists "$config_path"
   {
@@ -78,10 +86,10 @@ DisableForwarding yes
 PermitUserRC no
 MaxStartups 10:30:30
 PerSourceMaxStartups 3
-KexAlgorithms $kex
+KexAlgorithms $sshd_kex
 EOF
-    if [[ -n "$ca_keys" ]]; then
-      printf 'TrustedUserCAKeys %s\nLogLevel VERBOSE\n' "$ca_keys"
+    if [[ -n "$sshd_ca_keys" ]]; then
+      printf 'TrustedUserCAKeys %s\nLogLevel VERBOSE\n' "$sshd_ca_keys"
     fi
   } | write_root_file "$config_path" 0600
 
