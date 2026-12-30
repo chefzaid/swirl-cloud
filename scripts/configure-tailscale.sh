@@ -265,20 +265,9 @@ validate_api_token() {
     jq -e '.devices | type == "array"' "$body" >/dev/null || error "Tailscale returned an invalid device list."
 }
 
-reconcile_policy() {
-    local current="$TEMP_DIR/policy-current.json" merged="$TEMP_DIR/policy-merged.json"
-    local headers="$TEMP_DIR/policy.headers" response="$TEMP_DIR/policy-response.json"
-    local validate_headers="$TEMP_DIR/policy-validate.headers" etag etag_match fresh_default=false status api_message
+_merge_tailscale_policy() {
+    local current="$1" merged="$2" fresh_default="$3"
     local managed_ports='["udp:8472","tcp:10250","tcp:2049","tcp:3260","tcp:8000","tcp:8002","tcp:8500-8504","tcp:9500-9503","tcp:10000-31000"]'
-
-    api_request GET "tailnet/$TAILNET/acl" "$current" "$headers"
-    jq -e 'type == "object"' "$current" >/dev/null || error "Tailscale returned a non-JSON policy file."
-    etag="$(awk 'tolower($1) == "etag:" {gsub(/\r/, "", $2); print $2; exit}' "$headers")"
-    [[ -n "$etag" ]] || error "The Tailscale policy response did not include an ETag."
-    etag_match="$etag"
-    [[ "$etag_match" == \"*\" ]] || etag_match="\"$etag_match\""
-    [[ "${etag//\"/}" == "ts-default" ]] && fresh_default=true
-
     jq \
         --arg cp "$CONTROL_PLANE_TAG" \
         --arg worker "$WORKER_TAG" \
@@ -318,6 +307,22 @@ reconcile_policy() {
             )]
         else . end
     ' "$current" > "$merged"
+}
+
+reconcile_policy() {
+    local current="$TEMP_DIR/policy-current.json" merged="$TEMP_DIR/policy-merged.json"
+    local headers="$TEMP_DIR/policy.headers" response="$TEMP_DIR/policy-response.json"
+    local validate_headers="$TEMP_DIR/policy-validate.headers" etag etag_match fresh_default=false status api_message
+
+    api_request GET "tailnet/$TAILNET/acl" "$current" "$headers"
+    jq -e 'type == "object"' "$current" >/dev/null || error "Tailscale returned a non-JSON policy file."
+    etag="$(awk 'tolower($1) == "etag:" {gsub(/\r/, "", $2); print $2; exit}' "$headers")"
+    [[ -n "$etag" ]] || error "The Tailscale policy response did not include an ETag."
+    etag_match="$etag"
+    [[ "$etag_match" == \"*\" ]] || etag_match="\"$etag_match\""
+    [[ "${etag//\"/}" == "ts-default" ]] && fresh_default=true
+
+    _merge_tailscale_policy "$current" "$merged" "$fresh_default"
 
     if cmp -s <(jq -S . "$current") <(jq -S . "$merged"); then
         info "Tailscale policy and $MESH_NAME role tags are already current."
