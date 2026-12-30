@@ -462,33 +462,25 @@ class SecurityMixin:
         rows = []
         sa_usage: dict[tuple[str, str], list[str]] = {}
         default_auto = 0
-        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets"), ("DaemonSet", "/apis/apps/v1/daemonsets")):
-            try:
-                raw = self._request("GET", ep)
-            except LiveK8sError:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
-                name = str(meta.get("name") or "")
-                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
-                sa = str(pspec.get("serviceAccountName") or pspec.get("serviceAccount") or "default")
-                automount = pspec.get("automountServiceAccountToken")
-                eff_automount = True if automount is None else bool(automount)
-                is_default_risk = (sa == "default" and eff_automount)
-                if is_default_risk:
-                    default_auto += 1
-                sa_usage.setdefault((ns, sa), []).append(f"{kind_lbl}/{name}")
-                rows.append({
-                    "namespace": ns,
-                    "kind": kind_lbl,
-                    "name": name,
-                    "serviceAccount": sa,
-                    "automountToken": eff_automount,
-                    "status": "risk" if is_default_risk else ("hardened" if not eff_automount else "dedicated"),
-                })
+        for kind_lbl, ns, item in self._iter_apps_workloads(include_daemonsets=True):
+            meta = item.get("metadata") or {}
+            name = str(meta.get("name") or "")
+            pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+            sa = str(pspec.get("serviceAccountName") or pspec.get("serviceAccount") or "default")
+            automount = pspec.get("automountServiceAccountToken")
+            eff_automount = True if automount is None else bool(automount)
+            is_default_risk = (sa == "default" and eff_automount)
+            if is_default_risk:
+                default_auto += 1
+            sa_usage.setdefault((ns, sa), []).append(f"{kind_lbl}/{name}")
+            rows.append({
+                "namespace": ns,
+                "kind": kind_lbl,
+                "name": name,
+                "serviceAccount": sa,
+                "automountToken": eff_automount,
+                "status": "risk" if is_default_risk else ("hardened" if not eff_automount else "dedicated"),
+            })
         shared = [
             {"namespace": ns, "serviceAccount": sa, "workloadsCount": len(wls), "workloads": sorted(wls)[:10]}
             for (ns, sa), wls in sorted(sa_usage.items(), key=lambda kv: (-len(kv[1]), kv[0]))
