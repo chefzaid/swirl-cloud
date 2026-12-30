@@ -192,20 +192,7 @@ def _proj_resource_get_sub(ctx, self, parsed, org_id, project_id, res_id, sub, p
     return False
 
 
-def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, principal) -> bool:
-    plane = ctx.plane
-    actor, role = principal["actor"], principal["role"]
-    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
-    auth_kw = {"actor": actor, "role": role, "tag_scope": tag_scope, "allowed_actions": allowed_actions}
-    _get_project_resource(plane, res_id, org_id, project_id, actor, role, pass_allowed=False)
-    if action == "console-session":
-        body = self._read_json()
-        return self._send(201, cloud_console_session.open_console_session(
-            plane, res_id, protocol=body.get("protocol", "serial"), ttl_seconds=_strict_int(body, "ttl_seconds", 600), **auth_kw,
-        ))
-    if action == "k8s-upgrade":
-        after, job = cloud_k8s_clusters.upgrade_k8s_cluster(plane, res_id, self._read_json()["target_version"], **auth_kw)
-        return self._send(202, {"resource": after, "operation": job})
+def _proj_resource_db_action(plane, self, res_id, action, auth_kw) -> bool:
     if action == "replicas":
         body = self._read_json()
         after, job = plane.scale_postgres_replicas(res_id, count=body.get("count"), standalone=bool(body.get("standalone", False)), name=body.get("name"), size=body.get("size"), **auth_kw)
@@ -217,6 +204,29 @@ def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, pr
     if action == "fork":
         body = self._read_json()
         after, job = plane.fork_postgres(res_id, new_name=body["name"], size=body.get("size"), snapshot_name=body.get("snapshot_name"), target_time=body.get("target_time"), **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "pitr":
+        body = self._read_json()
+        after, job = plane.restore_postgres_pitr(res_id, new_name=body["name"], target_time=body["target_time"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    return False
+
+
+def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, principal) -> bool:
+    plane = ctx.plane
+    actor, role = principal["actor"], principal["role"]
+    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+    auth_kw = {"actor": actor, "role": role, "tag_scope": tag_scope, "allowed_actions": allowed_actions}
+    _get_project_resource(plane, res_id, org_id, project_id, actor, role, pass_allowed=False)
+    if _proj_resource_db_action(plane, self, res_id, action, auth_kw):
+        return True
+    if action == "console-session":
+        body = self._read_json()
+        return self._send(201, cloud_console_session.open_console_session(
+            plane, res_id, protocol=body.get("protocol", "serial"), ttl_seconds=_strict_int(body, "ttl_seconds", 600), **auth_kw,
+        ))
+    if action == "k8s-upgrade":
+        after, job = cloud_k8s_clusters.upgrade_k8s_cluster(plane, res_id, self._read_json()["target_version"], **auth_kw)
         return self._send(202, {"resource": after, "operation": job})
     if action in ("stop", "start"):
         after, job = plane.set_resource_state(res_id, "stopped" if action == "stop" else "running", **auth_kw)
@@ -241,10 +251,6 @@ def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, pr
         return self._send(202, {"resource": after, "operation": job})
     if action == "detach-volume":
         after, job = plane.detach_vm_volume(res_id, self._read_json()["volume_id"], **auth_kw)
-        return self._send(202, {"resource": after, "operation": job})
-    if action == "pitr":
-        body = self._read_json()
-        after, job = plane.restore_postgres_pitr(res_id, new_name=body["name"], target_time=body["target_time"], **auth_kw)
         return self._send(202, {"resource": after, "operation": job})
     return False
 
