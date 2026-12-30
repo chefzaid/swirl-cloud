@@ -1216,6 +1216,14 @@ def _run_remote_rag_or_pkg(cmd, args, base, proj_prefix):
     return None
 
 
+def _run_remote_rate_card(args, base):
+    if args.action == "show":
+        return _print_json(_remote_request(base, "GET", "/v1/pricing/rate-card"))
+    if args.action == "reset":
+        return _print_json(_remote_request(base, "DELETE", "/v1/pricing/rate-card"))
+    return _print_json(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=_build_rate_card_payload(args)))
+
+
 def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
     if cmd == "ai-chat":
         return _print_json(_remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
@@ -1242,11 +1250,7 @@ def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
             return 0
         return _print_json(res)
     if cmd == "rate-card":
-        if args.action == "show":
-            return _print_json(_remote_request(base, "GET", "/v1/pricing/rate-card"))
-        if args.action == "reset":
-            return _print_json(_remote_request(base, "DELETE", "/v1/pricing/rate-card"))
-        return _print_json(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=_build_rate_card_payload(args)))
+        return _run_remote_rate_card(args, base)
     return None
 
 
