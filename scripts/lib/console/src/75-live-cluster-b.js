@@ -1553,38 +1553,37 @@ function _renderNodesCapacityPostureMaint(slot, capRes, posture, maintRes) {
   }
 }
 
-function _renderNodesQuotasSecretsAndEvents(slot, summary, quotasRes, eventsRes) {
-  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Nodes (${(summary.nodes || []).length})`), buildTable(["Node", "Status", "K3s Version", "OS", "Arch", "Allocatable"], (summary.nodes || []).map((n) => [
-    cellStrong(n.name), cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"), n.kubeletVersion, n.osImage, n.arch, `${n.cpu} CPU · ${n.memory}`,
-  ]))));
-  if (quotasRes && quotasRes.available && (quotasRes.quotas || []).length) {
-    const parseK8sQty = (val) => {
-      const m = /^([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]*)$/.exec(String(val || "").trim());
-      if (!m) return null;
-      const mul = { "": 1, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
-      return m[2] in mul ? Number(m[1]) * mul[m[2]] : Number(m[1]);
-    };
-    const rqFlat = [];
-    const rqRows = [];
-    for (const rq of quotasRes.quotas) {
-      for (const r of (rq.resources || [])) {
-        const uNum = parseK8sQty(r.used);
-        const hNum = parseK8sQty(r.hard);
-        const pct = (uNum != null && hNum != null && hNum > 0) ? Math.min(100, Math.round((uNum / hNum) * 100)) : null;
-        const barColor = pct == null ? "#6a33a6" : (pct >= 85 ? "#ef4444" : (pct >= 70 ? "#e8650f" : "#16a34a"));
-        rqFlat.push([rq.namespace, rq.name, r.resource, r.used, r.hard, pct != null ? `${pct}%` : ""]);
-        rqRows.push([
-          cellPillMono(rq.namespace), cellMono(rq.name, true), cellMono(r.resource), cellMono(`${r.used} / ${r.hard}`),
-          pct != null ? el("div", { style: "min-width:130px" },
-            el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${pct}%` }),
-            el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" }, el("div", { style: `height:100%;width:${pct}%;background:${barColor}` })),
-          ) : "—",
-        ]);
-      }
+function _renderNodesResourceQuotasCard(slot, quotasRes) {
+  if (!quotasRes || !quotasRes.available || !(quotasRes.quotas || []).length) return;
+  const parseK8sQty = (val) => {
+    const m = /^([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]*)$/.exec(String(val || "").trim());
+    if (!m) return null;
+    const mul = { "": 1, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
+    return m[2] in mul ? Number(m[1]) * mul[m[2]] : Number(m[1]);
+  };
+  const rqFlat = [];
+  const rqRows = [];
+  for (const rq of quotasRes.quotas) {
+    for (const r of (rq.resources || [])) {
+      const uNum = parseK8sQty(r.used);
+      const hNum = parseK8sQty(r.hard);
+      const pct = (uNum != null && hNum != null && hNum > 0) ? Math.min(100, Math.round((uNum / hNum) * 100)) : null;
+      const barColor = pct == null ? "#6a33a6" : (pct >= 85 ? "#ef4444" : (pct >= 70 ? "#e8650f" : "#16a34a"));
+      rqFlat.push([rq.namespace, rq.name, r.resource, r.used, r.hard, pct != null ? `${pct}%` : ""]);
+      rqRows.push([
+        cellPillMono(rq.namespace), cellMono(rq.name, true), cellMono(r.resource), cellMono(`${r.used} / ${r.hard}`),
+        pct != null ? el("div", { style: "min-width:130px" },
+          el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${pct}%` }),
+          el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" }, el("div", { style: `height:100%;width:${pct}%;background:${barColor}` })),
+        ) : "—",
+      ]);
     }
-    slot.appendChild(cardBox(cardHeader(`Live Namespace ResourceQuotas (${quotasRes.quotas.length})`, "Real-time CPU, memory, pod, and PVC quota utilization across namespaces (orange >=70%, red >=85%).", btnSm("Export CSV", () => downloadCsv("swirl-namespace-quotas.csv", ["Namespace", "Quota", "Resource", "Used", "Hard", "UtilizationPct"], rqFlat))), buildTable(["Namespace", "Quota", "Resource", "Used / Hard Limit", "Utilization"], rqRows)));
   }
-  slot.appendChild(cardBox(cardHeader(`Vault ExternalSecret Sync Status (${(summary.externalSecrets || []).length})`, "Force Sync triggers External Secrets Operator immediately in application namespaces (infra secrets remain protected; zero Secret reads)."), buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], (summary.externalSecrets || []).map((e) => [
+  slot.appendChild(cardBox(cardHeader(`Live Namespace ResourceQuotas (${quotasRes.quotas.length})`, "Real-time CPU, memory, pod, and PVC quota utilization across namespaces (orange >=70%, red >=85%).", btnSm("Export CSV", () => downloadCsv("swirl-namespace-quotas.csv", ["Namespace", "Quota", "Resource", "Used", "Hard", "UtilizationPct"], rqFlat))), buildTable(["Namespace", "Quota", "Resource", "Used / Hard Limit", "Utilization"], rqRows)));
+}
+
+function _renderNodesExternalSecretsCard(slot, externalSecrets) {
+  slot.appendChild(cardBox(cardHeader(`Vault ExternalSecret Sync Status (${externalSecrets.length})`, "Force Sync triggers External Secrets Operator immediately in application namespaces (infra secrets remain protected; zero Secret reads)."), buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], externalSecrets.map((e) => [
     e.namespace, cellMono(e.name, true), cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"), e.reason || "—",
     ["apps", "apps-int", "apps-uat", "corp"].includes(e.namespace)
       ? btnSm("Force Sync", async () => {
@@ -1596,7 +1595,9 @@ function _renderNodesQuotasSecretsAndEvents(slot, summary, quotasRes, eventsRes)
       })
       : cellPill("Protected", "muted"),
   ]))));
-  const allEvents = (eventsRes && eventsRes.available && Array.isArray(eventsRes.events)) ? eventsRes.events : (summary.warningEvents || []).map((e) => Object.assign({ type: "Warning" }, e));
+}
+
+function _renderNodesEventsExplorerCard(slot, allEvents) {
   const evNsSet = Array.from(new Set(allEvents.map((e) => e.namespace).filter(Boolean))).sort();
   const reasonCounts = {};
   for (const ev of allEvents) { const rsn = ev.reason || "Unknown"; reasonCounts[rsn] = (reasonCounts[rsn] || 0) + Number(ev.count || 1); }
@@ -1629,6 +1630,16 @@ function _renderNodesQuotasSecretsAndEvents(slot, summary, quotasRes, eventsRes)
   evSearch.addEventListener("input", paintEvents);
   paintEvents();
   slot.appendChild(cardBox(cardHeader(`Live Cluster Events Explorer (${allEvents.length})`, "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips.", pageActions(evTypeSel, evNsSel, evSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message]))))), reasonBar, evSlot));
+}
+
+function _renderNodesQuotasSecretsAndEvents(slot, summary, quotasRes, eventsRes) {
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Nodes (${(summary.nodes || []).length})`), buildTable(["Node", "Status", "K3s Version", "OS", "Arch", "Allocatable"], (summary.nodes || []).map((n) => [
+    cellStrong(n.name), cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"), n.kubeletVersion, n.osImage, n.arch, `${n.cpu} CPU · ${n.memory}`,
+  ]))));
+  _renderNodesResourceQuotasCard(slot, quotasRes);
+  _renderNodesExternalSecretsCard(slot, summary.externalSecrets || []);
+  const allEvents = (eventsRes && eventsRes.available && Array.isArray(eventsRes.events)) ? eventsRes.events : (summary.warningEvents || []).map((e) => Object.assign({ type: "Warning" }, e));
+  _renderNodesEventsExplorerCard(slot, allEvents);
 }
 
 async function renderLiveTabNodes(slot, ctx) {
