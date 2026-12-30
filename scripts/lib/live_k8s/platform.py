@@ -1817,6 +1817,54 @@ class PlatformMixin:
             "changes": changes[:100],
         })
 
+    _TERMINATION_EXIT_HINTS = {
+        137: "OOMKilled or SIGKILL (raise memory limit or inspect heap/leak)",
+        143: "SIGTERM graceful shutdown (normal rollout or eviction)",
+        1: "Application runtime error (check previous container logs)",
+        2: "CLI/shell argument misuse or fatal panic",
+        126: "Command cannot execute (permissions or binary format)",
+        127: "Command not found in container image",
+        139: "SIGSEGV segmentation fault (native crash)",
+    }
+
+    @classmethod
+    def _classify_container_termination(cls, ns: str, pname: str, cs: dict[str, Any]) -> dict[str, Any] | None:
+        cname = str(cs.get("name") or "")
+        restarts = int(cs.get("restartCount") or 0)
+        state = cs.get("state") or {}
+        last = cs.get("lastState") or {}
+        wait = state.get("waiting") or {}
+        term = last.get("terminated") or state.get("terminated") or {}
+        if wait and wait.get("reason") not in ("", "ContainerCreating", "PodInitializing"):
+            return {
+                "namespace": ns,
+                "pod": pname,
+                "container": cname,
+                "state": "waiting",
+                "reason": str(wait.get("reason") or "Waiting"),
+                "exitCode": None,
+                "restartCount": restarts,
+                "finishedAt": "",
+                "message": str(wait.get("message") or "")[:180],
+                "hint": "Inspect pod events, image pull secret, or referenced ConfigMap/Secret.",
+            }
+        if term and (restarts > 0 or int(term.get("exitCode") or 0) != 0):
+            ecode = int(term.get("exitCode") or 0)
+            reason = str(term.get("reason") or ("OOMKilled" if ecode == 137 else "Terminated"))
+            return {
+                "namespace": ns,
+                "pod": pname,
+                "container": cname,
+                "state": "terminated",
+                "reason": reason,
+                "exitCode": ecode,
+                "restartCount": restarts,
+                "finishedAt": str(term.get("finishedAt") or ""),
+                "message": str(term.get("message") or "")[:180],
+                "hint": cls._TERMINATION_EXIT_HINTS.get(ecode, "Inspect container previous logs via Pod Inspector."),
+            }
+        return None
+
     def audit_termination_reasons(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Forensic breakdown of container lastState.terminated exit codes and active waiting states across readable namespaces."""
         if not self.available:
@@ -1825,19 +1873,9 @@ class PlatformMixin:
         if ns_filter and ns_filter not in READABLE_NAMESPACES:
             raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
-        exit_hints = {
-            137: "OOMKilled or SIGKILL (raise memory limit or inspect heap/leak)",
-            143: "SIGTERM graceful shutdown (normal rollout or eviction)",
-            1: "Application runtime error (check previous container logs)",
-            2: "CLI/shell argument misuse or fatal panic",
-            126: "Command cannot execute (permissions or binary format)",
-            127: "Command not found in container image",
-            139: "SIGSEGV segmentation fault (native crash)",
-        }
         findings = []
         code_buckets: dict[int, int] = {}
-        oom_cnt = 0
-        waiting_cnt = 0
+        oom_cnt = waiting_cnt = 0
         for pod in (raw.get("items") or []):
             meta = pod.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -1847,47 +1885,20 @@ class PlatformMixin:
             st = pod.get("status") or {}
             for kind_key in ("initContainerStatuses", "containerStatuses"):
                 for cs in (st.get(kind_key) or []):
-                    cname = str(cs.get("name") or "")
-                    restarts = int(cs.get("restartCount") or 0)
-                    state = cs.get("state") or {}
-                    last = cs.get("lastState") or {}
-                    wait = state.get("waiting") or {}
-                    term = last.get("terminated") or state.get("terminated") or {}
-                    if wait and wait.get("reason") not in ("", "ContainerCreating", "PodInitializing"):
+                    rec = self._classify_container_termination(ns, pname, cs)
+                    if rec is None:
+                        continue
+                    if rec["state"] == "waiting":
                         waiting_cnt += 1
-                        findings.append({
-                            "namespace": ns,
-                            "pod": pname,
-                            "container": cname,
-                            "state": "waiting",
-                            "reason": str(wait.get("reason") or "Waiting"),
-                            "exitCode": None,
-                            "restartCount": restarts,
-                            "finishedAt": "",
-                            "message": str(wait.get("message") or "")[:180],
-                            "hint": "Inspect pod events, image pull secret, or referenced ConfigMap/Secret.",
-                        })
-                    elif term and (restarts > 0 or int(term.get("exitCode") or 0) != 0):
-                        ecode = int(term.get("exitCode") or 0)
-                        reason = str(term.get("reason") or ("OOMKilled" if ecode == 137 else "Terminated"))
-                        if reason == "OOMKilled" or ecode == 137:
+                    else:
+                        ecode = rec["exitCode"]
+                        if rec["reason"] == "OOMKilled" or ecode == 137:
                             oom_cnt += 1
                         code_buckets[ecode] = code_buckets.get(ecode, 0) + 1
-                        findings.append({
-                            "namespace": ns,
-                            "pod": pname,
-                            "container": cname,
-                            "state": "terminated",
-                            "reason": reason,
-                            "exitCode": ecode,
-                            "restartCount": restarts,
-                            "finishedAt": str(term.get("finishedAt") or ""),
-                            "message": str(term.get("message") or "")[:180],
-                            "hint": exit_hints.get(ecode, "Inspect container previous logs via Pod Inspector."),
-                        })
+                    findings.append(rec)
         findings.sort(key=lambda x: (0 if x["state"] == "waiting" else (1 if x["exitCode"] == 137 else 2), -x["restartCount"], x["namespace"], x["pod"]))
         by_code = [
-            {"exitCode": ec, "count": cnt, "hint": exit_hints.get(ec, "Non-zero exit code")}
+            {"exitCode": ec, "count": cnt, "hint": self._TERMINATION_EXIT_HINTS.get(ec, "Non-zero exit code")}
             for ec, cnt in sorted(code_buckets.items(), key=lambda x: (-x[1], x[0]))
         ]
         return _ok_resp({
