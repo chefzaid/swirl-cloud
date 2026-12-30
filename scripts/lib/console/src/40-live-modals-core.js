@@ -160,97 +160,212 @@ function openLivePodDetailModal(pod) {
   }).catch((e) => { bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); });
 }
 
+function _openIamInviteModal(cachedGroups, onDone) {
+  const uIn = el("input", { type: "text", placeholder: "e.g. jane.doe" });
+  const eIn = el("input", { type: "email", placeholder: "jane.doe@example.eu" });
+  const fnIn = el("input", { type: "text", placeholder: "Jane" });
+  const lnIn = el("input", { type: "text", placeholder: "Doe" });
+  const totpCb = el("input", { type: "checkbox", checked: "checked" });
+  const mailCb = el("input", { type: "checkbox", checked: "checked" });
+  const gChecks = cachedGroups.map((g) => {
+    const cb = el("input", { type: "checkbox", value: g.id });
+    return { cb, row: el("label", { class: "check-row" }, cb, el("span", { text: `${g.name} (${g.memberCount})` })) };
+  });
+  const mErr = el("div");
+  openModal("Invite User to Live Keycloak Realm", el("div", null,
+    mErr,
+    formRow(formField("Username", uIn), formField("Email", eIn)),
+    formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
+    el("label", { class: "check-row", style: "margin:8px 0" }, totpCb, el("span", { text: "Require MFA (TOTP Authenticator) on first login" })),
+    el("label", { class: "check-row", style: "margin-bottom:10px" }, mailCb, el("span", { text: "Send Keycloak invite & password setup email" })),
+    gChecks.length ? formField("Assign Realm Groups", el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
+  ), [
+    btn(t("cancel"), closeModal),
+    btn("Create & Invite User", async () => {
+      mErr.textContent = "";
+      try {
+        const res = await apiRequest("POST", "/v1/live/iam/users", {
+          username: uIn.value.trim(), email: eIn.value.trim(),
+          firstName: fnIn.value.trim(), lastName: lnIn.value.trim(),
+          groupIds: gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value),
+          requireTotp: totpCb.checked, sendEmail: mailCb.checked,
+        });
+        closeModal();
+        toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok");
+        onDone();
+      } catch (err) { mErr.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+function _openIamGroupEditor(user, cachedGroups, onDone) {
+  const memberIds = new Set((user.groups || []).map((g) => g.id));
+  const listWrap = el("div");
+  cachedGroups.forEach((g) => {
+    const isMem = memberIds.has(g.id);
+    listWrap.appendChild(el("div", { class: "toolbar", style: "padding:6px 0;border-bottom:1px solid var(--border)" },
+      el("div", null, cellStrong(g.name), el("span", { class: "card-sub", style: "margin-left:8px", text: g.path })),
+      btnSm(isMem ? "Remove" : "Add", async () => {
+        try {
+          await apiRequest(isMem ? "DELETE" : "PUT", `/v1/live/iam/users/${encodeURIComponent(user.id)}/groups/${encodeURIComponent(g.id)}`, isMem ? undefined : {});
+          toast(`${isMem ? "Removed" : "Added"} ${user.username} ${isMem ? "from" : "to"} ${g.name}`, isMem ? "warn" : "ok");
+          closeModal();
+          onDone();
+        } catch (err) { toast(err.message, "err"); }
+      }, isMem ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary"),
+    ));
+  });
+  openModal(`Manage Groups — ${user.username}`, listWrap, [btn(t("close"), closeModal)]);
+}
+
+function _openIamSecurityAuditModal() {
+  openAsyncAuditModal(
+    "Live Keycloak IAM Security Posture Audit",
+    "Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…",
+    "/v1/live/iam/security-audit",
+    (aSlot, res) => {
+      if (!res || !res.available) { aSlot.appendChild(callout((res && res.reason) || "IAM security audit unavailable.", "warn")); return; }
+      const sm = res.summary || {};
+      const findings = res.findings || [];
+      aSlot.appendChild(kpiRow(
+        kpiCard("IAM Security Score", `${res.score ?? 0} / 100`, `${sm.findingsCount || 0} finding(s)`),
+        kpiCard("MFA Coverage", `${sm.mfaCoveragePct ?? 0}%`, `${sm.enabledUsers || 0} enabled users`),
+        kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`),
+      ));
+      if (!findings.length) {
+        aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok"));
+        return;
+      }
+      aSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+        btnSm("Export CSV", () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation]))),
+      ));
+      aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
+        cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
+        cellMonoMd(f.control, true), f.detail,
+        el("span", { style: "font-size:12px;color:var(--muted)", text: f.remediation }),
+      ])));
+    },
+  );
+}
+
+function _openIamUserSessionsModal(u) {
+  const sSlot = el("div", { text: t("loading") });
+  openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
+    btn("Force Sign-Out All Sessions", async () => {
+      try {
+        await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/logout`, {});
+        closeModal();
+        toast(`Revoked all active SSO sessions for ${u.username}`, "warn");
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"),
+    btn(t("close"), closeModal),
+  ]);
+  apiGet(`/v1/live/iam/users/${encodeURIComponent(u.id)}/sessions`).then((sr) => {
+    const slist = sr.sessions || [];
+    sSlot.textContent = "";
+    sSlot.appendChild(slist.length ? buildTable(["IP Address", "Clients", "Started", "Last Access"], slist.map((s) => [
+      cellMono(s.ipAddress || "—"), (s.clients || []).join(", ") || "—",
+      s.startTimestamp ? formatDate(new Date(s.startTimestamp * 1000).toISOString()) : "—",
+      s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
+    ])) : callout(`No active SSO sessions currently open for ${u.username}.`));
+  }).catch((e) => { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); });
+}
+
+function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
+  const grpFilter = el("select", { style: "max-width:170px" }, optEl("", "All groups"), ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`)));
+  const mfaFilter = el("select", { style: "max-width:150px" }, optEl("", "All MFA states"), optEl("totp", "TOTP Active"), optEl("none", "Missing TOTP"));
+  const usersTableSlot = el("div");
+  function renderUsersTable() {
+    const gf = grpFilter.value;
+    const mf = mfaFilter.value;
+    const filtered = users.filter((u) => (!gf || (u.groups || []).some((g) => g.name === gf)) && (mf !== "totp" || u.totp) && (mf !== "none" || !u.totp));
+    usersTableSlot.textContent = "";
+    usersTableSlot.appendChild(filtered.length ? buildTable(["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"], filtered.map((u) => [
+      el("div", null, cellStrong(u.username), cardSub(u.email || "—")),
+      `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
+      cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
+      el("div", null,
+        cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
+        (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
+      ),
+      el("div", { style: "display:flex;flex-wrap:wrap;gap:4px" }, ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null),
+      pageActions(
+        btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)),
+        btnSm("Sessions", () => _openIamUserSessionsModal(u)),
+        btnSm("Reset PW/MFA", async () => {
+          try {
+            const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
+            toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
+            onReload();
+          } catch (e) { toast(e.message, "err"); }
+        }),
+        btnSm(u.enabled ? "Disable" : "Enable", async () => {
+          try {
+            await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled });
+            toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok");
+            onReload();
+          } catch (e) { toast(e.message, "err"); }
+        }, `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`),
+      ),
+    ])) : cardSub("No matching Keycloak users found."));
+  }
+  grpFilter.addEventListener("change", renderUsersTable);
+  mfaFilter.addEventListener("change", renderUsersTable);
+  renderUsersTable();
+  slot.appendChild(cardMb(cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", el("div", { class: "check-row", style: "flex-wrap:wrap" },
+    grpFilter, mfaFilter, searchIn,
+    btnSm("Search", onReload),
+    btnSm("IAM Security Audit", _openIamSecurityAuditModal),
+    btnSm("Export CSV", () => downloadCsv("swirl-live-iam-users.csv", ["Username", "Email", "Name", "Enabled", "TOTP", "RequiredActions", "Groups"], users.map((u) => [u.username, u.email || "", `${u.firstName || ""} ${u.lastName || ""}`.trim(), u.enabled ? "yes" : "no", u.totp ? "yes" : "no", (u.requiredActions || []).join(";"), (u.groups || []).map((g) => g.name).join(";")]))),
+  )), usersTableSlot));
+}
+
+function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
+  const sessCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  slot.appendChild(sessCard);
+  apiGet("/v1/live/iam/sessions/summary").then((ss) => {
+    if (!ss || !ss.available) return;
+    const sm = ss.summary || {};
+    const list = ss.sessions || [];
+    sessCard.style.display = "";
+    sessCard.appendChild(cardHeader(`Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)`, `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.`, btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])))));
+    sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
+      el("div", null, cellStrong(s.username), cardSub(s.email || "—")),
+      cellMono(s.ipAddress || "—"), (s.clients || []).join(", ") || "—",
+      s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
+      btn("Revoke All", async () => {
+        try { await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(s.userId)}/logout`, {}); toast(`Revoked active SSO sessions for ${s.username}`, "warn"); onReload(); } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ])) : cardSub("No active Keycloak SSO sessions open right now."));
+  }).catch(() => {});
+
+  slot.appendChild(cardMb(cardHeader(`Realm Groups & Service Access (${cachedGroups.length})`, null, cellPill("LIVE KEYCLOAK", "ok")), cachedGroups.length ? buildTable(["Group", "Path", "Members"], cachedGroups.map((g) => [cellStrong(g.name), cellMono(g.path), String(g.memberCount)])) : cardSub("No groups found in realm.")));
+  if (oidcRes && oidcRes.available) {
+    const jwks = oidcRes.keys || [];
+    slot.appendChild(cardBox(
+      el("div", { class: "card-header" },
+        el("div", null, el("h3", { class: "card-title", text: `OIDC Discovery & Active JWKS Keys (${jwks.length})` }), el("div", { class: "card-sub mono", text: oidcRes.issuer || `Realm: ${oidcRes.realm}` })),
+        cellPill(`${oidcRes.signingKeyCount || 0} signing key(s)`),
+      ),
+      jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [cellMono(k.kid), cellPill(k.use || "—", k.use === "sig" ? "ok" : "muted"), cellMono(k.alg || "—", true), k.kty || "—"])) : cardSub("No public JWKS keys returned."),
+    ));
+  }
+}
+
 async function renderLiveIam(container) {
   const isLiveKc = Boolean(state.me && state.me.live_keycloak);
   const searchIn = el("input", { type: "search", placeholder: "Search username, email, or name…", style: "max-width:260px" });
   const slot = el("div", { text: t("loading") });
   let cachedGroups = [];
 
-  function openInviteModal() {
-    const uIn = el("input", { type: "text", placeholder: "e.g. jane.doe" });
-    const eIn = el("input", { type: "email", placeholder: "jane.doe@example.eu" });
-    const fnIn = el("input", { type: "text", placeholder: "Jane" });
-    const lnIn = el("input", { type: "text", placeholder: "Doe" });
-    const totpCb = el("input", { type: "checkbox", checked: "checked" });
-    const mailCb = el("input", { type: "checkbox", checked: "checked" });
-    const gChecks = cachedGroups.map((g) => {
-      const cb = el("input", { type: "checkbox", value: g.id });
-      return { cb, row: el("label", { class: "check-row" }, cb, el("span", { text: `${g.name} (${g.memberCount})` })) };
-    });
-    const mErr = el("div");
-    openModal("Invite User to Live Keycloak Realm", el("div", null,
-      mErr,
-      formRow(formField("Username", uIn), formField("Email", eIn)),
-      formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
-      el("label", { class: "check-row", style: "margin:8px 0" }, totpCb, el("span", { text: "Require MFA (TOTP Authenticator) on first login" })),
-      el("label", { class: "check-row", style: "margin-bottom:10px" }, mailCb, el("span", { text: "Send Keycloak invite & password setup email" })),
-      gChecks.length ? formField("Assign Realm Groups", el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
-    ), [
-      btn(t("cancel"), closeModal),
-      btn("Create & Invite User", async () => {
-          mErr.textContent = "";
-          try {
-            const gIds = gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value);
-            const res = await apiRequest("POST", "/v1/live/iam/users", {
-              username: uIn.value.trim(),
-              email: eIn.value.trim(),
-              firstName: fnIn.value.trim(),
-              lastName: lnIn.value.trim(),
-              groupIds: gIds,
-              requireTotp: totpCb.checked,
-              sendEmail: mailCb.checked,
-            });
-            closeModal();
-            toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok");
-            loadIam();
-          } catch (err) { mErr.appendChild(renderActionableError(err)); }
-        }, "btn btn-primary"),
-    ]);
-  }
-
-  function openGroupEditor(user) {
-    const memberIds = new Set((user.groups || []).map((g) => g.id));
-    const listWrap = el("div");
-    cachedGroups.forEach((g) => {
-      const isMem = memberIds.has(g.id);
-      const btn = el("button", {
-        class: isMem ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary",
-        type: "button",
-        text: isMem ? "Remove" : "Add",
-        onclick: async () => {
-          try {
-            if (isMem) {
-              await apiRequest("DELETE", `/v1/live/iam/users/${encodeURIComponent(user.id)}/groups/${encodeURIComponent(g.id)}`);
-              toast(`Removed ${user.username} from ${g.name}`, "warn");
-            } else {
-              await apiRequest("PUT", `/v1/live/iam/users/${encodeURIComponent(user.id)}/groups/${encodeURIComponent(g.id)}`, {});
-              toast(`Added ${user.username} to ${g.name}`, "ok");
-            }
-            closeModal();
-            loadIam();
-          } catch (err) { toast(err.message, "err"); }
-        },
-      });
-      listWrap.appendChild(el("div", { class: "toolbar", style: "padding:6px 0;border-bottom:1px solid var(--border)" },
-        el("div", null, cellStrong(g.name), el("span", { class: "card-sub", style: "margin-left:8px", text: g.path })),
-        btn,
-      ));
-    });
-    openModal(`Manage Groups — ${user.username}`, listWrap, [
-      btn(t("close"), closeModal),
-    ]);
-  }
-
   container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
-    isLiveKc ? btnSm("+ Invite User", openInviteModal, "btn btn-sm btn-primary") : null,
+    isLiveKc ? btnSm("+ Invite User", () => _openIamInviteModal(cachedGroups, loadIam), "btn btn-sm btn-primary") : null,
     btnSm(t("refresh"), loadIam),
   ].filter(Boolean)));
-
   if (!isLiveKc) {
     container.appendChild(cardBox(callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management.")));
     return;
   }
-
   container.appendChild(slot);
 
   async function loadIam() {
@@ -276,204 +391,20 @@ async function renderLiveIam(container) {
         kpiCard("MFA / TOTP Coverage", `${totpCount}/${users.length} (${mfaPct}%)`, privNoMfa.length ? `${privNoMfa.length} privileged lacking TOTP` : "All privileged accounts protected"),
         kpiCard("Groups", String(cachedGroups.length), "Service & role access"),
       ));
-
       if (privNoMfa.length) {
         slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
           el("span", { text: `IAM Access Review Alert: ${privNoMfa.length} enabled privileged user(s) lack TOTP MFA (${privNoMfa.map((u) => u.username).join(", ")}).` }),
           btnSm("Enforce TOTP on Flagged", async () => {
-              try {
-                for (const pu of privNoMfa) {
-                  await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(pu.id)}/actions`, { actions: ["CONFIGURE_TOTP"] });
-                }
-                toast(`Set CONFIGURE_TOTP required action on ${privNoMfa.length} account(s)`, "ok");
-                loadIam();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-primary"),
+            try {
+              for (const pu of privNoMfa) await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(pu.id)}/actions`, { actions: ["CONFIGURE_TOTP"] });
+              toast(`Set CONFIGURE_TOTP required action on ${privNoMfa.length} account(s)`, "ok");
+              loadIam();
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-primary"),
         ));
       }
-
-      const grpFilter = el("select", { style: "max-width:170px" },
-        optEl("", "All groups"),
-        ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`)),
-      );
-      const mfaFilter = el("select", { style: "max-width:150px" },
-        optEl("", "All MFA states"),
-        optEl("totp", "TOTP Active"),
-        optEl("none", "Missing TOTP"),
-      );
-      const usersTableSlot = el("div");
-      function renderUsersTable() {
-        const gf = grpFilter.value;
-        const mf = mfaFilter.value;
-        const filtered = users.filter((u) => {
-          if (gf && !(u.groups || []).some((g) => g.name === gf)) return false;
-          if (mf === "totp" && !u.totp) return false;
-          if (mf === "none" && u.totp) return false;
-          return true;
-        });
-        usersTableSlot.textContent = "";
-        usersTableSlot.appendChild(filtered.length ? buildTable(
-          ["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"],
-          filtered.map((u) => [
-            el("div", null, cellStrong(u.username), cardSub(u.email || "—")),
-            `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
-            cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
-            el("div", null,
-              cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
-              (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
-            ),
-            el("div", { style: "display:flex;flex-wrap:wrap;gap:4px" },
-              ...(u.groups || []).map((g) => cellPill(g.name)),
-              !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null,
-            ),
-            pageActions(btnSm("Groups", () => openGroupEditor(u)), btnSm("Sessions", async () => {
-                  const sSlot = el("div", { text: t("loading") });
-                  openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
-                    btn("Force Sign-Out All Sessions", async () => {
-                        try {
-                          await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/logout`, {});
-                          closeModal();
-                          toast(`Revoked all active SSO sessions for ${u.username}`, "warn");
-                        } catch (e) { toast(e.message, "err"); }
-                      }, "btn btn-sm btn-danger"),
-                    btn(t("close"), closeModal),
-                  ]);
-                  try {
-                    const sr = await apiGet(`/v1/live/iam/users/${encodeURIComponent(u.id)}/sessions`);
-                    const slist = sr.sessions || [];
-                    sSlot.textContent = "";
-                    sSlot.appendChild(slist.length ? buildTable(["IP Address", "Clients", "Started", "Last Access"], slist.map((s) => [
-                      cellMono(s.ipAddress || "—"),
-                      (s.clients || []).join(", ") || "—",
-                      s.startTimestamp ? formatDate(new Date(s.startTimestamp * 1000).toISOString()) : "—",
-                      s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
-                    ])) : callout(`No active SSO sessions currently open for ${u.username}.`));
-                  } catch (e) { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); }
-                }), btnSm("Reset PW/MFA", async () => {
-                  try {
-                    const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
-                    toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
-                    loadIam();
-                  } catch (e) { toast(e.message, "err"); }
-                }), el("button", {
-                class: `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`,
-                type: "button",
-                text: u.enabled ? "Disable" : "Enable",
-                onclick: async () => {
-                  try {
-                    await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled });
-                    toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok");
-                    loadIam();
-                  } catch (e) { toast(e.message, "err"); }
-                },
-              })),
-          ]),
-        ) : cardSub("No matching Keycloak users found."));
-      }
-      grpFilter.addEventListener("change", renderUsersTable);
-      mfaFilter.addEventListener("change", renderUsersTable);
-      renderUsersTable();
-
-      slot.appendChild(cardMb(cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", el("div", { class: "check-row", style: "flex-wrap:wrap" },
-            grpFilter,
-            mfaFilter,
-            searchIn,
-            btnSm("Search", loadIam),
-            btnSm("IAM Security Audit", async () => {
-                const aSlot = cardSub("Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…");
-                openModal("Live Keycloak IAM Security Posture Audit", aSlot, [
-                  btn(t("close"), closeModal),
-                ]);
-                try {
-                  const res = await apiGet("/v1/live/iam/security-audit");
-                  aSlot.textContent = "";
-                  if (!res || !res.available) {
-                    aSlot.appendChild(callout((res && res.reason) || "IAM security audit unavailable.", "warn"));
-                    return;
-                  }
-                  const sm = res.summary || {};
-                  const findings = res.findings || [];
-                  aSlot.appendChild(kpiRow(kpiCard("IAM Security Score", `${res.score ?? 0} / 100`, `${sm.findingsCount || 0} finding(s)`),
-                    kpiCard("MFA Coverage", `${sm.mfaCoveragePct ?? 0}%`, `${sm.enabledUsers || 0} enabled users`),
-                    kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`),
-                  ));
-                  if (findings.length) {
-                    aSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                      el("button", {
-                        class: "btn btn-sm",
-                        type: "button",
-                        text: "Export CSV",
-                        onclick: () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation])),
-                      }),
-                    ));
-                    aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
-                      cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
-                      cellMonoMd(f.control, true),
-                      f.detail,
-                      el("span", { style: "font-size:12px;color:var(--muted)", text: f.remediation }),
-                    ])));
-                  } else {
-                    aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok"));
-                  }
-                } catch (e) {
-                  aSlot.textContent = "";
-                  aSlot.appendChild(renderActionableError(e));
-                }
-              }),
-            btnSm("Export CSV", () => downloadCsv(
-                "swirl-live-iam-users.csv",
-                ["Username", "Email", "Name", "Enabled", "TOTP", "RequiredActions", "Groups"],
-                users.map((u) => [
-                  u.username, u.email || "", `${u.firstName || ""} ${u.lastName || ""}`.trim(),
-                  u.enabled ? "yes" : "no", u.totp ? "yes" : "no",
-                  (u.requiredActions || []).join(";"), (u.groups || []).map((g) => g.name).join(";"),
-                ]),
-              )),
-          )), usersTableSlot));
-
-      const sessCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
-      slot.appendChild(sessCard);
-      apiGet("/v1/live/iam/sessions/summary").then((ss) => {
-        if (!ss || !ss.available) return;
-        const sm = ss.summary || {};
-        const list = ss.sessions || [];
-        sessCard.style.display = "";
-        sessCard.appendChild(cardHeader(`Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)`, `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.`, btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])))));
-        sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
-          el("div", null, cellStrong(s.username), cardSub(s.email || "—")),
-          cellMono(s.ipAddress || "—"),
-          (s.clients || []).join(", ") || "—",
-          s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
-          btn("Revoke All", async () => {
-              try {
-                await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(s.userId)}/logout`, {});
-                toast(`Revoked active SSO sessions for ${s.username}`, "warn");
-                loadIam();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-danger"),
-        ])) : cardSub("No active Keycloak SSO sessions open right now."));
-      }).catch(() => {});
-
-      slot.appendChild(cardMb(cardHeader(`Realm Groups & Service Access (${cachedGroups.length})`, null, cellPill("LIVE KEYCLOAK", "ok")), cachedGroups.length ? buildTable(
-          ["Group", "Path", "Members"],
-          cachedGroups.map((g) => [cellStrong(g.name), cellMono(g.path), String(g.memberCount)]),
-        ) : cardSub("No groups found in realm.")));
-
-      if (oidcRes && oidcRes.available) {
-        const jwks = oidcRes.keys || [];
-        slot.appendChild(cardBox(el("div", { class: "card-header" },
-            el("div", null,
-              el("h3", { class: "card-title", text: `OIDC Discovery & Active JWKS Keys (${jwks.length})` }),
-              el("div", { class: "card-sub mono", text: oidcRes.issuer || `Realm: ${oidcRes.realm}` }),
-            ),
-            cellPill(`${oidcRes.signingKeyCount || 0} signing key(s)`),
-          ), jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [
-            cellMono(k.kid),
-            cellPill(k.use || "—", k.use === "sig" ? "ok" : "muted"),
-            cellMono(k.alg || "—", true),
-            k.kty || "—",
-          ])) : cardSub("No public JWKS keys returned.")));
-      }
+      _renderIamUsersCard(slot, users, cachedGroups, searchIn, loadIam);
+      _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, loadIam);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
   loadIam();
@@ -586,37 +517,32 @@ function openLiveRolloutWatchModal(namespace, deployment) {
   }
   openModal(`Live Rollout Tracker — ${namespace}/${deployment}`, bodySlot, [
     btnSm("Refresh Now", refreshRollout),
-    btnSm("Revision History", async () => {
-        stopPoll();
-        const hSlot = cardSub(`Loading ReplicaSet revision history for ${namespace}/${deployment}…`);
-        openModal(`Deployment Revision History — ${namespace}/${deployment}`, hSlot, [
-          btn(t("close"), closeModal),
-        ]);
-        try {
-          const hist = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`);
+    btnSm("Revision History", () => {
+      stopPoll();
+      openAsyncAuditModal(
+        `Deployment Revision History — ${namespace}/${deployment}`,
+        `Loading ReplicaSet revision history for ${namespace}/${deployment}…`,
+        `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`,
+        (hSlot, hist) => {
           const revs = hist.revisions || [];
           const canRollbackNonProd = (namespace === "apps-int" || namespace === "apps-uat");
-          hSlot.textContent = "";
           hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
-            cellMono(`#${r.revision}`, true),
-            cellMonoSm(r.replicaSet),
+            cellMono(`#${r.revision}`, true), cellMonoSm(r.replicaSet),
             el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
             el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
             formatDate(r.createdAt),
             (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
-                try {
-                  await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
-                  toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn");
-                  closeModal();
-                  openLiveRolloutWatchModal(namespace, deployment);
-                } catch (err) { toast(err.message, "err"); }
-              }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
+              try {
+                await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
+                toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn");
+                closeModal();
+                openLiveRolloutWatchModal(namespace, deployment);
+              } catch (err) { toast(err.message, "err"); }
+            }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
           ])) : cardSub("No ReplicaSet revisions found."));
-        } catch (e) {
-          hSlot.textContent = "";
-          hSlot.appendChild(callout(e.message || "Failed to load revision history", "err"));
-        }
-      }),
+        },
+      );
+    }),
     btnSm("Env Keys & Diff", () => {
         stopPoll();
         openLiveDeploymentEnvKeysModal(namespace, deployment);
