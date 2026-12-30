@@ -28,6 +28,12 @@ TOKEN = re.compile(r"__[A-Z][A-Z0-9_]+__")
 DIGEST = re.compile(r"@sha256:[a-f0-9]{64}$")
 FILE_MARKER = re.compile(r"^( *)# swirl-cloud:file (\S+)$", re.M)
 BINARY_FILE = re.compile(r"\.(png|ico|jpe?g|gif|webp)$")
+_MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^\s)]+)\)")
+_ENV_PROP_RE = re.compile(r"[A-Z][A-Z0-9_]*=[^\s]*")
+_GH_USES_RE = re.compile(r"^\s+(?:- )?uses:\s*(\S+)", re.M)
+_PINNED_ACTION_RE = re.compile(r"@[a-f0-9]{40}$|@sha256:[a-f0-9]{64}$")
+_HELM_FILES_RE = re.compile(r'\.Files\.(Get|Glob) "([^"]+)"')
+_POSITIVE_INT_RE = re.compile(r"[1-9]\d*", re.ASCII)
 ONBOARDING_APPLICATION = "infra/argocd/application.yaml"
 
 
@@ -71,7 +77,7 @@ def comparable(doc):
 
 
 def markdown_links(path, text):
-    for target in re.findall(r"\[[^\]]*\]\(([^\s)]+)\)", text):
+    for target in _MD_LINK_RE.findall(text):
         if not target.startswith(("http:", "https:", "mailto:", "#")):
             require((path.parent / target.split("#")[0]).exists(), f"{path.relative_to(ROOT)}: broken link {target}")
 
@@ -102,7 +108,7 @@ def platform_contract():
     for line in (ROOT / "config/platform.env").read_text().splitlines():
         if not line or line.startswith("#"):
             continue
-        require(re.fullmatch(r"[A-Z][A-Z0-9_]*=[^\s]*", line), "Invalid platform.env property")
+        require(_ENV_PROP_RE.fullmatch(line), "Invalid platform.env property")
         name, value = line.split("=", 1)
         require(name not in contract, f"Duplicate platform property: {name}")
         contract[name] = value
@@ -145,10 +151,10 @@ def source_inputs():
     portal_translation()
     argocd_probe_policy(contract)
     for path in (ROOT / ".github/workflows").glob("*.y*ml"):
-        for action in re.findall(r"^\s+(?:- )?uses:\s*(\S+)", path.read_text(), re.M):
-            require(action.startswith("./") or re.search(r"@[a-f0-9]{40}$|@sha256:[a-f0-9]{64}$", action), f"Unpinned action: {action}")
+        for action in _GH_USES_RE.findall(path.read_text()):
+            require(action.startswith("./") or _PINNED_ACTION_RE.search(action), f"Unpinned action: {action}")
     for path in (ROOT / "k8s/templates").iterdir():
-        for method, target in re.findall(r'\.Files\.(Get|Glob) "([^"]+)"', path.read_text()):
+        for method, target in _HELM_FILES_RE.findall(path.read_text()):
             require(list((ROOT / "k8s").glob(target)), f"{path.name}: missing chart {method} input {target}")
     print("[PASS] Source syntax, documentation links, manifests and deployment policy", flush=True)
 
@@ -309,7 +315,7 @@ def render_in_worker(output, env, profile):
 def validation_jobs():
     """Profiles rendered at once: VALIDATION_JOBS, default 1 so a run on a live platform host stays throttled."""
     value = os.environ.get("VALIDATION_JOBS") or "1"
-    require(re.fullmatch(r"[1-9]\d*", value, re.ASCII), f"VALIDATION_JOBS must be a positive integer, not {value!r}")
+    require(_POSITIVE_INT_RE.fullmatch(value), f"VALIDATION_JOBS must be a positive integer, not {value!r}")
     return min(int(value), len(PROFILES))
 
 
