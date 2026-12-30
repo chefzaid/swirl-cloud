@@ -8,6 +8,44 @@ from urllib.parse import quote
 from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _utc_now_iso, _valid_name, _pct, _ok_resp
 
 
+def _matches_label_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
+    for k, v in (sel.get("matchLabels") or {}).items():
+        if labels.get(k) != v:
+            return False
+    for expr in (sel.get("matchExpressions") or []):
+        ek = str(expr.get("key") or "")
+        op = str(expr.get("operator") or "")
+        vals = set(expr.get("values") or [])
+        if op == "In" and labels.get(ek) not in vals:
+            return False
+        if op == "NotIn" and ek in labels and labels.get(ek) in vals:
+            return False
+        if op == "Exists" and ek not in labels:
+            return False
+        if op == "DoesNotExist" and ek in labels:
+            return False
+    return True
+
+
+def _index_network_policies_by_namespace(
+    np_raw: dict[str, Any],
+) -> dict[str, list[tuple[str, dict[str, Any], set[str]]]]:
+    np_by_ns: dict[str, list[tuple[str, dict[str, Any], set[str]]]] = {}
+    for item in (np_raw.get("items") or []):
+        meta = item.get("metadata") or {}
+        ns = str(meta.get("namespace") or "")
+        if ns not in READABLE_NAMESPACES:
+            continue
+        spec = item.get("spec") or {}
+        ptypes = set(spec.get("policyTypes") or [])
+        if not ptypes:
+            ptypes = {"Ingress"}
+            if "egress" in spec:
+                ptypes.add("Egress")
+        np_by_ns.setdefault(ns, []).append((str(meta.get("name") or ""), spec.get("podSelector") or {}, ptypes))
+    return np_by_ns
+
+
 class NetworkMixin:
     """Ingress, Service, NetworkPolicy, TLS, DNS, and routing audits."""
 
@@ -142,38 +180,7 @@ class NetworkMixin:
         except LiveK8sError as exc:
             return {"available": False, "reason": str(exc), "summary": {}, "namespaces": [], "unprotectedPods": []}
 
-        def _matches_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
-            ml = sel.get("matchLabels") or {}
-            for k, v in ml.items():
-                if labels.get(k) != v:
-                    return False
-            for expr in (sel.get("matchExpressions") or []):
-                ek = str(expr.get("key") or "")
-                op = str(expr.get("operator") or "")
-                vals = set(expr.get("values") or [])
-                if op == "In" and labels.get(ek) not in vals:
-                    return False
-                if op == "NotIn" and ek in labels and labels.get(ek) in vals:
-                    return False
-                if op == "Exists" and ek not in labels:
-                    return False
-                if op == "DoesNotExist" and ek in labels:
-                    return False
-            return True
-
-        np_by_ns: dict[str, list[tuple[str, dict[str, Any], set[str]]]] = {}
-        for item in (np_raw.get("items") or []):
-            meta = item.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            spec = item.get("spec") or {}
-            ptypes = set(spec.get("policyTypes") or [])
-            if not ptypes:
-                ptypes = {"Ingress"}
-                if "egress" in spec:
-                    ptypes.add("Egress")
-            np_by_ns.setdefault(ns, []).append((str(meta.get("name") or ""), spec.get("podSelector") or {}, ptypes))
+        np_by_ns = _index_network_policies_by_namespace(np_raw)
 
         ns_stats: dict[str, dict[str, Any]] = {}
         unprotected: list[dict[str, Any]] = []
@@ -190,7 +197,7 @@ class NetworkMixin:
             plabels = {str(k): str(v) for k, v in (meta.get("labels") or {}).items()}
             has_in = has_eg = False
             for _, sel, ptypes in np_by_ns.get(ns, []):
-                if _matches_selector(plabels, sel):
+                if _matches_label_selector(plabels, sel):
                     if "Ingress" in ptypes:
                         has_in = True
                     if "Egress" in ptypes:
