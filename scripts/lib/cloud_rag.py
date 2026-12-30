@@ -212,6 +212,49 @@ def delete_document(conn, *, org_id: str, project_id: str, document_id: str) -> 
     return cur.rowcount > 0
 
 
+def _generate_grounded_answer(
+    gateway,
+    conn,
+    *,
+    model: str,
+    question: str,
+    top_matches: list[dict],
+    org_id: str,
+    project_id: str,
+    actor: str,
+) -> tuple[str | None, dict | None]:
+    context_block = "\n\n".join(
+        f"[{i + 1}] {m['title']}: {m['content']}" for i, m in enumerate(top_matches)
+    )
+    try:
+        chat = gateway.chat_completions(
+            conn,
+            {
+                "model": model,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": "Answer strictly using the provided sovereign project documents. Cite [1], [2], etc.",
+                    },
+                    {
+                        "role": "user",
+                        "content": f"Context:\n{context_block}\n\nQuestion: {question}",
+                    },
+                ],
+                "temperature": 0.1,
+                "max_tokens": 256,
+            },
+            org_id=org_id,
+            project_id=project_id,
+            actor=actor,
+        )
+        choices = chat.get("choices") or []
+        answer = (choices[0].get("message") or {}).get("content") if choices else None
+        return answer, chat.get("swirl_metering")
+    except Exception:
+        return None, None
+
+
 def query_rag(
     conn,
     *,
@@ -249,56 +292,29 @@ def query_rag(
         actor=actor,
         embedding_model=emb_model,
     )
-    scored = []
-    for r in rows:
-        vec = json.loads(r["embedding_json"])
-        score = cosine_similarity(q_vec, vec)
-        scored.append({
+    scored = [
+        {
             "chunk_id": r["id"],
             "document_id": r["document_id"],
             "title": r["title"],
             "source_uri": r["source_uri"],
             "chunk_index": int(r["chunk_index"]),
-            "score": round(score, 4),
+            "score": round(cosine_similarity(q_vec, json.loads(r["embedding_json"])), 4),
             "content": r["content"],
-        })
+        }
+        for r in rows
+    ]
     scored.sort(key=lambda item: item["score"], reverse=True)
     top_matches = scored[:k]
 
-    answer = None
-    metering = None
-    if gateway is not None and model:
-        context_block = "\n\n".join(
-            f"[{i + 1}] {m['title']}: {m['content']}" for i, m in enumerate(top_matches)
+    answer, metering = (
+        _generate_grounded_answer(
+            gateway, conn, model=model, question=q, top_matches=top_matches,
+            org_id=org_id, project_id=project_id, actor=actor,
         )
-        try:
-            chat = gateway.chat_completions(
-                conn,
-                {
-                    "model": model,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": "Answer strictly using the provided sovereign project documents. Cite [1], [2], etc.",
-                        },
-                        {
-                            "role": "user",
-                            "content": f"Context:\n{context_block}\n\nQuestion: {q}",
-                        },
-                    ],
-                    "temperature": 0.1,
-                    "max_tokens": 256,
-                },
-                org_id=org_id,
-                project_id=project_id,
-                actor=actor,
-            )
-            choices = chat.get("choices") or []
-            if choices:
-                answer = (choices[0].get("message") or {}).get("content")
-            metering = chat.get("swirl_metering")
-        except Exception:
-            answer = None
+        if gateway is not None and model
+        else (None, None)
+    )
 
     return {
         "question": q,
