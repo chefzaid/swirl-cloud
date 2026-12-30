@@ -5,6 +5,7 @@ from __future__ import annotations
 from cloud_api.common import prom_val
 from cloud_validation import utc_now_iso
 from datetime import datetime, timezone
+from functools import partial
 import time
 
 
@@ -610,7 +611,7 @@ def _prom_host_network_socket_states_summary(ctx, parsed):
 
 
 def _prom_host_memory_buffers_and_cached_ratio(ctx, parsed):
-    _mgib = lambda expr: ctx.prom_node_num(expr, 2, (1024.0 ** 3))
+    _mgib = partial(ctx.prom_node_num, ndigits=2, div=1024.0 ** 3)
     tot_g, nd_nm = _mgib("node_memory_MemTotal_bytes")
     free_g, _ = _mgib("node_memory_MemFree_bytes")
     buf_g, _ = _mgib("node_memory_Buffers_bytes")
@@ -720,7 +721,7 @@ def _prom_host_filesystem_inode_pressure_top(ctx, parsed):
 
 
 def _prom_host_memory_anon_and_shmem_watch(ctx, parsed):
-    _mg = lambda expr: ctx.prom_node_num(expr, 3, (1024.0 ** 3))
+    _mg = partial(ctx.prom_node_num, ndigits=3, div=1024.0 ** 3)
     anon_g, nd_nm = _mg("node_memory_AnonPages_bytes")
     shm_g, _ = _mg("node_memory_Shmem_bytes")
     pt_g, _ = _mg("node_memory_PageTables_bytes")
@@ -800,7 +801,7 @@ def _prom_host_cpu_load_average_per_core(ctx, parsed):
 
 
 def _prom_host_network_tcp_estab_and_listen_watch(ctx, parsed):
-    _tv = lambda expr: ctx.prom_node_num(expr, 2)
+    _tv = ctx.prom_node_num
     est, nd_nm = _tv("node_netstat_Tcp_CurrEstab")
     act, _ = _tv("rate(node_netstat_Tcp_ActiveOpens[5m])")
     pas, _ = _tv("rate(node_netstat_Tcp_PassiveOpens[5m])")
@@ -827,7 +828,7 @@ def _prom_host_network_tcp_estab_and_listen_watch(ctx, parsed):
 
 
 def _prom_host_memory_slab_reclaimable_ratio(ctx, parsed):
-    _sg = lambda expr: ctx.prom_node_num(expr, 3, (1024.0 ** 3))
+    _sg = partial(ctx.prom_node_num, ndigits=3, div=1024.0 ** 3)
     tot_s, nd_nm = _sg("node_memory_Slab_bytes")
     rec_s, _ = _sg("node_memory_SReclaimable_bytes")
     unr_s, _ = _sg("node_memory_SUnreclaim_bytes")
@@ -850,7 +851,7 @@ def _prom_host_memory_slab_reclaimable_ratio(ctx, parsed):
 
 
 def _prom_host_network_udp_and_icmp_rate(ctx, parsed):
-    _uv = lambda expr: ctx.prom_node_num(expr, 3)
+    _uv = partial(ctx.prom_node_num, ndigits=3)
     uin, nd_nm = _uv("rate(node_netstat_Udp_InDatagrams[5m])")
     uout, _ = _uv("rate(node_netstat_Udp_OutDatagrams[5m])")
     uerr, _ = _uv("rate(node_netstat_Udp_InErrors[5m])")
@@ -903,7 +904,7 @@ def _prom_host_cpu_entropy_and_boot_uptime(ctx, parsed):
 
 
 def _prom_host_memory_hugepages_and_vmalloc_watch(ctx, parsed):
-    _hg = lambda expr: ctx.prom_node_num(expr, 3, (1024.0 ** 3))
+    _hg = partial(ctx.prom_node_num, ndigits=3, div=1024.0 ** 3)
     hwc_g, nd_nm = _hg("node_memory_HardwareCorrupted_bytes")
     vm_g, _ = _hg("node_memory_VmallocUsed_bytes")
     dm2_g, _ = _hg("node_memory_DirectMap2M_bytes")
@@ -959,7 +960,7 @@ def _prom_host_disk_queue_depth_and_merged_io(ctx, parsed):
 
 
 def _prom_host_network_softnet_processed_and_squeezed(ctx, parsed):
-    _sv = lambda expr: ctx.prom_num(expr, 2)
+    _sv = ctx.prom_num
     pr = _sv("sum(rate(node_softnet_processed_total[5m]))")
     dr = _sv("sum(rate(node_softnet_dropped_total[5m]))")
     sq = _sv("sum(rate(node_softnet_times_squeezed_total[5m]))")
@@ -1052,7 +1053,7 @@ def _prom_host_cpu_thermal_and_throttle_watch(ctx, parsed):
 
 
 def _prom_host_memory_page_faults_rate_watch(ctx, parsed):
-    _fv = lambda expr: ctx.prom_num(expr, 2)
+    _fv = ctx.prom_num
     maj = _fv("rate(node_vmstat_pgmajfault[5m])")
     tot_pf = _fv("rate(node_vmstat_pgfault[5m])")
     pin = _fv("rate(node_vmstat_pgpgin[5m])")
@@ -1141,7 +1142,7 @@ def _prom_host_network_physical_nic_throughput(ctx, parsed):
 
 
 def _prom_host_cpu_context_switch_rate_watch(ctx, parsed):
-    _cv2 = lambda expr: ctx.prom_num(expr, 1)
+    _cv2 = partial(ctx.prom_num, ndigits=1)
     cs_s = _cv2("rate(node_context_switches_total[5m])")
     irq_s = _cv2("rate(node_intr_total[5m])")
     frk_s = _cv2("rate(node_forks_total[5m])")
@@ -1331,7 +1332,7 @@ def _prom_host_cpu_load_vs_cores_watch(ctx, parsed):
 
 
 def _prom_host_network_icmp_errors_rate_watch(ctx, parsed):
-    _icv = lambda expr: ctx.prom_num(expr, 3)
+    _icv = partial(ctx.prom_num, ndigits=3)
     err_s = _icv("rate(node_netstat_Icmp_InErrors[5m])")
     in_s = _icv("rate(node_netstat_Icmp_InMsgs[5m])")
     out_s = _icv("rate(node_netstat_Icmp_OutMsgs[5m])")
@@ -1381,7 +1382,7 @@ def _prom_host_disk_await_latency_top(ctx, parsed):
 
 
 def _prom_host_memory_swap_and_committed_watch(ctx, parsed):
-    _mgb = lambda expr: ctx.prom_num(expr, 2, (1024 ** 3))
+    _mgb = partial(ctx.prom_num, ndigits=2, div=1024 ** 3)
     com_g = _mgb("node_memory_Committed_AS_bytes")
     lim_g = _mgb("node_memory_CommitLimit_bytes")
     swap_tot_g = _mgb("node_memory_SwapTotal_bytes")
@@ -1409,7 +1410,7 @@ def _prom_host_memory_swap_and_committed_watch(ctx, parsed):
 
 
 def _prom_host_network_tcp_retransmits_rate(ctx, parsed):
-    _trv = lambda expr: ctx.prom_num(expr, 3)
+    _trv = partial(ctx.prom_num, ndigits=3)
     out_s = _trv("rate(node_netstat_Tcp_OutSegs[5m])")
     ret_s = _trv("rate(node_netstat_Tcp_RetransSegs[5m])")
     ine_s = _trv("rate(node_netstat_Tcp_InErrs[5m])")
@@ -1435,7 +1436,7 @@ def _prom_host_network_tcp_retransmits_rate(ctx, parsed):
 
 
 def _prom_host_memory_dirty_writeback_watch(ctx, parsed):
-    _dm = lambda expr: ctx.prom_num(expr, 2, 1_048_576.0)
+    _dm = partial(ctx.prom_num, ndigits=2, div=1_048_576.0)
     dirty_m = _dm("node_memory_Dirty_bytes")
     wb_m = _dm("node_memory_Writeback_bytes")
     map_m = _dm("node_memory_Mapped_bytes")
@@ -1516,7 +1517,7 @@ def _prom_host_cpu_per_core_balance(ctx, parsed):
 
 
 def _prom_host_memory_vmstat_page_faults(ctx, parsed):
-    _vv = lambda expr: ctx.prom_num(expr, 2)
+    _vv = ctx.prom_num
     pgf = _vv("rate(node_vmstat_pgfault[5m])")
     maj = _vv("rate(node_vmstat_pgmajfault[5m])")
     pin = _vv("rate(node_vmstat_pgpgin[5m])")
@@ -1624,7 +1625,7 @@ def _prom_host_disk_read_write_bytes_rate(ctx, parsed):
 
 
 def _prom_host_network_tcp_established_and_tw(ctx, parsed):
-    _sv = lambda expr: ctx.prom_int(expr, round_nearest=True)
+    _sv = partial(ctx.prom_int, round_nearest=True)
     estab = _sv("node_netstat_Tcp_CurrEstab")
     tw = _sv("node_sockstat_TCP_tw")
     orph = _sv("node_sockstat_TCP_orphan")
@@ -1716,7 +1717,7 @@ def _prom_host_cpu_interrupts_and_forks_rate(ctx, parsed):
 
 
 def _prom_host_memory_page_cache_and_slab(ctx, parsed):
-    _mg = lambda expr: ctx.prom_num(expr, 2, (1024 ** 3))
+    _mg = partial(ctx.prom_num, ndigits=2, div=1024 ** 3)
     cached_g = _mg("node_memory_Cached_bytes")
     buf_g = _mg("node_memory_Buffers_bytes")
     srec_g = _mg("node_memory_SReclaimable_bytes")
@@ -1829,7 +1830,7 @@ def _prom_host_cpu_softirq_steal_watch(ctx, parsed):
 
 
 def _prom_host_memory_active_inactive_split(ctx, parsed):
-    _mai = lambda expr: ctx.prom_num(expr, 2)
+    _mai = ctx.prom_num
 
     aa = _mai("max(node_memory_Active_anon_bytes) / 1073741824")
     ia = _mai("max(node_memory_Inactive_anon_bytes) / 1073741824")
@@ -1897,7 +1898,7 @@ def _prom_host_cpu_user_sys_iowait_ratio(ctx, parsed):
 
 
 def _prom_host_network_socket_states(ctx, parsed):
-    _nss = lambda expr: ctx.prom_int(expr, round_nearest=True)
+    _nss = partial(ctx.prom_int, round_nearest=True)
 
     used = _nss("max(node_sockstat_sockets_used)")
     tcp_in = _nss("max(node_sockstat_TCP_inuse)")
@@ -1965,7 +1966,8 @@ def _prom_host_disk_filesystem_types(ctx, parsed):
 
 
 def _prom_host_memory_swap_and_zram(ctx, parsed):
-    _msz = lambda expr: ctx.prom_scalar_zero(expr) / ((1024.0 ** 3))
+    def _msz(expr: str) -> float:
+        return ctx.prom_scalar_zero(expr) / (1024.0 ** 3)
 
     mt = round(_msz("max(node_memory_MemTotal_bytes)"), 2)
     ma = round(_msz("max(node_memory_MemAvailable_bytes)"), 2)
@@ -2229,7 +2231,7 @@ def _prom_host_filesystem_readonly_errors(ctx, parsed):
 
 
 def _prom_host_memory_fragmentation_numa(ctx, parsed):
-    _hmf = lambda expr: ctx.prom_num(expr, 1, 1048576.0)
+    _hmf = partial(ctx.prom_num, ndigits=1, div=1048576.0)
 
     mapped_m = _hmf("max(node_memory_Mapped_bytes)")
     kstack_m = _hmf("max(node_memory_KernelStack_bytes)")
@@ -2352,7 +2354,7 @@ def _prom_host_disk_queue_utilization(ctx, parsed):
 
 
 def _prom_host_vmstat_paging(ctx, parsed):
-    _qv = lambda expr: ctx.prom_num(expr, 2)
+    _qv = ctx.prom_num
 
     pgf = _qv("sum(rate(node_vmstat_pgfault[5m]))")
     maj = _qv("sum(rate(node_vmstat_pgmajfault[5m]))")
