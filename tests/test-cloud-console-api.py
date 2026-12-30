@@ -1310,6 +1310,47 @@ class CloudConsoleApiTests(unittest.TestCase):
                 missing.append(f"L{lineno}: {path}")
         self.assertEqual([], missing, f"Broken static /v1/ endpoints in console.js: {missing}")
 
+    def test_no_duplicate_function_definitions_in_scripts_or_console(self):
+        import ast as _ast
+        import re as _re
+
+        py_dups = []
+        py_files = sorted(
+            list((ROOT / "scripts").glob("*.py"))
+            + list((ROOT / "scripts/lib").rglob("*.py"))
+        )
+        for path in py_files:
+            rel = path.relative_to(ROOT)
+            tree = _ast.parse(path.read_text(encoding="utf-8"), filename=str(rel))
+            seen_mod = {}
+            for node in tree.body:
+                if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                    if node.name in seen_mod:
+                        py_dups.append(f"{rel}:{node.name} (L{seen_mod[node.name]}, L{node.lineno})")
+                    seen_mod[node.name] = node.lineno
+                elif isinstance(node, _ast.ClassDef):
+                    seen_cls = {}
+                    for member in node.body:
+                        if isinstance(member, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                            if member.name in seen_cls:
+                                py_dups.append(
+                                    f"{rel}::{node.name}.{member.name} (L{seen_cls[member.name]}, L{member.lineno})"
+                                )
+                            seen_cls[member.name] = member.lineno
+        self.assertEqual([], py_dups, f"Shadowed duplicate Python definitions: {py_dups}")
+
+        js_dups = []
+        seen_js = {}
+        for path in sorted((ROOT / "scripts/lib/console/src").glob("*.js")):
+            for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                m = _re.match(r"^(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(", line)
+                if m:
+                    fn = m.group(1)
+                    if fn in seen_js:
+                        js_dups.append(f"{fn} ({seen_js[fn]}, {path.name}:{lineno})")
+                    seen_js[fn] = f"{path.name}:{lineno}"
+        self.assertEqual([], js_dups, f"Shadowed duplicate Console JS definitions: {js_dups}")
+
 
 if __name__ == "__main__":
     unittest.main()

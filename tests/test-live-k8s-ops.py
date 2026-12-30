@@ -2299,6 +2299,26 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(lra["available"])
             self.assertIn("limitRangesTotal", lra["summary"])
 
+            code, hst = req2("/v1/live/host/storage")
+            self.assertEqual(200, code, hst)
+            self.assertTrue(hst["available"])
+            self.assertIn("filesystemsTotal", hst["summary"])
+            self.assertIsInstance(hst["filesystems"], list)
+
+            code, gov = req2("/v1/live/governance")
+            self.assertEqual(200, code, gov)
+            self.assertTrue(gov["available"])
+            self.assertIn("limitRanges", gov)
+            for lr in gov["limitRanges"]:
+                self.assertIn("limits", lr)
+
+            code, qhr = req2("/v1/live/quotas/headroom")
+            self.assertEqual(200, code, qhr)
+            self.assertTrue(qhr["available"])
+            self.assertIn("limitRanges", qhr)
+            for lr in qhr["limitRanges"]:
+                self.assertIn("rulesCount", lr)
+
             code, esf = req2("/v1/live/vault/es-freshness")
             self.assertEqual(200, code, esf)
             self.assertTrue(esf["available"])
