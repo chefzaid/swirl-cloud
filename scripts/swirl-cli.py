@@ -886,21 +886,7 @@ def _build_live_json_request(act, args):
     return builder() if builder is not None else None
 
 
-def _run_remote_live(args, base):
-    act = args.action
-    if act in _LIVE_GET_ROUTES:
-        _path, _mode = _LIVE_GET_ROUTES[act]
-        _query = {"namespace": args.namespace} if (_mode == "ns" and args.namespace) else None
-        _res = _remote_request(base, "GET", _path, query=_query)
-        if _mode == "md" and getattr(args, "markdown", False):
-            _md = _res.get("markdown") or ""
-            sys.stdout.write(_md if (_md.endswith("\n") or not _md) else _md + "\n")
-            return 0
-        return _print_json(_res)
-    spec = _build_live_json_request(act, args)
-    if spec is not None:
-        method, path, query, payload = spec
-        return _print_json(_remote_request(base, method, path, query=query, payload=payload))
+def _run_remote_live_raw_or_export(act, args, base):
     if act == "deployment-logs":
         res = _remote_request(
             base, "GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/logs",
@@ -963,6 +949,24 @@ def _run_remote_live(args, base):
         print(payload, end="")
         return 0
     raise ValueError(f"Unsupported live action: {act!r}")
+
+
+def _run_remote_live(args, base):
+    act = args.action
+    if act in _LIVE_GET_ROUTES:
+        _path, _mode = _LIVE_GET_ROUTES[act]
+        _query = {"namespace": args.namespace} if (_mode == "ns" and args.namespace) else None
+        _res = _remote_request(base, "GET", _path, query=_query)
+        if _mode == "md" and getattr(args, "markdown", False):
+            _md = _res.get("markdown") or ""
+            sys.stdout.write(_md if (_md.endswith("\n") or not _md) else _md + "\n")
+            return 0
+        return _print_json(_res)
+    spec = _build_live_json_request(act, args)
+    if spec is not None:
+        method, path, query, payload = spec
+        return _print_json(_remote_request(base, method, path, query=query, payload=payload))
+    return _run_remote_live_raw_or_export(act, args, base)
 
 
 def _run_remote_resource_io(args, base, proj_prefix, act):
@@ -1161,12 +1165,7 @@ def _run_remote_governance(args, base, proj_prefix):
     return None
 
 
-def _run_remote(args):
-    base = args.api_url
-    org_q = _q(args.org)
-    proj_prefix = f"/v1/projects/{org_q}/{_q(args.project)}"
-    cmd = args.command
-
+def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
     if cmd == "ai-chat":
         return _print_json(_remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
             "model": args.model, "temperature": args.temperature, "messages": [{"role": "user", "content": args.prompt}],
@@ -1212,6 +1211,18 @@ def _run_remote(args):
         if args.action == "reset":
             return _print_json(_remote_request(base, "DELETE", "/v1/pricing/rate-card"))
         return _print_json(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=_build_rate_card_payload(args)))
+    return None
+
+
+def _run_remote(args):
+    base = args.api_url
+    org_q = _q(args.org)
+    proj_prefix = f"/v1/projects/{org_q}/{_q(args.project)}"
+    cmd = args.command
+
+    cat_rc = _run_remote_catalog_or_ai(cmd, args, base, proj_prefix)
+    if cat_rc is not None:
+        return cat_rc
     if cmd == "org":
         return _run_remote_org(args, base, org_q)
     if cmd == "render":
