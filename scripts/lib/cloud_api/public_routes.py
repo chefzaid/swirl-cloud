@@ -73,6 +73,27 @@ def _format_compliance_controls(raw: dict) -> dict:
     return {"frameworks": frameworks, "framework_counts": fw_counts, "controls": controls}
 
 
+_BUNDLE_CATALOG_ROUTES = {
+    "/v1/catalog/addons": ("addon-catalogue.json", "config/addon-catalogue.yaml"),
+    "/v1/catalog/ai-models": ("ai-models.json", "config/ai-models.yaml"),
+    "/v1/catalog/runtimes": ("runtime-support.json", "config/runtime-support.yaml"),
+}
+
+
+def _handle_public_images_manifests(plane, handler, parsed) -> bool:
+    q = parse_qs(parsed.query)
+    try:
+        return bool(handler._send(200, cloud_images.render_golden_image_manifests(
+            _resolve_vm_images_path(plane),
+            arch=(q.get("arch", ["x86_64"])[0] or "x86_64").strip(),
+            namespace=(q.get("namespace", ["swirl-vm-images"])[0] or "swirl-vm-images").strip(),
+            storage_class=(q.get("storageClass", ["longhorn"])[0] or "longhorn").strip(),
+            registry_prefix=(q.get("registryPrefix", ["registry.example.com/swirl-vm-images"])[0] or "registry.example.com/swirl-vm-images").strip(),
+        )))
+    except cloud_images.VmImageError as exc:
+        return bool(handler._send(400, {"error": str(exc)}))
+
+
 def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str]) -> bool:
     """Dispatch unauthenticated read-only /v1/* catalog, docs, metrics, and metadata endpoints."""
     if method != "GET" or not parts or parts[0] != "v1":
@@ -81,6 +102,9 @@ def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, part
     plane = ctx.plane
     path = parsed.path
 
+    if path in _BUNDLE_CATALOG_ROUTES:
+        json_name, yaml_rel = _BUNDLE_CATALOG_ROUTES[path]
+        return bool(handler._send(200, ctx.load_bundle_json(json_name, yaml_rel)))
     if path == "/v1/metrics":
         return bool(handler._send_text(200, plane.prometheus_metrics()))
     if path == "/v1/openapi.json":
@@ -94,17 +118,7 @@ def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, part
     if path == "/v1/images":
         return bool(handler._send(200, {"images": cloud_images.load_and_validate_images(_resolve_vm_images_path(plane))}))
     if path == "/v1/images/manifests":
-        q = parse_qs(parsed.query)
-        try:
-            return bool(handler._send(200, cloud_images.render_golden_image_manifests(
-                _resolve_vm_images_path(plane),
-                arch=(q.get("arch", ["x86_64"])[0] or "x86_64").strip(),
-                namespace=(q.get("namespace", ["swirl-vm-images"])[0] or "swirl-vm-images").strip(),
-                storage_class=(q.get("storageClass", ["longhorn"])[0] or "longhorn").strip(),
-                registry_prefix=(q.get("registryPrefix", ["registry.example.com/swirl-vm-images"])[0] or "registry.example.com/swirl-vm-images").strip(),
-            )))
-        except cloud_images.VmImageError as exc:
-            return bool(handler._send(400, {"error": str(exc)}))
+        return _handle_public_images_manifests(plane, handler, parsed)
     if path == "/v1/regions":
         return bool(handler._send(200, {"regions": cloud_regions.EU_REGIONS}))
     if path == "/v1/docs":
@@ -115,16 +129,10 @@ def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, part
         if not match:
             return bool(handler._send(404, {"error": f"Help article {target_id!r} not found"}))
         return bool(handler._send(200, {"article": match}))
-    if path == "/v1/catalog/addons":
-        return bool(handler._send(200, ctx.load_bundle_json("addon-catalogue.json", "config/addon-catalogue.yaml")))
     if path == "/v1/catalog/marketplace-apps":
         return bool(handler._send(200, {"apps": SOVEREIGN_MARKETPLACE_APPS, "count": len(SOVEREIGN_MARKETPLACE_APPS)}))
     if path == "/v1/catalog/modules":
         return bool(handler._send(200, _filter_module_catalog(ctx.load_module_catalog(), parsed.query)))
-    if path == "/v1/catalog/ai-models":
-        return bool(handler._send(200, ctx.load_bundle_json("ai-models.json", "config/ai-models.yaml")))
-    if path == "/v1/catalog/runtimes":
-        return bool(handler._send(200, ctx.load_bundle_json("runtime-support.json", "config/runtime-support.yaml")))
     if path == "/v1/compliance/controls":
         raw = ctx.load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
         return bool(handler._send(200, _format_compliance_controls(raw)))
