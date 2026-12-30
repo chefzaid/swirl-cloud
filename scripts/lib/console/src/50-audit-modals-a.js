@@ -51,75 +51,81 @@ async function _copyAuditClipboard(text, okMsg) {
   }
 }
 
+function _attachAuditTableSort(tbl, tbody) {
+  if (!tbl.tHead || !tbl.tHead.rows || !tbl.tHead.rows[0] || tbody.rows.length < 2) return;
+  const ths = Array.from(tbl.tHead.rows[0].cells);
+  let sortCol = -1;
+  let sortAsc = true;
+  ths.forEach((th, idx) => {
+    const baseLabel = th.textContent || "";
+    th.style.cursor = "pointer";
+    th.title = "Click to sort column";
+    th.addEventListener("click", () => {
+      sortAsc = sortCol === idx ? !sortAsc : true;
+      sortCol = idx;
+      const rowsNow = Array.from(tbody.rows);
+      rowsNow.sort((a, b) => {
+        const ta = ((a.cells[idx] && a.cells[idx].textContent) || "").trim();
+        const tb = ((b.cells[idx] && b.cells[idx].textContent) || "").trim();
+        const na = parseFloat(ta.replace(/[^0-9.\-]/g, ""));
+        const nb = parseFloat(tb.replace(/[^0-9.\-]/g, ""));
+        const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb))
+          ? (na - nb)
+          : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
+        return sortAsc ? cmp : -cmp;
+      });
+      rowsNow.forEach((r) => tbody.appendChild(r));
+      ths.forEach((h, i) => {
+        const orig = h.dataset ? (h.dataset.sortLabel || h.textContent || "") : "";
+        if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = orig;
+        h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
+      });
+    });
+    if (th.dataset) th.dataset.sortLabel = baseLabel;
+  });
+}
+
+function _attachAuditTableFilter(tbl, tbody, exportSlug) {
+  if (tbody.rows.length < 6) return;
+  const allRows = Array.from(tbody.rows);
+  const fCount = el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${allRows.length}/${allRows.length} rows` });
+  const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` });
+  fInp.addEventListener("input", () => {
+    const fq = fInp.value.trim().toLowerCase();
+    let shown = 0;
+    allRows.forEach((tr) => {
+      const match = !fq || (tr.textContent || "").toLowerCase().includes(fq);
+      tr.style.display = match ? "" : "none";
+      if (match) shown += 1;
+    });
+    fCount.textContent = `${shown}/${allRows.length} rows`;
+  });
+  const fCsvBtn = el("button", {
+    class: "btn btn-sm",
+    type: "button",
+    text: "CSV Visible",
+    title: "Export currently filtered and sorted rows to CSV",
+    onclick: () => {
+      const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0])
+        ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim())
+        : [];
+      const visRows = Array.from(tbody.rows)
+        .filter((tr) => tr.style.display !== "none")
+        .map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
+      downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows);
+      toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
+    },
+  });
+  const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount, fCsvBtn);
+  if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
+}
+
 function _attachAuditTableControls(bodySlot, exportSlug) {
   const tbl = bodySlot.querySelector && bodySlot.querySelector("table");
   if (!tbl || !tbl.tBodies || !tbl.tBodies[0] || !tbl.tBodies[0].rows) return;
   const tbody = tbl.tBodies[0];
-  if (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0] && tbody.rows.length >= 2) {
-    const ths = Array.from(tbl.tHead.rows[0].cells);
-    let sortCol = -1;
-    let sortAsc = true;
-    ths.forEach((th, idx) => {
-      const baseLabel = th.textContent || "";
-      th.style.cursor = "pointer";
-      th.title = "Click to sort column";
-      th.addEventListener("click", () => {
-        sortAsc = sortCol === idx ? !sortAsc : true;
-        sortCol = idx;
-        const rowsNow = Array.from(tbody.rows);
-        rowsNow.sort((a, b) => {
-          const ta = ((a.cells[idx] && a.cells[idx].textContent) || "").trim();
-          const tb = ((b.cells[idx] && b.cells[idx].textContent) || "").trim();
-          const na = parseFloat(ta.replace(/[^0-9.\-]/g, ""));
-          const nb = parseFloat(tb.replace(/[^0-9.\-]/g, ""));
-          const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb))
-            ? (na - nb)
-            : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
-          return sortAsc ? cmp : -cmp;
-        });
-        rowsNow.forEach((r) => tbody.appendChild(r));
-        ths.forEach((h, i) => {
-          const orig = h.dataset ? (h.dataset.sortLabel || h.textContent || "") : "";
-          if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = orig;
-          h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
-        });
-      });
-      if (th.dataset) th.dataset.sortLabel = baseLabel;
-    });
-  }
-  if (tbody.rows.length >= 6) {
-    const allRows = Array.from(tbody.rows);
-    const fCount = el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${allRows.length}/${allRows.length} rows` });
-    const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` });
-    fInp.addEventListener("input", () => {
-      const fq = fInp.value.trim().toLowerCase();
-      let shown = 0;
-      allRows.forEach((tr) => {
-        const match = !fq || (tr.textContent || "").toLowerCase().includes(fq);
-        tr.style.display = match ? "" : "none";
-        if (match) shown += 1;
-      });
-      fCount.textContent = `${shown}/${allRows.length} rows`;
-    });
-    const fCsvBtn = el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "CSV Visible",
-      title: "Export currently filtered and sorted rows to CSV",
-      onclick: () => {
-        const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0])
-          ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim())
-          : [];
-        const visRows = Array.from(tbody.rows)
-          .filter((tr) => tr.style.display !== "none")
-          .map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
-        downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows);
-        toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
-      },
-    });
-    const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount, fCsvBtn);
-    if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
-  }
+  _attachAuditTableSort(tbl, tbody);
+  _attachAuditTableFilter(tbl, tbody, exportSlug);
 }
 
 function _bindAuditModalShortcuts(wrap, bodySlot, handlers) {
