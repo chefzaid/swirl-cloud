@@ -1222,7 +1222,7 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   const metaLine = el("div", { class: "card-sub", style: "margin-bottom:8px", text: "Merging logs across all pods…" });
   const pre = el("pre", { class: "code-box", style: "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
   let rawLogs = "";
-  let autoTimer = null;
+  let stopAuto = () => {};
 
   const controls = _createDeploymentLogsControls({
     onFilter: () => paintMerged(),
@@ -1237,15 +1237,6 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
     const lines = rawLogs ? rawLogs.split("\n") : [];
     const filtered = lines.filter((l) => (!pf || l.startsWith(`[${pf}] `)) && (!q || l.toLowerCase().includes(q)));
     pre.textContent = filtered.length ? filtered.join("\n") : "(no matching log lines)";
-  }
-
-  function stopAuto() {
-    if (autoTimer) {
-      clearInterval(autoTimer);
-      autoTimer = null;
-      autoBtn.textContent = "Auto-Tail (5s): OFF";
-      autoBtn.className = "btn btn-sm";
-    }
   }
 
   async function loadMerged(silent = false) {
@@ -1265,17 +1256,7 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
     }
   }
 
-  autoBtn.onclick = () => {
-    if (autoTimer) {
-      stopAuto();
-    } else {
-      autoBtn.textContent = "Auto-Tail (5s): ON";
-      autoBtn.className = "btn btn-sm btn-primary";
-      loadMerged(true);
-      autoTimer = setInterval(() => loadMerged(true), 5000);
-    }
-  };
-
+  stopAuto = _bindPodLogsAutoTail(autoBtn, loadMerged, 5);
   openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, el("div", null, metaLine, toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),
     btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")),

@@ -31,13 +31,13 @@ function _createPodLogsControls(pod, handlers) {
   return { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar };
 }
 
-function _bindPodLogsAutoTail(autoBtn, fetchLogs) {
+function _bindPodLogsAutoTail(autoBtn, fetchLogs, intervalSec = 3) {
   let autoTimer = null;
   function stopAutoTail() {
     if (autoTimer) {
       clearInterval(autoTimer);
       autoTimer = null;
-      autoBtn.textContent = "Auto-Tail (3s): OFF";
+      autoBtn.textContent = `Auto-Tail (${intervalSec}s): OFF`;
       autoBtn.className = "btn btn-sm";
     }
   }
@@ -45,10 +45,10 @@ function _bindPodLogsAutoTail(autoBtn, fetchLogs) {
     if (autoTimer) {
       stopAutoTail();
     } else {
-      autoBtn.textContent = "Auto-Tail (3s): ON";
+      autoBtn.textContent = `Auto-Tail (${intervalSec}s): ON`;
       autoBtn.className = "btn btn-sm btn-primary";
       fetchLogs(true);
-      autoTimer = setInterval(() => fetchLogs(true), 3000);
+      autoTimer = setInterval(() => fetchLogs(true), intervalSec * 1000);
     }
   };
   return stopAutoTail;
