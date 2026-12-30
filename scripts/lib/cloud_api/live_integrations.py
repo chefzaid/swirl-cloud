@@ -165,176 +165,174 @@ def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
+def _kc_guard(ctx, self, fn, *, unavailable_reason: str = "Keycloak not configured", **empty):
     kc_client = ctx.kc_client
-    actor = principal["actor"]
-    role = principal["role"]
-    _require_live_admin = ctx.make_require_live_admin(principal)
-    if parsed.path == "/v1/live/iam/realm-policy" and method == "GET":
-        if not kc_client.available:
-            return self._send(200, {"available": False, "reason": "Keycloak not configured", "oidc": {}, "posture": {}})
+    if not kc_client.available:
+        return self._send(200, {"available": False, "reason": unavailable_reason, **empty})
+    try:
+        return ctx.ok(self, fn(kc_client))
+    except Exception as exc:
+        return self._send(200, {"available": False, "reason": str(exc), **empty})
+
+
+def _iam_realm_policy(ctx, self, parsed):
+    def _build(kc):
+        oidc = kc.get_oidc_status() or {}
+        u_list = (kc.list_users(limit=100) or {}).get("users") or []
+        enabled = [u for u in u_list if u.get("enabled")]
+        mfa_cnt = sum(1 for u in enabled if u.get("totp"))
+        admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
+        return {
+            "oidc": {
+                "issuer": oidc.get("issuer", ""), "jwksKeysCount": oidc.get("jwksKeysCount", 0),
+                "pkceS256Supported": "S256" in (oidc.get("codeChallengeMethods") or ["S256"]),
+                "signingAlgs": (oidc.get("idTokenSigningAlgs") or [])[:8],
+                "grantTypes": (oidc.get("grantTypes") or [])[:8],
+            },
+            "posture": {
+                "enabledUsers": len(enabled), "disabledUsers": len(u_list) - len(enabled),
+                "mfaEnrolled": mfa_cnt, "mfaCoveragePct": round(100.0 * mfa_cnt / len(enabled), 1) if enabled else 100.0,
+                "adminUsers": len(admins), "adminsWithMfa": sum(1 for a in admins if a.get("totp")),
+            },
+        }
+    return _kc_guard(ctx, self, _build, unavailable_reason="Keycloak not configured", oidc={}, posture={})
+
+
+def _iam_security_audit(ctx, self, parsed):
+    def _build(kc):
+        u_list = (kc.list_users(limit=100) or {}).get("users") or []
+        oidc_st = kc.get_oidc_status() or {}
+        enabled = [u for u in u_list if u.get("enabled")]
+        disabled_with_grp = [u for u in u_list if not u.get("enabled") and (u.get("groups") or [])]
+        admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
+        admins_no_mfa = [u.get("username") for u in admins if not u.get("totp")]
+        users_no_mfa = [u.get("username") for u in enabled if not u.get("totp")]
+        unverified = [u.get("username") for u in enabled if not u.get("emailVerified")]
+        pending_act = [u.get("username") for u in enabled if (u.get("requiredActions") or [])]
+        findings, score = [], 100
+        if admins_no_mfa:
+            score -= 30
+            findings.append({"severity": "critical", "control": "privileged-mfa", "detail": f"{len(admins_no_mfa)} privileged admin(s) without TOTP MFA: {', '.join(admins_no_mfa)}", "remediation": "Trigger CONFIGURE_TOTP required action in Live IAM"})
+        if users_no_mfa:
+            score -= 15
+            findings.append({"severity": "warning", "control": "user-mfa-coverage", "detail": f"{len(users_no_mfa)}/{len(enabled)} enabled user(s) lack TOTP MFA", "remediation": "Enforce MFA enrollment across all human accounts"})
+        if unverified:
+            score -= 10
+            findings.append({"severity": "warning", "control": "email-verification", "detail": f"{len(unverified)} enabled user(s) have unverified emails", "remediation": "Trigger VERIFY_EMAIL action"})
+        if disabled_with_grp:
+            score -= 10
+            findings.append({"severity": "warning", "control": "dormant-group-members", "detail": f"{len(disabled_with_grp)} disabled user(s) still assigned to groups", "remediation": "Strip group memberships during offboarding"})
+        if pending_act:
+            score -= 5
+            findings.append({"severity": "info", "control": "pending-required-actions", "detail": f"{len(pending_act)} user(s) have pending onboarding/security actions", "remediation": "Follow up with users to complete login actions"})
+        if not oidc_st.get("discoveryReachable", True):
+            score -= 20
+            findings.append({"severity": "critical", "control": "oidc-discovery", "detail": "Keycloak OIDC discovery endpoint unreachable", "remediation": "Inspect Keycloak pod health and ingress"})
+        return {
+            "score": max(0, score),
+            "summary": {
+                "totalUsers": len(u_list), "enabledUsers": len(enabled), "privilegedAdmins": len(admins),
+                "privilegedAdminsWithoutMfa": len(admins_no_mfa),
+                "mfaCoveragePct": round(((len(enabled) - len(users_no_mfa)) / len(enabled)) * 100.0, 1) if enabled else 100.0,
+                "findingsCount": len(findings),
+            },
+            "findings": findings,
+        }
+    return _kc_guard(ctx, self, _build, unavailable_reason="Keycloak Admin API not configured", score=None, findings=[])
+
+
+def _iam_sessions_summary(ctx, self, parsed):
+    kc = ctx.kc_client
+    if not kc.available:
+        return self._send(200, {"available": False, "summary": {}, "sessions": []})
+    all_sess, users_online = [], 0
+    for u_item in ((kc.list_users(limit=100) or {}).get("users") or []):
+        uid = str(u_item.get("id") or "")
+        if not uid or not u_item.get("enabled"):
+            continue
         try:
-            oidc = kc_client.get_oidc_status() or {}
-            u_list = (kc_client.list_users(limit=100) or {}).get("users") or []
-            enabled = [u for u in u_list if u.get("enabled")]
-            mfa_cnt = sum(1 for u in enabled if u.get("totp"))
-            admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
-            return ctx.ok(self, {
-                "oidc": {
-                    "issuer": oidc.get("issuer", ""),
-                    "jwksKeysCount": oidc.get("jwksKeysCount", 0),
-                    "pkceS256Supported": "S256" in (oidc.get("codeChallengeMethods") or ["S256"]),
-                    "signingAlgs": (oidc.get("idTokenSigningAlgs") or [])[:8],
-                    "grantTypes": (oidc.get("grantTypes") or [])[:8],
-                },
-                "posture": {
-                    "enabledUsers": len(enabled),
-                    "disabledUsers": len(u_list) - len(enabled),
-                    "mfaEnrolled": mfa_cnt,
-                    "mfaCoveragePct": round(100.0 * mfa_cnt / len(enabled), 1) if enabled else 100.0,
-                    "adminUsers": len(admins),
-                    "adminsWithMfa": sum(1 for a in admins if a.get("totp")),
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), oidc={}, posture={})
-    if len(parts) >= 4 and parts[2] == "iam":
-        if parsed.path == "/v1/live/iam/oidc-status" and method == "GET":
-            return self._send(200, kc_client.get_oidc_status())
-        if parsed.path == "/v1/live/iam/security-audit" and method == "GET":
-            if not kc_client.available:
-                return self._send(200, {"available": False, "reason": "Keycloak Admin API not configured", "score": None, "findings": []})
-            try:
-                u_list = (kc_client.list_users(limit=100) or {}).get("users") or []
-                oidc_st = kc_client.get_oidc_status() or {}
-                enabled = [u for u in u_list if u.get("enabled")]
-                disabled_with_grp = [u for u in u_list if not u.get("enabled") and (u.get("groups") or [])]
-                admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
-                admins_no_mfa = [u.get("username") for u in admins if not u.get("totp")]
-                users_no_mfa = [u.get("username") for u in enabled if not u.get("totp")]
-                unverified = [u.get("username") for u in enabled if not u.get("emailVerified")]
-                pending_act = [u.get("username") for u in enabled if (u.get("requiredActions") or [])]
-                findings = []
-                score = 100
-                if admins_no_mfa:
-                    score -= 30
-                    findings.append({"severity": "critical", "control": "privileged-mfa", "detail": f"{len(admins_no_mfa)} privileged admin(s) without TOTP MFA: {', '.join(admins_no_mfa)}", "remediation": "Trigger CONFIGURE_TOTP required action in Live IAM"})
-                if users_no_mfa:
-                    score -= 15
-                    findings.append({"severity": "warning", "control": "user-mfa-coverage", "detail": f"{len(users_no_mfa)}/{len(enabled)} enabled user(s) lack TOTP MFA", "remediation": "Enforce MFA enrollment across all human accounts"})
-                if unverified:
-                    score -= 10
-                    findings.append({"severity": "warning", "control": "email-verification", "detail": f"{len(unverified)} enabled user(s) have unverified emails", "remediation": "Trigger VERIFY_EMAIL action"})
-                if disabled_with_grp:
-                    score -= 10
-                    findings.append({"severity": "warning", "control": "dormant-group-members", "detail": f"{len(disabled_with_grp)} disabled user(s) still assigned to groups", "remediation": "Strip group memberships during offboarding"})
-                if pending_act:
-                    score -= 5
-                    findings.append({"severity": "info", "control": "pending-required-actions", "detail": f"{len(pending_act)} user(s) have pending onboarding/security actions", "remediation": "Follow up with users to complete login actions"})
-                if not oidc_st.get("discoveryReachable", True):
-                    score -= 20
-                    findings.append({"severity": "critical", "control": "oidc-discovery", "detail": "Keycloak OIDC discovery endpoint unreachable", "remediation": "Inspect Keycloak pod health and ingress"})
-                return ctx.ok(self, {
-                    "score": max(0, score),
-                    "summary": {
-                        "totalUsers": len(u_list),
-                        "enabledUsers": len(enabled),
-                        "privilegedAdmins": len(admins),
-                        "privilegedAdminsWithoutMfa": len(admins_no_mfa),
-                        "mfaCoveragePct": round(((len(enabled) - len(users_no_mfa)) / len(enabled)) * 100.0, 1) if enabled else 100.0,
-                        "findingsCount": len(findings),
-                    },
-                    "findings": findings,
+            s_items = (kc.list_user_sessions(uid) or {}).get("sessions") or []
+            users_online += int(bool(s_items))
+            for s_it in s_items:
+                all_sess.append({
+                    "userId": uid, "username": str(u_item.get("username") or ""),
+                    "email": str(u_item.get("email") or ""), "ipAddress": str(s_it.get("ipAddress") or ""),
+                    "clients": s_it.get("clients") or [], "startTimestamp": s_it.get("startTimestamp"),
+                    "lastAccessTimestamp": s_it.get("lastAccessTimestamp"),
                 })
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "score": None, "findings": []})
-        if parsed.path == "/v1/live/iam/sessions/summary" and method == "GET":
-            if not kc_client.available:
-                return self._send(200, {"available": False, "summary": {}, "sessions": []})
-            u_res = kc_client.list_users(limit=100)
-            all_sess = []
-            users_online = 0
-            for u_item in (u_res.get("users") or []):
-                uid = str(u_item.get("id") or "")
-                if not uid or not u_item.get("enabled"):
-                    continue
-                try:
-                    s_res = kc_client.list_user_sessions(uid)
-                    s_items = s_res.get("sessions") or []
-                    if s_items:
-                        users_online += 1
-                    for s_it in s_items:
-                        all_sess.append({
-                            "userId": uid,
-                            "username": str(u_item.get("username") or ""),
-                            "email": str(u_item.get("email") or ""),
-                            "ipAddress": str(s_it.get("ipAddress") or ""),
-                            "clients": s_it.get("clients") or [],
-                            "startTimestamp": s_it.get("startTimestamp"),
-                            "lastAccessTimestamp": s_it.get("lastAccessTimestamp"),
-                        })
-                except Exception:
-                    pass
-            all_sess.sort(key=lambda x: -(int(x.get("lastAccessTimestamp") or 0)))
-            return ctx.ok(self, {
-                "summary": {
-                    "activeSessionsTotal": len(all_sess),
-                    "usersOnline": users_online,
-                    "uniqueIps": len({s["ipAddress"] for s in all_sess if s["ipAddress"]}),
-                },
-                "sessions": all_sess[:100],
-            })
-        _require_live_admin()
-        if parsed.path == "/v1/live/iam/groups" and method == "GET":
-            return self._send(200, kc_client.list_groups())
-        if parsed.path == "/v1/live/iam/users" and method == "GET":
-            q = parse_qs(parsed.query)
-            search = (q.get("search", [""])[0] or "").strip()
-            limit = int(q.get("limit", ["100"])[0] or "100")
-            return self._send(200, kc_client.list_users(search=search, limit=limit))
-        if len(parts) == 6 and parts[3] == "users" and parts[5] == "sessions" and method == "GET":
-            return self._send(200, kc_client.list_user_sessions(parts[4]))
-        if len(parts) == 6 and parts[3] == "users" and parts[5] == "logout" and method == "POST":
-            res = kc_client.logout_user_sessions(parts[4], actor_email=actor)
-            plane._record_audit(actor, role, "live.iam.user.logout", "cluster", "live", res["username"] or parts[4], None, res, "allowed", "revoked all active Keycloak SSO sessions", None)
-            plane.conn.commit()
-            return self._send(200, res)
-        if parsed.path == "/v1/live/iam/users" and method == "POST":
-            body = self._read_json()
-            res = kc_client.invite_user(
-                username=str(body.get("username") or ""),
-                email=str(body.get("email") or ""),
-                first_name=str(body.get("firstName") or ""),
-                last_name=str(body.get("lastName") or ""),
-                group_ids=list(body.get("groupIds") or []),
-                require_totp=_strict_bool(body, "requireTotp", True),
-                send_email=_strict_bool(body, "sendEmail", True),
-            )
-            plane._record_audit(actor, role, "live.iam.user.invite", "cluster", "live", res["username"], None, res, "allowed", "invited user in live Keycloak", None)
-            plane.conn.commit()
-            return self._send(201, res)
-        if len(parts) == 6 and parts[3] == "users" and parts[5] == "enabled" and method == "POST":
-            body = self._read_json()
-            res = kc_client.set_user_enabled(parts[4], _strict_bool(body, "enabled", True), actor_email=actor)
-            plane._record_audit(actor, role, "live.iam.user.enabled", "cluster", "live", res["username"] or parts[4], None, res, "allowed", f"set Keycloak user enabled={res['enabled']}", None)
-            plane.conn.commit()
-            return self._send(200, res)
-        if len(parts) == 6 and parts[3] == "users" and parts[5] == "actions" and method == "POST":
-            body = self._read_json()
-            res = kc_client.trigger_user_actions(
-                parts[4], list(body.get("actions") or ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]),
-                send_email=_strict_bool(body, "sendEmail", True),
-            )
-            plane._record_audit(actor, role, "live.iam.user.actions", "cluster", "live", res["username"] or parts[4], None, res, "allowed", "triggered Keycloak required actions", None)
-            plane.conn.commit()
-            return self._send(200, res)
-        if len(parts) == 7 and parts[3] == "users" and parts[5] == "groups" and method in ("PUT", "DELETE"):
-            member = method == "PUT"
-            res = kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=actor)
-            plane._record_audit(actor, role, "live.iam.group.membership", "cluster", "live", f"{parts[4]}/{parts[6]}", None, res, "allowed", f"{'added' if member else 'removed'} user group membership in Keycloak", None)
-            plane.conn.commit()
-            return self._send(200, res)
+        except Exception:
+            pass
+    all_sess.sort(key=lambda x: -(int(x.get("lastAccessTimestamp") or 0)))
+    return ctx.ok(self, {
+        "summary": {
+            "activeSessionsTotal": len(all_sess), "usersOnline": users_online,
+            "uniqueIps": len({s["ipAddress"] for s in all_sess if s["ipAddress"]}),
+        },
+        "sessions": all_sess[:100],
+    })
+
+
+_IAM_PUBLIC_GET_HANDLERS = {
+    "/v1/live/iam/realm-policy": _iam_realm_policy,
+    "/v1/live/iam/oidc-status": lambda ctx, self, p: self._send(200, ctx.kc_client.get_oidc_status()),
+    "/v1/live/iam/security-audit": _iam_security_audit,
+    "/v1/live/iam/sessions/summary": _iam_sessions_summary,
+}
+
+
+def _audit_iam(ctx, principal, action, target, res, reason):
+    ctx.plane._record_audit(principal["actor"], principal["role"], action, "cluster", "live", target, None, res, "allowed", reason, None)
+    ctx.plane.conn.commit()
+
+
+def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
+    if method == "GET":
+        pub_fn = _IAM_PUBLIC_GET_HANDLERS.get(parsed.path)
+        if pub_fn is not None:
+            return pub_fn(ctx, self, parsed)
+    if not (len(parts) >= 4 and parts[2] == "iam"):
+        return False
+    kc_client, actor = ctx.kc_client, principal["actor"]
+    ctx.make_require_live_admin(principal)()
+    if parsed.path == "/v1/live/iam/groups" and method == "GET":
+        return self._send(200, kc_client.list_groups())
+    if parsed.path == "/v1/live/iam/users" and method == "GET":
+        q = parse_qs(parsed.query)
+        return self._send(200, kc_client.list_users(search=(q.get("search", [""])[0] or "").strip(), limit=int(q.get("limit", ["100"])[0] or "100")))
+    if parsed.path == "/v1/live/iam/users" and method == "POST":
+        body = self._read_json()
+        res = kc_client.invite_user(
+            username=str(body.get("username") or ""), email=str(body.get("email") or ""),
+            first_name=str(body.get("firstName") or ""), last_name=str(body.get("lastName") or ""),
+            group_ids=list(body.get("groupIds") or []),
+            require_totp=_strict_bool(body, "requireTotp", True), send_email=_strict_bool(body, "sendEmail", True),
+        )
+        _audit_iam(ctx, principal, "live.iam.user.invite", res["username"], res, "invited user in live Keycloak")
+        return self._send(201, res)
+    if len(parts) == 6 and parts[3] == "users":
+        uid, sub = parts[4], parts[5]
+        if sub == "sessions" and method == "GET":
+            return self._send(200, kc_client.list_user_sessions(uid))
+        if method == "POST":
+            if sub == "logout":
+                res = kc_client.logout_user_sessions(uid, actor_email=actor)
+                _audit_iam(ctx, principal, "live.iam.user.logout", res["username"] or uid, res, "revoked all active Keycloak SSO sessions")
+                return self._send(200, res)
+            if sub == "enabled":
+                body = self._read_json()
+                res = kc_client.set_user_enabled(uid, _strict_bool(body, "enabled", True), actor_email=actor)
+                _audit_iam(ctx, principal, "live.iam.user.enabled", res["username"] or uid, res, f"set Keycloak user enabled={res['enabled']}")
+                return self._send(200, res)
+            if sub == "actions":
+                body = self._read_json()
+                res = kc_client.trigger_user_actions(uid, list(body.get("actions") or ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]), send_email=_strict_bool(body, "sendEmail", True))
+                _audit_iam(ctx, principal, "live.iam.user.actions", res["username"] or uid, res, "triggered Keycloak required actions")
+                return self._send(200, res)
+    if len(parts) == 7 and parts[3] == "users" and parts[5] == "groups" and method in ("PUT", "DELETE"):
+        member = method == "PUT"
+        res = kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=actor)
+        _audit_iam(ctx, principal, "live.iam.group.membership", f"{parts[4]}/{parts[6]}", res, f"{'added' if member else 'removed'} user group membership in Keycloak")
+        return self._send(200, res)
     return False
 
 
