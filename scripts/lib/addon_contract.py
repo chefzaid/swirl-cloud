@@ -70,6 +70,21 @@ def _known_licence_register_names(register_path=DEFAULT_LICENCE_REGISTER_PATH):
     return names
 
 
+def _validate_addon_subsections(name, addon):
+    for section, keys in (
+        ("credentials", ("vaultPathTemplate", "externalSecretKind")),
+        ("backupRestore", ("method", "restoreDrillCommand")),
+        ("observability", ("metricsSource", "alertsFile", "dashboard")),
+    ):
+        for sub in keys:
+            if not addon[section].get(sub):
+                raise AddonContractError(f"Add-on {name!r} {section} missing {sub!r}")
+    if not addon["network"].get("ports") or not addon["network"].get("policy"):
+        raise AddonContractError(f"Add-on {name!r} network must declare ports and policy")
+    if not addon["exitExport"].get("method"):
+        raise AddonContractError(f"Add-on {name!r} exitExport missing 'method'")
+
+
 def validate_addon_entry(addon, *, size_catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH, known_register_names=None):
     """Validate a single add-on contract entry."""
     if not isinstance(addon, dict):
@@ -95,19 +110,7 @@ def validate_addon_entry(addon, *, size_catalog_path=cloud_sizes.DEFAULT_CATALOG
                     f"(forbidden token {tok!r}, TODO §32)"
                 )
 
-    for sub in ("vaultPathTemplate", "externalSecretKind"):
-        if not addon["credentials"].get(sub):
-            raise AddonContractError(f"Add-on {name!r} credentials missing {sub!r}")
-    for sub in ("method", "restoreDrillCommand"):
-        if not addon["backupRestore"].get(sub):
-            raise AddonContractError(f"Add-on {name!r} backupRestore missing {sub!r}")
-    for sub in ("metricsSource", "alertsFile", "dashboard"):
-        if not addon["observability"].get(sub):
-            raise AddonContractError(f"Add-on {name!r} observability missing {sub!r}")
-    if not addon["network"].get("ports") or not addon["network"].get("policy"):
-        raise AddonContractError(f"Add-on {name!r} network must declare ports and policy")
-    if not addon["exitExport"].get("method"):
-        raise AddonContractError(f"Add-on {name!r} exitExport missing 'method'")
+    _validate_addon_subsections(name, addon)
 
     cat = addon.get("catalogCategory")
     if cat is not None:
