@@ -5,10 +5,13 @@ from __future__ import annotations
 from cloud_validation import utc_now_iso
 from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import time
 from typing import Any
 from urllib.parse import parse_qs, urlencode
@@ -950,21 +953,21 @@ def _net_services_audit(ctx, self, parsed):
     })
 
 
-def _probe_sni_https(connect_host: str, target_host: str, target_path: str, *, cafile: str | None = None):
-    import http.client as _hc  # noqa: PLC0415
-    import socket as _sock  # noqa: PLC0415
-    import ssl as _ssl  # noqa: PLC0415
+_ROUTING_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{0,120}\Z")
+_ROUTING_HOST_RE = re.compile(r"^[a-z0-9.-]{1,253}\Z")
 
-    class _SniHTTPSConnection(_hc.HTTPSConnection):
+
+def _probe_sni_https(connect_host: str, target_host: str, target_path: str, *, cafile: str | None = None):
+    class _SniHTTPSConnection(http.client.HTTPSConnection):
         def __init__(self, c_host, port, *, sni_host, **kw):
             super().__init__(c_host, port, **kw)
             self._sni_host = sni_host
 
         def connect(self):
-            raw = _sock.create_connection((self.host, self.port), self.timeout)
+            raw = socket.create_connection((self.host, self.port), self.timeout)
             self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
 
-    c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=_ssl.create_default_context(cafile=cafile))
+    c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=ssl.create_default_context(cafile=cafile))
     try:
         c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
         r_h = c.getresponse()
@@ -998,22 +1001,20 @@ def _net_routing_check(ctx, self, parsed):
     q = parse_qs(parsed.query)
     target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
     target_path = (q.get("path", ["/"])[0] or "/").strip() or "/"
-    if not target_path.startswith("/") or not re.match(r"^/[A-Za-z0-9._/-]{0,120}\Z", target_path):
+    if not target_path.startswith("/") or not _ROUTING_PATH_RE.match(target_path):
         target_path = "/"
-    if not target_host or not re.match(r"^[a-z0-9.-]{1,253}\Z", target_host):
+    if not target_host or not _ROUTING_HOST_RE.match(target_host):
         raise live_k8s_ops.LiveK8sError("Valid published Ingress hostname is required", status_code=400)
     rt_chk = k8s_client.list_ingresses_and_certs()
     allowed_hosts = {str(route.get("host") or "").strip().lower() for ing in (rt_chk.get("ingresses") or []) for route in (ing.get("routes") or []) if route.get("host")}
     if target_host not in allowed_hosts:
         raise live_k8s_ops.LiveK8sError(f"Refused live HTTPS check for {target_host!r}: only published Kubernetes Ingress hosts are allowed (SSRF guard)", status_code=403)
-    import socket as _sock  # noqa: PLC0415
-    import ssl as _ssl  # noqa: PLC0415
     t0 = time.monotonic()
     traefik_addr = os.environ.get("SWIRL_TRAEFIK_HTTPS_ADDR", "traefik.infra.svc.cluster.local").strip()
     use_incluster = False
     if traefik_addr:
         try:
-            _sock.getaddrinfo(traefik_addr, 443, type=_sock.SOCK_STREAM)
+            socket.getaddrinfo(traefik_addr, 443, type=socket.SOCK_STREAM)
             use_incluster = True
         except OSError:
             use_incluster = False
@@ -1023,7 +1024,7 @@ def _net_routing_check(ctx, self, parsed):
         tls_verified = "ca-verified"
         try:
             http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_sni_https(connect_host, target_host, target_path)
-        except _ssl.SSLCertVerificationError:
+        except ssl.SSLCertVerificationError:
             origin_ca = next(
                 (str(p) for p in (Path(os.environ.get("SWIRL_ORIGIN_CA_FILE") or ""), Path("/app-docs/cloudflare-origin-ca.pem"), ctx.root_dir / "config/cloudflare-origin-ca.pem") if str(p) and p.is_file()),
                 None,
