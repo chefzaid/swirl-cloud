@@ -1023,6 +1023,19 @@ function _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, handlers) 
   }
 }
 
+function _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, recentLen, onSelect) {
+  chipBar.textContent = "";
+  cats.forEach((c, idx) => {
+    const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : (c === "Recent" ? recentLen : catalog.filter((x) => x.cat === c).length));
+    const label = c === "Pinned" ? `★ Pinned (${cnt})` : (c === "Recent" ? `⏱ Recent (${cnt})` : `${c} (${cnt})`);
+    chipBar.appendChild(el("button", {
+      type: "button", class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`, text: label,
+      title: idx < 9 ? `Quick jump: press ${idx + 1}` : c,
+      onclick: () => onSelect(c),
+    }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = DIAGNOSTICS_HUB_CATALOG;
   const prefs = _loadDiagnosticsHubPrefs();
@@ -1044,6 +1057,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     renderChips();
     renderList();
   };
+  const renderChips = () => _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, prefs.getRecent().length, (c) => { activeCat = c; renderChips(); renderList(); });
   const renderList = () => {
     const recentList = prefs.getRecent();
     const filtered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
@@ -1064,19 +1078,6 @@ function openDiagnosticsHubModal(initialCat = "All") {
     filtered.forEach((item) => {
       listSlot.appendChild(_buildDiagnosticsHubCard(item, {
         isPinned: pinnedSet.has(item.title), onTogglePin: togglePin, onLaunch: launchItem,
-      }));
-    });
-  };
-  const renderChips = () => {
-    const recentLen = prefs.getRecent().length;
-    chipBar.textContent = "";
-    cats.forEach((c, idx) => {
-      const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : (c === "Recent" ? recentLen : catalog.filter((x) => x.cat === c).length));
-      const label = c === "Pinned" ? `★ Pinned (${cnt})` : (c === "Recent" ? `⏱ Recent (${cnt})` : `${c} (${cnt})`);
-      chipBar.appendChild(el("button", {
-        type: "button", class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`, text: label,
-        title: idx < 9 ? `Quick jump: press ${idx + 1}` : c,
-        onclick: () => { activeCat = c; renderChips(); renderList(); },
       }));
     });
   };
