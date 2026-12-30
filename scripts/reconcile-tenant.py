@@ -90,6 +90,28 @@ def load_tenant(path):
     return data
 
 
+def _validate_optional_list(value, default, field_name):
+    if value is None:
+        return list(default)
+    if not isinstance(value, list):
+        raise TenantContractError(f"{field_name} must be a list")
+    return list(value)
+
+
+def _validate_tenant_environments(slug, raw_envs_in):
+    raw_envs = _validate_optional_list(raw_envs_in, ["int", "prod"], "environments")
+    if not raw_envs:
+        raise TenantContractError("Tenant must declare at least one environment")
+    envs = []
+    for raw_env in raw_envs:
+        env = str(raw_env or "").strip()
+        if not ENV_RE.fullmatch(env) or len(f"tenant-{slug}-{env}") > 63:
+            raise TenantContractError(f"Invalid tenant environment name {raw_env!r}")
+        if env not in envs:
+            envs.append(env)
+    return envs
+
+
 def validate_tenant(spec):
     schema_ver = spec.get("schemaVersion", 1)
     if isinstance(schema_ver, bool) or schema_ver != 1:
@@ -114,30 +136,8 @@ def validate_tenant(spec):
     if tier not in (1, 2, 3):
         raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {tier}")
 
-    raw_envs_in = spec.get("environments")
-    if raw_envs_in is None:
-        raw_envs = ["int", "prod"]
-    elif isinstance(raw_envs_in, list):
-        raw_envs = list(raw_envs_in)
-    else:
-        raise TenantContractError("environments must be a list")
-    if not raw_envs:
-        raise TenantContractError("Tenant must declare at least one environment")
-    envs = []
-    for raw_env in raw_envs:
-        env = str(raw_env or "").strip()
-        if not ENV_RE.fullmatch(env) or len(f"tenant-{slug}-{env}") > 63:
-            raise TenantContractError(f"Invalid tenant environment name {raw_env!r}")
-        if env not in envs:
-            envs.append(env)
-
-    raw_domains = spec.get("domains")
-    if raw_domains is None:
-        domains = []
-    elif isinstance(raw_domains, list):
-        domains = list(raw_domains)
-    else:
-        raise TenantContractError("domains must be a list")
+    envs = _validate_tenant_environments(slug, spec.get("environments"))
+    domains = _validate_optional_list(spec.get("domains"), [], "domains")
     for dom in domains:
         if not DOMAIN_RE.fullmatch(str(dom).lower()):
             raise TenantContractError(f"Invalid custom domain {dom!r}")
@@ -154,13 +154,7 @@ def validate_tenant(spec):
     if not GIT_URL_RE.fullmatch(git_group_url):
         raise TenantContractError(f"Invalid gitGroupUrl {git_group_url!r}: must be an http(s):// or ssh:// URL without whitespace")
 
-    raw_modules = spec.get("entitledModules")
-    if raw_modules is None:
-        entitled_modules = ["portal", "gitops"]
-    elif isinstance(raw_modules, list):
-        entitled_modules = list(raw_modules)
-    else:
-        raise TenantContractError("entitledModules must be a list")
+    entitled_modules = _validate_optional_list(spec.get("entitledModules"), ["portal", "gitops"], "entitledModules")
 
     return {
         "schemaVersion": 1,
