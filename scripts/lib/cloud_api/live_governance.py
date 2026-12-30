@@ -432,17 +432,15 @@ def _exec_platform_manifest(ctx, self):
     return self._send(200, {"available": True, "sha256": sha_m, "summary": {**body_m["surface"], **body_m["inventory"], "sha256Short": sha_m[:12]}, **body_m})
 
 
-def _domains_scorecard_entries(k8s_client, prom_base):
-    def _sum(fn):
-        return (fn() if k8s_client.available else {}).get("summary") or {}
-
-    unr = _sum(k8s_client.audit_unready_pods)
-    att = _sum(k8s_client.audit_storage_attachments)
-    tlsp = _sum(k8s_client.audit_tls_posture)
-    eh = _sum(k8s_client.audit_env_secret_hygiene)
-    img = _sum(k8s_client.audit_image_tags)
-    nsh = _sum(k8s_client.audit_namespaces_health)
-    nd = _sum(k8s_client.get_nodes_detail)
+def _domains_scorecard_entries(ctx):
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    unr = ctx.k8s_summary("audit_unready_pods")
+    att = ctx.k8s_summary("audit_storage_attachments")
+    tlsp = ctx.k8s_summary("audit_tls_posture")
+    eh = ctx.k8s_summary("audit_env_secret_hygiene")
+    img = ctx.k8s_summary("audit_image_tags")
+    nsh = ctx.k8s_summary("audit_namespaces_health")
+    nd = ctx.k8s_summary("get_nodes_detail")
     arg_apps = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
     arg_ok = sum(1 for a in arg_apps if str(a.get("syncStatus") or "") == "Synced" and str(a.get("healthStatus") or "") == "Healthy")
     return [
@@ -458,7 +456,7 @@ def _domains_scorecard_entries(k8s_client, prom_base):
 
 
 def _exec_domains_scorecard(ctx, self):
-    domains = _domains_scorecard_entries(ctx.k8s_client, ctx.prom_base)
+    domains = _domains_scorecard_entries(ctx)
     avg_s = round(sum(d["score"] for d in domains) / len(domains), 1)
     grade = "A+" if avg_s >= 95 else "A" if avg_s >= 90 else "B" if avg_s >= 80 else "C"
     return ctx.ok(self, {
@@ -615,15 +613,13 @@ def _collect_prom_compliance_and_tls(ctx, *, include_slo: bool = False, include_
     return out
 
 
-def _collect_sovereignty_k8s_scores(k8s_client):
-    def _summary(fn):
-        return (fn() if k8s_client.available else {}).get("summary") or {}
-
-    np_s = _summary(k8s_client.audit_network_policy_coverage)
-    hard_s = _summary(k8s_client.audit_workload_hardening)
-    hyg_s = _summary(k8s_client.audit_workload_hygiene)
-    imgs_s = _summary(k8s_client.list_running_images)
-    es_s = _summary(k8s_client.audit_externalsecrets)
+def _collect_sovereignty_k8s_scores(ctx):
+    k8s_client = ctx.k8s_client
+    np_s = ctx.k8s_summary("audit_network_policy_coverage")
+    hard_s = ctx.k8s_summary("audit_workload_hardening")
+    hyg_s = ctx.k8s_summary("audit_workload_hygiene")
+    imgs_s = ctx.k8s_summary("list_running_images")
+    es_s = ctx.k8s_summary("audit_externalsecrets")
     argo_a = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
     bk_v = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
 
@@ -646,7 +642,7 @@ def _collect_sovereignty_k8s_scores(k8s_client):
 def _exec_sovereignty_scorecard(ctx, self):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     ts_iso = utc_now_iso()
-    k = _collect_sovereignty_k8s_scores(k8s_client)
+    k = _collect_sovereignty_k8s_scores(ctx)
     pm = _collect_prom_compliance_and_tls(ctx, include_slo=True)
     comp_tot = pm["comp_pass"] + pm["comp_warn"] + pm["comp_fail"]
     tls_pct = round((pm["tls13_cnt"] / pm["https_cnt"]) * 100.0, 1) if pm["https_cnt"] else 100.0
