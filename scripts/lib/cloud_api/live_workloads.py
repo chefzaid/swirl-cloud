@@ -495,31 +495,28 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
     return handler(ctx, self, method, parsed, parts, principal) if handler else False
 
 
+def _prom_pvc_map(ctx, expr: str) -> dict[tuple[str, str], float]:
+    out: dict[tuple[str, str], float] = {}
+    for r in (ctx.query_prom_instant(expr) or []):
+        m = r.get("metric") or {}
+        ns_k, nm_k = str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or "")
+        if ns_k and nm_k:
+            v = prom_val(r)
+            if v == v:
+                out[(ns_k, nm_k)] = v
+    return out
+
+
 def _collect_pvc_prom_maps(ctx) -> tuple[dict, dict, dict, dict, dict]:
     if not ctx.prom_base:
         return {}, {}, {}, {}, {}
-
-    def _pvc_map(expr):
-        out = {}
-        for r in (ctx.query_prom_instant(expr) or []):
-            m = r.get("metric") or {}
-            ns_k, nm_k = str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or "")
-            if ns_k and nm_k:
-                try:
-                    v = prom_val(r)
-                    if v == v:
-                        out[(ns_k, nm_k)] = v
-                except (ValueError, TypeError):
-                    pass
-        return out
-
     try:
         return (
-            _pvc_map("kubelet_volume_stats_used_bytes"),
-            _pvc_map("kubelet_volume_stats_capacity_bytes"),
-            _pvc_map("kubelet_volume_stats_inodes_used"),
-            _pvc_map("kubelet_volume_stats_inodes"),
-            _pvc_map("swirl_cloud_capacity:volume_days_until_full"),
+            _prom_pvc_map(ctx, "kubelet_volume_stats_used_bytes"),
+            _prom_pvc_map(ctx, "kubelet_volume_stats_capacity_bytes"),
+            _prom_pvc_map(ctx, "kubelet_volume_stats_inodes_used"),
+            _prom_pvc_map(ctx, "kubelet_volume_stats_inodes"),
+            _prom_pvc_map(ctx, "swirl_cloud_capacity:volume_days_until_full"),
         )
     except Exception:
         return {}, {}, {}, {}, {}
@@ -1195,8 +1192,8 @@ def _net_dns_audit(ctx, self, parsed):
     if ctx.prom_base:
         try:
             def _dn_q(expr):
-                rq = ctx.query_prom_instant(expr) or []
-                return round(prom_val(rq[0]), 2) if rq else None
+                v = ctx.prom_scalar(expr)
+                return round(v, 2) if v is not None else None
 
             qps = _dn_q("sum(rate(coredns_dns_requests_total[5m]))")
             hits = _dn_q("sum(rate(coredns_cache_hits_total[5m]))")
@@ -2226,19 +2223,10 @@ def _prom_storage_longhorn_replica_health_ratio(ctx, parsed):
 
 
 def _prom_storage_pvc_utilization(ctx, parsed):
-    def _pmap(expr: str) -> dict[tuple[str, str], float]:
-        out_p: dict[tuple[str, str], float] = {}
-        for r in (ctx.query_prom_instant(expr) or []):
-            m = r.get("metric") or {}
-            k = (str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or ""))
-            if k[0] and k[1]:
-                out_p[k] = prom_val(r)
-        return out_p
-
-    used_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)")
-    cap_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)")
-    ino_u = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)")
-    ino_t = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)")
+    used_b = _prom_pvc_map(ctx, "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)")
+    cap_b = _prom_pvc_map(ctx, "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)")
+    ino_u = _prom_pvc_map(ctx, "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)")
+    ino_t = _prom_pvc_map(ctx, "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)")
     rows_pu = []
     over75 = over85 = 0
     for k in sorted(set(used_b) | set(cap_b)):
@@ -2511,8 +2499,8 @@ def _prom_certificates(ctx, parsed):
 
 def _prom_routing_edge_latency(ctx, parsed):
     def _q_ms(expr):
-        r = ctx.query_prom_instant(expr) or []
-        return round(prom_val(r[0]) * 1000.0, 2) if r else None
+        v = ctx.prom_scalar(expr)
+        return round(v * 1000.0, 2) if v is not None else None
 
     p50 = _q_ms("histogram_quantile(0.50, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.50, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
     p95 = _q_ms("histogram_quantile(0.95, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.95, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
