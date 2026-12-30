@@ -80,7 +80,7 @@ grep -Fqx 'cluster-init: true' "$CONFIG" || fail 'cluster-init is not written'
 [[ "$(stat -c %a "$CONFIG")" == 600 ]] || fail 'The config drop-in is readable by others'
 backup="$(find "$FAKE/var/backups/swirl-cloud/k3s" -maxdepth 1 -name 'pre-etcd-*' | head -1)"
 [[ -n "$backup" ]] || fail 'No pre-conversion backup directory'
-grep -n '' "$STATE/log" | grep -q 'sqlite3 .*\.backup' || fail 'SQLite was not backed up'
+grep -q 'sqlite3 .*\.backup' "$STATE/log" || fail 'SQLite was not backed up'
 backup_line="$(grep -n 'sqlite3 .*\.backup' "$STATE/log" | cut -d: -f1)"
 restart_line="$(grep -n '^systemctl restart k3s' "$STATE/log" | cut -d: -f1)"
 (( backup_line < restart_line )) || fail 'K3s was restarted before the backup'
