@@ -754,6 +754,53 @@ function _openArgocdDriftModal() {
   });
 }
 
+function _openArgocdBatchSyncModal(outOfSyncApps) {
+  const body = el("div", null,
+    el("div", { class: "callout warn", style: "margin-bottom:10px", text: `This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.` }),
+    buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
+      cellStrong(a.name),
+      cellPill(a.syncStatus, "warn"),
+      cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
+      cellMono(a.revision || "?"),
+    ])),
+  );
+  openModal("Confirm Batch Argo CD Sync (OutOfSync Apps)", body, [
+    btn(`Trigger Sync (${outOfSyncApps.length})`, async () => {
+      try {
+        const r = await apiRequest("POST", "/live/argocd/sync-outofsync", { dryRun: false });
+        closeModal();
+        toast(`Batch synced ${r.syncedCount || 0} OutOfSync app(s)${r.failedCount ? ` (${r.failedCount} failed)` : ""}`, r.failedCount ? "warn" : "ok");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-primary"),
+    btn(t("close"), closeModal),
+  ]);
+}
+
+function _openArgocdRollbackModal(app) {
+  const body = el("div", null,
+    el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Select a verified prior revision from Argo CD deployment history for ${app.name}.` }),
+    buildTable(["#", "Revision", "Deployed At", "Action"], app.history.map((h) => [
+      String(h.id),
+      cellMono(h.revision),
+      formatDate(h.deployedAt),
+      h.revision === app.revision
+        ? cellPill("Current", "ok")
+        : btn("Roll Back Here", async () => {
+          try {
+            const r = await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(app.name)}/rollback`, { revision: h.fullRevision || h.revision });
+            closeModal();
+            toast(`Rolled back ${app.name} to ${(r.rolledBackTo || "").slice(0, 12)}`, "warn");
+            renderView();
+          } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger"),
+    ])),
+  );
+  openModal(`Argo CD Deployment History & Rollback — ${app.name}`, body, [
+    btn(t("close"), closeModal),
+  ]);
+}
+
 async function renderLiveTabArgocd(slot, ctx) {
   const { summary, workloads, argo, backups, c } = ctx;
   const apps = argo.applications || [];
@@ -768,66 +815,34 @@ async function renderLiveTabArgocd(slot, ctx) {
     ));
   }
   const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
-  slot.appendChild(cardBox(cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }), outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => {
-            const body = el("div", null,
-              el("div", { class: "callout warn", style: "margin-bottom:10px", text: `This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.` }),
-              buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
-                cellStrong(a.name),
-                cellPill(a.syncStatus, "warn"),
-                cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
-                cellMono(a.revision || "?"),
-              ])),
-            );
-            openModal("Confirm Batch Argo CD Sync (OutOfSync Apps)", body, [
-              btn(`Trigger Sync (${outOfSyncApps.length})`, async () => {
-                  try {
-                    const r = await apiRequest("POST", "/live/argocd/sync-outofsync", { dryRun: false });
-                    closeModal();
-                    toast(`Batch synced ${r.syncedCount || 0} OutOfSync app(s)${r.failedCount ? ` (${r.failedCount} failed)` : ""}`, r.failedCount ? "warn" : "ok");
-                    renderView();
-                  } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-primary"),
-              btn(t("close"), closeModal),
-            ]);
-          }, "btn btn-sm btn-primary") : null, btnSm("Deploy Velocity", _openArgocdVelocityModal), btnSm("Fleet Drift Audit", _openArgocdDriftModal), btnSm("Release Pre-Flight", openReleasePreflightModal), btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))))), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
-      cellStrong(a.name),
-      cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
-      cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
-      el("div", { style: "display:flex;gap:6px;align-items:center" },
-        cellMono(`${a.targetRevision || "HEAD"} @ ${a.revision || "?"}`),
-        a.revision ? btnSm("Copy", () => copyText(a.revision)) : null,
-      ),
-      formatDate(a.finishedAt),
-      pageActions(btnSm("Inspect Resources", () => openLiveArgocdDetailsModal(a.name)), btnSm("Hard Refresh & Sync", async () => {
-            try {
-              await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
-              toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"), (a.history && a.history.length > 1) ? btnSm("Rollback", () => {
-            const body = el("div", null,
-              el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Select a verified prior revision from Argo CD deployment history for ${a.name}.` }),
-              buildTable(["#", "Revision", "Deployed At", "Action"], a.history.map((h) => [
-                String(h.id),
-                cellMono(h.revision),
-                formatDate(h.deployedAt),
-                h.revision === a.revision
-                  ? cellPill("Current", "ok")
-                  : btn("Roll Back Here", async () => {
-                      try {
-                        const r = await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/rollback`, { revision: h.fullRevision || h.revision });
-                        closeModal();
-                        toast(`Rolled back ${a.name} to ${(r.rolledBackTo || "").slice(0, 12)}`, "warn");
-                        renderView();
-                      } catch (e) { toast(e.message, "err"); }
-                    }, "btn btn-sm btn-danger"),
-              ])),
-            );
-            openModal(`Argo CD Deployment History & Rollback — ${a.name}`, body, [
-              btn(t("close"), closeModal),
-            ]);
-          }) : null),
-    ]))));
+  slot.appendChild(cardBox(cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(
+    el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }),
+    outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => _openArgocdBatchSyncModal(outOfSyncApps), "btn btn-sm btn-primary") : null,
+    btnSm("Deploy Velocity", _openArgocdVelocityModal),
+    btnSm("Fleet Drift Audit", _openArgocdDriftModal),
+    btnSm("Release Pre-Flight", openReleasePreflightModal),
+    btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))),
+  )), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
+    cellStrong(a.name),
+    cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
+    cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
+    el("div", { style: "display:flex;gap:6px;align-items:center" },
+      cellMono(`${a.targetRevision || "HEAD"} @ ${a.revision || "?"}`),
+      a.revision ? btnSm("Copy", () => copyText(a.revision)) : null,
+    ),
+    formatDate(a.finishedAt),
+    pageActions(
+      btnSm("Inspect Resources", () => openLiveArgocdDetailsModal(a.name)),
+      btnSm("Hard Refresh & Sync", async () => {
+        try {
+          await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
+          toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-primary"),
+      (a.history && a.history.length > 1) ? btnSm("Rollback", () => _openArgocdRollbackModal(a)) : null,
+    ),
+  ]))));
   if (state.me && state.me.live_gitlab) {
     const mrSlot = cardSub(t("loading"));
     slot.appendChild(cardBox(cardHeader("Live Open GitLab Merge Requests", null, cellPill("LIVE GITLAB", "ok")), mrSlot));
