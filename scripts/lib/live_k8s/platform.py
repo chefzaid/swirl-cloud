@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_active_readable_pods, _iter_running_pods, _pct, _ok_resp
 
 _CM_DIFF_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
 _CM_PATCH_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
@@ -2000,6 +2000,31 @@ class PlatformMixin:
             "limitRanges": limit_ranges,
         })
 
+    @staticmethod
+    def _score_container_linux_capabilities(
+        ns: str, pname: str, pod_seccomp: str, pod_nonroot: bool, c: dict[str, Any]
+    ) -> dict[str, Any]:
+        sc = c.get("securityContext") or {}
+        caps = sc.get("capabilities") or {}
+        drops = [str(x).upper() for x in (caps.get("drop") or [])]
+        adds = [str(x).upper() for x in (caps.get("add") or [])]
+        has_drop_all = "ALL" in drops
+        seccomp_t = str((sc.get("seccompProfile") or {}).get("type") or pod_seccomp or "Unset")
+        has_seccomp = seccomp_t in ("RuntimeDefault", "Localhost")
+        ro_fs = bool(sc.get("readOnlyRootFilesystem"))
+        non_root = bool(sc.get("runAsNonRoot")) or pod_nonroot
+        return {
+            "namespace": ns,
+            "pod": pname,
+            "container": str(c.get("name") or ""),
+            "dropAll": has_drop_all,
+            "addedCaps": adds,
+            "seccompProfile": seccomp_t,
+            "readOnlyRootFs": ro_fs,
+            "runAsNonRoot": non_root,
+            "cisScore": sum(25 for ok in (has_drop_all, has_seccomp, ro_fs, non_root) if ok),
+        }
+
     def audit_linux_capabilities(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit CIS Kubernetes 5.2.x container securityContext: drop ALL capabilities, seccompProfile, readOnlyRootFilesystem, runAsNonRoot."""
         if not self.available:
@@ -2007,61 +2032,24 @@ class PlatformMixin:
         ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         rows = []
-        drop_all_cnt = seccomp_cnt = ro_root_cnt = non_root_cnt = added_caps_cnt = 0
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, pod in _iter_active_readable_pods(raw):
+            pname = str((pod.get("metadata") or {}).get("name") or "")
             pspec = pod.get("spec") or {}
             psc = pspec.get("securityContext") or {}
             pod_seccomp = str((psc.get("seccompProfile") or {}).get("type") or "")
             pod_nonroot = bool(psc.get("runAsNonRoot"))
             for c in (pspec.get("containers") or []):
-                sc = c.get("securityContext") or {}
-                caps = sc.get("capabilities") or {}
-                drops = [str(x).upper() for x in (caps.get("drop") or [])]
-                adds = [str(x).upper() for x in (caps.get("add") or [])]
-                has_drop_all = "ALL" in drops
-                seccomp_t = str((sc.get("seccompProfile") or {}).get("type") or pod_seccomp or "Unset")
-                has_seccomp = seccomp_t in ("RuntimeDefault", "Localhost")
-                ro_fs = bool(sc.get("readOnlyRootFilesystem"))
-                non_root = bool(sc.get("runAsNonRoot")) or pod_nonroot
-                if has_drop_all:
-                    drop_all_cnt += 1
-                if has_seccomp:
-                    seccomp_cnt += 1
-                if ro_fs:
-                    ro_root_cnt += 1
-                if non_root:
-                    non_root_cnt += 1
-                if adds:
-                    added_caps_cnt += 1
-                score = sum(25 for ok in (has_drop_all, has_seccomp, ro_fs, non_root) if ok)
-                rows.append({
-                    "namespace": ns,
-                    "pod": pname,
-                    "container": str(c.get("name") or ""),
-                    "dropAll": has_drop_all,
-                    "addedCaps": adds,
-                    "seccompProfile": seccomp_t,
-                    "readOnlyRootFs": ro_fs,
-                    "runAsNonRoot": non_root,
-                    "cisScore": score,
-                })
+                rows.append(self._score_container_linux_capabilities(ns, pname, pod_seccomp, pod_nonroot, c))
         rows.sort(key=lambda x: (x["cisScore"], -len(x["addedCaps"]), x["namespace"], x["pod"]))
         tot = len(rows)
         return _ok_resp({
             "summary": {
                 "containersEvaluated": tot,
-                "dropAllPct": round(100.0 * drop_all_cnt / tot, 1) if tot else 100.0,
-                "seccompPct": round(100.0 * seccomp_cnt / tot, 1) if tot else 100.0,
-                "readOnlyRootFsPct": round(100.0 * ro_root_cnt / tot, 1) if tot else 100.0,
-                "runAsNonRootPct": round(100.0 * non_root_cnt / tot, 1) if tot else 100.0,
-                "containersWithAddedCaps": added_caps_cnt,
+                "dropAllPct": _pct(sum(1 for r in rows if r["dropAll"]), tot),
+                "seccompPct": _pct(sum(1 for r in rows if r["seccompProfile"] in ("RuntimeDefault", "Localhost")), tot),
+                "readOnlyRootFsPct": _pct(sum(1 for r in rows if r["readOnlyRootFs"]), tot),
+                "runAsNonRootPct": _pct(sum(1 for r in rows if r["runAsNonRoot"]), tot),
+                "containersWithAddedCaps": sum(1 for r in rows if r["addedCaps"]),
                 "avgCisScore": round(sum(r["cisScore"] for r in rows) / tot, 1) if tot else 100.0,
             },
             "containers": rows[:120],

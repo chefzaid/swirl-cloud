@@ -134,6 +134,17 @@ def _iter_running_pods(raw: dict[str, Any]):
         yield str((p.get("metadata") or {}).get("namespace") or ""), p
 
 
+def _iter_active_readable_pods(raw: dict[str, Any], ns_filter: str | None = None):
+    """Yield (namespace, pod_dict) for every non-terminal pod in READABLE_NAMESPACES."""
+    for p in (raw.get("items") or []):
+        ns = str(((p.get("metadata") or {}).get("namespace")) or "")
+        if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
+            continue
+        if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+            continue
+        yield ns, p
+
+
 _MEM_UNIT_MULT = {
     "Ki": 1024, "Mi": 1024 ** 2, "Gi": 1024 ** 3, "Ti": 1024 ** 4,
     "K": 1000, "M": 1000 ** 2, "G": 1000 ** 3, "T": 1000 ** 4,
