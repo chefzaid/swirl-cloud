@@ -69,191 +69,180 @@ async function renderApprovals(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
-async function renderKeys(container) {
-  container.appendChild(pageHeader(t("navKeys"), t("keysDesc"), "overview", [
-    btn("+ Create API Key", () => {
-        const nameIn = el("input", { type: "text", placeholder: "ci-deploy-key" });
-        const roleSel = el("select", null, ...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
-        const expIn = el("input", { type: "number", value: "90" });
-        const errSlot = el("div");
-        openModal("Create Scoped Project API Key", el("div", null,
-          errSlot,
-          callout("The plaintext key is shown ONCE and stored only as a SHA-256 hash.", "warn"),
-          formRow(formField("Key Name", nameIn), formField("Role", roleSel), formField("Expires (days)", expIn)),
+function _openCreateApiKeyModal() {
+  const nameIn = el("input", { type: "text", placeholder: "ci-deploy-key" });
+  const roleSel = el("select", null, ...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
+  const expIn = el("input", { type: "number", value: "90" });
+  const errSlot = el("div");
+  openModal("Create Scoped Project API Key", el("div", null,
+    errSlot,
+    callout("The plaintext key is shown ONCE and stored only as a SHA-256 hash.", "warn"),
+    formRow(formField("Key Name", nameIn), formField("Role", roleSel), formField("Expires (days)", expIn)),
+  ), [
+    btn(t("cancel"), closeModal),
+    btn(t("create"), async () => {
+      errSlot.textContent = "";
+      try {
+        const res = await apiRequest("POST", `${scopeBase()}/keys`, {
+          name: nameIn.value.trim(), role: roleSel.value, expires_days: Number(expIn.value) || 90,
+        });
+        const secret = res.plaintext_key || res.key || res.token || JSON.stringify(res);
+        openModal("API Key Created — Copy Now (Shown Once)", el("div", null,
+          callout("Store this key safely in your password manager or CI Vault. It cannot be retrieved again.", "ok"),
+          codeBox(secret),
         ), [
-          el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-          el("button", {
-            class: "btn btn-primary",
-            type: "button",
-            text: t("create"),
-            onclick: async () => {
-              errSlot.textContent = "";
-              try {
-                const res = await apiRequest("POST", `${scopeBase()}/keys`, {
-                  name: nameIn.value.trim(),
-                  role: roleSel.value,
-                  expires_days: Number(expIn.value) || 90,
-                });
-                const secret = res.plaintext_key || res.key || res.token || JSON.stringify(res);
-                openModal("API Key Created — Copy Now (Shown Once)", el("div", null,
-                  callout("Store this key safely in your password manager or CI Vault. It cannot be retrieved again.", "ok"),
-                  codeBox(secret),
-                ), [
-                  el("button", { class: "btn btn-primary", type: "button", text: t("copy"), onclick: () => copyText(secret) }),
-                  el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { closeModal(); renderView(); } }),
-                ]);
-              } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-            },
-          }),
+          btn(t("copy"), () => copyText(secret), "btn btn-primary"),
+          btn(t("close"), () => { closeModal(); renderView(); }),
         ]);
-      }, "btn btn-primary"),
-  ]));
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ]);
+}
 
-  // Active session & optional bearer token override (memory only)
-  const tokIn = el("input", { type: "password", value: state.token, placeholder: "Optional swirl_k_* or OIDC JWT override (kept in memory only)" });
-  container.appendChild(cardBox(cardHeader("Current Session & Authentication"), formRow(formField("Active Identity (/v1/me)", el("div", { class: "mono", text: state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated" })), formField("Bearer Token Override (Optional)", el("div", { style: "display:flex;gap:6px" },
-          tokIn,
-          btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }),
-        )))));
-
-  const liveKeySlot = el("div");
-  container.appendChild(liveKeySlot);
-  if (state.me && (state.me.live_k8s || state.me.live_vault || state.me.live_keycloak)) {
-    Promise.all([
-      apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
-      apiGet("/v1/live/db-access/roles").catch(() => ({ available: false, roles: [] })),
-      apiGet("/v1/live/vault/status").catch(() => ({ available: false, vault: {}, eso: {}, externalSecrets: [] })),
-      apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
-    ]).then(([oidc, dbr, vst, certs]) => {
-      const hasAny = (oidc && oidc.available) || (dbr && dbr.available) || (vst && vst.available) || (certs && certs.available);
-      if (!hasAny) return;
-      const jwks = (oidc && oidc.keys) || [];
-      const roles = (dbr && dbr.roles) || [];
-      const vk = (vst && vst.vault) || {};
-      const eso = (vst && vst.eso) || {};
-      const esList = (vst && vst.externalSecrets) || [];
-      const cm = (certs && certs.summary) || {};
-      const vState = vk.sealed === false ? `UNSEALED ${vk.version ? `v${vk.version}` : ""}`.trim() : (vk.sealed === true ? "SEALED" : "Vault KMS");
-      liveKeySlot.appendChild(cardMb(cardHeader("Live Platform Cryptographic Identity, Vault KMS & PKI Posture", `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.`, pageActions(btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }), btnSm("Live IAM / OIDC", () => navigate("live-iam")))), kpiRow(kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"),
-          kpiCard("Vault ExternalSecrets", `${eso.readyTotal || 0} / ${eso.total || 0}`, eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h · ${eso.syncErrors24h || 0} err` : "Synced via ESO"),
-          kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"),
-          kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
-        ), jwks.length ? el("div", { style: "margin-bottom:12px" }, buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
-          cellMono(String(k.kid || "—").slice(0, 24)),
-          cellPill(k.alg || "—"),
-          cellMono(k.kty || "—"),
-          k.use || "—",
-        ]))) : null, esList.length ? el("div", null,
-          el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px" },
-            el("h4", { style: "margin:0", text: `Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)` }),
-            btnSm("Export CSV", () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"]))),
-          ),
-          buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
-            cellPillMono(e.namespace),
-            cellMono(e.name, true),
-            cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"),
-            e.reason || "—",
-            e.canSync ? btnSm("Force Sync", async () => {
-                try {
-                  await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
-                  toast(`Triggered Vault force-sync on ${e.namespace}/${e.name}`, "ok");
-                } catch (err) { toast(err.message, "err"); }
-              }) : el("span", { class: "card-sub", text: "Infra protected" }),
-          ])),
-        ) : null));
-    });
-  }
-
-  const slot = el("div", { class: "card", text: t("loading") });
-  container.appendChild(slot);
-  try {
-    const data = await apiGet(`${scopeBase()}/keys`);
-    const items = data.items || [];
-    slot.textContent = "";
-    if (!items.length) {
-      slot.appendChild(el("div", { class: "empty-state", text: "No project API keys created yet." }));
-      return;
-    }
-    slot.appendChild(buildTable(["Name", "Prefix", "Role", "Expires", "Status", "Action"],
-      items.map((k) => [
-        cellStrong(k.name),
-        cellMono(k.key_prefix),
-        cellPill(k.role),
-        k.expires_at,
-        statusPill(k.revoked_at ? "revoked" : "active"),
-        !k.revoked_at ? btn(t("revoke"), async () => {
-            try { await apiRequest("DELETE", `${scopeBase()}/keys/${encodeURIComponent(k.id)}`); toast(`Revoked ${k.name}`, "warn"); renderView(); }
-            catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger") : "—",
-      ]),
-    ));
-  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
-
-  // Personal OpenSSH Public Keys Card
-  const sshSlot = el("div", { class: "card", text: t("loading") });
-  container.appendChild(sshSlot);
-  try {
-    const sshData = await apiGet("/me/ssh-keys").catch(() => ({ items: [] }));
-    const sshKeys = sshData.items || [];
-    sshSlot.textContent = "";
-    const sshErr = el("div");
-    const sshNameIn = el("input", { type: "text", placeholder: "e.g. laptop-ed25519" });
-    const sshPubIn = el("input", { type: "text", placeholder: "ssh-ed25519 AAAA... user@host" });
-    sshSlot.appendChild(cardHeader(`Personal OpenSSH Public Keys (${sshKeys.length})`, null, cellPill("ssh_pwauth: false Enforced on VMs", "ok")));
-    sshSlot.appendChild(sshErr);
-    sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), el("div", { class: "field", style: "justify-content:flex-end" },
-        btn("+ Add SSH Key", async () => {
-            sshErr.textContent = "";
+function _renderLiveIdentityVaultCard(liveKeySlot) {
+  if (!(state.me && (state.me.live_k8s || state.me.live_vault || state.me.live_keycloak))) return;
+  Promise.all([
+    apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
+    apiGet("/v1/live/db-access/roles").catch(() => ({ available: false, roles: [] })),
+    apiGet("/v1/live/vault/status").catch(() => ({ available: false, vault: {}, eso: {}, externalSecrets: [] })),
+    apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
+  ]).then(([oidc, dbr, vst, certs]) => {
+    if (!((oidc && oidc.available) || (dbr && dbr.available) || (vst && vst.available) || (certs && certs.available))) return;
+    const jwks = (oidc && oidc.keys) || [];
+    const roles = (dbr && dbr.roles) || [];
+    const vk = (vst && vst.vault) || {};
+    const eso = (vst && vst.eso) || {};
+    const esList = (vst && vst.externalSecrets) || [];
+    const cm = (certs && certs.summary) || {};
+    const vState = vk.sealed === false ? `UNSEALED ${vk.version ? `v${vk.version}` : ""}`.trim() : (vk.sealed === true ? "SEALED" : "Vault KMS");
+    liveKeySlot.appendChild(cardMb(
+      cardHeader(
+        "Live Platform Cryptographic Identity, Vault KMS & PKI Posture",
+        `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.`,
+        pageActions(btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }), btnSm("Live IAM / OIDC", () => navigate("live-iam"))),
+      ),
+      kpiRow(
+        kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"),
+        kpiCard("Vault ExternalSecrets", `${eso.readyTotal || 0} / ${eso.total || 0}`, eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h · ${eso.syncErrors24h || 0} err` : "Synced via ESO"),
+        kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"),
+        kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
+      ),
+      jwks.length ? el("div", { style: "margin-bottom:12px" }, buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
+        cellMono(String(k.kid || "—").slice(0, 24)), cellPill(k.alg || "—"), cellMono(k.kty || "—"), k.use || "—",
+      ]))) : null,
+      esList.length ? el("div", null,
+        el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px" },
+          el("h4", { style: "margin:0", text: `Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)` }),
+          btnSm("Export CSV", () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"]))),
+        ),
+        buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
+          cellPillMono(e.namespace), cellMono(e.name, true), cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"), e.reason || "—",
+          e.canSync ? btnSm("Force Sync", async () => {
             try {
-              await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
-              toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok");
-              renderView();
-            } catch (e) { sshErr.appendChild(renderActionableError(e)); }
-          }, "btn btn-primary"),
-      )));
-    if (sshKeys.length) {
-      sshSlot.appendChild(buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"],
-        sshKeys.map((k) => [
-          cellStrong(k.name),
-          cellMono(k.fingerprint),
-          formatDate(k.created_at),
-          btn(t("delete"), async () => {
-              try { await apiRequest("DELETE", `/me/ssh-keys/${encodeURIComponent(k.id)}`); toast(`Deleted SSH key ${k.name}`, "warn"); renderView(); }
-              catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-danger"),
-        ])));
-    } else {
-      sshSlot.appendChild(cardSub("No personal SSH keys registered yet."));
-    }
-  } catch (err) { sshSlot.textContent = ""; sshSlot.appendChild(renderActionableError(err)); }
+              await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
+              toast(`Triggered Vault force-sync on ${e.namespace}/${e.name}`, "ok");
+            } catch (err) { toast(err.message, "err"); }
+          }) : el("span", { class: "card-sub", text: "Infra protected" }),
+        ])),
+      ) : null,
+    ));
+  }).catch(() => {});
+}
 
-  // Working-Day (<=8h) OpenSSH CA Short-Lived Certificate Validator
+function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
+  sshSlot.textContent = "";
+  const sshErr = el("div");
+  const sshNameIn = el("input", { type: "text", placeholder: "e.g. laptop-ed25519" });
+  const sshPubIn = el("input", { type: "text", placeholder: "ssh-ed25519 AAAA... user@host" });
+  sshSlot.appendChild(cardHeader(`Personal OpenSSH Public Keys (${sshKeys.length})`, null, cellPill("ssh_pwauth: false Enforced on VMs", "ok")));
+  sshSlot.appendChild(sshErr);
+  sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), el("div", { class: "field", style: "justify-content:flex-end" },
+    btn("+ Add SSH Key", async () => {
+      sshErr.textContent = "";
+      try {
+        await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
+        toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok");
+        renderView();
+      } catch (e) { sshErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  )));
+  sshSlot.appendChild(sshKeys.length ? buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"], sshKeys.map((k) => [
+    cellStrong(k.name), cellMono(k.fingerprint), formatDate(k.created_at),
+    btn(t("delete"), async () => {
+      try { await apiRequest("DELETE", `/me/ssh-keys/${encodeURIComponent(k.id)}`); toast(`Deleted SSH key ${k.name}`, "warn"); renderView(); }
+      catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"),
+  ])) : cardSub("No personal SSH keys registered yet."));
+
   const caPrinIn = el("input", { type: "text", value: "ubuntu" });
   const caTtlIn = el("input", { type: "number", value: "28800", min: "60", max: "28800" });
   const caOut = el("div");
-  container.appendChild(cardBox(cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")), formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), el("div", { class: "field", style: "justify-content:flex-end" },
-        el("button", {
-          class: "btn btn-primary btn-sm",
-          type: "button",
-          text: "Validate & Generate Vault Sign CLI",
-          onclick: async () => {
-            caOut.textContent = "";
-            try {
-              const r = await apiRequest("POST", "/me/ssh-ca/validate", {
-                principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-                ttl_seconds: Number(caTtlIn.value) || 28800,
-              });
-              caOut.appendChild(el("div", { style: "margin-top:10px" },
-                el("div", { class: "page-actions", style: "margin-bottom:6px" },
-                  cellPill(`Key ID: ${r.request.key_id}`, "ok"),
-                  btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI")),
-                ),
-                codeBox(r.vault_cli),
-              ));
-            } catch (e) { caOut.appendChild(renderActionableError(e)); }
-          },
-        }),
-      )), caOut));
+  container.appendChild(cardBox(
+    cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")),
+    formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), el("div", { class: "field", style: "justify-content:flex-end" },
+      btnSm("Validate & Generate Vault Sign CLI", async () => {
+        caOut.textContent = "";
+        try {
+          const r = await apiRequest("POST", "/me/ssh-ca/validate", {
+            principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+            ttl_seconds: Number(caTtlIn.value) || 28800,
+          });
+          caOut.appendChild(el("div", { style: "margin-top:10px" },
+            el("div", { class: "page-actions", style: "margin-bottom:6px" }, cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
+            codeBox(r.vault_cli),
+          ));
+        } catch (e) { caOut.appendChild(renderActionableError(e)); }
+      }, "btn btn-primary btn-sm"),
+    )),
+    caOut,
+  ));
+}
+
+async function renderKeys(container) {
+  container.appendChild(pageHeader(t("navKeys"), t("keysDesc"), "overview", [
+    btn("+ Create API Key", _openCreateApiKeyModal, "btn btn-primary"),
+  ]));
+  const tokIn = el("input", { type: "password", value: state.token, placeholder: "Optional swirl_k_* or OIDC JWT override (kept in memory only)" });
+  container.appendChild(cardBox(
+    cardHeader("Current Session & Authentication"),
+    formRow(
+      formField("Active Identity (/v1/me)", el("div", { class: "mono", text: state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated" })),
+      formField("Bearer Token Override (Optional)", el("div", { style: "display:flex;gap:6px" }, tokIn, btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }))),
+    ),
+  ));
+
+  const liveKeySlot = el("div");
+  container.appendChild(liveKeySlot);
+  _renderLiveIdentityVaultCard(liveKeySlot);
+
+  const slot = el("div", { class: "card", text: t("loading") });
+  const sshSlot = el("div", { class: "card", text: t("loading") });
+  container.appendChild(slot);
+  container.appendChild(sshSlot);
+  const [keysRes, sshRes] = await Promise.allSettled([
+    apiGet(`${scopeBase()}/keys`),
+    apiGet("/me/ssh-keys").catch(() => ({ items: [] })),
+  ]);
+  slot.textContent = "";
+  if (keysRes.status === "fulfilled") {
+    const items = (keysRes.value && keysRes.value.items) || [];
+    slot.appendChild(items.length ? buildTable(["Name", "Prefix", "Role", "Expires", "Status", "Action"], items.map((k) => [
+      cellStrong(k.name), cellMono(k.key_prefix), cellPill(k.role), k.expires_at,
+      statusPill(k.revoked_at ? "revoked" : "active"),
+      !k.revoked_at ? btn(t("revoke"), async () => {
+        try { await apiRequest("DELETE", `${scopeBase()}/keys/${encodeURIComponent(k.id)}`); toast(`Revoked ${k.name}`, "warn"); renderView(); }
+        catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger") : "—",
+    ])) : el("div", { class: "empty-state", text: "No project API keys created yet." }));
+  } else {
+    slot.appendChild(renderActionableError(keysRes.reason));
+  }
+  if (sshRes.status === "fulfilled") {
+    _renderSshKeysAndCaCards(container, sshSlot, (sshRes.value && sshRes.value.items) || []);
+  } else {
+    sshSlot.textContent = "";
+    sshSlot.appendChild(renderActionableError(sshRes.reason));
+  }
 }
 
 async function renderAudit(container) {
@@ -1242,6 +1231,258 @@ async function renderAppsMarketplace(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+function _renderAiModelsGrid(models) {
+  return el("div", { class: "grid-2" }, models.map((m) => {
+    const quants = Object.entries(m.quantizations || {});
+    return cardBox(
+      cardHeader(m.displayName || m.id, `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params`, cellPill(m.licence || "Open-Weight", "ok")),
+      el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }),
+      el("div", { class: "page-actions", style: "margin-bottom:10px" },
+        cellPill(`EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}`),
+        (m.aiAct && m.aiAct.gpaiTransparencyReady) ? cellPill("GPAI Transparency Ready", "ok") : null,
+        m.commercialUseAllowed ? cellPill("Commercial OK", "ok") : null,
+      ),
+      buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"], quants.map(([q, qm]) => [
+        cellMono(q), `${qm.vramGiB} GiB VRAM`, cellMono(String(qm.sha256 || "").slice(0, 16) + "..."),
+      ])),
+      quants.length ? el("button", {
+        class: "btn btn-sm btn-primary", style: "margin-top:10px", type: "button",
+        text: `Render Air-Gapped vLLM YAML (${quants[0][0]})`,
+        onclick: async () => {
+          try {
+            const payload = { model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true };
+            const r = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, payload);
+            openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, codeBox(r.yaml), [
+              btnSm("Deploy Live (kubectl)", async () => {
+                try {
+                  const liveRes = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, Object.assign({ apply: true }, payload));
+                  toast(`vLLM serving applied live (${liveRes.applied_count} objects)`, "ok");
+                } catch (err) { toast(String(err.message || err), "err"); }
+              }, "btn btn-sm btn-primary"),
+              btnSm("Copy YAML", () => copyText(r.yaml, "vLLM YAML")),
+              btn(t("close"), closeModal),
+            ]);
+          } catch (e) { toast(e.message, "err"); }
+        },
+      }) : null,
+    );
+  }));
+}
+
+function _renderAiPlaygroundAndUsage(slot, models) {
+  const pgModelSel = el("select", null, ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
+  const pgTempIn = el("input", { type: "number", value: "0.2", min: "0", max: "2", step: "0.1" });
+  const pgMaxTokIn = el("input", { type: "number", value: "256", min: "16", max: "4096" });
+  const pgPromptIn = el("textarea", { rows: "3", placeholder: "Ask the sovereign EU model anything (zero external egress, metered in EUR)..." });
+  const pgReplyBox = el("div", { style: "margin-top:10px" });
+  const pgMetaPill = cellPill("OpenAI-compatible · Zero Egress");
+  apiGet("/ai/openai/models").then((liveResp) => {
+    const liveItems = (liveResp && liveResp.data) || [];
+    if (!liveItems.length) return;
+    pgModelSel.textContent = "";
+    liveItems.forEach((m) => pgModelSel.appendChild(optEl(m.id, `${m.id}${m.loaded_live ? " (LIVE)" : " (catalogue)"}`)));
+    pgMetaPill.textContent = `${liveResp.live_count || 0} live runtime model(s) · ${liveResp.backend || "ollama"}`;
+  }).catch(() => {});
+
+  slot.appendChild(cardMt(
+    cardHeader("Sovereign AI Inference Playground", null, pgMetaPill),
+    formRow(formField("Model", pgModelSel), formField("Temperature", pgTempIn), formField("Max Tokens", pgMaxTokIn)),
+    formField("Prompt", pgPromptIn),
+    el("div", { class: "btn-row" },
+      btnSm("Run Sovereign Completion", async () => {
+        const promptText = pgPromptIn.value.trim();
+        if (!promptText) { toast("Enter a prompt first", "warn"); return; }
+        pgReplyBox.textContent = "Running sovereign inference...";
+        try {
+          const r = await apiRequest("POST", "/ai/openai/chat/completions", {
+            model: pgModelSel.value, temperature: Number(pgTempIn.value) || 0.2, max_tokens: Number(pgMaxTokIn.value) || 256,
+            messages: [{ role: "user", content: promptText }],
+          });
+          const txt = ((r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) || "(empty response)");
+          const u = r.usage || {};
+          const m = r.swirl_metering || {};
+          pgReplyBox.textContent = "";
+          pgReplyBox.appendChild(callout(`Tokens: ${u.prompt_tokens || 0} in / ${u.completion_tokens || 0} out · Latency: ${m.latency_ms || 0} ms · Cost: ${m.cost_eur || 0} EUR`, "ok"));
+          pgReplyBox.appendChild(el("pre", { class: "code-box", style: "margin-top:6px;white-space:pre-wrap", text: txt }));
+        } catch (err) { pgReplyBox.textContent = ""; pgReplyBox.appendChild(renderActionableError(err)); }
+      }, "btn btn-sm btn-primary"),
+      btnSm("Copy OpenAI cURL", () => copyText(
+        `curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`,
+        "OpenAI cURL",
+      )),
+    ),
+    pgReplyBox,
+  ));
+
+  const aiUsageSlot = cardSub("Loading metered AI inference usage…");
+  async function loadAiUsage() {
+    try {
+      const u = await apiGet(`/ai/usage?org_id=${encodeURIComponent(state.org)}`);
+      aiUsageSlot.textContent = "";
+      aiUsageSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+        kpiCard("Requests", String(u.total_requests || 0)),
+        kpiCard("Total Tokens", String(u.total_tokens || 0)),
+        kpiCard("Metered Spend", `${Number(u.total_cost_eur || 0).toFixed(6)} EUR`),
+      ));
+      if ((u.by_model || []).length) {
+        aiUsageSlot.appendChild(buildTable(["Model", "Requests", "Prompt Tokens", "Completion Tokens", "Cost (EUR)"],
+          u.by_model.map((m) => [cellMono(m.model), String(m.requests), String(m.prompt_tokens), String(m.completion_tokens), Number(m.cost_eur || 0).toFixed(6)])));
+      }
+    } catch (_e) { aiUsageSlot.textContent = "No AI inference usage metered yet for this organization."; }
+  }
+  slot.appendChild(cardMt(cardHeader("Sovereign AI Usage & EUR Cost Metering", null, btnSm("Refresh", loadAiUsage)), aiUsageSlot));
+  loadAiUsage();
+  return pgModelSel;
+}
+
+function _renderAiRagWorkbench(slot, pgModelSel) {
+  const ragWbTitleIn = el("input", { type: "text", placeholder: "Document title (e.g. Sovereign Runbook)" });
+  const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
+  const ragWbQueryIn = el("input", { type: "text", placeholder: "Ask a question grounded in this project's indexed documents..." });
+  const ragWbOut = el("div", { style: "margin-top:8px" });
+  const ragWbDocsSlot = el("div", { style: "margin-top:10px" });
+  async function loadRagDocs() {
+    try {
+      const dr = await apiGet(`${scopeBase()}/rag/documents`);
+      const docs = dr.items || [];
+      ragWbDocsSlot.textContent = "";
+      ragWbDocsSlot.appendChild(docs.length ? buildTable(["Document", "Chunks", "Embedding", "Action"], docs.map((d) => [
+        cellStrong(d.title), String(d.chunk_count || 0), cellMono(d.embedding_model || "local-trigram-v1"),
+        btn("Delete", async () => {
+          try {
+            await apiRequest("DELETE", `${scopeBase()}/rag/documents/${encodeURIComponent(d.id)}`);
+            toast(`Deleted RAG document "${d.title}"`, "ok");
+            await loadRagDocs();
+          } catch (err) { toast(err.message, "err"); }
+        }, "btn btn-sm btn-danger"),
+      ])) : cardSub("No documents indexed in this project yet."));
+    } catch (_e) { ragWbDocsSlot.textContent = ""; }
+  }
+  slot.appendChild(cardMt(
+    cardHeader("Sovereign RAG Workbench (Zero-Egress Vector Retrieval)", null, cellPill("Project-Scoped · Auditable", "ok")),
+    formField("Document Title", ragWbTitleIn),
+    formField("Document Content", ragWbContentIn),
+    el("div", { class: "btn-row" }, btnSm("Index Document", async () => {
+      if (!ragWbTitleIn.value.trim() || !ragWbContentIn.value.trim()) { toast("Title and content required", "warn"); return; }
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() });
+        toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok");
+        ragWbTitleIn.value = "";
+        ragWbContentIn.value = "";
+        await loadRagDocs();
+      } catch (err) { toast(err.message, "err"); }
+    })),
+    ragWbDocsSlot,
+    el("div", { class: "field", style: "margin-top:10px" }, el("label", { text: "RAG Question" }), ragWbQueryIn),
+    el("div", { class: "btn-row" }, btnSm("Query & Synthesize", async () => {
+      if (!ragWbQueryIn.value.trim()) { toast("Enter a RAG question first", "warn"); return; }
+      ragWbOut.textContent = "Retrieving chunks & synthesizing sovereign answer...";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/rag/query`, { question: ragWbQueryIn.value.trim(), top_k: 3, model: pgModelSel.value });
+        ragWbOut.textContent = "";
+        if (r.answer) ragWbOut.appendChild(callout(r.answer, "ok"));
+        const matches = r.matches || [];
+        ragWbOut.appendChild(matches.length
+          ? buildTable(["Document", "Score", "Excerpt"], matches.map((m) => [m.title, String(m.score), m.content.slice(0, 140)]))
+          : el("div", { class: "callout", text: "No documents indexed in this project yet." }));
+      } catch (err) { ragWbOut.textContent = ""; ragWbOut.appendChild(renderActionableError(err)); }
+    }, "btn btn-sm btn-primary")),
+    ragWbOut,
+  ));
+  loadRagDocs();
+}
+
+function _renderAiGatewayTrainingAcl(slot, models) {
+  const gwModelSel = el("select", null,
+    ...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)),
+    optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"),
+  );
+  const gwClassSel = el("select", null, ...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c)));
+  const gwUseIn = el("input", { type: "text", value: "code-assistant", placeholder: "e.g. code-assistant or recruitment (Annex III)" });
+  const gwOwnerIn = el("input", { type: "text", placeholder: "Required for Annex III high-risk use cases" });
+  const gwRefIn = el("input", { type: "text", placeholder: "Risk assessment ref (e.g. DPIA-2026-01)" });
+  const gwErr = el("div");
+  const gwOut = el("div");
+  slot.appendChild(cardMt(
+    cardHeader("Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator", null, cellPill("Zero Prompt Logging · Local-Only Confidential Routing", "ok")),
+    gwErr,
+    formRow(formField("Target Model", gwModelSel), formField("Data Classification", gwClassSel), formField("Declared Use Case", gwUseIn)),
+    formRow(formField("Human Oversight Owner (Annex III)", gwOwnerIn), formField("Risk Assessment Reference", gwRefIn)),
+    btnSm("Evaluate AI Gateway Policy & Art. 50 Headers", async () => {
+      gwErr.textContent = "";
+      gwOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", "/ai/gateway/simulate", {
+          project: state.project, model_id: gwModelSel.value, data_class: gwClassSel.value, use_case: gwUseIn.value.trim(),
+          oversight_owner: gwOwnerIn.value.trim() || null, risk_assessment_ref: gwRefIn.value.trim() || null,
+        });
+        gwOut.appendChild(el("div", { style: "margin-top:10px" },
+          callout(`Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached`, "ok"),
+          codeBox(JSON.stringify(r, null, 2)),
+        ));
+        toast("AI Gateway policy passed with EU AI Act Art. 50 headers", "ok");
+      } catch (e) { gwErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary btn-sm"),
+    gwOut,
+  ));
+
+  const trNameIn = el("input", { type: "text", value: "domain-lora-v1" });
+  const trModelSel = el("select", null, ...models.map((m) => optEl(m.id, m.displayName || m.id)));
+  const trDataIn = el("input", { type: "text", value: `s3://${state.org}-datasets/training-v1/` });
+  const trGpuIn = el("input", { type: "number", value: "2", min: "1", max: "8" });
+  const trOut = el("div");
+  const runTrainingCompile = async (apply) => {
+    trOut.textContent = "";
+    try {
+      const payload = { name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1 };
+      if (apply) payload.apply = true;
+      const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, payload);
+      if (apply) toast(`Submitted ${r.applied_count} Kueue tenant manifest(s) live`, "ok");
+      trOut.appendChild(el("div", { style: "margin-top:10px" },
+        apply
+          ? el("div", { class: "pill pill-ok", text: `Applied ${r.applied_count} tenant manifest(s) live${(r.skipped_cluster_scoped || []).length ? ` (platform-managed skipped: ${r.skipped_cluster_scoped.join(", ")})` : ""}` })
+          : btnSm("Copy Kueue YAML", () => copyText(r.yaml, "Kueue training YAML")),
+        el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
+      ));
+    } catch (e) { trOut.appendChild(renderActionableError(e)); }
+  };
+  slot.appendChild(cardMt(
+    cardHeader("Kueue GPU Fair-Share Training & Fine-Tuning Compiler", null, cellPill("Preemptible · Checkpoint Resume · EU AI Act Lineage")),
+    formRow(formField("Job Name", trNameIn), formField("Base Model", trModelSel), formField("Tenant S3 Dataset URI", trDataIn), formField("GPUs", trGpuIn)),
+    el("div", { class: "btn-row" },
+      btnSm("Compile Kueue GPU Training Manifests", () => runTrainingCompile(false), "btn btn-sm btn-primary"),
+      btnSm("Submit Live (kubectl)", () => runTrainingCompile(true)),
+    ),
+    trOut,
+  ));
+
+  const ragGrpIn = el("input", { type: "text", value: "engineering", placeholder: "Caller Keycloak groups (comma)" });
+  const ragQIn = el("input", { type: "text", value: "PostgreSQL PITR and executive salary" });
+  const ragOut = el("div");
+  slot.appendChild(cardMt(
+    cardHeader("ACL-Enforced RAG Workbench & pgvector HNSW Schema", null, cellPill("Source ACL Pre-Filtering · Zero Cross-Group Leaks", "ok")),
+    formRow(formField("Caller Groups (try 'engineering' vs 'hr-admins')", ragGrpIn), formField("Test Retrieval Query", ragQIn)),
+    btnSm("Run ACL-Filtered RAG Query & View pgvector DDL", async () => {
+      ragOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/ai/rag/simulate`, {
+          caller_groups: ragGrpIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+          query: ragQIn.value.trim(),
+        });
+        ragOut.appendChild(el("div", { style: "margin-top:10px" },
+          cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`),
+          codeBox(JSON.stringify(r.hits, null, 2)),
+          el("details", { style: "margin-top:8px" },
+            el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }),
+            el("pre", { class: "code-box", style: "margin-top:6px", text: r.pgvector_ddl }),
+          ),
+        ));
+      } catch (e) { ragOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    ragOut,
+  ));
+}
+
 async function renderAiHub(container) {
   container.appendChild(pageHeader(t("navAiHub"), t("aiHubDesc"), "overview", []));
   const slot = el("div", { text: t("loading") });
@@ -1250,270 +1491,10 @@ async function renderAiHub(container) {
     const data = await apiGet("/catalog/ai-models");
     const models = data.models || [];
     slot.textContent = "";
-    slot.appendChild(el("div", { class: "grid-2" }, models.map((m) => {
-      const quants = Object.entries(m.quantizations || {});
-      return cardBox(cardHeader(m.displayName || m.id, `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params`, cellPill(m.licence || "Open-Weight", "ok")), el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }), el("div", { class: "page-actions", style: "margin-bottom:10px" },
-          cellPill(`EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}`),
-          (m.aiAct && m.aiAct.gpaiTransparencyReady) ? cellPill("GPAI Transparency Ready", "ok") : null,
-          m.commercialUseAllowed ? cellPill("Commercial OK", "ok") : null,
-        ), buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"],
-          quants.map(([q, qm]) => [
-            cellMono(q),
-            `${qm.vramGiB} GiB VRAM`,
-            cellMono(String(qm.sha256 || "").slice(0, 16) + "..."),
-          ])), quants.length ? el("button", {
-          class: "btn btn-sm btn-primary",
-          style: "margin-top:10px",
-          type: "button",
-          text: `Render Air-Gapped vLLM YAML (${quants[0][0]})`,
-          onclick: async () => {
-            try {
-              const r = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, {
-                model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true,
-              });
-              openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, codeBox(r.yaml), [
-                btnSm("Deploy Live (kubectl)", async () => {
-                  try {
-                    const liveRes = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, {
-                      model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true, apply: true,
-                    });
-                    toast(`vLLM serving applied live (${liveRes.applied_count} objects)`, "ok");
-                  } catch (err) { toast(String(err.message || err), "err"); }
-                }, "btn btn-sm btn-primary"),
-                btnSm("Copy YAML", () => copyText(r.yaml, "vLLM YAML")),
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { toast(e.message, "err"); }
-          },
-        }) : null);
-    })));
-
-    // Live Sovereign AI Inference Playground (OpenAI-compatible /v1/ai/openai/*)
-    const pgModelSel = el("select", null,
-      ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)),
-    );
-    const pgTempIn = el("input", { type: "number", value: "0.2", min: "0", max: "2", step: "0.1" });
-    const pgMaxTokIn = el("input", { type: "number", value: "256", min: "16", max: "4096" });
-    const pgPromptIn = el("textarea", { rows: "3", placeholder: "Ask the sovereign EU model anything (zero external egress, metered in EUR)..." });
-    const pgReplyBox = el("div", { style: "margin-top:10px" });
-    const pgMetaPill = cellPill("OpenAI-compatible · Zero Egress");
-    apiGet("/ai/openai/models").then((liveResp) => {
-      const liveItems = (liveResp && liveResp.data) || [];
-      if (liveItems.length) {
-        pgModelSel.textContent = "";
-        liveItems.forEach((m) => {
-          const suffix = m.loaded_live ? " (LIVE)" : " (catalogue)";
-          pgModelSel.appendChild(optEl(m.id, `${m.id}${suffix}`));
-        });
-        pgMetaPill.textContent = `${liveResp.live_count || 0} live runtime model(s) · ${liveResp.backend || "ollama"}`;
-      }
-    }).catch(() => {});
-    slot.appendChild(cardMt(cardHeader("Sovereign AI Inference Playground", null, pgMetaPill), formRow(formField("Model", pgModelSel), formField("Temperature", pgTempIn), formField("Max Tokens", pgMaxTokIn)), formField("Prompt", pgPromptIn), el("div", { class: "btn-row" },
-        btnSm("Run Sovereign Completion", async () => {
-            const promptText = pgPromptIn.value.trim();
-            if (!promptText) { toast("Enter a prompt first", "warn"); return; }
-            pgReplyBox.textContent = "Running sovereign inference...";
-            try {
-              const r = await apiRequest("POST", "/ai/openai/chat/completions", {
-                model: pgModelSel.value,
-                temperature: Number(pgTempIn.value) || 0.2,
-                max_tokens: Number(pgMaxTokIn.value) || 256,
-                messages: [{ role: "user", content: promptText }],
-              });
-              const txt = ((r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) || "(empty response)");
-              const u = r.usage || {};
-              const m = r.swirl_metering || {};
-              pgReplyBox.textContent = "";
-              pgReplyBox.appendChild(callout(`Tokens: ${u.prompt_tokens || 0} in / ${u.completion_tokens || 0} out · Latency: ${m.latency_ms || 0} ms · Cost: ${m.cost_eur || 0} EUR`, "ok"));
-              pgReplyBox.appendChild(el("pre", { class: "code-box", style: "margin-top:6px;white-space:pre-wrap", text: txt }));
-            } catch (err) {
-              pgReplyBox.textContent = "";
-              pgReplyBox.appendChild(renderActionableError(err));
-            }
-          }, "btn btn-sm btn-primary"),
-        btnSm("Copy OpenAI cURL", () => copyText(
-            `curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`,
-            "OpenAI cURL",
-          )),
-      ), pgReplyBox));
-
-    // Live AI Inference Usage & EUR Token Metering (/v1/ai/usage)
-    const aiUsageSlot = cardSub("Loading metered AI inference usage…");
-    async function loadAiUsage() {
-      try {
-        const u = await apiGet(`/ai/usage?org_id=${encodeURIComponent(state.org)}`);
-        aiUsageSlot.textContent = "";
-        aiUsageSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
-          kpiCard("Requests", String(u.total_requests || 0)),
-          kpiCard("Total Tokens", String(u.total_tokens || 0)),
-          kpiCard("Metered Spend", `${Number(u.total_cost_eur || 0).toFixed(6)} EUR`),
-        ));
-        if ((u.by_model || []).length) {
-          aiUsageSlot.appendChild(buildTable(["Model", "Requests", "Prompt Tokens", "Completion Tokens", "Cost (EUR)"],
-            u.by_model.map((m) => [cellMono(m.model), String(m.requests), String(m.prompt_tokens), String(m.completion_tokens), Number(m.cost_eur || 0).toFixed(6)])));
-        }
-      } catch (_e) {
-        aiUsageSlot.textContent = "No AI inference usage metered yet for this organization.";
-      }
-    }
-    slot.appendChild(cardMt(cardHeader("Sovereign AI Usage & EUR Cost Metering", null, btnSm("Refresh", loadAiUsage)), aiUsageSlot));
-    loadAiUsage();
-
-    // Sovereign pgvector RAG Workbench (zero external egress)
-    const ragWbTitleIn = el("input", { type: "text", placeholder: "Document title (e.g. Sovereign Runbook)" });
-    const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
-    const ragWbQueryIn = el("input", { type: "text", placeholder: "Ask a question grounded in this project's indexed documents..." });
-    const ragWbOut = el("div", { style: "margin-top:8px" });
-    const ragWbDocsSlot = el("div", { style: "margin-top:10px" });
-    async function loadRagDocs() {
-      try {
-        const dr = await apiGet(`${scopeBase()}/rag/documents`);
-        const docs = dr.items || [];
-        ragWbDocsSlot.textContent = "";
-        if (!docs.length) {
-          ragWbDocsSlot.appendChild(cardSub("No documents indexed in this project yet."));
-          return;
-        }
-        ragWbDocsSlot.appendChild(buildTable(["Document", "Chunks", "Embedding", "Action"], docs.map((d) => [
-          cellStrong(d.title),
-          String(d.chunk_count || 0),
-          cellMono(d.embedding_model || "local-trigram-v1"),
-          btn("Delete", async () => {
-              try {
-                await apiRequest("DELETE", `${scopeBase()}/rag/documents/${encodeURIComponent(d.id)}`);
-                toast(`Deleted RAG document "${d.title}"`, "ok");
-                await loadRagDocs();
-              } catch (err) { toast(err.message, "err"); }
-            }, "btn btn-sm btn-danger"),
-        ])));
-      } catch (_e) { ragWbDocsSlot.textContent = ""; }
-    }
-    slot.appendChild(cardMt(cardHeader("Sovereign RAG Workbench (Zero-Egress Vector Retrieval)", null, cellPill("Project-Scoped · Auditable", "ok")), formField("Document Title", ragWbTitleIn), formField("Document Content", ragWbContentIn), el("div", { class: "btn-row" },
-        btnSm("Index Document", async () => {
-            if (!ragWbTitleIn.value.trim() || !ragWbContentIn.value.trim()) { toast("Title and content required", "warn"); return; }
-            try {
-              const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() });
-              toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok");
-              ragWbTitleIn.value = "";
-              ragWbContentIn.value = "";
-              await loadRagDocs();
-            } catch (err) { toast(err.message, "err"); }
-          }),
-      ), ragWbDocsSlot, el("div", { class: "field", style: "margin-top:10px" }, el("label", { text: "RAG Question" }), ragWbQueryIn), el("div", { class: "btn-row" },
-        btnSm("Query & Synthesize", async () => {
-            if (!ragWbQueryIn.value.trim()) { toast("Enter a RAG question first", "warn"); return; }
-            ragWbOut.textContent = "Retrieving chunks & synthesizing sovereign answer...";
-            try {
-              const r = await apiRequest("POST", `${scopeBase()}/rag/query`, { question: ragWbQueryIn.value.trim(), top_k: 3, model: pgModelSel.value });
-              ragWbOut.textContent = "";
-              if (r.answer) {
-                ragWbOut.appendChild(callout(r.answer, "ok"));
-              }
-              const matches = r.matches || [];
-              if (matches.length) {
-                ragWbOut.appendChild(buildTable(["Document", "Score", "Excerpt"],
-                  matches.map((m) => [m.title, String(m.score), m.content.slice(0, 140)])));
-              } else {
-                ragWbOut.appendChild(el("div", { class: "callout", text: "No documents indexed in this project yet." }));
-              }
-            } catch (err) {
-              ragWbOut.textContent = "";
-              ragWbOut.appendChild(renderActionableError(err));
-            }
-          }, "btn btn-sm btn-primary"),
-      ), ragWbOut));
-    loadRagDocs();
-
-    // EU AI Act Art. 50 / Annex III Gateway Policy Simulator
-    const gwModelSel = el("select", null,
-      ...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)),
-      optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"),
-    );
-    const gwClassSel = el("select", null, ...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c)));
-    const gwUseIn = el("input", { type: "text", value: "code-assistant", placeholder: "e.g. code-assistant or recruitment (Annex III)" });
-    const gwOwnerIn = el("input", { type: "text", placeholder: "Required for Annex III high-risk use cases" });
-    const gwRefIn = el("input", { type: "text", placeholder: "Risk assessment ref (e.g. DPIA-2026-01)" });
-    const gwErr = el("div");
-    const gwOut = el("div");
-    slot.appendChild(cardMt(cardHeader("Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator", null, cellPill("Zero Prompt Logging · Local-Only Confidential Routing", "ok")), gwErr, formRow(formField("Target Model", gwModelSel), formField("Data Classification", gwClassSel), formField("Declared Use Case", gwUseIn)), formRow(formField("Human Oversight Owner (Annex III)", gwOwnerIn), formField("Risk Assessment Reference", gwRefIn)), el("button", {
-        class: "btn btn-primary btn-sm",
-        type: "button",
-        text: "Evaluate AI Gateway Policy & Art. 50 Headers",
-        onclick: async () => {
-          gwErr.textContent = "";
-          gwOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", "/ai/gateway/simulate", {
-              project: state.project,
-              model_id: gwModelSel.value,
-              data_class: gwClassSel.value,
-              use_case: gwUseIn.value.trim(),
-              oversight_owner: gwOwnerIn.value.trim() || null,
-              risk_assessment_ref: gwRefIn.value.trim() || null,
-            });
-            gwOut.appendChild(el("div", { style: "margin-top:10px" },
-              callout(`Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached`, "ok"),
-              codeBox(JSON.stringify(r, null, 2)),
-            ));
-            toast("AI Gateway policy passed with EU AI Act Art. 50 headers", "ok");
-          } catch (e) { gwErr.appendChild(renderActionableError(e)); }
-        },
-      }), gwOut));
-
-    // Kueue GPU Training Job Compiler + ACL-Enforced RAG Workbench
-    const trNameIn = el("input", { type: "text", value: "domain-lora-v1" });
-    const trModelSel = el("select", null, ...models.map((m) => optEl(m.id, m.displayName || m.id)));
-    const trDataIn = el("input", { type: "text", value: `s3://${state.org}-datasets/training-v1/` });
-    const trGpuIn = el("input", { type: "number", value: "2", min: "1", max: "8" });
-    const trOut = el("div");
-    slot.appendChild(cardMt(cardHeader("Kueue GPU Fair-Share Training & Fine-Tuning Compiler", null, cellPill("Preemptible · Checkpoint Resume · EU AI Act Lineage")), formRow(formField("Job Name", trNameIn), formField("Base Model", trModelSel), formField("Tenant S3 Dataset URI", trDataIn), formField("GPUs", trGpuIn)), el("div", { class: "btn-row" },
-        btnSm("Compile Kueue GPU Training Manifests", async () => {
-            trOut.textContent = "";
-            try {
-              const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
-                name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1,
-              });
-              trOut.appendChild(el("div", { style: "margin-top:10px" },
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy Kueue YAML", onclick: () => copyText(r.yaml, "Kueue training YAML") }),
-                el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
-              ));
-            } catch (e) { trOut.appendChild(renderActionableError(e)); }
-          }, "btn btn-sm btn-primary"),
-        btnSm("Submit Live (kubectl)", async () => {
-            trOut.textContent = "";
-            try {
-              const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
-                name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1, apply: true,
-              });
-              toast(`Submitted ${r.applied_count} Kueue tenant manifest(s) live`, "ok");
-              trOut.appendChild(el("div", { style: "margin-top:10px" },
-                el("div", { class: "pill pill-ok", text: `Applied ${r.applied_count} tenant manifest(s) live${(r.skipped_cluster_scoped || []).length ? ` (platform-managed skipped: ${r.skipped_cluster_scoped.join(", ")})` : ""}` }),
-                el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
-              ));
-            } catch (e) { trOut.appendChild(renderActionableError(e)); }
-          }),
-      ), trOut));
-
-    const ragGrpIn = el("input", { type: "text", value: "engineering", placeholder: "Caller Keycloak groups (comma)" });
-    const ragQIn = el("input", { type: "text", value: "PostgreSQL PITR and executive salary" });
-    const ragOut = el("div");
-    slot.appendChild(cardMt(cardHeader("ACL-Enforced RAG Workbench & pgvector HNSW Schema", null, cellPill("Source ACL Pre-Filtering · Zero Cross-Group Leaks", "ok")), formRow(formField("Caller Groups (try 'engineering' vs 'hr-admins')", ragGrpIn), formField("Test Retrieval Query", ragQIn)), btnSm("Run ACL-Filtered RAG Query & View pgvector DDL", async () => {
-          ragOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/ai/rag/simulate`, {
-              caller_groups: ragGrpIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-              query: ragQIn.value.trim(),
-            });
-            ragOut.appendChild(el("div", { style: "margin-top:10px" },
-              cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`),
-              codeBox(JSON.stringify(r.hits, null, 2)),
-              el("details", { style: "margin-top:8px" },
-                el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }),
-                el("pre", { class: "code-box", style: "margin-top:6px", text: r.pgvector_ddl }),
-              ),
-            ));
-          } catch (e) { ragOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"), ragOut));
+    slot.appendChild(_renderAiModelsGrid(models));
+    const pgModelSel = _renderAiPlaygroundAndUsage(slot, models);
+    _renderAiRagWorkbench(slot, pgModelSel);
+    _renderAiGatewayTrainingAcl(slot, models);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
