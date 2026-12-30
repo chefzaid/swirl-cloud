@@ -124,6 +124,16 @@ def inspect_archive(archive_path: Path) -> dict:
     }
 
 
+_SERVICE_RESTORE_SPECS: tuple[tuple[str, str, str, list[str], str], ...] = (
+    ("has_vault_raft", "restore-vault", "Unseal Vault and restore Raft snapshot (vault/raft.snap)", ["pod/vault-0"], "300s"),
+    ("has_postgresql", "restore-postgresql", "Restore platform PostgreSQL cluster from application-data/postgresql.sql.gz", ["pod", "-l", "app=postgres"], "300s"),
+    ("has_mongodb", "restore-mongodb", "Restore MongoDB databases from application-data/mongodb.archive.gz", ["pod", "-l", "app=mongodb"], "300s"),
+    ("has_mariadb", "restore-mariadb", "Restore MariaDB databases from application-data/mariadb.sql.gz", ["pod", "-l", "app=mariadb"], "300s"),
+    ("has_gitlab_backup", "restore-gitlab", "Restore /etc/gitlab and GitLab native backup matching gitlab/version.txt", ["pod", "-l", "app=gitlab"], "600s"),
+    ("has_cloud_control_plane", "restore-cloud-control-plane", "Restore Cloud Control Plane SQLite database from application-data/apps/infra/cloud-control-plane/", ["pod", "-l", "app=cloud-control-plane"], "300s"),
+)
+
+
 def build_installation_restore_plan(
     inventory: dict,
     *,
@@ -167,47 +177,13 @@ def build_installation_restore_plan(
         "command": ["systemctl", "start", "k3s"],
     })
 
-    if inventory["has_vault_raft"]:
-        steps.append({
-            "phase": "restore-vault",
-            "description": "Unseal Vault and restore Raft snapshot (vault/raft.snap)",
-            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod/vault-0", "--timeout=300s"],
-        })
-
-    if inventory["has_postgresql"]:
-        steps.append({
-            "phase": "restore-postgresql",
-            "description": "Restore platform PostgreSQL cluster from application-data/postgresql.sql.gz",
-            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=postgres", "--timeout=300s"],
-        })
-
-    if inventory["has_mongodb"]:
-        steps.append({
-            "phase": "restore-mongodb",
-            "description": "Restore MongoDB databases from application-data/mongodb.archive.gz",
-            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=mongodb", "--timeout=300s"],
-        })
-
-    if inventory.get("has_mariadb"):
-        steps.append({
-            "phase": "restore-mariadb",
-            "description": "Restore MariaDB databases from application-data/mariadb.sql.gz",
-            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=mariadb", "--timeout=300s"],
-        })
-
-    if inventory["has_gitlab_backup"]:
-        steps.append({
-            "phase": "restore-gitlab",
-            "description": "Restore /etc/gitlab and GitLab native backup matching gitlab/version.txt",
-            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=gitlab", "--timeout=600s"],
-        })
-
-    if inventory.get("has_cloud_control_plane"):
-        steps.append({
-            "phase": "restore-cloud-control-plane",
-            "description": "Restore Cloud Control Plane SQLite database from application-data/apps/infra/cloud-control-plane/",
-            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=cloud-control-plane", "--timeout=300s"],
-        })
+    for flag, phase, desc, selector, timeout in _SERVICE_RESTORE_SPECS:
+        if inventory.get(flag):
+            steps.append({
+                "phase": phase,
+                "description": desc,
+                "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", *selector, f"--timeout={timeout}"],
+            })
 
     steps.append({
         "phase": "verify-platform",
