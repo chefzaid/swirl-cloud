@@ -1261,6 +1261,56 @@ class PlatformMixin:
             "driftedResources": drifted[:200],
         })
 
+    def _evaluate_container_resource_limits(
+        self, ns: str, pname: str, c: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, int, int, int, int]:
+        res = c.get("resources") or {}
+        reqs = res.get("requests") or {}
+        lims = res.get("limits") or {}
+        c_req = self._parse_cpu_cores(reqs.get("cpu"))
+        c_lim = self._parse_cpu_cores(lims.get("cpu"))
+        m_req = self._parse_mem_gib(reqs.get("memory"))
+        m_lim = self._parse_mem_gib(lims.get("memory"))
+        gaps = []
+        sev = "ok"
+        miss_cpu = miss_mem = miss_mlim = burst = 0
+        if c_req <= 0:
+            miss_cpu = 1
+            gaps.append("no-cpu-request")
+            sev = "warning"
+        if m_req <= 0:
+            miss_mem = 1
+            gaps.append("no-mem-request")
+            sev = "warning"
+        if m_lim <= 0:
+            miss_mlim = 1
+            gaps.append("unbounded-mem-limit")
+            sev = "critical"
+        elif m_req > 0 and (m_lim / m_req) > 4.0:
+            burst += 1
+            gaps.append(f"mem-burst-{round(m_lim / m_req, 1)}x")
+            if sev == "ok":
+                sev = "warning"
+        if c_req > 0 and c_lim > 0 and (c_lim / c_req) > 10.0:
+            burst += 1
+            gaps.append(f"cpu-burst-{round(c_lim / c_req, 1)}x")
+            if sev == "ok":
+                sev = "info"
+        if not gaps:
+            return None, miss_cpu, miss_mem, miss_mlim, burst
+        finding = {
+            "namespace": ns,
+            "pod": pname,
+            "container": str(c.get("name") or ""),
+            "severity": sev,
+            "cpuRequestCores": round(c_req, 3),
+            "cpuLimitCores": round(c_lim, 3),
+            "memRequestMiB": round(m_req * 1024.0, 1),
+            "memLimitMiB": round(m_lim * 1024.0, 1),
+            "gaps": gaps,
+        }
+        return finding, miss_cpu, miss_mem, miss_mlim, burst
+
     def audit_resource_limits(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running containers for missing CPU/Memory requests/limits (OOM-bomb risk) and extreme burst ratios."""
         if not self.available:
@@ -1279,62 +1329,23 @@ class PlatformMixin:
         for p in (raw.get("items") or []):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if ns_filter and ns != ns_filter:
+            if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
                 continue
             if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                 continue
             pname = str(meta.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 total_c += 1
-                res = c.get("resources") or {}
-                reqs = res.get("requests") or {}
-                lims = res.get("limits") or {}
-                c_req = self._parse_cpu_cores(reqs.get("cpu"))
-                c_lim = self._parse_cpu_cores(lims.get("cpu"))
-                m_req = self._parse_mem_gib(reqs.get("memory"))
-                m_lim = self._parse_mem_gib(lims.get("memory"))
-                gaps = []
-                sev = "ok"
-                if c_req <= 0:
-                    miss_cpu_req += 1
-                    gaps.append("no-cpu-request")
-                    sev = "warning"
-                if m_req <= 0:
-                    miss_mem_req += 1
-                    gaps.append("no-mem-request")
-                    sev = "warning"
-                if m_lim <= 0:
-                    miss_mem_lim += 1
-                    gaps.append("unbounded-mem-limit")
-                    sev = "critical"
-                elif m_req > 0 and (m_lim / m_req) > 4.0:
-                    extreme_burst += 1
-                    gaps.append(f"mem-burst-{round(m_lim / m_req, 1)}x")
-                    if sev == "ok":
-                        sev = "warning"
-                if c_req > 0 and c_lim > 0 and (c_lim / c_req) > 10.0:
-                    extreme_burst += 1
-                    gaps.append(f"cpu-burst-{round(c_lim / c_req, 1)}x")
-                    if sev == "ok":
-                        sev = "info"
-                if gaps:
-                    findings.append({
-                        "namespace": ns,
-                        "pod": pname,
-                        "container": str(c.get("name") or ""),
-                        "severity": sev,
-                        "cpuRequestCores": round(c_req, 3),
-                        "cpuLimitCores": round(c_lim, 3),
-                        "memRequestMiB": round(m_req * 1024.0, 1),
-                        "memLimitMiB": round(m_lim * 1024.0, 1),
-                        "gaps": gaps,
-                    })
+                finding, m_c, m_m, m_l, b_c = self._evaluate_container_resource_limits(ns, pname, c)
+                miss_cpu_req += m_c
+                miss_mem_req += m_m
+                miss_mem_lim += m_l
+                extreme_burst += b_c
+                if finding is not None:
+                    findings.append(finding)
         sev_ord = {"critical": 0, "warning": 1, "info": 2}
         findings.sort(key=lambda x: (sev_ord.get(x["severity"], 9), x["namespace"], x["pod"], x["container"]))
         clean_c = max(0, total_c - len(findings))
-        score = _pct(clean_c, total_c)
         return _ok_resp({
             "summary": {
                 "containersAudited": total_c,
@@ -1343,7 +1354,7 @@ class PlatformMixin:
                 "missingMemRequest": miss_mem_req,
                 "unboundedMemLimit": miss_mem_lim,
                 "extremeBurstRatios": extreme_burst,
-                "governanceScore": score,
+                "governanceScore": _pct(clean_c, total_c),
             },
             "findings": findings[:150],
         })
