@@ -13,7 +13,8 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
-PROVIDERS_DIR = ROOT / "opentofu/providers"
+MODULES_DIR = ROOT / "opentofu/modules"
+PROVIDERS_DIR = MODULES_DIR
 CLUSTER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}[a-z0-9]\Z")
 SSH_KEY_RE = re.compile(r"^(?:ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)\s+[A-Za-z0-9+/=]{32,}(?:\s+\S.*)?\Z")
 

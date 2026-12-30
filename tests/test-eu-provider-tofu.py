@@ -24,7 +24,7 @@ class EuProviderTofuTests(unittest.TestCase):
             ssh_public_key=SAMPLE_SSH_KEY,
             service_name="1234567890abcdef",
         )
-        self.assertEqual(ovh["module_path"], "opentofu/providers/ovhcloud")
+        self.assertEqual(ovh["module_path"], "opentofu/modules/ovhcloud")
         self.assertIn("OVH_APPLICATION_SECRET", ovh["required_env_vars"])
         self.assertNotIn("OVH_APPLICATION_SECRET", ovh["tfvars"])
 
@@ -36,7 +36,7 @@ class EuProviderTofuTests(unittest.TestCase):
             ssh_public_key=SAMPLE_SSH_KEY,
             ssh_allowed_cidrs=["198.51.100.10/32"],
         )
-        self.assertEqual(hetz["module_path"], "opentofu/providers/hetzner")
+        self.assertEqual(hetz["module_path"], "opentofu/modules/hetzner")
         self.assertEqual(hetz["tfvars"]["node_count"], 3)
         self.assertEqual(hetz["required_env_vars"], ["HCLOUD_TOKEN"])
 
@@ -106,7 +106,7 @@ class EuProviderTofuTests(unittest.TestCase):
 
     def test_hcl_modules_have_balanced_braces_eu_validations_and_key_only_ssh(self):
         for prov in ("ovhcloud", "hetzner"):
-            mod_dir = ROOT / "opentofu/providers" / prov
+            mod_dir = ROOT / "opentofu/modules" / prov
             main_tf = (mod_dir / "main.tf").read_text(encoding="utf-8")
             vars_tf = (mod_dir / "variables.tf").read_text(encoding="utf-8")
             for content in (main_tf, vars_tf):

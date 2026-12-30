@@ -5,7 +5,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PROVIDER_DIR="${REPO_ROOT}/providers/terraform-provider-swirlcloud"
+PROVIDER_DIR="${REPO_ROOT}/opentofu/providers/terraform-provider-swirlcloud"
 OUT_BIN="${OUT_BIN:-${PROVIDER_DIR}/bin/terraform-provider-swirlcloud}"
 
 mkdir -p "$(dirname "$OUT_BIN")"

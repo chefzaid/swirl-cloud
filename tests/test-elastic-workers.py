@@ -36,7 +36,7 @@ class ElasticWorkersTests(unittest.TestCase):
         self.assertEqual(act["action"], "provision-eu-worker")
         self.assertEqual(act["provider"], "hetzner")
         self.assertEqual(act["region"], "fsn1")
-        self.assertEqual(act["tofuModule"], "opentofu/providers/hetzner")
+        self.assertEqual(act["tofuModule"], "opentofu/modules/hetzner")
         self.assertIn("burst:NoSchedule", act["taint"])
 
     def test_drains_idle_burst_workers_and_never_touches_fixed_nodes(self) -> None:

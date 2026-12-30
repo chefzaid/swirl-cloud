@@ -70,7 +70,7 @@ paired with a Cozystack-first Kubernetes manifest driver
   [`scripts/cloud-runner-broker.py`](../../scripts/cloud-runner-broker.py)
   bridges HMAC-SHA256 GitHub Actions `workflow_job` webhooks to ephemeral
   KubeVirt VMs alongside a local `actions/cache` v2 server; and
-  [`providers/terraform-provider-swirlcloud/`](../../providers/terraform-provider-swirlcloud/main.go)
+  [`opentofu/providers/terraform-provider-swirlcloud/`](../../opentofu/providers/terraform-provider-swirlcloud/main.go)
   ships the compiled Go Terraform Plugin Framework provider covering all 17
   `swirlcloud_*` resources (`scripts/build-tofu-provider.sh`,
   `scripts/test-tofu-acceptance.sh`).

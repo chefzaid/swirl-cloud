@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PROVIDER_BIN="${REPO_ROOT}/providers/terraform-provider-swirlcloud/bin/terraform-provider-swirlcloud"
+PROVIDER_BIN="${REPO_ROOT}/opentofu/providers/terraform-provider-swirlcloud/bin/terraform-provider-swirlcloud"
 
 if [[ ! -x "$PROVIDER_BIN" ]]; then
   bash "${SCRIPT_DIR}/build-tofu-provider.sh"

@@ -4,7 +4,7 @@
 Fixed-cost bare-metal servers remain the default. When Capacity Planning shows
 no headroom for CI jobs or preview environments, this module plans ephemeral
 hourly-billed workers at an approved EU provider (Hetzner or OVHcloud, reusing
-`opentofu/providers/`) within strict worker-count and monthly budget caps,
+`opentofu/modules/`) within strict worker-count and monthly budget caps,
 drains and removes idle burst workers automatically, and attributes exact burst
 costs to Cost Showback.
 """
@@ -18,12 +18,12 @@ from typing import Any
 APPROVED_EU_PROVIDERS: dict[str, dict[str, Any]] = {
     "hetzner": {
         "regions": ("fsn1", "nbg1", "hel1"),
-        "module": "opentofu/providers/hetzner",
+        "module": "opentofu/modules/hetzner",
         "default_hourly_eur": 0.045,  # e.g. CPX41/CCX23 class EU worker
     },
     "ovhcloud": {
         "regions": ("GRA11", "SBG5", "RBX", "DE1", "WAW1"),
-        "module": "opentofu/providers/ovhcloud",
+        "module": "opentofu/modules/ovhcloud",
         "default_hourly_eur": 0.055,
     },
 }

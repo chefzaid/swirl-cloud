@@ -27,6 +27,8 @@ only Odoo.
 | `k8s/templates/` | Helm rendering and opt-in HA resources. |
 | `k8s/charts/` | Pinned, vendored dependency charts for offline rendering and bootstrap. |
 | `k8s/profiles/` | Two guards that stop installed root Applications still referencing retired image profiles. |
+| `opentofu/modules/` | Reusable EU bare-metal/cloud OpenTofu provisioning modules (`hetzner/`, `ovhcloud/`). |
+| `opentofu/providers/` | Custom OpenTofu/Terraform Go plugin providers (`terraform-provider-swirlcloud/`). |
 | `scripts/` | Installation, configuration, rendering, maintenance and validation commands. |
 | `scripts/lib/` | Shared shell/Python libraries for those commands. |
 | `tests/` | The deployment safety suites listed in the [validation policy](testing.md#validation-policy). |
