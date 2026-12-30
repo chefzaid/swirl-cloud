@@ -31,8 +31,10 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
+import selectors
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -146,8 +148,6 @@ def argocd():
 @contextmanager
 def forwarded(service, port):
     """A local URL to a Service for the block, through a short kubectl port-forward."""
-    import selectors
-    import time
     process = subprocess.Popen(["kubectl", "port-forward", "--address=127.0.0.1", "-n", "infra", f"service/{service}", f":{port}"],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
