@@ -285,6 +285,21 @@ def _build_golden_image_docs(iid, entry, arch, arch_meta, ns, reg, sc, base_labe
     return dv_doc, ds_doc, summary
 
 
+def _validate_golden_image_render_args(arch, namespace, registry_prefix, storage_class):
+    if arch not in ("x86_64", "arm64"):
+        raise VmImageError(f"Unsupported architecture {arch!r}; choose 'x86_64' or 'arm64'")
+    ns = str(namespace or "").strip()
+    if not HOSTNAME_RE.fullmatch(ns) or ns in RESERVED_NAMESPACES:
+        raise VmImageError(f"Invalid or reserved golden-image namespace {ns!r}")
+    reg = str(registry_prefix or "").strip().rstrip("/")
+    if not REGISTRY_PREFIX_RE.fullmatch(reg) or ".." in reg or "://" in reg:
+        raise VmImageError(f"Invalid registry_prefix {registry_prefix!r}")
+    sc = str(storage_class or "longhorn").strip()
+    if not HOSTNAME_RE.fullmatch(sc):
+        raise VmImageError(f"Invalid storage_class {sc!r}")
+    return ns, reg, sc
+
+
 def render_golden_image_manifests(
     catalog_path=DEFAULT_VM_IMAGES_PATH,
     *,
@@ -300,17 +315,7 @@ def render_golden_image_manifests(
     ``swirl-vm-images`` so KubeVirt VirtualMachine.spec.dataVolumeTemplates
     clones directly from digest-pinned, checksum-verified golden disks.
     """
-    if arch not in ("x86_64", "arm64"):
-        raise VmImageError(f"Unsupported architecture {arch!r}; choose 'x86_64' or 'arm64'")
-    ns = str(namespace or "").strip()
-    if not HOSTNAME_RE.fullmatch(ns) or ns in RESERVED_NAMESPACES:
-        raise VmImageError(f"Invalid or reserved golden-image namespace {ns!r}")
-    reg = str(registry_prefix or "").strip().rstrip("/")
-    if not REGISTRY_PREFIX_RE.fullmatch(reg) or ".." in reg or "://" in reg:
-        raise VmImageError(f"Invalid registry_prefix {registry_prefix!r}")
-    sc = str(storage_class or "longhorn").strip()
-    if not HOSTNAME_RE.fullmatch(sc):
-        raise VmImageError(f"Invalid storage_class {sc!r}")
+    ns, reg, sc = _validate_golden_image_render_args(arch, namespace, registry_prefix, storage_class)
 
     today = date.fromisoformat(as_of) if isinstance(as_of, str) else (as_of or date.today())
     images = load_and_validate_images(catalog_path)
