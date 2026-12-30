@@ -360,13 +360,56 @@ def compute_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = Fal
     }
 
 
+def _apply_single_resource(
+    endpoint: str,
+    api_key: str,
+    org: str,
+    project: str,
+    res: dict,
+    existing: dict | None,
+    addr_to_id: dict[str, str],
+) -> tuple[str | None, dict | None]:
+    base_path = f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources"
+    if existing is None:
+        spec = _build_spec(res, addr_to_id)
+        idem = "tofu-" + hashlib.sha256(
+            f"{org}:{project}:{res['kind']}:{res['name']}".encode("utf-8")
+        ).hexdigest()[:16]
+        resp = _api_request(
+            endpoint,
+            "POST",
+            base_path,
+            api_key=api_key,
+            payload={
+                "kind": res["kind"],
+                "name": res["name"],
+                "size": res["size"],
+                "region": res["region"],
+                "spec": spec,
+                "tags": res["tags"],
+            },
+            idempotency_key=idem,
+        )
+        addr_to_id[res["address"]] = resp["resource"]["id"]
+        return "created", resp["resource"]
+    if res["kind"] not in ("network", "firewall") and existing["size"] != res["size"]:
+        resp = _api_request(
+            endpoint,
+            "POST",
+            f"{base_path}/{quote(str(existing['id']), safe='')}/resize",
+            api_key=api_key,
+            payload={"size": res["size"]},
+        )
+        return "resized", resp["resource"]
+    return None, None
+
+
 def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False) -> dict:
     """Apply parsed HCL declaratively against a live /v1 endpoint in dependency order."""
     org = parsed["org"]
     project = parsed["project"]
-    remote = _api_request(
-        endpoint, "GET", f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources?limit=500", api_key=api_key
-    )["items"]
+    base_path = f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources"
+    remote = _api_request(endpoint, "GET", f"{base_path}?limit=500", api_key=api_key)["items"]
     remote_by_key = {(r["kind"], r["name"]): r for r in remote if not r.get("deleted_at")}
     addr_to_id: dict[str, str] = {}
     for res in parsed["resources"]:
@@ -382,50 +425,23 @@ def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False
     for res in parsed["resources"]:
         key = (res["kind"], res["name"])
         desired_keys.add(key)
-        existing = remote_by_key.get(key)
-        if existing is None:
-            spec = _build_spec(res, addr_to_id)
-            idem = "tofu-" + hashlib.sha256(
-                f"{org}:{project}:{res['kind']}:{res['name']}".encode("utf-8")
-            ).hexdigest()[:16]
-            resp = _api_request(
-                endpoint,
-                "POST",
-                f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources",
-                api_key=api_key,
-                payload={
-                    "kind": res["kind"],
-                    "name": res["name"],
-                    "size": res["size"],
-                    "region": res["region"],
-                    "spec": spec,
-                    "tags": res["tags"],
-                },
-                idempotency_key=idem,
-            )
-            addr_to_id[res["address"]] = resp["resource"]["id"]
-            created.append(resp["resource"])
-        elif res["kind"] not in ("network", "firewall") and existing["size"] != res["size"]:
-            resp = _api_request(
-                endpoint,
-                "POST",
-                f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources/{quote(str(existing['id']), safe='')}/resize",
-                api_key=api_key,
-                payload={"size": res["size"]},
-            )
-            resized.append(resp["resource"])
+        action, resource_obj = _apply_single_resource(
+            endpoint, api_key, org, project, res, remote_by_key.get(key), addr_to_id,
+        )
+        if action == "created" and resource_obj is not None:
+            created.append(resource_obj)
+        elif action == "resized" and resource_obj is not None:
+            resized.append(resource_obj)
 
     if prune:
         # Delete dependents before dependencies (reverse KIND_ORDER)
-        extras = [
-            rem for key, rem in remote_by_key.items() if key not in desired_keys
-        ]
+        extras = [rem for key, rem in remote_by_key.items() if key not in desired_keys]
         extras.sort(key=lambda r: -KIND_ORDER.get(r["kind"], 99))
         for rem in extras:
             resp = _api_request(
                 endpoint,
                 "DELETE",
-                f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources/{quote(str(rem['id']), safe='')}",
+                f"{base_path}/{quote(str(rem['id']), safe='')}",
                 api_key=api_key,
             )
             deleted.append(resp["resource"])
