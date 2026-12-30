@@ -1533,6 +1533,23 @@ class WorkloadsMixin:
             raise
 
     @staticmethod
+    def _encode_masked_ws_frame(opcode: int, payload: bytes = b"") -> bytes:
+        mask = os.urandom(4)
+        hdr = bytearray([0x80 | (opcode & 0x0F)])
+        plen = len(payload)
+        if plen < 126:
+            hdr.append(0x80 | plen)
+        elif plen < 65536:
+            hdr.append(0x80 | 126)
+            hdr.extend(struct.pack("!H", plen))
+        else:
+            hdr.append(0x80 | 127)
+            hdr.extend(struct.pack("!Q", plen))
+        hdr.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        return bytes(hdr) + masked
+
+    @staticmethod
     def _drain_exec_ws_channels(
         sock: socket.socket,
         initial_bytes: bytes,
@@ -1553,22 +1570,6 @@ class WorkloadsMixin:
             out = bytes(buf[:n])
             del buf[:n]
             return out
-
-        def _send_frame(opcode: int, payload: bytes = b"") -> None:
-            mask = os.urandom(4)
-            hdr = bytearray([0x80 | (opcode & 0x0F)])
-            plen = len(payload)
-            if plen < 126:
-                hdr.append(0x80 | plen)
-            elif plen < 65536:
-                hdr.append(0x80 | 126)
-                hdr.extend(struct.pack("!H", plen))
-            else:
-                hdr.append(0x80 | 127)
-                hdr.extend(struct.pack("!Q", plen))
-            hdr.extend(mask)
-            masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-            sock.sendall(bytes(hdr) + masked)
 
         while True:
             try:
@@ -1591,7 +1592,7 @@ class WorkloadsMixin:
             if opcode == 0x8:
                 break
             if opcode == 0x9:
-                _send_frame(0xA, payload)
+                sock.sendall(WorkloadsMixin._encode_masked_ws_frame(0xA, payload))
                 continue
             if opcode in (0x1, 0x2) and payload:
                 chan = payload[0]
