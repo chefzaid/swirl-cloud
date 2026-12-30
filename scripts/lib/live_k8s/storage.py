@@ -217,6 +217,54 @@ class StorageMixin:
         items.sort(key=lambda x: x["createdAt"], reverse=True)
         return {"available": True, "volumeName": vol, "backups": items[:20]}
 
+    @staticmethod
+    def _build_sandbox_restore_manifests(
+        *, ns: str, pvc: str, vol: str, bname: str, restored: str, vsc_name: str,
+        storage_class: str, access_modes: list[str], storage_size: str, actor: str,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        sandbox_labels = {
+            "swirl-cloud.io/managed-by": "cloud-control-plane",
+            "swirl-cloud.io/restore-sandbox": "true",
+        }
+        vsc = {
+            "apiVersion": "snapshot.storage.k8s.io/v1",
+            "kind": "VolumeSnapshotContent",
+            "metadata": {"name": vsc_name, "labels": sandbox_labels},
+            "spec": {
+                "deletionPolicy": "Retain",
+                "driver": "driver.longhorn.io",
+                "source": {"snapshotHandle": f"bak://{vol}/{bname}"},
+                "volumeSnapshotRef": {"name": restored, "namespace": ns},
+            },
+        }
+        vs = {
+            "apiVersion": "snapshot.storage.k8s.io/v1",
+            "kind": "VolumeSnapshot",
+            "metadata": {"name": restored, "namespace": ns, "labels": sandbox_labels},
+            "spec": {"source": {"volumeSnapshotContentName": vsc_name}},
+        }
+        new_pvc = {
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {
+                "name": restored,
+                "namespace": ns,
+                "labels": sandbox_labels,
+                "annotations": {
+                    "swirl-cloud.io/restored-from-pvc": pvc,
+                    "swirl-cloud.io/restored-from-backup": bname,
+                    "swirl-cloud.io/restored-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
+                },
+            },
+            "spec": {
+                "storageClassName": storage_class,
+                "accessModes": access_modes,
+                "resources": {"requests": {"storage": storage_size}},
+                "dataSource": {"apiGroup": "snapshot.storage.k8s.io", "kind": "VolumeSnapshot", "name": restored},
+            },
+        }
+        return vsc, vs, new_pvc
+
     def restore_backup_to_sandbox_pvc(
         self,
         namespace: str,
@@ -246,70 +294,12 @@ class StorageMixin:
         restored = _valid_name(f"{pvc[:36]}-restored-{stamp}", "restored_pvc")
         vsc_name = _valid_name(f"restore-{ns}-{restored}"[:63].rstrip("-"), "snapshot_content")
 
-        # 1. Retain-policy VolumeSnapshotContent pointing to bak://<vol>/<backup>
-        vsc = {
-            "apiVersion": "snapshot.storage.k8s.io/v1",
-            "kind": "VolumeSnapshotContent",
-            "metadata": {
-                "name": vsc_name,
-                "labels": {
-                    "swirl-cloud.io/managed-by": "cloud-control-plane",
-                    "swirl-cloud.io/restore-sandbox": "true",
-                },
-            },
-            "spec": {
-                "deletionPolicy": "Retain",
-                "driver": "driver.longhorn.io",
-                "source": {"snapshotHandle": f"bak://{vol}/{bname}"},
-                "volumeSnapshotRef": {"name": restored, "namespace": ns},
-            },
-        }
+        vsc, vs, new_pvc = self._build_sandbox_restore_manifests(
+            ns=ns, pvc=pvc, vol=vol, bname=bname, restored=restored, vsc_name=vsc_name,
+            storage_class=storage_class, access_modes=access_modes, storage_size=storage_size, actor=actor,
+        )
         self._request("POST", "/apis/snapshot.storage.k8s.io/v1/volumesnapshotcontents", vsc)
-
-        # 2. VolumeSnapshot referencing the VolumeSnapshotContent
-        vs = {
-            "apiVersion": "snapshot.storage.k8s.io/v1",
-            "kind": "VolumeSnapshot",
-            "metadata": {
-                "name": restored,
-                "namespace": ns,
-                "labels": {
-                    "swirl-cloud.io/managed-by": "cloud-control-plane",
-                    "swirl-cloud.io/restore-sandbox": "true",
-                },
-            },
-            "spec": {"source": {"volumeSnapshotContentName": vsc_name}},
-        }
         self._request("POST", f"/apis/snapshot.storage.k8s.io/v1/namespaces/{ns}/volumesnapshots", vs)
-
-        # 3. Sandbox PersistentVolumeClaim provisioned beside the live PVC
-        new_pvc = {
-            "apiVersion": "v1",
-            "kind": "PersistentVolumeClaim",
-            "metadata": {
-                "name": restored,
-                "namespace": ns,
-                "labels": {
-                    "swirl-cloud.io/managed-by": "cloud-control-plane",
-                    "swirl-cloud.io/restore-sandbox": "true",
-                },
-                "annotations": {
-                    "swirl-cloud.io/restored-from-pvc": pvc,
-                    "swirl-cloud.io/restored-from-backup": bname,
-                    "swirl-cloud.io/restored-by": re.sub(r"[^a-zA-Z0-9_.@-]", "_", actor)[:63],
-                },
-            },
-            "spec": {
-                "storageClassName": storage_class,
-                "accessModes": access_modes,
-                "resources": {"requests": {"storage": storage_size}},
-                "dataSource": {
-                    "apiGroup": "snapshot.storage.k8s.io",
-                    "kind": "VolumeSnapshot",
-                    "name": restored,
-                },
-            },
-        }
         self._request("POST", f"/api/v1/namespaces/{ns}/persistentvolumeclaims", new_pvc)
         return {
             "namespace": ns,
