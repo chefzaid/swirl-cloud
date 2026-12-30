@@ -116,6 +116,38 @@ def days(output):
     ) if output.exists() else []
 
 
+def _cleanup_partial_dir(partial, *, ignore_errors=False):
+    if partial.exists() and not partial.is_symlink():
+        for entry in partial.iterdir():
+            try:
+                entry.chmod(0o600)
+            except OSError:
+                if not ignore_errors:
+                    raise
+        shutil.rmtree(partial, ignore_errors=ignore_errors)
+
+
+def _write_sealed_artifacts(partial, day, previous, earlier, request, sign_key, signer, stamper):
+    files = {}
+    for name, (pattern, extra) in SOURCES.items():
+        target = partial / f"{name}.ndjson.gz"
+        files[target.name] = {"documents": export(pattern, day, target, request, extra), "sha256": None}
+        files[target.name]["sha256"] = sha256(target)
+    manifest = {"day": day.isoformat(), "sealed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "previous_manifest_sha256": previous, "previous_day": earlier[-1].name if earlier else None, "files": files}
+    (partial / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    if sign_key:
+        (signer or ssh_sign)(sign_key, partial / MANIFEST)
+    if stamper:
+        try:
+            stamper(partial / MANIFEST)
+        except timestamp.TimestampError as error:
+            print(f"{day}: sealed without an outside time-stamp ({error}); `stamp` retries it", file=sys.stderr)
+    for path in partial.iterdir():
+        path.chmod(0o400)
+    return manifest
+
+
 def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None, stamper=None):
     if output.is_symlink():
         raise SystemExit(f"Refusing to seal audit logs through symlinked directory: {output}")
@@ -131,38 +163,13 @@ def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None, 
     partial = output / f".{day.isoformat()}.partial"
     if partial.is_symlink():
         raise SystemExit(f"Refusing to use symlinked partial seal directory: {partial}")
-    if partial.exists():
-        for entry in partial.iterdir():
-            entry.chmod(0o600)
-        shutil.rmtree(partial)
+    _cleanup_partial_dir(partial, ignore_errors=False)
     partial.mkdir(mode=0o700)
     try:
-        files = {}
-        for name, (pattern, extra) in SOURCES.items():
-            target = partial / f"{name}.ndjson.gz"
-            files[target.name] = {"documents": export(pattern, day, target, request, extra), "sha256": None}
-            files[target.name]["sha256"] = sha256(target)
-        manifest = {"day": day.isoformat(), "sealed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    "previous_manifest_sha256": previous, "previous_day": earlier[-1].name if earlier else None, "files": files}
-        (partial / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-        if sign_key:
-            (signer or ssh_sign)(sign_key, partial / MANIFEST)
-        if stamper:
-            try:
-                stamper(partial / MANIFEST)
-            except timestamp.TimestampError as error:
-                print(f"{day}: sealed without an outside time-stamp ({error}); `stamp` retries it", file=sys.stderr)
-        for path in partial.iterdir():
-            path.chmod(0o400)
+        manifest = _write_sealed_artifacts(partial, day, previous, earlier, request, sign_key, signer, stamper)
         partial.rename(directory)
     except BaseException:
-        if partial.exists() and not partial.is_symlink():
-            for entry in partial.iterdir():
-                try:
-                    entry.chmod(0o600)
-                except OSError:
-                    pass
-            shutil.rmtree(partial, ignore_errors=True)
+        _cleanup_partial_dir(partial, ignore_errors=True)
         raise
     return directory, manifest
 
