@@ -358,6 +358,19 @@ def _build_audit_seal_parser():
     return parser
 
 
+def _run_audit_seal_verify(args):
+    problems = verify(args.output_dir, args.allowed_signers, args.signer, args.tsa_ca)
+    sealed = len(days(args.output_dir))
+    if problems:
+        print("\n".join(problems))
+        print(f"{len(problems)} problem(s) across {sealed} sealed days.")
+        return 1
+    stamped = len(stamped_since(args.output_dir)) if args.tsa_ca else 0
+    print(f"{sealed} sealed days intact{' and signed' if args.allowed_signers else ''}"
+          f"{f', {stamped} time-stamped by the TSA' if stamped else ''}.")
+    return 0
+
+
 def main(argv=None):
     args = _build_audit_seal_parser().parse_args(argv)
     stamper = None
@@ -383,16 +396,7 @@ def main(argv=None):
             total = sum(entry["documents"] for entry in manifest["files"].values())
             print(f"Sealed {day}: {total} audit records in {directory}")
         return 0
-    problems = verify(args.output_dir, args.allowed_signers, args.signer, args.tsa_ca)
-    sealed = len(days(args.output_dir))
-    if problems:
-        print("\n".join(problems))
-        print(f"{len(problems)} problem(s) across {sealed} sealed days.")
-        return 1
-    stamped = len(stamped_since(args.output_dir)) if args.tsa_ca else 0
-    print(f"{sealed} sealed days intact{' and signed' if args.allowed_signers else ''}"
-          f"{f', {stamped} time-stamped by the TSA' if stamped else ''}.")
-    return 0
+    return _run_audit_seal_verify(args)
 
 
 if __name__ == "__main__":
