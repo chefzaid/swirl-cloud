@@ -304,7 +304,7 @@ def record_drill(args, summary, started):
             print(f"[WARN] Not recorded in the control calendar: {error}", file=sys.stderr)
 
 
-def main():
+def _build_game_day_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scenario", choices=SCENARIOS, default="pod-loss", help="resilience drill scenario")
     parser.add_argument("--namespace", default=os.environ.get("GAME_DAY_NAMESPACE") or "apps-int")
@@ -317,7 +317,21 @@ def main():
                         help="acknowledge cluster-wide disruption on a disposable host (required for dns-failure, node-loss, storage-degradation)")
     parser.add_argument("--node", default="", help="worker node name for --scenario node-loss")
     parser.add_argument("--volume", default="", help="Longhorn volume name for --scenario storage-degradation")
-    args = parser.parse_args()
+    return parser
+
+
+def _run_game_day_scenario(args):
+    if args.scenario == "pod-loss":
+        return [drill(args, deployment) for deployment in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
+    if args.scenario == "dns-failure":
+        return drill_dns_failure(args)
+    if args.scenario == "node-loss":
+        return drill_node_loss(args)
+    return drill_storage_degradation(args)
+
+
+def main():
+    args = _build_game_day_parser().parse_args()
     refuse_production(args)
     hosts = sorted({rule["host"] for ingress in kubectl_json("get", "ingress", "-n", args.namespace)["items"]
                     for rule in ingress["spec"].get("rules", []) if rule.get("host")})
@@ -334,14 +348,7 @@ def main():
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
     try:
-        if args.scenario == "pod-loss":
-            results = [drill(args, deployment) for deployment in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
-        elif args.scenario == "dns-failure":
-            results = drill_dns_failure(args)
-        elif args.scenario == "node-loss":
-            results = drill_node_loss(args)
-        else:
-            results = drill_storage_degradation(args)
+        results = _run_game_day_scenario(args)
         if not args.plan:
             time.sleep(6)
     finally:
