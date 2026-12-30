@@ -51,6 +51,36 @@ function _renderTopologyDepGraph(slot, liveGraph) {
   ), gSlot));
 }
 
+function _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, items, y, fill, border, onClickFn) {
+  const total = items.length * colW + Math.max(0, items.length - 1) * gap;
+  const startX = Math.max(28, Math.floor((lSvgW - total) / 2));
+  return items.map((it, idx) => {
+    const x = startX + idx * (colW + gap);
+    const g = svgEl("g", { class: "topo-node", onclick: () => onClickFn(it) });
+    g.appendChild(svgEl("rect", { x, y, width: colW, height: 78, rx: 9, fill, stroke: border, "stroke-width": 1.4 }));
+    g.appendChild(svgEl("circle", { cx: x + 15, cy: y + 20, r: 4.5, fill: it.ok ? pal.okColor : pal.errColor }));
+    g.appendChild(svgEl("text", { x: x + 26, y: y + 24, fill: pal.inkMain, "font-size": 12.5, "font-weight": 700, text: String(it.name).slice(0, 21) }));
+    g.appendChild(svgEl("text", { x: x + 13, y: y + 45, fill: pal.inkSub, "font-size": 10.5, text: String(it.sub).slice(0, 29) }));
+    g.appendChild(svgEl("text", { x: x + 13, y: y + 64, fill: it.accent || pal.okColor, "font-size": 10.5, "font-weight": 600, text: String(it.meta).slice(0, 29) }));
+    lSvg.appendChild(g);
+    return { x: x + colW / 2, topY: y, botY: y + 78, item: it };
+  });
+}
+
+function _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal) {
+  const traefikPos = edgePos[1] || edgePos[0];
+  nsPos.forEach((np) => {
+    const midY = (traefikPos.botY + np.topY) / 2;
+    lSvg.appendChild(svgEl("path", { d: `M ${traefikPos.x} ${traefikPos.botY} C ${traefikPos.x} ${midY}, ${np.x} ${midY}, ${np.x} ${np.topY}`, fill: "none", stroke: pal.orange, "stroke-width": 1.5, "stroke-dasharray": "5 3", "stroke-opacity": "0.8" }));
+  });
+  const infraNode = nsPos.find((n) => n.item.name === "infra") || nsPos[0];
+  dsPos.forEach((dp, idx) => {
+    const src = nsPos[idx % nsPos.length] || infraNode;
+    const midY = (src.botY + dp.topY) / 2;
+    lSvg.appendChild(svgEl("path", { d: `M ${src.x} ${src.botY} C ${src.x} ${midY}, ${dp.x} ${midY}, ${dp.x} ${dp.topY}`, fill: "none", stroke: pal.plum, "stroke-width": 1.5, "stroke-opacity": "0.65" }));
+  });
+}
+
 function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal) {
   if (!liveCap || !liveCap.available || !Array.isArray(liveCap.namespaces) || !liveCap.namespaces.length) return;
   const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));
@@ -90,42 +120,15 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
   drawLane(144, 134, "TIER 2 — ZERO-TRUST SEGMENTED KUBERNETES NAMESPACES");
   drawLane(298, 132, "TIER 3 — SOVEREIGN PLATFORM DATASTORES & LONGHORN STORAGE");
 
-  const placeLiveRow = (items, y, fill, border, onClickFn) => {
-    const total = items.length * colW + Math.max(0, items.length - 1) * gap;
-    const startX = Math.max(28, Math.floor((lSvgW - total) / 2));
-    return items.map((it, idx) => {
-      const x = startX + idx * (colW + gap);
-      const g = svgEl("g", { class: "topo-node", onclick: () => onClickFn(it) });
-      g.appendChild(svgEl("rect", { x, y, width: colW, height: 78, rx: 9, fill, stroke: border, "stroke-width": 1.4 }));
-      g.appendChild(svgEl("circle", { cx: x + 15, cy: y + 20, r: 4.5, fill: it.ok ? pal.okColor : pal.errColor }));
-      g.appendChild(svgEl("text", { x: x + 26, y: y + 24, fill: pal.inkMain, "font-size": 12.5, "font-weight": 700, text: String(it.name).slice(0, 21) }));
-      g.appendChild(svgEl("text", { x: x + 13, y: y + 45, fill: pal.inkSub, "font-size": 10.5, text: String(it.sub).slice(0, 29) }));
-      g.appendChild(svgEl("text", { x: x + 13, y: y + 64, fill: it.accent || pal.okColor, "font-size": 10.5, "font-weight": 600, text: String(it.meta).slice(0, 29) }));
-      lSvg.appendChild(g);
-      return { x: x + colW / 2, topY: y, botY: y + 78, item: it };
-    });
-  };
-
-  const edgePos = placeLiveRow(edgeItems.map((e) => Object.assign({ accent: pal.orange }, e)), 38, pal.fillCard, pal.orange, () => { state.liveTab = "routing"; navigate("live-cluster"); });
-  const nsPos = placeLiveRow(nsNodes.map((ns) => {
+  const edgePos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, edgeItems.map((e) => Object.assign({ accent: pal.orange }, e)), 38, pal.fillCard, pal.orange, () => { state.liveTab = "routing"; navigate("live-cluster"); });
+  const nsPos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, nsNodes.map((ns) => {
     const np = npByNs[ns.namespace] || {};
     return { name: ns.namespace, sub: `${ns.activePods} pods · ${ns.requestedCpuCores}c · ${ns.requestedMemoryGiB} GiB`, meta: `${svcByNs[ns.namespace] || 0} svcs · ${np.policyCount || 0} NetPol${np.defaultDenyIngress ? " · Deny" : ""}`, ok: true, accent: pal.plum };
   }), 172, pal.fillVpc, pal.plum, () => { state.liveTab = "workloads"; navigate("live-cluster"); });
-  const dsPos = placeLiveRow(dsNodes.map((d) => ({
+  const dsPos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, dsNodes.map((d) => ({
     name: d.name, sub: d.detail, meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED", ok: d.up, accent: d.up ? pal.okColor : pal.errColor,
   })), 326, pal.fillCard, pal.strokeMuted, () => { state.liveTab = "datastores"; navigate("live-cluster"); });
-
-  const traefikPos = edgePos[1] || edgePos[0];
-  nsPos.forEach((np) => {
-    const midY = (traefikPos.botY + np.topY) / 2;
-    lSvg.appendChild(svgEl("path", { d: `M ${traefikPos.x} ${traefikPos.botY} C ${traefikPos.x} ${midY}, ${np.x} ${midY}, ${np.x} ${np.topY}`, fill: "none", stroke: pal.orange, "stroke-width": 1.5, "stroke-dasharray": "5 3", "stroke-opacity": "0.8" }));
-  });
-  const infraNode = nsPos.find((n) => n.item.name === "infra") || nsPos[0];
-  dsPos.forEach((dp, idx) => {
-    const src = nsPos[idx % nsPos.length] || infraNode;
-    const midY = (src.botY + dp.topY) / 2;
-    lSvg.appendChild(svgEl("path", { d: `M ${src.x} ${src.botY} C ${src.x} ${midY}, ${dp.x} ${midY}, ${dp.x} ${dp.topY}`, fill: "none", stroke: pal.plum, "stroke-width": 1.5, "stroke-opacity": "0.65" }));
-  });
+  _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal);
 
   const ct = liveCap.totals || {};
   slot.appendChild(cardMb(cardHeader(
