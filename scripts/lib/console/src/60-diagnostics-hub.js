@@ -683,6 +683,209 @@ const DIAGNOSTICS_HUB_CATALOG = [
   ["Governance", "Cluster Events Timeline", "Chronological Normal & Warning cluster event stream", openEventsTimelineModal],
 ].map(([cat, title, desc, run]) => ({ cat, title, desc, run }));
 
+const _DIAGNOSTICS_DOMAIN_SWEEPS = {
+  Security: {
+    urls: [
+      "/v1/live/security/pod-capabilities-summary",
+      "/v1/live/security/networkpolicy-coverage-detail",
+      "/v1/live/security/hostpath-volumes",
+      "/v1/live/workloads/env-complexity",
+    ],
+    eval: ([pss, npd, hpv, env]) => {
+      const leaks = ((env.summary || {}).suspiciousLiteralSecrets || 0);
+      const appHp = ((hpv.summary || {}).appNamespaceHostPathCount || 0);
+      return {
+        ok: leaks === 0 && appHp === 0 && ((npd.summary || {}).defaultDenyIngressPct || 0) >= 100,
+        summaryTxt: `5/5 PSS ${(pss.summary || {}).full5HardenedPct ?? 0}% · Default-Deny In ${(npd.summary || {}).defaultDenyIngressPct ?? 0}% · App HostPath ${appHp} · Env Leaks ${leaks}`,
+      };
+    },
+  },
+  Storage: {
+    urls: [
+      "/v1/live/storage/pvc-health",
+      "/v1/live/storage/pvc-utilization",
+      "/v1/live/storage/pvc-orphan-claims",
+      "/v1/live/storage/longhorn-jobs-health",
+    ],
+    eval: ([pvc, util, orph, bkv]) => ({
+      ok: (pvc.summary || {}).allBound !== false && ((util.summary || {}).over85PctCount || 0) === 0 && ((orph.summary || {}).unmountedOrphanCount || 0) === 0 && (bkv.summary || {}).healthy !== false,
+      summaryTxt: `PVCs ${(pvc.summary || {}).boundCount || 0}/${(pvc.summary || {}).pvcsTotal || 0} Bound · Peak ${(util.summary || {}).peakUsedPct ?? 0}% · Orphans ${(orph.summary || {}).unmountedOrphanCount || 0} · Backups ${(bkv.summary || {}).totalStoredGiB ?? 0} GiB`,
+    }),
+  },
+  Network: {
+    urls: [
+      "/v1/live/network/ingress-backends-audit",
+      "/v1/live/network/ingress-tls-secrets",
+      "/v1/live/network/endpoints-health",
+      "/v1/live/network/coredns-health",
+    ],
+    eval: ([iba, its, eph, dns]) => ({
+      ok: ((iba.summary || {}).brokenRoutesCount || 0) === 0 && ((its.summary || {}).missingTlsCount || 0) === 0 && ((eph.summary || {}).notReadyAddressesTotal || 0) === 0,
+      summaryTxt: `Routes ${(iba.summary || {}).routeHealthPct ?? 100}% · TLS ${(its.summary || {}).tlsCoveredPct ?? 100}% · Ready IPs ${(eph.summary || {}).readyAddressesTotal || 0} (0 notReady) · CoreDNS ${(dns.summary || {}).qps5m ?? 0} QPS`,
+    }),
+  },
+  FinOps: {
+    urls: [
+      "/v1/live/finops/namespace-cost-split",
+      "/v1/live/finops/pod-memory-headroom",
+      "/v1/live/finops/pod-cpu-headroom",
+      "/v1/live/finops/cpu-throttling-top",
+    ],
+    eval: ([ncs, pmh, pch, ctt]) => ({
+      ok: ((ctt.summary || {}).severeOver25PctCount || 0) < 10,
+      summaryTxt: `Live ${(ncs.summary || {}).totalCpuCores ?? 0}c / ${(ncs.summary || {}).totalMemGiB ?? 0} GiB · Reclaimable ${(pch.summary || {}).totalReclaimableCores ?? 0}c & ${(pmh.summary || {}).totalReclaimableGiB ?? 0} GiB · Severe Throttle ${(ctt.summary || {}).severeOver25PctCount || 0}`,
+    }),
+  },
+  Obs: {
+    urls: [
+      "/v1/live/observability/prom-targets-health-summary",
+      "/v1/live/observability/prom-targets-down-history",
+      "/v1/live/observability/prom-wal-size",
+      "/v1/live/observability/prom-alert-rules-summary",
+    ],
+    eval: ([th, sla, wal, ar]) => ({
+      ok: (th.summary || {}).healthy !== false && (wal.summary || {}).healthy !== false && ((ar.summary || {}).unhealthyRulesCount || 0) === 0,
+      summaryTxt: `Targets ${(th.summary || {}).targetsUpTotal || 0} UP/${(th.summary || {}).targetsDownTotal || 0} down · 24h SLA ${(sla.summary || {}).fleetAvg24hPct ?? 100}% · TSDB ${(wal.summary || {}).blocksGiB ?? 0} GiB (${(wal.summary || {}).retentionSpanDays ?? 0}d) · Rules ${(ar.summary || {}).alertingRulesTotal || 0}A/${(ar.summary || {}).recordingRulesTotal || 0}R`,
+    }),
+  },
+  GitOps: {
+    urls: [
+      "/v1/live/argocd/governance",
+      "/v1/live/argocd/sync-policies",
+      "/v1/live/gitlab/hygiene",
+      "/v1/live/gitlab/ci-queue",
+    ],
+    eval: ([gov, syn, glh, ciq]) => {
+      const pubLeaks = (glh.summary || {}).publicExposureCount ?? (glh.summary || {}).publicRepoLeaks ?? 0;
+      const outOfSync = (syn.summary || {}).outOfSyncCount || 0;
+      return {
+        ok: pubLeaks === 0 && outOfSync === 0 && ((gov.summary || {}).avgGovernanceScore || 0) >= 90,
+        summaryTxt: `Argo Gov ${(gov.summary || {}).avgGovernanceScore ?? 0}/100 · Synced ${(syn.summary || {}).syncedCount || 0}/${(syn.summary || {}).appsTotal || 0} · Public Leaks ${pubLeaks} · CI Running ${(ciq.summary || {}).runningCount || 0}`,
+      };
+    },
+  },
+  Host: {
+    urls: [
+      "/v1/live/host/cpu-load-balance",
+      "/v1/live/host/kernel-pressure",
+      "/v1/live/host/memory-allocator",
+      "/v1/live/host/network-errors",
+    ],
+    eval: ([cpu, psi, mem, nic]) => ({
+      ok: (cpu.summary || {}).healthy !== false && (psi.summary || {}).healthy !== false && (mem.summary || {}).healthy !== false && (nic.summary || {}).healthy !== false,
+      summaryTxt: `CPU Avg ${(cpu.summary || {}).avgBusyPct ?? 0}% (skew ${(cpu.summary || {}).coreSkewPct ?? 0}%) · PSI IO ${(psi.summary || {}).ioFullPct ?? 0}% · Slab ${(mem.summary || {}).slabTotalGiB ?? 0} GiB · NIC Errs ${(nic.summary || {}).totalErrors24h ?? 0}`,
+    }),
+  },
+};
+
+function _hubCopyBtn(label, getText, okMsg) {
+  return el("button", {
+    type: "button",
+    class: "btn btn-sm",
+    style: "padding:1px 6px;font-size:10px",
+    text: label,
+    onclick: async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(getText());
+          toast(okMsg, "ok");
+        }
+      } catch (_err) {}
+    },
+  });
+}
+
+async function _runDiagnosticsPillarSweep(sweepBanner) {
+  sweepBanner.textContent = "";
+  sweepBanner.appendChild(callout("Running parallel 6-pillar live executive sweep across Pulse, Scorecard, Prom Jobs, ExternalSecrets, PVCs & Host Thermals…"));
+  const t0 = Date.now();
+  try {
+    const [pulse, sc, jobs, es, pvc, therm] = await Promise.all([
+      apiGet("/v1/live/executive/pulse"),
+      apiGet("/v1/live/platform/domains-scorecard"),
+      apiGet("/v1/live/prometheus/jobs-up"),
+      apiGet("/v1/live/vault/es-freshness"),
+      apiGet("/v1/live/storage/pvc-health"),
+      apiGet("/v1/live/host/thermals-fds"),
+    ]);
+    const ms = Date.now() - t0;
+    const scSm = sc.summary || {};
+    const jbSm = jobs.summary || {};
+    const esSm = es.summary || {};
+    const pvSm = pvc.summary || {};
+    const thSm = therm.summary || {};
+    const allGreen = pulse.status === "green" && jbSm.allUp !== false && esSm.failedCount === 0 && pvSm.allBound !== false;
+    sweepBanner.textContent = "";
+    sweepBanner.appendChild(el("div", { class: `callout ${allGreen ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" },
+      cellStrong(`6-Pillar Sweep (${ms}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}`),
+      cellMonoSm(`Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C`),
+    ));
+  } catch (e) {
+    sweepBanner.textContent = "";
+    sweepBanner.appendChild(renderActionableError(e));
+  }
+}
+
+async function _runDiagnosticsDomainSweep(sweepBanner, kind) {
+  const spec = _DIAGNOSTICS_DOMAIN_SWEEPS[kind] || _DIAGNOSTICS_DOMAIN_SWEEPS.Host;
+  sweepBanner.textContent = "";
+  sweepBanner.appendChild(callout(`Running parallel live ${kind} sweep…`));
+  const t0 = Date.now();
+  try {
+    const results = await Promise.all(spec.urls.map((u) => apiGet(u)));
+    const { ok, summaryTxt } = spec.eval(results);
+    const ms = Date.now() - t0;
+    const lineOut = `${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"} — ${summaryTxt}`;
+    sweepBanner.textContent = "";
+    sweepBanner.appendChild(el("div", { class: `callout ${ok ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between" },
+      cellStrong(`${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"}`),
+      el("span", { class: "mono", style: "font-size:11px;flex:1", text: summaryTxt }),
+      _hubCopyBtn("Copy", () => lineOut, `${kind} sweep summary copied`),
+    ));
+  } catch (e) {
+    sweepBanner.textContent = "";
+    sweepBanner.appendChild(renderActionableError(e));
+  }
+}
+
+async function _runDiagnosticsAll7Sweep(sweepBanner) {
+  sweepBanner.textContent = "";
+  sweepBanner.appendChild(callout("Running consolidated All-7 Domain Executive Sweep in parallel…"));
+  const t0 = Date.now();
+  try {
+    const [sec, sto, net, fin, obs, git, hst] = await Promise.all([
+      apiGet("/v1/live/security/pod-host-pid-ipc-net-summary"),
+      apiGet("/v1/live/storage/pvc-resize-conditions"),
+      apiGet("/v1/live/network/ingress-tls-hosts-matrix"),
+      apiGet("/v1/live/finops/namespace-memory-limits-slack"),
+      apiGet("/v1/live/observability/prom-targets-by-job-health"),
+      apiGet("/v1/live/argocd/governance"),
+      apiGet("/v1/live/host/memory-swap-and-zram"),
+    ]);
+    const items = [
+      ["Security", Boolean((sec.summary || {}).zeroAppLeaks), `${(sec.summary || {}).appNamespaceLeaks ?? 0} app host leaks`],
+      ["Storage", Boolean((sto.summary || {}).allSizesConverged), `${(sto.summary || {}).pvcsTotal ?? 0} PVCs converged`],
+      ["Network", ((net.summary || {}).plaintextUncoveredCount || 0) === 0, `${(net.summary || {}).tlsHostCoveragePct ?? 0}% TLS`],
+      ["FinOps", ((fin.summary || {}).totalHeadroomGiB || 0) > 0, `${(fin.summary || {}).totalHeadroomGiB ?? 0} GiB mem headroom`],
+      ["Obs", ((obs.summary || {}).targetsDown || 0) === 0, `${(obs.summary || {}).targetsUp ?? 0} UP / ${(obs.summary || {}).targetsDown ?? 0} dn`],
+      ["GitOps", ((git.summary || {}).avgGovernanceScore || 0) >= 90, `Gov ${(git.summary || {}).avgGovernanceScore ?? 0}/100`],
+      ["Host", Boolean((hst.summary || {}).healthy), `${(hst.summary || {}).memFreePct ?? 0}% RAM free`],
+    ];
+    const passCnt = items.filter((x) => x[1]).length;
+    const ms = Date.now() - t0;
+    const mdLines = [`### Swirl Cloud All-7 Domain Executive Sweep (${passCnt}/7 GREEN · ${ms}ms)`, ...items.map(([k, ok, txt]) => `- **${k}**: ${ok ? "GREEN" : "REVIEW"} — ${txt}`)].join("\n");
+    sweepBanner.textContent = "";
+    sweepBanner.appendChild(el("div", { class: `callout ${passCnt === 7 ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between" },
+      cellStrong(`All-7 Executive (${passCnt}/7 · ${ms}ms):`),
+      ...items.map(([k, ok, txt]) => el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, style: "font-size:10.5px", text: `${k}: ${txt}` })),
+      _hubCopyBtn("Copy MD", () => mdLines, "All-7 executive sweep Markdown copied"),
+    ));
+  } catch (e) {
+    sweepBanner.textContent = "";
+    sweepBanner.appendChild(renderActionableError(e));
+  }
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = DIAGNOSTICS_HUB_CATALOG;
   const PIN_KEY = "swirl_console_pinned_audits_v1";
@@ -706,199 +909,14 @@ function openDiagnosticsHubModal(initialCat = "All") {
   let activeCat = initialCat || "All";
   let query = "";
   const sweepBanner = el("div", { style: "margin-bottom:10px" });
-  const runSweep = async () => {
-    sweepBanner.textContent = "";
-    sweepBanner.appendChild(callout("Running parallel 6-pillar live executive sweep across Pulse, Scorecard, Prom Jobs, ExternalSecrets, PVCs & Host Thermals…"));
-    const t0 = Date.now();
-    try {
-      const [pulse, sc, jobs, es, pvc, therm] = await Promise.all([
-        apiGet("/v1/live/executive/pulse"),
-        apiGet("/v1/live/platform/domains-scorecard"),
-        apiGet("/v1/live/prometheus/jobs-up"),
-        apiGet("/v1/live/vault/es-freshness"),
-        apiGet("/v1/live/storage/pvc-health"),
-        apiGet("/v1/live/host/thermals-fds"),
-      ]);
-      const ms = Date.now() - t0;
-      const scSm = sc.summary || {};
-      const jbSm = jobs.summary || {};
-      const esSm = es.summary || {};
-      const pvSm = pvc.summary || {};
-      const thSm = therm.summary || {};
-      const allGreen = pulse.status === "green" && jbSm.allUp !== false && esSm.failedCount === 0 && pvSm.allBound !== false;
-      sweepBanner.textContent = "";
-      sweepBanner.appendChild(el("div", { class: `callout ${allGreen ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" },
-        cellStrong(`6-Pillar Sweep (${ms}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}`),
-        cellMonoSm(`Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C`),
-      ));
-    } catch (e) {
-      sweepBanner.textContent = "";
-      sweepBanner.appendChild(renderActionableError(e));
-    }
-  };
-  const runDomainSweep = async (kind) => {
-    sweepBanner.textContent = "";
-    sweepBanner.appendChild(callout(`Running parallel live ${kind} sweep…`));
-    const t0 = Date.now();
-    try {
-      let ok = true;
-      let summaryTxt = "";
-      if (kind === "Security") {
-        const [pss, npd, hpv, env] = await Promise.all([
-          apiGet("/v1/live/security/pod-capabilities-summary"),
-          apiGet("/v1/live/security/networkpolicy-coverage-detail"),
-          apiGet("/v1/live/security/hostpath-volumes"),
-          apiGet("/v1/live/workloads/env-complexity"),
-        ]);
-        const leaks = ((env.summary || {}).suspiciousLiteralSecrets || 0);
-        const appHp = ((hpv.summary || {}).appNamespaceHostPathCount || 0);
-        ok = leaks === 0 && appHp === 0 && ((npd.summary || {}).defaultDenyIngressPct || 0) >= 100;
-        summaryTxt = `5/5 PSS ${(pss.summary || {}).full5HardenedPct ?? 0}% · Default-Deny In ${(npd.summary || {}).defaultDenyIngressPct ?? 0}% · App HostPath ${appHp} · Env Leaks ${leaks}`;
-      } else if (kind === "Storage") {
-        const [pvc, util, orph, bkv] = await Promise.all([
-          apiGet("/v1/live/storage/pvc-health"),
-          apiGet("/v1/live/storage/pvc-utilization"),
-          apiGet("/v1/live/storage/pvc-orphan-claims"),
-          apiGet("/v1/live/storage/longhorn-jobs-health"),
-        ]);
-        ok = (pvc.summary || {}).allBound !== false && ((util.summary || {}).over85PctCount || 0) === 0 && ((orph.summary || {}).unmountedOrphanCount || 0) === 0 && (bkv.summary || {}).healthy !== false;
-        summaryTxt = `PVCs ${(pvc.summary || {}).boundCount || 0}/${(pvc.summary || {}).pvcsTotal || 0} Bound · Peak ${(util.summary || {}).peakUsedPct ?? 0}% · Orphans ${(orph.summary || {}).unmountedOrphanCount || 0} · Backups ${(bkv.summary || {}).totalStoredGiB ?? 0} GiB`;
-      } else if (kind === "Network") {
-        const [iba, its, eph, dns] = await Promise.all([
-          apiGet("/v1/live/network/ingress-backends-audit"),
-          apiGet("/v1/live/network/ingress-tls-secrets"),
-          apiGet("/v1/live/network/endpoints-health"),
-          apiGet("/v1/live/network/coredns-health"),
-        ]);
-        ok = ((iba.summary || {}).brokenRoutesCount || 0) === 0 && ((its.summary || {}).missingTlsCount || 0) === 0 && ((eph.summary || {}).notReadyAddressesTotal || 0) === 0;
-        summaryTxt = `Routes ${(iba.summary || {}).routeHealthPct ?? 100}% · TLS ${(its.summary || {}).tlsCoveredPct ?? 100}% · Ready IPs ${(eph.summary || {}).readyAddressesTotal || 0} (0 notReady) · CoreDNS ${(dns.summary || {}).qps5m ?? 0} QPS`;
-      } else if (kind === "FinOps") {
-        const [ncs, pmh, pch, ctt] = await Promise.all([
-          apiGet("/v1/live/finops/namespace-cost-split"),
-          apiGet("/v1/live/finops/pod-memory-headroom"),
-          apiGet("/v1/live/finops/pod-cpu-headroom"),
-          apiGet("/v1/live/finops/cpu-throttling-top"),
-        ]);
-        ok = ((ctt.summary || {}).severeOver25PctCount || 0) < 10;
-        summaryTxt = `Live ${(ncs.summary || {}).totalCpuCores ?? 0}c / ${(ncs.summary || {}).totalMemGiB ?? 0} GiB · Reclaimable ${(pch.summary || {}).totalReclaimableCores ?? 0}c & ${(pmh.summary || {}).totalReclaimableGiB ?? 0} GiB · Severe Throttle ${(ctt.summary || {}).severeOver25PctCount || 0}`;
-      } else if (kind === "Obs") {
-        const [th, sla, wal, ar] = await Promise.all([
-          apiGet("/v1/live/observability/prom-targets-health-summary"),
-          apiGet("/v1/live/observability/prom-targets-down-history"),
-          apiGet("/v1/live/observability/prom-wal-size"),
-          apiGet("/v1/live/observability/prom-alert-rules-summary"),
-        ]);
-        ok = (th.summary || {}).healthy !== false && (wal.summary || {}).healthy !== false && ((ar.summary || {}).unhealthyRulesCount || 0) === 0;
-        summaryTxt = `Targets ${(th.summary || {}).targetsUpTotal || 0} UP/${(th.summary || {}).targetsDownTotal || 0} down · 24h SLA ${(sla.summary || {}).fleetAvg24hPct ?? 100}% · TSDB ${(wal.summary || {}).blocksGiB ?? 0} GiB (${(wal.summary || {}).retentionSpanDays ?? 0}d) · Rules ${(ar.summary || {}).alertingRulesTotal || 0}A/${(ar.summary || {}).recordingRulesTotal || 0}R`;
-      } else if (kind === "GitOps") {
-        const [gov, syn, glh, ciq] = await Promise.all([
-          apiGet("/v1/live/argocd/governance"),
-          apiGet("/v1/live/argocd/sync-policies"),
-          apiGet("/v1/live/gitlab/hygiene"),
-          apiGet("/v1/live/gitlab/ci-queue"),
-        ]);
-        const pubLeaks = (glh.summary || {}).publicExposureCount ?? (glh.summary || {}).publicRepoLeaks ?? 0;
-        const outOfSync = (syn.summary || {}).outOfSyncCount || 0;
-        ok = pubLeaks === 0 && outOfSync === 0 && ((gov.summary || {}).avgGovernanceScore || 0) >= 90;
-        summaryTxt = `Argo Gov ${(gov.summary || {}).avgGovernanceScore ?? 0}/100 · Synced ${(syn.summary || {}).syncedCount || 0}/${(syn.summary || {}).appsTotal || 0} · Public Leaks ${pubLeaks} · CI Running ${(ciq.summary || {}).runningCount || 0}`;
-      } else {
-        const [cpu, psi, mem, nic] = await Promise.all([
-          apiGet("/v1/live/host/cpu-load-balance"),
-          apiGet("/v1/live/host/kernel-pressure"),
-          apiGet("/v1/live/host/memory-allocator"),
-          apiGet("/v1/live/host/network-errors"),
-        ]);
-        ok = (cpu.summary || {}).healthy !== false && (psi.summary || {}).healthy !== false && (mem.summary || {}).healthy !== false && (nic.summary || {}).healthy !== false;
-        summaryTxt = `CPU Avg ${(cpu.summary || {}).avgBusyPct ?? 0}% (skew ${(cpu.summary || {}).coreSkewPct ?? 0}%) · PSI IO ${(psi.summary || {}).ioFullPct ?? 0}% · Slab ${(mem.summary || {}).slabTotalGiB ?? 0} GiB · NIC Errs ${(nic.summary || {}).totalErrors24h ?? 0}`;
-      }
-      const ms = Date.now() - t0;
-      const lineOut = `${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"} — ${summaryTxt}`;
-      sweepBanner.textContent = "";
-      sweepBanner.appendChild(el("div", { class: `callout ${ok ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between" },
-        cellStrong(`${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"}`),
-        el("span", { class: "mono", style: "font-size:11px;flex:1", text: summaryTxt }),
-        el("button", {
-          type: "button",
-          class: "btn btn-sm",
-          style: "padding:1px 6px;font-size:10px",
-          text: "Copy",
-          onclick: async () => {
-            try {
-              if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(lineOut);
-                toast(`${kind} sweep summary copied`, "ok");
-              }
-            } catch (_err) {}
-          },
-        }),
-      ));
-    } catch (e) {
-      sweepBanner.textContent = "";
-      sweepBanner.appendChild(renderActionableError(e));
-    }
-  };
-  const runAll7Sweep = async () => {
-    sweepBanner.textContent = "";
-    sweepBanner.appendChild(callout("Running consolidated All-7 Domain Executive Sweep in parallel…"));
-    const t0 = Date.now();
-    try {
-      const [sec, sto, net, fin, obs, git, hst] = await Promise.all([
-        apiGet("/v1/live/security/pod-host-pid-ipc-net-summary"),
-        apiGet("/v1/live/storage/pvc-resize-conditions"),
-        apiGet("/v1/live/network/ingress-tls-hosts-matrix"),
-        apiGet("/v1/live/finops/namespace-memory-limits-slack"),
-        apiGet("/v1/live/observability/prom-targets-by-job-health"),
-        apiGet("/v1/live/argocd/governance"),
-        apiGet("/v1/live/host/memory-swap-and-zram"),
-      ]);
-      const items = [
-        ["Security", Boolean((sec.summary || {}).zeroAppLeaks), `${(sec.summary || {}).appNamespaceLeaks ?? 0} app host leaks`],
-        ["Storage", Boolean((sto.summary || {}).allSizesConverged), `${(sto.summary || {}).pvcsTotal ?? 0} PVCs converged`],
-        ["Network", ((net.summary || {}).plaintextUncoveredCount || 0) === 0, `${(net.summary || {}).tlsHostCoveragePct ?? 0}% TLS`],
-        ["FinOps", ((fin.summary || {}).totalHeadroomGiB || 0) > 0, `${(fin.summary || {}).totalHeadroomGiB ?? 0} GiB mem headroom`],
-        ["Obs", ((obs.summary || {}).targetsDown || 0) === 0, `${(obs.summary || {}).targetsUp ?? 0} UP / ${(obs.summary || {}).targetsDown ?? 0} dn`],
-        ["GitOps", ((git.summary || {}).avgGovernanceScore || 0) >= 90, `Gov ${(git.summary || {}).avgGovernanceScore ?? 0}/100`],
-        ["Host", Boolean((hst.summary || {}).healthy), `${(hst.summary || {}).memFreePct ?? 0}% RAM free`],
-      ];
-      const passCnt = items.filter((x) => x[1]).length;
-      const ms = Date.now() - t0;
-      const mdLines = [`### Swirl Cloud All-7 Domain Executive Sweep (${passCnt}/7 GREEN · ${ms}ms)`, ...items.map(([k, ok, txt]) => `- **${k}**: ${ok ? "GREEN" : "REVIEW"} — ${txt}`)].join("\n");
-      sweepBanner.textContent = "";
-      sweepBanner.appendChild(el("div", { class: `callout ${passCnt === 7 ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between" },
-        cellStrong(`All-7 Executive (${passCnt}/7 · ${ms}ms):`),
-        ...items.map(([k, ok, txt]) => el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, style: "font-size:10.5px", text: `${k}: ${txt}` })),
-        el("button", {
-          type: "button",
-          class: "btn btn-sm",
-          style: "padding:1px 6px;font-size:10px",
-          text: "Copy MD",
-          onclick: async () => {
-            try {
-              if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(mdLines);
-                toast("All-7 executive sweep Markdown copied", "ok");
-              }
-            } catch (_err) {}
-          },
-        }),
-      ));
-    } catch (e) {
-      sweepBanner.textContent = "";
-      sweepBanner.appendChild(renderActionableError(e));
-    }
-  };
   const topRow = el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" });
   const searchInp = el("input", { class: "input", type: "search", style: "flex:1;min-width:220px", placeholder: `Search ${catalog.length} live enterprise diagnostics (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom, Vault)…` });
   topRow.appendChild(searchInp);
-  topRow.appendChild(btnSm("All-7 Sweep", runAll7Sweep, "btn btn-sm btn-primary"));
-  topRow.appendChild(btnSm("6-Pillar", runSweep));
-  topRow.appendChild(btnSm("Security", () => runDomainSweep("Security")));
-  topRow.appendChild(btnSm("Storage", () => runDomainSweep("Storage")));
-  topRow.appendChild(btnSm("Network", () => runDomainSweep("Network")));
-  topRow.appendChild(btnSm("FinOps", () => runDomainSweep("FinOps")));
-  topRow.appendChild(btnSm("Obs", () => runDomainSweep("Obs")));
-  topRow.appendChild(btnSm("GitOps", () => runDomainSweep("GitOps")));
-  topRow.appendChild(btnSm("Host", () => runDomainSweep("Host")));
+  topRow.appendChild(btnSm("All-7 Sweep", () => _runDiagnosticsAll7Sweep(sweepBanner), "btn btn-sm btn-primary"));
+  topRow.appendChild(btnSm("6-Pillar", () => _runDiagnosticsPillarSweep(sweepBanner)));
+  for (const dk of ["Security", "Storage", "Network", "FinOps", "Obs", "GitOps", "Host"]) {
+    topRow.appendChild(btnSm(dk, () => _runDiagnosticsDomainSweep(sweepBanner, dk)));
+  }
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px" });
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
   const listSlot = el("div", { class: "hub-grid" });
