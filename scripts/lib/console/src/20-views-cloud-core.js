@@ -262,14 +262,14 @@ function _renderOverviewLiveHero(container, me) {
     const chkPass = chkVals.filter((v) => v === 2).length;
     const isoPct = comp && comp.frameworks && comp.frameworks.iso27001 ? Math.round((comp.frameworks.iso27001.passing_ratio || 0) * 100) : null;
     const mt = (met && met.available && met.totals) ? met.totals : null;
-    liveKpiSlot.append(
+    for (const c of [
       kpiCard("Live Cluster", `${readyNodes}/${nodes.length || 1} Ready`, `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`),
       kpiCard("Server Headroom", ct ? `${ct.cpuRequestPct}% CPU · ${ct.memoryRequestPct}% RAM` : "—", ct ? `${ct.activePods}/${ct.allocatablePods} pods · ${ct.headroomStatus}` : "Node capacity budget"),
       kpiCard("Datastores & Storage", dsm ? `${dsm.servicesHealthy}/${dsm.servicesTotal} UP` : "—", dsm ? `LH ${dsm.longhornHealthy}/${dsm.longhornVolumes} · ${dsm.longhornDiskUsedGiB}/${dsm.longhornDiskCapacityGiB} GiB` : "PG · Redis · Kafka · Longhorn"),
       kpiCard("Argo CD & Alerts", apps.length ? `${healthyApps}/${apps.length} Synced` : "—", alSum ? `${alSum.critical || 0} critical · ${alSum.firing || 0} firing (${alSum.totalRules || 0} rules)` : "Prometheus alerts"),
       kpiCard("Live Compliance", chkVals.length ? `${chkPass}/${chkVals.length} Pass` : "—", isoPct !== null ? `ISO 27001: ${isoPct}% passing` : "9 EU frameworks monitored"),
       kpiCard("Live Monthly Metering", mt ? formatEur(mt.estimatedMonthlyEur) : "—", mt ? `${mt.cpuCores} vCPU · ${mt.memoryGiB} GiB · ${mt.storageGiB} GiB` : "Prometheus metering"),
-    );
+    ]) liveKpiSlot.appendChild(c);
   });
 }
 
@@ -413,7 +413,8 @@ function _renderOverviewQuotasAndLaunchers(container) {
     ));
   }
   const actBody = el("div", { text: t("loading") });
-  twoCol.append(resCard, cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))), actBody));
+  twoCol.appendChild(resCard);
+  twoCol.appendChild(cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))), actBody));
   container.appendChild(twoCol);
 
   apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
