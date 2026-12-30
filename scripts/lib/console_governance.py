@@ -127,6 +127,26 @@ def ensure_governance_schema(plane: cp.CloudControlPlane) -> None:
     plane.conn.executescript(GOVERNANCE_SCHEMA_SQL)
 
 
+def _validate_config_entry_inputs(
+    scope: str, key: str, env: str, app: str, role: str, is_secret: object,
+) -> tuple[str, str, bool]:
+    if scope not in tcs.SCOPES:
+        raise ValueError(f"Invalid scope {scope!r}; expected {tcs.SCOPES}")
+    if scope in ("environment", "application") and not env.strip():
+        raise ValueError(f"Scope {scope!r} requires env")
+    if scope == "application" and not app.strip():
+        raise ValueError("Scope 'application' requires app")
+    tcs._validate_key(key)
+    norm_env = env.strip().lower() if scope != "project" else ""
+    norm_app = app.strip().lower() if scope == "application" else ""
+    if norm_env == "prod" and role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only org owners/admins may modify production config or secrets")
+    if not isinstance(is_secret, bool):
+        raise ValueError("is_secret must be a boolean")
+    auto_secret = is_secret or bool(tcs.SECRET_NAME_RE.search(key))
+    return norm_env, norm_app, auto_secret
+
+
 # ---------- 1. Hierarchical Config & Write-Only Secrets ----------
 def set_config_entry(
     plane: cp.CloudControlPlane,
@@ -144,21 +164,7 @@ def set_config_entry(
 ) -> dict:
     ensure_governance_schema(plane)
     plane._enforce(actor, role, "resource.create", org_id, project_id)
-    if scope not in tcs.SCOPES:
-        raise ValueError(f"Invalid scope {scope!r}; expected {tcs.SCOPES}")
-    if scope in ("environment", "application") and not env.strip():
-        raise ValueError(f"Scope {scope!r} requires env")
-    if scope == "application" and not app.strip():
-        raise ValueError("Scope 'application' requires app")
-    tcs._validate_key(key)
-    norm_env = env.strip().lower() if scope != "project" else ""
-    norm_app = app.strip().lower() if scope == "application" else ""
-    if norm_env == "prod" and role not in ("admin", "owner", "operator"):
-        raise cp.AuthorizationError("Only org owners/admins may modify production config or secrets")
-
-    if not isinstance(is_secret, bool):
-        raise ValueError("is_secret must be a boolean")
-    auto_secret = is_secret or bool(tcs.SECRET_NAME_RE.search(key))
+    norm_env, norm_app, auto_secret = _validate_config_entry_inputs(scope, key, env, app, role, is_secret)
     sec_hash = hashlib.sha256(str(value).encode("utf-8")).hexdigest() if auto_secret else None
     plain = None if auto_secret else str(value)
     ts = cp.iso(None)
