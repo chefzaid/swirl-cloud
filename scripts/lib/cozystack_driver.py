@@ -1003,11 +1003,10 @@ def _render_runner_manifests(resource, size_entry, ns, name, spec, labels):
     return docs
 
 
-def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels):
-    visibility = str(spec.get("visibility", "public")).strip().lower()
-    if visibility not in ("public", "private", "internal"):
-        raise ValueError(f"Unsupported loadbalancer visibility {visibility!r}")
-    ports = spec.get("ports") or [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 443}]
+_LB_HOSTNAME_RE = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+
+
+def _validate_loadbalancer_ports(ports):
     svc_ports = []
     for p in ports:
         proto = str(p.get("protocol", "TCP")).upper()
@@ -1026,6 +1025,46 @@ def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels)
             "port": port_num,
             "targetPort": target_num,
         })
+    return svc_ports
+
+
+def _render_loadbalancer_ingress(ns, name, spec, labels, backend_port):
+    host = str(spec["hostname"]).strip().lower()
+    if not _LB_HOSTNAME_RE.fullmatch(host):
+        raise ValueError(f"Invalid loadbalancer hostname {host!r}")
+    ing_annotations = {
+        "traefik.ingress.kubernetes.io/router.entrypoints": "websecure",
+        "traefik.ingress.kubernetes.io/router.tls": "true",
+        "cert-manager.io/cluster-issuer": str(spec.get("tlsIssuer", "letsencrypt-prod")),
+    }
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "Ingress",
+        "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": ing_annotations},
+        "spec": {
+            "ingressClassName": "traefik",
+            "tls": [{"hosts": [host], "secretName": f"{name}-tls"}],
+            "rules": [{
+                "host": host,
+                "http": {
+                    "paths": [{
+                        "path": str(spec.get("pathPrefix", "/")),
+                        "pathType": "Prefix",
+                        "backend": {"service": {"name": name, "port": {"number": backend_port}}},
+                    }]
+                },
+            }],
+        },
+    }
+
+
+def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels):
+    visibility = str(spec.get("visibility", "public")).strip().lower()
+    if visibility not in ("public", "private", "internal"):
+        raise ValueError(f"Unsupported loadbalancer visibility {visibility!r}")
+    svc_ports = _validate_loadbalancer_ports(
+        spec.get("ports") or [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 443}]
+    )
     target_selector = dict(spec.get("targetSelector") or {"swirl-cloud.io/project": resource["project_id"]})
     mode = str(spec.get("mode") or ("l7" if spec.get("hostname") or size_entry.get("family") == "l7" else "l4")).strip().lower()
     if mode not in ("l4", "l7"):
@@ -1056,33 +1095,7 @@ def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels)
         "spec": svc_spec,
     }]
     if mode == "l7" and spec.get("hostname"):
-        host = str(spec["hostname"]).strip().lower()
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
-            raise ValueError(f"Invalid loadbalancer hostname {host!r}")
-        ing_annotations = {
-            "traefik.ingress.kubernetes.io/router.entrypoints": "websecure",
-            "traefik.ingress.kubernetes.io/router.tls": "true",
-            "cert-manager.io/cluster-issuer": str(spec.get("tlsIssuer", "letsencrypt-prod")),
-        }
-        docs.append({
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "Ingress",
-            "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": ing_annotations},
-            "spec": {
-                "ingressClassName": "traefik",
-                "tls": [{"hosts": [host], "secretName": f"{name}-tls"}],
-                "rules": [{
-                    "host": host,
-                    "http": {
-                        "paths": [{
-                            "path": str(spec.get("pathPrefix", "/")),
-                            "pathType": "Prefix",
-                            "backend": {"service": {"name": name, "port": {"number": svc_ports[0]["port"]}}},
-                        }]
-                    },
-                }],
-            },
-        })
+        docs.append(_render_loadbalancer_ingress(ns, name, spec, labels, svc_ports[0]["port"]))
     return docs
 
 
@@ -1390,6 +1403,31 @@ def _collection_path(api_version, plural, namespace=None):
     return f"{prefix}/{plural}"
 
 
+def _build_tenant_quota_manifest(ns, labels, quota):
+    limits = quota.get("limits", quota) if isinstance(quota, dict) else {}
+    hard = {}
+    if limits.get("vcpu") is not None:
+        hard["requests.cpu"] = str(int(limits["vcpu"]))
+        hard["limits.cpu"] = str(int(limits["vcpu"]))
+    if limits.get("memory_mib") is not None:
+        hard["requests.memory"] = f"{int(limits['memory_mib'])}Mi"
+        hard["limits.memory"] = f"{int(limits['memory_mib'])}Mi"
+    if limits.get("volume_gib") is not None:
+        hard["requests.storage"] = f"{int(limits['volume_gib'])}Gi"
+    if limits.get("resources") is not None:
+        hard["persistentvolumeclaims"] = str(int(limits["resources"]))
+    if limits.get("loadbalancers") is not None:
+        hard["services.loadbalancers"] = str(int(limits["loadbalancers"]))
+    if not hard:
+        return None
+    return {
+        "apiVersion": "v1",
+        "kind": "ResourceQuota",
+        "metadata": {"name": "tenant-quota", "namespace": ns, "labels": labels},
+        "spec": {"hard": hard},
+    }
+
+
 def tenant_namespace_manifests(org_id, project_id, quota=None):
     """Namespace, baseline isolation and optional ResourceQuota every tenant project gets."""
     ns = tenant_namespace(org_id, project_id)
@@ -1448,27 +1486,9 @@ def tenant_namespace_manifests(org_id, project_id, quota=None):
         },
     ]
     if quota:
-        limits = quota.get("limits", quota) if isinstance(quota, dict) else {}
-        hard = {}
-        if limits.get("vcpu") is not None:
-            hard["requests.cpu"] = str(int(limits["vcpu"]))
-            hard["limits.cpu"] = str(int(limits["vcpu"]))
-        if limits.get("memory_mib") is not None:
-            hard["requests.memory"] = f"{int(limits['memory_mib'])}Mi"
-            hard["limits.memory"] = f"{int(limits['memory_mib'])}Mi"
-        if limits.get("volume_gib") is not None:
-            hard["requests.storage"] = f"{int(limits['volume_gib'])}Gi"
-        if limits.get("resources") is not None:
-            hard["persistentvolumeclaims"] = str(int(limits["resources"]))
-        if limits.get("loadbalancers") is not None:
-            hard["services.loadbalancers"] = str(int(limits["loadbalancers"]))
-        if hard:
-            docs.append({
-                "apiVersion": "v1",
-                "kind": "ResourceQuota",
-                "metadata": {"name": "tenant-quota", "namespace": ns, "labels": labels},
-                "spec": {"hard": hard},
-            })
+        quota_doc = _build_tenant_quota_manifest(ns, labels, quota)
+        if quota_doc is not None:
+            docs.append(quota_doc)
     return docs
 
 
