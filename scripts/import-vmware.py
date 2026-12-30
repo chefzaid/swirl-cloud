@@ -362,6 +362,104 @@ def render_kubevirt_migration_manifests(
     return docs
 
 
+def _plan_single_vm(
+    vm: dict,
+    vm_sizes: list[dict],
+    vol_sizes: list[dict],
+    *,
+    namespace: str,
+    vcenter_url: str | None,
+    vcenter_secret_ref: str | None,
+    vcenter_thumbprint: str | None,
+    storage_class: str,
+) -> tuple[dict, list[dict], list[str], list[str]]:
+    mapped = _select_vm_size(vm, vm_sizes)
+    extra_vols = _select_volume_sizes(vm["disks_gib"][1:], vol_sizes)
+    monthly = round(float(mapped["monthlyEur"]) + sum(v["monthlyEur"] for v in extra_vols), 2)
+    mig_fee = MIGRATION_FEE_WINDOWS_EUR if vm["os_family"] == "windows" else MIGRATION_FEE_LINUX_EUR
+
+    vm_blockers: list[str] = []
+    vm_warnings: list[str] = []
+    vm_notes: list[str] = []
+    if vm["has_rdm"]:
+        msg = f"{vm['name']}: Raw Device Mapping (RDM) must be converted to VMDK or iSCSI/Longhorn volume before migration"
+        vm_blockers.append(msg)
+        vm_notes.append(msg)
+    if vm["has_snapshots"]:
+        msg = f"{vm['name']}: consolidate active VMware snapshots in vSphere prior to final VDDK/virt-v2v sync"
+        vm_warnings.append(msg)
+        vm_notes.append(msg)
+    if vm["os_family"] == "windows":
+        vm_notes.append("Windows guest: VirtIO drivers ISO, UEFI+SecureBoot, TPM 2.0, Hyper-V enlightenments, BYOL/SPLA licence check & VSS backup enabled")
+    else:
+        vm_notes.append("Linux guest: VirtIO bus + qemu-guest-agent enabled")
+
+    manifests = render_kubevirt_migration_manifests(
+        vm, mapped, extra_vols, namespace=namespace,
+        vcenter_url=vcenter_url,
+        vcenter_secret_ref=vcenter_secret_ref,
+        vcenter_thumbprint=vcenter_thumbprint,
+        storage_class=storage_class,
+    )
+    planned = {
+        "name": vm["name"],
+        "slug": vm["slug"],
+        "guest_os": vm["guest_os"],
+        "os_family": vm["os_family"],
+        "source_vcpus": vm["vcpus"],
+        "source_memory_mib": vm["memory_mib"],
+        "source_disks_gib": vm["disks_gib"],
+        "target_size": mapped["name"],
+        "extra_volumes": extra_vols,
+        "monthly_hosting_eur": monthly,
+        "fixed_migration_fee_eur": mig_fee,
+        "notes": vm_notes,
+    }
+    return planned, manifests, vm_blockers, vm_warnings
+
+
+def _write_migration_outputs(
+    output_dir: str | pathlib.Path,
+    report: dict,
+    all_manifests: dict[str, list[dict]],
+) -> None:
+    out = pathlib.Path(output_dir)
+    if out.is_symlink():
+        raise VmwareImportError(f"Refusing symlinked output directory: {out}")
+    man_dir = out / "manifests"
+    if man_dir.is_symlink():
+        raise VmwareImportError(f"Refusing symlinked manifests subdirectory: {man_dir}")
+    man_dir.mkdir(parents=True, exist_ok=True)
+    for slug, docs in all_manifests.items():
+        _safe_write_text(
+            man_dir / f"{slug}.yaml",
+            "---\n".join(yaml.safe_dump(d, sort_keys=False) for d in docs),
+        )
+    _safe_write_text(out / "migration-plan.json", json.dumps(report, indent=2, sort_keys=True) + "\n")
+    md_lines = [
+        "# VMware vSphere -> Swirl Cloud KubeVirt Migration Report",
+        "",
+        f"- **Total VMs:** {report['vm_count']} ({report['linux_vm_count']} Linux, {report['windows_vm_count']} Windows)",
+        f"- **Estimated Fixed Monthly Hosting:** EUR {report['monthly_hosting_eur']:.2f}/month",
+        f"- **Fixed-Price Packaged Migration Fee:** EUR {report['fixed_migration_fee_eur']:.2f} (EUR 150/Linux VM, EUR 250/Windows VM)",
+        "",
+        "## Blockers (must resolve before cut-over)",
+    ]
+    md_lines.extend([f"- {b}" for b in report["blockers"]] or ["- None"])
+    md_lines.extend([
+        "",
+        "## VM Mapping",
+        "| VM | OS | Target Size | Monthly EUR | Migration Fee EUR |",
+        "|---|---|---|---:|---:|",
+    ])
+    for v in report["vms"]:
+        md_lines.append(
+            f"| `{_cv_md_cell(v['name'])}` | {_cv_md_cell(v['guest_os'])} ({_cv_md_cell(v['os_family'])}) | `{_cv_md_cell(v['target_size'])}` | "
+            f"{v['monthly_hosting_eur']:.2f} | {v['fixed_migration_fee_eur']:.2f} |"
+        )
+    _safe_write_text(out / "migration-report.md", "\n".join(md_lines) + "\n")
+
+
 def plan_vmware_migration(
     vms: list[dict],
     *,
@@ -390,59 +488,28 @@ def plan_vmware_migration(
     all_manifests: dict[str, list[dict]] = {}
 
     for vm in vms:
-        mapped = _select_vm_size(vm, vm_sizes)
-        extra_vols = _select_volume_sizes(vm["disks_gib"][1:], vol_sizes)
-        monthly = round(float(mapped["monthlyEur"]) + sum(v["monthlyEur"] for v in extra_vols), 2)
-        mig_fee = MIGRATION_FEE_WINDOWS_EUR if vm["os_family"] == "windows" else MIGRATION_FEE_LINUX_EUR
-        total_hosting_eur = round(total_hosting_eur + monthly, 2)
-        total_migration_eur = round(total_migration_eur + mig_fee, 2)
-
-        vm_notes: list[str] = []
-        if vm["has_rdm"]:
-            msg = f"{vm['name']}: Raw Device Mapping (RDM) must be converted to VMDK or iSCSI/Longhorn volume before migration"
-            blockers.append(msg)
-            vm_notes.append(msg)
-        if vm["has_snapshots"]:
-            msg = f"{vm['name']}: consolidate active VMware snapshots in vSphere prior to final VDDK/virt-v2v sync"
-            warnings.append(msg)
-            vm_notes.append(msg)
-        if vm["os_family"] == "windows":
-            vm_notes.append("Windows guest: VirtIO drivers ISO, UEFI+SecureBoot, TPM 2.0, Hyper-V enlightenments, BYOL/SPLA licence check & VSS backup enabled")
-        else:
-            vm_notes.append("Linux guest: VirtIO bus + qemu-guest-agent enabled")
-
-        manifests = render_kubevirt_migration_manifests(
-            vm, mapped, extra_vols, namespace=namespace,
+        planned, manifests, vm_blockers, vm_warnings = _plan_single_vm(
+            vm, vm_sizes, vol_sizes,
+            namespace=namespace,
             vcenter_url=vcenter_url,
             vcenter_secret_ref=vcenter_secret_ref,
             vcenter_thumbprint=vcenter_thumbprint,
             storage_class=storage_class,
         )
+        total_hosting_eur = round(total_hosting_eur + planned["monthly_hosting_eur"], 2)
+        total_migration_eur = round(total_migration_eur + planned["fixed_migration_fee_eur"], 2)
+        blockers.extend(vm_blockers)
+        warnings.extend(vm_warnings)
         all_manifests[vm["slug"]] = manifests
-        planned_vms.append({
-            "name": vm["name"],
-            "slug": vm["slug"],
-            "guest_os": vm["guest_os"],
-            "os_family": vm["os_family"],
-            "source_vcpus": vm["vcpus"],
-            "source_memory_mib": vm["memory_mib"],
-            "source_disks_gib": vm["disks_gib"],
-            "target_size": mapped["name"],
-            "extra_volumes": extra_vols,
-            "monthly_hosting_eur": monthly,
-            "fixed_migration_fee_eur": mig_fee,
-            "notes": vm_notes,
-        })
+        planned_vms.append(planned)
 
-    linux_count = sum(1 for v in planned_vms if v["os_family"] == "linux")
-    win_count = sum(1 for v in planned_vms if v["os_family"] == "windows")
     report = {
         "schemaVersion": 1,
         "currency": cur,
         "namespace": namespace,
         "vm_count": len(planned_vms),
-        "linux_vm_count": linux_count,
-        "windows_vm_count": win_count,
+        "linux_vm_count": sum(1 for v in planned_vms if v["os_family"] == "linux"),
+        "windows_vm_count": sum(1 for v in planned_vms if v["os_family"] == "windows"),
         "monthly_hosting_eur": total_hosting_eur,
         "fixed_migration_fee_eur": total_migration_eur,
         "blockers": blockers,
@@ -451,44 +518,8 @@ def plan_vmware_migration(
     }
     if include_manifests:
         report["manifests"] = all_manifests
-
     if output_dir is not None:
-        out = pathlib.Path(output_dir)
-        if out.is_symlink():
-            raise VmwareImportError(f"Refusing symlinked output directory: {out}")
-        man_dir = out / "manifests"
-        if man_dir.is_symlink():
-            raise VmwareImportError(f"Refusing symlinked manifests subdirectory: {man_dir}")
-        man_dir.mkdir(parents=True, exist_ok=True)
-        for slug, docs in all_manifests.items():
-            _safe_write_text(
-                man_dir / f"{slug}.yaml",
-                "---\n".join(yaml.safe_dump(d, sort_keys=False) for d in docs),
-            )
-        _safe_write_text(out / "migration-plan.json", json.dumps(report, indent=2, sort_keys=True) + "\n")
-        md_lines = [
-            "# VMware vSphere -> Swirl Cloud KubeVirt Migration Report",
-            "",
-            f"- **Total VMs:** {report['vm_count']} ({linux_count} Linux, {win_count} Windows)",
-            f"- **Estimated Fixed Monthly Hosting:** EUR {total_hosting_eur:.2f}/month",
-            f"- **Fixed-Price Packaged Migration Fee:** EUR {total_migration_eur:.2f} (EUR 150/Linux VM, EUR 250/Windows VM)",
-            "",
-            "## Blockers (must resolve before cut-over)",
-        ]
-        md_lines.extend([f"- {b}" for b in blockers] or ["- None"])
-        md_lines.append("")
-        md_lines.append("## VM Mapping")
-        md_lines.append("| VM | OS | Target Size | Monthly EUR | Migration Fee EUR |")
-        md_lines.append("|---|---|---|---:|---:|")
-        _md_cell = _cv_md_cell
-
-        for v in planned_vms:
-            md_lines.append(
-                f"| `{_md_cell(v['name'])}` | {_md_cell(v['guest_os'])} ({_md_cell(v['os_family'])}) | `{_md_cell(v['target_size'])}` | "
-                f"{v['monthly_hosting_eur']:.2f} | {v['fixed_migration_fee_eur']:.2f} |"
-            )
-        _safe_write_text(out / "migration-report.md", "\n".join(md_lines) + "\n")
-
+        _write_migration_outputs(output_dir, report, all_manifests)
     return report
 
 
