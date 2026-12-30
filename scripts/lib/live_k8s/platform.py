@@ -3236,26 +3236,20 @@ class PlatformMixin:
             return {"available": False, "reason": self.disabled_reason, "summary": {}, "tightProbes": []}
         probed = tight_1s = 0
         tight: list[dict[str, Any]] = []
-        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
-            try:
-                raw = self._request("GET", ep)
-            except Exception:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                wname = str(meta.get("name") or "")
-                for c in ((((item.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []):
-                    cname = str(c.get("name") or "")
-                    for ptype in ("livenessProbe", "readinessProbe"):
-                        pr = c.get(ptype)
-                        if not pr:
-                            continue
-                        probed += 1
-                        tsec = int(pr.get("timeoutSeconds") or 1)
-                        if tsec <= 1:
-                            tight_1s += 1
-                            tight.append({"namespace": ns, "workload": f"{kind}/{wname}", "container": cname, "probe": ptype, "timeoutSeconds": tsec})
+        for kind, ns, item in self._iter_apps_workloads(readable_only=False):
+            meta = item.get("metadata") or {}
+            wname = str(meta.get("name") or "")
+            for c in ((((item.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []):
+                cname = str(c.get("name") or "")
+                for ptype in ("livenessProbe", "readinessProbe"):
+                    pr = c.get(ptype)
+                    if not pr:
+                        continue
+                    probed += 1
+                    tsec = int(pr.get("timeoutSeconds") or 1)
+                    if tsec <= 1:
+                        tight_1s += 1
+                        tight.append({"namespace": ns, "workload": f"{kind}/{wname}", "container": cname, "probe": ptype, "timeoutSeconds": tsec})
         return _ok_resp({
             "summary": {
                 "probesAudited": probed,
