@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 import cloud_validation as cv
 
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+DNS_LABEL_RE = cv.DNS_LABEL_RE
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}\Z")
 DURATION_RE = re.compile(r"^[1-9][0-9]{0,3}[smh]\Z")
 RESERVED_PLATFORM_NAMESPACES = frozenset({

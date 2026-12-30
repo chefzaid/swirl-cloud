@@ -17,8 +17,8 @@ import cloud_validation as cv
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VM_IMAGES_PATH = ROOT / "config/vm-images.yaml"
-SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
-HOSTNAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z")
+SHA256_RE = cv.SHA256_RE
+HOSTNAME_RE = cv.DNS_LABEL_RE
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\Z")
 S3_URI_RE = re.compile(r"^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/[^\s\x00-\x1f\x7f]+\Z")
 REGISTRY_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:/_-]{1,200}\Z")

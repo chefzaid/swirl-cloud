@@ -19,6 +19,8 @@ import urllib.parse
 
 BLOCKED_INTERNAL_SUFFIXES = (".svc", ".cluster.local", ".local", ".internal", ".localhost")
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
 CLUSTER_PRIVATE_NETS = (
     ipaddress.ip_network("10.0.0.0/8"),

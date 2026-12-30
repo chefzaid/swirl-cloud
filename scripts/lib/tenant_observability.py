@@ -28,7 +28,7 @@ PROMQL_KEYWORDS = frozenset({
     "bottomk", "topk", "quantile", "limitk", "limit_ratio",
 })
 DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]\Z")
-DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+DNS_NAME_RE = cv.DNS_LABEL_RE
 
 DEFAULT_THRESHOLDS = {
     "vm_cpu_steal_ratio": 0.10,

@@ -17,10 +17,12 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+import cloud_validation as cv
+
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
 _APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\Z")
-_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_NS_RE = cv.DNS_LABEL_RE
 _CHART_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?\Z")
 _RESERVED_PLATFORM_NAMESPACES = frozenset({
     "default", "infra", "corp", "kube-system", "kube-public", "kube-node-lease",

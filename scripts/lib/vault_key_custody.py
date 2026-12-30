@@ -19,7 +19,7 @@ import cloud_validation as cv
 HCL_UNSAFE_RE = re.compile(r'["\\\x00-\x1f\x7f]')
 SAFE_KEY_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}\Z")
 SAFE_MOUNT_RE = re.compile(r"^[A-Za-z0-9._/-]{1,80}\Z")
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+DNS_LABEL_RE = cv.DNS_LABEL_RE
 
 EVIDENCE_SIGNER_KEY = "swirl-evidence-signer"
 EVIDENCE_SIGNER_POLICY_NAME = "swirl-evidence-signer"

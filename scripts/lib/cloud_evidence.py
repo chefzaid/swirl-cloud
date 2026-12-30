@@ -19,9 +19,10 @@ import shutil
 import sqlite3
 
 import cloud_control_plane as cp
+import cloud_validation as cv
 
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+SHA256_RE = cv.SHA256_RE
 MANIFEST_NAME = "MANIFEST.json"
 
 

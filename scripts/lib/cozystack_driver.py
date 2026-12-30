@@ -31,7 +31,7 @@ except ImportError:
     yaml = None
 
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
-DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+DNS_NAME_RE = cv.DNS_LABEL_RE
 RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,63}\Z")
 DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 # Namespace holding one CDI DataSource per catalogue image (config/vm-images.yaml).

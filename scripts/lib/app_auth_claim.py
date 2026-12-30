@@ -6,11 +6,13 @@ from __future__ import annotations
 import re
 from urllib.parse import urlparse
 
+import cloud_validation as cv
+
 ALLOWED_MODES = frozenset({"customer-realm", "dedicated-realm"})
 ALLOWED_PROVIDERS = frozenset({"google", "github", "microsoft", "franceconnect", "proconnect"})
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}\Z")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}\Z")
-NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+NS_RE = cv.DNS_LABEL_RE
 REALM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 RESERVED_NAMESPACES = frozenset({
     "infra", "kube-system", "kube-public", "kube-node-lease", "argocd", "cert-manager", "longhorn-system",

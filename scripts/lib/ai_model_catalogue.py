@@ -11,10 +11,12 @@ try:
 except ImportError:
     yaml = None
 
+import cloud_validation as cv
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AI_MODELS_PATH = ROOT / "config/ai-models.yaml"
-SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+SHA256_RE = cv.SHA256_RE
+DNS_LABEL_RE = cv.DNS_LABEL_RE
 NON_COMMERCIAL_LICENCE_TOKENS = ("-NC", "NONCOMMERCIAL", "NON-COMMERCIAL")
 
 REQUIRED_FIELDS = (

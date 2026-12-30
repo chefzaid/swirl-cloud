@@ -14,8 +14,10 @@ import json
 import re
 from typing import Any
 
+import cloud_validation as cv
+
 _TENANT_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
-_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_NS_RE = cv.DNS_LABEL_RE
 _RESERVED_SLUGS = {"infra", "platform", "kube-system", "kube-public", "kube-node-lease", "default"}
 _RESERVED_PREFIXES = ("kube-", "infra-", "platform-")
 
