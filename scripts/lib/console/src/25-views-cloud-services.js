@@ -732,6 +732,33 @@ function _renderDocsArticleReaderCard(art) {
   return readerCard;
 }
 
+function _renderDocsSectionPills() {
+  return el("div", { class: "filter-pills" },
+    el("button", {
+      class: `filter-pill${!state.docsSection ? " active" : ""}`,
+      type: "button",
+      text: "All Sections",
+      onclick: async () => {
+        state.docsSection = "";
+        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}`).catch(() => ({ articles: [] }));
+        state.docsArticles = res.articles || [];
+        renderView();
+      },
+    }),
+    ...state.docsSections.map((s) => el("button", {
+      class: `filter-pill${state.docsSection === s.id ? " active" : ""}`,
+      type: "button",
+      text: `${s.title} (${s.count})`,
+      onclick: async () => {
+        state.docsSection = s.id;
+        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}&section=${encodeURIComponent(s.id)}`).catch(() => ({ articles: [] }));
+        state.docsArticles = res.articles || [];
+        renderView();
+      },
+    })),
+  );
+}
+
 async function renderDocs(container) {
   container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
   if (!state.docsArticles.length && !state.docsQuery && !state.docsSection) {
@@ -775,31 +802,7 @@ async function renderDocs(container) {
     populateDocsList();
   });
 
-  const secPills = el("div", { class: "filter-pills" },
-    el("button", {
-      class: `filter-pill${!state.docsSection ? " active" : ""}`,
-      type: "button",
-      text: "All Sections",
-      onclick: async () => {
-        state.docsSection = "";
-        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}`).catch(() => ({ articles: [] }));
-        state.docsArticles = res.articles || [];
-        renderView();
-      },
-    }),
-    ...state.docsSections.map((s) => el("button", {
-      class: `filter-pill${state.docsSection === s.id ? " active" : ""}`,
-      type: "button",
-      text: `${s.title} (${s.count})`,
-      onclick: async () => {
-        state.docsSection = s.id;
-        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}&section=${encodeURIComponent(s.id)}`).catch(() => ({ articles: [] }));
-        state.docsArticles = res.articles || [];
-        renderView();
-      },
-    })),
-  );
-  container.appendChild(el("div", { class: "toolbar" }, secPills, searchIn));
+  container.appendChild(el("div", { class: "toolbar" }, _renderDocsSectionPills(), searchIn));
 
   const listCard = cardBox(listTitleEl, listBodyEl);
   if (!state.docsActiveArticle && state.docsArticles.length) {
