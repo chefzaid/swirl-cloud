@@ -19,6 +19,24 @@ TRAEFIK_CRD = "@kubernetescrd"
 PROMETHEUS_RULES = "rules.yaml"
 SYSLOG_CA_FILE = "tls.ca_file"
 
+_INLINE_IMAGE_RE = re.compile(r'''\bimage:\s*['"]([^'"]+)['"]''')
+_PROBE_ENV_VAR_RE = re.compile(r"\$\(([A-Za-z_]\w*)\)", re.ASCII)
+_ILM_CALL_SPLIT_RE = re.compile(r"\bcurl\s|\n")
+_ILM_PUT_RE = re.compile(r'-X PUT\b|"PUT"')
+_ILM_POLICY_PATH_RE = re.compile(r"/_ilm/policy/([\w.-]+)")
+_ILM_LIFECYCLE_NAME_RE = re.compile(r'"index\.lifecycle\.name"\s*:\s*"([^"]+)"')
+_VEX_CHART_RE = re.compile(r"[a-z0-9-]+@\d+\.\d+\.\d+")
+_VEX_IMAGE_RE = re.compile(r"[a-z0-9]+([._/-][a-z0-9]+)*")
+_VEX_VULN_ID_RE = re.compile(r"(CVE-\d{4}-\d{4,}|GHSA(-[a-z0-9]{4}){3}|SUSE-SU-\d{4}:\d+-\d+)")
+_LOWER_SLUG_RE = re.compile(r"[a-z0-9-]+")
+_K8S_LABEL_NAME_RE = re.compile(r"[a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?")
+_TRIVY_KSV_ID_RE = re.compile(r"KSV-\d{4}")
+_TRIVY_ACCEPTED_RECORD_RE = re.compile(r"swirl_cloud:trivy_\w+_accepted")
+_INFRA_TRAEFIK_MW_RE = re.compile(r"infra-(.+)@kubernetescrd")
+_RUNNER_PRIORITY_CLASS_RE = re.compile(r'^\s*priority_class_name = "([^"]+)"', re.M)
+_FLUENT_SECTION_RE = re.compile(r"\[[A-Z]+\]")
+_FLUENT_KV_RE = re.compile(r"(\S+)\s+(\S.*)")
+
 
 def require(condition, message):
     if not condition:
@@ -55,7 +73,7 @@ def images(value):
             if key in {"image", "imageName"} and isinstance(child, str):
                 yield child
             elif key == "expression" and isinstance(child, str):
-                yield from re.findall(r'''\bimage:\s*['"]([^'"]+)['"]''', child)
+                yield from _INLINE_IMAGE_RE.findall(child)
             yield from images(child)
     elif isinstance(value, list):
         for child in value:
@@ -91,7 +109,7 @@ def probe_policy(label, container):
     literal = {env["name"] for env in container.get("env", []) if "value" in env}
     for kind in ("startupProbe", "livenessProbe", "readinessProbe"):
         command = " ".join((container.get(kind) or {}).get("exec", {}).get("command", []))
-        for name in re.findall(r"\$\(([A-Za-z_]\w*)\)", command, re.ASCII):
+        for name in _PROBE_ENV_VAR_RE.findall(command):
             require(name in literal, f"{label}: {kind} expands $({name}) only from a literal env value")
 
 
@@ -343,10 +361,10 @@ def alert_policy(resources):
 def lifecycle_policies(rendered, label):
     """Every Elasticsearch index.lifecycle.name is a policy that a rendered job or init container PUTs."""
     # One curl invocation or script line per call, so a GET or DELETE does not count.
-    calls = re.split(r"\bcurl\s|\n", rendered.replace("\\\n", " "))
-    stored = {name for call in calls if re.search(r'-X PUT\b|"PUT"', call)
-              for name in re.findall(r"/_ilm/policy/([\w.-]+)", call)}
-    named = set(re.findall(r'"index\.lifecycle\.name"\s*:\s*"([^"]+)"', rendered))
+    calls = _ILM_CALL_SPLIT_RE.split(rendered.replace("\\\n", " "))
+    stored = {name for call in calls if _ILM_PUT_RE.search(call)
+              for name in _ILM_POLICY_PATH_RE.findall(call)}
+    named = set(_ILM_LIFECYCLE_NAME_RE.findall(rendered))
     require(named, f"{label}: no index.lifecycle.name found; update the lifecycle policy check")
     require(named <= stored, f"{label}: lifecycle policies never stored: {', '.join(sorted(named - stored))}")
 
@@ -361,15 +379,15 @@ def vulnerability_exceptions():
         label = f"{path.relative_to(ROOT)} entry {number}"
         fields = {"image", "vulnerability", "owner", "triaged", "expires", "reason", "status"}
         require(fields <= set(entry) <= fields | {"justification", "chart"}, f"{label}: unexpected fields")
-        require("chart" not in entry or re.fullmatch(r"[a-z0-9-]+@\d+\.\d+\.\d+", str(entry["chart"])),
+        require("chart" not in entry or _VEX_CHART_RE.fullmatch(str(entry["chart"])),
                 f"{label}: chart is <chart>@<version>, the chart whose default image was triaged")
         require(entry["status"] in ("not_affected", "affected"), f"{label}: status must be not_affected or affected")
         require((entry["status"] == "not_affected") == (entry.get("justification") in VEX_JUSTIFICATIONS),
                 f"{label}: not_affected needs an OpenVEX justification, affected takes none")
-        require(re.fullmatch(r"[a-z0-9]+([._/-][a-z0-9]+)*", str(entry["image"])),
+        require(_VEX_IMAGE_RE.fullmatch(str(entry["image"])),
                 f"{label}: image is a repository without registry, tag or digest")
         # Trivy reports SUSE base-image findings under the SUSE advisory's ID.
-        require(re.fullmatch(r"(CVE-\d{4}-\d{4,}|GHSA(-[a-z0-9]{4}){3}|SUSE-SU-\d{4}:\d+-\d+)", str(entry["vulnerability"])),
+        require(_VEX_VULN_ID_RE.fullmatch(str(entry["vulnerability"])),
                 f"{label}: vulnerability must be one CVE, GHSA or SUSE advisory ID")
         require(str(entry["owner"]).strip() and str(entry["reason"]).strip(), f"{label}: owner and reason are required")
         require(all(isinstance(entry[key], str) for key in ("triaged", "expires")), f"{label}: quote the dates")
@@ -418,7 +436,7 @@ def configuration_exceptions():
             require(entry.get("namespace") == "*" and entry.get("names") == [".+"]
                     and set(entry.get("checks") or []) <= RULE_WIDE_CHECKS and entry.get("checks"),
                     f"{label}: a rule-wide entry has namespace \"*\", names [\".+\"] and only {', '.join(sorted(RULE_WIDE_CHECKS))}")
-        require(re.fullmatch(r"[a-z0-9-]+", str(entry["id"])) and entry["id"] not in ids, f"{label}: id must be unique, lower case")
+        require(_LOWER_SLUG_RE.fullmatch(str(entry["id"])) and entry["id"] not in ids, f"{label}: id must be unique, lower case")
         ids.add(entry["id"])
         require(entry["names"] and all(isinstance(n, str) and n for n in entry["names"]), f"{label}: names are required")
         for name in entry["names"]:
@@ -426,12 +444,12 @@ def configuration_exceptions():
             re.compile(name)
         if cluster:
             for name in entry["names"]:
-                if not re.fullmatch(r"[a-z0-9]([-a-z0-9.]{0,61}[a-z0-9])?", name):
+                if not _K8S_LABEL_NAME_RE.fullmatch(name):
                     require(name in reports, f"{label}: {name} needs its report name under reports")
                     used.add(name)
         else:
-            require(rule_wide or re.fullmatch(r"[a-z0-9-]+", str(entry["namespace"])), f"{label}: one namespace")
-            require(entry["checks"] and all(re.fullmatch(r"KSV-\d{4}", str(c)) for c in entry["checks"]),
+            require(rule_wide or _LOWER_SLUG_RE.fullmatch(str(entry["namespace"])), f"{label}: one namespace")
+            require(entry["checks"] and all(_TRIVY_KSV_ID_RE.fullmatch(str(c)) for c in entry["checks"]),
                     f"{label}: checks are Trivy IDs, KSV-NNNN")
             require(len(set(entry["checks"])) == len(entry["checks"]), f"{label}: duplicate checks")
         require(str(entry["owner"]).strip() and len(str(entry["reason"]).strip()) >= 40, f"{label}: owner and a reason are required")
@@ -461,7 +479,7 @@ def prometheus_config(runtime, stage, label=None):
                 if rule.get("record") == "swirl_cloud:vulnerability_exception"]
     require(len(recorded) == len(exceptions), "rendered rules miss vulnerability exceptions")
     accepted = [rule for group in yaml.safe_load(config[PROMETHEUS_RULES])["groups"] for rule in group["rules"]
-                if re.fullmatch(r"swirl_cloud:trivy_\w+_accepted", rule.get("record", ""))]
+                if _TRIVY_ACCEPTED_RECORD_RE.fullmatch(rule.get("record", ""))]
     require(len(accepted) == len(configuration_exceptions()), "rendered rules miss configuration exceptions")
     for path in sorted((ROOT / "tests/prometheus").glob("*.yaml")):
         if path.name.startswith("compliance-checks") and label is not None and label not in COMPLIANCE_CHECK_PROFILES:
@@ -501,7 +519,7 @@ def entry_point_middlewares(profile, values, defined):
     """Every middleware an entry point names is defined in the values' extraObjects."""
     for entry, port in (values.get("ports") or {}).items():
         for middleware in ((port or {}).get("http") or {}).get("middlewares") or []:
-            name = re.fullmatch(r"infra-(.+)@kubernetescrd", middleware)
+            name = _INFRA_TRAEFIK_MW_RE.fullmatch(middleware)
             require(name and name[1] in defined, f"{profile}: entry point {entry} uses undefined middleware {middleware}")
 
 
@@ -561,7 +579,7 @@ def runner_priority(resources):
     for doc in resources:
         for name, content in (doc.get("data") or {}).items() if doc["kind"] == "ConfigMap" else ():
             if name.endswith(".toml") and "[runners.kubernetes]" in str(content):
-                named = re.findall(r'^\s*priority_class_name = "([^"]+)"', content, re.M)
+                named = _RUNNER_PRIORITY_CLASS_RE.findall(content)
                 require(named and set(named) <= classes,
                         f"ConfigMap {doc['metadata']['name']}: runners need priority_class_name of a rendered PriorityClass")
 
@@ -620,10 +638,10 @@ def fluent_bit_sections(text):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if re.fullmatch(r"\[[A-Z]+\]", stripped):
+        if _FLUENT_SECTION_RE.fullmatch(stripped):
             sections.append((stripped[1:-1], {}))
             continue
-        pair = re.fullmatch(r"(\S+)\s+(\S.*)", stripped)
+        pair = _FLUENT_KV_RE.fullmatch(stripped)
         require(pair and sections and line.startswith("    "), f"Fluent Bit configuration line {number} does not parse: {line!r}")
         sections[-1][1][pair[1].lower()] = pair[2]
     return sections
