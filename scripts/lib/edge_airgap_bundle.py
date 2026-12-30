@@ -130,6 +130,64 @@ def build_airgap_transfer_bundle(
     }
 
 
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _verify_airgap_signature(
+    mpath: pathlib.Path,
+    allowed_signers_file: str | pathlib.Path,
+    signer_identity: str,
+    namespace: str,
+) -> list[str]:
+    sig_path = mpath.with_suffix(".json.sig")
+    if (
+        str(allowed_signers_file).startswith("-")
+        or str(sig_path).startswith("-")
+        or not _SAFE_ARG_RE.fullmatch(str(signer_identity or ""))
+        or not _SAFE_ARG_RE.fullmatch(str(namespace or ""))
+    ):
+        return ["Invalid ssh-keygen allowed_signers_file, signer_identity, or namespace"]
+    if sig_path.is_symlink() or not sig_path.is_file():
+        return [f"Missing or invalid Ed25519 signature file: {sig_path}"]
+    with mpath.open("rb") as fh:
+        try:
+            res = subprocess.run(
+                [
+                    "ssh-keygen", "-Y", "verify",
+                    "-f", str(allowed_signers_file),
+                    "-I", signer_identity,
+                    "-n", namespace,
+                    "-s", str(sig_path),
+                ],
+                stdin=fh, capture_output=True, text=True, check=False, timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            return ["Ed25519 signature verification timed out after 30s"]
+    if res.returncode != 0:
+        return [f"Ed25519 signature verification failed: {res.stderr.strip()}"]
+    return []
+
+
+def _verify_airgap_feed_artifact(adir: pathlib.Path, adir_root: pathlib.Path, feed_name: str, meta) -> str | None:
+    fname = str((meta or {}).get("filename") or "")
+    if not fname or pathlib.Path(fname).name != fname or fname in (".", ".."):
+        return f"Invalid feed filename for {feed_name}: {fname!r}"
+    raw_path = adir / fname
+    if raw_path.is_symlink():
+        return f"Refusing symlink artifact for {feed_name}: {fname!r}"
+    fpath = raw_path.resolve()
+    if fpath.parent != adir_root:
+        return f"Path traversal detected for {feed_name}: {fname!r}"
+    if not fpath.is_file():
+        return f"Missing feed artifact for {feed_name}: {fname}"
+    expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
+    if not isinstance(expected_sha, str) or not _SHA256_HEX_RE.fullmatch(expected_sha):
+        return f"Invalid SHA-256 digest in manifest for {feed_name} ({fname})"
+    if not hmac.compare_digest(_sha256_file(fpath), expected_sha):
+        return f"SHA-256 mismatch for {feed_name} ({fname}): tamper detected"
+    return None
+
+
 def verify_airgap_transfer_bundle(
     *,
     manifest_path: str | pathlib.Path,
@@ -148,34 +206,7 @@ def verify_airgap_transfer_bundle(
         return False, [f"Artifacts directory not found or invalid: {adir}"]
 
     if allowed_signers_file is not None:
-        sig_path = mpath.with_suffix(".json.sig")
-        if (
-            str(allowed_signers_file).startswith("-")
-            or str(sig_path).startswith("-")
-            or not _SAFE_ARG_RE.fullmatch(str(signer_identity or ""))
-            or not _SAFE_ARG_RE.fullmatch(str(namespace or ""))
-        ):
-            errors.append("Invalid ssh-keygen allowed_signers_file, signer_identity, or namespace")
-        elif sig_path.is_symlink() or not sig_path.is_file():
-            errors.append(f"Missing or invalid Ed25519 signature file: {sig_path}")
-        else:
-            with mpath.open("rb") as fh:
-                try:
-                    res = subprocess.run(
-                        [
-                            "ssh-keygen", "-Y", "verify",
-                            "-f", str(allowed_signers_file),
-                            "-I", signer_identity,
-                            "-n", namespace,
-                            "-s", str(sig_path),
-                        ],
-                        stdin=fh, capture_output=True, text=True, check=False, timeout=30,
-                    )
-                except subprocess.TimeoutExpired:
-                    errors.append("Ed25519 signature verification timed out after 30s")
-                    res = None
-            if res is not None and res.returncode != 0:
-                errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
+        errors.extend(_verify_airgap_signature(mpath, allowed_signers_file, signer_identity, namespace))
 
     try:
         manifest = json.loads(mpath.read_text(encoding="utf-8"))
@@ -192,28 +223,9 @@ def verify_airgap_transfer_bundle(
 
     adir_root = adir.resolve()
     for feed_name, meta in sorted(feeds.items()):
-        fname = str((meta or {}).get("filename") or "")
-        if not fname or pathlib.Path(fname).name != fname or fname in (".", ".."):
-            errors.append(f"Invalid feed filename for {feed_name}: {fname!r}")
-            continue
-        raw_path = adir / fname
-        if raw_path.is_symlink():
-            errors.append(f"Refusing symlink artifact for {feed_name}: {fname!r}")
-            continue
-        fpath = raw_path.resolve()
-        if fpath.parent != adir_root:
-            errors.append(f"Path traversal detected for {feed_name}: {fname!r}")
-            continue
-        if not fpath.is_file():
-            errors.append(f"Missing feed artifact for {feed_name}: {fname}")
-            continue
-        expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
-        if not isinstance(expected_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
-            errors.append(f"Invalid SHA-256 digest in manifest for {feed_name} ({fname})")
-            continue
-        actual_sha = _sha256_file(fpath)
-        if not hmac.compare_digest(actual_sha, expected_sha):
-            errors.append(f"SHA-256 mismatch for {feed_name} ({fname}): tamper detected")
+        err = _verify_airgap_feed_artifact(adir, adir_root, feed_name, meta)
+        if err is not None:
+            errors.append(err)
 
     return len(errors) == 0, errors
 
