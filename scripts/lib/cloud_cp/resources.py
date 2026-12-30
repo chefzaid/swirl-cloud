@@ -245,6 +245,41 @@ class ResourcesMixin:
             self.conn.execute("ROLLBACK")
             raise
 
+    def _check_resize_quotas(self, before, old_fp, new_fp, new_price):
+        quota = self.get_quota(before["org_id"], before["project_id"])
+        for key in ("vcpu", "memory_mib", "volume_gib", "bucket_gib"):
+            delta = new_fp[key] - old_fp[key]
+            if quota["used"][key] + delta > quota["limits"][key]:
+                raise QuotaExceededError(
+                    f"Resize exceeds quota for {key}: used={quota['used'][key]} + delta={delta} > limit={quota['limits'][key]}"
+                )
+        price_delta = round(new_price - float(before["monthly_eur"]), 2)
+        if quota["used"]["monthly_eur"] + price_delta > quota["limits"]["monthly_ceiling_eur"]:
+            raise QuotaExceededError(
+                f"Resize exceeds monthly ceiling: {quota['used']['monthly_eur'] + price_delta:.2f} > "
+                f"{quota['limits']['monthly_ceiling_eur']:.2f} EUR"
+            )
+
+    def _select_resize_host(self, before, old_entry, new_entry):
+        host_id = before["host_id"]
+        if not host_id:
+            return host_id
+        usage = self._host_usage_map()
+        old_demand = cloud_placement.effective_demand(before["kind"], old_entry, before["spec"])
+        new_demand = cloud_placement.effective_demand(before["kind"], new_entry, before["spec"])
+        if host_id in usage:
+            usage[host_id]["vcpu"] = max(0.0, round(usage[host_id]["vcpu"] - old_demand["vcpu"], 4))
+            usage[host_id]["memory_mib"] = max(0, usage[host_id]["memory_mib"] - old_demand["memory_mib"])
+            usage[host_id]["disk_gib"] = max(0, usage[host_id]["disk_gib"] - old_demand["disk_gib"])
+        region_hosts = [dict(h) for h in self.conn.execute(
+            "SELECT * FROM hosts WHERE region=? ORDER BY name ASC", (before["region"],)
+        ).fetchall()]
+        chosen = cloud_placement.select_host(
+            region_hosts, usage, region=before["region"],
+            arch=before["spec"].get("arch", "x86_64"), demand=new_demand,
+        )
+        return chosen["id"]
+
     def resize_resource(self, resource_id, new_size, *, actor="system", role="developer",
                         tag_scope=None, allowed_actions=None, now=None):
         """Resize a resource atomically: checks non-shrinking disk, quota/ceiling delta, host capacity and splits metering."""
@@ -269,38 +304,8 @@ class ResourcesMixin:
 
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            quota = self.get_quota(before["org_id"], before["project_id"])
-            for key in ("vcpu", "memory_mib", "volume_gib", "bucket_gib"):
-                delta = new_fp[key] - old_fp[key]
-                if quota["used"][key] + delta > quota["limits"][key]:
-                    raise QuotaExceededError(
-                        f"Resize exceeds quota for {key}: used={quota['used'][key]} + delta={delta} > limit={quota['limits'][key]}"
-                    )
-            price_delta = round(new_price - float(before["monthly_eur"]), 2)
-            if quota["used"]["monthly_eur"] + price_delta > quota["limits"]["monthly_ceiling_eur"]:
-                raise QuotaExceededError(
-                    f"Resize exceeds monthly ceiling: {quota['used']['monthly_eur'] + price_delta:.2f} > "
-                    f"{quota['limits']['monthly_ceiling_eur']:.2f} EUR"
-                )
-
-            host_id = before["host_id"]
-            if host_id:
-                usage = self._host_usage_map()
-                old_demand = cloud_placement.effective_demand(before["kind"], old_entry, before["spec"])
-                new_demand = cloud_placement.effective_demand(before["kind"], new_entry, before["spec"])
-                if host_id in usage:
-                    usage[host_id]["vcpu"] = max(0.0, round(usage[host_id]["vcpu"] - old_demand["vcpu"], 4))
-                    usage[host_id]["memory_mib"] = max(0, usage[host_id]["memory_mib"] - old_demand["memory_mib"])
-                    usage[host_id]["disk_gib"] = max(0, usage[host_id]["disk_gib"] - old_demand["disk_gib"])
-                region_hosts = [dict(h) for h in self.conn.execute(
-                    "SELECT * FROM hosts WHERE region=? ORDER BY name ASC", (before["region"],)
-                ).fetchall()]
-                chosen = cloud_placement.select_host(
-                    region_hosts, usage, region=before["region"],
-                    arch=before["spec"].get("arch", "x86_64"), demand=new_demand,
-                )
-                host_id = chosen["id"]
-
+            self._check_resize_quotas(before, old_fp, new_fp, new_price)
+            host_id = self._select_resize_host(before, old_entry, new_entry)
             self.conn.execute(
                 "UPDATE resources SET size=?, monthly_eur=?, host_id=?, actual_state='resizing', updated_at=? WHERE id=?",
                 (new_entry["name"], new_price, host_id, ts, resource_id),
