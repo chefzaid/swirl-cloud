@@ -979,44 +979,416 @@ async function renderOrgExit(container) {
 }
 
 /* ---------- Hierarchical Config, Write-Only Secrets & Webhooks Studio ---------- */
+function _openConfigMapAuditModal() {
+  openAsyncAuditModal(
+    "Live ConfigMap Size & Secret-Leak Hygiene Audit",
+    "Scanning ConfigMap etcd footprints (1 MiB ceiling) and secret-like key names…",
+    "/v1/live/configmaps/audit",
+    (cSlot, res) => {
+      const smC = res.summary || {};
+      const cms = res.largestConfigMaps || [];
+      const susp = res.suspiciousKeys || [];
+      cSlot.appendChild(kpiRow(
+        kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
+        kpiCard("etcd Size Watch (>500 KiB)", String((smC.over500KiB || 0) + (smC.over750KiB || 0)), `${smC.over750KiB || 0} critical (>750 KiB)`),
+        kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
+      ));
+      if (susp.length) {
+        cSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.` }));
+        cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, cellMono(s.configMap), cellMono(s.key, true)])));
+      }
+      cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Largest ConfigMaps (vs 1,024 KiB etcd limit)" }));
+      cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
+        cellMonoMd(`${c.namespace}/${c.name}`, true),
+        String(c.keysCount),
+        cellMono(`${c.sizeKiB} KiB`),
+        `${c.etcdLimitPct}%`,
+        cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err")),
+      ])));
+    },
+  );
+}
+
+function _renderLiveVaultKvCard(slot, envVal, appVal) {
+  const vAppIn = el("input", { type: "text", value: appVal || state.project || "shop", placeholder: "app slug (e.g. shop)" });
+  const vEnvSel = el("select", null, ...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null })));
+  const vSubIn = el("input", { type: "text", value: "app", placeholder: "subpath (default: app)" });
+  const vKeyIn = el("input", { type: "text", placeholder: "SECRET_KEY_NAME" });
+  const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
+  const vDotenvIn = el("textarea", { rows: "2", placeholder: "KEY_A=value1\nKEY_B=value2" });
+  const vErr = el("div");
+  const vMetaSlot = el("div", { class: "card-sub", style: "margin:8px 0", text: "Click Load Vault Metadata to inspect current version & managed key names (values are never readable)." });
+  const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
+
+  const loadVaultMeta = async () => {
+    vErr.textContent = "";
+    vMetaSlot.textContent = "Querying live HashiCorp Vault metadata…";
+    try {
+      const a = vAppIn.value.trim();
+      const e = vEnvSel.value;
+      const s = vSubIn.value.trim() || "app";
+      const res = await apiGet(`${vaultUrl()}?subkey=${encodeURIComponent(s)}`);
+      const m = res.metadata || {};
+      vMetaSlot.textContent = "";
+      if (!m.exists) {
+        vMetaSlot.appendChild(callout(`Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.`));
+      } else {
+        vMetaSlot.appendChild(el("div", { class: "callout ok" },
+          cellStrong(`LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}`),
+          el("div", { text: `Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)` }),
+          el("div", { style: "margin-top:4px", text: `Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}` }),
+        ));
+      }
+    } catch (err) { vMetaSlot.textContent = ""; vErr.appendChild(renderActionableError(err)); }
+  };
+
+  slot.appendChild(cardBox(
+    cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
+    vErr,
+    formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), el("div", { class: "field", style: "justify-content:flex-end" }, btnSm("Load Vault Metadata", loadVaultMeta))),
+    vMetaSlot,
+    formRow(formField("Secret Key Name", vKeyIn), formField("Secret Value (Write-Only)", vValIn)),
+    el("div", { class: "toolbar" },
+      btnSm("Write / Patch Key to Live Vault", async () => {
+        vErr.textContent = "";
+        try {
+          const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", secrets: { [vKeyIn.value.trim()]: vValIn.value }, patch: true });
+          vValIn.value = "";
+          vKeyIn.value = "";
+          toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok");
+          loadVaultMeta();
+        } catch (e) { vErr.appendChild(renderActionableError(e)); }
+      }, "btn btn-primary btn-sm"),
+      btn("Delete Vault Subpath", () => {
+        const sub = vSubIn.value.trim() || "app";
+        const pathLabel = `apps/${vAppIn.value.trim()}/${vEnvSel.value}/${sub}`;
+        openModal(`Delete Vault Secret Path — ${pathLabel}`, el("div", null, callout(`This permanently deletes Vault KV v2 metadata and all versions at secret/${pathLabel}.`, "warn")), [
+          btn(t("cancel"), closeModal),
+          btn("Confirm Delete in Live Vault", async () => {
+            closeModal();
+            try {
+              await apiRequest("DELETE", `${vaultUrl()}/${encodeURIComponent(sub)}`);
+              toast(`Deleted Vault path secret/${pathLabel}`, "warn");
+              loadVaultMeta();
+            } catch (e) { vErr.appendChild(renderActionableError(e)); }
+          }, "btn btn-danger"),
+        ]);
+      }, "btn btn-sm btn-danger"),
+    ),
+    el("details", { style: "margin-top:8px" },
+      el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk write .env secrets directly into Live Vault" }),
+      el("div", { style: "margin-top:8px" },
+        vDotenvIn,
+        el("button", {
+          class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Write .env Lines to Vault",
+          onclick: async () => {
+            vErr.textContent = "";
+            try {
+              const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", dotenv_text: vDotenvIn.value, patch: true });
+              vDotenvIn.value = "";
+              toast(`Wrote ${r.writtenKeys.length} secret(s) to Vault ${r.path} (v${r.version})`, "ok");
+              loadVaultMeta();
+            } catch (e) { vErr.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
+    ),
+  ));
+}
+
+function _openLiveConfigMapModal(cm, onChanged) {
+  const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
+  const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
+  const diffPre = el("pre", { class: "code-box", style: "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px" });
+  const cmErr = el("div");
+  function paintDiff() {
+    const k = keySel.value.trim();
+    if (!k) { diffPre.textContent = "# Enter a key name to preview the change"; return; }
+    const existed = Boolean(cm.data && Object.prototype.hasOwnProperty.call(cm.data, k));
+    const oldVal = existed ? String(cm.data[k] || "") : "";
+    const secWarn = /(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)/i.test(k);
+    diffPre.textContent = [
+      `# Diff preview for ${cm.namespace}/${cm.name} [${k}]`,
+      secWarn ? "! WARNING: Key name resembles a secret and will be blocked by the server (use Vault KV v2)." : "",
+      existed ? `- ${k} = ${oldVal.slice(0, 140)}` : `# (new key ${k})`,
+      `+ ${k} = ${valIn.value.slice(0, 140)}`,
+    ].filter(Boolean).join("\n");
+  }
+  keySel.addEventListener("input", paintDiff);
+  valIn.addEventListener("input", paintDiff);
+  paintDiff();
+  const cmPatchUrl = `/v1/live/configmaps/${encodeURIComponent(cm.namespace)}/${encodeURIComponent(cm.name)}`;
+  const previewTbl = buildTable(["Key", "Current Value (Click to edit)"], (cm.keys || []).map((k) => [
+    cellMono(k, true),
+    btnSm(String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)", () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); }),
+  ]));
+  openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, el("div", null,
+    cmErr,
+    el("div", { class: "callout info", style: "margin-bottom:10px", text: "Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above)." }),
+    el("div", { style: "max-height:200px;overflow:auto;margin-bottom:10px" }, previewTbl),
+    formField("Key Name", keySel),
+    formField("New Value", valIn),
+    diffPre,
+  ), [
+    btn(t("close"), closeModal),
+    btn("Delete Key", async () => {
+      cmErr.textContent = "";
+      const k = keySel.value.trim();
+      if (!k) return;
+      try {
+        const r = await apiRequest("PATCH", cmPatchUrl, { data: { [k]: null } });
+        closeModal();
+        toast(`Deleted key ${k} from ${r.namespace}/${r.name}`, "warn");
+        onChanged();
+      } catch (e) { cmErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-danger"),
+    btn("Save Non-Secret Key Live", async () => {
+      cmErr.textContent = "";
+      const k = keySel.value.trim();
+      if (!k) return;
+      try {
+        const r = await apiRequest("PATCH", cmPatchUrl, { data: { [k]: valIn.value } });
+        closeModal();
+        toast(`Patched live ConfigMap ${r.namespace}/${r.name} (${r.updatedKeys.join(", ")})`, "ok");
+        onChanged();
+      } catch (e) { cmErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+async function _openConfigMapDriftModal() {
+  const holder = cardSub("Comparing non-secret ConfigMap keys and values across apps-int, apps-uat, apps (prod), and corp…");
+  let cachedDiff = null;
+  openModal("Live Multi-Environment ConfigMap Drift Matrix (INT / UAT / PROD)", holder, [
+    btnSm("Export Drift CSV", () => {
+      if (!cachedDiff) return;
+      const rows = [];
+      for (const f of (cachedDiff.families || [])) {
+        for (const d of (f.diffs || [])) {
+          rows.push([f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""]);
+        }
+      }
+      downloadCsv("swirl-configmap-drift.csv", ["Family", "Envs", "Key", "DiffKind", "MissingIn", "INT", "UAT", "PROD"], rows);
+    }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const df = await apiGet("/v1/live/configmaps/diff");
+    cachedDiff = df;
+    const sm = df.summary || {};
+    const fams = df.families || [];
+    holder.textContent = "";
+    holder.appendChild(kpiRow(
+      kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`),
+      kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`),
+      kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"),
+      kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
+    ));
+    holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
+      cellMono(f.family, true),
+      cellMono((f.environments || []).join(" · ")),
+      cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
+      `${f.inSyncKeys} / ${f.totalKeys}`,
+      (f.diffs || []).length ? el("details", null,
+        el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
+        el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
+          cellMonoSm(d.key, true),
+          cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
+          el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
+            d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
+            ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
+          ),
+        ]))),
+      ) : cellPill("Clean", "ok"),
+    ])) : cardSub("No application ConfigMaps found."));
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(callout(e.message || "Failed to diff ConfigMaps", "err"));
+  }
+}
+
+async function _renderLiveAppConfigMapsCard(slot, onChanged) {
+  const cmRes = await apiGet("/v1/live/configmaps").catch(() => ({ available: false, configMaps: [] }));
+  if (!cmRes || !cmRes.available) return;
+  const cms = cmRes.configMaps || [];
+  const cmNsSet = Array.from(new Set(cms.map((c) => c.namespace))).sort();
+  const cmNsSel = el("select", { style: "max-width:160px" }, optEl("", `All app namespaces (${cms.length})`), ...cmNsSet.map((n) => optEl(n, n)));
+  const cmSlot = el("div");
+  function paintCms() {
+    const nf = cmNsSel.value;
+    const rows = cms.filter((c) => !nf || c.namespace === nf);
+    cmSlot.textContent = "";
+    cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
+      cellPill(c.namespace, "muted"),
+      cellMono(c.name, true),
+      el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, (c.keys || []).slice(0, 6).map((k) => el("span", { class: "pill pill-info mono", text: k }))),
+      btnSm("Inspect / Edit", () => _openLiveConfigMapModal(c, onChanged)),
+    ])) : cardSub("No application ConfigMaps found in this namespace."));
+  }
+  cmNsSel.addEventListener("change", paintCms);
+  paintCms();
+  slot.appendChild(cardBox(
+    cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", pageActions(
+      cmNsSel,
+      btnSm("Env Drift Diff", _openConfigMapDriftModal, "btn btn-sm btn-primary"),
+      btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))),
+    )),
+    cmSlot,
+  ));
+}
+
+function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, onChanged) {
+  const cErr = el("div");
+  const scopeSel = el("select", null,
+    optEl("project", "project (all envs)"),
+    el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }),
+    optEl("application", "application (overrides env)"),
+  );
+  const envIn = el("input", { type: "text", value: envVal, placeholder: "int / uat / prod" });
+  const appIn = el("input", { type: "text", value: appVal, placeholder: "app name (for application scope)" });
+  const keyIn = el("input", { type: "text", placeholder: "UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)" });
+  const valIn = el("input", { type: "text", placeholder: "Value (auto-masked if secret)" });
+  const secCb = el("input", { type: "checkbox" });
+  const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
+
+  slot.appendChild(cardBox(
+    cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
+    cErr,
+    formRow(formField("Scope", scopeSel), formField("Environment", envIn), formField("App (if app scope)", appIn)),
+    formRow(formField("Key (UPPER_SNAKE_CASE)", keyIn), formField("Value", valIn)),
+    el("div", { class: "toolbar" },
+      el("label", { class: "check-row" }, secCb, el("span", { text: "Write-only secret (stored as SHA-256 only, never shown again)" })),
+      btnSm("Save Config Entry", async () => {
+        cErr.textContent = "";
+        try {
+          await apiRequest("POST", `${scopeBase()}/config`, { scope: scopeSel.value, env: envIn.value.trim(), app: appIn.value.trim(), key: keyIn.value.trim(), value: valIn.value, is_secret: secCb.checked });
+          toast(`Saved ${keyIn.value.trim()}`, "ok");
+          onChanged();
+        } catch (e) { cErr.appendChild(renderActionableError(e)); }
+      }, "btn btn-primary btn-sm"),
+    ),
+    el("details", { style: "margin-bottom:12px" },
+      el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk import .env snippet into selected scope" }),
+      el("div", { style: "margin-top:8px" },
+        dotenvIn,
+        el("button", {
+          class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Import .env Lines",
+          onclick: async () => {
+            cErr.textContent = "";
+            try {
+              const res = await apiRequest("POST", `${scopeBase()}/config`, { dotenv_text: dotenvIn.value, scope: scopeSel.value, env: envIn.value.trim() || envVal, app: appIn.value.trim() });
+              toast(`Imported ${res.count} entries`, "ok");
+              onChanged();
+            } catch (e) { cErr.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
+    ),
+    (cfg.resolved || []).length ? buildTable(["Key", "Effective Value", "Winning Scope", "Type", "Updated By", "Action"], cfg.resolved.map((e) => [
+      cellMono(e.key),
+      cellMono(e.value),
+      cellPill(`${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}`),
+      cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"),
+      e.updated_by,
+      btn(t("delete"), async () => {
+        try {
+          await apiRequest("DELETE", `${scopeBase()}/config/${encodeURIComponent(e.id)}`);
+          toast(`Deleted ${e.key}`, "warn");
+          onChanged();
+        } catch (err) { toast(err.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ])) : cardSub("No config keys or write-only secrets set for this project yet."),
+  ));
+}
+
+function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
+  const wErr = el("div");
+  const wNameIn = el("input", { type: "text", value: "chat-deploys" });
+  const wUrlIn = el("input", { type: "text", value: "https://hooks.example.eu/swirl-deploys" });
+  const wSecIn = el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" });
+  const items = wh.items || [];
+  slot.appendChild(cardBox(
+    cardHeader(`Signed HMAC-SHA256 Deployment Webhooks (${items.length})`, null, cellPill("Anti-SSRF · X-Swirl-Signature-256", "ok")),
+    wErr,
+    formRow(formField("Webhook Name", wNameIn), formField("HTTPS Destination URL", wUrlIn), formField("HMAC Signing Secret (>=16 chars)", wSecIn)),
+    btnSm("Add Deployment Webhook", async () => {
+      wErr.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/webhooks`, { name: wNameIn.value.trim(), url: wUrlIn.value.trim(), secret: wSecIn.value, environments: ["int", "uat", "prod"] });
+        toast(`Added webhook ${wNameIn.value.trim()}`, "ok");
+        onChanged();
+      } catch (e) { wErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary btn-sm"),
+    items.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"], items.map((w) => {
+      const whBase = `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`;
+      return [
+        cellStrong(w.name),
+        cellMono(w.url),
+        `${(w.events || []).length} events`,
+        cellMono(`${w.secret_sha256_prefix}...`),
+        pageActions(
+          btnSm("Dry-Run Preview", async () => {
+            try {
+              const p = await apiRequest("POST", `${whBase}/test`, {});
+              openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [
+                btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")),
+                btn(t("close"), closeModal),
+              ]);
+            } catch (e) { toast(e.message, "err"); }
+          }),
+          btnSm("Send Live POST", async () => {
+            try {
+              const res = await apiRequest("POST", `${whBase}/test`, { live: true });
+              const d = res.delivery || {};
+              toast(d.ok ? `Delivered HTTP ${d.http_status} in ${d.duration_ms}ms` : `Delivery failed (HTTP ${d.http_status}): ${d.error}`, d.ok ? "ok" : "warn");
+              openModal(`Live Webhook Delivery Result: ${w.name}`, codeBox(JSON.stringify(d, null, 2)), [btn(t("close"), closeModal)]);
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-primary"),
+          btnSm("Deliveries", async () => {
+            try {
+              const rows = (await apiGet(`${whBase}/deliveries`)).items || [];
+              openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
+                ["Time", "Event", "Status", "Latency", "Error"],
+                rows.map((d) => [formatDate(d.created_at), cellMono(d.event), el("span", { class: `pill ${d.ok ? "pill-ok" : "pill-err"}`, text: d.http_status ? `HTTP ${d.http_status}` : "ERR" }), `${d.duration_ms} ms`, d.error || "—"]),
+              ) : cardSub("No live webhook deliveries recorded yet."), [btn(t("close"), closeModal)]);
+            } catch (e) { toast(e.message, "err"); }
+          }),
+          btnSm("Retries", async () => {
+            try {
+              const q = (await apiGet(`${whBase}/retries`)).items || [];
+              openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
+                ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
+                q.map((x) => [cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")), cellMono(x.event), `${x.attempts}/${x.max_attempts}`, formatDate(x.next_attempt_at), x.last_error || "—"]),
+              ) : cardSub("No pending or historical retries for this webhook."), [
+                btnSm("Process Due Retries Now", async () => {
+                  try {
+                    const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
+                    toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
+                    closeModal();
+                  } catch (err) { toast(err.message, "err"); }
+                }, "btn btn-sm btn-primary"),
+                btn(t("close"), closeModal),
+              ]);
+            } catch (e) { toast(e.message, "err"); }
+          }),
+          btn(t("delete"), async () => {
+            try {
+              await apiRequest("DELETE", whBase);
+              toast(`Deleted webhook ${w.name}`, "warn");
+              onChanged();
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-danger"),
+        ),
+      ];
+    }))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No deployment webhooks configured yet." }),
+  ));
+}
+
 async function renderConfigWebhooks(container) {
   container.appendChild(pageHeader(t("navConfigWebhooks"), t("configWebhooksDesc"), "config-webhooks", [
-    (state.me && state.me.live_k8s) ? btnSm("ConfigMap Size & Leak Audit", async () => {
-        const cSlot = cardSub("Scanning ConfigMap etcd footprints (1 MiB ceiling) and secret-like key names…");
-        openModal("Live ConfigMap Size & Secret-Leak Hygiene Audit", cSlot, [
-          btn(t("close"), closeModal),
-        ]);
-        try {
-          const res = await apiGet("/v1/live/configmaps/audit");
-          const smC = res.summary || {};
-          const cms = res.largestConfigMaps || [];
-          const susp = res.suspiciousKeys || [];
-          cSlot.textContent = "";
-          cSlot.appendChild(kpiRow(kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
-            kpiCard("etcd Size Watch (>500 KiB)", String((smC.over500KiB || 0) + (smC.over750KiB || 0)), `${smC.over750KiB || 0} critical (>750 KiB)`),
-            kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
-          ));
-          if (susp.length) {
-            cSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.` }));
-            cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, cellMono(s.configMap), cellMono(s.key, true)])));
-          }
-          cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Largest ConfigMaps (vs 1,024 KiB etcd limit)" }));
-          cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
-            cellMonoMd(`${c.namespace}/${c.name}`, true),
-            String(c.keysCount),
-            cellMono(`${c.sizeKiB} KiB`),
-            `${c.etcdLimitPct}%`,
-            cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err")),
-          ])));
-        } catch (e) {
-          cSlot.textContent = "";
-          cSlot.appendChild(renderActionableError(e));
-        }
-      }) : null,
+    (state.me && state.me.live_k8s) ? btnSm("ConfigMap Size & Leak Audit", _openConfigMapAuditModal) : null,
   ].filter(Boolean)));
-  const envFilterSel = el("select", { style: "max-width:140px" },
-    ...["int", "uat", "prod"].map((e) => optEl(e, e)),
-  );
+  const envFilterSel = el("select", { style: "max-width:140px" }, ...["int", "uat", "prod"].map((e) => optEl(e, e)));
   const appFilterIn = el("input", { type: "text", value: "", placeholder: "Optional app filter (e.g. web)", style: "max-width:200px" });
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -1032,426 +1404,10 @@ async function renderConfigWebhooks(container) {
         apiGet(`${scopeBase()}/webhooks`).catch(() => ({ items: [] })),
       ]);
       slot.textContent = "";
-
-      // 0. Live HashiCorp Vault KV v2 Write-Only Application Secrets Backend
-      const isLiveVault = Boolean(state.me && state.me.live_vault);
-      if (isLiveVault) {
-        const vAppIn = el("input", { type: "text", value: appVal || state.project || "shop", placeholder: "app slug (e.g. shop)" });
-        const vEnvSel = el("select", null, ...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null })));
-        const vSubIn = el("input", { type: "text", value: "app", placeholder: "subpath (default: app)" });
-        const vKeyIn = el("input", { type: "text", placeholder: "SECRET_KEY_NAME" });
-        const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
-        const vDotenvIn = el("textarea", { rows: "2", placeholder: "KEY_A=value1\nKEY_B=value2" });
-        const vErr = el("div");
-        const vMetaSlot = el("div", { class: "card-sub", style: "margin:8px 0", text: "Click Load Vault Metadata to inspect current version & managed key names (values are never readable)." });
-
-        const loadVaultMeta = async () => {
-          vErr.textContent = "";
-          vMetaSlot.textContent = "Querying live HashiCorp Vault metadata…";
-          try {
-            const a = vAppIn.value.trim();
-            const e = vEnvSel.value;
-            const s = vSubIn.value.trim() || "app";
-            const res = await apiGet(`/v1/live/vault/apps/${encodeURIComponent(a)}/${encodeURIComponent(e)}?subkey=${encodeURIComponent(s)}`);
-            const m = res.metadata || {};
-            vMetaSlot.textContent = "";
-            if (!m.exists) {
-              vMetaSlot.appendChild(callout(`Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.`));
-            } else {
-              vMetaSlot.appendChild(el("div", { class: "callout ok" },
-                cellStrong(`LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}`),
-                el("div", { text: `Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)` }),
-                el("div", { style: "margin-top:4px", text: `Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}` }),
-              ));
-            }
-          } catch (err) { vMetaSlot.textContent = ""; vErr.appendChild(renderActionableError(err)); }
-        };
-
-        slot.appendChild(cardBox(cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")), vErr, formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), el("div", { class: "field", style: "justify-content:flex-end" },
-              btnSm("Load Vault Metadata", loadVaultMeta),
-            )), vMetaSlot, formRow(formField("Secret Key Name", vKeyIn), formField("Secret Value (Write-Only)", vValIn)), el("div", { class: "toolbar" },
-            el("button", {
-              class: "btn btn-primary btn-sm",
-              type: "button",
-              text: "Write / Patch Key to Live Vault",
-              onclick: async () => {
-                vErr.textContent = "";
-                try {
-                  const k = vKeyIn.value.trim();
-                  const v = vValIn.value;
-                  const r = await apiRequest("POST", `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`, {
-                    subkey: vSubIn.value.trim() || "app",
-                    secrets: { [k]: v },
-                    patch: true,
-                  });
-                  vValIn.value = "";
-                  vKeyIn.value = "";
-                  toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok");
-                  loadVaultMeta();
-                } catch (e) { vErr.appendChild(renderActionableError(e)); }
-              },
-            }),
-            btn("Delete Vault Subpath", () => {
-                const pathLabel = `apps/${vAppIn.value.trim()}/${vEnvSel.value}/${vSubIn.value.trim() || "app"}`;
-                openModal(`Delete Vault Secret Path — ${pathLabel}`, el("div", null,
-                  callout(`This permanently deletes Vault KV v2 metadata and all versions at secret/${pathLabel}.`, "warn"),
-                ), [
-                  el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-                  el("button", {
-                    class: "btn btn-danger",
-                    type: "button",
-                    text: "Confirm Delete in Live Vault",
-                    onclick: async () => {
-                      closeModal();
-                      try {
-                        await apiRequest("DELETE", `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}/${encodeURIComponent(vSubIn.value.trim() || "app")}`);
-                        toast(`Deleted Vault path secret/${pathLabel}`, "warn");
-                        loadVaultMeta();
-                      } catch (e) { vErr.appendChild(renderActionableError(e)); }
-                    },
-                  }),
-                ]);
-              }, "btn btn-sm btn-danger"),
-          ), el("details", { style: "margin-top:8px" },
-            el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk write .env secrets directly into Live Vault" }),
-            el("div", { style: "margin-top:8px" },
-              vDotenvIn,
-              el("button", {
-                class: "btn btn-sm",
-                style: "margin-top:6px",
-                type: "button",
-                text: "Write .env Lines to Vault",
-                onclick: async () => {
-                  vErr.textContent = "";
-                  try {
-                    const r = await apiRequest("POST", `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`, {
-                      subkey: vSubIn.value.trim() || "app",
-                      dotenv_text: vDotenvIn.value,
-                      patch: true,
-                    });
-                    vDotenvIn.value = "";
-                    toast(`Wrote ${r.writtenKeys.length} secret(s) to Vault ${r.path} (v${r.version})`, "ok");
-                    loadVaultMeta();
-                  } catch (e) { vErr.appendChild(renderActionableError(e)); }
-                },
-              }),
-            ),
-          )));
-      }
-
-      // 0b. Live Application ConfigMaps (Non-Secret) Inspector & Audited Key Editor
-      if (state.me && state.me.live_k8s) {
-        const cmRes = await apiGet("/v1/live/configmaps").catch(() => ({ available: false, configMaps: [] }));
-        if (cmRes && cmRes.available) {
-          const cms = cmRes.configMaps || [];
-          const cmNsSet = Array.from(new Set(cms.map((c) => c.namespace))).sort();
-          const cmNsSel = el("select", { style: "max-width:160px" },
-            optEl("", `All app namespaces (${cms.length})`),
-            ...cmNsSet.map((n) => optEl(n, n)),
-          );
-          const cmSlot = el("div");
-          function openCmModal(cm) {
-            const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
-            const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
-            const diffPre = el("pre", { class: "code-box", style: "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px" });
-            const cmErr = el("div");
-            function paintDiff() {
-              const k = keySel.value.trim();
-              if (!k) { diffPre.textContent = "# Enter a key name to preview the change"; return; }
-              const existed = Boolean(cm.data && Object.prototype.hasOwnProperty.call(cm.data, k));
-              const oldVal = existed ? String(cm.data[k] || "") : "";
-              const newVal = valIn.value;
-              const secWarn = /(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)/i.test(k);
-              const lines = [
-                `# Diff preview for ${cm.namespace}/${cm.name} [${k}]`,
-                secWarn ? "! WARNING: Key name resembles a secret and will be blocked by the server (use Vault KV v2)." : "",
-                existed ? `- ${k} = ${oldVal.slice(0, 140)}` : `# (new key ${k})`,
-                `+ ${k} = ${newVal.slice(0, 140)}`,
-              ].filter(Boolean);
-              diffPre.textContent = lines.join("\n");
-            }
-            keySel.addEventListener("input", paintDiff);
-            valIn.addEventListener("input", paintDiff);
-            paintDiff();
-            const previewTbl = buildTable(["Key", "Current Value (Click to edit)"], (cm.keys || []).map((k) => [
-              cellMono(k, true),
-              btnSm(String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)", () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); }),
-            ]));
-            openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, el("div", null,
-              cmErr,
-              el("div", { class: "callout info", style: "margin-bottom:10px", text: "Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above)." }),
-              el("div", { style: "max-height:200px;overflow:auto;margin-bottom:10px" }, previewTbl),
-              formField("Key Name", keySel),
-              formField("New Value", valIn),
-              diffPre,
-            ), [
-              btn(t("close"), closeModal),
-              btn("Delete Key", async () => {
-                  cmErr.textContent = "";
-                  const k = keySel.value.trim();
-                  if (!k) return;
-                  try {
-                    const r = await apiRequest("PATCH", `/v1/live/configmaps/${encodeURIComponent(cm.namespace)}/${encodeURIComponent(cm.name)}`, { data: { [k]: null } });
-                    closeModal();
-                    toast(`Deleted key ${k} from ${r.namespace}/${r.name}`, "warn");
-                    loadAll();
-                  } catch (e) { cmErr.appendChild(renderActionableError(e)); }
-                }, "btn btn-sm btn-danger"),
-              btn("Save Non-Secret Key Live", async () => {
-                  cmErr.textContent = "";
-                  const k = keySel.value.trim();
-                  if (!k) return;
-                  try {
-                    const r = await apiRequest("PATCH", `/v1/live/configmaps/${encodeURIComponent(cm.namespace)}/${encodeURIComponent(cm.name)}`, { data: { [k]: valIn.value } });
-                    closeModal();
-                    toast(`Patched live ConfigMap ${r.namespace}/${r.name} (${r.updatedKeys.join(", ")})`, "ok");
-                    loadAll();
-                  } catch (e) { cmErr.appendChild(renderActionableError(e)); }
-                }, "btn btn-primary"),
-            ]);
-          }
-          function paintCms() {
-            const nf = cmNsSel.value;
-            const rows = cms.filter((c) => !nf || c.namespace === nf);
-            cmSlot.textContent = "";
-            cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
-              cellPill(c.namespace, "muted"),
-              cellMono(c.name, true),
-              el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, (c.keys || []).slice(0, 6).map((k) => el("span", { class: "pill pill-info mono", text: k }))),
-              btnSm("Inspect / Edit", () => openCmModal(c)),
-            ])) : cardSub("No application ConfigMaps found in this namespace."));
-          }
-          cmNsSel.addEventListener("change", paintCms);
-          paintCms();
-          async function openCmDriftModal() {
-            const holder = cardSub("Comparing non-secret ConfigMap keys and values across apps-int, apps-uat, apps (prod), and corp…");
-            let cachedDiff = null;
-            openModal("Live Multi-Environment ConfigMap Drift Matrix (INT / UAT / PROD)", holder, [
-              btnSm("Export Drift CSV", () => {
-                  if (!cachedDiff) return;
-                  const rows = [];
-                  for (const f of (cachedDiff.families || [])) {
-                    for (const d of (f.diffs || [])) {
-                      rows.push([f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""]);
-                    }
-                  }
-                  downloadCsv("swirl-configmap-drift.csv", ["Family", "Envs", "Key", "DiffKind", "MissingIn", "INT", "UAT", "PROD"], rows);
-                }),
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const df = await apiGet("/v1/live/configmaps/diff");
-              cachedDiff = df;
-              const sm = df.summary || {};
-              const fams = df.families || [];
-              holder.textContent = "";
-              holder.appendChild(kpiRow(kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`),
-                kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`),
-                kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"),
-                kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
-              ));
-              holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
-                cellMono(f.family, true),
-                cellMono((f.environments || []).join(" · ")),
-                cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
-                `${f.inSyncKeys} / ${f.totalKeys}`,
-                (f.diffs || []).length ? el("details", null,
-                  el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
-                  el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
-                    cellMonoSm(d.key, true),
-                    cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
-                    el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
-                      d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
-                      ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
-                    ),
-                  ]))),
-                ) : cellPill("Clean", "ok"),
-              ])) : cardSub("No application ConfigMaps found."));
-            } catch (e) {
-              holder.textContent = "";
-              holder.appendChild(callout(e.message || "Failed to diff ConfigMaps", "err"));
-            }
-          }
-          slot.appendChild(cardBox(cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", pageActions(cmNsSel, btnSm("Env Drift Diff", openCmDriftModal, "btn btn-sm btn-primary"), btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))))), cmSlot));
-        }
-      }
-
-      // 1. Hierarchical Config & Write-Only Secrets Card
-      const cErr = el("div");
-      const scopeSel = el("select", null,
-        optEl("project", "project (all envs)"),
-        el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }),
-        optEl("application", "application (overrides env)"),
-      );
-      const envIn = el("input", { type: "text", value: envVal, placeholder: "int / uat / prod" });
-      const appIn = el("input", { type: "text", value: appVal, placeholder: "app name (for application scope)" });
-      const keyIn = el("input", { type: "text", placeholder: "UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)" });
-      const valIn = el("input", { type: "text", placeholder: "Value (auto-masked if secret)" });
-      const secCb = el("input", { type: "checkbox" });
-      const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
-
-      slot.appendChild(cardBox(cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", loadAll))), cErr, formRow(formField("Scope", scopeSel), formField("Environment", envIn), formField("App (if app scope)", appIn)), formRow(formField("Key (UPPER_SNAKE_CASE)", keyIn), formField("Value", valIn)), el("div", { class: "toolbar" },
-          el("label", { class: "check-row" }, secCb, el("span", { text: "Write-only secret (stored as SHA-256 only, never shown again)" })),
-          el("button", {
-            class: "btn btn-primary btn-sm",
-            type: "button",
-            text: "Save Config Entry",
-            onclick: async () => {
-              cErr.textContent = "";
-              try {
-                await apiRequest("POST", `${scopeBase()}/config`, {
-                  scope: scopeSel.value,
-                  env: envIn.value.trim(),
-                  app: appIn.value.trim(),
-                  key: keyIn.value.trim(),
-                  value: valIn.value,
-                  is_secret: secCb.checked,
-                });
-                toast(`Saved ${keyIn.value.trim()}`, "ok");
-                loadAll();
-              } catch (e) { cErr.appendChild(renderActionableError(e)); }
-            },
-          }),
-        ), el("details", { style: "margin-bottom:12px" },
-          el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk import .env snippet into selected scope" }),
-          el("div", { style: "margin-top:8px" },
-            dotenvIn,
-            el("button", {
-              class: "btn btn-sm",
-              style: "margin-top:6px",
-              type: "button",
-              text: "Import .env Lines",
-              onclick: async () => {
-                cErr.textContent = "";
-                try {
-                  const res = await apiRequest("POST", `${scopeBase()}/config`, {
-                    dotenv_text: dotenvIn.value,
-                    scope: scopeSel.value,
-                    env: envIn.value.trim() || envVal,
-                    app: appIn.value.trim(),
-                  });
-                  toast(`Imported ${res.count} entries`, "ok");
-                  loadAll();
-                } catch (e) { cErr.appendChild(renderActionableError(e)); }
-              },
-            }),
-          ),
-        ), (cfg.resolved || []).length ? buildTable(["Key", "Effective Value", "Winning Scope", "Type", "Updated By", "Action"],
-          cfg.resolved.map((e) => [
-            cellMono(e.key),
-            cellMono(e.value),
-            cellPill(`${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}`),
-            cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"),
-            e.updated_by,
-            btn(t("delete"), async () => {
-                try {
-                  await apiRequest("DELETE", `${scopeBase()}/config/${encodeURIComponent(e.id)}`);
-                  toast(`Deleted ${e.key}`, "warn");
-                  loadAll();
-                } catch (err) { toast(err.message, "err"); }
-              }, "btn btn-sm btn-danger"),
-          ])) : cardSub("No config keys or write-only secrets set for this project yet.")));
-
-      // 2. Signed HMAC-SHA256 Deployment Webhooks Card
-      const wErr = el("div");
-      const wNameIn = el("input", { type: "text", value: "chat-deploys" });
-      const wUrlIn = el("input", { type: "text", value: "https://hooks.example.eu/swirl-deploys" });
-      const wSecIn = el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" });
-      const items = wh.items || [];
-      slot.appendChild(cardBox(cardHeader(`Signed HMAC-SHA256 Deployment Webhooks (${items.length})`, null, cellPill("Anti-SSRF · X-Swirl-Signature-256", "ok")), wErr, formRow(formField("Webhook Name", wNameIn), formField("HTTPS Destination URL", wUrlIn), formField("HMAC Signing Secret (>=16 chars)", wSecIn)), el("button", {
-          class: "btn btn-primary btn-sm",
-          type: "button",
-          text: "Add Deployment Webhook",
-          onclick: async () => {
-            wErr.textContent = "";
-            try {
-              await apiRequest("POST", `${scopeBase()}/webhooks`, {
-                name: wNameIn.value.trim(),
-                url: wUrlIn.value.trim(),
-                secret: wSecIn.value,
-                environments: ["int", "uat", "prod"],
-              });
-              toast(`Added webhook ${wNameIn.value.trim()}`, "ok");
-              loadAll();
-            } catch (e) { wErr.appendChild(renderActionableError(e)); }
-          },
-        }), items.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"],
-          items.map((w) => [
-            cellStrong(w.name),
-            cellMono(w.url),
-            `${(w.events || []).length} events`,
-            cellMono(`${w.secret_sha256_prefix}...`),
-            pageActions(btnSm("Dry-Run Preview", async () => {
-                  try {
-                    const p = await apiRequest("POST", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/test`, {});
-                    openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [
-                      el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload") }),
-                      btn(t("close"), closeModal),
-                    ]);
-                  } catch (e) { toast(e.message, "err"); }
-                }), btnSm("Send Live POST", async () => {
-                  try {
-                    const res = await apiRequest("POST", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/test`, { live: true });
-                    const d = res.delivery || {};
-                    toast(d.ok ? `Delivered HTTP ${d.http_status} in ${d.duration_ms}ms` : `Delivery failed (HTTP ${d.http_status}): ${d.error}`, d.ok ? "ok" : "warn");
-                    openModal(`Live Webhook Delivery Result: ${w.name}`, codeBox(JSON.stringify(d, null, 2)), [
-                      btn(t("close"), closeModal),
-                    ]);
-                  } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-sm btn-primary"), btnSm("Deliveries", async () => {
-                  try {
-                    const h = await apiGet(`${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/deliveries`);
-                    const rows = h.items || [];
-                    openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
-                      ["Time", "Event", "Status", "Latency", "Error"],
-                      rows.map((d) => [
-                        formatDate(d.created_at),
-                        cellMono(d.event),
-                        el("span", { class: `pill ${d.ok ? "pill-ok" : "pill-err"}`, text: d.http_status ? `HTTP ${d.http_status}` : "ERR" }),
-                        `${d.duration_ms} ms`,
-                        d.error || "—",
-                      ]),
-                    ) : cardSub("No live webhook deliveries recorded yet."), [
-                      btn(t("close"), closeModal),
-                    ]);
-                  } catch (e) { toast(e.message, "err"); }
-                }), btnSm("Retries", async () => {
-                  try {
-                    const r = await apiGet(`${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/retries`);
-                    const q = r.items || [];
-                    openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
-                      ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
-                      q.map((x) => [
-                        cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")),
-                        cellMono(x.event),
-                        `${x.attempts}/${x.max_attempts}`,
-                        formatDate(x.next_attempt_at),
-                        x.last_error || "—",
-                      ]),
-                    ) : cardSub("No pending or historical retries for this webhook."), [
-                      el("button", {
-                        class: "btn btn-sm btn-primary",
-                        type: "button",
-                        text: "Process Due Retries Now",
-                        onclick: async () => {
-                          try {
-                            const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
-                            toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
-                            closeModal();
-                          } catch (err) { toast(err.message, "err"); }
-                        },
-                      }),
-                      btn(t("close"), closeModal),
-                    ]);
-                  } catch (e) { toast(e.message, "err"); }
-                }), btn(t("delete"), async () => {
-                  try {
-                    await apiRequest("DELETE", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`);
-                    toast(`Deleted webhook ${w.name}`, "warn");
-                    loadAll();
-                  } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-sm btn-danger")),
-          ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No deployment webhooks configured yet." })));
+      if (state.me && state.me.live_vault) _renderLiveVaultKvCard(slot, envVal, appVal);
+      if (state.me && state.me.live_k8s) await _renderLiveAppConfigMapsCard(slot, loadAll);
+      _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, loadAll);
+      _renderDeploymentWebhooksCard(slot, wh, loadAll);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
   loadAll();
