@@ -134,8 +134,21 @@ class TestCloudAiGateway(unittest.TestCase):
                         self.assertEqual(usage["total_tokens"], 345)
 
                         with urlopen(f"http://127.0.0.1:{port}/metrics", timeout=5) as r:
+                            self.assertEqual(r.headers.get("X-Content-Type-Options"), "nosniff")
+                            self.assertEqual(r.headers.get("Cache-Control"), "no-store")
                             prom = r.read().decode()
                         self.assertIn("swirl_ai_gateway_tokens_total 345", prom)
+
+                        # 6. Spoofed X-Auth-Request-User is refused by default; non-object JSON returns 400
+                        with self.assertRaises(HTTPError) as ctx_fa:
+                            urlopen(Request(f"http://127.0.0.1:{port}/v1/models", headers={"X-Auth-Request-User": "spoof@evil"}), timeout=5)
+                        self.assertEqual(ctx_fa.exception.code, 401)
+                        ctx_fa.exception.close()
+
+                        with self.assertRaises(HTTPError) as ctx_bad:
+                            urlopen(Request(f"http://127.0.0.1:{port}/v1/chat/completions", method="POST", headers=hdrs, data=b"[]"), timeout=5)
+                        self.assertEqual(ctx_bad.exception.code, 400)
+                        ctx_bad.exception.close()
                     finally:
                         srv.shutdown()
                         srv.server_close()
