@@ -2418,35 +2418,23 @@ def _prom_routing_traffic(ctx, parsed):
     }
 
 
-def _prom_certificates(ctx, parsed):
-    now_ts = time.time()
+def _cert_status(days_rem):
+    if days_rem is None:
+        return "unknown"
+    if days_rem <= 0:
+        return "expired"
+    if days_rem <= 14:
+        return "critical"
+    if days_rem <= 30:
+        return "warning"
+    return "ok"
 
-    def _cert_status(days_rem):
-        if days_rem is None:
-            return "unknown"
-        if days_rem <= 0:
-            return "expired"
-        if days_rem <= 14:
-            return "critical"
-        if days_rem <= 30:
-            return "warning"
-        return "ok"
 
-    def _iso(ts_v):
-        return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_v > 0 else ""
+def _cert_iso(ts_v):
+    return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_v > 0 else ""
 
-    ssl_rows = ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []
-    tls_map = {str((r.get("metric") or {}).get("instance") or ""): str((r.get("metric") or {}).get("version") or "") for r in (ctx.query_prom_instant("probe_tls_version_info") or [])}
-    https_list = []
-    for r in ssl_rows:
-        m = r.get("metric") or {}
-        inst, exp_ts = str(m.get("instance") or ""), prom_val(r)
-        if not inst or exp_ts <= 0:
-            continue
-        days = round((exp_ts - now_ts) / 86400.0, 1)
-        https_list.append({"url": inst, "job": str(m.get("job") or ""), "namespace": str(m.get("namespace") or ""), "tlsVersion": tls_map.get(inst, ""), "expiresAt": _iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
-    https_list.sort(key=lambda x: (x["daysRemaining"], x["url"]))
 
+def _collect_traefik_and_k3s_certs(ctx, now_ts):
     seen_tr, tr_list = set(), []
     for r in (ctx.query_prom_instant("traefik_tls_certs_not_after") or []):
         m = r.get("metric") or {}
@@ -2456,7 +2444,7 @@ def _prom_certificates(ctx, parsed):
             continue
         seen_tr.add(key)
         days = round((exp_ts - now_ts) / 86400.0, 1)
-        tr_list.append({"cn": cn, "sans": sans, "node": str(m.get("node") or ""), "expiresAt": _iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
+        tr_list.append({"cn": cn, "sans": sans, "node": str(m.get("node") or ""), "expiresAt": _cert_iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
     tr_list.sort(key=lambda x: (x["daysRemaining"], x["sans"]))
 
     k3s_list = []
@@ -2466,9 +2454,26 @@ def _prom_certificates(ctx, parsed):
         if not fname or exp_ts <= 0:
             continue
         days = round((exp_ts - now_ts) / 86400.0, 1)
-        k3s_list.append({"node": str(m.get("node") or ""), "scope": str(m.get("scope") or ""), "file": fname, "isCa": str(m.get("ca") or "").lower() == "true", "expiresAt": _iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
+        k3s_list.append({"node": str(m.get("node") or ""), "scope": str(m.get("scope") or ""), "file": fname, "isCa": str(m.get("ca") or "").lower() == "true", "expiresAt": _cert_iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
     k3s_list.sort(key=lambda x: (x["daysRemaining"], x["scope"], x["file"]))
+    return tr_list, k3s_list
 
+
+def _prom_certificates(ctx, parsed):
+    now_ts = time.time()
+    ssl_rows = ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []
+    tls_map = {str((r.get("metric") or {}).get("instance") or ""): str((r.get("metric") or {}).get("version") or "") for r in (ctx.query_prom_instant("probe_tls_version_info") or [])}
+    https_list = []
+    for r in ssl_rows:
+        m = r.get("metric") or {}
+        inst, exp_ts = str(m.get("instance") or ""), prom_val(r)
+        if not inst or exp_ts <= 0:
+            continue
+        days = round((exp_ts - now_ts) / 86400.0, 1)
+        https_list.append({"url": inst, "job": str(m.get("job") or ""), "namespace": str(m.get("namespace") or ""), "tlsVersion": tls_map.get(inst, ""), "expiresAt": _cert_iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
+    https_list.sort(key=lambda x: (x["daysRemaining"], x["url"]))
+
+    tr_list, k3s_list = _collect_traefik_and_k3s_certs(ctx, now_ts)
     all_certs = https_list + tr_list + k3s_list
     return {
         "summary": {
