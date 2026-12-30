@@ -170,7 +170,7 @@ def deploy(token, account, worker_bindings):
     return "migrations" in metadata
 
 
-def main():
+def _build_outage_watch_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--drill", type=int, metavar="MINUTES",
                         help="Add a simulated endpoint that fails for MINUTES, to prove the down and recovery emails")
@@ -178,7 +178,10 @@ def main():
     parser.add_argument("--remove", action="store_true", help="Delete the outage watch Worker and its state")
     parser.add_argument("--if-deployed", action="store_true",
                         help="Update the watch only where it already runs (installer reruns never deploy it)")
-    args = parser.parse_args()
+    return parser
+
+
+def _resolve_outage_watch_target(args):
     token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
     if not token or any(character.isspace() for character in token):
         raise ServiceError("Set CLOUDFLARE_API_TOKEN in the environment")
@@ -191,7 +194,12 @@ def main():
     zones = cloudflare(token, "GET", f"/zones?name={quote(domain)}")
     if len(zones) != 1:
         raise ServiceError(f"Cloudflare has no zone for {domain}")
-    account = zones[0]["account"]["id"]
+    return token, identity, domain, zones[0]["account"]["id"]
+
+
+def main():
+    args = _build_outage_watch_parser().parse_args()
+    token, identity, domain, account = _resolve_outage_watch_target(args)
     if args.remove:
         cloudflare(token, "DELETE", f"/accounts/{account}/workers/scripts/{WORKER_NAME}?force=true", missing=True)
         print(f"Outage watch {WORKER_NAME} removed")
