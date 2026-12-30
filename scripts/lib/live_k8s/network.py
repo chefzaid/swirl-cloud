@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _pct, _ok_resp
 
 
 def _matches_label_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
@@ -31,11 +31,8 @@ def _index_network_policies_by_namespace(
     np_raw: dict[str, Any],
 ) -> dict[str, list[tuple[str, dict[str, Any], set[str]]]]:
     np_by_ns: dict[str, list[tuple[str, dict[str, Any], set[str]]]] = {}
-    for item in (np_raw.get("items") or []):
+    for ns, item in _iter_readable_items(np_raw):
         meta = item.get("metadata") or {}
-        ns = str(meta.get("namespace") or "")
-        if ns not in READABLE_NAMESPACES:
-            continue
         spec = item.get("spec") or {}
         ptypes = set(spec.get("policyTypes") or [])
         if not ptypes:
@@ -54,11 +51,8 @@ class NetworkMixin:
             return {"available": False, "reason": "in-cluster credentials not mounted", "ingresses": [], "certificates": []}
         ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
         ingresses = []
-        for ing in ing_raw.get("items") or []:
+        for i_ns, ing in _iter_readable_items(ing_raw):
             meta = ing.get("metadata") or {}
-            i_ns = meta.get("namespace", "")
-            if i_ns not in READABLE_NAMESPACES:
-                continue
             spec = ing.get("spec") or {}
             tls_hosts = set()
             tls_secrets = []
@@ -124,11 +118,8 @@ class NetworkMixin:
 
         policies = []
         ns_map: dict[str, dict[str, Any]] = {}
-        for np in raw.get("items") or []:
+        for p_ns, np in _iter_readable_items(raw):
             meta = np.get("metadata") or {}
-            p_ns = meta.get("namespace", "")
-            if p_ns not in READABLE_NAMESPACES:
-                continue
             spec = np.get("spec") or {}
             sel = spec.get("podSelector") or {}
             match_labels = sel.get("matchLabels") or {}
@@ -426,12 +417,8 @@ class NetworkMixin:
 
         broken_ings = []
         total_backends = 0
-        for ing in (ing_raw.get("items") or []):
-            meta = ing.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            iname = str(meta.get("name") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
+        for ns, ing in _iter_readable_items(ing_raw):
+            iname = str((ing.get("metadata") or {}).get("name") or "")
             for rule in ((ing.get("spec") or {}).get("rules") or []):
                 host = str(rule.get("host") or "*")
                 for path_obj in ((rule.get("http") or {}).get("paths") or []):
@@ -570,11 +557,8 @@ class NetworkMixin:
         iss_map: dict[str, dict[str, Any]] = {}
         certs = []
         ready_cnt = 0
-        for item in (raw.get("items") or []):
+        for ns, item in _iter_readable_items(raw):
             meta = item.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             spec, st = item.get("spec") or {}, item.get("status") or {}
             iref = spec.get("issuerRef") or {}
             issuer_label = f"{iref.get('kind', 'Issuer')}/{iref.get('name', 'unknown')}"
@@ -853,12 +837,8 @@ class NetworkMixin:
             return _err
         tot = ready_addrs_tot = not_ready_addrs_tot = with_not_ready = zero_ready = spof_cnt = ha_cnt = 0
         rows: list[dict[str, Any]] = []
-        for ep in (raw.get("items") or []):
-            meta = ep.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            name = str(meta.get("name") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
+        for ns, ep in _iter_readable_items(raw):
+            name = str((ep.get("metadata") or {}).get("name") or "")
             tot += 1
             r_ips: set[str] = set()
             nr_ips: set[str] = set()
@@ -1019,11 +999,8 @@ class NetworkMixin:
             return _err
         tot = ports_tot = unnamed_ports = headless = nodeport = lb = 0
         rows: list[dict[str, Any]] = []
-        for s in (raw.get("items") or []):
+        for ns, s in _iter_readable_items(raw):
             meta = s.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             tot += 1
             spec = s.get("spec") or {}
             stype = str(spec.get("type") or "ClusterIP")
@@ -1217,10 +1194,7 @@ class NetworkMixin:
             return _err
         tot = allocated_ip = headless = ext_name = local_etp = 0
         pol_map: dict[str, int] = {}
-        for s in (raw.get("items") or []):
-            ns = str((s.get("metadata") or {}).get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
+        for ns, s in _iter_readable_items(raw):
             tot += 1
             spec = s.get("spec") or {}
             st = str(spec.get("type") or "ClusterIP")
