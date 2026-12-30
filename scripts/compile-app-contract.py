@@ -625,14 +625,8 @@ def _build_external_secrets(cfg, name, ns, env, labels):
     return secret_refs, external_secrets
 
 
-def _build_workload_manifests(cfg, name, ns, env, meta, labels, secret_refs):
-    """Build ServiceAccount, hardened PSS-restricted Deployment, and ClusterIP Service."""
-    sa = {
-        "apiVersion": "v1",
-        "kind": "ServiceAccount",
-        "metadata": {"name": name, "namespace": ns, "labels": labels},
-        "automountServiceAccountToken": False,
-    }
+def _build_app_container_spec(cfg, name, secret_refs):
+    """Build hardened PSS-restricted container spec with probes and optional in-place resize policy."""
     container = {
         "name": name,
         "image": cfg["image"],
@@ -668,6 +662,18 @@ def _build_workload_manifests(cfg, name, ns, env, meta, labels, secret_refs):
             {"resourceName": "cpu", "restartPolicy": "NotRequired"},
             {"resourceName": "memory", "restartPolicy": "NotRequired"},
         ]
+    return container
+
+
+def _build_workload_manifests(cfg, name, ns, env, meta, labels, secret_refs):
+    """Build ServiceAccount, hardened PSS-restricted Deployment, and ClusterIP Service."""
+    sa = {
+        "apiVersion": "v1",
+        "kind": "ServiceAccount",
+        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "automountServiceAccountToken": False,
+    }
+    as_cfg = cfg.get("autoscaling")
     pod_spec = {
         "serviceAccountName": name,
         "automountServiceAccountToken": False,
@@ -679,7 +685,7 @@ def _build_workload_manifests(cfg, name, ns, env, meta, labels, secret_refs):
             "fsGroup": 10001,
             "seccompProfile": {"type": "RuntimeDefault"},
         },
-        "containers": [container],
+        "containers": [_build_app_container_spec(cfg, name, secret_refs)],
         "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
         "priorityClassName": meta["priority_class"],
     }
