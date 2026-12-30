@@ -1000,8 +1000,28 @@ def _grade_security_headers(hdr_list: list[tuple[str, str]], tls_ver: str) -> tu
     return grade, score_pct, present_cnt, [{"header": h, "present": ok_h, "value": val} for h, ok_h, val in sec_checks]
 
 
+def _resolve_cert_days_remaining(ctx, cert: dict, target_host: str) -> float | None:
+    not_after = str((cert or {}).get("notAfter") or "")
+    days_left = None
+    if not_after:
+        try:
+            exp_dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+            days_left = round((exp_dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
+        except Exception:
+            days_left = None
+    if days_left is None and ctx.prom_base:
+        try:
+            esc_host = target_host.replace(".", "\\\\.")
+            rows_ssl = ctx.query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{esc_host}(?:/.*|$)"}}') or []
+            if rows_ssl:
+                days_left = round((prom_val(rows_ssl[0]) - time.time()) / 86400.0, 1)
+        except Exception:
+            pass
+    return days_left
+
+
 def _net_routing_check(ctx, self, parsed):
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    k8s_client = ctx.k8s_client
     q = parse_qs(parsed.query)
     target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
     target_path = (q.get("path", ["/"])[0] or "/").strip() or "/"
@@ -1038,22 +1058,7 @@ def _net_routing_check(ctx, self, parsed):
             tls_verified = "origin-ca-verified"
             http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_sni_https(connect_host, target_host, target_path, cafile=origin_ca)
         lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
-        not_after = str((cert or {}).get("notAfter") or "")
-        days_left = None
-        if not_after:
-            try:
-                exp_dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-                days_left = round((exp_dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
-            except Exception:
-                days_left = None
-        if days_left is None and prom_base:
-            try:
-                esc_host = target_host.replace(".", "\\\\.")
-                rows_ssl = ctx.query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{esc_host}(?:/.*|$)"}}') or []
-                if rows_ssl:
-                    days_left = round((prom_val(rows_ssl[0]) - time.time()) / 86400.0, 1)
-            except Exception:
-                pass
+        days_left = _resolve_cert_days_remaining(ctx, cert, target_host)
         grade, score_pct, present_cnt, headers_out = _grade_security_headers(hdr_list, tls_ver)
         return self._send(200, {
             "available": True, "host": target_host, "path": target_path,
@@ -1346,6 +1351,16 @@ def _prom_routing_sli(ctx, parsed):
     }
 
 
+def _sat_threshold_status(val: float | None, watch: float, crit: float) -> str:
+    if val is None:
+        return "healthy"
+    return "critical" if val >= crit else ("watch" if val >= watch else "healthy")
+
+
+def _sat_signal(engine: str, metric: str, value: str, status: str, warn_rec: str, ok_rec: str) -> dict:
+    return {"engine": engine, "metric": metric, "value": value, "status": status, "recommendation": ok_rec if status == "healthy" else warn_rec}
+
+
 def _prom_datastores_saturation(ctx, parsed):
     _ds_q = ctx.prom_scalar
 
@@ -1362,49 +1377,16 @@ def _prom_datastores_saturation(ctx, parsed):
     es_heap = _ds_q("max(100 * elasticsearch_jvm_memory_used_bytes{area='heap'} / clamp_min(elasticsearch_jvm_memory_max_bytes{area='heap'}, 1))")
     es_disk = _ds_q("max(100 * (elasticsearch_filesystem_data_size_bytes - elasticsearch_filesystem_data_available_bytes) / clamp_min(elasticsearch_filesystem_data_size_bytes, 1))")
 
+    pg_hit_st = "healthy" if (pg_hit is None or pg_hit >= 95.0) else ("watch" if pg_hit >= 90.0 else "critical")
+    rd_hit_st = "watch" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "healthy"
     signals = [
-        {
-            "engine": "PostgreSQL", "metric": "Shared Buffer Cache Hit Ratio",
-            "value": f"{round(pg_hit, 2)}%" if pg_hit is not None else "n/a",
-            "status": "healthy" if (pg_hit is None or pg_hit >= 95.0) else ("watch" if pg_hit >= 90.0 else "critical"),
-            "recommendation": "Increase shared_buffers if sustained below 95%" if (pg_hit is not None and pg_hit < 95.0) else "Optimal buffer cache hit ratio",
-        },
-        {
-            "engine": "PostgreSQL", "metric": "Connection Pool Utilization",
-            "value": f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a",
-            "status": "critical" if (pg_conn_pct is not None and pg_conn_pct >= 85.0) else ("watch" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "healthy"),
-            "recommendation": "Enable PgBouncer transaction pooling or raise max_connections" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "Healthy connection headroom",
-        },
-        {
-            "engine": "PostgreSQL", "metric": "24h Deadlocks",
-            "value": str(int(round(pg_deadlocks))) if pg_deadlocks is not None else "0",
-            "status": "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy",
-            "recommendation": "Review transaction lock ordering" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "Zero deadlocks in 24h",
-        },
-        {
-            "engine": "Redis", "metric": "Memory Saturation",
-            "value": f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)",
-            "status": "critical" if (rd_mem_pct is not None and rd_mem_pct >= 85.0) else ("watch" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "healthy"),
-            "recommendation": "Raise Redis maxmemory or audit TTL expiration" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "Healthy memory footprint",
-        },
-        {
-            "engine": "Redis", "metric": "Keyspace Hit Rate / 24h Evictions",
-            "value": f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a",
-            "status": "watch" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "healthy",
-            "recommendation": "Investigate cache evictions or cold keys" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "Zero evictions & healthy hit ratio",
-        },
-        {
-            "engine": "Elasticsearch", "metric": "JVM Heap Pressure",
-            "value": f"{round(es_heap, 1)}%" if es_heap is not None else "n/a",
-            "status": "critical" if (es_heap is not None and es_heap >= 85.0) else ("watch" if (es_heap is not None and es_heap >= 75.0) else "healthy"),
-            "recommendation": "Reduce shard count or increase ES JVM heap limit" if (es_heap is not None and es_heap >= 75.0) else "Healthy JVM heap headroom",
-        },
-        {
-            "engine": "Elasticsearch", "metric": "Data Disk Watermark",
-            "value": f"{round(es_disk, 1)}%" if es_disk is not None else "n/a",
-            "status": "critical" if (es_disk is not None and es_disk >= 85.0) else ("watch" if (es_disk is not None and es_disk >= 75.0) else "healthy"),
-            "recommendation": "Tighten ILM retention policy or expand PVC" if (es_disk is not None and es_disk >= 75.0) else "Well below 85% low watermark",
-        },
+        _sat_signal("PostgreSQL", "Shared Buffer Cache Hit Ratio", f"{round(pg_hit, 2)}%" if pg_hit is not None else "n/a", pg_hit_st, "Increase shared_buffers if sustained below 95%", "Optimal buffer cache hit ratio"),
+        _sat_signal("PostgreSQL", "Connection Pool Utilization", f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a", _sat_threshold_status(pg_conn_pct, 70.0, 85.0), "Enable PgBouncer transaction pooling or raise max_connections", "Healthy connection headroom"),
+        _sat_signal("PostgreSQL", "24h Deadlocks", str(int(round(pg_deadlocks))) if pg_deadlocks is not None else "0", "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy", "Review transaction lock ordering", "Zero deadlocks in 24h"),
+        _sat_signal("Redis", "Memory Saturation", f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)", _sat_threshold_status(rd_mem_pct, 70.0, 85.0), "Raise Redis maxmemory or audit TTL expiration", "Healthy memory footprint"),
+        _sat_signal("Redis", "Keyspace Hit Rate / 24h Evictions", f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a", rd_hit_st, "Investigate cache evictions or cold keys", "Zero evictions & healthy hit ratio"),
+        _sat_signal("Elasticsearch", "JVM Heap Pressure", f"{round(es_heap, 1)}%" if es_heap is not None else "n/a", _sat_threshold_status(es_heap, 75.0, 85.0), "Reduce shard count or increase ES JVM heap limit", "Healthy JVM heap headroom"),
+        _sat_signal("Elasticsearch", "Data Disk Watermark", f"{round(es_disk, 1)}%" if es_disk is not None else "n/a", _sat_threshold_status(es_disk, 75.0, 85.0), "Tighten ILM retention policy or expand PVC", "Well below 85% low watermark"),
     ]
     ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
     return {
