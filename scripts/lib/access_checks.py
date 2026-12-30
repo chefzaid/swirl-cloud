@@ -11,13 +11,16 @@ from manifest_checks import require
 ADMINISTRATORS = "platform-admins"
 # Profiles bundle read access across services (TODO §51); they are not access-<service> groups.
 PROFILES = {"platform-readers"}
+_ACCESS_GROUP_LOOP_RE = re.compile(r"^\s*for access_group in ([a-z0-9 -]+); do$", re.M)
+_SIGNIN_MW_RE = re.compile(r"infra-platform-(sso|access-)")
+_OAUTH2_AUTH_URL_RE = re.compile(r"http://oauth2-proxy[^\s;\"']*/oauth2/auth[^\s;\"']*")
 
 
 def access_groups(resources):
     """Every address that asks OAuth2 Proxy for a decision names its groups: administrators, plus groups the reconciler creates."""
     script = next(doc["data"]["reconcile.sh"] for doc in resources
                   if doc["kind"] == "ConfigMap" and doc["metadata"]["name"] == "keycloak-sso-reconciler")
-    created = re.search(r"^\s*for access_group in ([a-z0-9 -]+); do$", script, re.M)
+    created = _ACCESS_GROUP_LOOP_RE.search(script)
     require(created, "keycloak-sso-reconciler: no access group loop found; update the access check")
     known = set(created[1].split()) | {ADMINISTRATORS}
     require(all(name == ADMINISTRATORS or name in PROFILES or name.startswith("access-") for name in known),
@@ -29,7 +32,7 @@ def access_groups(resources):
         if doc["kind"] != "Ingress":
             continue
         chain = (doc["metadata"].get("annotations") or {}).get("traefik.ingress.kubernetes.io/router.middlewares", "")
-        used = [name for name in chain.split(",") if re.match(r"infra-platform-(sso|access-)", name)]
+        used = [name for name in chain.split(",") if _SIGNIN_MW_RE.match(name)]
         require(set(used) <= middlewares, f"Ingress/{doc['metadata']['name']}: unknown sign-in middleware {used}")
         require(len(used) <= 1, f"Ingress/{doc['metadata']['name']}: one sign-in middleware decides access, not {used}")
 
@@ -60,7 +63,7 @@ def sign_in_middlewares(resources, known):
 def check_configmap_addresses(doc, name, known):
     """OAuth2 Proxy addresses in a ConfigMap's files, such as an nginx proxy's auth location."""
     for key, content in (doc.get("data") or {}).items():
-        for address in re.findall(r"http://oauth2-proxy[^\s;\"']*/oauth2/auth[^\s;\"']*", str(content)):
+        for address in _OAUTH2_AUTH_URL_RE.findall(str(content)):
             require_admitted(address, f"ConfigMap/{name}/{key}", known)
 
 
@@ -71,8 +74,10 @@ def portal_rules(resources, known):
     catalog = {name: [next(iter(service)) for service in services or []]
                for group in yaml.safe_load(found["homepage-config"]["services.yaml"]) for name, services in group.items()}
     services = {name for names in catalog.values() for name in names}
-    named_groups = lambda names: {names} if isinstance(names, str) else set(names)  # noqa: E731
-    groups = set().union(*(named_groups(names) for names in [*rules["groups"].values(), *rules["groupAccess"].values()]))
+    def _named_groups(names):
+        return {names} if isinstance(names, str) else set(names)
+
+    groups = set().union(*(_named_groups(names) for names in [*rules["groups"].values(), *rules["groupAccess"].values()]))
     require(groups <= known, f"portal-gate: groups the reconciler does not create: {', '.join(sorted(groups - known))}")
     named = set(rules["open"]) | set(rules["groups"])
     require(named <= services, f"portal-gate: entries missing from the portal: {', '.join(sorted(named - services))}")
