@@ -126,6 +126,45 @@ class ResourcesMixin:
         )
         return chosen["id"]
 
+    def _insert_created_resource_and_job(
+        self, *, org_id, project_id, kind, name, region, size_name, monthly_eur,
+        host_id, spec, tags, idempotency_key, actor, role, ts, now,
+    ):
+        res_id = new_id(PREFIXES[kind])
+        conditions = [{"type": "Accepted", "status": "True", "timestamp": ts}]
+        self.conn.execute(
+            """INSERT INTO resources
+               (id, kind, org_id, project_id, name, region, size, monthly_eur,
+                desired_state, actual_state, host_id, spec_json, conditions_json, tags_json,
+                idempotency_key, created_at, updated_at, deleted_at, purge_after)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)""",
+            (res_id, kind, org_id, project_id, name, region, size_name, monthly_eur,
+             "running", "provisioning", host_id, json.dumps(spec, sort_keys=True),
+             json.dumps(conditions), json.dumps(tags, sort_keys=True),
+             idempotency_key, ts, ts),
+        )
+        job_id = new_id("job")
+        self.conn.execute(
+            """INSERT INTO durable_jobs
+               (id, resource_id, operation, step_index, steps_json, status,
+                lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                last_error, created_at, updated_at)
+               VALUES (?, ?, 'provision', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+            (job_id, res_id, json.dumps(PROVISION_STEPS[kind]), ts, ts, ts),
+        )
+        self.conn.execute(
+            """INSERT INTO metering_intervals
+               (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
+            (new_id("mtr"), res_id, org_id, project_id, kind, size_name, monthly_eur, ts),
+        )
+        created = self._row_to_resource(
+            self.conn.execute("SELECT * FROM resources WHERE id=?", (res_id,)).fetchone()
+        )
+        self._record_audit(actor, role, "resource.create", org_id, project_id, res_id,
+                           None, created, "allowed", "resource queued", now)
+        return created, {"id": job_id, "status": "queued"}
+
     def create_resource(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
                         spec=None, tags=None, idempotency_key=None, actor="system", role="developer",
                         tag_scope=None, allowed_actions=None, approval_id=None, now=None):
@@ -164,43 +203,14 @@ class ResourcesMixin:
 
             self._enforce_order_quotas_and_approvals(org_id, project_id, footprint, monthly_eur, actor, approval_id)
             host_id = self._select_resource_host(org_id, project_id, kind, region, size_entry, spec, tags)
-
-            res_id = new_id(PREFIXES[kind])
-            conditions = [{"type": "Accepted", "status": "True", "timestamp": ts}]
-            self.conn.execute(
-                """INSERT INTO resources
-                   (id, kind, org_id, project_id, name, region, size, monthly_eur,
-                    desired_state, actual_state, host_id, spec_json, conditions_json, tags_json,
-                    idempotency_key, created_at, updated_at, deleted_at, purge_after)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)""",
-                (res_id, kind, org_id, project_id, name, region, size_entry["name"], monthly_eur,
-                 "running", "provisioning", host_id, json.dumps(spec, sort_keys=True),
-                 json.dumps(conditions), json.dumps(tags, sort_keys=True),
-                 idempotency_key, ts, ts),
+            created, job_info = self._insert_created_resource_and_job(
+                org_id=org_id, project_id=project_id, kind=kind, name=name, region=region,
+                size_name=size_entry["name"], monthly_eur=monthly_eur, host_id=host_id,
+                spec=spec, tags=tags, idempotency_key=idempotency_key,
+                actor=actor, role=role, ts=ts, now=now,
             )
-            job_id = new_id("job")
-            steps = PROVISION_STEPS[kind]
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'provision', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-                (job_id, res_id, json.dumps(steps), ts, ts, ts),
-            )
-            self.conn.execute(
-                """INSERT INTO metering_intervals
-                   (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)""",
-                (new_id("mtr"), res_id, org_id, project_id, kind, size_entry["name"], monthly_eur, ts),
-            )
-            created = self._row_to_resource(
-                self.conn.execute("SELECT * FROM resources WHERE id=?", (res_id,)).fetchone()
-            )
-            self._record_audit(actor, role, "resource.create", org_id, project_id, res_id,
-                               None, created, "allowed", "resource queued", now)
             self.conn.execute("COMMIT")
-            return created, {"id": job_id, "status": "queued"}
+            return created, job_info
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
