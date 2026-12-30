@@ -555,33 +555,32 @@ _GITLAB_GET_HANDLERS = {
 }
 
 
-def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
-    if len(parts) < 4 or parts[2] != "gitlab":
-        return False
+def _int_gitlab_get(ctx, self, parsed, parts) -> bool:
+    handler = _GITLAB_GET_HANDLERS.get(parsed.path)
+    if handler is not None:
+        return handler(ctx, self, parsed)
+    gl_client = ctx.gl_client
+    if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "jobs":
+        pid_i, pipe_i = int(parts[4]), int(parts[5])
+        if pid_i <= 0 or pipe_i <= 0:
+            return self._send(400, {"error": "GitLab project_id and pipeline_id must be positive integers"})
+        return self._send(200, gl_client.list_pipeline_jobs(pid_i, pipe_i))
+    if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace":
+        pid_i, jid_i = int(parts[4]), int(parts[6])
+        if pid_i <= 0 or jid_i <= 0:
+            return self._send(400, {"error": "GitLab project_id and job_id must be positive integers"})
+        return self._send(200, gl_client.get_job_trace(pid_i, jid_i))
+    if len(parts) == 7 and parts[3] == "registry" and parts[6] == "tags":
+        return self._send(200, gl_client.list_registry_tags(int(parts[4]), int(parts[5])))
+    return False
+
+
+def _int_gitlab_post(ctx, self, parsed, parts, principal) -> bool:
     plane, gl_client = ctx.plane, ctx.gl_client
     actor, role = principal["actor"], principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
-    if method == "GET":
-        handler = _GITLAB_GET_HANDLERS.get(parsed.path)
-        if handler is not None:
-            return handler(ctx, self, parsed)
-        if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "jobs":
-            pid_i, pipe_i = int(parts[4]), int(parts[5])
-            if pid_i <= 0 or pipe_i <= 0:
-                return self._send(400, {"error": "GitLab project_id and pipeline_id must be positive integers"})
-            return self._send(200, gl_client.list_pipeline_jobs(pid_i, pipe_i))
-        if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace":
-            pid_i, jid_i = int(parts[4]), int(parts[6])
-            if pid_i <= 0 or jid_i <= 0:
-                return self._send(400, {"error": "GitLab project_id and job_id must be positive integers"})
-            return self._send(200, gl_client.get_job_trace(pid_i, jid_i))
-        if len(parts) == 7 and parts[3] == "registry" and parts[6] == "tags":
-            return self._send(200, gl_client.list_registry_tags(int(parts[4]), int(parts[5])))
-        return False
-    if method != "POST":
-        return False
     if len(parts) == 7 and parts[3] == "pipelines" and parts[6] in ("retry", "cancel"):
         _require_live_dev_or_admin()
         act = parts[6]
@@ -631,6 +630,16 @@ def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
         plane._record_audit(actor, role, "live.gitlab.observability_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitOps MR !{res['iid']} for {body.get('kind')}/{body.get('name')}", None)
         plane.conn.commit()
         return self._send(201, res)
+    return False
+
+
+def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
+    if len(parts) < 4 or parts[2] != "gitlab":
+        return False
+    if method == "GET":
+        return _int_gitlab_get(ctx, self, parsed, parts)
+    if method == "POST":
+        return _int_gitlab_post(ctx, self, parsed, parts, principal)
     return False
 
 
