@@ -107,6 +107,50 @@ class WorkloadAuditsMixin:
             "workloads": workloads,
         })
 
+    @staticmethod
+    def _evaluate_workload_hygiene_record(
+        ns_name: str,
+        kind: str,
+        item: dict[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, int]]:
+        name = str((item.get("metadata") or {}).get("name") or "")
+        pod_spec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+        containers = pod_spec.get("containers") or []
+        issues: list[str] = []
+        counts = {"live": 0, "ready": 0, "req": 0, "lim": 0, "img": 0}
+        for c in containers:
+            cname = str(c.get("name") or "")
+            if not c.get("livenessProbe"):
+                issues.append(f"{cname}:noLivenessProbe")
+                counts["live"] += 1
+            if not c.get("readinessProbe"):
+                issues.append(f"{cname}:noReadinessProbe")
+                counts["ready"] += 1
+            res = c.get("resources") or {}
+            reqs = res.get("requests") or {}
+            lims = res.get("limits") or {}
+            if not reqs.get("cpu") or not reqs.get("memory"):
+                issues.append(f"{cname}:missingRequests")
+                counts["req"] += 1
+            if not lims.get("memory"):
+                issues.append(f"{cname}:missingMemoryLimit")
+                counts["lim"] += 1
+            img = str(c.get("image") or "")
+            if img.endswith(":latest") or (":" not in img.split("/")[-1] and "@sha256:" not in img):
+                issues.append(f"{cname}:mutableLatestTag")
+                counts["img"] += 1
+        checks_total = max(1, len(containers) * 5)
+        passed = max(0, checks_total - len(issues))
+        return {
+            "namespace": ns_name,
+            "kind": kind,
+            "name": name,
+            "containers": len(containers),
+            "issueCount": len(issues),
+            "scorePct": round((passed / checks_total) * 100.0, 1),
+            "issues": issues,
+        }, counts
+
     def audit_workload_hygiene(self, namespace: str | None = None) -> dict[str, Any]:
         """Audit live Deployments, StatefulSets, and DaemonSets for SRE production-readiness hygiene:
         livenessProbe, readinessProbe, CPU/Memory requests & limits, and non-:latest / digest-pinned images.
@@ -121,7 +165,7 @@ class WorkloadAuditsMixin:
             namespaces = [ns_clean]
 
         workloads: list[dict[str, Any]] = []
-        miss_live = miss_ready = miss_req = miss_lim = mutable_img = 0
+        totals = {"live": 0, "ready": 0, "req": 0, "lim": 0, "img": 0}
         for ns_name in namespaces:
             for kind, path in (
                 ("Deployment", f"/apis/apps/v1/namespaces/{quote(ns_name)}/deployments"),
@@ -133,42 +177,10 @@ class WorkloadAuditsMixin:
                 except LiveK8sError:
                     continue
                 for item in (raw.get("items") or []):
-                    name = str((item.get("metadata") or {}).get("name") or "")
-                    pod_spec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
-                    containers = pod_spec.get("containers") or []
-                    issues: list[str] = []
-                    for c in containers:
-                        cname = str(c.get("name") or "")
-                        if not c.get("livenessProbe"):
-                            issues.append(f"{cname}:noLivenessProbe")
-                            miss_live += 1
-                        if not c.get("readinessProbe"):
-                            issues.append(f"{cname}:noReadinessProbe")
-                            miss_ready += 1
-                        res = c.get("resources") or {}
-                        reqs = res.get("requests") or {}
-                        lims = res.get("limits") or {}
-                        if not reqs.get("cpu") or not reqs.get("memory"):
-                            issues.append(f"{cname}:missingRequests")
-                            miss_req += 1
-                        if not lims.get("memory"):
-                            issues.append(f"{cname}:missingMemoryLimit")
-                            miss_lim += 1
-                        img = str(c.get("image") or "")
-                        if img.endswith(":latest") or (":" not in img.split("/")[-1] and "@sha256:" not in img):
-                            issues.append(f"{cname}:mutableLatestTag")
-                            mutable_img += 1
-                    checks_total = max(1, len(containers) * 5)
-                    passed = max(0, checks_total - len(issues))
-                    workloads.append({
-                        "namespace": ns_name,
-                        "kind": kind,
-                        "name": name,
-                        "containers": len(containers),
-                        "issueCount": len(issues),
-                        "scorePct": round((passed / checks_total) * 100.0, 1),
-                        "issues": issues,
-                    })
+                    rec, counts = self._evaluate_workload_hygiene_record(ns_name, kind, item)
+                    workloads.append(rec)
+                    for k, v in counts.items():
+                        totals[k] += v
         workloads.sort(key=lambda w: (-w["issueCount"], w["namespace"], w["name"]))
         total_w = len(workloads)
         clean_w = sum(1 for w in workloads if w["issueCount"] == 0)
@@ -179,11 +191,11 @@ class WorkloadAuditsMixin:
                 "fullyClean": clean_w,
                 "withIssues": total_w - clean_w,
                 "avgHygieneScorePct": avg_score,
-                "missingLivenessProbes": miss_live,
-                "missingReadinessProbes": miss_ready,
-                "missingRequests": miss_req,
-                "missingMemoryLimits": miss_lim,
-                "mutableLatestTags": mutable_img,
+                "missingLivenessProbes": totals["live"],
+                "missingReadinessProbes": totals["ready"],
+                "missingRequests": totals["req"],
+                "missingMemoryLimits": totals["lim"],
+                "mutableLatestTags": totals["img"],
             },
             "workloads": workloads,
         })
