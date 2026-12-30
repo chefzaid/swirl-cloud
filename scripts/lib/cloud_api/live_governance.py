@@ -354,9 +354,8 @@ def _exec_executive_report(ctx, self):
     })
 
 
-def _exec_cluster_density(ctx, self):
+def _collect_cluster_density_metrics(ctx):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
-    ns_sum = k8s_client.summarize_namespaces() if k8s_client.available else {"available": False, "namespaces": []}
     cpu_ns: dict[str, float] = {}
     mem_ns: dict[str, float] = {}
     pod_ns: dict[str, int] = {}
@@ -376,6 +375,13 @@ def _exec_cluster_density(ctx, self):
                     pvc_ns[pns] = pvc_ns.get(pns, 0) + 1
         except Exception:
             pass
+    return cpu_ns, mem_ns, pod_ns, pvc_ns
+
+
+def _exec_cluster_density(ctx, self):
+    k8s_client = ctx.k8s_client
+    ns_sum = k8s_client.summarize_namespaces() if k8s_client.available else {"available": False, "namespaces": []}
+    cpu_ns, mem_ns, pod_ns, pvc_ns = _collect_cluster_density_metrics(ctx)
     ns_rows, seen_ns = [], set()
     tot_cpu, tot_mem = sum(cpu_ns.values()) or 0.0, sum(mem_ns.values()) or 0.0
 
@@ -719,6 +725,16 @@ def _count_argo_deploys_windows(argo_apps: list[dict], now_dt: datetime) -> tupl
     return dep_7d, dep_30d
 
 
+def _dora_tier_desc(val: float | None, elite: float, high: float, medium: float) -> str:
+    if val is None:
+        return "Low"
+    if val >= elite:
+        return "Elite"
+    if val >= high:
+        return "High"
+    return "Medium" if val >= medium else "Low"
+
+
 def _exec_dora_metrics(ctx, self):
     k8s_client, gl_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.prom_base
     now_dt = datetime.now(timezone.utc)
@@ -732,18 +748,16 @@ def _exec_dora_metrics(ctx, self):
     if prom_base:
         try:
             slo_vals = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
-            r_rec = ctx.query_prom_instant("histogram_quantile(0.95, sum by (le) (rate(argocd_app_reconcile_bucket[15m])))") or []
-            if r_rec:
-                rec_p95 = round(prom_val(r_rec[0]), 2)
+            rec_p95 = opt_round(ctx.prom_scalar("histogram_quantile(0.95, sum by (le) (rate(argocd_app_reconcile_bucket[15m])))"), 2)
         except Exception:
             pass
     slo_avg = round(sum(slo_vals) / len(slo_vals), 2) if slo_vals else None
     slo_ok = sum(1 for v in slo_vals if v >= 99.5)
-    rel_tier = "Elite" if (slo_avg is not None and slo_avg >= 99.5) else ("High" if (slo_avg is not None and slo_avg >= 99.0) else ("Medium" if (slo_avg is not None and slo_avg >= 95.0) else "Low"))
+    rel_tier = _dora_tier_desc(slo_avg, 99.5, 99.0, 95.0)
 
     tier_pts = {"Elite": 4, "High": 3, "Medium": 2, "Low": 1}
     avg_pts = sum(tier_pts[t] for t in (df_tier, lt_tier, cfr_tier, rel_tier)) / 4.0
-    overall = "Elite" if avg_pts >= 3.5 else ("High" if avg_pts >= 2.75 else ("Medium" if avg_pts >= 1.75 else "Low"))
+    overall = _dora_tier_desc(avg_pts, 3.5, 2.75, 1.75)
     return self._send(200, {
         "available": bool(k8s_client.available or gl_client.available or prom_base),
         "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
