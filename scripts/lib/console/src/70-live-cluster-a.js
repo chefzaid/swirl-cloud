@@ -1116,6 +1116,37 @@ async function _openServiceMeshAuditModal() {
   }
 }
 
+async function _gradeIngressRouteCell(host, path, cellEl, tlsGrades) {
+  cellEl.textContent = "Checking…";
+  try {
+    const g = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path || "/")}`);
+    tlsGrades.set(`${host}${path || "/"}`, g);
+    cellEl.textContent = "";
+    if (g && g.available) {
+      const cls = (g.grade === "A+" || g.grade === "A") ? "pill-ok" : (g.grade === "B" ? "pill-warn" : "pill-err");
+      cellEl.appendChild(el("button", {
+        class: `pill ${cls} mono`,
+        type: "button",
+        style: "cursor:pointer;border:none",
+        title: "Click to inspect all 5 HTTP security headers",
+        text: `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms`,
+        onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g),
+      }));
+    } else {
+      cellEl.appendChild(el("button", {
+        class: "pill pill-err",
+        type: "button",
+        style: "cursor:pointer;border:none",
+        text: "Err",
+        onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g || { available: false, error: "failed" }),
+      }));
+    }
+  } catch (_e) {
+    cellEl.textContent = "";
+    cellEl.appendChild(cellPill("Err", "err"));
+  }
+}
+
 function _renderRoutingIngressesSection(slot, ings) {
   const flatRoutes = [];
   for (const ing of ings) {
@@ -1125,36 +1156,6 @@ function _renderRoutingIngressesSection(slot, ings) {
   }
   const tlsGrades = new Map();
   const gradeBtns = [];
-  async function runGradeHost(host, path, cellEl) {
-    cellEl.textContent = "Checking…";
-    try {
-      const g = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path || "/")}`);
-      tlsGrades.set(`${host}${path || "/"}`, g);
-      cellEl.textContent = "";
-      if (g && g.available) {
-        const cls = (g.grade === "A+" || g.grade === "A") ? "pill-ok" : (g.grade === "B" ? "pill-warn" : "pill-err");
-        cellEl.appendChild(el("button", {
-          class: `pill ${cls} mono`,
-          type: "button",
-          style: "cursor:pointer;border:none",
-          title: "Click to inspect all 5 HTTP security headers",
-          text: `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms`,
-          onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g),
-        }));
-      } else {
-        cellEl.appendChild(el("button", {
-          class: "pill pill-err",
-          type: "button",
-          style: "cursor:pointer;border:none",
-          text: "Err",
-          onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g || { available: false, error: "failed" }),
-        }));
-      }
-    } catch (e) {
-      cellEl.textContent = "";
-      cellEl.appendChild(cellPill("Err", "err"));
-    }
-  }
   const uniqueHosts = Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)));
   slot.appendChild(cardBox(cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(
     btnSm("Audit Service Mesh", _openServiceMeshAuditModal),
@@ -1162,7 +1163,7 @@ function _renderRoutingIngressesSection(slot, ings) {
       try {
         toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
         for (const item of gradeBtns) {
-          await runGradeHost(item.host, item.path, item.cell);
+          await _gradeIngressRouteCell(item.host, item.path, item.cell, tlsGrades);
         }
         toast(`Graded ${tlsGrades.size} Ingress route(s)`, "ok");
       } catch (e) { toast(e.message, "err"); }
@@ -1178,7 +1179,7 @@ function _renderRoutingIngressesSection(slot, ings) {
   )), flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
     const gradeCell = el("div", null);
     if (r.host) {
-      gradeCell.appendChild(btnSm("Grade TLS", () => runGradeHost(r.host, r.path || "/", gradeCell)));
+      gradeCell.appendChild(btnSm("Grade TLS", () => _gradeIngressRouteCell(r.host, r.path || "/", gradeCell, tlsGrades)));
       gradeBtns.push({ host: r.host, path: r.path || "/", cell: gradeCell });
     } else {
       gradeCell.textContent = "—";
