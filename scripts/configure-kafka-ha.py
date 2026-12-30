@@ -24,6 +24,8 @@ ARGO_APPLICATIONS = "applications.argoproj.io"
 CONTROLLERS = {3000, 3001, 3002}
 BROKERS = {1, 2, 3}
 PHASES = {name: index for index, name in enumerate(["prepared", "fresh-started", "dynamic-started", "dynamic", "expanded-started", "expanded", "replicating", "activating", "active"])}
+_CLUSTER_ID_RE = re.compile(r"[A-Za-z0-9_-]{22}")
+_PARTITION_LINE_RE = re.compile(r"Topic:\s+(\S+)\s+Partition:\s+(\d+)\s+Leader:\s+(-?\d+)\s+Replicas:\s+([\d,]+)\s+Isr:\s*([\d,]*)", re.I)
 
 
 def require(condition, message):
@@ -32,7 +34,7 @@ def require(condition, message):
 
 
 def profile(cluster_id, phase, bootstrap=False):
-    require(bool(re.fullmatch(r"[A-Za-z0-9_-]{22}", cluster_id)), "Invalid Kafka cluster UUID")
+    require(bool(_CLUSTER_ID_RE.fullmatch(cluster_id)), "Invalid Kafka cluster UUID")
     require(phase in {"dynamic", "expanded", "active"}, "Invalid Kafka migration phase")
     return {"enabled": True, "phase": phase, "clusterId": cluster_id, "bootstrap": bootstrap}
 
@@ -56,7 +58,7 @@ def voter_ids(status):
 def partitions(output):
     result = []
     for line in output.splitlines():
-        match = re.search(r"Topic:\s+(\S+)\s+Partition:\s+(\d+)\s+Leader:\s+(-?\d+)\s+Replicas:\s+([\d,]+)\s+Isr:\s*([\d,]*)", line, re.I)
+        match = _PARTITION_LINE_RE.search(line)
         if match:
             result.append({"topic": match[1], "partition": int(match[2]), "leader": int(match[3]),
                            "replicas": [int(x) for x in match[4].split(",")],
