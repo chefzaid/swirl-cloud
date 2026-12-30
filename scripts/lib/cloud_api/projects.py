@@ -249,6 +249,34 @@ def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, pr
     return False
 
 
+def _proj_resources_collection(plane, self, method, parsed, org_id, project_id, principal) -> bool:
+    actor, role = principal["actor"], principal["role"]
+    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+    if method == "GET":
+        query = parse_qs(parsed.query)
+        kind = query.get("kind", [None])[0]
+        include_deleted = query.get("include_deleted", ["false"])[0].lower() == "true"
+        limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 50
+        offset = max(0, int(query["offset"][0])) if "offset" in query else 0
+        items = plane.list_resources(org_id, project_id, kind=kind, include_deleted=include_deleted, limit=limit, offset=offset, actor=actor, role=role, allowed_actions=allowed_actions)
+        total = plane.count_resources(org_id, project_id, kind=kind, include_deleted=include_deleted)
+        return self._send(200, {"items": items, "total": total, "limit": limit, "offset": offset})
+    if method == "POST":
+        body = self._read_json()
+        resource, job = plane.create_resource(
+            org_id=org_id, project_id=project_id, kind=body["kind"], name=body["name"],
+            size=body.get("size", "standard"), region=body.get("region", "eu-west-1"),
+            spec=body.get("spec"), tags=body.get("tags"),
+            idempotency_key=self.headers.get("Idempotency-Key") or body.get("idempotency_key"),
+            actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions,
+        )
+        if body.get("reconcile"):
+            plane.reconcile_all()
+            resource = plane.get_resource(resource["id"], actor=actor, role=role)
+        return self._send(202, {"resource": resource, "operation": job})
+    return False
+
+
 def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor, role = principal["actor"], principal["role"]
@@ -271,28 +299,7 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
         _get_project_resource(plane, parts[5], org_id, project_id, actor, role, allowed_actions=allowed_actions)
         return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
     if section == "resources" and len(parts) == 5:
-        if method == "GET":
-            query = parse_qs(parsed.query)
-            kind = query.get("kind", [None])[0]
-            include_deleted = query.get("include_deleted", ["false"])[0].lower() == "true"
-            limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 50
-            offset = max(0, int(query["offset"][0])) if "offset" in query else 0
-            items = plane.list_resources(org_id, project_id, kind=kind, include_deleted=include_deleted, limit=limit, offset=offset, actor=actor, role=role, allowed_actions=allowed_actions)
-            total = plane.count_resources(org_id, project_id, kind=kind, include_deleted=include_deleted)
-            return self._send(200, {"items": items, "total": total, "limit": limit, "offset": offset})
-        if method == "POST":
-            body = self._read_json()
-            resource, job = plane.create_resource(
-                org_id=org_id, project_id=project_id, kind=body["kind"], name=body["name"],
-                size=body.get("size", "standard"), region=body.get("region", "eu-west-1"),
-                spec=body.get("spec"), tags=body.get("tags"),
-                idempotency_key=self.headers.get("Idempotency-Key") or body.get("idempotency_key"),
-                actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            if body.get("reconcile"):
-                plane.reconcile_all()
-                resource = plane.get_resource(resource["id"], actor=actor, role=role)
-            return self._send(202, {"resource": resource, "operation": job})
+        return _proj_resources_collection(plane, self, method, parsed, org_id, project_id, principal)
     if section == "resources" and len(parts) == 6:
         res_id = parts[5]
         if method == "GET":
