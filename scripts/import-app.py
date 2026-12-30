@@ -376,6 +376,37 @@ def parse_railway(src_dir):
     }
 
 
+def _extract_k8s_deployment_container_info(app_dep, root_name):
+    app_name = _slugify((app_dep.get("metadata") or {}).get("name") or root_name)
+    containers = (((app_dep.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
+    c0 = containers[0]
+    raw_image = str(c0.get("image") or f"registry.internal/imported/{app_name}:1.0.0")
+    if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
+        raw_image = raw_image.split(":")[0] + ":1.0.0"
+
+    port = 8080
+    for p in c0.get("ports") or []:
+        cp = int((p or {}).get("containerPort") or 0)
+        if 1024 <= cp <= 65535:
+            port = cp
+            break
+
+    probe = c0.get("readinessProbe") or c0.get("livenessProbe") or {}
+    health_path = str(((probe.get("httpGet") or {}).get("path")) or "/healthz")
+
+    raw_env, secret_keys = {}, []
+    for item in c0.get("env") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        if "valueFrom" in item and isinstance(item["valueFrom"], dict) and "secretKeyRef" in item["valueFrom"]:
+            secret_keys.append(str(item["name"]).upper())
+        elif "value" in item:
+            raw_env[item["name"]] = item["value"]
+
+    safe_env, extra_secrets = _split_env(raw_env)
+    return app_name, raw_image, port, health_path, safe_env, sorted(set(secret_keys) | set(extra_secrets))
+
+
 def parse_k8s_manifests(src_dir):
     root = Path(src_dir)
     if yaml is None:
@@ -388,7 +419,7 @@ def parse_k8s_manifests(src_dir):
     if not docs:
         raise ImportErrorBase(f"No Kubernetes manifests found in {root}")
 
-    mapped_data, unmapped, secret_keys = [], [], []
+    mapped_data, unmapped = [], []
     app_dep = None
     for doc in docs:
         kind = str(doc.get("kind", ""))
@@ -410,34 +441,7 @@ def parse_k8s_manifests(src_dir):
     if app_dep is None:
         raise ImportErrorBase("Kubernetes export contains no application Deployment")
 
-    app_name = _slugify((app_dep.get("metadata") or {}).get("name") or root.name)
-    containers = (((app_dep.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
-    c0 = containers[0]
-    raw_image = str(c0.get("image") or f"registry.internal/imported/{app_name}:1.0.0")
-    if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
-        raw_image = raw_image.split(":")[0] + ":1.0.0"
-
-    port = 8080
-    for p in c0.get("ports") or []:
-        cp = int((p or {}).get("containerPort") or 0)
-        if 1024 <= cp <= 65535:
-            port = cp
-            break
-
-    probe = c0.get("readinessProbe") or c0.get("livenessProbe") or {}
-    health_path = str(((probe.get("httpGet") or {}).get("path")) or "/healthz")
-
-    raw_env = {}
-    for item in c0.get("env") or []:
-        if not isinstance(item, dict) or not item.get("name"):
-            continue
-        if "valueFrom" in item and isinstance(item["valueFrom"], dict) and "secretKeyRef" in item["valueFrom"]:
-            secret_keys.append(str(item["name"]).upper())
-        elif "value" in item:
-            raw_env[item["name"]] = item["value"]
-
-    safe_env, extra_secrets = _split_env(raw_env)
-    all_secrets = sorted(set(secret_keys) | set(extra_secrets))
+    app_name, raw_image, port, health_path, safe_env, all_secrets = _extract_k8s_deployment_container_info(app_dep, root.name)
     return {
         "source": "k8s",
         "name": app_name,
