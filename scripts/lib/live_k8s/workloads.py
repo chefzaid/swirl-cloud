@@ -215,6 +215,21 @@ class WorkloadsMixin:
         all_jobs.reverse()
         return {"available": True, "cronJobs": cronjobs, "count": len(cronjobs), "recentJobs": all_jobs[:50]}
 
+    @staticmethod
+    def _parse_image_ref(img_ref: str) -> tuple[str, str, str, bool]:
+        digest_pinned = "@sha256:" in img_ref
+        base_part = img_ref.split("@", 1)[0]
+        segs = base_part.split("/")
+        if len(segs) > 1 and ("." in segs[0] or ":" in segs[0] or segs[0] == "localhost"):
+            reg, rest = segs[0], "/".join(segs[1:])
+        else:
+            reg, rest = "docker.io", base_part
+        if ":" in rest:
+            repo, tag = rest.rsplit(":", 1)
+        else:
+            repo, tag = rest, ("pinned" if digest_pinned else "latest")
+        return reg, repo, tag, digest_pinned
+
     def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}
@@ -225,22 +240,6 @@ class WorkloadsMixin:
             raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
         else:
             raw = self._request("GET", "/api/v1/pods")
-
-        def _parse_img(img_ref: str) -> tuple[str, str, str, bool]:
-            digest_pinned = "@sha256:" in img_ref
-            base_part = img_ref.split("@", 1)[0]
-            segs = base_part.split("/")
-            if len(segs) > 1 and ("." in segs[0] or ":" in segs[0] or segs[0] == "localhost"):
-                reg = segs[0]
-                rest = "/".join(segs[1:])
-            else:
-                reg = "docker.io"
-                rest = base_part
-            if ":" in rest:
-                repo, tag = rest.rsplit(":", 1)
-            else:
-                repo, tag = rest, ("pinned" if digest_pinned else "latest")
-            return reg, repo, tag, digest_pinned
 
         agg: dict[str, dict[str, Any]] = {}
         total_containers = 0
@@ -253,34 +252,24 @@ class WorkloadsMixin:
             st = p.get("status") or {}
             if st.get("phase") in ("Succeeded", "Failed"):
                 continue
-            id_map = {}
-            for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or []):
-                cname = str(cs.get("name") or "")
-                img_id = str(cs.get("imageID") or "")
-                if cname and "@sha256:" in img_id:
-                    id_map[cname] = "sha256:" + img_id.split("@sha256:", 1)[1][:16]
+            id_map = {
+                str(cs.get("name") or ""): "sha256:" + str(cs.get("imageID") or "").split("@sha256:", 1)[1][:16]
+                for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or [])
+                if cs.get("name") and "@sha256:" in str(cs.get("imageID") or "")
+            }
             spec = p.get("spec") or {}
             for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
                 img = str(c.get("image") or "").strip()
                 if not img:
                     continue
                 total_containers += 1
-                reg, repo, tag, pinned = _parse_img(img)
-                rec = agg.get(img)
-                if rec is None:
-                    rec = {
-                        "image": img,
-                        "registry": reg,
-                        "repository": repo,
-                        "tag": tag,
-                        "digestPinned": pinned,
-                        "sovereignRegistry": reg.startswith("registry.") or reg.endswith(".internal"),
-                        "namespaces": set(),
-                        "pods": set(),
-                        "runtimeDigests": set(),
-                        "containerCount": 0,
-                    }
-                    agg[img] = rec
+                reg, repo, tag, pinned = self._parse_image_ref(img)
+                rec = agg.setdefault(img, {
+                    "image": img, "registry": reg, "repository": repo, "tag": tag,
+                    "digestPinned": pinned,
+                    "sovereignRegistry": reg.startswith("registry.") or reg.endswith(".internal"),
+                    "namespaces": set(), "pods": set(), "runtimeDigests": set(), "containerCount": 0,
+                })
                 rec["namespaces"].add(p_ns)
                 rec["pods"].add(f"{p_ns}/{p_name}")
                 rec["containerCount"] += 1
@@ -288,21 +277,16 @@ class WorkloadsMixin:
                 if rd:
                     rec["runtimeDigests"].add(rd)
 
-        images = []
-        for rec in agg.values():
-            images.append({
-                "image": rec["image"],
-                "registry": rec["registry"],
-                "repository": rec["repository"],
-                "tag": rec["tag"],
-                "digestPinned": rec["digestPinned"],
-                "sovereignRegistry": rec["sovereignRegistry"],
-                "namespaces": sorted(rec["namespaces"]),
-                "podCount": len(rec["pods"]),
-                "containerCount": rec["containerCount"],
-                "runtimeDigests": sorted(rec["runtimeDigests"]),
+        images = [
+            {
+                "image": rec["image"], "registry": rec["registry"], "repository": rec["repository"],
+                "tag": rec["tag"], "digestPinned": rec["digestPinned"], "sovereignRegistry": rec["sovereignRegistry"],
+                "namespaces": sorted(rec["namespaces"]), "podCount": len(rec["pods"]),
+                "containerCount": rec["containerCount"], "runtimeDigests": sorted(rec["runtimeDigests"]),
                 "samplePods": sorted(rec["pods"])[:6],
-            })
+            }
+            for rec in agg.values()
+        ]
         images.sort(key=lambda x: (x["digestPinned"], not x["sovereignRegistry"], x["registry"], x["repository"], x["tag"]))
         return {
             "available": True,
