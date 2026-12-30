@@ -156,6 +156,25 @@ class LiveK8sClient(
         except Exception as exc:
             return None, {"available": False, error_key: str(exc), **defaults}
 
+    def _fetch_k8s_multi(
+        self,
+        *paths: str,
+        reason: str = "kubernetes_not_configured",
+        error_key: str = "reason",
+        **defaults: Any,
+    ) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+        """Fetch multiple Kubernetes JSON payloads or return a standard unavailable audit dict."""
+        if not self.available:
+            out: dict[str, Any] = {"available": False}
+            if reason:
+                out["reason"] = reason
+            out.update(defaults)
+            return None, out
+        try:
+            return [self._request("GET", p) for p in paths], None
+        except Exception as exc:
+            return None, {"available": False, error_key: str(exc), **defaults}
+
     def _request(
         self,
         method: str,

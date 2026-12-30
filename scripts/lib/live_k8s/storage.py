@@ -2064,13 +2064,10 @@ class StorageMixin:
 
     def audit_pvc_namespace_density(self) -> dict[str, Any]:
         """Cross-join PVCs and Running Pods for per-namespace stateful storage density (avg GiB per stateful pod)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            pvcs = self._request("GET", "/api/v1/persistentvolumeclaims")
-            pods = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/api/v1/pods", summary={}, byNamespace=[])
+        if err is not None:
+            return err
+        pvcs, pods = payloads
         ns_map: dict[str, dict[str, Any]] = {}
         for pvc in (pvcs.get("items") or []):
             ns = str((pvc.get("metadata") or {}).get("namespace") or "")
@@ -2948,13 +2945,10 @@ class StorageMixin:
 
     def audit_pvc_reclaim_policy_distribution(self) -> dict[str, Any]:
         """Join PVCs against StorageClasses to audit effective Retain vs Delete data-loss reclaim policies."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byPolicy": []}
-        try:
-            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byPolicy": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/apis/storage.k8s.io/v1/storageclasses", summary={}, byPolicy=[])
+        if err is not None:
+            return err
+        pvc_raw, sc_raw = payloads
         sc_pol: dict[str, str] = {}
         for sc in (sc_raw.get("items") or []):
             name = str((sc.get("metadata") or {}).get("name") or "")
@@ -2988,13 +2982,10 @@ class StorageMixin:
 
     def audit_pvc_mounted_vs_unmounted_audit(self) -> dict[str, Any]:
         """Cross-join cluster PVCs against Pod volume mounts to detect unmounted/orphaned PVCs."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "unmountedPvcs": []}
-        try:
-            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-            pod_raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "unmountedPvcs": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/api/v1/pods", summary={}, unmountedPvcs=[])
+        if err is not None:
+            return err
+        pvc_raw, pod_raw = payloads
         mounted: set[tuple[str, str]] = set()
         for p in (pod_raw.get("items") or []):
             ns = str((p.get("metadata") or {}).get("namespace") or "")
