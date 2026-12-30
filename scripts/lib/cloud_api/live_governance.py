@@ -255,6 +255,37 @@ def _render_executive_report_markdown(ts_iso: str, sections: dict) -> str:
     return "\n".join(md_lines) + "\n"
 
 
+def _collect_executive_prom_metrics(ctx) -> dict:
+    def _ex(expr):
+        if not ctx.prom_base:
+            return None
+        try:
+            rows = ctx.query_prom_instant(expr) or []
+            return prom_val(rows[0]) if rows else None
+        except Exception:
+            return None
+
+    slo_all = ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") if ctx.prom_base else []
+    return {
+        "cpu_pct": _ex('100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'),
+        "mem_pct": _ex('(1 - (sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))) * 100'),
+        "slo_total": len(slo_all or []),
+        "slo_ok": sum(1 for r in (slo_all or []) if prom_val(r) >= 0.995),
+        "min_cert_d": _ex("min((probe_ssl_earliest_cert_expiry - time()) / 86400)"),
+        "lynis_idx": _ex("max(swirl_cloud_lynis_hardening_index)"),
+        "es_docs": _ex("sum(elasticsearch_indices_docs)"),
+        "fb_rps": _ex("sum(rate(fluentbit_output_proc_records_total[5m]))"),
+        "eso_24h": _ex("sum(increase(externalsecret_sync_calls_total[24h]))"),
+        "eso_err": _ex("sum(increase(externalsecret_sync_calls_error[24h]))"),
+        "jobs_24h": _ex("sum(increase(gitlab_runner_jobs_total[24h]))"),
+        "dns_qps": _ex("sum(rate(coredns_dns_requests_total[5m]))"),
+        "dns_sf": _ex('sum(increase(coredns_dns_responses_total{rcode="SERVFAIL"}[1h]))'),
+        "prom_up_cnt": _ex("count(up == 1)"),
+        "prom_tot_cnt": _ex("count(up)"),
+        "vault_unsealed": _ex("vault_core_unsealed"),
+    }
+
+
 def _exec_executive_report(ctx, self):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     ts_iso = utc_now_iso()
@@ -264,64 +295,40 @@ def _exec_executive_report(ctx, self):
     img_sm = (k8s_client.list_running_images() if k8s_client.available else {}).get("summary") or {}
     rst_sm = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
     hard_sm = (k8s_client.audit_workload_hardening() if k8s_client.available else {}).get("summary") or {}
+    m = _collect_executive_prom_metrics(ctx)
 
-    def _ex(expr):
-        if not prom_base:
-            return None
-        try:
-            rows = ctx.query_prom_instant(expr) or []
-            return prom_val(rows[0]) if rows else None
-        except Exception:
-            return None
+    def _ri(v, default=None):
+        return int(round(v)) if v is not None else default
 
-    cpu_pct = _ex('100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)')
-    mem_pct = _ex('(1 - (sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))) * 100')
-    slo_all = ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") if prom_base else []
-    slo_total = len(slo_all or [])
-    slo_ok = sum(1 for r in (slo_all or []) if prom_val(r) >= 0.995)
-    min_cert_d = _ex("min((probe_ssl_earliest_cert_expiry - time()) / 86400)")
-    lynis_idx = _ex("max(swirl_cloud_lynis_hardening_index)")
-    es_docs = _ex("sum(elasticsearch_indices_docs)")
-    fb_rps = _ex("sum(rate(fluentbit_output_proc_records_total[5m]))")
-    eso_24h = _ex("sum(increase(externalsecret_sync_calls_total[24h]))")
-    eso_err = _ex("sum(increase(externalsecret_sync_calls_error[24h]))")
-    jobs_24h = _ex("sum(increase(gitlab_runner_jobs_total[24h]))")
-    dns_qps = _ex("sum(rate(coredns_dns_requests_total[5m]))")
-    dns_sf = _ex('sum(increase(coredns_dns_responses_total{rcode="SERVFAIL"}[1h]))')
-    prom_up_cnt = _ex("count(up == 1)")
-    prom_tot_cnt = _ex("count(up)")
-    vault_unsealed = _ex("vault_core_unsealed")
+    def _rf(v):
+        return round(v, 1) if v is not None else None
 
     sections = {
         "cluster": {
             "nodesReady": cnts.get("nodesReady", 0), "nodesTotal": cnts.get("nodesTotal", 0),
             "podsRunning": cnts.get("podsRunning", 0), "podsTotal": cnts.get("podsTotal", 0),
-            "cpuUtilizationPct": round(cpu_pct, 1) if cpu_pct is not None else None,
-            "memoryUtilizationPct": round(mem_pct, 1) if mem_pct is not None else None,
+            "cpuUtilizationPct": _rf(m["cpu_pct"]), "memoryUtilizationPct": _rf(m["mem_pct"]),
             "oomKills": rst_sm.get("oomKilledCount", 0), "crashLoops": rst_sm.get("crashLoopCount", 0),
         },
         "deliveryAndSlo": {
             "argocdAppsHealthy": argo_ok, "argocdAppsTotal": len(argo_apps),
-            "slo6hMeetingTarget": slo_ok, "slo6hTotal": slo_total,
-            "ciJobs24h": int(round(jobs_24h)) if jobs_24h is not None else None,
+            "slo6hMeetingTarget": m["slo_ok"], "slo6hTotal": m["slo_total"],
+            "ciJobs24h": _ri(m["jobs_24h"]),
         },
         "securityAndTrust": {
             "pssCompliancePct": hard_sm.get("complianceScorePct"),
             "imagesDigestPinned": img_sm.get("digestPinned", 0), "imagesUniqueTotal": img_sm.get("uniqueImages", 0),
             "externalSecretsReady": cnts.get("externalSecretsReady", 0), "externalSecretsTotal": cnts.get("externalSecretsTotal", 0),
-            "vaultUnsealed": bool(vault_unsealed >= 1.0) if vault_unsealed is not None else None,
-            "esoSyncCalls24h": int(round(eso_24h)) if eso_24h is not None else None,
-            "esoSyncErrors24h": int(round(eso_err)) if eso_err is not None else 0,
-            "earliestHttpsCertDays": round(min_cert_d, 1) if min_cert_d is not None else None,
-            "lynisHardeningIndex": int(round(lynis_idx)) if lynis_idx is not None else None,
+            "vaultUnsealed": bool(m["vault_unsealed"] >= 1.0) if m["vault_unsealed"] is not None else None,
+            "esoSyncCalls24h": _ri(m["eso_24h"]), "esoSyncErrors24h": _ri(m["eso_err"], 0),
+            "earliestHttpsCertDays": _rf(m["min_cert_d"]), "lynisHardeningIndex": _ri(m["lynis_idx"]),
         },
         "observabilityAndControlPlane": {
-            "prometheusTargetsUp": int(prom_up_cnt) if prom_up_cnt is not None else None,
-            "prometheusTargetsTotal": int(prom_tot_cnt) if prom_tot_cnt is not None else None,
-            "elasticsearchDocs": int(es_docs) if es_docs is not None else None,
-            "fluentbitRecordsPerSec": round(fb_rps, 1) if fb_rps is not None else None,
-            "corednsQueriesPerSec": round(dns_qps, 1) if dns_qps is not None else None,
-            "corednsServfail1h": int(round(dns_sf)) if dns_sf is not None else 0,
+            "prometheusTargetsUp": int(m["prom_up_cnt"]) if m["prom_up_cnt"] is not None else None,
+            "prometheusTargetsTotal": int(m["prom_tot_cnt"]) if m["prom_tot_cnt"] is not None else None,
+            "elasticsearchDocs": int(m["es_docs"]) if m["es_docs"] is not None else None,
+            "fluentbitRecordsPerSec": _rf(m["fb_rps"]), "corednsQueriesPerSec": _rf(m["dns_qps"]),
+            "corednsServfail1h": _ri(m["dns_sf"], 0),
         },
     }
     return self._send(200, {
@@ -566,6 +573,37 @@ def _exec_self_check(ctx, self):
     })
 
 
+def _collect_prom_compliance_and_tls(ctx, *, include_slo: bool = False, include_cert: bool = False) -> dict:
+    out = {"comp_pass": 0, "comp_warn": 0, "comp_fail": 0, "https_cnt": 0, "tls13_cnt": 0, "slo_pct": 100.0, "min_cert_days": None}
+    if not ctx.prom_base:
+        return out
+    try:
+        for r in (ctx.query_prom_instant("probe_tls_version_info") or []):
+            if prom_val(r) >= 1.0:
+                out["https_cnt"] += 1
+                if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
+                    out["tls13_cnt"] += 1
+        for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
+            v = int(round(prom_val(r)))
+            if v == 2:
+                out["comp_pass"] += 1
+            elif v == 1:
+                out["comp_warn"] += 1
+            else:
+                out["comp_fail"] += 1
+        if include_slo:
+            slos = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
+            if slos:
+                out["slo_pct"] = round(sum(slos) / len(slos), 1)
+        if include_cert:
+            rows_mc = ctx.query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
+            if rows_mc:
+                out["min_cert_days"] = round(prom_val(rows_mc[0]), 1)
+    except Exception:
+        pass
+    return out
+
+
 def _exec_sovereignty_scorecard(ctx, self):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     ts_iso = utc_now_iso()
@@ -588,29 +626,11 @@ def _exec_sovereignty_scorecard(ctx, self):
     hyg_score = float(hyg_s.get("avgHygieneScorePct") or 0.0)
     dr_score = 100.0 if len(bk_v) >= 10 else round((len(bk_v) / 10.0) * 100.0, 1)
 
-    tls_pct = slo_pct = comp_pct = 100.0
-    if prom_base:
-        try:
-            t_tot = t_13 = 0
-            for r in (ctx.query_prom_instant("probe_tls_version_info") or []):
-                if prom_val(r) >= 1.0:
-                    t_tot += 1
-                    if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
-                        t_13 += 1
-            if t_tot:
-                tls_pct = round((t_13 / t_tot) * 100.0, 1)
-            slos = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
-            if slos:
-                slo_pct = round(sum(slos) / len(slos), 1)
-            cp_p = cp_t = 0
-            for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
-                cp_t += 1
-                if int(round(prom_val(r))) == 2:
-                    cp_p += 1
-            if cp_t:
-                comp_pct = round((cp_p / cp_t) * 100.0, 1)
-        except Exception:
-            pass
+    pm = _collect_prom_compliance_and_tls(ctx, include_slo=True)
+    comp_tot = pm["comp_pass"] + pm["comp_warn"] + pm["comp_fail"]
+    tls_pct = round((pm["tls13_cnt"] / pm["https_cnt"]) * 100.0, 1) if pm["https_cnt"] else 100.0
+    comp_pct = round((pm["comp_pass"] / comp_tot) * 100.0, 1) if comp_tot else 100.0
+    slo_pct = pm["slo_pct"]
 
     pillars = [
         {"id": "tls-kms", "label": "Encryption, TLS 1.3 & Vault ESO", "score": round((tls_pct + es_pct) / 2.0, 1), "detail": f"TLS 1.3: {tls_pct}% · ExternalSecrets Synced: {es_pct}%"},
@@ -807,28 +827,9 @@ def _sec_audit_pack(ctx, self, parsed):
     mfa_u = [u for u in enabled_u if u.get("totp")]
     admin_u = [u for u in enabled_u if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
     admin_mfa = [u for u in admin_u if u.get("totp")]
-    comp_pass = comp_warn = comp_fail = tls13_cnt = https_cnt = 0
-    min_cert_days = None
-    if prom_base:
-        try:
-            for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
-                v = int(round(prom_val(r)))
-                if v == 2:
-                    comp_pass += 1
-                elif v == 1:
-                    comp_warn += 1
-                else:
-                    comp_fail += 1
-            for r in (ctx.query_prom_instant("probe_tls_version_info") or []):
-                if prom_val(r) >= 1.0:
-                    https_cnt += 1
-                    if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
-                        tls13_cnt += 1
-            rows_mc = ctx.query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
-            if rows_mc:
-                min_cert_days = round(prom_val(rows_mc[0]), 1)
-        except Exception:
-            pass
+    pm = _collect_prom_compliance_and_tls(ctx, include_cert=True)
+    comp_pass, comp_warn, comp_fail = pm["comp_pass"], pm["comp_warn"], pm["comp_fail"]
+    tls13_cnt, https_cnt, min_cert_days = pm["tls13_cnt"], pm["https_cnt"], pm["min_cert_days"]
     comp_total = comp_pass + comp_warn + comp_fail
     evidence = {
         "schemaVersion": "1.0",
