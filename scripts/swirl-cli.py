@@ -262,22 +262,7 @@ def parse_tags(items):
     return tags
 
 
-def build_parser():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--db", help="Path to local durable control-plane SQLite database")
-    parser.add_argument(
-        "--api-url",
-        default=os.environ.get("SWIRL_CLOUD_API_URL"),
-        help="Remote Swirl Cloud /v1 API base URL (reads bearer token from SWIRL_CLOUD_API_KEY)",
-    )
-    parser.add_argument("--org", default="default")
-    parser.add_argument("--project", default="default")
-    parser.add_argument("--actor", default="cli-user")
-    parser.add_argument("--role", default="developer", choices=cp.ROLES)
-    parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
-
-    sub = parser.add_subparsers(dest="command", required=True)
-
+def _add_governance_parsers(sub):
     sizes_p = sub.add_parser("sizes", help="List canonical fixed-price sizes")
     sizes_p.add_argument("--category", choices=cloud_sizes.CATEGORIES)
 
@@ -285,14 +270,8 @@ def build_parser():
     quota_sub = quota_p.add_subparsers(dest="action", required=True)
     quota_sub.add_parser("show")
     qset = quota_sub.add_parser("set")
-    qset.add_argument("--vcpu", type=int)
-    qset.add_argument("--memory-mib", type=int)
-    qset.add_argument("--volume-gib", type=int)
-    qset.add_argument("--bucket-gib", type=int)
-    qset.add_argument("--resources", type=int)
-    qset.add_argument("--public-ips", type=int)
-    qset.add_argument("--loadbalancers", type=int)
-    qset.add_argument("--gpus", type=int)
+    for flag in ("--vcpu", "--memory-mib", "--volume-gib", "--bucket-gib", "--resources", "--public-ips", "--loadbalancers", "--gpus"):
+        qset.add_argument(flag, type=int)
     qset.add_argument("--monthly-ceiling-eur", type=float)
 
     sub.add_parser("price-promise", help="Show published price promise and EUR price history ledger")
@@ -323,8 +302,7 @@ def build_parser():
     opset = org_sub.add_parser("policy-set")
     opset.add_argument("--monthly-ceiling-eur", type=float)
     opset.add_argument("--dual-approval-threshold-eur", type=float)
-    osusp = org_sub.add_parser("suspend")
-    osusp.add_argument("--reason", default="policy-action")
+    org_sub.add_parser("suspend").add_argument("--reason", default="policy-action")
     org_sub.add_parser("unsuspend")
     oexit = org_sub.add_parser("exit-bundle", help="Download a SHA-256-sealed EU Data Act .tar.gz portability bundle")
     oexit.add_argument("--output", required=True, help="Output .tar.gz file path")
@@ -341,18 +319,15 @@ def build_parser():
     areq.add_argument("--region", default="eu-west-1")
     areq.add_argument("--tag", action="append", default=[])
     areq.add_argument("--spec-json", default="{}")
-    aapp = appr_sub.add_parser("approve")
-    aapp.add_argument("approval_id")
+    appr_sub.add_parser("approve").add_argument("approval_id")
 
     frz_p = sub.add_parser("freeze", help="Inspect, enable, or clear project environment release freezes")
     frz_sub = frz_p.add_subparsers(dest="action", required=True)
-    fshow = frz_sub.add_parser("show")
-    fshow.add_argument("--env", default="prod")
+    frz_sub.add_parser("show").add_argument("--env", default="prod")
     fset = frz_sub.add_parser("set")
     fset.add_argument("--env", default="prod")
     fset.add_argument("--reason", default="scheduled release freeze")
-    fclr = frz_sub.add_parser("clear")
-    fclr.add_argument("--env", default="prod")
+    frz_sub.add_parser("clear").add_argument("--env", default="prod")
 
     peer_p = sub.add_parser("peering", help="Request or approve cross-project VPC peerings")
     peer_sub = peer_p.add_subparsers(dest="action", required=True)
@@ -361,9 +336,11 @@ def build_parser():
     preq.add_argument("--target", dest="target_network_id", required=True)
     preq.add_argument("--endpoint-resource", dest="endpoint_resource_id")
     preq.add_argument("--endpoint-port", dest="endpoint_port", type=int)
-    papp = peer_sub.add_parser("approve")
-    papp.add_argument("peering_id")
+    peer_sub.add_parser("approve").add_argument("peering_id")
 
+
+def _add_resource_kind_parsers(sub):
+    resizable = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb")
     for cmd, kind in KIND_MAP.items():
         rp = sub.add_parser(cmd, help=f"Manage {kind} resources")
         rsub = rp.add_subparsers(dest="action", required=True)
@@ -389,14 +366,8 @@ def build_parser():
             c.add_argument("--cidr", default="10.0.0.0/8")
         elif kind == "postgres":
             c.add_argument("--backup-s3")
-        d = rsub.add_parser("delete")
-        d.add_argument("resource_id")
-        if kind == "vm":
-            st = rsub.add_parser("stop")
-            st.add_argument("resource_id")
-            sr = rsub.add_parser("start")
-            sr.add_argument("resource_id")
-        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb"):
+        rsub.add_parser("delete").add_argument("resource_id")
+        if kind in resizable:
             rz = rsub.add_parser("resize")
             rz.add_argument("resource_id")
             rz.add_argument("--size", required=True)
@@ -415,12 +386,11 @@ def build_parser():
             pg_fk.add_argument("--name", required=True)
             pg_fk.add_argument("--snapshot")
             pg_fk.add_argument("--target-time")
-            pg_met = rsub.add_parser("metrics")
-            pg_met.add_argument("resource_id")
+            rsub.add_parser("metrics").add_argument("resource_id")
             pg_psql = rsub.add_parser("psql")
             pg_psql.add_argument("resource_id")
             pg_psql.add_argument("--user", default="app")
-        if kind == "kubernetes":
+        elif kind == "kubernetes":
             k8s_kc = rsub.add_parser("kubeconfig")
             k8s_kc.add_argument("resource_id")
             k8s_kc.add_argument("--output")
@@ -437,13 +407,15 @@ def build_parser():
             k8s_up = rsub.add_parser("upgrade")
             k8s_up.add_argument("resource_id")
             k8s_up.add_argument("--target-version", required=True)
-        if kind == "bucket":
+        elif kind == "bucket":
             bkt_pre = rsub.add_parser("presign")
             bkt_pre.add_argument("bucket_name")
             bkt_pre.add_argument("object_key")
             bkt_pre.add_argument("--method", choices=("GET", "PUT"), default="GET")
             bkt_pre.add_argument("--expires", type=int, default=3600)
-        if kind == "vm":
+        elif kind == "vm":
+            rsub.add_parser("stop").add_argument("resource_id")
+            rsub.add_parser("start").add_argument("resource_id")
             rbt = rsub.add_parser("reboot")
             rbt.add_argument("resource_id")
             rbt.add_argument("--force", action="store_true")
@@ -453,12 +425,10 @@ def build_parser():
             ssh_p = rsub.add_parser("ssh")
             ssh_p.add_argument("resource_id")
             ssh_p.add_argument("--user", default="ubuntu")
-            av = rsub.add_parser("attach-volume")
-            av.add_argument("resource_id")
-            av.add_argument("--volume-id", required=True)
-            dv = rsub.add_parser("detach-volume")
-            dv.add_argument("resource_id")
-            dv.add_argument("--volume-id", required=True)
+            for act in ("attach-volume", "detach-volume"):
+                vp = rsub.add_parser(act)
+                vp.add_argument("resource_id")
+                vp.add_argument("--volume-id", required=True)
             rb = rsub.add_parser("rebuild")
             rb.add_argument("resource_id")
             rb.add_argument("--image", required=True)
@@ -467,9 +437,10 @@ def build_parser():
             cn.add_argument("resource_id")
             cn.add_argument("--protocol", choices=("serial", "vnc"), default="serial")
             cn.add_argument("--ttl", type=int, default=600)
-            cn.add_argument("--connect", action="store_true",
-                            help="Open an interactive RFC 6455 WebSocket serial console immediately (requires --api-url)")
+            cn.add_argument("--connect", action="store_true", help="Open an interactive RFC 6455 WebSocket serial console immediately (requires --api-url)")
 
+
+def _add_platform_parsers(sub):
     login_p = sub.add_parser("login", help="Save remote Swirl Cloud API endpoint and bearer token (~/.config/swirl/config.json)")
     login_p.add_argument("--endpoint", required=True)
     login_p.add_argument("--token", required=True)
@@ -486,11 +457,9 @@ def build_parser():
     pkg_inst.add_argument("slug")
     pkg_inst.add_argument("--release")
     pkg_inst.add_argument("--values-json", default="{}")
-    pkg_un = pkg_sub.add_parser("uninstall")
-    pkg_un.add_argument("release")
+    pkg_sub.add_parser("uninstall").add_argument("release")
 
-    sync_p = sub.add_parser("sync", help="Inspect or trigger live data-plane status & cluster node sync")
-    sync_p.add_argument("--run", action="store_true", help="Trigger an immediate live reconciliation sync")
+    sub.add_parser("sync", help="Inspect or trigger live data-plane status & cluster node sync").add_argument("--run", action="store_true", help="Trigger an immediate live reconciliation sync")
 
     rag_p = sub.add_parser("rag", help="Manage project-scoped Sovereign RAG Workbench documents and vector queries")
     rag_sub = rag_p.add_subparsers(dest="action", required=True)
@@ -502,27 +471,19 @@ def build_parser():
     rag_q.add_argument("question")
     rag_q.add_argument("--top-k", type=int, default=3)
     rag_q.add_argument("--model", default="")
-    rag_del = rag_sub.add_parser("delete")
-    rag_del.add_argument("document_id")
+    rag_sub.add_parser("delete").add_argument("document_id")
 
-    render_p = sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource")
-    render_p.add_argument("resource_id")
-
-    rec_p = sub.add_parser("reconcile", help="Run durable job worker to drain queued jobs (local --db mode)")
-    rec_p.add_argument("--worker-id", default="cli-worker")
-
+    sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource").add_argument("resource_id")
+    sub.add_parser("reconcile", help="Run durable job worker to drain queued jobs (local --db mode)").add_argument("--worker-id", default="cli-worker")
     sub.add_parser("meter", help="Show exact relational resource-hour metering report")
     inv_p = sub.add_parser("invoice", help="Generate monthly EUR invoice from order-time locked rates")
     inv_p.add_argument("--year", type=int)
     inv_p.add_argument("--month", type=int)
     inv_p.add_argument("--country", default="FR")
     inv_p.add_argument("--eu-vat-valid", action="store_true")
-    ev_p = sub.add_parser("events", help="Show append-only project audit events")
-    ev_p.add_argument("--role-filter", choices=cp.ROLES, help="Filter audit events by actor role (e.g. agent)")
-    drift_p = sub.add_parser("drift", help="Compare desired DB state against live driver state")
-    drift_p.add_argument("--refresh", action="store_true", help="Force an immediate live sweep in remote --api-url mode")
-    tofu_p = sub.add_parser("export-tofu", help="Export project resources as OpenTofu HCL")
-    tofu_p.add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
+    sub.add_parser("events", help="Show append-only project audit events").add_argument("--role-filter", choices=cp.ROLES, help="Filter audit events by actor role (e.g. agent)")
+    sub.add_parser("drift", help="Compare desired DB state against live driver state").add_argument("--refresh", action="store_true", help="Force an immediate live sweep in remote --api-url mode")
+    sub.add_parser("export-tofu", help="Export project resources as OpenTofu HCL").add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
 
     key_p = sub.add_parser("key", help="Manage hashed project API keys")
     key_sub = key_p.add_subparsers(dest="action", required=True)
@@ -532,13 +493,11 @@ def build_parser():
     kc.add_argument("--key-role", default="developer", choices=cp.ROLES)
     kc.add_argument("--expires-days", type=int, default=90)
     kc.add_argument("--tag-scope", action="append", default=[])
-    kr = key_sub.add_parser("revoke")
-    kr.add_argument("key_id")
+    key_sub.add_parser("revoke").add_argument("key_id")
 
     host_p = sub.add_parser("host", help="Manage hypervisor hosts as capacity")
     host_sub = host_p.add_subparsers(dest="action", required=True)
-    hl = host_sub.add_parser("list")
-    hl.add_argument("--region")
+    host_sub.add_parser("list").add_argument("--region")
     he = host_sub.add_parser("enroll")
     he.add_argument("--name", required=True)
     he.add_argument("--region", default="eu-west-1")
@@ -548,10 +507,8 @@ def build_parser():
     he.add_argument("--memory-mib", type=int, required=True)
     he.add_argument("--disk-gib", type=int, required=True)
     he.add_argument("--gpus", type=int, default=0)
-    hd = host_sub.add_parser("drain")
-    hd.add_argument("host_id")
-    hr = host_sub.add_parser("retire")
-    hr.add_argument("host_id")
+    host_sub.add_parser("drain").add_argument("host_id")
+    host_sub.add_parser("retire").add_argument("host_id")
 
     snap_p = sub.add_parser("snapshot", help="Manage VM and volume snapshots and clones")
     snap_sub = snap_p.add_subparsers(dest="action", required=True)
@@ -564,10 +521,9 @@ def build_parser():
     sr.add_argument("snapshot_id")
     sr.add_argument("--name", required=True)
 
-    live_p = sub.add_parser(
-        "live",
-        help="Operate the live Swirl Cloud cluster via --api-url (K8s, Argo CD, Vault DB creds, FinOps, compliance)",
-    )
+
+def _add_live_parsers(sub):
+    live_p = sub.add_parser("live", help="Operate the live Swirl Cloud cluster via --api-url (K8s, Argo CD, Vault DB creds, FinOps, compliance)")
     live_sub = live_p.add_subparsers(dest="action", required=True)
     for _spec in _LIVE_GET_SPECS:
         _act, _path, _help, _mode = _spec[:4]
@@ -577,83 +533,80 @@ def build_parser():
             _lp.add_argument("--namespace", default="", help=_arg_help or "Optional namespace filter")
         elif _mode == "md":
             _lp.add_argument("--markdown", action="store_true", help=_arg_help or "Print Markdown instead of JSON")
+
+    def _ns_arg(name, second, help_txt):
+        p = live_sub.add_parser(name, help=help_txt)
+        p.add_argument("namespace")
+        p.add_argument(second)
+        return p
+
     lwi = live_sub.add_parser("workload-inspect", help="Safely inspect a live Deployment, StatefulSet, or DaemonSet (strategy, probes, security, env key sources — zero secret values)")
     lwi.add_argument("namespace")
     lwi.add_argument("kind", choices=("deployment", "statefulset", "daemonset"))
     lwi.add_argument("name")
-    ldl = live_sub.add_parser("deployment-logs", help="Aggregate chronologically merged logs across all pods of a Deployment")
-    ldl.add_argument("namespace")
-    ldl.add_argument("deployment")
+
+    ldl = _ns_arg("deployment-logs", "deployment", "Aggregate chronologically merged logs across all pods of a Deployment")
     ldl.add_argument("--tail", type=int, default=100)
     ldl.add_argument("--previous", action="store_true")
     ldl.add_argument("--raw", action="store_true")
-    ll = live_sub.add_parser("logs", help="Fetch live pod container logs")
-    ll.add_argument("namespace")
-    ll.add_argument("pod")
+
+    ll = _ns_arg("logs", "pod", "Fetch live pod container logs")
     ll.add_argument("--tail", type=int, default=100)
     ll.add_argument("--container")
     ll.add_argument("--previous", action="store_true", help="Fetch previous terminated container logs (--previous)")
     ll.add_argument("--raw", action="store_true", help="Print raw log lines instead of JSON wrapper")
-    lpd = live_sub.add_parser("pod-detail", help="Inspect live pod status, container resources/security, volumes, and events")
-    lpd.add_argument("namespace")
-    lpd.add_argument("pod")
-    ldp = live_sub.add_parser("delete-pod", help="Safely delete a controller-owned pod in apps/apps-int/apps-uat/corp for recreation")
-    ldp.add_argument("namespace")
-    ldp.add_argument("pod")
-    le = live_sub.add_parser("exec", help="Execute an audited command inside a live app pod (prod requires JIT grant)")
-    le.add_argument("namespace")
-    le.add_argument("pod")
+
+    _ns_arg("pod-detail", "pod", "Inspect live pod status, container resources/security, volumes, and events")
+    _ns_arg("delete-pod", "pod", "Safely delete a controller-owned pod in apps/apps-int/apps-uat/corp for recreation")
+
+    le = _ns_arg("exec", "pod", "Execute an audited command inside a live app pod (prod requires JIT grant)")
     le.add_argument("--cmd", required=True, help="Shell/diagnostic command string to execute")
     le.add_argument("--container")
     le.add_argument("--jit", dest="jit_grant_id", help="Approved JIT grant ID (required for prod namespaces)")
-    lr = live_sub.add_parser("restart", help="Trigger a rolling restart on a live Kubernetes Deployment")
-    lr.add_argument("namespace")
-    lr.add_argument("deployment")
-    ls_p = live_sub.add_parser("scale", help="Scale a live non-prod Kubernetes Deployment")
-    ls_p.add_argument("namespace")
-    ls_p.add_argument("deployment")
-    ls_p.add_argument("--replicas", type=int, required=True)
-    lat = live_sub.add_parser("app-timeline", help="Show unified change & incident timeline (Argo CD deploys, K8s events, audit) for a live application")
-    lat.add_argument("application", help="Application name (e.g. shop, orders-prod)")
-    p_ad = live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history")
-    p_ad.add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
-    ltcj = live_sub.add_parser("trigger-cronjob", help="Trigger a manual one-off Job from a live CronJob")
-    ltcj.add_argument("namespace")
-    ltcj.add_argument("name")
-    lses = live_sub.add_parser("sync-secret", help="Trigger an immediate ExternalSecret Vault sync (apps/apps-int/apps-uat/corp only)")
-    lses.add_argument("namespace")
-    lses.add_argument("name")
+
+    _ns_arg("restart", "deployment", "Trigger a rolling restart on a live Kubernetes Deployment")
+    _ns_arg("scale", "deployment", "Scale a live non-prod Kubernetes Deployment").add_argument("--replicas", type=int, required=True)
+    live_sub.add_parser("app-timeline", help="Show unified change & incident timeline (Argo CD deploys, K8s events, audit) for a live application").add_argument("application", help="Application name (e.g. shop, orders-prod)")
+    live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history").add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
+    _ns_arg("trigger-cronjob", "name", "Trigger a manual one-off Job from a live CronJob")
+    _ns_arg("sync-secret", "name", "Trigger an immediate ExternalSecret Vault sync (apps/apps-int/apps-uat/corp only)")
+
     lrt = live_sub.add_parser("route-trace", help="Trace a live published HTTPS route end-to-end across Probe, Ingress, Service, Pods, and NetworkPolicies")
     lrt.add_argument("namespace")
     lrt.add_argument("--host", default="")
     lrt.add_argument("--service", default="")
-    ltr = live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)")
-    ltr.add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
+    live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)").add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
+
     lpq = live_sub.add_parser("promql", help="Execute a read-only live Prometheus PromQL instant or range query")
     lpq.add_argument("query", help="PromQL expression (<= 600 chars)")
     lpq.add_argument("--range", dest="is_range", action="store_true", help="Run a query_range time-series query")
     lpq.add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
+
     ldc = live_sub.add_parser("db-creds", help="Mint short-lived personal PostgreSQL credentials from Vault")
     ldc.add_argument("role", help="Vault database role name (e.g. app-swirl_demo_app_int-rw)")
     ldc.add_argument("--export-env", action="store_true", help="Emit shell PG* export lines for psql")
+
     ldr = live_sub.add_parser("db-restore", help="Launch a sandboxed PostgreSQL or MongoDB restore verify/clone Job")
     ldr.add_argument("engine", choices=("postgres", "mongodb"))
     ldr.add_argument("database")
     ldr.add_argument("--mode", choices=("verify", "clone"), default="verify")
+
     lsc = live_sub.add_parser("silence-create", help="Create a time-bounded audited Alertmanager silence")
     lsc.add_argument("--alertname", required=True)
     lsc.add_argument("--namespace")
     lsc.add_argument("--duration-minutes", type=int, default=60)
     lsc.add_argument("--comment", required=True)
-    lse = live_sub.add_parser("silence-expire", help="Expire an active or pending Alertmanager silence")
-    lse.add_argument("silence_id")
+    live_sub.add_parser("silence-expire", help="Expire an active or pending Alertmanager silence").add_argument("silence_id")
+
     laud = live_sub.add_parser("audit", help="Show platform-wide append-only live cluster & control-plane audit log")
     laud.add_argument("--limit", type=int, default=100)
     laud.add_argument("--action-prefix", help="Filter audit events by action prefix (e.g. live.)")
+
     lev = live_sub.add_parser("events", help="List recent live Kubernetes cluster events with namespace and type filters")
     lev.add_argument("--namespace", help="Filter events by namespace")
     lev.add_argument("--type", dest="event_type", choices=("Warning", "Normal"), help="Filter by event type")
     lev.add_argument("--limit", type=int, default=100)
+
     lpj = live_sub.add_parser("pipeline-jobs", help="List individual CI jobs and durations for a live GitLab pipeline")
     lpj.add_argument("project_id", type=int)
     lpj.add_argument("pipeline_id", type=int)
@@ -664,53 +617,37 @@ def build_parser():
     ljt.add_argument("project_id", type=int)
     ljt.add_argument("job_id", type=int)
     ljt.add_argument("--raw", action="store_true", help="Print raw trace text")
-    lrt = live_sub.add_parser("registry-tags", help="List published OCI tags for a GitLab Container Registry repository")
-    lrt.add_argument("project_id", type=int)
-    lrt.add_argument("repository_id", type=int)
-    lis = live_sub.add_parser("iam-sessions", help="List active SSO sessions for a live Keycloak user")
-    lis.add_argument("user_id")
-    lil = live_sub.add_parser("iam-logout", help="Immediately revoke all active SSO sessions for a live Keycloak user")
-    lil.add_argument("user_id")
-    ldiag = live_sub.add_parser("diagnostics", help="Export a redacted SHA-256 checksummed live platform diagnostic snapshot")
-    ldiag.add_argument("--output", help="Optional output file path (prints JSON to stdout if omitted)")
-    lpm = live_sub.add_parser("pod-metrics", help="Fetch live Prometheus CPU, memory, and network time-series metrics for a specific pod")
-    lpm.add_argument("namespace")
-    lpm.add_argument("pod")
-    lpm.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
-    ltop = live_sub.add_parser("top", help="Show live SRE top-consuming pods by CPU, memory, network I/O, and restarts from Prometheus")
-    ltop.add_argument("--limit", type=int, default=10)
-    ltrf = live_sub.add_parser("traffic", help="Show live Traefik Ingress HTTP RPS, 2xx/4xx/5xx error rates, and P95 latency ms per service")
-    ltrf.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
+    lreg = live_sub.add_parser("registry-tags", help="List published OCI tags for a GitLab Container Registry repository")
+    lreg.add_argument("project_id", type=int)
+    lreg.add_argument("repository_id", type=int)
+    live_sub.add_parser("iam-sessions", help="List active SSO sessions for a live Keycloak user").add_argument("user_id")
+    live_sub.add_parser("iam-logout", help="Immediately revoke all active SSO sessions for a live Keycloak user").add_argument("user_id")
+    live_sub.add_parser("diagnostics", help="Export a redacted SHA-256 checksummed live platform diagnostic snapshot").add_argument("--output", help="Optional output file path (prints JSON to stdout if omitted)")
+    _ns_arg("pod-metrics", "pod", "Fetch live Prometheus CPU, memory, and network time-series metrics for a specific pod").add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
+    live_sub.add_parser("top", help="Show live SRE top-consuming pods by CPU, memory, network I/O, and restarts from Prometheus").add_argument("--limit", type=int, default=10)
+    live_sub.add_parser("traffic", help="Show live Traefik Ingress HTTP RPS, 2xx/4xx/5xx error rates, and P95 latency ms per service").add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
     lsrch = live_sub.add_parser("search", help="Unified live cluster-wide search across Pods, Deployments, StatefulSets, Ingresses, CronJobs, and Argo CD apps")
     lsrch.add_argument("query", nargs="?", default="")
     lsrch.add_argument("--limit", type=int, default=40)
     lep = live_sub.add_parser("env-power", help="Batch sleep (replicas=0) or wake (replicas=1) all Deployments in apps-int or apps-uat")
     lep.add_argument("namespace", choices=["apps-int", "apps-uat"])
     lep.add_argument("power_action", choices=["sleep", "wake"])
-    lro = live_sub.add_parser("rollout", help="Inspect live Deployment rollout status (generation, updated/ready/available replicas, conditions, backing pods)")
-    lro.add_argument("namespace")
-    lro.add_argument("deployment")
-    lcb = live_sub.add_parser("chargeback", help="Compute live per-namespace FinOps showback/chargeback EUR attribution from Prometheus")
-    lcb.add_argument("--monthly-eur", type=float, default=149.0)
-    lchk = live_sub.add_parser("check-host", help="Run live SSRF-safe HTTPS TLS and security-headers grade check on a published cluster Ingress host")
-    lchk.add_argument("host")
+    _ns_arg("rollout", "deployment", "Inspect live Deployment rollout status (generation, updated/ready/available replicas, conditions, backing pods)")
+    live_sub.add_parser("chargeback", help="Compute live per-namespace FinOps showback/chargeback EUR attribution from Prometheus").add_argument("--monthly-eur", type=float, default=149.0)
+    live_sub.add_parser("check-host", help="Run live SSRF-safe HTTPS TLS and security-headers grade check on a published cluster Ingress host").add_argument("host")
     laso = live_sub.add_parser("argocd-sync-outofsync", help="Batch hard-refresh and sync all OutOfSync live Argo CD Applications")
     laso.add_argument("--dry-run", action="store_true", help="Preview OutOfSync applications without triggering sync")
     laso.add_argument("--include-unknown", action="store_true", help="Also include applications with Unknown sync status")
-    lde = live_sub.add_parser("dep-errors", help="Scan multi-pod Deployment logs and deduplicate FATAL, ERROR, and WARN signatures")
-    lde.add_argument("namespace")
-    lde.add_argument("deployment")
+    lde = _ns_arg("dep-errors", "deployment", "Scan multi-pod Deployment logs and deduplicate FATAL, ERROR, and WARN signatures")
     lde.add_argument("--tail", type=int, default=250)
     lde.add_argument("--previous", action="store_true")
     lap = live_sub.add_parser("audit-pack", help="Generate a SHA-256 checksummed Live Compliance and Sovereignty Audit Evidence Package")
     lap.add_argument("--markdown", action="store_true", help="Print Markdown attestation instead of JSON")
     lap.add_argument("--output", help="Write evidence JSON or Markdown to file")
-    lpm = live_sub.add_parser("postmortem", help="Generate a chronological multi-source Incident Post-Mortem and Operations Timeline")
-    lpm.add_argument("--hours", type=int, default=24)
-    lpm.add_argument("--markdown", action="store_true", help="Print Markdown post-mortem template instead of JSON")
-    ldh = live_sub.add_parser("dep-history", help="Inspect live Kubernetes Deployment ReplicaSet revision history")
-    ldh.add_argument("namespace")
-    ldh.add_argument("deployment")
+    lpm_p = live_sub.add_parser("postmortem", help="Generate a chronological multi-source Incident Post-Mortem and Operations Timeline")
+    lpm_p.add_argument("--hours", type=int, default=24)
+    lpm_p.add_argument("--markdown", action="store_true", help="Print Markdown post-mortem template instead of JSON")
+    _ns_arg("dep-history", "deployment", "Inspect live Kubernetes Deployment ReplicaSet revision history")
     ldrb = live_sub.add_parser("dep-rollback", help="Roll back a non-production Deployment (apps-int or apps-uat) to a verified prior ReplicaSet revision")
     ldrb.add_argument("namespace", choices=["apps-int", "apps-uat"])
     ldrb.add_argument("deployment")
@@ -718,10 +655,29 @@ def build_parser():
     lbr = live_sub.add_parser("blast-radius", help="Analyze blast-radius impact for a namespace and optional service")
     lbr.add_argument("namespace")
     lbr.add_argument("--service", default="", help="Optional service or deployment prefix")
-    lse = live_sub.add_parser("slow-endpoints", help="Rank slowest Traefik HTTP backends (P50/P95/P99 ms) and 4xx/5xx error hotspots")
-    lse.add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
-    lfs = live_sub.add_parser("finops-savings", help="Calculate Sovereign Cloud ROI and annual EUR savings vs equivalent hyperscaler services")
-    lfs.add_argument("--monthly-eur", type=float, default=180.0, help="Bare-metal monthly EUR cost baseline")
+    live_sub.add_parser("slow-endpoints", help="Rank slowest Traefik HTTP backends (P50/P95/P99 ms) and 4xx/5xx error hotspots").add_argument("--window", choices=["1h", "6h", "24h"], default="1h")
+    live_sub.add_parser("finops-savings", help="Calculate Sovereign Cloud ROI and annual EUR savings vs equivalent hyperscaler services").add_argument("--monthly-eur", type=float, default=180.0, help="Bare-metal monthly EUR cost baseline")
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--db", help="Path to local durable control-plane SQLite database")
+    parser.add_argument(
+        "--api-url",
+        default=os.environ.get("SWIRL_CLOUD_API_URL"),
+        help="Remote Swirl Cloud /v1 API base URL (reads bearer token from SWIRL_CLOUD_API_KEY)",
+    )
+    parser.add_argument("--org", default="default")
+    parser.add_argument("--project", default="default")
+    parser.add_argument("--actor", default="cli-user")
+    parser.add_argument("--role", default="developer", choices=cp.ROLES)
+    parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+    _add_governance_parsers(sub)
+    _add_resource_kind_parsers(sub)
+    _add_platform_parsers(sub)
+    _add_live_parsers(sub)
     return parser
 
 
