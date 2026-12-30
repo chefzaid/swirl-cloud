@@ -1426,6 +1426,33 @@ class WorkloadsMixin:
         req_lines.extend(["", ""])
         return "\r\n".join(req_lines).encode("utf-8"), expected_accept
 
+    def _connect_k8s_socket(
+        self,
+        host: str,
+        port: int,
+        *,
+        use_tls: bool,
+        conn_timeout: float,
+        wrap_connect_error: bool,
+    ) -> socket.socket:
+        try:
+            raw_sock = socket.create_connection((host, port), timeout=conn_timeout)
+        except OSError as exc:
+            if wrap_connect_error:
+                raise LiveK8sError(f"Kubernetes API WebSocket unreachable: {exc}", status_code=503) from exc
+            raise
+        try:
+            if not use_tls:
+                return raw_sock
+            ssl_ctx = self._ssl_ctx or ssl.create_default_context()
+            return ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
+        except Exception:
+            try:
+                raw_sock.close()
+            except Exception:
+                pass
+            raise
+
     def _open_k8s_websocket(
         self,
         path: str,
@@ -1442,26 +1469,9 @@ class WorkloadsMixin:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         use_tls = parsed.scheme == "https"
         req_bytes, expected_accept = self._build_ws_upgrade_request(path, host, port, self._token, subprotocols)
-
-        try:
-            raw_sock = socket.create_connection((host, port), timeout=conn_timeout)
-        except OSError as exc:
-            if wrap_connect_error:
-                raise LiveK8sError(f"Kubernetes API WebSocket unreachable: {exc}", status_code=503) from exc
-            raise
-
-        try:
-            sock: socket.socket = (
-                self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
-                if (use_tls and self._ssl_ctx)
-                else (ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock)
-            )
-        except Exception:
-            try:
-                raw_sock.close()
-            except Exception:
-                pass
-            raise
+        sock = self._connect_k8s_socket(
+            host, port, use_tls=use_tls, conn_timeout=conn_timeout, wrap_connect_error=wrap_connect_error,
+        )
         sock.settimeout(conn_timeout)
         buf = bytearray()
         try:
