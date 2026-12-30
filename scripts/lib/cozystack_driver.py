@@ -278,42 +278,43 @@ def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
     }]
 
 
-def _render_firewall_manifests(resource, size_entry, ns, name, spec, labels):
-    def _compile_fw_rules(raw_rules, peer_key):
-        entries = []
-        for rule in raw_rules:
-            proto = str(rule.get("protocol", "TCP")).upper()
-            if proto not in ALLOWED_FIREWALL_PROTOCOLS:
-                raise ValueError(f"Unsupported firewall protocol {proto!r}")
-            raw_port = rule["port"]
-            if isinstance(raw_port, bool):
-                raise ValueError("Firewall port must be an integer, not bool")
-            port = int(raw_port)
-            if not (1 <= port <= 65535):
-                raise ValueError(f"Firewall port out of range: {port}")
-            port_obj = {"protocol": proto, "port": port}
-            if rule.get("endPort") is not None:
-                raw_end = rule["endPort"]
-                if isinstance(raw_end, bool):
-                    raise ValueError("Firewall endPort must be an integer, not bool")
-                end_port = int(raw_end)
-                if not (port <= end_port <= 65535):
-                    raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
-                port_obj["endPort"] = end_port
-            entry = {"ports": [port_obj]}
-            if rule.get("cidr"):
-                net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
-                ip_block = {"cidr": str(net)}
-                if rule.get("except") is not None:
-                    raw_exc = rule["except"]
-                    if isinstance(raw_exc, (str, bytes)) or not isinstance(raw_exc, (list, tuple, set)):
-                        raise ValueError("Firewall rule 'except' must be a list of CIDRs")
-                    if raw_exc:
-                        ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in raw_exc]
-                entry[peer_key] = [{"ipBlock": ip_block}]
-            entries.append(entry)
-        return entries
+def _compile_fw_rules(raw_rules, peer_key):
+    entries = []
+    for rule in raw_rules:
+        proto = str(rule.get("protocol", "TCP")).upper()
+        if proto not in ALLOWED_FIREWALL_PROTOCOLS:
+            raise ValueError(f"Unsupported firewall protocol {proto!r}")
+        raw_port = rule["port"]
+        if isinstance(raw_port, bool):
+            raise ValueError("Firewall port must be an integer, not bool")
+        port = int(raw_port)
+        if not (1 <= port <= 65535):
+            raise ValueError(f"Firewall port out of range: {port}")
+        port_obj = {"protocol": proto, "port": port}
+        if rule.get("endPort") is not None:
+            raw_end = rule["endPort"]
+            if isinstance(raw_end, bool):
+                raise ValueError("Firewall endPort must be an integer, not bool")
+            end_port = int(raw_end)
+            if not (port <= end_port <= 65535):
+                raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
+            port_obj["endPort"] = end_port
+        entry = {"ports": [port_obj]}
+        if rule.get("cidr"):
+            net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
+            ip_block = {"cidr": str(net)}
+            if rule.get("except") is not None:
+                raw_exc = rule["except"]
+                if isinstance(raw_exc, (str, bytes)) or not isinstance(raw_exc, (list, tuple, set)):
+                    raise ValueError("Firewall rule 'except' must be a list of CIDRs")
+                if raw_exc:
+                    ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in raw_exc]
+            entry[peer_key] = [{"ipBlock": ip_block}]
+        entries.append(entry)
+    return entries
 
+
+def _render_firewall_manifests(resource, size_entry, ns, name, spec, labels):
     raw_ingress = spec.get("ingress")
     raw_egress = spec.get("egress")
     if raw_ingress is None and raw_egress is None:
