@@ -1712,28 +1712,16 @@ class PlatformMixin:
             "stacks": rows,
         })
 
-    def get_recent_cluster_changes(self, *, hours: int = 24) -> dict[str, Any]:
-        """Build a chronological 'What Changed Recently?' SRE timeline across Argo CD syncs, ReplicaSet rollouts, and Warning events."""
-        if not self.available:
-            return {"available": False, "hours": hours, "summary": {}, "changes": []}
-        win_h = max(1, min(168, int(hours or 24)))
-        now_dt = dt.datetime.now(dt.timezone.utc)
-        cutoff = now_dt - dt.timedelta(hours=win_h)
-        changes: list[dict[str, Any]] = []
-
-        _parse_ts = _parse_iso_dt
-
-        # 1. Argo CD sync deployments
-        argo_cnt = 0
+    def _collect_recent_argocd_changes(self, cutoff: dt.datetime) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
         try:
             argo = self.list_argocd_applications()
             for a in (argo.get("applications") or []):
                 for h in (a.get("history") or []):
                     ts = str(h.get("deployedAt") or "")
-                    parsed = _parse_ts(ts)
+                    parsed = _parse_iso_dt(ts)
                     if parsed and parsed >= cutoff:
-                        argo_cnt += 1
-                        changes.append({
+                        out.append({
                             "timestamp": ts,
                             "category": "argocd-sync",
                             "namespace": "infra",
@@ -1743,9 +1731,10 @@ class PlatformMixin:
                         })
         except LiveK8sError:
             pass
+        return out
 
-        # 2. ReplicaSet rollouts (newly created ReplicaSets)
-        rs_cnt = 0
+    def _collect_recent_replicaset_changes(self, cutoff: dt.datetime) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
         try:
             rs_raw = self._request("GET", "/apis/apps/v1/replicasets")
             for rs in (rs_raw.get("items") or []):
@@ -1754,14 +1743,13 @@ class PlatformMixin:
                 if ns not in READABLE_NAMESPACES:
                     continue
                 ts = str(meta.get("creationTimestamp") or "")
-                parsed = _parse_ts(ts)
+                parsed = _parse_iso_dt(ts)
                 if not parsed or parsed < cutoff:
                     continue
                 owner = ((meta.get("ownerReferences") or [{}])[0]).get("name") or meta.get("name", "")
                 rev = (meta.get("annotations") or {}).get("deployment.kubernetes.io/revision", "")
                 imgs = [str(c.get("image") or "").split("/")[-1].split("@")[0] for c in ((((rs.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [])]
-                rs_cnt += 1
-                changes.append({
+                out.append({
                     "timestamp": ts,
                     "category": "rollout",
                     "namespace": ns,
@@ -1771,9 +1759,10 @@ class PlatformMixin:
                 })
         except LiveK8sError:
             pass
+        return out
 
-        # 3. Warning events
-        warn_cnt = 0
+    def _collect_recent_warning_changes(self, cutoff: dt.datetime) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
         try:
             ev_raw = self._request("GET", "/api/v1/events?fieldSelector=type=Warning")
             for ev in (ev_raw.get("items") or []):
@@ -1782,12 +1771,11 @@ class PlatformMixin:
                 if ns not in READABLE_NAMESPACES:
                     continue
                 ts = str(ev.get("lastTimestamp") or ev.get("eventTime") or meta.get("creationTimestamp") or "")
-                parsed = _parse_ts(ts)
+                parsed = _parse_iso_dt(ts)
                 if not parsed or parsed < cutoff:
                     continue
                 inv = ev.get("involvedObject") or {}
-                warn_cnt += 1
-                changes.append({
+                out.append({
                     "timestamp": ts,
                     "category": "warning-event",
                     "namespace": ns,
@@ -1797,15 +1785,25 @@ class PlatformMixin:
                 })
         except LiveK8sError:
             pass
+        return out
 
-        changes.sort(key=lambda x: x["timestamp"], reverse=True)
+    def get_recent_cluster_changes(self, *, hours: int = 24) -> dict[str, Any]:
+        """Build a chronological 'What Changed Recently?' SRE timeline across Argo CD syncs, ReplicaSet rollouts, and Warning events."""
+        if not self.available:
+            return {"available": False, "hours": hours, "summary": {}, "changes": []}
+        win_h = max(1, min(168, int(hours or 24)))
+        cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=win_h)
+        argo_changes = self._collect_recent_argocd_changes(cutoff)
+        rs_changes = self._collect_recent_replicaset_changes(cutoff)
+        warn_changes = self._collect_recent_warning_changes(cutoff)
+        changes = sorted([*argo_changes, *rs_changes, *warn_changes], key=lambda x: x["timestamp"], reverse=True)
         return _ok_resp({
             "hours": win_h,
             "summary": {
                 "totalChanges": len(changes),
-                "argocdSyncs": argo_cnt,
-                "replicaSetRollouts": rs_cnt,
-                "warningEvents": warn_cnt,
+                "argocdSyncs": len(argo_changes),
+                "replicaSetRollouts": len(rs_changes),
+                "warningEvents": len(warn_changes),
             },
             "changes": changes[:100],
         })
