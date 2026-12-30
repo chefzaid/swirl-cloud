@@ -148,76 +148,21 @@ function _bindAuditModalShortcuts(wrap, bodySlot, handlers) {
   window._swirlActiveAuditCopyJson = guard(() => handlers.copyJsonBtn.click());
 }
 
-function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
-  let latestPayload = null;
-  let prevSummary = null;
-  const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)" },
-    cellMono(`GET ${apiPath}`),
-    cellMono("fetching…"),
-  );
-  const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });
-  const bodySlot = cardSub(loadingText);
-  const rawPre = el("pre", { class: "mono", style: "display:none;max-height:55vh;overflow:auto;font-size:11px;padding:10px;border-radius:8px;background:rgba(0,0,0,0.28);white-space:pre-wrap;word-break:break-word" });
+function _formatAuditSummaryDelta(prevSummary, nextSummary) {
+  const diffs = [];
+  Object.keys(nextSummary).forEach((k) => {
+    if (typeof nextSummary[k] === "object") return;
+    if (prevSummary[k] !== nextSummary[k]) diffs.push(`${k}: ${prevSummary[k]} → ${nextSummary[k]}`);
+  });
+  return diffs.length
+    ? `Δ Since last refresh (${diffs.length}): ${diffs.slice(0, 4).join(" · ")}`
+    : "Δ Since last refresh: zero summary changes";
+}
+
+function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload, bodySlot, rawPre }) {
   let showRaw = false;
-  const wrap = el("div", {}, metaBar, deltaBar, bodySlot, rawPre);
-  const load = async () => {
-    const t0 = Date.now();
-    bodySlot.textContent = loadingText;
-    if (metaBar.lastChild) metaBar.lastChild.textContent = "fetching…";
-    try {
-      const res = await apiGet(apiPath);
-      const rttMs = Date.now() - t0;
-      const nextSummary = (res && typeof res.summary === "object" && res.summary) ? res.summary : null;
-      if (prevSummary && nextSummary) {
-        const diffs = [];
-        Object.keys(nextSummary).forEach((k) => {
-          if (typeof nextSummary[k] === "object") return;
-          if (prevSummary[k] !== nextSummary[k]) diffs.push(`${k}: ${prevSummary[k]} → ${nextSummary[k]}`);
-        });
-        deltaBar.style.display = "block";
-        deltaBar.textContent = diffs.length ? `Δ Since last refresh (${diffs.length}): ${diffs.slice(0, 4).join(" · ")}` : "Δ Since last refresh: zero summary changes";
-      }
-      if (nextSummary) prevSummary = Object.assign({}, nextSummary);
-      latestPayload = res;
-      rawPre.textContent = JSON.stringify(res, null, 2);
-      if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${rttMs}ms`;
-      bodySlot.textContent = "";
-      renderBody(bodySlot, res);
-      _attachAuditTableControls(bodySlot, exportSlug);
-    } catch (e) {
-      if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
-      bodySlot.textContent = "";
-      bodySlot.appendChild(renderActionableError(e));
-    }
-  };
-  let autoTimer = null;
-  const stopAuto = () => {
-    if (autoTimer) {
-      clearInterval(autoTimer);
-      autoTimer = null;
-    }
-  };
-  const autoBtn = btnSm("Auto: Off", () => {
-      if (autoTimer) {
-        stopAuto();
-        autoBtn.textContent = "Auto: Off";
-        autoBtn.className = "btn btn-sm";
-      } else {
-        autoBtn.textContent = "Auto: 15s";
-        autoBtn.className = "btn btn-sm btn-primary";
-        autoTimer = setInterval(() => {
-          if (!wrap.isConnected) {
-            stopAuto();
-            return;
-          }
-          load();
-        }, 15000);
-      }
-    });
   const rawBtn = el("button", {
-    class: "btn btn-sm",
-    type: "button",
-    text: "Raw JSON (J)",
+    class: "btn btn-sm", type: "button", text: "Raw JSON (J)",
     title: "Toggle Raw JSON / Formatted view (keyboard shortcut: J)",
     onclick: () => {
       showRaw = !showRaw;
@@ -228,11 +173,10 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     },
   });
   const copyMdBtn = el("button", {
-    class: "btn btn-sm",
-    type: "button",
-    text: "Copy MD (C)",
+    class: "btn btn-sm", type: "button", text: "Copy MD (C)",
     title: "Copy Markdown summary to clipboard (keyboard shortcut: C)",
     onclick: () => {
+      const latestPayload = getPayload();
       if (!latestPayload) return;
       const sm = latestPayload.summary || {};
       const lines = [
@@ -247,11 +191,10 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     },
   });
   const exportCsvBtn = el("button", {
-    class: "btn btn-sm",
-    type: "button",
-    text: "Export CSV (V)",
+    class: "btn btn-sm", type: "button", text: "Export CSV (V)",
     title: "Download live audit CSV table (keyboard shortcut: V)",
     onclick: () => {
+      const latestPayload = getPayload();
       if (!latestPayload || typeof latestPayload !== "object") return;
       const arrEntry = Object.entries(latestPayload).find(([, v]) => Array.isArray(v) && v.length > 0 && v[0] && typeof v[0] === "object");
       if (!arrEntry) {
@@ -269,11 +212,10 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     },
   });
   const exportJsonBtn = el("button", {
-    class: "btn btn-sm",
-    type: "button",
-    text: "Export JSON (E)",
+    class: "btn btn-sm", type: "button", text: "Export JSON (E)",
     title: "Download live audit JSON (keyboard shortcut: E)",
     onclick: () => {
+      const latestPayload = getPayload();
       if (!latestPayload) return;
       const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       downloadFile(`swirl-${exportSlug}-${ts}.json`, JSON.stringify(latestPayload, null, 2), "application/json");
@@ -281,19 +223,16 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     },
   });
   const copyJsonBtn = el("button", {
-    class: "btn btn-sm",
-    type: "button",
-    text: "Copy JSON (O)",
+    class: "btn btn-sm", type: "button", text: "Copy JSON (O)",
     title: "Copy full live audit JSON to clipboard (keyboard shortcut: O)",
     onclick: () => {
+      const latestPayload = getPayload();
       if (!latestPayload) return;
       _copyAuditClipboard(JSON.stringify(latestPayload, null, 2), "Live audit JSON copied to clipboard");
     },
   });
   const copyCurlBtn = el("button", {
-    class: "btn btn-sm",
-    type: "button",
-    text: "Copy cURL (U)",
+    class: "btn btn-sm", type: "button", text: "Copy cURL (U)",
     title: "Copy API cURL command to clipboard (keyboard shortcut: U)",
     onclick: () => {
       const origin = (typeof window !== "undefined" && window.location && window.location.origin) ? window.location.origin : "";
@@ -302,20 +241,80 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       _copyAuditClipboard(cmd, "API cURL command copied to clipboard");
     },
   });
+  return { rawBtn, copyMdBtn, exportCsvBtn, exportJsonBtn, copyJsonBtn, copyCurlBtn };
+}
+
+function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
+  let latestPayload = null;
+  let prevSummary = null;
+  const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)" },
+    cellMono(`GET ${apiPath}`),
+    cellMono("fetching…"),
+  );
+  const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });
+  const bodySlot = cardSub(loadingText);
+  const rawPre = el("pre", { class: "mono", style: "display:none;max-height:55vh;overflow:auto;font-size:11px;padding:10px;border-radius:8px;background:rgba(0,0,0,0.28);white-space:pre-wrap;word-break:break-word" });
+  const wrap = el("div", {}, metaBar, deltaBar, bodySlot, rawPre);
+  const load = async () => {
+    const t0 = Date.now();
+    bodySlot.textContent = loadingText;
+    if (metaBar.lastChild) metaBar.lastChild.textContent = "fetching…";
+    try {
+      const res = await apiGet(apiPath);
+      const rttMs = Date.now() - t0;
+      const nextSummary = (res && typeof res.summary === "object" && res.summary) ? res.summary : null;
+      if (prevSummary && nextSummary) {
+        deltaBar.style.display = "block";
+        deltaBar.textContent = _formatAuditSummaryDelta(prevSummary, nextSummary);
+      }
+      if (nextSummary) prevSummary = Object.assign({}, nextSummary);
+      latestPayload = res;
+      rawPre.textContent = JSON.stringify(res, null, 2);
+      if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${rttMs}ms`;
+      bodySlot.textContent = "";
+      renderBody(bodySlot, res);
+      _attachAuditTableControls(bodySlot, exportSlug);
+    } catch (e) {
+      if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
+      bodySlot.textContent = "";
+      bodySlot.appendChild(renderActionableError(e));
+    }
+  };
+  let autoTimer = null;
+  const stopAuto = () => {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  };
+  const autoBtn = btnSm("Auto: Off", () => {
+    if (autoTimer) {
+      stopAuto();
+      autoBtn.textContent = "Auto: Off";
+      autoBtn.className = "btn btn-sm";
+    } else {
+      autoBtn.textContent = "Auto: 15s";
+      autoBtn.className = "btn btn-sm btn-primary";
+      autoTimer = setInterval(() => {
+        if (!wrap.isConnected) { stopAuto(); return; }
+        load();
+      }, 15000);
+    }
+  });
+  const btns = _buildAuditModalActionButtons({
+    title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre,
+  });
   const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); };
   _bindAuditModalShortcuts(wrap, bodySlot, {
-    reload: load, rawBtn, copyMdBtn, exportJsonBtn, exportCsvBtn, backHub, autoBtn, copyCurlBtn, copyJsonBtn,
+    reload: load, ...btns, backHub, autoBtn,
   });
   openModal(title, wrap, [
     el("button", { class: "btn btn-sm", type: "button", text: "← Hub (H)", title: "Return to Diagnostics Hub (keyboard shortcut: H)", onclick: backHub }),
     el("button", { class: "btn btn-sm", type: "button", text: "Refresh (R)", title: "Refresh live audit data (keyboard shortcut: R)", onclick: () => load() }),
     autoBtn,
-    rawBtn,
-    copyCurlBtn,
-    copyMdBtn,
-    copyJsonBtn,
-    exportCsvBtn,
-    exportJsonBtn,
+    btns.rawBtn,
+    btns.copyCurlBtn,
+    btns.copyMdBtn,
+    btns.copyJsonBtn,
+    btns.exportCsvBtn,
+    btns.exportJsonBtn,
     btnSm(t("close"), () => { stopAuto(); closeModal(); }, "btn btn-sm btn-primary"),
   ]);
   load();
