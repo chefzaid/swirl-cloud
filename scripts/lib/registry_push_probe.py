@@ -88,6 +88,69 @@ def build_synthetic_oci_artifact(stamp: str) -> dict[str, Any]:
     }
 
 
+def _resolve_upload_location(cfg: RegistryProbeConfig, hdrs: dict[str, str], repo: str, probe_stamp: str) -> str:
+    upload_loc = hdrs.get("Location") or hdrs.get("location") or f"/v2/{repo}/blobs/uploads/{probe_stamp}"
+    if upload_loc.startswith(("http://", "https://")):
+        loc_parsed = urlparse(upload_loc)
+        reg_parsed = urlparse(cfg.registry_url)
+        if loc_parsed.scheme != "https" or loc_parsed.netloc != reg_parsed.netloc:
+            raise RuntimeError("Blob upload Location header points to an unexpected origin")
+        return loc_parsed.path + (f"?{loc_parsed.query}" if loc_parsed.query else "")
+    if not upload_loc.startswith("/"):
+        raise RuntimeError("Blob upload Location header must be a same-origin path")
+    return upload_loc
+
+
+def _execute_oci_probe_steps(
+    cfg: RegistryProbeConfig,
+    http_call: Callable[[str, str, bytes | None, dict[str, str]], tuple[int, dict[str, str], bytes]],
+    repo: str,
+    tag: str,
+    probe_stamp: str,
+    artifact: dict[str, Any],
+    fixed_tag: str | None,
+    steps: list[dict[str, Any]],
+) -> None:
+    st, hdrs, _ = http_call("POST", f"/v2/{repo}/blobs/uploads/", None, {})
+    steps.append({"step": "start-blob-upload", "status": st})
+    if st not in (201, 202):
+        raise RuntimeError(f"start-blob-upload returned HTTP {st}")
+    upload_loc = _resolve_upload_location(cfg, hdrs, repo, probe_stamp)
+    sep = "&" if "?" in upload_loc else "?"
+
+    st, _, _ = http_call(
+        "PUT", f"{upload_loc}{sep}digest={artifact['configDigest']}",
+        artifact["configBytes"], {"Content-Type": "application/octet-stream"},
+    )
+    steps.append({"step": "put-config-blob", "status": st})
+    if st not in (200, 201):
+        raise RuntimeError(f"put-config-blob returned HTTP {st}")
+
+    st, _, _ = http_call(
+        "PUT", f"/v2/{repo}/manifests/{tag}",
+        artifact["manifestBytes"], {"Content-Type": OCI_MANIFEST_MEDIA_TYPE},
+    )
+    steps.append({"step": "put-manifest", "status": st})
+    if st not in (200, 201):
+        raise RuntimeError(f"put-manifest returned HTTP {st}")
+
+    st, _, body = http_call("GET", f"/v2/{repo}/manifests/{tag}", None, {"Accept": OCI_MANIFEST_MEDIA_TYPE})
+    steps.append({"step": "get-manifest", "status": st})
+    if st != 200:
+        raise RuntimeError(f"get-manifest returned HTTP {st}")
+    pulled_digest = f"sha256:{hashlib.sha256(body).hexdigest()}"
+    if not hmac.compare_digest(pulled_digest, artifact["manifestDigest"]):
+        raise RuntimeError(f"digest mismatch: expected {artifact['manifestDigest']}, got {pulled_digest}")
+
+    st, _, _ = http_call("DELETE", f"/v2/{repo}/manifests/{artifact['manifestDigest']}", None, {})
+    steps.append({"step": "delete-manifest", "status": st})
+    if st not in (200, 202, 204):
+        if fixed_tag is not None and st in (401, 405):
+            steps[-1]["note"] = "overwrite-in-place (least-privilege write_registry scope)"
+        else:
+            raise RuntimeError(f"delete-manifest returned HTTP {st}")
+
+
 def run_synthetic_probe(
     cfg: RegistryProbeConfig,
     *,
@@ -119,83 +182,17 @@ def run_synthetic_probe(
     steps: list[dict[str, Any]] = []
 
     try:
-        # 1. Start monolithic blob upload
-        st, hdrs, _ = http_call("POST", f"/v2/{repo}/blobs/uploads/", None, {})
-        steps.append({"step": "start-blob-upload", "status": st})
-        if st not in (201, 202):
-            raise RuntimeError(f"start-blob-upload returned HTTP {st}")
-        upload_loc = hdrs.get("Location") or hdrs.get("location") or f"/v2/{repo}/blobs/uploads/{probe_stamp}"
-        if upload_loc.startswith(("http://", "https://")):
-            loc_parsed = urlparse(upload_loc)
-            reg_parsed = urlparse(cfg.registry_url)
-            if loc_parsed.scheme != "https" or loc_parsed.netloc != reg_parsed.netloc:
-                raise RuntimeError("Blob upload Location header points to an unexpected origin")
-            upload_loc = loc_parsed.path + (f"?{loc_parsed.query}" if loc_parsed.query else "")
-        elif not upload_loc.startswith("/"):
-            raise RuntimeError("Blob upload Location header must be a same-origin path")
-        sep = "&" if "?" in upload_loc else "?"
-
-        # 2. Upload synthetic config blob
-        st, _, _ = http_call(
-            "PUT",
-            f"{upload_loc}{sep}digest={artifact['configDigest']}",
-            artifact["configBytes"],
-            {"Content-Type": "application/octet-stream"},
-        )
-        steps.append({"step": "put-config-blob", "status": st})
-        if st not in (200, 201):
-            raise RuntimeError(f"put-config-blob returned HTTP {st}")
-
-        # 3. Push OCI manifest
-        st, _, _ = http_call(
-            "PUT",
-            f"/v2/{repo}/manifests/{tag}",
-            artifact["manifestBytes"],
-            {"Content-Type": OCI_MANIFEST_MEDIA_TYPE},
-        )
-        steps.append({"step": "put-manifest", "status": st})
-        if st not in (200, 201):
-            raise RuntimeError(f"put-manifest returned HTTP {st}")
-
-        # 4. Pull manifest & verify exact SHA-256 digest
-        st, _, body = http_call(
-            "GET",
-            f"/v2/{repo}/manifests/{tag}",
-            None,
-            {"Accept": OCI_MANIFEST_MEDIA_TYPE},
-        )
-        steps.append({"step": "get-manifest", "status": st})
-        if st != 200:
-            raise RuntimeError(f"get-manifest returned HTTP {st}")
-        pulled_digest = f"sha256:{hashlib.sha256(body).hexdigest()}"
-        if not hmac.compare_digest(pulled_digest, artifact["manifestDigest"]):
-            raise RuntimeError(f"digest mismatch: expected {artifact['manifestDigest']}, got {pulled_digest}")
-
-        # 5. Delete manifest by digest so zero probe tags accumulate.
-        # In fixed_tag mode, registries whose least-privilege write_registry
-        # scope forbids manifest deletion (e.g. GitLab CE) return 401/405 and
-        # overwrite the single fixed tag in place without tag accumulation.
-        st, _, _ = http_call("DELETE", f"/v2/{repo}/manifests/{artifact['manifestDigest']}", None, {})
-        steps.append({"step": "delete-manifest", "status": st})
-        if st not in (200, 202, 204):
-            if fixed_tag is not None and st in (401, 405):
-                steps[-1]["note"] = "overwrite-in-place (least-privilege write_registry scope)"
-            else:
-                raise RuntimeError(f"delete-manifest returned HTTP {st}")
-
-        ok = True
-        error = None
+        _execute_oci_probe_steps(cfg, http_call, repo, tag, probe_stamp, artifact, fixed_tag, steps)
+        ok, error = True, None
     except Exception as exc:  # noqa: BLE001
-        ok = False
-        error = str(exc)
+        ok, error = False, str(exc)
 
-    duration = round(max(0.0, time.monotonic() - t0), 6)
     return {
         "ok": ok,
         "repository": repo,
         "tag": tag,
         "manifestDigest": artifact["manifestDigest"],
-        "durationSeconds": duration,
+        "durationSeconds": round(max(0.0, time.monotonic() - t0), 6),
         "steps": steps,
         "error": error,
     }

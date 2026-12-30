@@ -170,70 +170,45 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
     }
 
 
-def verify_continuity_pack(pack_dir, *, allowed_signers=None):
-    root = Path(pack_dir)
-    if root.is_symlink() or not root.is_dir():
-        return {"valid": False, "errors": [f"Continuity pack directory not found or invalid: {root}"]}
-    manifest_path = root / "CONTINUITY_MANIFEST.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        return {"valid": False, "errors": ["Missing or invalid CONTINUITY_MANIFEST.json"]}
-
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return {"valid": False, "errors": [f"Malformed or unreadable CONTINUITY_MANIFEST.json: {exc}"]}
-    if not isinstance(manifest, dict):
-        return {"valid": False, "errors": ["CONTINUITY_MANIFEST.json must contain a JSON object"]}
-    errors = []
-
+def _verify_continuity_signature(root: Path, manifest: dict, manifest_path: Path, allowed_signers) -> list[str]:
+    errors: list[str] = []
     sig_path = root / "CONTINUITY_MANIFEST.json.sig"
-    if allowed_signers:
-        if manifest.get("signed") is not True:
-            errors.append("CONTINUITY_MANIFEST.json is not marked signed")
-        if manifest.get("signature_namespace") != SIGN_NAMESPACE:
-            errors.append(f"Unexpected signature_namespace {manifest.get('signature_namespace')!r}")
-        if str(allowed_signers).startswith("-"):
-            errors.append(f"Invalid allowed_signers path {allowed_signers!r}")
-        elif sig_path.is_symlink() or not sig_path.is_file():
-            errors.append("Missing or invalid CONTINUITY_MANIFEST.json.sig")
-        else:
-            signer_lines = [
-                ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
-                if ln.strip() and not ln.strip().startswith("#")
-            ]
-            identity = signer_lines[0].split()[0] if signer_lines else ""
-            if not identity or identity.startswith("-"):
-                errors.append("Invalid or empty allowed_signers identity")
-            else:
-                try:
-                    proc = subprocess.run(
-                        [
-                            "ssh-keygen", "-Y", "verify",
-                            "-f", str(allowed_signers),
-                            "-I", identity,
-                            "-n", SIGN_NAMESPACE,
-                            "-s", str(sig_path),
-                        ],
-                        input=manifest_path.read_bytes(),
-                        capture_output=True,
-                        check=False,
-                        timeout=30,
-                    )
-                except subprocess.TimeoutExpired:
-                    errors.append("Signature verification timed out after 30s")
-                    proc = None
-                if proc is not None and proc.returncode != 0:
-                    errors.append(f"Signature verification failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
+    if manifest.get("signed") is not True:
+        errors.append("CONTINUITY_MANIFEST.json is not marked signed")
+    if manifest.get("signature_namespace") != SIGN_NAMESPACE:
+        errors.append(f"Unexpected signature_namespace {manifest.get('signature_namespace')!r}")
+    if str(allowed_signers).startswith("-"):
+        errors.append(f"Invalid allowed_signers path {allowed_signers!r}")
+        return errors
+    if sig_path.is_symlink() or not sig_path.is_file():
+        errors.append("Missing or invalid CONTINUITY_MANIFEST.json.sig")
+        return errors
+    signer_lines = [
+        ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    identity = signer_lines[0].split()[0] if signer_lines else ""
+    if not identity or identity.startswith("-"):
+        errors.append("Invalid or empty allowed_signers identity")
+        return errors
+    try:
+        proc = subprocess.run(
+            ["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", identity, "-n", SIGN_NAMESPACE, "-s", str(sig_path)],
+            input=manifest_path.read_bytes(), capture_output=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        errors.append("Signature verification timed out after 30s")
+        return errors
+    if proc.returncode != 0:
+        errors.append(f"Signature verification failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
+    return errors
 
-    files = manifest.get("files")
-    if not isinstance(files, dict) or not files:
-        errors.append("CONTINUITY_MANIFEST.json has empty or invalid files inventory")
-        files = {}
-    else:
-        for req_file in ("source.tar.gz", "CONTINUITY_GUIDE.md"):
-            if req_file not in files:
-                errors.append(f"CONTINUITY_MANIFEST.json missing required entry {req_file}")
 
+def _verify_continuity_files(root: Path, files: dict) -> tuple[set[str], list[str]]:
+    errors: list[str] = []
+    for req_file in ("source.tar.gz", "CONTINUITY_GUIDE.md"):
+        if req_file not in files:
+            errors.append(f"CONTINUITY_MANIFEST.json missing required entry {req_file}")
     root_resolved = root.resolve()
     listed_paths: set[str] = set()
     for rel, meta in files.items():
@@ -251,18 +226,15 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
         if fpath.is_symlink():
             errors.append(f"Refusing symlink in continuity pack: {rel}")
             continue
-        resolved = fpath.resolve()
-        if not resolved.is_relative_to(root_resolved):
+        if not fpath.resolve().is_relative_to(root_resolved):
             errors.append(f"Path traversal in continuity pack entry {rel!r}")
             continue
         if not fpath.is_file():
             errors.append(f"Missing bundled file {rel}")
             continue
         listed_paths.add(rel_path.as_posix())
-        actual = sha256_file(fpath)
-        if not hmac.compare_digest(actual, expected_sha):
+        if not hmac.compare_digest(sha256_file(fpath), expected_sha):
             errors.append(f"{rel}: sha256 mismatch")
-
     allowed_meta = {"CONTINUITY_MANIFEST.json", "CONTINUITY_MANIFEST.json.sig"}
     for entry in sorted(root.rglob("*")):
         if entry.is_dir() and not entry.is_symlink():
@@ -272,6 +244,35 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
             errors.append(f"Unlisted symlink in continuity pack: {rel_str}")
         elif rel_str not in listed_paths and rel_str not in allowed_meta:
             errors.append(f"Unlisted file in continuity pack: {rel_str}")
+    return listed_paths, errors
+
+
+def verify_continuity_pack(pack_dir, *, allowed_signers=None):
+    root = Path(pack_dir)
+    if root.is_symlink() or not root.is_dir():
+        return {"valid": False, "errors": [f"Continuity pack directory not found or invalid: {root}"]}
+    manifest_path = root / "CONTINUITY_MANIFEST.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        return {"valid": False, "errors": ["Missing or invalid CONTINUITY_MANIFEST.json"]}
+
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"valid": False, "errors": [f"Malformed or unreadable CONTINUITY_MANIFEST.json: {exc}"]}
+    if not isinstance(manifest, dict):
+        return {"valid": False, "errors": ["CONTINUITY_MANIFEST.json must contain a JSON object"]}
+
+    errors: list[str] = []
+    if allowed_signers:
+        errors.extend(_verify_continuity_signature(root, manifest, manifest_path, allowed_signers))
+
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        errors.append("CONTINUITY_MANIFEST.json has empty or invalid files inventory")
+        listed_paths: set[str] = set()
+    else:
+        listed_paths, file_errors = _verify_continuity_files(root, files)
+        errors.extend(file_errors)
 
     return {
         "valid": len(errors) == 0,
