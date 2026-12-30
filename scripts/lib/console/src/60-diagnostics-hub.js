@@ -1317,19 +1317,64 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
   }
 }
 
+const _CONSOLE_STATUS_SHORTCUTS = [
+  ["Ctrl / Cmd + K", "Open Live Command Palette (search views, docs, live pods, deployments, Argo CD apps)"],
+  ["Esc", "Close active modal or slide-over drawer"],
+  ["?", "Open contextual Help Drawer for the current view"],
+  ["g then o / l / i", "Jump to Overview / Live Cluster Ops / Live IAM"],
+  ["g then f / c / t", "Jump to FinOps / Compliance / Live Topology SVG Map"],
+  ["g then e / x", "Jump to Live OpenAPI Explorer / Run Incident Triage"],
+];
+
+function _renderConsoleStatusReadinessBanner(holder, rdy) {
+  if (!rdy || !rdy.available) return;
+  const rm = rdy.metrics || {};
+  const rsf = rdy.surface || {};
+  const rOk = rdy.overallStatus === "operational";
+  holder.appendChild(el("div", { class: "card", style: "margin-bottom:12px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" },
+    el("div", {},
+      el("div", { style: "font-weight:700;font-size:14px", text: `Executive Platform Readiness — ${rOk ? "OPERATIONAL" : "DEGRADED"} (${rsf.openapiPaths ?? 0} OpenAPI · ${rsf.liveMcpTools ?? 0} Live MCP Tools)` }),
+      el("div", { class: "card-sub mono", style: "font-size:12px", text: `Nodes ${rm.nodesReady ?? 0}/${rm.nodesTotal ?? 0} · Pods ${rm.podsRunning ?? 0} · ESO ${rm.externalSecretsReady ?? 0}/${rm.externalSecretsTotal ?? 0} · Argo CD ${rm.argocdAppsSynced ?? 0}/${rm.argocdAppsTotal ?? 0} · Rollouts ${rm.rolloutsReadyPct ?? 100}% · NetPol ${rm.netpolIngressPct ?? 100}% · Img ${rm.imagePolicyScore ?? 100} · Longhorn ${rm.longhornHealthyVolumes ?? 0}/${rm.longhornTotalVolumes ?? 0}` }),
+    ),
+    el("div", { style: "display:flex;gap:8px;align-items:center" },
+      cellPill(rdy.overallStatus || "unknown", rOk ? "ok" : "warn"),
+      btnSm("Copy Readiness JSON", () => copyText(JSON.stringify(rdy, null, 2), "Executive Readiness JSON")),
+    ),
+  ));
+}
+
+function _renderConsoleStatusDetails(holder, apiM, capM) {
+  if (apiM && apiM.available && (apiM.topSlowest || []).length) {
+    holder.appendChild(el("details", { style: "margin-bottom:14px" },
+      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Console API Runtime Profiler (${apiM.routesTracked || 0} routes · uptime ${Math.round((apiM.uptimeSeconds || 0) / 60)}m)` }),
+      el("div", { style: "margin-top:8px" }, buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
+        cellMonoSm(r.route),
+        String(r.requests),
+        el("span", { class: `pill ${r.errors > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.errors) }),
+        `${r.avgMs}`,
+        cellMono(`${r.p95Ms}`, true),
+        `${r.maxMs}`,
+      ]))),
+    ));
+  }
+  if (capM && capM.available && capM.permissions) {
+    const perms = Object.entries(capM.permissions);
+    holder.appendChild(el("div", { style: "margin-bottom:12px" },
+      el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})` }),
+      el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
+        ...perms.map(([pk, pv]) => el("span", { class: `pill ${pv ? "pill-ok" : "pill-muted"} mono`, text: `${pv ? "✓" : "×"} ${pk}` })),
+      ),
+    ));
+  }
+  holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Power-User Keyboard Shortcuts" }));
+  holder.appendChild(buildTable(["Shortcut", "Action"], _CONSOLE_STATUS_SHORTCUTS.map(([k, d]) => [el("kbd", { text: k }), d])));
+}
+
 async function openConsoleStatusModal() {
   const holder = cardSub("Probing live control plane backend integrations…");
   openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [
     btn(t("close"), closeModal),
   ]);
-  const shortcuts = [
-    ["Ctrl / Cmd + K", "Open Live Command Palette (search views, docs, live pods, deployments, Argo CD apps)"],
-    ["Esc", "Close active modal or slide-over drawer"],
-    ["?", "Open contextual Help Drawer for the current view"],
-    ["g then o / l / i", "Jump to Overview / Live Cluster Ops / Live IAM"],
-    ["g then f / c / t", "Jump to FinOps / Compliance / Live Topology SVG Map"],
-    ["g then e / x", "Jump to Live OpenAPI Explorer / Run Incident Triage"],
-  ];
   try {
     const [st, apiM, capM, hm, rdy] = await Promise.all([
       apiGet("/v1/live/status"),
@@ -1340,21 +1385,7 @@ async function openConsoleStatusModal() {
     ]);
     holder.textContent = "";
     const bk = (st && st.backends) || {};
-    if (rdy && rdy.available) {
-      const rm = rdy.metrics || {};
-      const rsf = rdy.surface || {};
-      const rOk = rdy.overallStatus === "operational";
-      holder.appendChild(el("div", { class: "card", style: "margin-bottom:12px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" },
-        el("div", {},
-          el("div", { style: "font-weight:700;font-size:14px", text: `Executive Platform Readiness — ${rOk ? "OPERATIONAL" : "DEGRADED"} (${rsf.openapiPaths ?? 0} OpenAPI · ${rsf.liveMcpTools ?? 0} Live MCP Tools)` }),
-          el("div", { class: "card-sub mono", style: "font-size:12px", text: `Nodes ${rm.nodesReady ?? 0}/${rm.nodesTotal ?? 0} · Pods ${rm.podsRunning ?? 0} · ESO ${rm.externalSecretsReady ?? 0}/${rm.externalSecretsTotal ?? 0} · Argo CD ${rm.argocdAppsSynced ?? 0}/${rm.argocdAppsTotal ?? 0} · Rollouts ${rm.rolloutsReadyPct ?? 100}% · NetPol ${rm.netpolIngressPct ?? 100}% · Img ${rm.imagePolicyScore ?? 100} · Longhorn ${rm.longhornHealthyVolumes ?? 0}/${rm.longhornTotalVolumes ?? 0}` }),
-        ),
-        el("div", { style: "display:flex;gap:8px;align-items:center" },
-          cellPill(rdy.overallStatus || "unknown", rOk ? "ok" : "warn"),
-          btnSm("Copy Readiness JSON", () => copyText(JSON.stringify(rdy, null, 2), "Executive Readiness JSON")),
-        ),
-      ));
-    }
+    _renderConsoleStatusReadinessBanner(holder, rdy);
     holder.appendChild(kpiRow(kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
       kpiCard("OpenAPI Surface", `${st.openapiPaths ?? 0} paths`, "Zero-CDN CSP-strict SPA"),
       kpiCard("Append-Only Audit", String(st.auditEventsTotal ?? 0), "Recorded events in SQLite"),
@@ -1377,30 +1408,7 @@ async function openConsoleStatusModal() {
       v.latencyMs != null ? `${v.latencyMs} ms` : "—",
       cellMonoMd(v.detail || v.error || "—"),
     ]))));
-    if (apiM && apiM.available && (apiM.topSlowest || []).length) {
-      holder.appendChild(el("details", { style: "margin-bottom:14px" },
-        el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Console API Runtime Profiler (${apiM.routesTracked || 0} routes · uptime ${Math.round((apiM.uptimeSeconds || 0) / 60)}m)` }),
-        el("div", { style: "margin-top:8px" }, buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
-          cellMonoSm(r.route),
-          String(r.requests),
-          el("span", { class: `pill ${r.errors > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.errors) }),
-          `${r.avgMs}`,
-          cellMono(`${r.p95Ms}`, true),
-          `${r.maxMs}`,
-        ]))),
-      ));
-    }
-    if (capM && capM.available && capM.permissions) {
-      const perms = Object.entries(capM.permissions);
-      holder.appendChild(el("div", { style: "margin-bottom:12px" },
-        el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})` }),
-        el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
-          ...perms.map(([pk, pv]) => el("span", { class: `pill ${pv ? "pill-ok" : "pill-muted"} mono`, text: `${pv ? "✓" : "×"} ${pk}` })),
-        ),
-      ));
-    }
-    holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Power-User Keyboard Shortcuts" }));
-    holder.appendChild(buildTable(["Shortcut", "Action"], shortcuts.map(([k, d]) => [el("kbd", { text: k }), d])));
+    _renderConsoleStatusDetails(holder, apiM, capM);
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "err-callout", text: e.message }));
