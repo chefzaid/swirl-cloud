@@ -1551,6 +1551,24 @@ function _renderAuditorBundleCard(slot, orgBase) {
   ));
 }
 
+function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
+  if (!qas.length) return;
+  audTokSlot.appendChild(el("h4", { style: "margin:14px 0 8px", text: `Auditor Q&A Thread (${qas.length})` }));
+  audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
+    q.asked_by, q.question, q.answer ? el("span", { text: `${q.answer} (${q.answered_by})` }) : cellPill("Awaiting Answer", "warn"),
+    btnSm(q.answer ? "Edit Answer" : "Answer", () => {
+      const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
+      ansIn.value = q.answer || "";
+      openModal("Answer Auditor Question", el("div", null, el("div", { class: "callout info", style: "margin-bottom:8px", text: `${q.asked_by}: ${q.question}` }), ansIn), [
+        btn(t("cancel"), closeModal),
+        btn("Save Answer", async () => {
+          try { await apiRequest("POST", `${orgBase}/qa/${encodeURIComponent(q.id)}/answer`, { answer: ansIn.value.trim() }); closeModal(); toast("Saved Auditor's Room answer", "ok"); onReload(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-primary"),
+      ]);
+    }),
+  ])));
+}
+
 function _renderAuditorTokensAndQaCard(slot, orgBase) {
   const audTokSlot = cardSub(t("loading"));
   const aLblIn = el("input", { type: "text", placeholder: "e.g. ISO 27001 Stage-2 Audit (2026)" });
@@ -1561,7 +1579,6 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
     try {
       const [tokRes, qaRes] = await Promise.all([apiGet(`${orgBase}/tokens`), apiGet(`${orgBase}/qa`)]);
       const toks = tokRes.items || [];
-      const qas = qaRes.items || [];
       audTokSlot.textContent = "";
       audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
         cellStrong(tk.label), tk.auditor_email, cellPill(tk.status, tk.status === "active" ? "ok" : "muted"), formatDate(tk.expires_at),
@@ -1569,22 +1586,7 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
           try { await apiRequest("DELETE", `${orgBase}/tokens/${encodeURIComponent(tk.id)}`); toast(`Revoked auditor token ${tk.label}`, "warn"); loadAuditorRoomLive(); } catch (e) { toast(e.message, "err"); }
         }, "btn btn-sm btn-danger") : el("span", { class: "card-sub", text: "—" }),
       ])) : cardSub("No external Auditor's Room access tokens issued yet."));
-      if (qas.length) {
-        audTokSlot.appendChild(el("h4", { style: "margin:14px 0 8px", text: `Auditor Q&A Thread (${qas.length})` }));
-        audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
-          q.asked_by, q.question, q.answer ? el("span", { text: `${q.answer} (${q.answered_by})` }) : cellPill("Awaiting Answer", "warn"),
-          btnSm(q.answer ? "Edit Answer" : "Answer", () => {
-            const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
-            ansIn.value = q.answer || "";
-            openModal("Answer Auditor Question", el("div", null, el("div", { class: "callout info", style: "margin-bottom:8px", text: `${q.asked_by}: ${q.question}` }), ansIn), [
-              btn(t("cancel"), closeModal),
-              btn("Save Answer", async () => {
-                try { await apiRequest("POST", `${orgBase}/qa/${encodeURIComponent(q.id)}/answer`, { answer: ansIn.value.trim() }); closeModal(); toast("Saved Auditor's Room answer", "ok"); loadAuditorRoomLive(); } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-primary"),
-            ]);
-          }),
-        ])));
-      }
+      _renderAuditorQaTable(audTokSlot, orgBase, qaRes.items || [], loadAuditorRoomLive);
     } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }
   }
   slot.appendChild(cardBox(
@@ -2220,32 +2222,8 @@ function _renderPartnerFleetCard(container) {
   )), fOut));
 }
 
-/* ---------- MSP / Reseller Partner White-Label & Fleet Health Studio ---------- */
-function renderPartnerStudio(container) {
-  container.appendChild(pageHeader(t("navPartner"), t("partnerDesc"), "overview", []));
-
-  // 1. White-Label Partner Branding & WCAG AA Validator
-  const bNameIn = el("input", { type: "text", value: "Nordic Sovereign Cloud" });
-  const slugIn = el("input", { type: "text", value: "nordic-cloud" });
-  const domIn = el("input", { type: "text", value: "cloud.nordic.example" });
-  const emailIn = el("input", { type: "text", value: "noc@nordic.example" });
-  const primIn = el("input", { type: "text", value: "#1B4332" });
-  const accIn = el("input", { type: "text", value: "#6A33A6" });
-  const marginIn = el("input", { type: "number", value: "25", min: "0", max: "80" });
-  const bErr = el("div");
-  const bOut = el("div");
-  const readBrandingPayload = () => ({
-    brandName: bNameIn.value.trim(),
-    slug: slugIn.value.trim(),
-    domain: domIn.value.trim(),
-    supportEmail: emailIn.value.trim(),
-    primaryColor: primIn.value.trim(),
-    accentColor: accIn.value.trim(),
-    marginPct: Number(marginIn.value),
-    languages: ["en"],
-  });
-
-  container.appendChild(cardBox(cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")), bErr, formRow(formField("Partner Brand Name", bNameIn), formField("Partner Slug", slugIn), formField("Portal Domain", domIn), formField("Support Email", emailIn)), formRow(formField("Primary Color (#RRGGBB)", primIn), formField("Accent Color (#RRGGBB)", accIn), formField("Reseller Margin (%)", marginIn)), pageActions(btn("Validate Contrast & Compile Partner Theme", async () => {
+function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
+  return pageActions(btn("Validate Contrast & Compile Partner Theme", async () => {
     bErr.textContent = "";
     bOut.textContent = "";
     try {
@@ -2276,7 +2254,42 @@ function renderPartnerStudio(container) {
       const kcNote = (rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : "";
       toast(`Reset Console theme to Swirl Cloud defaults${kcNote}`, "warn");
     } catch (e) { toast(e.message, "err"); }
-  }, "btn btn-sm btn-danger")), bOut));
+  }, "btn btn-sm btn-danger"));
+}
+
+/* ---------- MSP / Reseller Partner White-Label & Fleet Health Studio ---------- */
+function renderPartnerStudio(container) {
+  container.appendChild(pageHeader(t("navPartner"), t("partnerDesc"), "overview", []));
+
+  // 1. White-Label Partner Branding & WCAG AA Validator
+  const bNameIn = el("input", { type: "text", value: "Nordic Sovereign Cloud" });
+  const slugIn = el("input", { type: "text", value: "nordic-cloud" });
+  const domIn = el("input", { type: "text", value: "cloud.nordic.example" });
+  const emailIn = el("input", { type: "text", value: "noc@nordic.example" });
+  const primIn = el("input", { type: "text", value: "#1B4332" });
+  const accIn = el("input", { type: "text", value: "#6A33A6" });
+  const marginIn = el("input", { type: "number", value: "25", min: "0", max: "80" });
+  const bErr = el("div");
+  const bOut = el("div");
+  const readBrandingPayload = () => ({
+    brandName: bNameIn.value.trim(),
+    slug: slugIn.value.trim(),
+    domain: domIn.value.trim(),
+    supportEmail: emailIn.value.trim(),
+    primaryColor: primIn.value.trim(),
+    accentColor: accIn.value.trim(),
+    marginPct: Number(marginIn.value),
+    languages: ["en"],
+  });
+
+  container.appendChild(cardBox(
+    cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")),
+    bErr,
+    formRow(formField("Partner Brand Name", bNameIn), formField("Partner Slug", slugIn), formField("Portal Domain", domIn), formField("Support Email", emailIn)),
+    formRow(formField("Primary Color (#RRGGBB)", primIn), formField("Accent Color (#RRGGBB)", accIn), formField("Reseller Margin (%)", marginIn)),
+    _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut),
+    bOut,
+  ));
 
   // 2. Zero-PII Multi-Cluster Partner Fleet Health & Signed Heartbeat Enrollment
   _renderPartnerFleetCard(container);
