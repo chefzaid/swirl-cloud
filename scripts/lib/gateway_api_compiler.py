@@ -65,6 +65,29 @@ def _validate_http_exposure(
     return name, namespace, service_name, public_gateway, private_gateway, gateway_namespace, hostname.lower()
 
 
+def _build_http_route_filters(exposure: str, access_group: str) -> list[dict]:
+    filters: list[dict] = [{
+        "type": "ResponseHeaderModifier",
+        "responseHeaderModifier": {
+            "set": [
+                {"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains"},
+                {"name": "X-Content-Type-Options", "value": "nosniff"},
+                {"name": "X-Frame-Options", "value": "DENY"},
+            ]
+        },
+    }]
+    if exposure == "staff-only":
+        filters.append({
+            "type": "ExtensionRef",
+            "extensionRef": {
+                "group": "traefik.io",
+                "kind": "Middleware",
+                "name": f"oauth2-proxy-{_slug(access_group.strip(), 'access_group')}",
+            },
+        })
+    return filters
+
+
 def compile_http_exposure(
     *,
     name: str,
@@ -90,26 +113,7 @@ def compile_http_exposure(
         parent_gw, section_name, create_public_dns = private_gateway, "vpn-https", False
     else:
         parent_gw, section_name, create_public_dns = public_gateway, "websecure", True
-
-    filters = [{
-        "type": "ResponseHeaderModifier",
-        "responseHeaderModifier": {
-            "set": [
-                {"name": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains"},
-                {"name": "X-Content-Type-Options", "value": "nosniff"},
-                {"name": "X-Frame-Options", "value": "DENY"},
-            ]
-        },
-    }]
-    if exposure == "staff-only":
-        filters.append({
-            "type": "ExtensionRef",
-            "extensionRef": {
-                "group": "traefik.io",
-                "kind": "Middleware",
-                "name": f"oauth2-proxy-{_slug(access_group.strip(), 'access_group')}",
-            },
-        })
+    filters = _build_http_route_filters(exposure, access_group)
 
     route = {
         "apiVersion": "gateway.networking.k8s.io/v1",
