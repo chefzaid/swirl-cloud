@@ -88,6 +88,52 @@ def _send_ws_close_frame(sock: socket.socket, *, masked: bool) -> None:
         pass
 
 
+def _has_ssl_pending(sock: socket.socket) -> bool:
+    pending_fn = getattr(sock, "pending", None)
+    if callable(pending_fn):
+        try:
+            return int(pending_fn()) > 0
+        except Exception:
+            return False
+    return False
+
+
+def _close_ws_pair(client_sock: socket.socket, upstream_sock: socket.socket) -> None:
+    _send_ws_close_frame(client_sock, masked=False)
+    _send_ws_close_frame(upstream_sock, masked=True)
+
+
+def _relay_ws_ready_sockets(
+    ready: list[socket.socket],
+    client_sock: socket.socket,
+    upstream_sock: socket.socket,
+) -> tuple[int, int, str | None]:
+    """Forward one readable batch between client and upstream sockets."""
+    bytes_in = bytes_out = 0
+    for src in ready:
+        dst = upstream_sock if src is client_sock else client_sock
+        try:
+            chunk = src.recv(16384)
+        except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+            continue
+        except OSError:
+            return bytes_in, bytes_out, ("client_error" if src is client_sock else "upstream_error")
+        if not chunk:
+            return bytes_in, bytes_out, ("client_closed" if src is client_sock else "upstream_closed")
+        try:
+            dst.setblocking(True)
+            dst.settimeout(5.0)
+            dst.sendall(chunk)
+            dst.setblocking(False)
+        except OSError:
+            return bytes_in, bytes_out, ("upstream_error" if src is client_sock else "client_error")
+        if src is client_sock:
+            bytes_in += len(chunk)
+        else:
+            bytes_out += len(chunk)
+    return bytes_in, bytes_out, None
+
+
 def proxy_websocket_streams(
     client_sock: socket.socket,
     upstream_sock: socket.socket,
@@ -116,33 +162,18 @@ def proxy_websocket_streams(
     client_sock.setblocking(False)
     upstream_sock.setblocking(False)
 
-    def _has_ssl_pending(s: socket.socket) -> bool:
-        pending_fn = getattr(s, "pending", None)
-        if callable(pending_fn):
-            try:
-                return int(pending_fn()) > 0
-            except Exception:
-                return False
-        return False
-
     while True:
         now_m = time.monotonic()
         if now_m >= deadline:
             reason = "ttl_expired"
-            _send_ws_close_frame(client_sock, masked=False)
-            _send_ws_close_frame(upstream_sock, masked=True)
+            _close_ws_pair(client_sock, upstream_sock)
             break
         if now_m - last_activity >= idle_limit:
             reason = "idle_timeout"
-            _send_ws_close_frame(client_sock, masked=False)
-            _send_ws_close_frame(upstream_sock, masked=True)
+            _close_ws_pair(client_sock, upstream_sock)
             break
 
-        ready = []
-        if _has_ssl_pending(client_sock):
-            ready.append(client_sock)
-        if _has_ssl_pending(upstream_sock):
-            ready.append(upstream_sock)
+        ready = [s for s in (client_sock, upstream_sock) if _has_ssl_pending(s)]
         if not ready:
             wait = min(0.5, deadline - now_m, idle_limit - (now_m - last_activity))
             try:
@@ -153,43 +184,16 @@ def proxy_websocket_streams(
         if not ready:
             continue
 
-        closed = False
-        for src in ready:
-            dst = upstream_sock if src is client_sock else client_sock
-            try:
-                chunk = src.recv(16384)
-            except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
-                continue
-            except OSError:
-                reason = "client_error" if src is client_sock else "upstream_error"
-                closed = True
-                break
-            if not chunk:
-                reason = "client_closed" if src is client_sock else "upstream_closed"
-                closed = True
-                break
-            try:
-                dst.setblocking(True)
-                dst.settimeout(5.0)
-                dst.sendall(chunk)
-                dst.setblocking(False)
-            except OSError:
-                reason = "upstream_error" if src is client_sock else "client_error"
-                closed = True
-                break
+        d_in, d_out, close_reason = _relay_ws_ready_sockets(ready, client_sock, upstream_sock)
+        if d_in or d_out:
+            bytes_in += d_in
+            bytes_out += d_out
             last_activity = time.monotonic()
-            if src is client_sock:
-                bytes_in += len(chunk)
-            else:
-                bytes_out += len(chunk)
-        if closed:
+        if close_reason is not None:
+            reason = close_reason
             break
 
-    return {
-        "bytes_in": bytes_in,
-        "bytes_out": bytes_out,
-        "reason": reason,
-    }
+    return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
 
 
 def kubevirt_subresource_path(org_id: str, project_id: str, resource_id: str, protocol: str) -> str:
