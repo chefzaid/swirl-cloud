@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
 
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
 _PULLED_IMAGE_RE = re.compile(r'image "([^"]+)"')
@@ -66,12 +66,8 @@ class WorkloadAuditsMixin:
         """
         if not self.available:
             return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "summary": {}, "workloads": []}
-        namespaces = sorted(READABLE_NAMESPACES)
-        if namespace:
-            ns_clean = _valid_name(namespace, "namespace")
-            if ns_clean not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
-            namespaces = [ns_clean]
+        ns_clean = _require_readable_ns(namespace)
+        namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
 
         workloads: list[dict[str, Any]] = []
         for ns_name in namespaces:
@@ -159,12 +155,8 @@ class WorkloadAuditsMixin:
         """
         if not self.available:
             return {"available": False, "summary": {}, "workloads": []}
-        namespaces = sorted(READABLE_NAMESPACES)
-        if namespace:
-            ns_clean = _valid_name(namespace, "namespace")
-            if ns_clean not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
-            namespaces = [ns_clean]
+        ns_clean = _require_readable_ns(namespace)
+        namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
 
         workloads: list[dict[str, Any]] = []
         totals = {"live": 0, "ready": 0, "req": 0, "lim": 0, "img": 0}
@@ -257,15 +249,10 @@ class WorkloadAuditsMixin:
         """Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods."""
         if not self.available:
             return {"available": False, "summary": {}, "byCategory": {}, "pods": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byCategory": {}, "pods": []}
+        ns_filter = _require_readable_ns(namespace)
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, byCategory={}, pods=[])
+        if err is not None:
+            return err
         now_dt = dt.datetime.now(dt.timezone.utc)
         issues: list[dict[str, Any]] = []
         cats: dict[str, int] = {}
@@ -343,11 +330,7 @@ class WorkloadAuditsMixin:
         """Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica prod risk."""
         if not self.available:
             return {"available": False, "summary": {}, "workloads": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         rows: list[dict[str, Any]] = []
         miss_readiness = miss_liveness = miss_prestop = single_prod = 0
         for kind, ns, item in self._iter_apps_workloads(include_daemonsets=True):
@@ -402,11 +385,7 @@ class WorkloadAuditsMixin:
         """Audit running container images for mutable tags (:latest/:main), digest pinning, pullPolicy, and sovereign registry usage."""
         if not self.available:
             return {"available": False, "summary": {}, "violations": [], "registries": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, violations=[], registries=[])
         if err is not None:
             return err
@@ -496,11 +475,7 @@ class WorkloadAuditsMixin:
         """Audit Deployment, StatefulSet, and DaemonSet rollout health (stalled, partial availability, observedGeneration lag, scaled-to-zero)."""
         if not self.available:
             return {"available": False, "summary": {}, "workloads": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         rows: list[dict[str, Any]] = []
         counts = {"healthy": 0, "stalled": 0, "progressing": 0, "scaled-to-zero": 0}
         for kind, ns, item in self._iter_apps_workloads(include_daemonsets=True):
@@ -625,9 +600,7 @@ class WorkloadAuditsMixin:
         """List all non-Completed Pods across readable namespaces whose Ready condition is False or have unready containers."""
         if not self.available:
             return {"available": False, "summary": {}, "unreadyPods": []}
-        ns_filter = _valid_name(namespace, "namespace") if namespace else None
-        if ns_filter and ns_filter not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         unready = []
         total_active = 0
