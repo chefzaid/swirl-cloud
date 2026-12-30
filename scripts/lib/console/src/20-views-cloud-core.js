@@ -592,6 +592,75 @@ function _buildCreateKindAndSizeGrids(card) {
   return activeSizeObj;
 }
 
+function _buildCreateVmControls(row2) {
+  const imgSel = el("select", null, ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
+  const vpcs = state.resources.filter((r) => r.kind === "network");
+  const vpcSel = el("select", null, optEl("", "(None / default)"), ...vpcs.map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
+  const sshSel = el("select", null,
+    optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
+    ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
+  );
+  const sevSnpCb = el("input", { type: "checkbox" });
+  const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
+  row2.appendChild(formField("Verified OS Image", imgSel));
+  row2.appendChild(formField("Attach to Private VPC", vpcSel));
+  row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
+  const extra = el("div", { style: "margin-bottom:12px" },
+    el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px" },
+      el("label", { class: "check-row" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
+      btnSm("CDI Golden Image Manifests", async () => {
+        try {
+          const res = await apiGet("/images/manifests");
+          const yamlTxt = res.yaml || "";
+          openModal("CDI Golden VM Image Manifests (swirl-vm-images)", el("div", null,
+            el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.` }),
+            el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: yamlTxt }),
+          ), [
+            btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
+            btnSm("Download .yaml", () => downloadFile("swirl-vm-images-cdi.yaml", yamlTxt, "text/yaml")),
+            btn(t("close"), closeModal),
+          ]);
+        } catch (e) { toast(String(e.message || e), "err"); }
+      }),
+    ),
+    formField("Optional cloud-init snippet", cloudInitIn),
+  );
+  const buildSpec = () => {
+    const s = {};
+    if (imgSel.value) s.image = imgSel.value;
+    if (vpcSel.value) s.networkId = vpcSel.value;
+    if (sshSel.value) s.sshAuthorizedKeys = [sshSel.value];
+    if (sevSnpCb.checked) s.confidentialVm = "amd-sev-snp";
+    if (cloudInitIn.value.trim()) s.cloudInit = cloudInitIn.value.trim();
+    return s;
+  };
+  return { extra, buildSpec };
+}
+
+function _buildCreatePostgresControls(row2) {
+  const pgVerSel = el("select", null, optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
+  const pgMaintSel = el("select", null, optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
+  const pitrIn = el("input", { type: "text", placeholder: "s3://backups/my-db (enables minute-level WAL PITR)" });
+  const pgPoolCb = el("input", { type: "checkbox", checked: true });
+  const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, el("input", { type: "checkbox", checked: ext === "pg_stat_statements" })]));
+  row2.appendChild(formField("PostgreSQL Version", pgVerSel));
+  row2.appendChild(formField("Maintenance Window", pgMaintSel));
+  row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
+  const extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+    el("label", { class: "check-row" }, pgPoolCb, el("span", { text: "Enable PgBouncer transaction pooler (30 conn/role cap)" })),
+    ...Object.entries(pgExtBoxes).map(([ext, cb]) => el("label", { class: "check-row" }, cb, cellMono(ext))),
+  );
+  const buildSpec = () => {
+    const s = {
+      pgVersion: pgVerSel.value, postgresVersion: pgVerSel.value, pgbouncer: pgPoolCb.checked,
+      maintenanceWindow: pgMaintSel.value, extensions: Object.entries(pgExtBoxes).filter(([, cb]) => cb.checked).map(([k]) => k),
+    };
+    if (pitrIn.value.trim()) s.backupDestinationPath = pitrIn.value.trim();
+    return s;
+  };
+  return { extra, buildSpec };
+}
+
 function _buildCreateKindControls(kind) {
   const row2 = formRow();
   let extra = null;
@@ -627,68 +696,9 @@ function _buildCreateKindControls(kind) {
       return s;
     };
   } else if (kind === "vm") {
-    const imgSel = el("select", null, ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
-    const vpcs = state.resources.filter((r) => r.kind === "network");
-    const vpcSel = el("select", null, optEl("", "(None / default)"), ...vpcs.map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
-    const sshSel = el("select", null,
-      optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
-      ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
-    );
-    const sevSnpCb = el("input", { type: "checkbox" });
-    const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
-    row2.appendChild(formField("Verified OS Image", imgSel));
-    row2.appendChild(formField("Attach to Private VPC", vpcSel));
-    row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
-    extra = el("div", { style: "margin-bottom:12px" },
-      el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px" },
-        el("label", { class: "check-row" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
-        btnSm("CDI Golden Image Manifests", async () => {
-          try {
-            const res = await apiGet("/images/manifests");
-            const yamlTxt = res.yaml || "";
-            openModal("CDI Golden VM Image Manifests (swirl-vm-images)", el("div", null,
-              el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.` }),
-              el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: yamlTxt }),
-            ), [
-              btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
-              btnSm("Download .yaml", () => downloadFile("swirl-vm-images-cdi.yaml", yamlTxt, "text/yaml")),
-              btn(t("close"), closeModal),
-            ]);
-          } catch (e) { toast(String(e.message || e), "err"); }
-        }),
-      ),
-      formField("Optional cloud-init snippet", cloudInitIn),
-    );
-    buildSpec = () => {
-      const s = {};
-      if (imgSel.value) s.image = imgSel.value;
-      if (vpcSel.value) s.networkId = vpcSel.value;
-      if (sshSel.value) s.sshAuthorizedKeys = [sshSel.value];
-      if (sevSnpCb.checked) s.confidentialVm = "amd-sev-snp";
-      if (cloudInitIn.value.trim()) s.cloudInit = cloudInitIn.value.trim();
-      return s;
-    };
+    ({ extra, buildSpec } = _buildCreateVmControls(row2));
   } else if (kind === "postgres") {
-    const pgVerSel = el("select", null, optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
-    const pgMaintSel = el("select", null, optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
-    const pitrIn = el("input", { type: "text", placeholder: "s3://backups/my-db (enables minute-level WAL PITR)" });
-    const pgPoolCb = el("input", { type: "checkbox", checked: true });
-    const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, el("input", { type: "checkbox", checked: ext === "pg_stat_statements" })]));
-    row2.appendChild(formField("PostgreSQL Version", pgVerSel));
-    row2.appendChild(formField("Maintenance Window", pgMaintSel));
-    row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
-    extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
-      el("label", { class: "check-row" }, pgPoolCb, el("span", { text: "Enable PgBouncer transaction pooler (30 conn/role cap)" })),
-      ...Object.entries(pgExtBoxes).map(([ext, cb]) => el("label", { class: "check-row" }, cb, cellMono(ext))),
-    );
-    buildSpec = () => {
-      const s = {
-        pgVersion: pgVerSel.value, postgresVersion: pgVerSel.value, pgbouncer: pgPoolCb.checked,
-        maintenanceWindow: pgMaintSel.value, extensions: Object.entries(pgExtBoxes).filter(([, cb]) => cb.checked).map(([k]) => k),
-      };
-      if (pitrIn.value.trim()) s.backupDestinationPath = pitrIn.value.trim();
-      return s;
-    };
+    ({ extra, buildSpec } = _buildCreatePostgresControls(row2));
   } else if (kind === "volume") {
     const volClassSel = el("select", null, optEl("replicated", "Longhorn Replicated (3x HA + off-site snapshots)"), optEl("linstor-nvme", "LINSTOR/DRBD NVMe (low-latency high-IOPS)"));
     const volEncSel = el("select", null, optEl("cluster-vault", "Cluster Vault KMS (LUKS2 AES-256-XTS)"), optEl("org-hyok-kms", "Org HYOK External KMS (customer-owned key)"));
