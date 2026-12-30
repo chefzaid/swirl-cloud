@@ -138,6 +138,55 @@ def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
+def _wl_cronjobs_health(k8s_client) -> dict:
+    cj_res = k8s_client.list_cronjobs()
+    if not cj_res.get("available"):
+        return {"available": False, "summary": {}, "items": []}
+    now_dt = datetime.now(timezone.utc)
+    items_cj = []
+    ok_c = fail_c = susp_c = stale_c = never_c = active_c = 0
+    for cj in (cj_res.get("cronJobs") or []):
+        lj = cj.get("lastJob") or {}
+        lj_st = str(lj.get("status") or "").lower()
+        last_sched = str(cj.get("lastScheduleTime") or "")
+        hours_since = None
+        if last_sched:
+            try:
+                hours_since = round((now_dt - datetime.fromisoformat(last_sched.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
+            except ValueError:
+                hours_since = None
+        if cj.get("active", 0) > 0:
+            active_c += 1
+        if cj.get("suspend"):
+            sla_st, susp_c = "suspended", susp_c + 1
+        elif lj_st == "failed":
+            sla_st, fail_c = "failed", fail_c + 1
+        elif not last_sched:
+            sla_st, never_c = "never-ran", never_c + 1
+        elif hours_since is not None and hours_since > 192.0:
+            sla_st, stale_c = "stale", stale_c + 1
+        else:
+            sla_st, ok_c = "healthy", ok_c + 1
+        items_cj.append({
+            "namespace": cj.get("namespace"),
+            "name": cj.get("name"),
+            "schedule": cj.get("schedule"),
+            "slaStatus": sla_st,
+            "lastJobStatus": lj_st or "none",
+            "hoursSinceSchedule": hours_since,
+            "lastSuccessfulTime": cj.get("lastSuccessfulTime") or "",
+            "active": cj.get("active", 0),
+        })
+    rank_cj = {"failed": 0, "stale": 1, "never-ran": 2, "suspended": 3, "healthy": 4}
+    items_cj.sort(key=lambda x: (rank_cj.get(x["slaStatus"], 9), x["namespace"], x["name"]))
+    return {
+        "available": True,
+        "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "summary": {"total": len(items_cj), "healthy": ok_c, "failed": fail_c, "stale": stale_c, "neverRan": never_c, "suspended": susp_c, "activeRunning": active_c},
+        "items": items_cj,
+    }
+
+
 def _wl_section_cronjobs_cm(ctx, self, method, parsed, parts, principal) -> bool:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
@@ -145,52 +194,7 @@ def _wl_section_cronjobs_cm(ctx, self, method, parsed, parts, principal) -> bool
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
     if parsed.path == "/v1/live/cronjobs/health" and method == "GET":
-        cj_res = k8s_client.list_cronjobs()
-        if not cj_res.get("available"):
-            return self._send(200, {"available": False, "summary": {}, "items": []})
-        now_dt = datetime.now(timezone.utc)
-        items_cj = []
-        ok_c = fail_c = susp_c = stale_c = never_c = active_c = 0
-        for cj in (cj_res.get("cronJobs") or []):
-            lj = cj.get("lastJob") or {}
-            lj_st = str(lj.get("status") or "").lower()
-            last_sched = str(cj.get("lastScheduleTime") or "")
-            hours_since = None
-            if last_sched:
-                try:
-                    hours_since = round((now_dt - datetime.fromisoformat(last_sched.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
-                except ValueError:
-                    hours_since = None
-            if cj.get("active", 0) > 0:
-                active_c += 1
-            if cj.get("suspend"):
-                sla_st, susp_c = "suspended", susp_c + 1
-            elif lj_st == "failed":
-                sla_st, fail_c = "failed", fail_c + 1
-            elif not last_sched:
-                sla_st, never_c = "never-ran", never_c + 1
-            elif hours_since is not None and hours_since > 192.0:
-                sla_st, stale_c = "stale", stale_c + 1
-            else:
-                sla_st, ok_c = "healthy", ok_c + 1
-            items_cj.append({
-                "namespace": cj.get("namespace"),
-                "name": cj.get("name"),
-                "schedule": cj.get("schedule"),
-                "slaStatus": sla_st,
-                "lastJobStatus": lj_st or "none",
-                "hoursSinceSchedule": hours_since,
-                "lastSuccessfulTime": cj.get("lastSuccessfulTime") or "",
-                "active": cj.get("active", 0),
-            })
-        rank_cj = {"failed": 0, "stale": 1, "never-ran": 2, "suspended": 3, "healthy": 4}
-        items_cj.sort(key=lambda x: (rank_cj.get(x["slaStatus"], 9), x["namespace"], x["name"]))
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "summary": {"total": len(items_cj), "healthy": ok_c, "failed": fail_c, "stale": stale_c, "neverRan": never_c, "suspended": susp_c, "activeRunning": active_c},
-            "items": items_cj,
-        })
+        return self._send(200, _wl_cronjobs_health(k8s_client))
     if len(parts) == 6 and parts[2] == "cronjobs" and parts[5] == "trigger" and method == "POST":
         cj_ns, cj_name = parts[3], parts[4]
         (_require_live_dev_or_admin if cj_ns in ("apps-int", "apps-uat") else _require_live_admin)()
