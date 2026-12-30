@@ -992,7 +992,28 @@ class WorkloadsMixin:
         cls._validate_cronjob_containers_pss(pod_spec)
 
     @staticmethod
-    def _build_managed_configmap_manifest(kind_key: str, ns: str, name: str, manifest: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    def _validate_log_drain_urls(manifest: dict[str, Any], spec_text: str) -> None:
+        spec_map = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
+        urls_to_check: list[str] = []
+        ep = str(spec_map.get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
+        if ep:
+            urls_to_check.append(ep)
+        for found_url in _LOG_DRAIN_URL_RE.findall(spec_text):
+            if found_url not in urls_to_check:
+                urls_to_check.append(found_url)
+        for u in urls_to_check:
+            if any(ch.isspace() or ord(ch) < 32 for ch in u) or not u.startswith(("https://", "tls://")):
+                raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
+            parsed_ep = urlparse(u)
+            if parsed_ep.username is not None or parsed_ep.password is not None:
+                raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
+            try:
+                cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
+            except ValueError as exc:
+                raise LiveK8sError(str(exc), status_code=400) from exc
+
+    @classmethod
+    def _build_managed_configmap_manifest(cls, kind_key: str, ns: str, name: str, manifest: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         raw_spec = manifest.get("yaml") or manifest.get("spec")
         if not raw_spec:
             raise LiveK8sError(f"Applied {kind_key} requires non-empty 'spec' or 'yaml' payload", status_code=400)
@@ -1000,24 +1021,7 @@ class WorkloadsMixin:
         if len(spec_text.encode("utf-8")) > 65536:
             raise LiveK8sError(f"Applied {kind_key} payload exceeds 64 KiB limit", status_code=400)
         if kind_key == "log-drain":
-            spec_map = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
-            urls_to_check: list[str] = []
-            ep = str(spec_map.get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
-            if ep:
-                urls_to_check.append(ep)
-            for found_url in _LOG_DRAIN_URL_RE.findall(spec_text):
-                if found_url not in urls_to_check:
-                    urls_to_check.append(found_url)
-            for u in urls_to_check:
-                if any(ch.isspace() or ord(ch) < 32 for ch in u) or not u.startswith(("https://", "tls://")):
-                    raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
-                parsed_ep = urlparse(u)
-                if parsed_ep.username is not None or parsed_ep.password is not None:
-                    raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
-                try:
-                    cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
-                except ValueError as exc:
-                    raise LiveK8sError(str(exc), status_code=400) from exc
+            cls._validate_log_drain_urls(manifest, spec_text)
         prefix = "swirl-alert-" if kind_key == "alert-rule" else "swirl-drain-"
         cm_name = name if name.startswith(prefix) else f"{prefix}{name}"[:63].rstrip("-")
         validated_name = _valid_name(cm_name, "configmap name")
