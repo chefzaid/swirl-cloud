@@ -409,8 +409,7 @@ def _extract_k8s_deployment_container_info(app_dep, root_name):
     return app_name, raw_image, port, health_path, safe_env, sorted(set(secret_keys) | set(extra_secrets))
 
 
-def parse_k8s_manifests(src_dir):
-    root = Path(src_dir)
+def _load_k8s_manifest_docs(root):
     if yaml is None:
         raise ImportErrorBase("PyYAML is required to import Kubernetes manifests")
     docs = []
@@ -420,6 +419,12 @@ def parse_k8s_manifests(src_dir):
                 docs.append(doc)
     if not docs:
         raise ImportErrorBase(f"No Kubernetes manifests found in {root}")
+    return docs
+
+
+def parse_k8s_manifests(src_dir):
+    root = Path(src_dir)
+    docs = _load_k8s_manifest_docs(root)
 
     mapped_data, unmapped = [], []
     app_dep = None
