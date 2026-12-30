@@ -104,12 +104,10 @@ def build_airgap_transfer_bundle(
         "feeds": recorded_feeds,
     }
     manifest_path = bdir / "AIRGAP_BUNDLE_MANIFEST.json"
-    if manifest_path.is_symlink():
-        raise AirgapError(f"Refusing to write air-gap manifest through symlink: {manifest_path}")
     canonical = json.dumps(manifest, sort_keys=True, indent=2) + "\n"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(manifest_path, flags, 0o600), "w", encoding="utf-8") as handle:
-        handle.write(canonical)
+    cv.safe_write_text(
+        manifest_path, canonical, mode=0o600, label="air-gap manifest", error_cls=AirgapError,
+    )
 
     sig_path = None
     if sign_key is not None:

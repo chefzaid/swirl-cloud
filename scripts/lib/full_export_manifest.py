@@ -18,7 +18,11 @@ import os
 from pathlib import Path
 import re
 
-from cloud_validation import SHA256_RE as _SHA256_RE
+from cloud_validation import (
+    SHA256_RE as _SHA256_RE,
+    safe_write_text as _cv_safe_write_text,
+    utc_now_iso as _cv_utc_now_iso,
+)
 
 REQUIRED_DOMAINS = frozenset(
     {
@@ -141,7 +145,7 @@ def build_export_manifest(
             raise FullExportError("Every excluded item must declare both path and reason")
         clean_exclusions.append({"path": epath, "reason": reason})
 
-    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = _cv_utc_now_iso(now)
     manifest = {
         "schemaVersion": 1,
         "installation_id": installation_id,
@@ -152,12 +156,13 @@ def build_export_manifest(
         "exclusions": clean_exclusions,
     }
     manifest_out = base / "EXPORT-MANIFEST.json"
-    if manifest_out.is_symlink():
-        raise FullExportError(f"Refusing to write EXPORT-MANIFEST.json through symlink: {manifest_out}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(manifest_out, flags, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    _cv_safe_write_text(
+        manifest_out,
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        mode=0o600,
+        label="EXPORT-MANIFEST.json",
+        error_cls=FullExportError,
+    )
     return manifest
 
 

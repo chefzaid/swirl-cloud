@@ -23,7 +23,7 @@ from typing import Any
 import cloud_validation as cv
 
 _SEMVER_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+_SHA256_RE = cv.SHA256_RE
 _SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}\Z")
 _EU_EEA = frozenset(
     {
@@ -126,9 +126,7 @@ def build_signed_update_feed(
     ):
         raise ValueError("Invalid signing_key_path, feed_path, or ssh-keygen namespace")
     raw = json.dumps(feed_obj, indent=2, sort_keys=True) + "\n"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(feed_path, flags, 0o600), "w", encoding="utf-8") as handle:
-        handle.write(raw)
+    cv.safe_write_text(feed_path, raw, mode=0o600, label="update feed")
 
     try:
         proc = subprocess.run(

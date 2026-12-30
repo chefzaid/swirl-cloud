@@ -743,14 +743,13 @@ def _safe_write_output(path, data):
     out_path = Path(path)
     if out_path.is_symlink() or out_path.parent.is_symlink():
         raise RemoteApiError(f"Refusing to overwrite symlink output path {out_path}")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     if isinstance(data, bytes):
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(out_path, flags, 0o600), "wb") as handle:
             handle.write(data)
     else:
-        with os.fdopen(os.open(out_path, flags, 0o600), "w", encoding="utf-8") as handle:
-            handle.write(str(data))
+        cv.safe_write_text(out_path, str(data), mode=0o600, label="output", mkdir=True, error_cls=RemoteApiError)
     return out_path
 
 
