@@ -637,30 +637,22 @@ class PlatformMixin:
             "families": families_out,
         })
 
-    def get_cluster_governance(self) -> dict[str, Any]:
-        """Inspect live Kubernetes PriorityClasses (joined with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses."""
-        if not self.available:
-            return {"available": False, "summary": {}, "priorityClasses": [], "podDisruptionBudgets": [], "limitRanges": [], "storageClasses": []}
-
-        # Count live pods per priorityClassName
+    def _collect_priority_classes(self) -> list[dict[str, Any]]:
         pod_pc_counts: dict[str, int] = {}
         try:
             pods_raw = self._request("GET", "/api/v1/pods")
             for p in pods_raw.get("items") or []:
-                st = (p.get("status") or {}).get("phase") or ""
-                if st in ("Succeeded", "Failed"):
+                if ((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                     continue
                 pc_name = str((p.get("spec") or {}).get("priorityClassName") or "(default)")
                 pod_pc_counts[pc_name] = pod_pc_counts.get(pc_name, 0) + 1
         except LiveK8sError:
             pass
-
         pcs = []
         try:
             pc_raw = self._request("GET", "/apis/scheduling.k8s.io/v1/priorityclasses")
             for item in pc_raw.get("items") or []:
-                meta = item.get("metadata") or {}
-                nm = str(meta.get("name") or "")
+                nm = str((item.get("metadata") or {}).get("name") or "")
                 pcs.append({
                     "name": nm,
                     "value": int(item.get("value") or 0),
@@ -671,15 +663,15 @@ class PlatformMixin:
                 })
             pcs.sort(key=lambda x: (-x["value"], x["name"]))
         except LiveK8sError:
-            pcs = []
+            return []
+        return pcs
 
+    def _collect_pdbs(self) -> list[dict[str, Any]]:
         pdbs = []
         try:
             pdb_raw = self._request("GET", "/apis/policy/v1/poddisruptionbudgets")
             for item in pdb_raw.get("items") or []:
-                meta = item.get("metadata") or {}
-                spec = item.get("spec") or {}
-                st = item.get("status") or {}
+                meta, spec, st = item.get("metadata") or {}, item.get("spec") or {}, item.get("status") or {}
                 pdbs.append({
                     "namespace": str(meta.get("namespace") or ""),
                     "name": str(meta.get("name") or ""),
@@ -692,8 +684,10 @@ class PlatformMixin:
                 })
             pdbs.sort(key=lambda x: (x["namespace"], x["name"]))
         except LiveK8sError:
-            pdbs = []
+            return []
+        return pdbs
 
+    def _collect_limit_ranges(self) -> list[dict[str, Any]]:
         lrs = []
         try:
             lr_raw = self._request("GET", "/api/v1/limitranges")
@@ -702,44 +696,53 @@ class PlatformMixin:
                 ns = str(meta.get("namespace") or "")
                 if ns not in READABLE_NAMESPACES:
                     continue
-                limits = []
-                for lim in (item.get("spec") or {}).get("limits") or []:
-                    limits.append({
+                limits = [
+                    {
                         "type": str(lim.get("type") or ""),
                         "default": lim.get("default") or {},
                         "defaultRequest": lim.get("defaultRequest") or {},
                         "max": lim.get("max") or {},
                         "min": lim.get("min") or {},
-                    })
-                lrs.append({
-                    "namespace": ns,
-                    "name": str(meta.get("name") or ""),
-                    "limits": limits,
-                })
+                    }
+                    for lim in (item.get("spec") or {}).get("limits") or []
+                ]
+                lrs.append({"namespace": ns, "name": str(meta.get("name") or ""), "limits": limits})
             lrs.sort(key=lambda x: (x["namespace"], x["name"]))
         except LiveK8sError:
-            lrs = []
+            return []
+        return lrs
 
+    def _collect_storage_classes(self) -> list[dict[str, Any]]:
         scs = []
         try:
             sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
             for item in sc_raw.get("items") or []:
                 meta = item.get("metadata") or {}
-                anns = meta.get("annotations") or {}
-                params = item.get("parameters") or {}
+                anns, params = meta.get("annotations") or {}, item.get("parameters") or {}
+                nm = str(meta.get("name") or "")
                 scs.append({
-                    "name": str(meta.get("name") or ""),
+                    "name": nm,
                     "provisioner": str(item.get("provisioner") or ""),
                     "reclaimPolicy": str(item.get("reclaimPolicy") or "Delete"),
                     "volumeBindingMode": str(item.get("volumeBindingMode") or "Immediate"),
                     "allowVolumeExpansion": bool(item.get("allowVolumeExpansion")),
                     "isDefault": anns.get("storageclass.kubernetes.io/is-default-class") == "true",
-                    "encrypted": str(params.get("encrypted") or "").lower() == "true" or "encrypt" in str(meta.get("name") or "").lower(),
+                    "encrypted": str(params.get("encrypted") or "").lower() == "true" or "encrypt" in nm.lower(),
                 })
             scs.sort(key=lambda x: (not x["isDefault"], x["name"]))
         except LiveK8sError:
-            scs = []
+            return []
+        return scs
 
+    def get_cluster_governance(self) -> dict[str, Any]:
+        """Inspect live Kubernetes PriorityClasses (joined with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses."""
+        if not self.available:
+            return {"available": False, "summary": {}, "priorityClasses": [], "podDisruptionBudgets": [], "limitRanges": [], "storageClasses": []}
+
+        pcs = self._collect_priority_classes()
+        pdbs = self._collect_pdbs()
+        lrs = self._collect_limit_ranges()
+        scs = self._collect_storage_classes()
         return _ok_resp({
             "summary": {
                 "priorityClassesTotal": len(pcs),
