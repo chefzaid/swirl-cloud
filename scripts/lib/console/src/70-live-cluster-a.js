@@ -220,15 +220,132 @@ async function renderLiveTabApps360(slot, ctx) {
   return;
 }
 
-async function renderLiveTabWorkloads(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const [rstRes, thrRes, schRes, ageRes, stRes] = await Promise.all([
-    apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] })),
-    apiGet("/v1/live/workloads/throttling").catch(() => ({ available: false, summary: {}, items: [] })),
-    apiGet("/v1/live/workloads/scheduling").catch(() => ({ available: false, summary: {}, pendingPods: [], bestEffortPods: [] })),
-    apiGet("/v1/live/workloads/age-audit").catch(() => ({ available: false, summary: {}, oldestPods: [] })),
-    apiGet("/v1/live/workloads/stuck-pods").catch(() => ({ available: false, summary: {}, pods: [] })),
-  ]);
+function _openWorkloadsCrashRateModal() {
+  openAsyncAuditModal("Live 1h / 24h Active Container Crash-Rate Detector", "Querying live 1h and 24h container restart velocity from Prometheus…", "/v1/live/workloads/crash-rate", (cSlot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    cSlot.appendChild(kpiRow(
+      kpiCard("Crashing Now (1h)", String(sm.activeCrashing1h || 0), `${sm.restarted24h || 0} restarted in 24h`),
+      kpiCard("Total Restarts (24h)", String(sm.totalRestarts24h || 0), "Active container churn"),
+    ));
+    cSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "1h Restarts", "24h Restarts", "Severity"], rows.map((x) => [
+      cellMonoMd(`${x.namespace}/${x.pod}`, true), cellMono(x.container), String(x.restarts1h), String(x.restarts24h),
+      cellPill(x.severity, x.severity === "critical" ? "err" : (x.severity === "warning" ? "warn" : "info")),
+    ])) : callout("Zero container restarts recorded across the cluster in the past 24 hours.", "ok"));
+  });
+}
+
+function _openWorkloadsCpuLimitsModal() {
+  openAsyncAuditModal("Live Container CPU Limit & Throttling Risk Audit", "Comparing live 15m container CPU usage against configured CPU limits…", "/v1/live/workloads/cpu-limits", (cSlot, res) => {
+    const sm = res.summary || {};
+    cSlot.appendChild(kpiRow(
+      kpiCard("Throttling Risk (>=75%)", String(sm.throttlingRiskCount || 0), `${sm.containersEvaluated || 0} containers`),
+      kpiCard("Peak Limit % / Over-Req", `${sm.maxLimitPct ?? 0}%`, `${sm.overRequestedCount || 0} over-requested`),
+    ));
+    cSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Req / Lim", "Limit %", "Status"], (res.containers || []).slice(0, 45).map((x) => [
+      cellMonoMd(`${x.namespace}/${x.pod}`, true), cellMono(x.container),
+      `${x.usedCores} / ${x.reqCores} / ${x.limCores}`, x.limitPct != null ? `${x.limitPct}%` : "—",
+      cellPill(x.status, x.status === "throttling-risk" ? "err" : (x.status === "over-requested" ? "warn" : "ok")),
+    ])));
+  });
+}
+
+function _openWorkloadsMemoryLeaksModal() {
+  openAsyncAuditModal("Live 6h Container Memory Leak & OOM Slope Radar", "Analyzing 6h container memory working-set growth slopes…", "/v1/live/workloads/memory-leaks", (mSlot, res) => {
+    const sm = res.summary || {};
+    const rows = res.suspects || [];
+    mSlot.appendChild(kpiRow(
+      kpiCard("Growing Containers (>2 MiB/h)", String(sm.suspectsCount || 0), `${sm.criticalCount || 0} critical · ${sm.warningCount || 0} warning`),
+      kpiCard("Steepest Slope", `+${sm.maxSlopeMiBPerHour ?? 0} MiB/h`, "6h linear derivative"),
+    ));
+    mSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Slope (MiB/h)", "Current / Limit", "Est. OOM", "Severity"], rows.map((x) => [
+      cellMonoMd(`${x.namespace}/${x.pod}`, true), cellMono(x.container), cellMono(`+${x.slopeMiBPerHour}`, true),
+      `${x.currentMiB} / ${x.limitMiB ?? "∞"} MiB`, x.estHoursToOom != null ? `${x.estHoursToOom}h` : "—",
+      cellPill(x.severity, x.severity === "critical" ? "err" : (x.severity === "warning" ? "warn" : "info")),
+    ])) : callout("Zero containers exhibiting steady >2 MiB/h memory growth over the past 6 hours.", "ok"));
+  });
+}
+
+function _openWorkloadsBootTimesModal() {
+  openAsyncAuditModal("Live Pod Cold-Start & Startup Duration Profiler", "Profiling PodScheduled -> Ready boot durations across running pods…", "/v1/live/workloads/boot-times", (bSlot, res) => {
+    const sm = res.summary || {};
+    bSlot.appendChild(kpiRow(
+      kpiCard("Avg / P95 Boot", `${sm.avgBootSeconds ?? 0}s / ${sm.p95BootSeconds ?? 0}s`, `${sm.podsMeasured || 0} pods measured`),
+      kpiCard("Slowest / >60s", `${sm.maxBootSeconds ?? 0}s`, `${sm.slowOver60s || 0} pod(s) >60s`),
+    ));
+    bSlot.appendChild(buildTable(["Namespace", "Pod", "Boot Duration", "Speed"], (res.slowestPods || []).map((p) => [
+      cellPillMono(p.namespace), cellMonoMd(p.pod, true), cellMono(`${p.bootSeconds}s`),
+      cellPill(p.status, p.status === "fast" ? "ok" : (p.status === "watch" ? "warn" : "err")),
+    ])));
+  });
+}
+
+function _openWorkloadsLimitsAuditModal() {
+  openAsyncAuditModal("Live Container Resource Limits & OOM-Bomb Audit", "Auditing running containers for missing CPU/Memory limits and extreme burst ratios…", "/v1/live/workloads/limits-audit", (lSlot, res) => {
+    const smL = res.summary || {};
+    const fRows = res.findings || [];
+    lSlot.appendChild(kpiRow(
+      kpiCard("Governance Score", `${smL.governanceScore ?? 100} / 100`, `${smL.fullyGoverned || 0} / ${smL.containersAudited || 0} clean`),
+      kpiCard("Unbounded Memory", String(smL.unboundedMemLimit || 0), "OOM-bomb risk"),
+      kpiCard("Missing CPU / RAM Req", `${smL.missingCpuRequest || 0} / ${smL.missingMemRequest || 0}`, `${smL.extremeBurstRatios || 0} extreme burst`),
+    ));
+    if (!fRows.length) {
+      lSlot.appendChild(callout("100/100 — Every running container defines bounded CPU/Memory requests and limits.", "ok"));
+      return;
+    }
+    lSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      btnSm("Export CSV", () => downloadCsv("swirl-limits-audit.csv", ["Namespace", "Pod", "Container", "Severity", "CpuReq", "CpuLim", "MemReqMiB", "MemLimMiB", "Gaps"], fRows.map((x) => [x.namespace, x.pod, x.container, x.severity, x.cpuRequestCores, x.cpuLimitCores, x.memRequestMiB, x.memLimitMiB, (x.gaps || []).join(";")]))),
+    ));
+    lSlot.appendChild(buildTable(["Namespace / Pod", "Container", "CPU Req/Lim", "RAM Req/Lim", "Gaps"], fRows.slice(0, 60).map((x) => [
+      cellMonoMd(`${x.namespace}/${x.pod}`, true), cellMono(x.container),
+      cellMonoMd(`${x.cpuRequestCores} / ${x.cpuLimitCores}`), cellMonoMd(`${x.memRequestMiB} / ${x.memLimitMiB} MiB`),
+      cellPill((x.gaps || []).join(", "), x.severity === "critical" ? "err" : "warn"),
+    ])));
+  });
+}
+
+function _openWorkloadsRolloutsAuditModal() {
+  openAsyncAuditModal("Live Fleet Rollout Health & Stall Detector", "Auditing Deployment, StatefulSet, and DaemonSet rollout health across readable namespaces…", "/v1/live/workloads/rollouts-audit", (rSlot, res) => {
+    const smR = res.summary || {};
+    rSlot.appendChild(kpiRow(
+      kpiCard("Fleet Ready", `${smR.readyPct ?? 100}%`, `${smR.healthy || 0} / ${smR.workloadsTotal || 0} healthy`),
+      kpiCard("Stalled / Progressing", `${smR.stalled || 0} / ${smR.progressing || 0}`, `${smR.scaledToZero || 0} scaled-to-zero`),
+    ));
+    rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], (res.workloads || []).slice(0, 60).map((w) => [
+      el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(w.kind)),
+      cellMono(`${w.desired} / ${w.updated} / ${w.ready}`),
+      cellMono(`obs ${w.observedGeneration} / gen ${w.generation}`),
+      el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
+      w.reason || "—",
+    ])));
+  });
+}
+
+function _openWorkloadsProbesAuditModal() {
+  openAsyncAuditModal("Live Workload Probe & Zero-Downtime Reliability Audit", "Auditing readiness/liveness/startup probes, preStop hooks, and single-replica production workloads…", "/v1/live/workloads/probes-audit", (pSlot, res) => {
+    if (!res || !res.available) { pSlot.appendChild(callout("Probe audit unavailable.", "warn")); return; }
+    const sm = res.summary || {};
+    const rows = res.workloads || [];
+    pSlot.appendChild(kpiRow(
+      kpiCard("Avg Reliability Score", `${sm.avgReliabilityScore ?? 0} / 100`, `${sm.workloadsAudited || 0} workloads`),
+      kpiCard("Full Probe Coverage", `${sm.fullyProbeCovered || 0} / ${sm.workloadsAudited || 0}`, "Readiness + Liveness"),
+      kpiCard("Missing Readiness / Liveness", `${sm.missingReadiness || 0} / ${sm.missingLiveness || 0}`, `${sm.singleReplicaProd || 0} single-replica prod`),
+    ));
+    pSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      btnSm("Export CSV", () => downloadCsv("swirl-probes-audit.csv", ["Namespace", "Kind", "Name", "Replicas", "Readiness", "Liveness", "PreStop", "Score", "Gaps"], rows.map((w) => [w.namespace, w.kind, w.name, w.replicas, w.hasReadiness ? "yes" : "no", w.hasLiveness ? "yes" : "no", w.hasPreStop ? "yes" : "no", w.reliabilityScore, (w.gaps || []).join("; ")]))),
+    ));
+    pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
+      el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(`${w.kind} · replicas=${w.replicas}`)),
+      el("span", { class: `pill ${w.reliabilityScore >= 85 ? "pill-ok" : (w.reliabilityScore >= 60 ? "pill-warn" : "pill-err")} mono`, text: String(w.reliabilityScore) }),
+      cellPill(w.hasReadiness ? "Yes" : "No", w.hasReadiness ? "ok" : "err"),
+      cellPill(w.hasLiveness ? "Yes" : "No", w.hasLiveness ? "ok" : "warn"),
+      cellPill(w.hasPreStop ? "Yes" : "No", w.hasPreStop ? "ok" : "muted"),
+      el("span", { style: "font-size:11.5px;color:var(--muted)", text: (w.gaps || []).join(", ") || "Clean" }),
+    ])));
+  });
+}
+
+function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes) {
   if (schRes && schRes.available && schRes.summary) {
     const ss = schRes.summary;
     const ag = (ageRes && ageRes.summary) || {};
@@ -243,72 +360,69 @@ async function renderLiveTabWorkloads(slot, ctx) {
   if (stRes && stRes.available && (stRes.pods || []).length) {
     const stSm = stRes.summary || {};
     const stPods = stRes.pods || [];
-    slot.appendChild(cardMb(cardHeader(`Live Stuck / Evicted / Stale Pod Hygiene (${stSm.stuckTotal || stPods.length})`, `${stSm.critical || 0} critical · ${stSm.warning || 0} warning · ${stSm.staleCompleted || 0} stale Completed pods`, btnSm("Export CSV", () => downloadCsv("swirl-stuck-pods.csv", ["Namespace", "Pod", "Category", "Severity", "Reason", "Owner", "AgeMin", "Hint"], stPods.map((p) => [p.namespace, p.pod, p.category, p.severity, p.reason, p.ownerKind, p.ageMinutes, p.hint])))), buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
-        cellPillMono(p.namespace),
-        cellMonoMd(p.pod, true),
+    slot.appendChild(cardMb(
+      cardHeader(`Live Stuck / Evicted / Stale Pod Hygiene (${stSm.stuckTotal || stPods.length})`, `${stSm.critical || 0} critical · ${stSm.warning || 0} warning · ${stSm.staleCompleted || 0} stale Completed pods`, btnSm("Export CSV", () => downloadCsv("swirl-stuck-pods.csv", ["Namespace", "Pod", "Category", "Severity", "Reason", "Owner", "AgeMin", "Hint"], stPods.map((p) => [p.namespace, p.pod, p.category, p.severity, p.reason, p.ownerKind, p.ageMinutes, p.hint])))),
+      buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
+        cellPillMono(p.namespace), cellMonoMd(p.pod, true),
         cellPill(p.category, p.severity === "critical" ? "err" : (p.severity === "warning" ? "warn" : "info")),
-        `${p.ageMinutes}m`,
-        el("span", { style: "font-size:12px;color:var(--muted)", text: p.hint }),
+        `${p.ageMinutes}m`, el("span", { style: "font-size:12px;color:var(--muted)", text: p.hint }),
         pageActions(btnSm("Logs", () => openLivePodLogsModal({ namespace: p.namespace, name: p.pod, containers: [] })), p.canRecreate ? btn("Recreate", async () => {
-              try {
-                await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.pod)}`);
-                toast(`Recreated stuck pod ${p.namespace}/${p.pod}`, "ok");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-danger") : null),
-      ]))));
+          try { await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.pod)}`); toast(`Recreated stuck pod ${p.namespace}/${p.pod}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger") : null),
+      ])),
+    ));
   }
   if (thrRes && thrRes.available && (thrRes.items || []).length) {
     const ts = thrRes.summary || {};
     const tItems = thrRes.items || [];
     const hotItems = tItems.filter((x) => x.severity !== "ok");
-    const shownThr = hotItems.length ? hotItems : tItems.slice(0, 10);
-    slot.appendChild(cardMb(cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }), btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))))), buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], shownThr.slice(0, 15).map((x) => {
-        const pRef = { namespace: x.namespace, name: x.pod, containers: [x.container] };
+    slot.appendChild(cardMb(
+      cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(
+        el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }),
+        btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))),
+      )),
+      buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], (hotItems.length ? hotItems : tItems.slice(0, 10)).slice(0, 15).map((x) => {
         const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
         return [
-          cellPillMono(x.namespace),
-          el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
+          cellPillMono(x.namespace), el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
           el("span", { class: `pill ${x.cpuThrottlePct >= 25 ? "pill-err" : (x.cpuThrottlePct >= 10 ? "pill-warn" : "pill-ok")} mono`, text: `${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)` }),
           el("span", { class: `pill ${x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "pill-err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "pill-warn" : "pill-muted")} mono`, text: x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)` }),
           el("span", { class: `pill ${sCls}`, text: x.severity }),
-          btnSm("Charts", () => openLivePodDetailModal(pRef)),
+          btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
         ];
-      }))));
+      })),
+    ));
   }
   if (rstRes && rstRes.available && (rstRes.items || []).length) {
     const rs = rstRes.summary || {};
     const rItems = rstRes.items || [];
-    slot.appendChild(cardMb(cardHeader(`Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)`, `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.`, btnSm("Export CSV", () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])))), buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
+    slot.appendChild(cardMb(
+      cardHeader(`Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)`, `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.`, btnSm("Export CSV", () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])))),
+      buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
         const pRef = { namespace: x.namespace, name: x.pod, containers: [x.container] };
         const pillCls = (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn";
         const cause = x.waitingReason || x.lastTerminatedReason || "Restarted";
         return [
-          cellPillMono(x.namespace),
-          el("div", null, cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
+          cellPillMono(x.namespace), el("div", null, cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
           el("span", { class: `pill ${pillCls} mono`, text: String(x.restarts) }),
           el("span", { class: `pill ${pillCls} mono`, text: x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause }),
           formatDate(x.lastFinishedAt),
           pageActions(btnSm("Logs", () => openLivePodLogsModal(pRef)), btnSm("Charts", () => openLivePodDetailModal(pRef))),
         ];
-      }))));
+      })),
+    ));
   }
+}
+
+function _renderWorkloadsInventoryCards(slot, workloads) {
   const deps = workloads.deployments || [];
   const stss = workloads.statefulSets || [];
   const dss = workloads.daemonSets || [];
   const pods = workloads.pods || [];
   const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...stss.map((s) => s.namespace), ...dss.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
-  const nsSel = el("select", { style: "max-width:170px" },
-    optEl("", "All namespaces"),
-    ...nsSet.map((n) => optEl(n, n)),
-  );
+  const nsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n)));
   const qIn = el("input", { type: "search", placeholder: "Filter workloads & pods…", style: "max-width:240px" });
-  const podSortSel = el("select", { style: "max-width:165px" },
-    optEl("name", "Sort: Namespace/Name"),
-    optEl("ram", "Sort: Highest RAM"),
-    optEl("cpu", "Sort: Highest CPU"),
-    optEl("restarts", "Sort: Most Restarts"),
-  );
+  const podSortSel = el("select", { style: "max-width:165px" }, optEl("name", "Sort: Namespace/Name"), optEl("ram", "Sort: Highest RAM"), optEl("cpu", "Sort: Highest CPU"), optEl("restarts", "Sort: Most Restarts"));
   const depSlot = el("div");
   const stsSlot = el("div");
   const podSlot = el("div");
@@ -316,9 +430,10 @@ async function renderLiveTabWorkloads(slot, ctx) {
   function paintWorkloads() {
     const ns = nsSel.value;
     const q = qIn.value.trim().toLowerCase();
-    const fDeps = deps.filter((d) => (!ns || d.namespace === ns) && (!q || `${d.namespace}/${d.name} ${(d.images || []).join(" ")}`.toLowerCase().includes(q)));
-    const fSts = stss.filter((s) => (!ns || s.namespace === ns) && (!q || `${s.namespace}/${s.name} ${(s.images || []).join(" ")}`.toLowerCase().includes(q)));
-    const fDs = dss.filter((d) => (!ns || d.namespace === ns) && (!q || `${d.namespace}/${d.name} ${(d.images || []).join(" ")}`.toLowerCase().includes(q)));
+    const matchW = (w) => (!ns || w.namespace === ns) && (!q || `${w.namespace}/${w.name} ${(w.images || []).join(" ")}`.toLowerCase().includes(q));
+    const fDeps = deps.filter(matchW);
+    const fSts = stss.filter(matchW);
+    const fDs = dss.filter(matchW);
     const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
     const sortBy = podSortSel.value;
     if (sortBy === "ram") fPods.sort((a, b) => (b.memoryMiB ?? -1) - (a.memoryMiB ?? -1));
@@ -328,53 +443,50 @@ async function renderLiveTabWorkloads(slot, ctx) {
     depSlot.textContent = "";
     depSlot.appendChild(buildTable(["Namespace", "Deployment", "Replicas", "Image", "Live Actions"], fDeps.map((d) => {
       const isSleeping = d.replicas === 0;
-      const repPill = el("span", {
-        class: `pill ${isSleeping ? "pill-muted" : (d.readyReplicas >= d.replicas ? "pill-ok" : "pill-warn")}`,
-        text: isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`,
-      });
+      const repPill = el("span", { class: `pill ${isSleeping ? "pill-muted" : (d.readyReplicas >= d.replicas ? "pill-ok" : "pill-warn")}`, text: isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}` });
       const shortImg = (d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—");
-      const actions = pageActions(btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)), btnSm("Rollout", () => openLiveRolloutWatchModal(d.namespace, d.name)), btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)), btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)));
+      const actions = pageActions(
+        btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)),
+        btnSm("Rollout", () => openLiveRolloutWatchModal(d.namespace, d.name)),
+        btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)),
+        btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)),
+      );
       if (d.canRestart) {
         actions.appendChild(btnSm("Restart", async () => {
-            try {
-              await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
-              toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok");
-              openLiveRolloutWatchModal(d.namespace, d.name);
-            } catch (e) { toast(e.message, "err"); }
-          }));
+          try {
+            await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
+            toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok");
+            openLiveRolloutWatchModal(d.namespace, d.name);
+          } catch (e) { toast(e.message, "err"); }
+        }));
       }
       if (d.canSleep) {
-        actions.appendChild(el("button", {
-          class: `btn btn-sm ${isSleeping ? "btn-primary" : ""}`,
-          type: "button",
-          text: isSleeping ? "Wake (1)" : "Sleep (0)",
-          onclick: async () => {
-            const targetRep = isSleeping ? 1 : 0;
-            try {
-              await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
-              toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          },
-        }));
+        actions.appendChild(btnSm(isSleeping ? "Wake (1)" : "Sleep (0)", async () => {
+          const targetRep = isSleeping ? 1 : 0;
+          try {
+            await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
+            toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
+            renderView();
+          } catch (e) { toast(e.message, "err"); }
+        }, `btn btn-sm ${isSleeping ? "btn-primary" : ""}`));
         actions.appendChild(btnSm("Scale…", () => {
-            const repIn = el("input", { type: "number", min: "0", max: "5", value: String(d.replicas || 1) });
-            openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
-              el("div", { class: "callout info", style: "margin-bottom:10px", text: `Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.` }),
-              formField("Target Replicas (0 = sleep, 1..5 = active)", repIn),
-            ), [
-              btn(t("cancel"), closeModal),
-              btn("Apply Scale", async () => {
-                  try {
-                    const targetRep = Math.max(0, Math.min(5, Number(repIn.value)));
-                    await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
-                    closeModal();
-                    toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
-                    renderView();
-                  } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-primary"),
-            ]);
-          }));
+          const repIn = el("input", { type: "number", min: "0", max: "5", value: String(d.replicas || 1) });
+          openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
+            el("div", { class: "callout info", style: "margin-bottom:10px", text: `Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.` }),
+            formField("Target Replicas (0 = sleep, 1..5 = active)", repIn),
+          ), [
+            btn(t("cancel"), closeModal),
+            btn("Apply Scale", async () => {
+              try {
+                const targetRep = Math.max(0, Math.min(5, Number(repIn.value)));
+                await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
+                closeModal();
+                toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            }, "btn btn-primary"),
+          ]);
+        }));
       } else if (!d.canRestart) {
         actions.appendChild(cellPill("Protected (read-only)", "muted"));
       }
@@ -387,9 +499,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
       ...fDs.map((d) => ({ kind: "DaemonSet", ns: d.namespace, name: d.name, ready: d.ready, total: d.desired, img: (d.images && d.images[0]) || "" })),
     ];
     stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image", "Action"], combined.map((w) => [
-      w.ns,
-      cellPill(w.kind),
-      cellStrong(w.name),
+      w.ns, cellPill(w.kind), cellStrong(w.name),
       el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
       cellMono(w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—"),
       btnSm("Inspect", () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name)),
@@ -397,38 +507,31 @@ async function renderLiveTabWorkloads(slot, ctx) {
 
     podSlot.textContent = "";
     podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Live CPU / RAM", "Logs / Exec"], fPods.map((p) => {
-      const isMutablePod = ["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace);
       const btns = pageActions(btnSm("Inspect", () => openLivePodDetailModal(p)), btnSm("Live Logs", () => openLivePodLogsModal(p), "btn btn-sm btn-primary"));
-      if (isMutablePod) {
+      if (["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace)) {
         btns.appendChild(btnSm("Audited Exec", () => openLivePodExecModal(p)));
         btns.appendChild(btn("Recreate", () => {
-            openModal(`Recreate Controller-Owned Pod — ${p.namespace}/${p.name}`, el("div", null,
-              callout(`Deletes pod ${p.namespace}/${p.name} so its owning ReplicaSet/StatefulSet immediately schedules a fresh replacement. Refused on standalone pods and protected infra namespaces.`, "warn"),
-            ), [
-              el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-              el("button", {
-                class: "btn btn-danger",
-                type: "button",
-                text: "Delete & Recreate Pod",
-                onclick: async () => {
-                  try {
-                    const r = await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
-                    closeModal();
-                    toast(`Deleted ${r.namespace}/${r.pod} (controller ${r.ownerKind}/${r.ownerName} recreating)`, "warn");
-                    renderView();
-                  } catch (e) { toast(e.message, "err"); }
-                },
-              }),
-            ]);
-          }, "btn btn-sm btn-danger"));
+          openModal(`Recreate Controller-Owned Pod — ${p.namespace}/${p.name}`, el("div", null,
+            callout(`Deletes pod ${p.namespace}/${p.name} so its owning ReplicaSet/StatefulSet immediately schedules a fresh replacement. Refused on standalone pods and protected infra namespaces.`, "warn"),
+          ), [
+            btn(t("cancel"), closeModal),
+            btn("Delete & Recreate Pod", async () => {
+              try {
+                const r = await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
+                closeModal();
+                toast(`Deleted ${r.namespace}/${r.pod} (controller ${r.ownerKind}/${r.ownerName} recreating)`, "warn");
+                renderView();
+              } catch (e) { toast(e.message, "err"); }
+            }, "btn btn-danger"),
+          ]);
+        }, "btn btn-sm btn-danger"));
       }
       const usageTxt = (p.cpuMillicores != null || p.memoryMiB != null)
         ? `${p.cpuMillicores != null ? `${p.cpuMillicores}m` : "—"} · ${p.memoryMiB != null ? `${p.memoryMiB} MiB` : "—"}`
         : ((p.containers || []).join(", ") || "—");
       const usageHot = (p.memoryMiB != null && p.memoryMiB >= 1536) || (p.cpuMillicores != null && p.cpuMillicores >= 1000);
       return [
-        p.namespace,
-        cellMono(p.name),
+        p.namespace, cellMono(p.name),
         cellPill(p.ready ? "Ready" : p.phase, p.ready ? "ok" : (p.phase === "Succeeded" ? "info" : "warn")),
         cellPill(String(p.restarts), p.restarts > 3 ? "warn" : "muted"),
         el("span", { class: `mono ${usageHot ? "pill pill-warn" : ""}`, text: usageTxt }),
@@ -442,203 +545,18 @@ async function renderLiveTabWorkloads(slot, ctx) {
   podSortSel.addEventListener("change", paintWorkloads);
   paintWorkloads();
 
-  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Deployments (${deps.length})`, "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected.", pageActions(btnSm("24h Crash Rate", async () => {
-            const cSlot = cardSub("Querying live 1h and 24h container restart velocity from Prometheus…");
-            openModal("Live 1h / 24h Active Container Crash-Rate Detector", cSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/crash-rate");
-              const sm = res.summary || {};
-              const rows = res.containers || [];
-              cSlot.textContent = "";
-              cSlot.appendChild(kpiRow(kpiCard("Crashing Now (1h)", String(sm.activeCrashing1h || 0), `${sm.restarted24h || 0} restarted in 24h`),
-                kpiCard("Total Restarts (24h)", String(sm.totalRestarts24h || 0), "Active container churn"),
-              ));
-              cSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "1h Restarts", "24h Restarts", "Severity"], rows.map((x) => [
-                cellMonoMd(`${x.namespace}/${x.pod}`, true),
-                cellMono(x.container),
-                String(x.restarts1h),
-                String(x.restarts24h),
-                cellPill(x.severity, x.severity === "critical" ? "err" : (x.severity === "warning" ? "warn" : "info")),
-              ])) : callout("Zero container restarts recorded across the cluster in the past 24 hours.", "ok"));
-            } catch (e) {
-              cSlot.textContent = "";
-              cSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("CPU Limit Risk", async () => {
-            const cSlot = cardSub("Comparing live 15m container CPU usage against configured CPU limits…");
-            openModal("Live Container CPU Limit & Throttling Risk Audit", cSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/cpu-limits");
-              const sm = res.summary || {};
-              const rows = res.containers || [];
-              cSlot.textContent = "";
-              cSlot.appendChild(kpiRow(kpiCard("Throttling Risk (>=75%)", String(sm.throttlingRiskCount || 0), `${sm.containersEvaluated || 0} containers`),
-                kpiCard("Peak Limit % / Over-Req", `${sm.maxLimitPct ?? 0}%`, `${sm.overRequestedCount || 0} over-requested`),
-              ));
-              cSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Req / Lim", "Limit %", "Status"], rows.slice(0, 45).map((x) => [
-                cellMonoMd(`${x.namespace}/${x.pod}`, true),
-                cellMono(x.container),
-                `${x.usedCores} / ${x.reqCores} / ${x.limCores}`,
-                x.limitPct != null ? `${x.limitPct}%` : "—",
-                cellPill(x.status, x.status === "throttling-risk" ? "err" : (x.status === "over-requested" ? "warn" : "ok")),
-              ])));
-            } catch (e) {
-              cSlot.textContent = "";
-              cSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Memory Leak Radar", async () => {
-            const mSlot = cardSub("Analyzing 6h container memory working-set growth slopes…");
-            openModal("Live 6h Container Memory Leak & OOM Slope Radar", mSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/memory-leaks");
-              const sm = res.summary || {};
-              const rows = res.suspects || [];
-              mSlot.textContent = "";
-              mSlot.appendChild(kpiRow(kpiCard("Growing Containers (>2 MiB/h)", String(sm.suspectsCount || 0), `${sm.criticalCount || 0} critical · ${sm.warningCount || 0} warning`),
-                kpiCard("Steepest Slope", `+${sm.maxSlopeMiBPerHour ?? 0} MiB/h`, "6h linear derivative"),
-              ));
-              mSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Slope (MiB/h)", "Current / Limit", "Est. OOM", "Severity"], rows.map((x) => [
-                cellMonoMd(`${x.namespace}/${x.pod}`, true),
-                cellMono(x.container),
-                cellMono(`+${x.slopeMiBPerHour}`, true),
-                `${x.currentMiB} / ${x.limitMiB ?? "∞"} MiB`,
-                x.estHoursToOom != null ? `${x.estHoursToOom}h` : "—",
-                cellPill(x.severity, x.severity === "critical" ? "err" : (x.severity === "warning" ? "warn" : "info")),
-              ])) : callout("Zero containers exhibiting steady >2 MiB/h memory growth over the past 6 hours.", "ok"));
-            } catch (e) {
-              mSlot.textContent = "";
-              mSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Cold-Start Boot Times", async () => {
-            const bSlot = cardSub("Profiling PodScheduled -> Ready boot durations across running pods…");
-            openModal("Live Pod Cold-Start & Startup Duration Profiler", bSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/boot-times");
-              const sm = res.summary || {};
-              const podsB = res.slowestPods || [];
-              bSlot.textContent = "";
-              bSlot.appendChild(kpiRow(kpiCard("Avg / P95 Boot", `${sm.avgBootSeconds ?? 0}s / ${sm.p95BootSeconds ?? 0}s`, `${sm.podsMeasured || 0} pods measured`),
-                kpiCard("Slowest / >60s", `${sm.maxBootSeconds ?? 0}s`, `${sm.slowOver60s || 0} pod(s) >60s`),
-              ));
-              bSlot.appendChild(buildTable(["Namespace", "Pod", "Boot Duration", "Speed"], podsB.map((p) => [
-                cellPillMono(p.namespace),
-                cellMonoMd(p.pod, true),
-                cellMono(`${p.bootSeconds}s`),
-                cellPill(p.status, p.status === "fast" ? "ok" : (p.status === "watch" ? "warn" : "err")),
-              ])));
-            } catch (e) {
-              bSlot.textContent = "";
-              bSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Limits & OOM-Bomb Audit", async () => {
-            const lSlot = cardSub("Auditing running containers for missing CPU/Memory limits and extreme burst ratios…");
-            openModal("Live Container Resource Limits & OOM-Bomb Audit", lSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/limits-audit");
-              lSlot.textContent = "";
-              const smL = res.summary || {};
-              const fRows = res.findings || [];
-              lSlot.appendChild(kpiRow(kpiCard("Governance Score", `${smL.governanceScore ?? 100} / 100`, `${smL.fullyGoverned || 0} / ${smL.containersAudited || 0} clean`),
-                kpiCard("Unbounded Memory", String(smL.unboundedMemLimit || 0), "OOM-bomb risk"),
-                kpiCard("Missing CPU / RAM Req", `${smL.missingCpuRequest || 0} / ${smL.missingMemRequest || 0}`, `${smL.extremeBurstRatios || 0} extreme burst`),
-              ));
-              if (fRows.length) {
-                lSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                  el("button", {
-                    class: "btn btn-sm",
-                    type: "button",
-                    text: "Export CSV",
-                    onclick: () => downloadCsv("swirl-limits-audit.csv", ["Namespace", "Pod", "Container", "Severity", "CpuReq", "CpuLim", "MemReqMiB", "MemLimMiB", "Gaps"], fRows.map((x) => [x.namespace, x.pod, x.container, x.severity, x.cpuRequestCores, x.cpuLimitCores, x.memRequestMiB, x.memLimitMiB, (x.gaps || []).join(";")])),
-                  }),
-                ));
-                lSlot.appendChild(buildTable(["Namespace / Pod", "Container", "CPU Req/Lim", "RAM Req/Lim", "Gaps"], fRows.slice(0, 60).map((x) => [
-                  cellMonoMd(`${x.namespace}/${x.pod}`, true),
-                  cellMono(x.container),
-                  cellMonoMd(`${x.cpuRequestCores} / ${x.cpuLimitCores}`),
-                  cellMonoMd(`${x.memRequestMiB} / ${x.memLimitMiB} MiB`),
-                  cellPill((x.gaps || []).join(", "), x.severity === "critical" ? "err" : "warn"),
-                ])));
-              } else {
-                lSlot.appendChild(callout("100/100 — Every running container defines bounded CPU/Memory requests and limits.", "ok"));
-              }
-            } catch (e) {
-              lSlot.textContent = "";
-              lSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Rollout Health", async () => {
-            const rSlot = cardSub("Auditing Deployment, StatefulSet, and DaemonSet rollout health across readable namespaces…");
-            openModal("Live Fleet Rollout Health & Stall Detector", rSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/rollouts-audit");
-              rSlot.textContent = "";
-              const smR = res.summary || {};
-              const rows = res.workloads || [];
-              rSlot.appendChild(kpiRow(kpiCard("Fleet Ready", `${smR.readyPct ?? 100}%`, `${smR.healthy || 0} / ${smR.workloadsTotal || 0} healthy`),
-                kpiCard("Stalled / Progressing", `${smR.stalled || 0} / ${smR.progressing || 0}`, `${smR.scaledToZero || 0} scaled-to-zero`),
-              ));
-              rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], rows.slice(0, 60).map((w) => [
-                el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(w.kind)),
-                cellMono(`${w.desired} / ${w.updated} / ${w.ready}`),
-                cellMono(`obs ${w.observedGeneration} / gen ${w.generation}`),
-                el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
-                w.reason || "—",
-              ])));
-            } catch (e) {
-              rSlot.textContent = "";
-              rSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Probe & Zero-Downtime Audit", async () => {
-            const pSlot = cardSub("Auditing readiness/liveness/startup probes, preStop hooks, and single-replica production workloads…");
-            openModal("Live Workload Probe & Zero-Downtime Reliability Audit", pSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/probes-audit");
-              pSlot.textContent = "";
-              if (!res || !res.available) {
-                pSlot.appendChild(callout("Probe audit unavailable.", "warn"));
-                return;
-              }
-              const sm = res.summary || {};
-              const rows = res.workloads || [];
-              pSlot.appendChild(kpiRow(kpiCard("Avg Reliability Score", `${sm.avgReliabilityScore ?? 0} / 100`, `${sm.workloadsAudited || 0} workloads`),
-                kpiCard("Full Probe Coverage", `${sm.fullyProbeCovered || 0} / ${sm.workloadsAudited || 0}`, `Readiness + Liveness`),
-                kpiCard("Missing Readiness / Liveness", `${sm.missingReadiness || 0} / ${sm.missingLiveness || 0}`, `${sm.singleReplicaProd || 0} single-replica prod`),
-              ));
-              pSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                el("button", {
-                  class: "btn btn-sm",
-                  type: "button",
-                  text: "Export CSV",
-                  onclick: () => downloadCsv("swirl-probes-audit.csv", ["Namespace", "Kind", "Name", "Replicas", "Readiness", "Liveness", "PreStop", "Score", "Gaps"], rows.map((w) => [w.namespace, w.kind, w.name, w.replicas, w.hasReadiness ? "yes" : "no", w.hasLiveness ? "yes" : "no", w.hasPreStop ? "yes" : "no", w.reliabilityScore, (w.gaps || []).join("; ")])),
-                }),
-              ));
-              pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
-                el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(`${w.kind} · replicas=${w.replicas}`)),
-                el("span", { class: `pill ${w.reliabilityScore >= 85 ? "pill-ok" : (w.reliabilityScore >= 60 ? "pill-warn" : "pill-err")} mono`, text: String(w.reliabilityScore) }),
-                cellPill(w.hasReadiness ? "Yes" : "No", w.hasReadiness ? "ok" : "err"),
-                cellPill(w.hasLiveness ? "Yes" : "No", w.hasLiveness ? "ok" : "warn"),
-                cellPill(w.hasPreStop ? "Yes" : "No", w.hasPreStop ? "ok" : "muted"),
-                el("span", { style: "font-size:11.5px;color:var(--muted)", text: (w.gaps || []).join(", ") || "Clean" }),
-              ])));
-            } catch (e) {
-              pSlot.textContent = "";
-              pSlot.appendChild(renderActionableError(e));
-            }
-          }), nsSel, qIn)), depSlot));
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Deployments (${deps.length})`, "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected.", pageActions(
+    btnSm("24h Crash Rate", _openWorkloadsCrashRateModal),
+    btnSm("CPU Limit Risk", _openWorkloadsCpuLimitsModal),
+    btnSm("Memory Leak Radar", _openWorkloadsMemoryLeaksModal),
+    btnSm("Cold-Start Boot Times", _openWorkloadsBootTimesModal),
+    btnSm("Limits & OOM-Bomb Audit", _openWorkloadsLimitsAuditModal),
+    btnSm("Rollout Health", _openWorkloadsRolloutsAuditModal),
+    btnSm("Probe & Zero-Downtime Audit", _openWorkloadsProbesAuditModal),
+    nsSel, qIn,
+  )), depSlot));
   slot.appendChild(cardBox(cardHeader(`Live StatefulSets & DaemonSets (${stss.length} StatefulSets · ${dss.length} DaemonSets)`), stsSlot));
+
   const hotSlot = el("div");
   slot.appendChild(hotSlot);
   apiGet("/v1/live/workloads/hotspots").then((hs) => {
@@ -648,26 +566,35 @@ async function renderLiveTabWorkloads(slot, ctx) {
     hotSlot.appendChild(el("details", { class: "card" },
       el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
         el("div", null,
-          el("h3", { class: "card-title", text: `Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)` }),
+          el("h3", { class: "card-title", text: "Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)" }),
           cardSub(tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics"),
         ),
         cellPill("Expand Top 15"),
       ),
       el("div", { class: "grid-2" },
-        el("div", null,
-          el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top Memory Working Set (MiB)" }),
-          buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`])),
-        ),
-        el("div", null,
-          el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top 5m CPU Usage (millicores)" }),
-          buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`])),
-        ),
+        el("div", null, el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top Memory Working Set (MiB)" }), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
+        el("div", null, el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top 5m CPU Usage (millicores)" }), buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`]))),
       ),
     ));
   }).catch(() => {});
 
-  slot.appendChild(cardBox(cardHeader(`Live Running Pods & Log Streaming (${pods.length})`, null, pageActions(podSortSel, btnSm("Export CSV", () => downloadCsv("swirl-live-pods.csv", ["Namespace", "Pod", "Phase", "Ready", "Restarts", "CpuMillicores", "MemoryMiB", "Containers"], pods.map((p) => [p.namespace, p.name, p.phase, p.ready, p.restarts, p.cpuMillicores ?? "", p.memoryMiB ?? "", (p.containers || []).join(";")]))))), podSlot));
-  return;
+  slot.appendChild(cardBox(cardHeader(`Live Running Pods & Log Streaming (${pods.length})`, null, pageActions(
+    podSortSel,
+    btnSm("Export CSV", () => downloadCsv("swirl-live-pods.csv", ["Namespace", "Pod", "Phase", "Ready", "Restarts", "CpuMillicores", "MemoryMiB", "Containers"], pods.map((p) => [p.namespace, p.name, p.phase, p.ready, p.restarts, p.cpuMillicores ?? "", p.memoryMiB ?? "", (p.containers || []).join(";")]))),
+  )), podSlot));
+}
+
+async function renderLiveTabWorkloads(slot, ctx) {
+  const { workloads } = ctx;
+  const [rstRes, thrRes, schRes, ageRes, stRes] = await Promise.all([
+    apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] })),
+    apiGet("/v1/live/workloads/throttling").catch(() => ({ available: false, summary: {}, items: [] })),
+    apiGet("/v1/live/workloads/scheduling").catch(() => ({ available: false, summary: {}, pendingPods: [], bestEffortPods: [] })),
+    apiGet("/v1/live/workloads/age-audit").catch(() => ({ available: false, summary: {}, oldestPods: [] })),
+    apiGet("/v1/live/workloads/stuck-pods").catch(() => ({ available: false, summary: {}, pods: [] })),
+  ]);
+  _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes);
+  _renderWorkloadsInventoryCards(slot, workloads);
 }
 
 async function renderLiveTabCronjobs(slot, ctx) {
