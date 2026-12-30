@@ -233,10 +233,10 @@ function _renderHostCvesDetailsCard(hostV) {
 
 async function renderLiveTabCves(slot, ctx) {
   const [vul, hard, hygRes, imgRes] = await Promise.all([
-    apiGet("/v1/live/security/vulnerabilities").catch(() => ({ available: false, summary: {}, workloads: [], hostVulnerabilities: [] })),
-    apiGet("/v1/live/security/hardening").catch(() => ({ available: false, summary: {}, workloads: [] })),
-    apiGet("/v1/live/workloads/hygiene").catch(() => ({ available: false, summary: {}, workloads: [] })),
-    apiGet("/v1/live/images").catch(() => ({ available: false, summary: {}, images: [] })),
+    apiGetLive("/v1/live/security/vulnerabilities", { summary: {}, workloads: [], hostVulnerabilities: [] }),
+    apiGetLive("/v1/live/security/hardening", { summary: {}, workloads: [] }),
+    apiGetLive("/v1/live/workloads/hygiene", { summary: {}, workloads: [] }),
+    apiGetLive("/v1/live/images", { summary: {}, images: [] }),
   ]);
   if (!vul.available) {
     slot.appendChild(cardBox(callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`)));
@@ -418,8 +418,8 @@ function _renderDatastoresPvcInodesCard(slot) {
 
 async function renderLiveTabDatastores(slot, ctx) {
   const [ds, logTel] = await Promise.all([
-    apiGet("/v1/live/datastores").catch(() => ({ available: false, summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} })),
-    apiGet("/v1/live/observability/logging").catch(() => ({ available: false, elasticsearch: {}, fluentbit: {} })),
+    apiGetLive("/v1/live/datastores", { summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} }),
+    apiGetLive("/v1/live/observability/logging", { elasticsearch: {}, fluentbit: {} }),
   ]);
   if (!ds.available) {
     slot.appendChild(cardBox(callout(ds.reason || "Live Prometheus datastore telemetry unavailable.")));
@@ -686,11 +686,11 @@ function _buildPipelineRow(p) {
 
 async function renderLiveTabPipelines(slot, ctx) {
   const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
-    apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
-    apiGet("/v1/live/gitlab/runners").catch(() => ({ available: false, summary: {}, runners: [] })),
-    apiGet("/v1/live/dora/metrics").catch(() => ({ available: false })),
-    apiGet("/v1/live/gitlab/merge-requests").catch(() => ({ available: false, mergeRequests: [] })),
-    apiGet("/v1/live/gitlab/registry").catch(() => ({ available: false, repositories: [] })),
+    apiGetLive("/v1/live/gitlab/pipelines", { pipelines: [], summary: {} }),
+    apiGetLive("/v1/live/gitlab/runners", { summary: {}, runners: [] }),
+    apiGetLive("/v1/live/dora/metrics"),
+    apiGetLive("/v1/live/gitlab/merge-requests", { mergeRequests: [] }),
+    apiGetLive("/v1/live/gitlab/registry", { repositories: [] }),
   ]);
   _renderPipelinesDoraCard(slot, doraRes);
   _renderPipelinesMrRadarCard(slot);
@@ -836,7 +836,7 @@ function _renderArgocdOpenMrsCard(slot) {
 async function renderLiveTabArgocd(slot, ctx) {
   const { summary, workloads, argo, backups, c } = ctx;
   const apps = argo.applications || [];
-  const argoMet = await apiGet("/v1/live/argocd/metrics").catch(() => ({ available: false, summary: {} }));
+  const argoMet = await apiGetLive("/v1/live/argocd/metrics", { summary: {} });
   if (argoMet && argoMet.available && argoMet.summary) {
     const am = argoMet.summary;
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
@@ -1660,13 +1660,13 @@ function _renderNodesQuotasSecretsAndEvents(slot, summary, quotasRes, eventsRes)
 async function renderLiveTabNodes(slot, ctx) {
   const { summary } = ctx;
   const [posture, maintRes, quotasRes, capRes, eventsRes, cpTel, hostInfo] = await Promise.all([
-    apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false })),
-    apiGet("/v1/live/host/maintenance").catch(() => ({ available: false, summary: {}, systemdUnits: [], integrity: {}, backups: {}, mailRelay: {} })),
-    apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
-    apiGet("/v1/live/capacity").catch(() => ({ available: false })),
-    apiGet("/v1/live/events?limit=120").catch(() => ({ available: false, events: [] })),
-    apiGet("/v1/live/cluster/controlplane").catch(() => ({ available: false, coredns: {}, apiserver: {} })),
-    apiGet("/v1/live/host/info").catch(() => ({ available: false, host: {}, nodes: [] })),
+    apiGetLive("/v1/live/telemetry/posture"),
+    apiGetLive("/v1/live/host/maintenance", { summary: {}, systemdUnits: [], integrity: {}, backups: {}, mailRelay: {} }),
+    apiGetLive("/v1/live/quotas", { quotas: [] }),
+    apiGetLive("/v1/live/capacity"),
+    apiGetLive("/v1/live/events?limit=120", { events: [] }),
+    apiGetLive("/v1/live/cluster/controlplane", { coredns: {}, apiserver: {} }),
+    apiGetLive("/v1/live/host/info", { host: {}, nodes: [] }),
   ]);
   if (hostInfo && hostInfo.available && hostInfo.host) {
     const hi = hostInfo.host;
@@ -1732,10 +1732,10 @@ async function renderLiveCluster(container) {
 
   try {
     const [summary, workloads, argo, backups] = await Promise.all([
-      apiGet("/live/cluster/summary").catch(() => ({ available: false })),
-      apiGet("/live/workloads").catch(() => ({ available: false, deployments: [], pods: [] })),
-      apiGet("/live/argocd/applications").catch(() => ({ available: false, applications: [] })),
-      apiGet("/live/backups").catch(() => ({ available: false, backupVolumes: [], snapshots: [], pvcs: [] })),
+      apiGetLive("/live/cluster/summary"),
+      apiGetLive("/live/workloads", { deployments: [], pods: [] }),
+      apiGetLive("/live/argocd/applications", { applications: [] }),
+      apiGetLive("/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
     ]);
     slot.textContent = "";
 
