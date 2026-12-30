@@ -94,6 +94,24 @@ def _handle_public_images_manifests(plane, handler, parsed) -> bool:
         return bool(handler._send(400, {"error": str(exc)}))
 
 
+def _handle_public_doc_article(ctx: RouteContext, handler, parts: list[str]) -> bool:
+    target_id = f"{parts[2]}/{parts[3]}"
+    match = next((a for a in (ctx.load_help_docs().get("articles") or []) if a.get("id") == target_id), None)
+    if not match:
+        return bool(handler._send(404, {"error": f"Help article {target_id!r} not found"}))
+    return bool(handler._send(200, {"article": match}))
+
+
+def _handle_public_price_promise(ctx: RouteContext, plane, handler) -> bool:
+    hist = ctx.price_history_path
+    if hist is None:
+        sibling = Path(plane.catalog_path).with_name("price-history.json")
+        hist = sibling if sibling.is_file() else cloud_billing.DEFAULT_PRICE_HISTORY_PATH
+    return bool(handler._send(200, cloud_billing.load_and_validate_price_history(
+        history_path=hist, catalog_path=plane.catalog_path,
+    )))
+
+
 def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str]) -> bool:
     """Dispatch unauthenticated read-only /v1/* catalog, docs, metrics, and metadata endpoints."""
     if method != "GET" or not parts or parts[0] != "v1":
@@ -124,11 +142,7 @@ def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, part
     if path == "/v1/docs":
         return bool(handler._send(200, _filter_help_docs(ctx.load_help_docs(), parsed.query)))
     if len(parts) == 4 and parts[1] == "docs":
-        target_id = f"{parts[2]}/{parts[3]}"
-        match = next((a for a in (ctx.load_help_docs().get("articles") or []) if a.get("id") == target_id), None)
-        if not match:
-            return bool(handler._send(404, {"error": f"Help article {target_id!r} not found"}))
-        return bool(handler._send(200, {"article": match}))
+        return _handle_public_doc_article(ctx, handler, parts)
     if path == "/v1/catalog/marketplace-apps":
         return bool(handler._send(200, {"apps": SOVEREIGN_MARKETPLACE_APPS, "count": len(SOVEREIGN_MARKETPLACE_APPS)}))
     if path == "/v1/catalog/modules":
@@ -137,11 +151,5 @@ def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, part
         raw = ctx.load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
         return bool(handler._send(200, _format_compliance_controls(raw)))
     if path == "/v1/price-promise":
-        hist = ctx.price_history_path
-        if hist is None:
-            sibling = Path(plane.catalog_path).with_name("price-history.json")
-            hist = sibling if sibling.is_file() else cloud_billing.DEFAULT_PRICE_HISTORY_PATH
-        return bool(handler._send(200, cloud_billing.load_and_validate_price_history(
-            history_path=hist, catalog_path=plane.catalog_path,
-        )))
+        return _handle_public_price_promise(ctx, plane, handler)
     return False
