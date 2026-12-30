@@ -146,38 +146,24 @@ certificate_is_usable() {
     [[ -n "$cert_public_key" && "$cert_public_key" == "$key_public_key" ]]
 }
 
-verify_registrar_and_dnssec() {
-    local rdap_response registrar_name desired_nameservers public_nameservers
+_query_public_nameservers() {
+    dig +short NS "$ZONE_NAME" | sed 's/\.$//; s/.*/\L&/' | sort -u
+}
+
+_query_public_ds_records() {
+    dig +short DS "$ZONE_NAME" | awk '
+        {
+            digest = ""
+            for (field = 4; field <= NF; field++) digest = digest $field
+            print $1 " " $2 " " $3 " " toupper(digest)
+        }
+    ' | sort -u
+}
+
+_verify_registrar_dnssec() {
+    local registrar_name="$1"
     local expected_ds_record expected_ds public_ds
 
-    rdap_response="$(curl --fail --location --silent --show-error \
-        --connect-timeout 10 --max-time 30 "https://rdap.org/domain/$ZONE_NAME" 2>/dev/null || true)"
-    registrar_name="$(jq -r '
-        .entities[]?
-        | select(any(.roles[]?; . == "registrar"))
-        | .vcardArray[1][]?
-        | select(.[0] == "fn")
-        | .[3]
-    ' <<< "$rdap_response" 2>/dev/null | head -n 1)"
-    desired_nameservers="$(printf '%s\n' "${ZONE_NAMESERVERS[@]}" | sed 's/\.$//; s/.*/\L&/' | sort -u)"
-    public_nameservers="$(dig +short NS "$ZONE_NAME" | sed 's/\.$//; s/.*/\L&/' | sort -u)"
-
-    if [[ "$public_nameservers" != "$desired_nameservers" ]]; then
-        warn "Registrar delegation is not yet reconciled${registrar_name:+ ($registrar_name)}."
-        warn "Replace the registrar's current nameservers with exactly:"
-        printf '  - %s\n' "${ZONE_NAMESERVERS[@]}" >&2
-        if [[ "${registrar_name,,}" == *cloudflare* ]]; then
-            error "A Cloudflare Registrar domain should use these nameservers automatically; resolve the account/zone ownership mismatch and rerun."
-        fi
-        [[ -t 0 ]] || error "Registrar nameserver delegation requires interactive completion."
-        read -rp "Press Enter after saving the nameservers at the registrar, or Ctrl-C to stop: "
-        public_nameservers="$(dig +short NS "$ZONE_NAME" | sed 's/\.$//; s/.*/\L&/' | sort -u)"
-        [[ "$public_nameservers" == "$desired_nameservers" ]] || \
-            error "Public nameserver delegation has not propagated yet. Rerun this script after it does."
-    fi
-    info "Registrar nameserver delegation is correct${registrar_name:+ ($registrar_name)}."
-
-    [[ "$ENABLE_DNSSEC" == "true" ]] || return 0
     expected_ds_record="$(jq -r '.result.ds // empty' <<< "$dnssec_response")"
     expected_ds="$(awk '
         {
@@ -194,13 +180,7 @@ verify_registrar_and_dnssec() {
         }
     ' <<< "$expected_ds_record")"
     [[ -n "$expected_ds" ]] || error "Cloudflare did not return the DNSSEC DS record."
-    public_ds="$(dig +short DS "$ZONE_NAME" | awk '
-        {
-            digest = ""
-            for (field = 4; field <= NF; field++) digest = digest $field
-            print $1 " " $2 " " $3 " " toupper(digest)
-        }
-    ' | sort -u)"
+    public_ds="$(_query_public_ds_records)"
     if ! grep -Fxq "$expected_ds" <<< "$public_ds"; then
         warn "Publish this DS record in the registrar's DNSSEC/DS section:"
         printf '  %s\n' "$expected_ds_record" >&2
@@ -209,15 +189,43 @@ verify_registrar_and_dnssec() {
         fi
         [[ -t 0 ]] || error "Registrar DNSSEC publication requires interactive completion."
         read -rp "Press Enter after saving the DS record at the registrar, or Ctrl-C to stop: "
-        public_ds="$(dig +short DS "$ZONE_NAME" | awk '
-            {
-                digest = ""
-                for (field = 4; field <= NF; field++) digest = digest $field
-                print $1 " " $2 " " $3 " " toupper(digest)
-            }
-        ' | sort -u)"
+        public_ds="$(_query_public_ds_records)"
         grep -Fxq "$expected_ds" <<< "$public_ds" || \
             error "The public DS record has not propagated yet. Rerun this script after it does."
     fi
     info "Public DNSSEC delegation matches Cloudflare."
+}
+
+verify_registrar_and_dnssec() {
+    local rdap_response registrar_name desired_nameservers public_nameservers
+
+    rdap_response="$(curl --fail --location --silent --show-error \
+        --connect-timeout 10 --max-time 30 "https://rdap.org/domain/$ZONE_NAME" 2>/dev/null || true)"
+    registrar_name="$(jq -r '
+        .entities[]?
+        | select(any(.roles[]?; . == "registrar"))
+        | .vcardArray[1][]?
+        | select(.[0] == "fn")
+        | .[3]
+    ' <<< "$rdap_response" 2>/dev/null | head -n 1)"
+    desired_nameservers="$(printf '%s\n' "${ZONE_NAMESERVERS[@]}" | sed 's/\.$//; s/.*/\L&/' | sort -u)"
+    public_nameservers="$(_query_public_nameservers)"
+
+    if [[ "$public_nameservers" != "$desired_nameservers" ]]; then
+        warn "Registrar delegation is not yet reconciled${registrar_name:+ ($registrar_name)}."
+        warn "Replace the registrar's current nameservers with exactly:"
+        printf '  - %s\n' "${ZONE_NAMESERVERS[@]}" >&2
+        if [[ "${registrar_name,,}" == *cloudflare* ]]; then
+            error "A Cloudflare Registrar domain should use these nameservers automatically; resolve the account/zone ownership mismatch and rerun."
+        fi
+        [[ -t 0 ]] || error "Registrar nameserver delegation requires interactive completion."
+        read -rp "Press Enter after saving the nameservers at the registrar, or Ctrl-C to stop: "
+        public_nameservers="$(_query_public_nameservers)"
+        [[ "$public_nameservers" == "$desired_nameservers" ]] || \
+            error "Public nameserver delegation has not propagated yet. Rerun this script after it does."
+    fi
+    info "Registrar nameserver delegation is correct${registrar_name:+ ($registrar_name)}."
+
+    [[ "$ENABLE_DNSSEC" == "true" ]] || return 0
+    _verify_registrar_dnssec "$registrar_name"
 }
