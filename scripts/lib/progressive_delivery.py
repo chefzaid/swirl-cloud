@@ -201,6 +201,62 @@ def _build_rollout_strategy(
     return strategy_block, [preview_svc]
 
 
+def _build_rollout_manifest(
+    *,
+    app_name: str,
+    namespace: str,
+    img_str: str,
+    port: int,
+    replicas: int,
+    labels: dict[str, str],
+    strategy_block: dict,
+) -> dict:
+    return {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Rollout",
+        "metadata": {"name": app_name, "namespace": namespace, "labels": labels},
+        "spec": {
+            "replicas": int(replicas),
+            "revisionHistoryLimit": 5,
+            "selector": {"matchLabels": {"app.kubernetes.io/name": app_name}},
+            "strategy": strategy_block,
+            "template": {
+                "metadata": {"labels": labels},
+                "spec": {
+                    "serviceAccountName": app_name,
+                    "hostUsers": False,
+                    "automountServiceAccountToken": False,
+                    "securityContext": {
+                        "runAsNonRoot": True,
+                        "runAsUser": 10001,
+                        "runAsGroup": 10001,
+                        "fsGroup": 10001,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "containers": [
+                        {
+                            "name": app_name,
+                            "image": img_str,
+                            "ports": [{"name": "http", "containerPort": int(port), "protocol": "TCP"}],
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "runAsNonRoot": True,
+                                "capabilities": {"drop": ["ALL"]},
+                                "seccompProfile": {"type": "RuntimeDefault"},
+                            },
+                            "resources": {
+                                "requests": {"cpu": "100m", "memory": "256Mi"},
+                                "limits": {"cpu": "500m", "memory": "512Mi"},
+                            },
+                        }
+                    ],
+                },
+            },
+        },
+    }
+
+
 def compile_rollout(
     *,
     app_name: str,
@@ -252,49 +308,8 @@ def compile_rollout(
         pause_duration=pause_duration,
         auto_promote_blue_green=auto_promote_blue_green,
     )
-
-    rollout = {
-        "apiVersion": "argoproj.io/v1alpha1",
-        "kind": "Rollout",
-        "metadata": {"name": app_name, "namespace": namespace, "labels": labels},
-        "spec": {
-            "replicas": int(replicas),
-            "revisionHistoryLimit": 5,
-            "selector": {"matchLabels": {"app.kubernetes.io/name": app_name}},
-            "strategy": strategy_block,
-            "template": {
-                "metadata": {"labels": labels},
-                "spec": {
-                    "serviceAccountName": app_name,
-                    "hostUsers": False,
-                    "automountServiceAccountToken": False,
-                    "securityContext": {
-                        "runAsNonRoot": True,
-                        "runAsUser": 10001,
-                        "runAsGroup": 10001,
-                        "fsGroup": 10001,
-                        "seccompProfile": {"type": "RuntimeDefault"},
-                    },
-                    "containers": [
-                        {
-                            "name": app_name,
-                            "image": img_str,
-                            "ports": [{"name": "http", "containerPort": int(port), "protocol": "TCP"}],
-                            "securityContext": {
-                                "allowPrivilegeEscalation": False,
-                                "readOnlyRootFilesystem": True,
-                                "runAsNonRoot": True,
-                                "capabilities": {"drop": ["ALL"]},
-                                "seccompProfile": {"type": "RuntimeDefault"},
-                            },
-                            "resources": {
-                                "requests": {"cpu": "100m", "memory": "256Mi"},
-                                "limits": {"cpu": "500m", "memory": "512Mi"},
-                            },
-                        }
-                    ],
-                },
-            },
-        },
-    }
+    rollout = _build_rollout_manifest(
+        app_name=app_name, namespace=namespace, img_str=img_str,
+        port=port, replicas=replicas, labels=labels, strategy_block=strategy_block,
+    )
     return [analysis_tpl, rollout, *extra_docs]
