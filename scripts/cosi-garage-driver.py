@@ -213,6 +213,52 @@ class CosiGarageReconciler:
             },
         }
 
+    def _bind_claim_and_bucket(
+        self, ns: str, name: str, meta: dict, claim: dict,
+        bucket_name: str, bucket_info: dict, access_key: str, labels: dict,
+    ) -> None:
+        # Create/update cluster-scoped COSI Bucket object.
+        self.k8s._request(
+            "PATCH",
+            f"{self._bucket_path(bucket_name)}?fieldManager=swirl-cosi-garage&force=true",
+            self._build_cosi_bucket_manifest(bucket_name, ns, name, claim, labels),
+            content_type="application/apply-patch+yaml",
+        )
+
+        # Ensure finalizer + record Garage key ID on BucketClaim metadata.
+        finalizers = list(meta.get("finalizers") or [])
+        if FINALIZER not in finalizers:
+            finalizers.append(FINALIZER)
+        self.k8s._request(
+            "PATCH",
+            self._claim_path(ns, name),
+            {
+                "metadata": {
+                    "finalizers": finalizers,
+                    "annotations": {
+                        "swirl-cloud.io/garage-bucket-id": bucket_info["id"],
+                        "swirl-cloud.io/garage-key-id": access_key,
+                        "swirl-cloud.io/s3-credentials-secret": f"{name}-s3-credentials",
+                    },
+                }
+            },
+            content_type="application/merge-patch+json",
+        )
+
+        # Patch BucketClaim status subresource.
+        self.k8s._request(
+            "PATCH",
+            f"{self._claim_path(ns, name)}/status",
+            {
+                "status": {
+                    "bucketReady": True,
+                    "bucketName": bucket_name,
+                    "bucketInitialized": True,
+                }
+            },
+            content_type="application/merge-patch+json",
+        )
+
     def reconcile_claim(self, claim: dict) -> bool:
         meta = claim.get("metadata") or {}
         ns = meta.get("namespace") or ""
@@ -256,48 +302,7 @@ class CosiGarageReconciler:
             },
             labels,
         )
-
-        # Create/update cluster-scoped COSI Bucket object.
-        self.k8s._request(
-            "PATCH",
-            f"{self._bucket_path(bucket_name)}?fieldManager=swirl-cosi-garage&force=true",
-            self._build_cosi_bucket_manifest(bucket_name, ns, name, claim, labels),
-            content_type="application/apply-patch+yaml",
-        )
-
-        # Ensure finalizer + record Garage key ID on BucketClaim metadata.
-        finalizers = list(meta.get("finalizers") or [])
-        if FINALIZER not in finalizers:
-            finalizers.append(FINALIZER)
-        self.k8s._request(
-            "PATCH",
-            self._claim_path(ns, name),
-            {
-                "metadata": {
-                    "finalizers": finalizers,
-                    "annotations": {
-                        "swirl-cloud.io/garage-bucket-id": bucket_info["id"],
-                        "swirl-cloud.io/garage-key-id": access_key,
-                        "swirl-cloud.io/s3-credentials-secret": f"{name}-s3-credentials",
-                    },
-                }
-            },
-            content_type="application/merge-patch+json",
-        )
-
-        # Patch BucketClaim status subresource.
-        self.k8s._request(
-            "PATCH",
-            f"{self._claim_path(ns, name)}/status",
-            {
-                "status": {
-                    "bucketReady": True,
-                    "bucketName": bucket_name,
-                    "bucketInitialized": True,
-                }
-            },
-            content_type="application/merge-patch+json",
-        )
+        self._bind_claim_and_bucket(ns, name, meta, claim, bucket_name, bucket_info, access_key, labels)
         return True
 
     def reconcile_once(self) -> dict:
