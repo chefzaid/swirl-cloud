@@ -1123,86 +1123,94 @@ def _obs_events(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
+def _obs_slo_weekly_digest(ctx, self) -> bool:
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    now_dt = datetime.now(timezone.utc)
+    ts_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    argo_w = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    dep_7d = 0
+    for a in argo_w:
+        for h in (a.get("history") or []):
+            dts = str(h.get("deployedAt") or "")
+            if dts:
+                try:
+                    if (now_dt - datetime.fromisoformat(dts.replace("Z", "+00:00"))).total_seconds() <= 7 * 86400:
+                        dep_7d += 1
+                except ValueError:
+                    pass
+    rst_w = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
+    bk_w = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+    slo_vals, comp_p, comp_t = [], 0, 0
+    if prom_base:
+        try:
+            slo_vals = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
+            for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
+                comp_t += 1
+                if int(round(prom_val(r))) == 2:
+                    comp_p += 1
+        except Exception:
+            pass
+    avg_slo = round(sum(slo_vals) / len(slo_vals), 2) if slo_vals else None
+    min_slo = round(min(slo_vals), 2) if slo_vals else None
+    slo_ok = sum(1 for v in slo_vals if v >= 99.5)
+    comp_pct = round((comp_p / comp_t) * 100.0, 1) if comp_t else None
+    metrics = {
+        "sloAvgPct": avg_slo, "sloMinPct": min_slo, "sloMeetingTarget": slo_ok, "sloTotalEndpoints": len(slo_vals),
+        "deployments7d": dep_7d,
+        "argocdHealthy": sum(1 for a in argo_w if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy"),
+        "argocdTotal": len(argo_w),
+        "oomKills": rst_w.get("oomKilledCount", 0), "crashLoops": rst_w.get("crashLoopCount", 0),
+        "offsiteBackupVolumes": len(bk_w), "compliancePassPct": comp_pct,
+    }
+    md_dig = "\n".join([
+        f"# Swirl Cloud — Weekly SLA & Operations Digest ({now_dt.strftime('%Y-%m-%d')})",
+        f"_Generated {ts_iso} from live cluster telemetry_", "", "## Highlights",
+        f"- **Synthetic HTTPS Availability:** `{avg_slo if avg_slo is not None else '—'}%` average (`{min_slo if min_slo is not None else '—'}%` worst) · `{slo_ok}/{len(slo_vals)}` endpoints meeting `>=99.5%` SLO",
+        f"- **GitOps Delivery Velocity (7d):** `{dep_7d}` Argo CD deployments · `{metrics['argocdHealthy']}/{metrics['argocdTotal']}` Applications Synced & Healthy",
+        f"- **Runtime Stability:** `{metrics['oomKills']}` OOMKills · `{metrics['crashLoops']}` CrashLoops",
+        f"- **Compliance & Backup Proof:** `{comp_pct if comp_pct is not None else '—'}%` automated compliance checks passing · `{len(bk_w)}` volumes backed up off-site",
+    ]) + "\n"
+    return self._send(200, {"available": True, "generatedAt": ts_iso, "metrics": metrics, "markdown": md_dig})
+
+
+def _obs_slo_summary(ctx, self) -> bool:
+    edge_sli = probe_slo = api_sli = 100.0
+    if ctx.prom_base:
+        try:
+            tot_q = ctx.query_prom_instant("sum(increase(traefik_service_requests_total[24h]))") or []
+            err_q = ctx.query_prom_instant('sum(increase(traefik_service_requests_total{code=~"5.."}[24h]))') or []
+            tot_v, err_v = (prom_val(tot_q[0]) if tot_q else 0.0), (prom_val(err_q[0]) if err_q else 0.0)
+            if tot_v > 0:
+                edge_sli = round(max(0.0, 100.0 * (tot_v - err_v) / tot_v), 4)
+            pr_q = ctx.query_prom_instant("avg(avg_over_time(probe_success[6h])) * 100") or []
+            if pr_q:
+                probe_slo = round(prom_val(pr_q[0]), 3)
+            api_t = ctx.query_prom_instant('sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or []
+            api_e = ctx.query_prom_instant('sum(rate(apiserver_request_total{code=~"5.."}[5m]))') or []
+            at_v, ae_v = (prom_val(api_t[0]) if api_t else 0.0), (prom_val(api_e[0]) if api_e else 0.0)
+            if at_v > 0:
+                api_sli = round(max(0.0, 100.0 * (at_v - ae_v) / at_v), 4)
+        except Exception:
+            pass
+    burn_min = round((100.0 - edge_sli) / 100.0 * 43200.0, 2)
+    return ctx.ok(self, {
+        "sloTargetPct": 99.9,
+        "monthlyBudgetMinutes": 43.2,
+        "summary": {
+            "edgeAvailability24hPct": edge_sli, "syntheticProbe6hPct": probe_slo, "k3sApiErrorFreePct": api_sli,
+            "remainingMonthlyBudgetMin": round(max(0.0, 43.2 - burn_min), 2),
+            "meetingSlo": edge_sli >= 99.9 and probe_slo >= 99.0,
+        },
+    })
+
+
 def _obs_slo(ctx, self, method, parsed, parts, principal) -> bool:
     if method != "GET":
         return False
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     if parsed.path == "/v1/live/slo/weekly-digest":
-        now_dt = datetime.now(timezone.utc)
-        ts_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        argo_w = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-        dep_7d = 0
-        for a in argo_w:
-            for h in (a.get("history") or []):
-                dts = str(h.get("deployedAt") or "")
-                if dts:
-                    try:
-                        if (now_dt - datetime.fromisoformat(dts.replace("Z", "+00:00"))).total_seconds() <= 7 * 86400:
-                            dep_7d += 1
-                    except ValueError:
-                        pass
-        rst_w = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
-        bk_w = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
-        slo_vals, comp_p, comp_t = [], 0, 0
-        if prom_base:
-            try:
-                slo_vals = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
-                for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
-                    comp_t += 1
-                    if int(round(prom_val(r))) == 2:
-                        comp_p += 1
-            except Exception:
-                pass
-        avg_slo = round(sum(slo_vals) / len(slo_vals), 2) if slo_vals else None
-        min_slo = round(min(slo_vals), 2) if slo_vals else None
-        slo_ok = sum(1 for v in slo_vals if v >= 99.5)
-        comp_pct = round((comp_p / comp_t) * 100.0, 1) if comp_t else None
-        metrics = {
-            "sloAvgPct": avg_slo, "sloMinPct": min_slo, "sloMeetingTarget": slo_ok, "sloTotalEndpoints": len(slo_vals),
-            "deployments7d": dep_7d,
-            "argocdHealthy": sum(1 for a in argo_w if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy"),
-            "argocdTotal": len(argo_w),
-            "oomKills": rst_w.get("oomKilledCount", 0), "crashLoops": rst_w.get("crashLoopCount", 0),
-            "offsiteBackupVolumes": len(bk_w), "compliancePassPct": comp_pct,
-        }
-        md_dig = "\n".join([
-            f"# Swirl Cloud — Weekly SLA & Operations Digest ({now_dt.strftime('%Y-%m-%d')})",
-            f"_Generated {ts_iso} from live cluster telemetry_", "", "## Highlights",
-            f"- **Synthetic HTTPS Availability:** `{avg_slo if avg_slo is not None else '—'}%` average (`{min_slo if min_slo is not None else '—'}%` worst) · `{slo_ok}/{len(slo_vals)}` endpoints meeting `>=99.5%` SLO",
-            f"- **GitOps Delivery Velocity (7d):** `{dep_7d}` Argo CD deployments · `{metrics['argocdHealthy']}/{metrics['argocdTotal']}` Applications Synced & Healthy",
-            f"- **Runtime Stability:** `{metrics['oomKills']}` OOMKills · `{metrics['crashLoops']}` CrashLoops",
-            f"- **Compliance & Backup Proof:** `{comp_pct if comp_pct is not None else '—'}%` automated compliance checks passing · `{len(bk_w)}` volumes backed up off-site",
-        ]) + "\n"
-        return self._send(200, {"available": True, "generatedAt": ts_iso, "metrics": metrics, "markdown": md_dig})
+        return _obs_slo_weekly_digest(ctx, self)
     if parsed.path == "/v1/live/slo/summary":
-        edge_sli = probe_slo = api_sli = 100.0
-        if prom_base:
-            try:
-                tot_q = ctx.query_prom_instant("sum(increase(traefik_service_requests_total[24h]))") or []
-                err_q = ctx.query_prom_instant('sum(increase(traefik_service_requests_total{code=~"5.."}[24h]))') or []
-                tot_v, err_v = (prom_val(tot_q[0]) if tot_q else 0.0), (prom_val(err_q[0]) if err_q else 0.0)
-                if tot_v > 0:
-                    edge_sli = round(max(0.0, 100.0 * (tot_v - err_v) / tot_v), 4)
-                pr_q = ctx.query_prom_instant("avg(avg_over_time(probe_success[6h])) * 100") or []
-                if pr_q:
-                    probe_slo = round(prom_val(pr_q[0]), 3)
-                api_t = ctx.query_prom_instant('sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or []
-                api_e = ctx.query_prom_instant('sum(rate(apiserver_request_total{code=~"5.."}[5m]))') or []
-                at_v, ae_v = (prom_val(api_t[0]) if api_t else 0.0), (prom_val(api_e[0]) if api_e else 0.0)
-                if at_v > 0:
-                    api_sli = round(max(0.0, 100.0 * (at_v - ae_v) / at_v), 4)
-            except Exception:
-                pass
-        burn_min = round((100.0 - edge_sli) / 100.0 * 43200.0, 2)
-        return ctx.ok(self, {
-            "sloTargetPct": 99.9,
-            "monthlyBudgetMinutes": 43.2,
-            "summary": {
-                "edgeAvailability24hPct": edge_sli, "syntheticProbe6hPct": probe_slo, "k3sApiErrorFreePct": api_sli,
-                "remainingMonthlyBudgetMin": round(max(0.0, 43.2 - burn_min), 2),
-                "meetingSlo": edge_sli >= 99.9 and probe_slo >= 99.0,
-            },
-        })
+        return _obs_slo_summary(ctx, self)
     return False
 
 
