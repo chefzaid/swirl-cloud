@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import cloud_validation
-from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
+from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
 
 
 _LOG_FATAL_RE = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
@@ -157,10 +157,8 @@ class WorkloadsMixin:
         return statefulsets, daemonsets
 
     def list_workloads(self, *, namespace: str | None = None) -> dict[str, Any]:
-        if namespace:
-            ns = _valid_name(namespace, "namespace")
-            if ns not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+        ns = _require_readable_ns(namespace)
+        if ns:
             apps_prefix, core_prefix = f"/apis/apps/v1/namespaces/{ns}", f"/api/v1/namespaces/{ns}"
         else:
             apps_prefix, core_prefix = "/apis/apps/v1", "/api/v1"
@@ -222,10 +220,8 @@ class WorkloadsMixin:
     def list_cronjobs(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "cronJobs": []}
-        if namespace:
-            ns = _valid_name(namespace, "namespace")
-            if ns not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+        ns = _require_readable_ns(namespace)
+        if ns:
             cj_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/cronjobs")
             job_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/jobs")
         else:
@@ -274,13 +270,8 @@ class WorkloadsMixin:
     def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}
-        if namespace:
-            ns = _valid_name(namespace, "namespace")
-            if ns not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
-            raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
-        else:
-            raw = self._request("GET", "/api/v1/pods")
+        ns = _require_readable_ns(namespace)
+        raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods" if ns else "/api/v1/pods")
 
         agg: dict[str, dict[str, Any]] = {}
         total_containers = 0
@@ -383,10 +374,8 @@ class WorkloadsMixin:
 
     def get_deployment_history(self, namespace: str, deployment: str) -> dict[str, Any]:
         """Inspect a live Deployment's ReplicaSet revision history (kubectl rollout history parity)."""
-        ns = _valid_name(namespace, "namespace")
         dep = _valid_name(deployment, "deployment")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Deployment history denied for namespace {ns!r}", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
         if not self.available:
             return {"available": False, "namespace": ns, "deployment": dep, "revisions": []}
         raw = self._request("GET", f"/apis/apps/v1/namespaces/{quote(ns)}/replicasets")
@@ -538,10 +527,8 @@ class WorkloadsMixin:
         tail_lines: int = 200,
         previous: bool = False,
     ) -> dict[str, Any]:
-        ns = _valid_name(namespace, "namespace")
         pod_name = _valid_name(pod, "pod")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Log access denied for namespace {ns!r}", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
         if not isinstance(previous, bool):
             raise LiveK8sError("previous must be a boolean", status_code=400)
         tail = max(1, min(_strict_int(200 if tail_lines is None else tail_lines, "tail_lines"), 1000))
@@ -571,10 +558,8 @@ class WorkloadsMixin:
         previous: bool = False,
     ) -> dict[str, Any]:
         """Aggregate and chronologically merge timestamped logs across all pods of a Deployment (stern-style)."""
-        ns = _valid_name(namespace, "namespace")
         dep = _valid_name(deployment, "deployment")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Log access denied for namespace {ns!r}", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
         if not isinstance(previous, bool):
             raise LiveK8sError("previous must be a boolean", status_code=400)
         per_pod_tail = max(10, min(_strict_int(100 if tail_lines is None else tail_lines, "tail_lines"), 300))
@@ -705,10 +690,8 @@ class WorkloadsMixin:
 
     def get_pod_detail(self, namespace: str, pod: str) -> dict[str, Any]:
         """Return safe kubectl-describe-style pod status, resources, security posture, and events (never env values or secrets)."""
-        ns = _valid_name(namespace, "namespace")
         pod_name = _valid_name(pod, "pod")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Pod inspection denied for namespace {ns!r}", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
         obj = self._request("GET", f"/api/v1/namespaces/{ns}/pods/{pod_name}")
         meta = obj.get("metadata") or {}
         spec = obj.get("spec") or {}
@@ -852,10 +835,8 @@ class WorkloadsMixin:
 
     def inspect_workload(self, namespace: str, kind: str, name: str) -> dict[str, Any]:
         """Safe Deployment/StatefulSet/DaemonSet inspector (rollout strategy, probes, limits, security, env key sources — NEVER env values or secrets)."""
-        ns = _valid_name(namespace, "namespace")
         wl_name = _valid_name(name, "workload")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Workload inspection denied for namespace {ns!r}", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
         k_norm = str(kind or "").strip().lower()
         plural_map = {
             "deployment": ("Deployment", "deployments"),
@@ -1879,13 +1860,8 @@ class WorkloadsMixin:
         """Audit live container restarts, OOMKills (exit 137), CrashLoopBackOff, and waiting anomalies across readable namespaces."""
         if not self.available:
             return {"available": False, "summary": {}, "items": []}
-        if namespace:
-            ns_clean = _valid_name(namespace, "namespace")
-            if ns_clean not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_clean!r} is outside allowed console scope", status_code=403)
-            raw = self._request("GET", f"/api/v1/namespaces/{ns_clean}/pods")
-        else:
-            raw = self._request("GET", "/api/v1/pods")
+        ns_clean = _require_readable_ns(namespace)
+        raw = self._request("GET", f"/api/v1/namespaces/{ns_clean}/pods" if ns_clean else "/api/v1/pods")
 
         items: list[dict[str, Any]] = []
         for p in raw.get("items") or []:
@@ -1939,10 +1915,8 @@ class WorkloadsMixin:
 
     def get_deployment_rollout_status(self, namespace: str, deployment: str) -> dict[str, Any]:
         """Inspect live Deployment rollout progress (generation, updated/ready/available replicas, conditions, and backing pods)."""
-        ns = _valid_name(namespace, "namespace")
         dep = _valid_name(deployment, "deployment")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
         if not self.available:
             return {"available": False, "namespace": ns, "deployment": dep}
 
@@ -2093,10 +2067,8 @@ class WorkloadsMixin:
         """Inspect Deployment env key names and ConfigMap/SecretRef sources (ZERO secret or literal values)."""
         if not self.available:
             return {"available": False, "containers": [], "diff": None}
-        ns = _valid_name(namespace, "namespace")
         dep = _valid_name(deployment, "deployment")
-        if ns not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns!r} is not readable by Console", status_code=403)
+        ns = _require_readable_ns(namespace, required=True)
 
         primary_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments/{dep}")
         primary_containers, primary_map = self._extract_deployment_env_keys(primary_raw)
