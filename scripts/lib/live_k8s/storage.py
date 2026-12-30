@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, SNAPSHOTTABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class StorageMixin:
@@ -1729,11 +1729,8 @@ class StorageMixin:
             return _err
         rows: list[dict[str, Any]] = []
         ordered = parallel = on_del = with_vct = 0
-        for sts in (raw.get("items") or []):
+        for ns, sts in _iter_readable_items(raw):
             meta = sts.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
             spec = sts.get("spec") or {}
             st = sts.get("status") or {}
             pmp = str(spec.get("podManagementPolicy") or "OrderedReady")
