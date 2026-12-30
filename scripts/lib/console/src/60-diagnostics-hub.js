@@ -1504,6 +1504,54 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
   }
 }
 
+function _renderTriageFindingsSection(holder, tr) {
+  const rows = tr.findings || [];
+  if (!rows.length) {
+    holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
+    return;
+  }
+  holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
+    btnSm("Export Triage CSV", () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail]))),
+    btnSm("Export JSON", () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json")),
+  ));
+  holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
+    let actionBtn = el("span", { class: "card-sub", text: "—" });
+    if (f.actionKind === "pod" && f.namespace && f.name) {
+      actionBtn = btnSm("Logs", () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }));
+    } else if (f.actionKind === "argocd" && f.name) {
+      actionBtn = btnSm("Tree", () => openLiveArgocdDetailsModal(f.name));
+    } else if (f.actionKind === "rightsizing") {
+      actionBtn = btnSm("Right-Sizing", () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); });
+    } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
+      actionBtn = btnSm("Open Tab", () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); });
+    }
+    const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
+    return [
+      el("span", { class: `pill ${sevCls}`, text: f.severity }),
+      cellPill(f.category, "muted"),
+      cellMonoMd(f.target, true),
+      el("div", null, cellStrong(f.title), cardSub(f.detail)),
+      actionBtn,
+    ];
+  })));
+}
+
+function _renderTriagePlaybooksSection(holder, rb) {
+  if (!rb || !rb.available || !(rb.playbooks || []).length) return;
+  holder.appendChild(el("div", { style: "margin-top:14px" },
+    el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Contextual SRE Remediation Playbooks" }),
+    buildTable(["Severity", "Playbook & Steps", "Targets", "Action"], (rb.playbooks || []).map((pb) => [
+      cellPill(pb.severity, pb.severity === "critical" ? "err" : (pb.severity === "warning" ? "warn" : "ok")),
+      el("div", null,
+        cellStrong(pb.title),
+        cardSub((pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ")),
+      ),
+      el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
+      pageActions(pb.cliCommand ? btnSm("Copy CLI", () => copyText(pb.cliCommand)) : null, pb.consoleHash ? btnSm("Open", () => { closeModal(); window.location.hash = pb.consoleHash; }, "btn btn-sm btn-primary") : null),
+    ])),
+  ));
+}
+
 async function openLiveIncidentTriageModal() {
   const holder = cardSub("Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…");
   openModal("Live Automated Incident Triage & Health Score", holder, [
@@ -1521,54 +1569,13 @@ async function openLiveIncidentTriageModal() {
       return;
     }
     const sm = tr.summary || {};
-    const rows = tr.findings || [];
     holder.appendChild(kpiRow(kpiCard("Cluster Health Score", `${tr.healthScore ?? 100} / 100`, `Status: ${tr.status || "healthy"}`),
       kpiCard("Critical Findings", String(sm.critical || 0), "Immediate attention"),
       kpiCard("Warnings / Watch", String(sm.warning || 0), "Proactive maintenance"),
       rb && rb.available ? kpiCard("Matched Playbooks", String((rb.playbooks || []).length), `${rb.activeAnomalyPlaybooks || 0} active anomaly`) : null,
     ));
-    if (!rows.length) {
-      holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
-    } else {
-      holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
-        btnSm("Export Triage CSV", () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail]))),
-        btnSm("Export JSON", () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json")),
-      ));
-      holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
-        let btn = el("span", { class: "card-sub", text: "—" });
-        if (f.actionKind === "pod" && f.namespace && f.name) {
-          btn = btnSm("Logs", () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }));
-        } else if (f.actionKind === "argocd" && f.name) {
-          btn = btnSm("Tree", () => openLiveArgocdDetailsModal(f.name));
-        } else if (f.actionKind === "rightsizing") {
-          btn = btnSm("Right-Sizing", () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); });
-        } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
-          btn = btnSm("Open Tab", () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); });
-        }
-        const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
-        return [
-          el("span", { class: `pill ${sevCls}`, text: f.severity }),
-          cellPill(f.category, "muted"),
-          cellMonoMd(f.target, true),
-          el("div", null, cellStrong(f.title), cardSub(f.detail)),
-          btn,
-        ];
-      })));
-    }
-    if (rb && rb.available && (rb.playbooks || []).length) {
-      holder.appendChild(el("div", { style: "margin-top:14px" },
-        el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Contextual SRE Remediation Playbooks" }),
-        buildTable(["Severity", "Playbook & Steps", "Targets", "Action"], (rb.playbooks || []).map((pb) => [
-          cellPill(pb.severity, pb.severity === "critical" ? "err" : (pb.severity === "warning" ? "warn" : "ok")),
-          el("div", null,
-            cellStrong(pb.title),
-            cardSub((pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ")),
-          ),
-          el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
-          pageActions(pb.cliCommand ? btnSm("Copy CLI", () => copyText(pb.cliCommand)) : null, pb.consoleHash ? btnSm("Open", () => { closeModal(); window.location.hash = pb.consoleHash; }, "btn btn-sm btn-primary") : null),
-        ])),
-      ));
-    }
+    _renderTriageFindingsSection(holder, tr);
+    _renderTriagePlaybooksSection(holder, rb);
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "err-callout", text: e.message }));
