@@ -1373,10 +1373,10 @@ async function openConsoleStatusModal() {
   try {
     const [st, apiM, capM, hm, rdy] = await Promise.all([
       apiGet("/v1/live/status"),
-      apiGet("/v1/live/api/metrics").catch(() => ({ available: false })),
-      apiGet("/v1/live/capabilities").catch(() => ({ available: false, permissions: {} })),
-      apiGet("/v1/live/health/matrix").catch(() => ({ available: false, components: [] })),
-      apiGet("/v1/live/readiness/summary").catch(() => ({ available: false })),
+      apiGetLive("/v1/live/api/metrics"),
+      apiGetLive("/v1/live/capabilities", { permissions: {} }),
+      apiGetLive("/v1/live/health/matrix", { components: [] }),
+      apiGetLive("/v1/live/readiness/summary"),
     ]);
     holder.textContent = "";
     const bk = (st && st.backends) || {};
@@ -1555,7 +1555,7 @@ async function openLiveIncidentTriageModal() {
   try {
     const [tr, rb] = await Promise.all([
       apiGet("/v1/live/incidents/triage"),
-      apiGet("/v1/live/incidents/runbooks").catch(() => ({ available: false, playbooks: [] })),
+      apiGetLive("/v1/live/incidents/runbooks", { playbooks: [] }),
     ]);
     holder.textContent = "";
     if (!tr || !tr.available) {

@@ -390,7 +390,7 @@ async function renderLiveIam(container) {
       const [uRes, gRes, oidcRes] = await Promise.all([
         apiGet(`/v1/live/iam/users${q ? `?search=${encodeURIComponent(q)}` : ""}`),
         apiGet("/v1/live/iam/groups"),
-        apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
+        apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
       ]);
       const users = uRes.users || [];
       cachedGroups = gRes.groups || [];

@@ -369,6 +369,7 @@ async function apiRequest(method, path, body, extraHeaders) {
 }
 
 function apiGet(path) { return apiRequest("GET", path); }
+function apiGetLive(path, fallback = {}) { return apiGet(path).catch(() => ({ available: false, ...fallback })); }
 
 function statusPill(val) {
   const s = String(val || "unknown").toLowerCase();
