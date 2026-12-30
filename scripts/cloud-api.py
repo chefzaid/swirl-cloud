@@ -884,28 +884,38 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             return self._handle_rate_card_route(method, principal)
         return False
 
+    def _dispatch_unauthenticated(self, ctx, method, parsed, parts) -> bool:
+        if self._console_root is not None and method == "GET":
+            if parsed.path in ("/console", "/console/", "/console/docs", "/console/docs/") or parsed.path.startswith("/console/docs/"):
+                self._send_console_asset("index.html")
+                return True
+            if parsed.path.startswith("/console/"):
+                self._send_console_asset(parsed.path[len("/console/"):])
+                return True
+        if parsed.path == "/v1/health" and method == "GET":
+            self._send(200, {"status": "ok"})
+            return True
+        if parsed.path == "/v1/branding" and method == "GET":
+            self._send(200, partner_branding.get_runtime_branding(ctx.plane))
+            return True
+        if parsed.path == "/v1/fleet/heartbeat" and method == "POST":
+            self._handle_fleet_heartbeat()
+            return True
+        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "vms" and parts[3] == "console" and method == "GET":
+            self._handle_vm_console_ws(parsed, parts)
+            return True
+        if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "auditor-portal":
+            self._handle_auditor_portal(method, parts)
+            return True
+        return dispatch_public_routes(ctx, self, method, parsed, parts)
+
     def _dispatch(self, method):
         ctx = self._route_ctx
         parsed = urlparse(self.path)
         self._req_t0 = time.monotonic()
         self._req_route = _normalize_route_key(method, parsed.path)
         parts = [p for p in parsed.path.split("/") if p]
-        if self._console_root is not None and method == "GET":
-            if parsed.path in ("/console", "/console/", "/console/docs", "/console/docs/") or parsed.path.startswith("/console/docs/"):
-                return self._send_console_asset("index.html")
-            if parsed.path.startswith("/console/"):
-                return self._send_console_asset(parsed.path[len("/console/"):])
-        if parsed.path == "/v1/health" and method == "GET":
-            return self._send(200, {"status": "ok"})
-        if parsed.path == "/v1/branding" and method == "GET":
-            return self._send(200, partner_branding.get_runtime_branding(ctx.plane))
-        if parsed.path == "/v1/fleet/heartbeat" and method == "POST":
-            return self._handle_fleet_heartbeat()
-        if len(parts) == 5 and parts[0] == "v1" and parts[1] == "vms" and parts[3] == "console" and method == "GET":
-            return self._handle_vm_console_ws(parsed, parts)
-        if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "auditor-portal":
-            return self._handle_auditor_portal(method, parts)
-        if dispatch_public_routes(ctx, self, method, parsed, parts):
+        if self._dispatch_unauthenticated(ctx, method, parsed, parts):
             return
 
         try:
