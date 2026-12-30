@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 _ENV_SECRET_KEY_RE = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
 _ENV_BENIGN_KEY_RE = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
@@ -322,13 +322,7 @@ class SecurityMixin:
             return err
         pods_scanned = priv_cnt = host_ns_cnt = host_path_cnt = root_cnt = 0
         findings: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
-                continue
-            if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
+        for ns, p in _iter_active_readable_pods(raw, ns_filter):
             pods_scanned += 1
             risks, sev, p_c, h_ns, h_p, r_c = self._evaluate_pod_runtime_privileges(p.get("spec") or {})
             priv_cnt += p_c
@@ -336,7 +330,7 @@ class SecurityMixin:
             host_path_cnt += h_p
             root_cnt += r_c
             if risks:
-                findings.append({"namespace": ns, "pod": str(meta.get("name") or ""), "severity": sev, "risks": risks})
+                findings.append({"namespace": ns, "pod": str((p.get("metadata") or {}).get("name") or ""), "severity": sev, "risks": risks})
         sev_ord = {"critical": 0, "warning": 1, "info": 2}
         findings.sort(key=lambda x: (sev_ord.get(x["severity"], 9), x["namespace"], x["pod"]))
         clean = max(0, pods_scanned - len(findings))
