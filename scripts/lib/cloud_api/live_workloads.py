@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 import cloud_control_plane as cp
 import live_k8s_ops
 import live_webhook_worker
-from cloud_api.common import _read_http_json, _strict_int, prom_val
+from cloud_api.common import _read_http_json, _strict_int, prom_rows_map, prom_val
 
 
 def _pod_prom_usage_maps(ctx):
@@ -1287,9 +1287,9 @@ def _prom_network_drops(ctx, parsed):
 
 def _prom_network_telemetry(ctx, parsed):
     nic_filter = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
-    rx_map = {str((r.get("metric") or {}).get("device") or ""): round(prom_val(r) * 8.0 / 1_000_000.0, 3) for r in (ctx.query_prom_instant(f"sum by (device) (rate(node_network_receive_bytes_total{{{nic_filter}}}[5m]))") or [])}
-    tx_map = {str((r.get("metric") or {}).get("device") or ""): round(prom_val(r) * 8.0 / 1_000_000.0, 3) for r in (ctx.query_prom_instant(f"sum by (device) (rate(node_network_transmit_bytes_total{{{nic_filter}}}[5m]))") or [])}
-    drop_map = {str((r.get("metric") or {}).get("device") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant(f"sum by (device) (increase(node_network_receive_drop_total{{{nic_filter}}}[1h]) + increase(node_network_transmit_drop_total{{{nic_filter}}}[1h]))") or [])}
+    rx_map = ctx.prom_label_map(f"sum by (device) (rate(node_network_receive_bytes_total{{{nic_filter}}}[5m]))", 'device', scale=8.0, div=1_000_000.0, ndigits=3)
+    tx_map = ctx.prom_label_map(f"sum by (device) (rate(node_network_transmit_bytes_total{{{nic_filter}}}[5m]))", 'device', scale=8.0, div=1_000_000.0, ndigits=3)
+    drop_map = ctx.prom_label_map(f"sum by (device) (increase(node_network_receive_drop_total{{{nic_filter}}}[1h]) + increase(node_network_transmit_drop_total{{{nic_filter}}}[1h]))", 'device', as_int=True, round_int=True)
     ifaces = []
     for dev in sorted(set(rx_map) | set(tx_map)):
         if not dev:
@@ -1302,8 +1302,8 @@ def _prom_network_telemetry(ctx, parsed):
         })
     ifaces.sort(key=lambda x: (-(x["rxMbps"] + x["txMbps"]), x["device"]))
 
-    ns_rx = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r) / 1024.0, 1) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
-    ns_tx = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r) / 1024.0, 1) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
+    ns_rx = ctx.prom_label_map('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m]))', 'namespace', div=1024.0, ndigits=1)
+    ns_tx = ctx.prom_label_map('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))', 'namespace', div=1024.0, ndigits=1)
     ns_list = [
         {"namespace": ns_k, "rxKiBs": ns_rx.get(ns_k, 0.0), "txKiBs": ns_tx.get(ns_k, 0.0), "totalKiBs": round(ns_rx.get(ns_k, 0.0) + ns_tx.get(ns_k, 0.0), 1)}
         for ns_k in sorted(set(ns_rx) | set(ns_tx)) if ns_k
@@ -1326,9 +1326,9 @@ def _prom_network_telemetry(ctx, parsed):
 
 
 def _prom_routing_sli(ctx, parsed):
-    tot_m = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant("sum by (service) (increase(traefik_service_requests_total[24h]))") or [])}
-    e5_m = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (service) (increase(traefik_service_requests_total{code=~"5.."}[24h]))') or [])}
-    e4_m = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (service) (increase(traefik_service_requests_total{code=~"4.."}[24h]))') or [])}
+    tot_m = ctx.prom_label_map("sum by (service) (increase(traefik_service_requests_total[24h]))", 'service')
+    e5_m = ctx.prom_label_map('sum by (service) (increase(traefik_service_requests_total{code=~"5.."}[24h]))', 'service')
+    e4_m = ctx.prom_label_map('sum by (service) (increase(traefik_service_requests_total{code=~"4.."}[24h]))', 'service')
     rows_s = []
     sum_req = sum_5 = 0.0
     for s_k, req_v in tot_m.items():
@@ -1437,9 +1437,9 @@ def _prom_workloads_hotspots(ctx, parsed):
 
 
 def _prom_workloads_memory_leaks(ctx, parsed):
-    cur_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): prom_val(r) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
-    lim_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): prom_val(r) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
-    cnt_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count_over_time(container_memory_working_set_bytes{container!='',container!='POD'}[6h])") or [])}
+    cur_m = ctx.prom_label_map("container_memory_working_set_bytes{container!='',container!='POD'}", ('namespace', 'pod', 'container'), div=1024.0 * 1024.0)
+    lim_m = ctx.prom_label_map("kube_pod_container_resource_limits{resource='memory'}", ('namespace', 'pod', 'container'), div=1024.0 * 1024.0)
+    cnt_m = ctx.prom_label_map("count_over_time(container_memory_working_set_bytes{container!='',container!='POD'}[6h])", ('namespace', 'pod', 'container'), as_int=True, round_int=True)
     slopes = ctx.query_prom_instant("deriv(container_memory_working_set_bytes{container!='',container!='POD'}[6h]) * 3600 / 1048576") or []
     suspects = []
     for r in slopes:
@@ -1474,8 +1474,8 @@ def _prom_workloads_memory_leaks(ctx, parsed):
 
 
 def _prom_workloads_crash_rate(ctx, parsed):
-    r24 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(prom_val(r))) for r in (ctx.query_prom_instant("increase(kube_pod_container_status_restarts_total[24h])") or [])}
-    r1 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(prom_val(r))) for r in (ctx.query_prom_instant("increase(kube_pod_container_status_restarts_total[1h])") or [])}
+    r24 = ctx.prom_label_map("increase(kube_pod_container_status_restarts_total[24h])", ('namespace', 'pod', 'container'), as_int=True, round_int=True)
+    r1 = ctx.prom_label_map("increase(kube_pod_container_status_restarts_total[1h])", ('namespace', 'pod', 'container'), as_int=True, round_int=True)
     rows_cr = []
     for k, v24 in r24.items():
         v1 = r1.get(k, 0)
@@ -1495,9 +1495,9 @@ def _prom_workloads_crash_rate(ctx, parsed):
 
 
 def _prom_workloads_cpu_limits(ctx, parsed):
-    c_use = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): prom_val(r) for r in (ctx.query_prom_instant("rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m])") or [])}
-    c_req = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): prom_val(r) for r in (ctx.query_prom_instant("kube_pod_container_resource_requests{resource='cpu'}") or [])}
-    c_lim = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): prom_val(r) for r in (ctx.query_prom_instant("kube_pod_container_resource_limits{resource='cpu'}") or [])}
+    c_use = ctx.prom_label_map("rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m])", ('namespace', 'pod', 'container'))
+    c_req = ctx.prom_label_map("kube_pod_container_resource_requests{resource='cpu'}", ('namespace', 'pod', 'container'))
+    c_lim = ctx.prom_label_map("kube_pod_container_resource_limits{resource='cpu'}", ('namespace', 'pod', 'container'))
     rows_c = []
     at_risk = 0
     for k, u_v in c_use.items():
@@ -1527,8 +1527,8 @@ def _prom_workloads_cpu_limits(ctx, parsed):
 
 
 def _prom_workloads_headroom(ctx, parsed):
-    mem_u = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): prom_val(r) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
-    mem_l = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): prom_val(r) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
+    mem_u = ctx.prom_label_map("container_memory_working_set_bytes{container!='',container!='POD'}", ('namespace', 'pod', 'container'), div=1024.0 * 1024.0)
+    mem_l = ctx.prom_label_map("kube_pod_container_resource_limits{resource='memory'}", ('namespace', 'pod', 'container'), div=1024.0 * 1024.0)
     rows_h = []
     tight = healthy_h = under = 0
     for k, lim_v in mem_l.items():
@@ -1559,8 +1559,8 @@ def _prom_workloads_headroom(ctx, parsed):
 def _prom_storage_longhorn_volume_actual_vs_provisioned(ctx, parsed):
     cap_r = ctx.query_prom_instant("longhorn_volume_capacity_bytes") or []
     act_r = ctx.query_prom_instant("longhorn_volume_actual_size_bytes") or []
-    cap_m = {str((r.get("metric") or {}).get("volume") or ""): round(prom_val(r) / (1024.0 ** 3), 2) for r in cap_r}
-    act_m = {str((r.get("metric") or {}).get("volume") or ""): round(prom_val(r) / (1024.0 ** 3), 2) for r in act_r}
+    cap_m = prom_rows_map(cap_r, 'volume', div=1024.0 ** 3, ndigits=2)
+    act_m = prom_rows_map(act_r, 'volume', div=1024.0 ** 3, ndigits=2)
     pvc_m = {str((r.get("metric") or {}).get("volume") or ""): f"{(r.get('metric') or {}).get('pvc_namespace', '')}/{(r.get('metric') or {}).get('pvc', '')}".strip("/") for r in cap_r}
     rows_lv = []
     tot_c = tot_a = 0.0
@@ -1635,7 +1635,7 @@ def _prom_storage_longhorn_volume_robustness_matrix(ctx, parsed):
 def _prom_storage_longhorn_volume_size_and_actual(ctx, parsed):
     cap_r = ctx.query_prom_instant("longhorn_volume_capacity_bytes") or []
     act_r = ctx.query_prom_instant("longhorn_volume_actual_size_bytes") or []
-    act_m = {str((r.get("metric") or {}).get("volume") or ""): prom_val(r) for r in act_r}
+    act_m = prom_rows_map(act_r, 'volume')
     rows_lh = []
     tot_cap = tot_act = 0.0
     for r in cap_r:
@@ -1671,8 +1671,8 @@ def _prom_storage_longhorn_volume_size_and_actual(ctx, parsed):
 def _prom_storage_pvc_inode_utilization_top(ctx, parsed):
     iu_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)") or []
     it_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)") or []
-    iu_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r) for r in iu_r}
-    it_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r) for r in it_r}
+    iu_m = prom_rows_map(iu_r, ('namespace', 'persistentvolumeclaim'))
+    it_m = prom_rows_map(it_r, ('namespace', 'persistentvolumeclaim'))
     rows_in = []
     over70 = 0
     for k, tot_i in it_m.items():
@@ -1705,8 +1705,8 @@ def _prom_storage_pvc_inode_utilization_top(ctx, parsed):
 def _prom_storage_pvc_capacity_utilization_top(ctx, parsed):
     u_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)") or []
     c_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)") or []
-    u_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r) for r in u_r}
-    c_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r) for r in c_r}
+    u_m = prom_rows_map(u_r, ('namespace', 'persistentvolumeclaim'))
+    c_m = prom_rows_map(c_r, ('namespace', 'persistentvolumeclaim'))
     rows_pu = []
     over75 = 0
     for k, cap_b in c_m.items():
@@ -1766,7 +1766,7 @@ def _prom_routing_status_mix(ctx, parsed):
 
 def _prom_routing_entrypoints(ctx, parsed):
     rps_r = ctx.query_prom_instant("sum by (entrypoint, protocol) (rate(traefik_entrypoint_requests_total[5m]))") or []
-    con_r = {str((it.get("metric") or {}).get("entrypoint") or ""): int(round(prom_val(it))) for it in (ctx.query_prom_instant("sum by (entrypoint) (traefik_entrypoint_open_connections)") or [])}
+    con_r = ctx.prom_label_map("sum by (entrypoint) (traefik_entrypoint_open_connections)", 'entrypoint', as_int=True, round_int=True)
     eps = []
     tot_rps = 0.0
     for it in rps_r:
@@ -1867,10 +1867,7 @@ def _prom_network_coredns_health(ctx, parsed):
 def _prom_workloads_restart_velocity(ctx, parsed):
     r24 = ctx.query_prom_instant("topk(20, sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[24h])) > 0)") or []
     r1 = ctx.query_prom_instant("sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[1h])) > 0") or []
-    m1 = {
-        (str((it.get("metric") or {}).get("namespace") or ""), str((it.get("metric") or {}).get("pod") or ""), str((it.get("metric") or {}).get("container") or "")): int(round(prom_val(it)))
-        for it in r1
-    }
+    m1 = prom_rows_map(r1, ('namespace', 'pod', 'container'), as_int=True, round_int=True)
     rows_rv = []
     tot24 = tot1 = 0
     for it in r24:
@@ -1925,8 +1922,8 @@ def _prom_routing_rate_limits(ctx, parsed):
 
 
 def _prom_network_top_talkers(ctx, parsed):
-    rx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): prom_val(r) / 1024.0 for r in (ctx.query_prom_instant('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
-    tx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): prom_val(r) / 1024.0 for r in (ctx.query_prom_instant('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
+    rx_m = ctx.prom_label_map('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))', ('namespace', 'pod'), div=1024.0)
+    tx_m = ctx.prom_label_map('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))', ('namespace', 'pod'), div=1024.0)
     rows_nt = []
     all_k = set(rx_m.keys()) | set(tx_m.keys())
     tot_kib = 0.0
@@ -1954,7 +1951,7 @@ def _prom_network_top_talkers(ctx, parsed):
 
 def _prom_routing_errors(ctx, parsed):
     err_r = ctx.query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"[45].."}[6h]))') or []
-    tot_r = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant("sum by (service) (increase(traefik_service_requests_total[6h]))") or [])}
+    tot_r = ctx.prom_label_map("sum by (service) (increase(traefik_service_requests_total[6h]))", 'service')
     rows_e = []
     tot_4xx = 0
     tot_5xx = 0
@@ -1991,9 +1988,9 @@ def _prom_routing_errors(ctx, parsed):
 
 
 def _prom_storage_forecast(ctx, parsed):
-    used_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r) / (1024.0**3) for r in (ctx.query_prom_instant("kubelet_volume_stats_used_bytes") or [])}
-    cap_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r) / (1024.0**3) for r in (ctx.query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])}
-    slope_d = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r) * 86400.0 / (1024.0**3) for r in (ctx.query_prom_instant("deriv(kubelet_volume_stats_used_bytes[7d])") or [])}
+    used_b = ctx.prom_label_map("kubelet_volume_stats_used_bytes", ('namespace', 'persistentvolumeclaim'), div=1024.0**3)
+    cap_b = ctx.prom_label_map("kubelet_volume_stats_capacity_bytes", ('namespace', 'persistentvolumeclaim'), div=1024.0**3)
+    slope_d = ctx.prom_label_map("deriv(kubelet_volume_stats_used_bytes[7d])", ('namespace', 'persistentvolumeclaim'), scale=86400.0, div=1024.0**3)
     rows_f = []
     for k, c_g in cap_b.items():
         if not k[1] or c_g <= 0:
@@ -2020,11 +2017,11 @@ def _prom_storage_forecast(ctx, parsed):
 
 
 def _prom_storage_iops(ctx, parsed):
-    r_iops = {str((r.get("metric") or {}).get("device") or ""): prom_val(r) for r in (ctx.query_prom_instant("rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
-    w_iops = {str((r.get("metric") or {}).get("device") or ""): prom_val(r) for r in (ctx.query_prom_instant("rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
-    r_lat = {str((r.get("metric") or {}).get("device") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant("rate(node_disk_read_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
-    w_lat = {str((r.get("metric") or {}).get("device") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant("rate(node_disk_write_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
-    util = {str((r.get("metric") or {}).get("device") or ""): prom_val(r) * 100.0 for r in (ctx.query_prom_instant("rate(node_disk_io_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
+    r_iops = ctx.prom_label_map("rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])", 'device')
+    w_iops = ctx.prom_label_map("rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])", 'device')
+    r_lat = ctx.prom_label_map("rate(node_disk_read_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)", 'device', scale=1000.0)
+    w_lat = ctx.prom_label_map("rate(node_disk_write_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)", 'device', scale=1000.0)
+    util = ctx.prom_label_map("rate(node_disk_io_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m])", 'device', scale=100.0)
     devs = []
     for d in sorted(set(r_iops.keys()) | set(w_iops.keys())):
         if not d or "p" in d.split("n", 1)[-1]:
@@ -2081,11 +2078,7 @@ def _prom_storage_ephemeral(ctx, parsed):
 
 def _prom_workloads_efficiency(ctx, parsed):
     def _nsm(expr):
-        return {
-            str((r.get("metric") or {}).get("namespace") or ""): prom_val(r)
-            for r in (ctx.query_prom_instant(expr) or [])
-            if (r.get("metric") or {}).get("namespace")
-        }
+        return ctx.prom_label_map(expr, 'namespace', non_empty=True)
 
     act_cpu = _nsm('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
     req_cpu = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})')
@@ -2307,11 +2300,11 @@ def _prom_routing_slow_endpoints(ctx, parsed):
     win = (parse_qs(parsed.query).get("window") or ["1h"])[0].strip()
     if win not in ("1h", "6h", "24h"):
         win = "1h"
-    p50 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant(f"histogram_quantile(0.50, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
-    p95 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant(f"histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
-    p99 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant(f"histogram_quantile(0.99, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
-    err5 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"5.."}}[{win}]))') or [])}
-    err4 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"4.."}}[{win}]))') or [])}
+    p50 = ctx.prom_label_map(f"histogram_quantile(0.50, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))", 'service', scale=1000.0)
+    p95 = ctx.prom_label_map(f"histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))", 'service', scale=1000.0)
+    p99 = ctx.prom_label_map(f"histogram_quantile(0.99, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))", 'service', scale=1000.0)
+    err5 = ctx.prom_label_map(f'sum by (service) (increase(traefik_service_requests_total{{code=~"5.."}}[{win}]))', 'service')
+    err4 = ctx.prom_label_map(f'sum by (service) (increase(traefik_service_requests_total{{code=~"4.."}}[{win}]))', 'service')
     slow = []
     for svc_k in sorted(set(p95.keys()) | set(p99.keys())):
         if not svc_k:
