@@ -177,6 +177,19 @@ def _create_upgrade_checkpoint(
     return checkpoint, None
 
 
+def _deploy_and_verify_upgrade(norm: dict, *, deploy_fn, health_check_fn, max_health_attempts: int, log) -> tuple[bool, str | None]:
+    try:
+        deploy_fn(norm["app"], norm["to_version"], norm["to_image"])
+        log("upgrade.applied", {"to_version": norm["to_version"], "to_image": norm["to_image"]})
+    except Exception as exc:
+        deploy_error = str(exc)
+        log("upgrade.deploy_failed", {"error": deploy_error})
+        return False, deploy_error
+    return _verify_upgrade_health(
+        norm, health_check_fn=health_check_fn, max_health_attempts=max_health_attempts, log=log,
+    )
+
+
 def apply_update_with_checkpoint(
     offer: dict,
     *,
@@ -223,20 +236,9 @@ def apply_update_with_checkpoint(
     if abort_result is not None:
         return abort_result
 
-    deploy_error = None
-    try:
-        deploy_fn(norm["app"], norm["to_version"], norm["to_image"])
-        log("upgrade.applied", {"to_version": norm["to_version"], "to_image": norm["to_image"]})
-    except Exception as exc:
-        deploy_error = str(exc)
-        log("upgrade.deploy_failed", {"error": deploy_error})
-
-    healthy, health_error = (False, deploy_error)
-    if deploy_error is None:
-        healthy, health_error = _verify_upgrade_health(
-            norm, health_check_fn=health_check_fn, max_health_attempts=max_health_attempts, log=log,
-        )
-
+    healthy, health_error = _deploy_and_verify_upgrade(
+        norm, deploy_fn=deploy_fn, health_check_fn=health_check_fn, max_health_attempts=max_health_attempts, log=log,
+    )
     if healthy:
         return {
             "status": "upgraded",
