@@ -145,6 +145,59 @@ def evaluate_pilot_scorecard(
     return doc
 
 
+def _collect_argocd_milestones(kctl) -> tuple[bool, bool, bool, int]:
+    rc_apps, out_apps = kctl("-n", "infra", "get", "applications.argoproj.io", "-o", "json")
+    apps = json.loads(out_apps).get("items", []) if rc_apps == 0 and out_apps.strip() else []
+    first_int = False
+    first_prod = False
+    deploy_count = 0
+    all_apps_healthy = bool(apps)
+    for app in apps:
+        name = (app.get("metadata") or {}).get("name", "")
+        dest = ((app.get("spec") or {}).get("destination") or {}).get("namespace", "")
+        sync_st = ((app.get("status") or {}).get("sync") or {}).get("status", "")
+        health_st = ((app.get("status") or {}).get("health") or {}).get("status", "")
+        if sync_st != "Synced" or health_st != "Healthy":
+            all_apps_healthy = False
+        if name != "swirl-cloud" and sync_st == "Synced" and health_st == "Healthy":
+            if dest == "apps-int":
+                first_int = True
+            elif dest == "apps":
+                first_prod = True
+        deploy_count += len(((app.get("status") or {}).get("history") or []))
+    return all_apps_healthy, first_int, first_prod, deploy_count
+
+
+def _has_evidence_pack(evidence_dir: pathlib.Path) -> bool:
+    try:
+        evidence_dir.stat()
+        return any(evidence_dir.glob("swirl-cloud-evidence-*.tar.gz"))
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        if os.geteuid() != 0:
+            r_ev = subprocess.run(
+                ["sudo", "-n", "find", str(evidence_dir), "-maxdepth", "1", "-name", "swirl-cloud-evidence-*.tar.gz"],
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=15,
+            )
+            return r_ev.returncode == 0 and bool(r_ev.stdout.strip())
+        return False
+
+
+def _collect_restore_drill_age_days(kctl, prom, now: datetime) -> int:
+    rc_du, out_du = kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
+    if rc_du == 0 and out_du.strip():
+        completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
+        rd = (completions.get("restore-drill") or {}).get("done")
+        if rd:
+            dt = datetime.strptime(str(rd)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+            return max(0, (now - dt).days)
+    ts_restore = prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
+    if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
+        return max(0, int((now.timestamp() - ts_restore) // 86400))
+    return 999
+
+
 def collect_live_pilot_data(
     *,
     partner_name: str,
@@ -184,55 +237,9 @@ def collect_live_pilot_data(
     _kctl = kubectl_runner or _default_kctl
     _prom = prom_query or _default_prom
 
-    # Argo CD apps: int/prod deployment milestones & total sync count
-    rc_apps, out_apps = _kctl("-n", "infra", "get", "applications.argoproj.io", "-o", "json")
-    apps = json.loads(out_apps).get("items", []) if rc_apps == 0 and out_apps.strip() else []
-    first_int = False
-    first_prod = False
-    deploy_count = 0
-    all_apps_healthy = bool(apps)
-    for app in apps:
-        name = (app.get("metadata") or {}).get("name", "")
-        dest = ((app.get("spec") or {}).get("destination") or {}).get("namespace", "")
-        sync_st = ((app.get("status") or {}).get("sync") or {}).get("status", "")
-        health_st = ((app.get("status") or {}).get("health") or {}).get("status", "")
-        if sync_st != "Synced" or health_st != "Healthy":
-            all_apps_healthy = False
-        if name != "swirl-cloud":
-            if dest == "apps-int" and sync_st == "Synced" and health_st == "Healthy":
-                first_int = True
-            if dest == "apps" and sync_st == "Synced" and health_st == "Healthy":
-                first_prod = True
-        deploy_count += len(((app.get("status") or {}).get("history") or []))
-
-    # Evidence pack presence (handles 0700 /var/lib/swirl-cloud via stat + sudo -n fallback)
-    has_evidence = False
-    try:
-        evidence_dir.stat()
-        has_evidence = any(evidence_dir.glob("swirl-cloud-evidence-*.tar.gz"))
-    except FileNotFoundError:
-        has_evidence = False
-    except PermissionError:
-        if os.geteuid() != 0:
-            r_ev = subprocess.run(
-                ["sudo", "-n", "find", str(evidence_dir), "-maxdepth", "1", "-name", "swirl-cloud-evidence-*.tar.gz"],
-                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=15,
-            )
-            has_evidence = r_ev.returncode == 0 and bool(r_ev.stdout.strip())
-
-    # Restore drill age from control calendar or weekly automated DB restore check
-    drill_age_days = 999
-    rc_du, out_du = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
-    if rc_du == 0 and out_du.strip():
-        completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
-        rd = (completions.get("restore-drill") or {}).get("done")
-        if rd:
-            dt = datetime.strptime(str(rd)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
-            drill_age_days = max(0, (now - dt).days)
-    if drill_age_days == 999:
-        ts_restore = _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
-        if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
-            drill_age_days = max(0, int((now.timestamp() - ts_restore) // 86400))
+    all_apps_healthy, first_int, first_prod, deploy_count = _collect_argocd_milestones(_kctl)
+    has_evidence = _has_evidence_pack(evidence_dir)
+    drill_age_days = _collect_restore_drill_age_days(_kctl, _prom, now)
 
     avail_raw = _prom('avg(avg_over_time(probe_success{job="availability-probes"}[30d]) and probe_success{job="availability-probes"})')
     availability_pct = round(avail_raw * 100.0, 2) if (avail_raw is not None and math.isfinite(avail_raw)) else 0.0
