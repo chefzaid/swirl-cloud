@@ -804,6 +804,53 @@ def _render_ferretdb_manifests(resource, size_entry, ns, name, spec, labels):
     ]
 
 
+def _k8s_machine_deployment(
+    *,
+    md_name,
+    ns,
+    cluster_name,
+    pool_name,
+    replicas,
+    k8s_version,
+    infra_name,
+    metadata_labels,
+    template_labels,
+    annotations=None,
+):
+    meta = {"name": md_name, "namespace": ns, "labels": metadata_labels}
+    if annotations:
+        meta["annotations"] = annotations
+    return {
+        "apiVersion": "cluster.x-k8s.io/v1beta1",
+        "kind": "MachineDeployment",
+        "metadata": meta,
+        "spec": {
+            "clusterName": cluster_name,
+            "replicas": replicas,
+            "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": cluster_name, "swirl-cloud.io/node-pool": pool_name}},
+            "template": {
+                "metadata": {"labels": template_labels},
+                "spec": {
+                    "clusterName": cluster_name,
+                    "version": k8s_version,
+                    "bootstrap": {
+                        "configRef": {
+                            "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
+                            "kind": "KubeadmConfigTemplate",
+                            "name": f"{cluster_name}-bootstrap",
+                        },
+                    },
+                    "infrastructureRef": {
+                        "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
+                        "kind": "KubevirtMachineTemplate",
+                        "name": infra_name,
+                    },
+                },
+            },
+        },
+    }
+
+
 def _render_kubernetes_manifests(resource, size_entry, ns, name, spec, labels):
     k8s_version = spec.get("version", "v1.36.4")
     cp_deploy = {"replicas": 2 if size_entry["workerNodes"] >= 3 else 1}
@@ -827,42 +874,21 @@ def _render_kubernetes_manifests(resource, size_entry, ns, name, spec, labels):
                     "deployment": cp_deploy,
                     "service": {"serviceType": "ClusterIP"},
                 },
-                "kubernetes": {
-                    "version": k8s_version,
-                    "kubelet": {"cgroupfs": "systemd"},
-                },
+                "kubernetes": {"version": k8s_version, "kubelet": {"cgroupfs": "systemd"}},
                 "networkProfile": {"port": 6443},
             },
         },
-        {
-            "apiVersion": "cluster.x-k8s.io/v1beta1",
-            "kind": "MachineDeployment",
-            "metadata": {"name": f"{name}-workers", "namespace": ns, "labels": labels},
-            "spec": {
-                "clusterName": name,
-                "replicas": size_entry["workerNodes"],
-                "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
-                "template": {
-                    "metadata": {"labels": {**labels, "cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
-                    "spec": {
-                        "clusterName": name,
-                        "version": k8s_version,
-                        "bootstrap": {
-                            "configRef": {
-                                "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
-                                "kind": "KubeadmConfigTemplate",
-                                "name": f"{name}-bootstrap",
-                            },
-                        },
-                        "infrastructureRef": {
-                            "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
-                            "kind": "KubevirtMachineTemplate",
-                            "name": f"{name}-worker-{size_entry['workerVcpu']}x{size_entry['workerMemoryMiB']}",
-                        },
-                    },
-                },
-            },
-        },
+        _k8s_machine_deployment(
+            md_name=f"{name}-workers",
+            ns=ns,
+            cluster_name=name,
+            pool_name="default",
+            replicas=size_entry["workerNodes"],
+            k8s_version=k8s_version,
+            infra_name=f"{name}-worker-{size_entry['workerVcpu']}x{size_entry['workerMemoryMiB']}",
+            metadata_labels=labels,
+            template_labels={**labels, "cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"},
+        ),
     ]
     for pool in (spec.get("nodePools") or []):
         pname = _k8s_name(str(pool.get("name") or "pool"))
@@ -872,43 +898,19 @@ def _render_kubernetes_manifests(resource, size_entry, ns, name, spec, labels):
             "swirl-cloud.io/node-pool": pname,
             **(pool.get("labels") or {}),
         }
-        pool_ann = {}
-        if int(pool.get("gpus") or 0) > 0:
-            pool_ann["swirl-cloud.io/gpus-per-node"] = str(int(pool["gpus"]))
-        docs.append({
-            "apiVersion": "cluster.x-k8s.io/v1beta1",
-            "kind": "MachineDeployment",
-            "metadata": {
-                "name": f"{name}-pool-{pname}",
-                "namespace": ns,
-                "labels": pool_labels,
-                **({"annotations": pool_ann} if pool_ann else {}),
-            },
-            "spec": {
-                "clusterName": name,
-                "replicas": int(pool.get("replicas", 1)),
-                "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": pname}},
-                "template": {
-                    "metadata": {"labels": pool_labels},
-                    "spec": {
-                        "clusterName": name,
-                        "version": k8s_version,
-                        "bootstrap": {
-                            "configRef": {
-                                "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
-                                "kind": "KubeadmConfigTemplate",
-                                "name": f"{name}-bootstrap",
-                            },
-                        },
-                        "infrastructureRef": {
-                            "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
-                            "kind": "KubevirtMachineTemplate",
-                            "name": f"{name}-pool-{pname}-{pool.get('vcpu', 2)}x{pool.get('memoryMiB', 4096)}",
-                        },
-                    },
-                },
-            },
-        })
+        pool_ann = {"swirl-cloud.io/gpus-per-node": str(int(pool["gpus"]))} if int(pool.get("gpus") or 0) > 0 else None
+        docs.append(_k8s_machine_deployment(
+            md_name=f"{name}-pool-{pname}",
+            ns=ns,
+            cluster_name=name,
+            pool_name=pname,
+            replicas=int(pool.get("replicas", 1)),
+            k8s_version=k8s_version,
+            infra_name=f"{name}-pool-{pname}-{pool.get('vcpu', 2)}x{pool.get('memoryMiB', 4096)}",
+            metadata_labels=pool_labels,
+            template_labels=pool_labels,
+            annotations=pool_ann,
+        ))
     return docs
 
 
