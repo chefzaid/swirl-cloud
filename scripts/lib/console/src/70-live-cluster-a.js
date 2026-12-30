@@ -882,6 +882,28 @@ function _openRoutingEdgeAuditModal() {
   );
 }
 
+function _buildRoutingTrafficTable(svcs, win) {
+  if (!svcs.length) return cardSub("No Traefik ingress traffic recorded in this window.");
+  return buildTable(
+    ["Namespace", "Backend Service", "5m RPS", `Requests (${win})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
+    svcs.slice(0, 25).map((s) => [
+      cellPillMono(s.namespace || "—"),
+      cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
+      cellMono(`${s.rps5m}/s`),
+      cellMono(String(s.requestsWindow)),
+      cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
+      el("div", { style: "display:flex;gap:4px;align-items:center" },
+        el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
+        el("span", { class: `pill ${s.count5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: `5xx:${s.count5xx}` }),
+      ),
+      el("span", { class: `pill ${s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "pill-warn" : "pill-muted"} mono`, text: s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—" }),
+      s.namespace && s.serviceName
+        ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName))
+        : "—",
+    ]),
+  );
+}
+
 function _renderRoutingTrafficSection(slot, trfRes) {
   if (!trfRes || !trfRes.available) return;
   const trfSlot = cardMb();
@@ -889,9 +911,10 @@ function _renderRoutingTrafficSection(slot, trfRes) {
   const paintTrafficCard = (data) => {
     const ts = (data && data.summary) || {};
     const svcs = (data && data.services) || [];
+    const win = data.window || "1h";
     const wSel = el("div", { class: "filter-pills" },
       ...["1h", "6h", "24h"].map((wopt) => el("button", {
-        class: `filter-pill${(data.window || "1h") === wopt ? " active" : ""}`,
+        class: `filter-pill${win === wopt ? " active" : ""}`,
         type: "button",
         text: wopt,
         onclick: async () => {
@@ -901,7 +924,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
       })),
     );
     trfSlot.textContent = "";
-    trfSlot.appendChild(cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${data.window || "1h"})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(
+    trfSlot.appendChild(cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${win})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(
       wSel,
       btnSm("24h Edge SLI", _openRoutingSliModal),
       btnSm("TLS Compliance", _openRoutingTlsComplianceModal),
@@ -914,32 +937,15 @@ function _renderRoutingTrafficSection(slot, trfRes) {
       btnSm("TLS & Host Conflicts", _openRoutingTlsAuditModal),
       btnSm("Latency & Error Hotspots", _openRoutingSlowEndpointsModal),
       btnSm("Edge Routing Audit", _openRoutingEdgeAuditModal),
-      btnSm("Export CSV", () => downloadCsv(`swirl-traefik-traffic-${data.window || "1h"}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""]))),
+      btnSm("Export CSV", () => downloadCsv(`swirl-traefik-traffic-${win}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""]))),
     )));
     trfSlot.appendChild(kpiRow(
-      kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${data.window || "1h"})`),
+      kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${win})`),
       kpiCard("5xx Server Errors", String(ts.total5xx || 0), `${ts.error5xxPct ?? 0}% error rate`),
       kpiCard("4xx Client Errors", String(ts.total4xx || 0), "Auth / Not-Found / Rate-Limit"),
       kpiCard("Active Backends", String(ts.servicesObserved || 0), "Traefik Kubernetes Services"),
     ));
-    trfSlot.appendChild(svcs.length ? buildTable(
-      ["Namespace", "Backend Service", "5m RPS", `Requests (${data.window || "1h"})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
-      svcs.slice(0, 25).map((s) => [
-        cellPillMono(s.namespace || "—"),
-        cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
-        cellMono(`${s.rps5m}/s`),
-        cellMono(String(s.requestsWindow)),
-        cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
-        el("div", { style: "display:flex;gap:4px;align-items:center" },
-          el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
-          el("span", { class: `pill ${s.count5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: `5xx:${s.count5xx}` }),
-        ),
-        el("span", { class: `pill ${s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "pill-warn" : "pill-muted"} mono`, text: s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—" }),
-        s.namespace && s.serviceName
-          ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName))
-          : "—",
-      ]),
-    ) : cardSub("No Traefik ingress traffic recorded in this window."));
+    trfSlot.appendChild(_buildRoutingTrafficTable(svcs, win));
   };
   paintTrafficCard(trfRes);
 }
