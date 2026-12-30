@@ -180,29 +180,7 @@ def _strict_int(val, label):
     return _cv_strict_int(val, label, error_cls=AppContractError)
 
 
-def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
-    """Validate and normalize a single-file app contract."""
-    if contract.get("schemaVersion", 1) != 1:
-        raise AppContractError(f"Unsupported schemaVersion {contract.get('schemaVersion')!r}")
-    name = str(contract.get("name") or "").strip()
-    if not DNS_LABEL_RE.fullmatch(name) or len(name) > 40:
-        raise AppContractError(f"Invalid application name {name!r}: must be lowercase DNS-1123 <= 40 chars")
-
-    image = str(contract.get("image") or "").strip()
-    if not image or any(c.isspace() or ord(c) < 32 for c in image):
-        raise AppContractError("Contract must specify a valid container image reference")
-    if not allow_mutable_tag:
-        if image.lower().endswith(":latest") or (":" not in image.split("/")[-1] and "@" not in image):
-            raise AppContractError(f"Mutable or untagged image {image!r} is refused; pin a tag or @sha256 digest")
-
-    port = _strict_int(contract.get("port") if contract.get("port") is not None else 0, "port")
-    if port < 1024 or port > 65535:
-        raise AppContractError(f"Container port {port} must be unprivileged (1024..65535) for PSS restricted")
-
-    health_path = str(contract.get("healthPath") or "/healthz").strip()
-    if not health_path.startswith("/") or any(c.isspace() or ord(c) < 32 for c in health_path):
-        raise AppContractError(f"Invalid healthPath {health_path!r}")
-
+def _validate_contract_environments(contract, topology):
     environments = list(contract.get("environments") or ([e["name"] for e in topology] if topology else ["int", "uat", "prod"]))
     if not environments:
         raise AppContractError("Contract must declare at least one environment")
@@ -219,10 +197,7 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
         topo_by_name = {e["name"]: e for e in topology}
         unknown = [e for e in environments if e not in topo_by_name]
         if unknown:
-            raise AppContractError(
-                f"Contract environment(s) {', '.join(unknown)} not declared in installation topology"
-            )
-        # Preserve installation promotion order for declared environments
+            raise AppContractError(f"Contract environment(s) {', '.join(unknown)} not declared in installation topology")
         environments = [e["name"] for e in topology if e["name"] in set(environments)]
         for env in environments:
             entry = topo_by_name[env]
@@ -242,87 +217,32 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
         for idx, env in enumerate(environments):
             kind = INFERRED_ENV_KINDS.get(env, "development")
             env_meta[env] = {"kind": kind, "order": idx, **_custom_envs.behavior_for_kind(kind)}
+    return environments, env_meta
 
-    raw_replicas = contract.get("replicas", 1)
-    replicas = {}
-    if isinstance(raw_replicas, bool):
-        raise AppContractError("replicas must be an integer or {env: count} mapping, not boolean")
-    if isinstance(raw_replicas, int):
-        for env in environments:
-            replicas[env] = raw_replicas
-    elif isinstance(raw_replicas, dict):
-        for env in environments:
-            replicas[env] = _strict_int(raw_replicas.get(env, 1), f"replicas.{env}")
-    else:
-        raise AppContractError("replicas must be an integer or {env: count} mapping")
-    for env, count in replicas.items():
-        if count < 1 or count > 50:
-            raise AppContractError(f"Replica count for {env} must be between 1 and 50")
 
-    data_services = list(contract.get("data") or [])
-    for svc in data_services:
-        if svc not in ALLOWED_DATA_SERVICES:
-            raise AppContractError(f"Unsupported data service {svc!r}; allowed: {', '.join(ALLOWED_DATA_SERVICES)}")
-
-    host_prefix = str(contract.get("hostPrefix") or name).strip()
-    if not DNS_LABEL_RE.fullmatch(host_prefix):
-        raise AppContractError(f"Invalid hostPrefix {host_prefix!r}")
-
-    res_cfg = dict(contract.get("resources") or {})
-    resources = {
-        "requests": {
-            "cpu": str(res_cfg.get("cpuRequest", "100m")).strip(),
-            "memory": str(res_cfg.get("memoryRequest", "256Mi")).strip(),
-        },
-        "limits": {
-            "cpu": str(res_cfg.get("cpuLimit", "500m")).strip(),
-            "memory": str(res_cfg.get("memoryLimit", "512Mi")).strip(),
-        },
+def _validate_contract_autoscaling(raw_as, resources):
+    if raw_as is None:
+        return None
+    if not isinstance(raw_as, dict):
+        raise AppContractError("autoscaling must be a mapping")
+    min_r = _strict_int(raw_as.get("minReplicas", 1), "autoscaling.minReplicas")
+    max_r = _strict_int(raw_as.get("maxReplicas", max(min_r, 3)), "autoscaling.maxReplicas")
+    if min_r < 1 or max_r < min_r or max_r > 50:
+        raise AppContractError(f"autoscaling requires 1 <= minReplicas ({min_r}) <= maxReplicas ({max_r}) <= 50")
+    target_cpu = _strict_int(raw_as.get("targetCpuUtilization", 70), "autoscaling.targetCpuUtilization")
+    if target_cpu < 30 or target_cpu > 95:
+        raise AppContractError(f"autoscaling.targetCpuUtilization must be 30..95, got {target_cpu}")
+    max_cpu = str(raw_as.get("maxCpu", resources["limits"]["cpu"])).strip()
+    max_mem = str(raw_as.get("maxMemory", resources["limits"]["memory"])).strip()
+    if not K8S_QUANTITY_RE.fullmatch(max_cpu) or not K8S_QUANTITY_RE.fullmatch(max_mem):
+        raise AppContractError("autoscaling maxCpu and maxMemory must be valid Kubernetes quantities")
+    return {
+        "minReplicas": min_r, "maxReplicas": max_r, "targetCpuUtilization": target_cpu,
+        "maxCpu": max_cpu, "maxMemory": max_mem, "inPlaceResize": bool(raw_as.get("inPlaceResize", True)),
     }
-    for scope, qmap in resources.items():
-        for rk, rv in qmap.items():
-            if not K8S_QUANTITY_RE.fullmatch(rv):
-                raise AppContractError(f"Invalid Kubernetes quantity {rv!r} for resources.{scope}.{rk}")
 
-    env_vars = {}
-    for k, v in (contract.get("env") or {}).items():
-        ks = str(k)
-        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", ks):
-            raise AppContractError(f"Invalid environment variable name {ks!r}")
-        if any(tok in ks for tok in ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY")):
-            raise AppContractError(
-                f"Plaintext secret-like env var {ks!r} is forbidden in swirl-app contract; store in Vault"
-            )
-        env_vars[ks] = str(v)
 
-    raw_as = contract.get("autoscaling")
-    autoscaling = None
-    if raw_as is not None:
-        if not isinstance(raw_as, dict):
-            raise AppContractError("autoscaling must be a mapping")
-        min_r = _strict_int(raw_as.get("minReplicas", 1), "autoscaling.minReplicas")
-        max_r = _strict_int(raw_as.get("maxReplicas", max(min_r, 3)), "autoscaling.maxReplicas")
-        if min_r < 1 or max_r < min_r or max_r > 50:
-            raise AppContractError(
-                f"autoscaling requires 1 <= minReplicas ({min_r}) <= maxReplicas ({max_r}) <= 50"
-            )
-        target_cpu = _strict_int(raw_as.get("targetCpuUtilization", 70), "autoscaling.targetCpuUtilization")
-        if target_cpu < 30 or target_cpu > 95:
-            raise AppContractError(f"autoscaling.targetCpuUtilization must be 30..95, got {target_cpu}")
-        max_cpu = str(raw_as.get("maxCpu", resources["limits"]["cpu"])).strip()
-        max_mem = str(raw_as.get("maxMemory", resources["limits"]["memory"])).strip()
-        if not K8S_QUANTITY_RE.fullmatch(max_cpu) or not K8S_QUANTITY_RE.fullmatch(max_mem):
-            raise AppContractError("autoscaling maxCpu and maxMemory must be valid Kubernetes quantities")
-        autoscaling = {
-            "minReplicas": min_r,
-            "maxReplicas": max_r,
-            "targetCpuUtilization": target_cpu,
-            "maxCpu": max_cpu,
-            "maxMemory": max_mem,
-            "inPlaceResize": bool(raw_as.get("inPlaceResize", True)),
-        }
-
-    raw_quotas = contract.get("quotas") or {}
+def _validate_contract_quotas(raw_quotas, environments, env_meta):
     if not isinstance(raw_quotas, dict):
         raise AppContractError("quotas must be a mapping keyed by environment name")
     quotas = {}
@@ -344,55 +264,114 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
                     raise AppContractError(f"Invalid Kubernetes quantity {qvs!r} for quota {qk} in {env}")
                 base_q[qk] = qvs
         quotas[env] = base_q
+    return quotas
 
-    raw_custom = contract.get("customDomains")
+
+def _validate_contract_custom_domains(raw_custom, environments, env_meta):
     custom_domains = {env: [] for env in environments}
-    if raw_custom is not None:
-        if isinstance(raw_custom, list):
-            prod_targets = [e for e in environments if env_meta[e]["kind"] == "production"]
-            target_env = prod_targets[0] if prod_targets else environments[-1]
-            raw_map = {target_env: raw_custom}
-        elif isinstance(raw_custom, dict):
-            raw_map = raw_custom
-        else:
-            raise AppContractError("customDomains must be a list of FQDNs or a {env: [fqdns]} mapping")
-        seen_domains = set()
-        for env_key, dom_list in raw_map.items():
-            if env_key not in custom_domains:
-                raise AppContractError(f"customDomains references undeclared environment {env_key!r}")
-            if not isinstance(dom_list, list):
-                raise AppContractError(f"customDomains.{env_key} must be a list of FQDNs")
-            for raw_d in dom_list:
-                d = str(raw_d or "").strip().lower()
-                if "*" in d:
-                    raise AppContractError(f"Wildcard custom domain {d!r} is refused")
-                if not CUSTOM_DOMAIN_RE.fullmatch(d) or len(d) > 253 or d.endswith(FORBIDDEN_CUSTOM_SUFFIXES):
-                    raise AppContractError(f"Invalid public custom domain {d!r}")
-                if d in seen_domains:
-                    raise AppContractError(f"Duplicate custom domain {d!r}")
-                seen_domains.add(d)
-                custom_domains[env_key].append(d)
+    if raw_custom is None:
+        return custom_domains
+    if isinstance(raw_custom, list):
+        prod_targets = [e for e in environments if env_meta[e]["kind"] == "production"]
+        raw_map = {prod_targets[0] if prod_targets else environments[-1]: raw_custom}
+    elif isinstance(raw_custom, dict):
+        raw_map = raw_custom
+    else:
+        raise AppContractError("customDomains must be a list of FQDNs or a {env: [fqdns]} mapping")
+    seen_domains = set()
+    for env_key, dom_list in raw_map.items():
+        if env_key not in custom_domains:
+            raise AppContractError(f"customDomains references undeclared environment {env_key!r}")
+        if not isinstance(dom_list, list):
+            raise AppContractError(f"customDomains.{env_key} must be a list of FQDNs")
+        for raw_d in dom_list:
+            d = str(raw_d or "").strip().lower()
+            if "*" in d:
+                raise AppContractError(f"Wildcard custom domain {d!r} is refused")
+            if not CUSTOM_DOMAIN_RE.fullmatch(d) or len(d) > 253 or d.endswith(FORBIDDEN_CUSTOM_SUFFIXES):
+                raise AppContractError(f"Invalid public custom domain {d!r}")
+            if d in seen_domains:
+                raise AppContractError(f"Duplicate custom domain {d!r}")
+            seen_domains.add(d)
+            custom_domains[env_key].append(d)
+    return custom_domains
+
+
+def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
+    """Validate and normalize a single-file app contract."""
+    if contract.get("schemaVersion", 1) != 1:
+        raise AppContractError(f"Unsupported schemaVersion {contract.get('schemaVersion')!r}")
+    name = str(contract.get("name") or "").strip()
+    if not DNS_LABEL_RE.fullmatch(name) or len(name) > 40:
+        raise AppContractError(f"Invalid application name {name!r}: must be lowercase DNS-1123 <= 40 chars")
+
+    image = str(contract.get("image") or "").strip()
+    if not image or any(c.isspace() or ord(c) < 32 for c in image):
+        raise AppContractError("Contract must specify a valid container image reference")
+    if not allow_mutable_tag and (image.lower().endswith(":latest") or (":" not in image.split("/")[-1] and "@" not in image)):
+        raise AppContractError(f"Mutable or untagged image {image!r} is refused; pin a tag or @sha256 digest")
+
+    port = _strict_int(contract.get("port") if contract.get("port") is not None else 0, "port")
+    if port < 1024 or port > 65535:
+        raise AppContractError(f"Container port {port} must be unprivileged (1024..65535) for PSS restricted")
+
+    health_path = str(contract.get("healthPath") or "/healthz").strip()
+    if not health_path.startswith("/") or any(c.isspace() or ord(c) < 32 for c in health_path):
+        raise AppContractError(f"Invalid healthPath {health_path!r}")
+
+    environments, env_meta = _validate_contract_environments(contract, topology)
+
+    raw_replicas = contract.get("replicas", 1)
+    if isinstance(raw_replicas, bool):
+        raise AppContractError("replicas must be an integer or {env: count} mapping, not boolean")
+    if isinstance(raw_replicas, int):
+        replicas = {env: raw_replicas for env in environments}
+    elif isinstance(raw_replicas, dict):
+        replicas = {env: _strict_int(raw_replicas.get(env, 1), f"replicas.{env}") for env in environments}
+    else:
+        raise AppContractError("replicas must be an integer or {env: count} mapping")
+    for env, count in replicas.items():
+        if count < 1 or count > 50:
+            raise AppContractError(f"Replica count for {env} must be between 1 and 50")
+
+    data_services = list(contract.get("data") or [])
+    for svc in data_services:
+        if svc not in ALLOWED_DATA_SERVICES:
+            raise AppContractError(f"Unsupported data service {svc!r}; allowed: {', '.join(ALLOWED_DATA_SERVICES)}")
+
+    host_prefix = str(contract.get("hostPrefix") or name).strip()
+    if not DNS_LABEL_RE.fullmatch(host_prefix):
+        raise AppContractError(f"Invalid hostPrefix {host_prefix!r}")
+
+    res_cfg = dict(contract.get("resources") or {})
+    resources = {
+        "requests": {"cpu": str(res_cfg.get("cpuRequest", "100m")).strip(), "memory": str(res_cfg.get("memoryRequest", "256Mi")).strip()},
+        "limits": {"cpu": str(res_cfg.get("cpuLimit", "500m")).strip(), "memory": str(res_cfg.get("memoryLimit", "512Mi")).strip()},
+    }
+    for scope, qmap in resources.items():
+        for rk, rv in qmap.items():
+            if not K8S_QUANTITY_RE.fullmatch(rv):
+                raise AppContractError(f"Invalid Kubernetes quantity {rv!r} for resources.{scope}.{rk}")
+
+    env_vars = {}
+    for k, v in (contract.get("env") or {}).items():
+        ks = str(k)
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", ks):
+            raise AppContractError(f"Invalid environment variable name {ks!r}")
+        if any(tok in ks for tok in ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY")):
+            raise AppContractError(f"Plaintext secret-like env var {ks!r} is forbidden in swirl-app contract; store in Vault")
+        env_vars[ks] = str(v)
 
     return {
-        "schemaVersion": 1,
-        "name": name,
-        "image": image,
-        "digestPinned": bool(DIGEST_RE.search(image)),
-        "port": port,
-        "healthPath": health_path,
-        "environments": environments,
-        "envMeta": env_meta,
-        "replicas": replicas,
-        "data": data_services,
-        "hostPrefix": host_prefix,
-        "customDomains": custom_domains,
-        "mail": bool(contract.get("mail", False)),
-        "tracing": bool(contract.get("tracing", False)),
+        "schemaVersion": 1, "name": name, "image": image, "digestPinned": bool(DIGEST_RE.search(image)),
+        "port": port, "healthPath": health_path, "environments": environments, "envMeta": env_meta,
+        "replicas": replicas, "data": data_services, "hostPrefix": host_prefix,
+        "customDomains": _validate_contract_custom_domains(contract.get("customDomains"), environments, env_meta),
+        "mail": bool(contract.get("mail", False)), "tracing": bool(contract.get("tracing", False)),
         "resources": resources,
-        "quotas": quotas,
-        "autoscaling": autoscaling,
-        "env": env_vars,
-        "lineCount": int(contract.get("_line_count", 0)),
+        "quotas": _validate_contract_quotas(contract.get("quotas") or {}, environments, env_meta),
+        "autoscaling": _validate_contract_autoscaling(contract.get("autoscaling"), resources),
+        "env": env_vars, "lineCount": int(contract.get("_line_count", 0)),
     }
 
 
