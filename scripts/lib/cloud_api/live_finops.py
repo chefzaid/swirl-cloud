@@ -122,6 +122,31 @@ def _finops_list_invoices(ctx, self, parsed, principal):
     return self._send(200, {"invoices": invoices, "count": len(invoices)})
 
 
+def _build_snapshot_metering(plane, snap: list) -> dict:
+    unit_rates = cloud_rate_card.metering_rates(plane.conn)
+    rows, tot_eur = [], 0.0
+    for s in snap:
+        ns = str(s.get("namespace") or "").strip()
+        if not ns:
+            continue
+        cpu_c, mem_g, stg_g, pods = round(float(s.get("cpuCores") or 0.0), 3), round(float(s.get("memoryGiB") or 0.0), 2), round(float(s.get("storageGiB") or 0.0), 1), int(s.get("pods") or 0)
+        est = round(cpu_c * unit_rates["vcpuMonthly"] + mem_g * unit_rates["ramGiBMonthly"] + stg_g * unit_rates["storageGiBMonthly"], 2)
+        tot_eur += est
+        rows.append({"namespace": ns, "pods": pods, "cpuCores": cpu_c, "memoryGiB": mem_g, "storageGiB": stg_g, "estimatedMonthlyEur": est})
+    rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
+    return {
+        "available": True, "unitRatesEur": unit_rates,
+        "totals": {
+            "namespaces": len(rows), "pods": sum(x["pods"] for x in rows),
+            "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
+            "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
+            "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
+            "estimatedMonthlyEur": round(tot_eur, 2),
+        },
+        "namespaces": rows,
+    }
+
+
 def _finops_create_invoice(ctx, self, parsed, principal):
     plane = ctx.plane
     actor, role = principal["actor"], principal["role"]
@@ -139,28 +164,7 @@ def _finops_create_invoice(ctx, self, parsed, principal):
         if not isinstance(snap, list) or not snap:
             raise ValueError(f"Live Prometheus metering unavailable ({metering.get('reason')}); cannot seal empty invoice")
         source = "snapshot"
-        unit_rates = cloud_rate_card.metering_rates(plane.conn)
-        rows, tot_eur = [], 0.0
-        for s in snap:
-            ns = str(s.get("namespace") or "").strip()
-            if not ns:
-                continue
-            cpu_c, mem_g, stg_g, pods = round(float(s.get("cpuCores") or 0.0), 3), round(float(s.get("memoryGiB") or 0.0), 2), round(float(s.get("storageGiB") or 0.0), 1), int(s.get("pods") or 0)
-            est = round(cpu_c * unit_rates["vcpuMonthly"] + mem_g * unit_rates["ramGiBMonthly"] + stg_g * unit_rates["storageGiBMonthly"], 2)
-            tot_eur += est
-            rows.append({"namespace": ns, "pods": pods, "cpuCores": cpu_c, "memoryGiB": mem_g, "storageGiB": stg_g, "estimatedMonthlyEur": est})
-        rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
-        metering = {
-            "available": True, "unitRatesEur": unit_rates,
-            "totals": {
-                "namespaces": len(rows), "pods": sum(x["pods"] for x in rows),
-                "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
-                "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
-                "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
-                "estimatedMonthlyEur": round(tot_eur, 2),
-            },
-            "namespaces": rows,
-        }
+        metering = _build_snapshot_metering(plane, snap)
     unit_rates, totals, ns_rows = metering["unitRatesEur"], metering["totals"], metering["namespaces"]
     total_eur = float(totals.get("estimatedMonthlyEur") or 0.0)
     invoice_currency = cloud_rate_card.currency(plane.conn)
