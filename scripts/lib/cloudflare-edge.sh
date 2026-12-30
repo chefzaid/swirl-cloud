@@ -95,10 +95,65 @@ configure_registry_bot_compatibility() {
         <<< "$bot_response" >/dev/null || error "Basic Bot Fight Mode still challenges Registry API clients."
 }
 
+_reconcile_edge_waf_rule() {
+    local host_set="$1"
+    local waf_expression rule_file="$WORK_DIR/rule-waf.json"
+    step "Reconciling the Swirl Cloud custom WAF rule"
+    waf_expression="(http.host in {$host_set} and ((http.request.method in {\"TRACE\" \"TRACK\"}) or (http.request.uri.path in {\"/.env\" \"/.git/config\" \"/.git/HEAD\" \"/wp-login.php\" \"/xmlrpc.php\" \"/server-status\" \"/actuator/env\" \"/actuator/heapdump\" \"/actuator/configprops\"}) or starts_with(http.request.uri.path, \"/phpmyadmin\") or starts_with(http.request.uri.path, \"/vendor/phpunit/\")))"
+    jq -n \
+        --arg expression "$waf_expression" \
+        '{action:"block",description:"swirl-cloud: block unsafe methods and scanner targets",enabled:true,expression:$expression}' \
+        > "$rule_file"
+    reconcile_ruleset_rule \
+        http_request_firewall_custom \
+        "Swirl Cloud custom firewall rules" \
+        "swirl-cloud: block unsafe methods and scanner targets" \
+        "$rule_file"
+}
+
+_reconcile_edge_rate_limit_rule() {
+    local rule_file="$WORK_DIR/rule-rate-limit.json"
+    step "Reconciling the Swirl Cloud login rate limit"
+    # One rule fits every Cloudflare plan; the description is its identity.
+    # Odoo Live Chat session starts are public and each one writes records.
+    jq -n '{
+        action:"block",
+        description:"swirl-cloud: rate limit interactive login endpoints",
+        enabled:true,
+        expression:"(http.request.uri.path in {\"/web/login\" \"/users/sign_in\" \"/im_livechat/get_session\" \"/im_livechat/cors/get_session\"})",
+        ratelimit:{
+            characteristics:["cf.colo.id","ip.src"],
+            period:10,
+            requests_per_period:20,
+            mitigation_timeout:10
+        }
+    }' > "$rule_file"
+    reconcile_ruleset_rule \
+        http_ratelimit \
+        "Swirl Cloud rate limiting rules" \
+        "swirl-cloud: rate limit interactive login endpoints" \
+        "$rule_file"
+}
+
+_reconcile_edge_cache_bypass_rule() {
+    local host_set="$1"
+    local cache_expression rule_file="$WORK_DIR/rule-cache.json"
+    step "Reconciling the Swirl Cloud private-response cache bypass"
+    cache_expression="(http.host in {$host_set} and ((any(http.request.headers[\"authorization\"][*] ne \"\")) or starts_with(http.request.uri.path, \"/api/\") or starts_with(http.request.uri.path, \"/auth/\") or starts_with(http.request.uri.path, \"/oauth\") or starts_with(http.request.uri.path, \"/realms/\") or starts_with(http.request.uri.path, \"/admin/\") or starts_with(http.request.uri.path, \"/websocket\") or starts_with(http.request.uri.path, \"/socket.io/\") or (http.request.uri.path in {\"/login\" \"/web/login\" \"/users/sign_in\"})))"
+    jq -n \
+        --arg expression "$cache_expression" \
+        '{action:"set_cache_settings",action_parameters:{cache:false},description:"swirl-cloud: bypass cache for private and authenticated traffic",enabled:true,expression:$expression}' \
+        > "$rule_file"
+    reconcile_ruleset_rule \
+        http_request_cache_settings \
+        "Swirl Cloud cache rules" \
+        "swirl-cloud: bypass cache for private and authenticated traffic" \
+        "$rule_file"
+}
+
 configure_edge_rules() {
     local host_set=""
-    local fqdn host_literal waf_expression cache_expression
-    local rule_file
+    local fqdn host_literal rule_file
 
     for fqdn in "${DNS_HOSTS[@]}"; do
         printf -v host_literal '"%s"' "$fqdn"
@@ -121,57 +176,7 @@ configure_edge_rules() {
         "swirl-cloud: discard client-supplied forwarding chains" \
         "$rule_file"
 
-    if [[ "$ENABLE_WAF" == "true" ]]; then
-        step "Reconciling the Swirl Cloud custom WAF rule"
-        waf_expression="(http.host in {$host_set} and ((http.request.method in {\"TRACE\" \"TRACK\"}) or (http.request.uri.path in {\"/.env\" \"/.git/config\" \"/.git/HEAD\" \"/wp-login.php\" \"/xmlrpc.php\" \"/server-status\" \"/actuator/env\" \"/actuator/heapdump\" \"/actuator/configprops\"}) or starts_with(http.request.uri.path, \"/phpmyadmin\") or starts_with(http.request.uri.path, \"/vendor/phpunit/\")))"
-        rule_file="$WORK_DIR/rule-waf.json"
-        jq -n \
-            --arg expression "$waf_expression" \
-            '{action:"block",description:"swirl-cloud: block unsafe methods and scanner targets",enabled:true,expression:$expression}' \
-            > "$rule_file"
-        reconcile_ruleset_rule \
-            http_request_firewall_custom \
-            "Swirl Cloud custom firewall rules" \
-            "swirl-cloud: block unsafe methods and scanner targets" \
-            "$rule_file"
-    fi
-
-    if [[ "$ENABLE_RATE_LIMIT" == "true" ]]; then
-        step "Reconciling the Swirl Cloud login rate limit"
-        rule_file="$WORK_DIR/rule-rate-limit.json"
-        # One rule fits every Cloudflare plan; the description is its identity.
-        # Odoo Live Chat session starts are public and each one writes records.
-        jq -n '{
-            action:"block",
-            description:"swirl-cloud: rate limit interactive login endpoints",
-            enabled:true,
-            expression:"(http.request.uri.path in {\"/web/login\" \"/users/sign_in\" \"/im_livechat/get_session\" \"/im_livechat/cors/get_session\"})",
-            ratelimit:{
-                characteristics:["cf.colo.id","ip.src"],
-                period:10,
-                requests_per_period:20,
-                mitigation_timeout:10
-            }
-        }' > "$rule_file"
-        reconcile_ruleset_rule \
-            http_ratelimit \
-            "Swirl Cloud rate limiting rules" \
-            "swirl-cloud: rate limit interactive login endpoints" \
-            "$rule_file"
-    fi
-
-    if [[ "$ENABLE_CACHE_RULES" == "true" ]]; then
-        step "Reconciling the Swirl Cloud private-response cache bypass"
-        cache_expression="(http.host in {$host_set} and ((any(http.request.headers[\"authorization\"][*] ne \"\")) or starts_with(http.request.uri.path, \"/api/\") or starts_with(http.request.uri.path, \"/auth/\") or starts_with(http.request.uri.path, \"/oauth\") or starts_with(http.request.uri.path, \"/realms/\") or starts_with(http.request.uri.path, \"/admin/\") or starts_with(http.request.uri.path, \"/websocket\") or starts_with(http.request.uri.path, \"/socket.io/\") or (http.request.uri.path in {\"/login\" \"/web/login\" \"/users/sign_in\"})))"
-        rule_file="$WORK_DIR/rule-cache.json"
-        jq -n \
-            --arg expression "$cache_expression" \
-            '{action:"set_cache_settings",action_parameters:{cache:false},description:"swirl-cloud: bypass cache for private and authenticated traffic",enabled:true,expression:$expression}' \
-            > "$rule_file"
-        reconcile_ruleset_rule \
-            http_request_cache_settings \
-            "Swirl Cloud cache rules" \
-            "swirl-cloud: bypass cache for private and authenticated traffic" \
-            "$rule_file"
-    fi
+    if [[ "$ENABLE_WAF" == "true" ]]; then _reconcile_edge_waf_rule "$host_set"; fi
+    if [[ "$ENABLE_RATE_LIMIT" == "true" ]]; then _reconcile_edge_rate_limit_rule; fi
+    if [[ "$ENABLE_CACHE_RULES" == "true" ]]; then _reconcile_edge_cache_bypass_rule "$host_set"; fi
 }
