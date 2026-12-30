@@ -221,6 +221,25 @@ def _wl_section_cronjobs_cm(ctx, self, method, parsed, parts, principal) -> bool
     return False
 
 
+def _query_pod_metric_points(prom_base: str, expr: str, start_ts: int, now_ts: int, step_s: int) -> list[list]:
+    pts = []
+    try:
+        u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
+        with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
+            res_p = (_read_http_json(resp_p).get("data") or {}).get("result") or []
+        if res_p:
+            for ts_v, val_v in res_p[0].get("values") or []:
+                try:
+                    fv = float(val_v)
+                    if fv == fv and fv not in (float("inf"), float("-inf")):
+                        pts.append([int(float(ts_v)), round(fv, 2)])
+                except (ValueError, TypeError):
+                    pass
+    except Exception:
+        pass
+    return pts
+
+
 def _wl_pod_metrics(prom_base, parsed, raw_ns: str, raw_pod: str) -> dict:
     p_ns = live_k8s_ops._valid_name(raw_ns, "namespace")
     p_name = live_k8s_ops._valid_name(raw_pod, "pod")
@@ -242,21 +261,7 @@ def _wl_pod_metrics(prom_base, parsed, raw_ns: str, raw_pod: str) -> dict:
     ]
     pod_series = []
     for key, label, unit, color, expr in pod_specs:
-        pts = []
-        try:
-            u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
-            with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
-                res_p = (_read_http_json(resp_p).get("data") or {}).get("result") or []
-            if res_p:
-                for ts_v, val_v in res_p[0].get("values") or []:
-                    try:
-                        fv = float(val_v)
-                        if fv == fv and fv not in (float("inf"), float("-inf")):
-                            pts.append([int(float(ts_v)), round(fv, 2)])
-                    except (ValueError, TypeError):
-                        pass
-        except Exception:
-            pass
+        pts = _query_pod_metric_points(prom_base, expr, start_ts, now_ts, step_s)
         vals = [p[1] for p in pts]
         pod_series.append({
             "key": key, "label": label, "unit": unit, "color": color,
@@ -1365,6 +1370,10 @@ def _sat_signal(engine: str, metric: str, value: str, status: str, warn_rec: str
     return {"engine": engine, "metric": metric, "value": value, "status": status, "recommendation": ok_rec if status == "healthy" else warn_rec}
 
 
+def _fmt_opt_pct(val: float | None, ndigits: int = 1) -> str:
+    return f"{round(val, ndigits)}%" if val is not None else "n/a"
+
+
 def _prom_datastores_saturation(ctx, parsed):
     _ds_q = ctx.prom_scalar
 
@@ -1384,13 +1393,13 @@ def _prom_datastores_saturation(ctx, parsed):
     pg_hit_st = "healthy" if (pg_hit is None or pg_hit >= 95.0) else ("watch" if pg_hit >= 90.0 else "critical")
     rd_hit_st = "watch" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "healthy"
     signals = [
-        _sat_signal("PostgreSQL", "Shared Buffer Cache Hit Ratio", f"{round(pg_hit, 2)}%" if pg_hit is not None else "n/a", pg_hit_st, "Increase shared_buffers if sustained below 95%", "Optimal buffer cache hit ratio"),
+        _sat_signal("PostgreSQL", "Shared Buffer Cache Hit Ratio", _fmt_opt_pct(pg_hit, 2), pg_hit_st, "Increase shared_buffers if sustained below 95%", "Optimal buffer cache hit ratio"),
         _sat_signal("PostgreSQL", "Connection Pool Utilization", f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a", _sat_threshold_status(pg_conn_pct, 70.0, 85.0), "Enable PgBouncer transaction pooling or raise max_connections", "Healthy connection headroom"),
-        _sat_signal("PostgreSQL", "24h Deadlocks", str(int(round(pg_deadlocks))) if pg_deadlocks is not None else "0", "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy", "Review transaction lock ordering", "Zero deadlocks in 24h"),
+        _sat_signal("PostgreSQL", "24h Deadlocks", str(int(round(pg_deadlocks or 0))), "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy", "Review transaction lock ordering", "Zero deadlocks in 24h"),
         _sat_signal("Redis", "Memory Saturation", f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)", _sat_threshold_status(rd_mem_pct, 70.0, 85.0), "Raise Redis maxmemory or audit TTL expiration", "Healthy memory footprint"),
         _sat_signal("Redis", "Keyspace Hit Rate / 24h Evictions", f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a", rd_hit_st, "Investigate cache evictions or cold keys", "Zero evictions & healthy hit ratio"),
-        _sat_signal("Elasticsearch", "JVM Heap Pressure", f"{round(es_heap, 1)}%" if es_heap is not None else "n/a", _sat_threshold_status(es_heap, 75.0, 85.0), "Reduce shard count or increase ES JVM heap limit", "Healthy JVM heap headroom"),
-        _sat_signal("Elasticsearch", "Data Disk Watermark", f"{round(es_disk, 1)}%" if es_disk is not None else "n/a", _sat_threshold_status(es_disk, 75.0, 85.0), "Tighten ILM retention policy or expand PVC", "Well below 85% low watermark"),
+        _sat_signal("Elasticsearch", "JVM Heap Pressure", _fmt_opt_pct(es_heap), _sat_threshold_status(es_heap, 75.0, 85.0), "Reduce shard count or increase ES JVM heap limit", "Healthy JVM heap headroom"),
+        _sat_signal("Elasticsearch", "Data Disk Watermark", _fmt_opt_pct(es_disk), _sat_threshold_status(es_disk, 75.0, 85.0), "Tighten ILM retention policy or expand PVC", "Well below 85% low watermark"),
     ]
     ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
     return {
