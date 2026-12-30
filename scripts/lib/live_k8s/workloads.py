@@ -423,6 +423,27 @@ class WorkloadsMixin:
             "revisions": revs[:20],
         }
 
+    def _find_deployment_revision_containers(
+        self, ns: str, dep: str, rev_int: int,
+    ) -> tuple[list[dict[str, str]], str]:
+        raw = self._request("GET", f"/apis/apps/v1/namespaces/{quote(ns)}/replicasets")
+        for rs in (raw.get("items") or []):
+            meta = rs.get("metadata") or {}
+            owners = meta.get("ownerReferences") or []
+            if not any(o.get("kind") == "Deployment" and o.get("name") == dep for o in owners):
+                continue
+            ann = meta.get("annotations") or {}
+            if int(ann.get("deployment.kubernetes.io/revision") or 0) == rev_int:
+                target_ctrs = [
+                    {"name": str(c.get("name") or ""), "image": str(c.get("image") or "")}
+                    for c in (((rs.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+                    if c.get("name") and c.get("image")
+                ]
+                if target_ctrs:
+                    return target_ctrs, str(meta.get("name") or "")
+                break
+        raise LiveK8sError(f"ReplicaSet revision #{rev_int} not found for {ns}/{dep}", status_code=404)
+
     def rollback_nonprod_deployment(
         self,
         namespace: str,
@@ -442,25 +463,7 @@ class WorkloadsMixin:
         rev_int = _strict_int(target_revision, "target_revision")
         if rev_int <= 0:
             raise LiveK8sError("target_revision must be a positive integer", status_code=400)
-        raw = self._request("GET", f"/apis/apps/v1/namespaces/{quote(ns)}/replicasets")
-        target_ctrs = None
-        target_rs = ""
-        for rs in (raw.get("items") or []):
-            meta = rs.get("metadata") or {}
-            owners = meta.get("ownerReferences") or []
-            if not any(o.get("kind") == "Deployment" and o.get("name") == dep for o in owners):
-                continue
-            ann = meta.get("annotations") or {}
-            if int(ann.get("deployment.kubernetes.io/revision") or 0) == rev_int:
-                target_ctrs = [
-                    {"name": str(c.get("name") or ""), "image": str(c.get("image") or "")}
-                    for c in (((rs.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
-                    if c.get("name") and c.get("image")
-                ]
-                target_rs = str(meta.get("name") or "")
-                break
-        if not target_ctrs:
-            raise LiveK8sError(f"ReplicaSet revision #{rev_int} not found for {ns}/{dep}", status_code=404)
+        target_ctrs, target_rs = self._find_deployment_revision_containers(ns, dep, rev_int)
         patch = {
             "metadata": {
                 "annotations": {
