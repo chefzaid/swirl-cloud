@@ -132,349 +132,276 @@ async function openReleasePreflightModal() {
   }
 }
 
-function renderOverview(container) {
+function _openOverviewGoldenSignalsModal() {
+  openAsyncAuditModal(
+    "Swirl Cloud — Live SRE Four Golden Signals",
+    "Querying live Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation)…",
+    "/v1/live/observability/golden-signals",
+    (gSlot, res) => {
+      const sg = res.signals || {};
+      const lat = sg.latency || {};
+      const trf = sg.traffic || {};
+      const err = sg.errors || {};
+      const sat = sg.saturation || {};
+      gSlot.appendChild(kpiGrid(
+        kpiCard("1. Latency (Edge P95)", lat.traefikP95Ms != null ? `${lat.traefikP95Ms} ms` : "—", `P50 ${lat.traefikP50Ms ?? "—"} ms · P99 ${lat.traefikP99Ms ?? "—"} ms`),
+        kpiCard("2. Traffic (5m RPS)", `${trf.traefikRps5m ?? 0} req/s`, "Traefik HTTPS edge throughput"),
+        kpiCard("3. Errors (5xx Rate)", `${err.error5xxPct ?? 0}%`, `4xx: ${err.error4xxRps ?? 0}/s · ${err.firingAlerts || 0} firing alerts`),
+        kpiCard("4. Saturation (Host)", `CPU ${sat.hostCpuPct ?? "—"}% · RAM ${sat.hostRamPct ?? "—"}%`, `Disk ${sat.rootDiskPct ?? "—"}% · PG Pool ${sat.postgresPoolPct ?? "—"}%`),
+      ));
+    },
+  );
+}
+
+async function _openOverviewScorecardModal() {
+  const pSlot = cardSub("Evaluating 6-dimension Executive Platform Health & Maturity Scorecard…");
+  let cachedMd = "";
+  openModal("Swirl Cloud — Executive Platform Scorecard", pSlot, [
+    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-platform-scorecard.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/platform/scorecard");
+    cachedMd = res.markdown || "";
+    const dims = res.dimensions || [];
+    pSlot.textContent = "";
+    pSlot.appendChild(kpiRow(
+      kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
+      kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`),
+    ));
+    pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [
+      cellStrong(d.name),
+      el("span", { class: `pill ${d.score >= 90 ? "pill-ok" : (d.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${d.score} / 100` }),
+      cellMonoMd(d.detail),
+    ])));
+  } catch (e) {
+    pSlot.textContent = "";
+    pSlot.appendChild(renderActionableError(e));
+  }
+}
+
+async function _openOverviewHandoverModal() {
+  const hSlot = cardSub("Compiling SHA-256 SRE On-Call Shift Handover Brief…");
+  let cachedMd = "";
+  openModal("Swirl Cloud — SRE On-Call Shift Handover Brief", hSlot, [
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }, "btn btn-sm btn-primary"),
+    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-sre-handover.md", cachedMd, "text/markdown"); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/sre/handover");
+    cachedMd = res.markdown || "";
+    const smH = res.summary || {};
+    hSlot.textContent = "";
+    hSlot.appendChild(kpiRow(
+      kpiCard("Firing Alerts", String(smH.firingAlerts || 0), "Active Prometheus alerts"),
+      kpiCard("Fleet Rollouts", `${smH.rolloutsReadyPct ?? 100}%`, `${smH.stalledRollouts || 0} stalled`),
+      kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`),
+    ));
+    hSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
+  } catch (e) {
+    hSlot.textContent = "";
+    hSlot.appendChild(renderActionableError(e));
+  }
+}
+
+function _renderOverviewLiveHero(container, me) {
+  const liveKpiSlot = el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+    kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
+    kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
+    kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"),
+    kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
+    kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
+    kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
+  );
+  container.appendChild(el("div", { class: "card", style: "margin-bottom:16px" },
+    cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
+      btnSm("Incident Triage", openLiveIncidentTriageModal),
+      buildAutoRefreshControl(),
+      cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
+      cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
+      cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
+      cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
+    )),
+    liveKpiSlot,
+    el("div", { class: "grid-3" }, [
+      { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
+      { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
+      { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
+      { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
+      { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
+      { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
+    ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
+      el("div", { class: "choice-title" }, el("span", { text: c.title }), cellPill(c.tag, "ok")),
+      el("div", { class: "choice-desc", text: c.desc }),
+    ))),
+  ));
+
+  Promise.all([
+    apiGet("/v1/live/cluster/summary").catch(() => null),
+    apiGet("/v1/live/capacity").catch(() => null),
+    apiGet("/v1/live/datastores").catch(() => null),
+    apiGet("/v1/live/argocd/applications").catch(() => null),
+    apiGet("/v1/live/alerts").catch(() => null),
+    apiGet("/v1/compliance/live").catch(() => null),
+    apiGet("/v1/live/metering").catch(() => null),
+  ]).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
+    liveKpiSlot.textContent = "";
+    const nodes = (sum && sum.nodes) || [];
+    const readyNodes = nodes.filter((n) => n.ready).length;
+    const esList = Array.isArray(sum && sum.externalSecrets) ? sum.externalSecrets : [];
+    const esReady = esList.filter((x) => x.ready).length;
+    const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.counts && sum.counts.podsRunning) || 0;
+    const ct = (capRes && capRes.available && capRes.totals) || null;
+    const dsm = (dsRes && dsRes.available && dsRes.summary) || null;
+    const apps = (argoRes && argoRes.applications) || [];
+    const healthyApps = apps.filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length;
+    const alSum = (alertsRes && alertsRes.available && alertsRes.summary) || null;
+    const chkVals = Object.values((comp && comp.checks) || {});
+    const chkPass = chkVals.filter((v) => v === 2).length;
+    const isoPct = comp && comp.frameworks && comp.frameworks.iso27001 ? Math.round((comp.frameworks.iso27001.passing_ratio || 0) * 100) : null;
+    const mt = (met && met.available && met.totals) ? met.totals : null;
+    liveKpiSlot.append(
+      kpiCard("Live Cluster", `${readyNodes}/${nodes.length || 1} Ready`, `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`),
+      kpiCard("Server Headroom", ct ? `${ct.cpuRequestPct}% CPU · ${ct.memoryRequestPct}% RAM` : "—", ct ? `${ct.activePods}/${ct.allocatablePods} pods · ${ct.headroomStatus}` : "Node capacity budget"),
+      kpiCard("Datastores & Storage", dsm ? `${dsm.servicesHealthy}/${dsm.servicesTotal} UP` : "—", dsm ? `LH ${dsm.longhornHealthy}/${dsm.longhornVolumes} · ${dsm.longhornDiskUsedGiB}/${dsm.longhornDiskCapacityGiB} GiB` : "PG · Redis · Kafka · Longhorn"),
+      kpiCard("Argo CD & Alerts", apps.length ? `${healthyApps}/${apps.length} Synced` : "—", alSum ? `${alSum.critical || 0} critical · ${alSum.firing || 0} firing (${alSum.totalRules || 0} rules)` : "Prometheus alerts"),
+      kpiCard("Live Compliance", chkVals.length ? `${chkPass}/${chkVals.length} Pass` : "—", isoPct !== null ? `ISO 27001: ${isoPct}% passing` : "9 EU frameworks monitored"),
+      kpiCard("Live Monthly Metering", mt ? formatEur(mt.estimatedMonthlyEur) : "—", mt ? `${mt.cpuCores} vCPU · ${mt.memoryGiB} GiB · ${mt.storageGiB} GiB` : "Prometheus metering"),
+    );
+  });
+}
+
+function _renderOverviewLiveTrendsAndTop(container) {
+  const trendsCard = el("div", { class: "card", style: "margin-bottom:16px" });
+  const trendsGrid = el("div", { class: "grid-3" }, cardSub("Loading live Prometheus time-series…"));
+  state.trendWindow = state.trendWindow || "6h";
+  const winBtns = el("div", { class: "page-actions" });
+  async function loadTrends(win) {
+    state.trendWindow = win;
+    winBtns.textContent = "";
+    for (const wopt of ["1h", "6h", "24h", "7d"]) {
+      winBtns.appendChild(el("button", { class: `filter-pill${state.trendWindow === wopt ? " active" : ""}`, type: "button", text: wopt, onclick: () => loadTrends(wopt) }));
+    }
+    const tr = await apiGet(`/v1/live/metrics/trends?window=${encodeURIComponent(win)}`).catch(() => ({ available: false, series: [] }));
+    trendsGrid.textContent = "";
+    if (!tr || !tr.available || !(tr.series || []).length) { trendsCard.style.display = "none"; return; }
+    trendsCard.style.display = "";
+    for (const s of tr.series) trendsGrid.appendChild(renderTrendChartCard(s));
+  }
+  trendsCard.appendChild(cardHeader("Live Cluster Telemetry Trends (Prometheus Time-Series)", "Real-time CPU, memory, Traefik ingress RPS, synthetic probe latency, network throughput, and NVMe disk utilization.", winBtns));
+  trendsCard.appendChild(trendsGrid);
+  container.appendChild(trendsCard);
+  loadTrends(state.trendWindow);
+
+  const topCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  container.appendChild(topCard);
+  apiGet("/v1/live/metrics/top?limit=8").then((topData) => {
+    if (!topData || !topData.available) return;
+    const modes = [
+      { id: "topCpu", label: "Top CPU", field: "cpuMillicores", unit: "m", color: "#6a33a6" },
+      { id: "topMemory", label: "Top Memory", field: "memoryMiB", unit: "MiB", color: "#e8650f" },
+      { id: "topNetwork", label: "Top Network", field: "networkKiBs", unit: "KiB/s", color: "#16a34a" },
+      { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
+    ];
+    let activeMode = "topCpu";
+    const tabsEl = el("div", { class: "filter-pills" });
+    const bodyEl = el("div");
+    function paintTop() {
+      const m = modes.find((x) => x.id === activeMode) || modes[0];
+      tabsEl.textContent = "";
+      for (const opt of modes) {
+        tabsEl.appendChild(el("button", {
+          class: `filter-pill${activeMode === opt.id ? " active" : ""}`, type: "button",
+          text: `${opt.label} (${(topData[opt.id] || []).length})`,
+          onclick: () => { activeMode = opt.id; paintTop(); },
+        }));
+      }
+      const rows = topData[m.id] || [];
+      const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0)));
+      bodyEl.textContent = "";
+      if (!rows.length) { bodyEl.appendChild(cardSub(`No pods reported for ${m.label}.`)); return; }
+      bodyEl.appendChild(buildTable(["#", "Namespace", "Pod", m.label, "Actions"], rows.map((r, idx) => {
+        const val = Number(r[m.field] || 0);
+        const pct = Math.min(100, Math.round((val / maxVal) * 100));
+        const podRef = { namespace: r.namespace, name: r.pod };
+        return [
+          el("span", { class: "mono", style: "color:var(--muted)", text: String(idx + 1) }),
+          cellPillMono(r.namespace),
+          cellMono(r.pod, true),
+          el("div", { style: "min-width:160px" },
+            el("div", { class: "mono", style: "font-size:12px;margin-bottom:3px", text: `${val} ${m.unit}` }),
+            el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
+              el("div", { style: `height:100%;width:${pct}%;background:${m.color}` })),
+          ),
+          pageActions(btnSm("Inspect + Charts", () => openLivePodDetailModal(podRef)), btnSm("Logs", () => openLivePodLogsModal(podRef))),
+        ];
+      })));
+    }
+    paintTop();
+    topCard.style.display = "";
+    topCard.appendChild(cardHeader("Live SRE Top-Consumers Leaderboard (kubectl top)", "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01.", pageActions(tabsEl, btnSm("Export CSV", () => {
+      const m = modes.find((x) => x.id === activeMode) || modes[0];
+      downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]]));
+    }))));
+    topCard.appendChild(bodyEl);
+  }).catch(() => {});
+}
+
+function _renderOverviewQuotasAndLaunchers(container) {
   const u = (state.quota && state.quota.used) || {};
   const l = (state.quota && state.quota.limits) || {};
   const pendingAppr = state.approvals.filter((a) => a.status === "pending").length;
   const frozen = state.freeze && state.freeze.frozen;
 
-  container.appendChild(pageHeader(
-    `${state.org} / ${state.project}`,
-    t("overviewDesc"),
-    "overview",
-    [
-      btn(t("refresh"), async () => { try { await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }),
-      (state.me && state.me.live_k8s)
-        ? btn("Diagnostics Hub (Shift+D)", openDiagnosticsHubModal, "btn btn-primary")
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("8-Domain Score", openPlatformScorecardModal)
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Release Pre-Flight", openReleasePreflightModal)
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Sovereignty Grade", openSovereigntyScorecardModal)
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Golden Signals", async () => {
-              const gSlot = cardSub("Querying live Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation)…");
-              openModal("Swirl Cloud — Live SRE Four Golden Signals", gSlot, [
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/observability/golden-signals");
-                const sg = res.signals || {};
-                const lat = sg.latency || {};
-                const trf = sg.traffic || {};
-                const err = sg.errors || {};
-                const sat = sg.saturation || {};
-                gSlot.textContent = "";
-                gSlot.appendChild(kpiGrid(kpiCard("1. Latency (Edge P95)", lat.traefikP95Ms != null ? `${lat.traefikP95Ms} ms` : "—", `P50 ${lat.traefikP50Ms ?? "—"} ms · P99 ${lat.traefikP99Ms ?? "—"} ms`), kpiCard("2. Traffic (5m RPS)", `${trf.traefikRps5m ?? 0} req/s`, "Traefik HTTPS edge throughput"), kpiCard("3. Errors (5xx Rate)", `${err.error5xxPct ?? 0}%`, `4xx: ${err.error4xxRps ?? 0}/s · ${err.firingAlerts || 0} firing alerts`), kpiCard("4. Saturation (Host)", `CPU ${sat.hostCpuPct ?? "—"}% · RAM ${sat.hostRamPct ?? "—"}%`, `Disk ${sat.rootDiskPct ?? "—"}% · PG Pool ${sat.postgresPoolPct ?? "—"}%`)));
-              } catch (e) {
-                gSlot.textContent = "";
-                gSlot.appendChild(renderActionableError(e));
-              }
-            })
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Platform Scorecard", async () => {
-              const pSlot = cardSub("Evaluating 6-dimension Executive Platform Health & Maturity Scorecard…");
-              let cachedMd = "";
-              openModal("Swirl Cloud — Executive Platform Scorecard", pSlot, [
-                btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-platform-scorecard.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
-                btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/platform/scorecard");
-                cachedMd = res.markdown || "";
-                const dims = res.dimensions || [];
-                pSlot.textContent = "";
-                pSlot.appendChild(kpiRow(kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
-                  kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`),
-                ));
-                pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [
-                  cellStrong(d.name),
-                  el("span", { class: `pill ${d.score >= 90 ? "pill-ok" : (d.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${d.score} / 100` }),
-                  cellMonoMd(d.detail),
-                ])));
-              } catch (e) {
-                pSlot.textContent = "";
-                pSlot.appendChild(renderActionableError(e));
-              }
-            })
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Shift Handover", async () => {
-              const hSlot = cardSub("Compiling SHA-256 SRE On-Call Shift Handover Brief…");
-              let cachedMd = "";
-              openModal("Swirl Cloud — SRE On-Call Shift Handover Brief", hSlot, [
-                btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }, "btn btn-sm btn-primary"),
-                btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-sre-handover.md", cachedMd, "text/markdown"); }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/sre/handover");
-                cachedMd = res.markdown || "";
-                const smH = res.summary || {};
-                hSlot.textContent = "";
-                hSlot.appendChild(kpiRow(kpiCard("Firing Alerts", String(smH.firingAlerts || 0), "Active Prometheus alerts"),
-                  kpiCard("Fleet Rollouts", `${smH.rolloutsReadyPct ?? 100}%`, `${smH.stalledRollouts || 0} stalled`),
-                  kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`),
-                ));
-                hSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
-              } catch (e) {
-                hSlot.textContent = "";
-                hSlot.appendChild(renderActionableError(e));
-              }
-            })
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Executive Report", openExecutiveReportModal)
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Export Diagnostics", downloadLiveDiagnosticsSnapshot)
-        : null,
-      (state.me && state.me.live_k8s)
-        ? btn("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-primary")
-        : btn(t("newResource"), () => openCreateView("vm"), "btn btn-primary"),
-    ],
-  ));
-
-  // Enterprise Live Platform Command Center (shown prominently at top whenever live backends are active)
-  const me = state.me || {};
-  if (me.live_k8s || me.live_vault || me.live_keycloak || me.live_gitlab) {
-    const liveKpiSlot = el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-      kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
-      kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
-      kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"),
-      kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
-      kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
-      kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
-    );
-    const liveHero = el("div", { class: "card", style: "margin-bottom:16px" },
-      cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
-          btnSm("Incident Triage", openLiveIncidentTriageModal),
-          buildAutoRefreshControl(),
-          cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
-          cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
-          cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
-          cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
-        )),
-      liveKpiSlot,
-      el("div", { class: "grid-3" }, [
-        { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
-        { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
-        { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
-        { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
-        { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
-        { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
-      ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
-        el("div", { class: "choice-title" }, el("span", { text: c.title }), cellPill(c.tag, "ok")),
-        el("div", { class: "choice-desc", text: c.desc }),
-      ))),
-    );
-    container.appendChild(liveHero);
-
-    // Live Prometheus Time-Series Telemetry Trends (1h / 6h / 24h / 7d)
-    const trendsCard = el("div", { class: "card", style: "margin-bottom:16px" });
-    const trendsGrid = el("div", { class: "grid-3" }, cardSub("Loading live Prometheus time-series…"));
-    state.trendWindow = state.trendWindow || "6h";
-    const winBtns = el("div", { class: "page-actions" });
-    async function loadTrends(win) {
-      state.trendWindow = win;
-      winBtns.textContent = "";
-      for (const wopt of ["1h", "6h", "24h", "7d"]) {
-        winBtns.appendChild(el("button", {
-          class: `filter-pill${state.trendWindow === wopt ? " active" : ""}`,
-          type: "button",
-          text: wopt,
-          onclick: () => loadTrends(wopt),
-        }));
-      }
-      const tr = await apiGet(`/v1/live/metrics/trends?window=${encodeURIComponent(win)}`).catch(() => ({ available: false, series: [] }));
-      trendsGrid.textContent = "";
-      if (!tr || !tr.available || !(tr.series || []).length) {
-        trendsCard.style.display = "none";
-        return;
-      }
-      trendsCard.style.display = "";
-      for (const s of tr.series) {
-        trendsGrid.appendChild(renderTrendChartCard(s));
-      }
-    }
-    trendsCard.appendChild(cardHeader("Live Cluster Telemetry Trends (Prometheus Time-Series)", "Real-time CPU, memory, Traefik ingress RPS, synthetic probe latency, network throughput, and NVMe disk utilization.", winBtns));
-    trendsCard.appendChild(trendsGrid);
-    container.appendChild(trendsCard);
-    loadTrends(state.trendWindow);
-
-    const topCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
-    container.appendChild(topCard);
-    apiGet("/v1/live/metrics/top?limit=8").then((topData) => {
-      if (!topData || !topData.available) return;
-      const modes = [
-        { id: "topCpu", label: "Top CPU", field: "cpuMillicores", unit: "m", color: "#6a33a6" },
-        { id: "topMemory", label: "Top Memory", field: "memoryMiB", unit: "MiB", color: "#e8650f" },
-        { id: "topNetwork", label: "Top Network", field: "networkKiBs", unit: "KiB/s", color: "#16a34a" },
-        { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
-      ];
-      let activeMode = "topCpu";
-      const tabsEl = el("div", { class: "filter-pills" });
-      const bodyEl = el("div");
-      function paintTop() {
-        const m = modes.find((x) => x.id === activeMode) || modes[0];
-        tabsEl.textContent = "";
-        for (const opt of modes) {
-          const cnt = (topData[opt.id] || []).length;
-          tabsEl.appendChild(el("button", {
-            class: `filter-pill${activeMode === opt.id ? " active" : ""}`,
-            type: "button",
-            text: `${opt.label} (${cnt})`,
-            onclick: () => { activeMode = opt.id; paintTop(); },
-          }));
-        }
-        const rows = topData[m.id] || [];
-        const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0)));
-        bodyEl.textContent = "";
-        if (!rows.length) {
-          bodyEl.appendChild(cardSub(`No pods reported for ${m.label}.`));
-          return;
-        }
-        bodyEl.appendChild(buildTable(["#", "Namespace", "Pod", m.label, "Actions"], rows.map((r, idx) => {
-          const val = Number(r[m.field] || 0);
-          const pct = Math.min(100, Math.round((val / maxVal) * 100));
-          const podRef = { namespace: r.namespace, name: r.pod };
-          return [
-            el("span", { class: "mono", style: "color:var(--muted)", text: String(idx + 1) }),
-            cellPillMono(r.namespace),
-            cellMono(r.pod, true),
-            el("div", { style: "min-width:160px" },
-              el("div", { class: "mono", style: "font-size:12px;margin-bottom:3px", text: `${val} ${m.unit}` }),
-              el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
-                el("div", { style: `height:100%;width:${pct}%;background:${m.color}` }),
-              ),
-            ),
-            pageActions(btnSm("Inspect + Charts", () => openLivePodDetailModal(podRef)), btnSm("Logs", () => openLivePodLogsModal(podRef))),
-          ];
-        })));
-      }
-      paintTop();
-      topCard.style.display = "";
-      topCard.appendChild(cardHeader("Live SRE Top-Consumers Leaderboard (kubectl top)", "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01.", pageActions(tabsEl, btnSm("Export CSV", () => {
-              const m = modes.find((x) => x.id === activeMode) || modes[0];
-              downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]]));
-            }))));
-      topCard.appendChild(bodyEl);
-    }).catch(() => {});
-
-    Promise.all([
-      apiGet("/v1/live/cluster/summary").catch(() => null),
-      apiGet("/v1/live/capacity").catch(() => null),
-      apiGet("/v1/live/datastores").catch(() => null),
-      apiGet("/v1/live/argocd/applications").catch(() => null),
-      apiGet("/v1/live/alerts").catch(() => null),
-      apiGet("/v1/compliance/live").catch(() => null),
-      apiGet("/v1/live/metering").catch(() => null),
-    ]).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
-      liveKpiSlot.textContent = "";
-      const nodes = (sum && sum.nodes) || [];
-      const readyNodes = nodes.filter((n) => n.ready).length;
-      const esList = Array.isArray(sum && sum.externalSecrets) ? sum.externalSecrets : [];
-      const esReady = esList.filter((x) => x.ready).length;
-      const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.counts && sum.counts.podsRunning) || 0;
-      liveKpiSlot.appendChild(kpiCard(
-        "Live Cluster",
-        `${readyNodes}/${nodes.length || 1} Ready`,
-        `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`,
-      ));
-
-      const ct = (capRes && capRes.available && capRes.totals) || null;
-      liveKpiSlot.appendChild(kpiCard(
-        "Server Headroom",
-        ct ? `${ct.cpuRequestPct}% CPU · ${ct.memoryRequestPct}% RAM` : "—",
-        ct ? `${ct.activePods}/${ct.allocatablePods} pods · ${ct.headroomStatus}` : "Node capacity budget",
-      ));
-
-      const dsm = (dsRes && dsRes.available && dsRes.summary) || null;
-      liveKpiSlot.appendChild(kpiCard(
-        "Datastores & Storage",
-        dsm ? `${dsm.servicesHealthy}/${dsm.servicesTotal} UP` : "—",
-        dsm ? `LH ${dsm.longhornHealthy}/${dsm.longhornVolumes} · ${dsm.longhornDiskUsedGiB}/${dsm.longhornDiskCapacityGiB} GiB` : "PG · Redis · Kafka · Longhorn",
-      ));
-
-      const apps = (argoRes && argoRes.applications) || [];
-      const healthyApps = apps.filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length;
-      const alSum = (alertsRes && alertsRes.available && alertsRes.summary) || null;
-      const alertMeta = alSum
-        ? `${alSum.critical || 0} critical · ${alSum.firing || 0} firing (${alSum.totalRules || 0} rules)`
-        : "Prometheus alerts";
-      liveKpiSlot.appendChild(kpiCard(
-        "Argo CD & Alerts",
-        apps.length ? `${healthyApps}/${apps.length} Synced` : "—",
-        alertMeta,
-      ));
-
-      const chkMap = (comp && comp.checks) || {};
-      const chkVals = Object.values(chkMap);
-      const chkPass = chkVals.filter((v) => v === 2).length;
-      const isoPct = comp && comp.frameworks && comp.frameworks.iso27001 ? Math.round((comp.frameworks.iso27001.passing_ratio || 0) * 100) : null;
-      liveKpiSlot.appendChild(kpiCard(
-        "Live Compliance",
-        chkVals.length ? `${chkPass}/${chkVals.length} Pass` : "—",
-        isoPct !== null ? `ISO 27001: ${isoPct}% passing` : "9 EU frameworks monitored",
-      ));
-
-      const mt = (met && met.available && met.totals) ? met.totals : null;
-      liveKpiSlot.appendChild(kpiCard(
-        "Live Monthly Metering",
-        mt ? formatEur(mt.estimatedMonthlyEur) : "—",
-        mt ? `${mt.cpuCores} vCPU · ${mt.memoryGiB} GiB · ${mt.storageGiB} GiB` : "Prometheus metering",
-      ));
-    });
-  }
-
-  container.appendChild(kpiGrid(el("div", { class: "kpi-card" },
+  container.appendChild(kpiGrid(
+    el("div", { class: "kpi-card" },
       el("div", { class: "kpi-label", text: "Active Resources" }),
       el("div", { class: "kpi-value", text: String(state.resources.length) }),
       el("div", { class: "kpi-meta", text: `Limit: ${l.resources ?? "—"} · Recycle Bin: ${state.deletedResources.length}` }),
       meter(u.resources || 0, l.resources || 1),
-    ), el("div", { class: "kpi-card" },
+    ),
+    el("div", { class: "kpi-card" },
       el("div", { class: "kpi-label", text: "Fixed Monthly Commitment" }),
       el("div", { class: "kpi-value", text: formatEur(u.monthly_eur || 0) }),
       el("div", { class: "kpi-meta", text: `Ceiling: ${formatEur(l.monthly_ceiling_eur || 0)}` }),
       meter(u.monthly_eur || 0, l.monthly_ceiling_eur || 1),
-    ), el("div", { class: "kpi-card" },
+    ),
+    el("div", { class: "kpi-card" },
       el("div", { class: "kpi-label", text: "Compute Headroom" }),
       el("div", { class: "kpi-value", text: `${u.vcpu ?? 0} / ${l.vcpu ?? 0} vCPU` }),
       el("div", { class: "kpi-meta", text: `RAM: ${u.memory_mib ?? 0} / ${l.memory_mib ?? 0} MiB · Vol: ${u.volume_gib ?? 0}/${l.volume_gib ?? 0} GiB` }),
       meter(u.vcpu || 0, l.vcpu || 1),
-    ), el("div", { class: "kpi-card" },
+    ),
+    el("div", { class: "kpi-card" },
       el("div", { class: "kpi-label", text: "Governance & Guardrails" }),
       el("div", { class: "kpi-value", style: "font-size:18px;display:flex;gap:6px;align-items:center" },
         statusPill(frozen ? "frozen" : "open"),
         el("span", { style: "font-size:13px;font-weight:600;color:var(--muted)", text: `${pendingAppr} pending approvals` }),
       ),
       el("div", { class: "kpi-meta", text: "RBAC · Fixed EUR Lock · Audit Trail active" }),
-    )));
+    ),
+  ));
 
-  // Quick launchers
   const launchers = RESOURCE_CATALOG.filter((r) => ["vm", "network", "postgres", "kubernetes", "bucket"].includes(r.kind));
-  container.appendChild(cardBox(cardHeader("Quick Launch", "Pick a building block to preview its fixed EUR/mo cost and IaC output before ordering."), el("div", { class: "grid-3" }, launchers.map((r) =>
+  container.appendChild(cardBox(
+    cardHeader("Quick Launch", "Pick a building block to preview its fixed EUR/mo cost and IaC output before ordering."),
+    el("div", { class: "grid-3" }, launchers.map((r) =>
       el("button", { class: "launcher-card", type: "button", onclick: () => openCreateView(r.kind) },
         el("div", { class: "choice-title" }, el("span", { text: loc(r.name) }), cellPill(r.icon)),
         el("div", { class: "choice-desc", text: loc(r.desc) }),
-      )
-    ))));
+      ),
+    )),
+  ));
 
-  // Recent resources + activity
   const twoCol = el("div", { class: "grid-2" });
   const resCard = cardBox(cardHeader("Project Resources", null, btnSm("View All", () => navigate("resources"))));
   if (!state.resources.length) {
     resCard.appendChild(el("div", { class: "empty-state" },
       el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
       el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
-      el("button", { class: "btn btn-primary btn-sm", type: "button", text: t("newResource"), onclick: () => openCreateView("vm") }),
+      btnSm(t("newResource"), () => openCreateView("vm"), "btn btn-primary btn-sm"),
     ));
   } else {
     resCard.appendChild(buildTable(["Name", "Kind", "Size", "State", perMonthLabel()],
@@ -485,38 +412,39 @@ function renderOverview(container) {
       { onRowClick: (r) => openResourceDrawer(r) },
     ));
   }
-  twoCol.appendChild(resCard);
-
-  const actCard = cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))));
   const actBody = el("div", { text: t("loading") });
-  actCard.appendChild(actBody);
-  twoCol.appendChild(actCard);
+  twoCol.append(resCard, cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))), actBody));
   container.appendChild(twoCol);
 
-  // Guided 10-Minute First Steps Checklist
-  const hasVpc = state.resources.some((r) => r.kind === "network");
-  const hasWorkload = state.resources.some((r) => ["vm", "postgres", "kubernetes", "valkey", "clickhouse"].includes(r.kind));
-  const hasStorage = state.resources.some((r) => ["bucket", "volume"].includes(r.kind));
-  const hasCustomCeil = Boolean(state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur);
+  apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
+    actBody.textContent = "";
+    const items = ev.items || [];
+    actBody.appendChild(items.length
+      ? buildTable(["Time", "Actor", "Action", "Result"], items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)]))
+      : el("div", { class: "empty-state", text: "No project events yet." }));
+  }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
+}
+
+function _renderOverviewChecklistAndObs(container) {
   const steps = [
-    { done: hasVpc, label: "Create an isolated Private VPC (Kube-OVN)", action: "Launch VPC", run: () => openCreateView("network") },
-    { done: hasWorkload, label: "Provision a VM, Managed PostgreSQL, or Kamaji K8s cluster", action: "Launch Workload", run: () => openCreateView("vm") },
-    { done: hasStorage, label: "Attach encrypted Block Storage or S3 Object Bucket", action: "Open S3 Studio", run: () => navigate("storage-drains") },
-    { done: hasCustomCeil, label: "Verify fixed EUR quotas, FOCUS 1.0 export & Office-Hours savings", action: "Open FinOps", run: () => navigate("finops") },
+    { done: state.resources.some((r) => r.kind === "network"), label: "Create an isolated Private VPC (Kube-OVN)", action: "Launch VPC", run: () => openCreateView("network") },
+    { done: state.resources.some((r) => ["vm", "postgres", "kubernetes", "valkey", "clickhouse"].includes(r.kind)), label: "Provision a VM, Managed PostgreSQL, or Kamaji K8s cluster", action: "Launch Workload", run: () => openCreateView("vm") },
+    { done: state.resources.some((r) => ["bucket", "volume"].includes(r.kind)), label: "Attach encrypted Block Storage or S3 Object Bucket", action: "Open S3 Studio", run: () => navigate("storage-drains") },
+    { done: Boolean(state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur), label: "Verify fixed EUR quotas, FOCUS 1.0 export & Office-Hours savings", action: "Open FinOps", run: () => navigate("finops") },
     { done: false, label: "Review live cluster compliance proof (NIS2 / ISO 27001 / DORA)", action: "Open Compliance", run: () => navigate("compliance") },
   ];
   const doneCnt = steps.filter((s) => s.done).length;
-  container.appendChild(cardBox(cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })), meter(doneCnt, steps.length), el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:12px" }, steps.map((s) =>
+  container.appendChild(cardBox(
+    cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })),
+    meter(doneCnt, steps.length),
+    el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:12px" }, steps.map((s) =>
       el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
-        el("div", { class: "check-row" },
-          cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"),
-          el("span", { text: s.label }),
-        ),
+        el("div", { class: "check-row" }, cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), el("span", { text: s.label })),
         btnSm(s.action, s.run),
-      )
-    ))));
+      ),
+    )),
+  ));
 
-  // Live Cluster Telemetry & Zero-CDN SVG Sparklines
   const obsSlot = el("div");
   container.appendChild(obsSlot);
   const drawSpark = (series, stroke) => {
@@ -534,84 +462,96 @@ function renderOverview(container) {
     if (!obs || !obs.available) return;
     const alerts = obs.firing_alerts || [];
     const argoApps = obs.argocd_apps || [];
-    obsSlot.appendChild(cardBox(cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, el("span", { class: `pill ${obs.targets_down ? "pill-err" : "pill-ok"}`, text: `${obs.targets_up} targets up · ${obs.targets_down} down` })), el("div", { class: "kpi-grid", style: "margin-bottom:0" },
-        el("div", { class: "kpi-card" },
-          el("div", { class: "kpi-label", text: "Cluster CPU Load" }),
-          el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }),
-          drawSpark(obs.cpu_series, "#b9a1de"),
-        ),
-        el("div", { class: "kpi-card" },
-          el("div", { class: "kpi-label", text: "Cluster Memory Used" }),
-          el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }),
-          drawSpark(obs.memory_series, "#e8650f"),
-        ),
+    obsSlot.appendChild(cardBox(
+      cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, el("span", { class: `pill ${obs.targets_down ? "pill-err" : "pill-ok"}`, text: `${obs.targets_up} targets up · ${obs.targets_down} down` })),
+      el("div", { class: "kpi-grid", style: "margin-bottom:0" },
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), drawSpark(obs.cpu_series, "#b9a1de")),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), drawSpark(obs.memory_series, "#e8650f")),
         kpiCard("Firing Prometheus Alerts", String(alerts.length), alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear"),
-      ), argoApps.length ? el("div", { style: "margin-top:14px;padding-top:12px;border-top:1px solid var(--border)" },
+      ),
+      argoApps.length ? el("div", { style: "margin-top:14px;padding-top:12px;border-top:1px solid var(--border)" },
         el("div", { class: "kpi-label", style: "margin-bottom:8px", text: `Live Argo CD GitOps Applications (${argoApps.length})` }),
         pageActions(argoApps.map((app) => {
           const ok = app.sync_status === "Synced" && app.health_status === "Healthy";
           const warn = app.health_status === "Progressing";
-          return el("span", {
-            class: `pill ${ok ? "pill-ok" : warn ? "pill-warn" : "pill-err"}`,
-            title: `${app.sync_status} / ${app.health_status}`,
-            text: `${app.name}: ${app.sync_status} · ${app.health_status}`,
-          });
+          return el("span", { class: `pill ${ok ? "pill-ok" : warn ? "pill-warn" : "pill-err"}`, title: `${app.sync_status} / ${app.health_status}`, text: `${app.name}: ${app.sync_status} · ${app.health_status}` });
         })),
-      ) : null));
+      ) : null,
+    ));
   }).catch(() => {});
+}
 
-  apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
-    actBody.textContent = "";
-    const items = ev.items || [];
-    if (!items.length) {
-      actBody.appendChild(el("div", { class: "empty-state", text: "No project events yet." }));
-    } else {
-      actBody.appendChild(buildTable(["Time", "Actor", "Action", "Result"],
-        items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)])));
-    }
-  }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
-
-  // Unified Ubicloud & Cozystack Cloud Parity Launchpad (direct links to every module & engine)
+function _renderOverviewParityHub(container) {
   const capMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
   const liveReadyCnt = Object.values(capMap).filter((v) => v && v.available).length;
   const totalCapCnt = Object.keys(capMap).length || 17;
   const tofuSnippet = `terraform {\n  required_providers {\n    swirlcloud = { source = "registry.opentofu.org/swirl-cloud/swirlcloud", version = "~> 0.1" }\n  }\n}\nprovider "swirlcloud" {\n  endpoint = "${window.location ? window.location.origin : "https://console.example.eu"}/v1"\n  org      = "${state.org}"\n  project  = "${state.project}"\n}`;
-  container.appendChild(cardMt(cardHeader("Cloud IaaS & PaaS Parity Hub (Ubicloud + Cozystack)", `Live driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "kubectl"} · ${liveReadyCnt}/${totalCapCnt} resource kinds ready · direct links to every compute, DBaaS, K8s, S3, LB, AI, RAG & IaC module.`, pageActions(btnSm("Sync Live State", async () => {
-            try {
-              const s = await apiRequest("POST", "/sync/run", {});
-              toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok");
-              await refreshCoreData();
-              renderView();
-            } catch (e) { toast(String(e.message || e), "err"); }
-          }), btnSm("OpenTofu Provider HCL", () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", el("div", null,
-            el("div", { class: "callout ok", style: "margin-bottom:8px", text: "Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities." }),
-            codeBox(tofuSnippet),
-          ), [
-            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy HCL", onclick: () => copyText(tofuSnippet, "OpenTofu provider HCL") }),
-            btn(t("close"), closeModal),
-          ])))), el("div", { class: "page-actions", style: "flex-wrap:wrap;gap:8px" },
-      btnSm("+ KVM VM", () => openCreateView("vm"), "btn btn-sm btn-primary"),
-      btnSm("+ Managed K8s (Kamaji)", () => openCreateView("kubernetes"), "btn btn-sm btn-primary"),
-      btnSm("+ PostgreSQL (CNPG)", () => openCreateView("postgres")),
-      btnSm("+ MariaDB", () => openCreateView("mariadb")),
-      btnSm("+ ClickHouse", () => openCreateView("clickhouse")),
-      btnSm("+ Valkey", () => openCreateView("valkey")),
-      btnSm("+ Kafka", () => openCreateView("kafka")),
-      btnSm("+ RabbitMQ", () => openCreateView("rabbitmq")),
-      btnSm("+ NATS", () => openCreateView("nats")),
-      btnSm("+ OpenSearch", () => openCreateView("opensearch")),
-      btnSm("+ Qdrant Vector DB", () => openCreateView("qdrant")),
-      btnSm("+ FerretDB (MongoDB)", () => openCreateView("ferretdb")),
-      btnSm("+ L4/L7 HTTPS LB", () => openCreateView("loadbalancer")),
-      btnSm("+ Dual-Stack VPC", () => openCreateView("network")),
-      btnSm("+ Floating IP", () => openCreateView("public_ip")),
-      btnSm("+ S3 Bucket (COSI)", () => openCreateView("bucket")),
+  const createKinds = [
+    ["+ KVM VM", "vm", "btn btn-sm btn-primary"], ["+ Managed K8s (Kamaji)", "kubernetes", "btn btn-sm btn-primary"],
+    ["+ PostgreSQL (CNPG)", "postgres"], ["+ MariaDB", "mariadb"], ["+ ClickHouse", "clickhouse"], ["+ Valkey", "valkey"],
+    ["+ Kafka", "kafka"], ["+ RabbitMQ", "rabbitmq"], ["+ NATS", "nats"], ["+ OpenSearch", "opensearch"],
+    ["+ Qdrant Vector DB", "qdrant"], ["+ FerretDB (MongoDB)", "ferretdb"], ["+ L4/L7 HTTPS LB", "loadbalancer"],
+    ["+ Dual-Stack VPC", "network"], ["+ Floating IP", "public_ip"], ["+ S3 Bucket (COSI)", "bucket"],
+  ];
+  container.appendChild(cardMt(
+    cardHeader("Cloud IaaS & PaaS Parity Hub (Ubicloud + Cozystack)", `Live driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "kubectl"} · ${liveReadyCnt}/${totalCapCnt} resource kinds ready · direct links to every compute, DBaaS, K8s, S3, LB, AI, RAG & IaC module.`, pageActions(
+      btnSm("Sync Live State", async () => {
+        try {
+          const s = await apiRequest("POST", "/sync/run", {});
+          toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok");
+          await refreshCoreData();
+          renderView();
+        } catch (e) { toast(String(e.message || e), "err"); }
+      }),
+      btnSm("OpenTofu Provider HCL", () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", el("div", null,
+        el("div", { class: "callout ok", style: "margin-bottom:8px", text: "Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities." }),
+        codeBox(tofuSnippet),
+      ), [
+        btnSm("Copy HCL", () => copyText(tofuSnippet, "OpenTofu provider HCL"), "btn btn-sm btn-primary"),
+        btn(t("close"), closeModal),
+      ])),
+    )),
+    el("div", { class: "page-actions", style: "flex-wrap:wrap;gap:8px" },
+      ...createKinds.map(([label, kind, cls]) => btnSm(label, () => openCreateView(kind), cls)),
       btnSm("S3 & SeaweedFS", () => navigate("storage-drains")),
       btnSm("CI Runners & Cache", () => { state.devTab = "runners"; navigate("dev-studio"); }),
       btnSm("AI Playground & RAG", () => navigate("ai-hub")),
       btnSm("Catalog Packages", () => navigate("apps")),
       btnSm("Hosts & Multi-Node", () => navigate("hosts")),
-    )));
+    ),
+  ));
+}
+
+function renderOverview(container) {
+  const me = state.me || {};
+  const liveK8s = Boolean(me.live_k8s);
+  container.appendChild(pageHeader(
+    `${state.org} / ${state.project}`,
+    t("overviewDesc"),
+    "overview",
+    [
+      btn(t("refresh"), async () => { try { await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }),
+      liveK8s ? btn("Diagnostics Hub (Shift+D)", openDiagnosticsHubModal, "btn btn-primary") : null,
+      liveK8s ? btn("8-Domain Score", openPlatformScorecardModal) : null,
+      liveK8s ? btn("Release Pre-Flight", openReleasePreflightModal) : null,
+      liveK8s ? btn("Sovereignty Grade", openSovereigntyScorecardModal) : null,
+      liveK8s ? btn("Golden Signals", _openOverviewGoldenSignalsModal) : null,
+      liveK8s ? btn("Platform Scorecard", _openOverviewScorecardModal) : null,
+      liveK8s ? btn("Shift Handover", _openOverviewHandoverModal) : null,
+      liveK8s ? btn("Executive Report", openExecutiveReportModal) : null,
+      liveK8s ? btn("Export Diagnostics", downloadLiveDiagnosticsSnapshot) : null,
+      liveK8s
+        ? btn("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-primary")
+        : btn(t("newResource"), () => openCreateView("vm"), "btn btn-primary"),
+    ],
+  ));
+  if (me.live_k8s || me.live_vault || me.live_keycloak || me.live_gitlab) {
+    _renderOverviewLiveHero(container, me);
+    _renderOverviewLiveTrendsAndTop(container);
+  }
+  _renderOverviewQuotasAndLaunchers(container);
+  _renderOverviewChecklistAndObs(container);
+  _renderOverviewParityHub(container);
 }
 
 function renderCreatePanel(parent) {
