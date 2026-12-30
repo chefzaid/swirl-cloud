@@ -1214,12 +1214,8 @@ def _obs_slo(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _inc_postmortem(ctx, self, parsed):
+def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[list[dict], int, int, int, int]:
     plane, k8s_client = ctx.plane, ctx.k8s_client
-    hours = max(1, min(168, int(parse_qs(parsed.query).get("hours", ["24"])[0] or "24")))
-    now_dt = datetime.now(timezone.utc)
-    cutoff_ts = now_dt.timestamp() - (hours * 3600)
-    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     timeline = []
 
     def _in_win(iso_s: str) -> bool:
@@ -1274,7 +1270,10 @@ def _inc_postmortem(ctx, self, parsed):
     except Exception:
         pass
     timeline.sort(key=lambda x: x["timestamp"], reverse=True)
-    timeline = timeline[:120]
+    return timeline[:120], warn_cnt, oom_cnt, dep_cnt, aud_cnt
+
+
+def _render_postmortem_markdown(hours: int, now_iso: str, timeline: list[dict], warn_cnt: int, oom_cnt: int, dep_cnt: int, aud_cnt: int) -> str:
     md_rows = [
         f"# Swirl Cloud — {hours}h Incident Post-Mortem & Operations Timeline",
         f"_Generated {now_iso} · Window: last {hours} hour(s)_", "", "## Window Summary",
@@ -1291,10 +1290,21 @@ def _inc_postmortem(ctx, self, parsed):
         "- [ ] Mitigating alert rule / SLO threshold reviewed",
         "- [ ] Corrective GitOps PR merged and synced across environments",
     ]
+    return "\n".join(md_rows) + "\n"
+
+
+def _inc_postmortem(ctx, self, parsed):
+    hours = max(1, min(168, int(parse_qs(parsed.query).get("hours", ["24"])[0] or "24")))
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    timeline, warn_cnt, oom_cnt, dep_cnt, aud_cnt = _collect_postmortem_timeline(
+        ctx, now_dt.timestamp() - (hours * 3600), now_iso
+    )
     return self._send(200, {
         "available": True, "generatedAt": now_iso, "windowHours": hours,
         "summary": {"eventsTotal": len(timeline), "k8sWarnings": warn_cnt, "oomKills": oom_cnt, "argocdDeployments": dep_cnt, "operatorMutations": aud_cnt},
-        "timeline": timeline, "markdown": "\n".join(md_rows) + "\n",
+        "timeline": timeline,
+        "markdown": _render_postmortem_markdown(hours, now_iso, timeline, warn_cnt, oom_cnt, dep_cnt, aud_cnt),
     })
 
 
