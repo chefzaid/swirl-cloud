@@ -1995,6 +1995,78 @@ class WorkloadsMixin:
             "pods": pods_out,
         })
 
+    @staticmethod
+    def _extract_deployment_env_keys(dep_obj: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+        tpl_spec = ((dep_obj.get("spec") or {}).get("template") or {}).get("spec") or {}
+        containers_out = []
+        flat_map: dict[str, dict[str, Any]] = {}
+        for kind_key, is_init in (("containers", False), ("initContainers", True)):
+            for c in (tpl_spec.get(kind_key) or []):
+                cname = str(c.get("name") or "")
+                entries = []
+                for e in (c.get("env") or []):
+                    ename = str(e.get("name") or "")
+                    vf = e.get("valueFrom") or {}
+                    if "secretKeyRef" in vf:
+                        ref = vf["secretKeyRef"] or {}
+                        src, rname, rkey, opt = "secretKeyRef", str(ref.get("name") or ""), str(ref.get("key") or ""), bool(ref.get("optional"))
+                    elif "configMapKeyRef" in vf:
+                        ref = vf["configMapKeyRef"] or {}
+                        src, rname, rkey, opt = "configMapKeyRef", str(ref.get("name") or ""), str(ref.get("key") or ""), bool(ref.get("optional"))
+                    elif "fieldRef" in vf:
+                        ref = vf["fieldRef"] or {}
+                        src, rname, rkey, opt = "fieldRef", "", str(ref.get("fieldPath") or ""), False
+                    elif "resourceFieldRef" in vf:
+                        ref = vf["resourceFieldRef"] or {}
+                        src, rname, rkey, opt = "resourceFieldRef", str(ref.get("containerName") or ""), str(ref.get("resource") or ""), False
+                    else:
+                        # Never return literal values (could accidentally contain non-secret tokens)
+                        src, rname, rkey, opt = "literal", "", "", False
+                    rec = {"name": ename, "source": src, "refName": rname, "refKey": rkey, "optional": opt}
+                    entries.append(rec)
+                    flat_map[f"{cname}:{ename}"] = rec
+                env_from = []
+                for ef in (c.get("envFrom") or []):
+                    for ref_key, src_label in (("secretRef", "envFrom:secretRef"), ("configMapRef", "envFrom:configMapRef")):
+                        if ref_key in ef:
+                            ref = ef[ref_key] or {}
+                            env_from.append({"source": src_label, "refName": str(ref.get("name") or ""), "prefix": str(ef.get("prefix") or ""), "optional": bool(ref.get("optional"))})
+                            break
+                entries.sort(key=lambda x: x["name"])
+                containers_out.append({
+                    "container": cname,
+                    "initContainer": is_init,
+                    "envCount": len(entries),
+                    "secretRefCount": sum(1 for x in entries if x["source"] == "secretKeyRef"),
+                    "configMapRefCount": sum(1 for x in entries if x["source"] == "configMapKeyRef"),
+                    "literalCount": sum(1 for x in entries if x["source"] == "literal"),
+                    "envFrom": env_from,
+                    "keys": entries,
+                })
+        return containers_out, flat_map
+
+    @staticmethod
+    def _diff_deployment_env_maps(
+        cns: str,
+        primary_map: dict[str, dict[str, Any]],
+        comp_map: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        only_primary = sorted(k for k in primary_map if k not in comp_map)
+        only_compare = sorted(k for k in comp_map if k not in primary_map)
+        src_changed = [
+            {"key": k, "primarySource": primary_map[k]["source"], "compareSource": comp_map[k]["source"]}
+            for k in sorted(set(primary_map) & set(comp_map))
+            if primary_map[k]["source"] != comp_map[k]["source"]
+        ]
+        return {
+            "compareNamespace": cns,
+            "found": True,
+            "inParity": not (only_primary or only_compare or src_changed),
+            "onlyInPrimary": only_primary,
+            "onlyInCompare": only_compare,
+            "sourceChanged": src_changed,
+        }
+
     def inspect_deployment_env_keys(
         self,
         namespace: str,
@@ -2010,60 +2082,8 @@ class WorkloadsMixin:
         if ns not in READABLE_NAMESPACES:
             raise LiveK8sError(f"Namespace {ns!r} is not readable by Console", status_code=403)
 
-        def _extract_keys(dep_obj: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-            tpl_spec = ((dep_obj.get("spec") or {}).get("template") or {}).get("spec") or {}
-            containers_out = []
-            flat_map: dict[str, dict[str, Any]] = {}
-            for kind_key, is_init in (("containers", False), ("initContainers", True)):
-                for c in (tpl_spec.get(kind_key) or []):
-                    cname = str(c.get("name") or "")
-                    entries = []
-                    for e in (c.get("env") or []):
-                        ename = str(e.get("name") or "")
-                        vf = e.get("valueFrom") or {}
-                        if "secretKeyRef" in vf:
-                            ref = vf["secretKeyRef"] or {}
-                            src, rname, rkey = "secretKeyRef", str(ref.get("name") or ""), str(ref.get("key") or "")
-                            opt = bool(ref.get("optional"))
-                        elif "configMapKeyRef" in vf:
-                            ref = vf["configMapKeyRef"] or {}
-                            src, rname, rkey = "configMapKeyRef", str(ref.get("name") or ""), str(ref.get("key") or "")
-                            opt = bool(ref.get("optional"))
-                        elif "fieldRef" in vf:
-                            ref = vf["fieldRef"] or {}
-                            src, rname, rkey, opt = "fieldRef", "", str(ref.get("fieldPath") or ""), False
-                        elif "resourceFieldRef" in vf:
-                            ref = vf["resourceFieldRef"] or {}
-                            src, rname, rkey, opt = "resourceFieldRef", str(ref.get("containerName") or ""), str(ref.get("resource") or ""), False
-                        else:
-                            # Never return literal values (could accidentally contain non-secret tokens)
-                            src, rname, rkey, opt = "literal", "", "", False
-                        rec = {"name": ename, "source": src, "refName": rname, "refKey": rkey, "optional": opt}
-                        entries.append(rec)
-                        flat_map[f"{cname}:{ename}"] = rec
-                    env_from = []
-                    for ef in (c.get("envFrom") or []):
-                        if "secretRef" in ef:
-                            ref = ef["secretRef"] or {}
-                            env_from.append({"source": "envFrom:secretRef", "refName": str(ref.get("name") or ""), "prefix": str(ef.get("prefix") or ""), "optional": bool(ref.get("optional"))})
-                        elif "configMapRef" in ef:
-                            ref = ef["configMapRef"] or {}
-                            env_from.append({"source": "envFrom:configMapRef", "refName": str(ref.get("name") or ""), "prefix": str(ef.get("prefix") or ""), "optional": bool(ref.get("optional"))})
-                    entries.sort(key=lambda x: x["name"])
-                    containers_out.append({
-                        "container": cname,
-                        "initContainer": is_init,
-                        "envCount": len(entries),
-                        "secretRefCount": sum(1 for x in entries if x["source"] == "secretKeyRef"),
-                        "configMapRefCount": sum(1 for x in entries if x["source"] == "configMapKeyRef"),
-                        "literalCount": sum(1 for x in entries if x["source"] == "literal"),
-                        "envFrom": env_from,
-                        "keys": entries,
-                    })
-            return containers_out, flat_map
-
         primary_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments/{dep}")
-        primary_containers, primary_map = _extract_keys(primary_raw)
+        primary_containers, primary_map = self._extract_deployment_env_keys(primary_raw)
 
         diff_out = None
         if compare_namespace:
@@ -2072,26 +2092,8 @@ class WorkloadsMixin:
                 raise LiveK8sError(f"Compare namespace {cns!r} is not readable by Console", status_code=403)
             try:
                 comp_raw = self._request("GET", f"/apis/apps/v1/namespaces/{cns}/deployments/{dep}")
-                _, comp_map = _extract_keys(comp_raw)
-                only_primary = sorted(k for k in primary_map if k not in comp_map)
-                only_compare = sorted(k for k in comp_map if k not in primary_map)
-                src_changed = []
-                for k in sorted(set(primary_map) & set(comp_map)):
-                    p_rec, c_rec = primary_map[k], comp_map[k]
-                    if p_rec["source"] != c_rec["source"]:
-                        src_changed.append({
-                            "key": k,
-                            "primarySource": p_rec["source"],
-                            "compareSource": c_rec["source"],
-                        })
-                diff_out = {
-                    "compareNamespace": cns,
-                    "found": True,
-                    "inParity": not (only_primary or only_compare or src_changed),
-                    "onlyInPrimary": only_primary,
-                    "onlyInCompare": only_compare,
-                    "sourceChanged": src_changed,
-                }
+                _, comp_map = self._extract_deployment_env_keys(comp_raw)
+                diff_out = self._diff_deployment_env_maps(cns, primary_map, comp_map)
             except LiveK8sError as exc:
                 diff_out = {"compareNamespace": cns, "found": False, "error": str(exc)}
 
