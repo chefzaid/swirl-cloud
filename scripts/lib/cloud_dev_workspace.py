@@ -9,29 +9,13 @@ idle shutdown so new developers are productive on day one without local setup.
 
 from __future__ import annotations
 
-import ipaddress
 import re
 from urllib.parse import urlparse
 
 import cloud_validation as cv
 
 _VAULT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}\Z")
-_DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
-_CLUSTER_PRIVATE_NETS = (
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("100.64.0.0/10"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("169.254.0.0/16"),
-    ipaddress.ip_network("127.0.0.0/8"),
-)
-_CLUSTER_PRIVATE_V6_NETS = (
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("::ffff:0:0/96"),
-    ipaddress.ip_network("64:ff9b::/96"),
-)
+_DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 
 DEFAULT_IMAGE = "ghcr.io/swirl-cloud/code-server:4.96.2@sha256:0000000000000000000000000000000000000000000000000000000000008443"
 
@@ -51,24 +35,7 @@ def _slug(value: str, label: str) -> str:
 
 
 def _validate_workspace_egress(allowed_egress_cidrs: list[str] | None) -> list[str]:
-    if allowed_egress_cidrs is not None and not isinstance(allowed_egress_cidrs, (list, tuple)):
-        raise DevWorkspaceError("allowed_egress_cidrs must be a list of CIDRs")
-    validated = []
-    for cidr in allowed_egress_cidrs or []:
-        try:
-            net = ipaddress.ip_network(str(cidr), strict=False)
-        except ValueError as exc:
-            raise DevWorkspaceError(f"Invalid egress CIDR {cidr!r}: {exc}") from None
-        if net.prefixlen <= 1:
-            raise DevWorkspaceError("Dev workspace egress allowlist may not use 0.0.0.0/0, ::/0, or /1 split-world CIDRs")
-        if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
-            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target loopback/link-local CIDR {cidr!r}")
-        if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):
-            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target internal cluster CIDR {cidr!r}")
-        if net.version == 6 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_V6_NETS):
-            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target internal IPv6 CIDR {cidr!r}")
-        validated.append(str(net))
-    return validated
+    return cv.validate_public_egress_cidrs(allowed_egress_cidrs, label="Dev workspace egress allowlist", error_cls=DevWorkspaceError)
 
 
 def _validate_workspace_vault_path(org: str, project: str, developer: str, vault_secret_path: str) -> str:
@@ -185,8 +152,7 @@ def compile_dev_workspace(
         raise DevWorkspaceError("repo_url must be a credential-free https:// URL")
     if isinstance(idle_timeout_minutes, bool) or not (5 <= int(idle_timeout_minutes) <= 480):
         raise DevWorkspaceError("idle_timeout_minutes must be between 5 and 480")
-    if not isinstance(image, str) or not _DIGEST_IMAGE_RE.fullmatch(image):
-        raise DevWorkspaceError("Workspace container image must be pinned by a valid 64-hex @sha256 digest without whitespace")
+    cv.validate_digest_image(image, label="Workspace container image", error_cls=DevWorkspaceError)
 
     storage_class = cv.validate_slug(storage_class, "storage_class", error_cls=DevWorkspaceError)
     validated_cidrs = _validate_workspace_egress(allowed_egress_cidrs)

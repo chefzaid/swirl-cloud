@@ -19,6 +19,22 @@ import urllib.parse
 
 BLOCKED_INTERNAL_SUFFIXES = (".svc", ".cluster.local", ".local", ".internal", ".localhost")
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
+CLUSTER_PRIVATE_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    _CGNAT_NET,
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+)
+CLUSTER_PRIVATE_V6_NETS = (
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("::ffff:0:0/96"),
+    ipaddress.ip_network("64:ff9b::/96"),
+)
 
 
 def utc_now_iso(now: datetime | None = None) -> str:
@@ -84,6 +100,45 @@ def validate_cidr(
         return ipaddress.ip_network(raw, strict=strict)
     except ValueError as exc:
         raise error_cls(f"Invalid {label} {raw!r}: {exc}") from exc
+
+
+def validate_digest_image(
+    image: object,
+    *,
+    label: str = "Container image",
+    error_cls: type[Exception] = ValueError,
+) -> str:
+    """Enforce a control-char/whitespace-free image reference pinned by a 64-hex @sha256 digest."""
+    if not isinstance(image, str) or not DIGEST_IMAGE_RE.fullmatch(image):
+        raise error_cls(f"{label} must be pinned by a valid 64-hex @sha256 digest without whitespace")
+    return image
+
+
+def validate_public_egress_cidrs(
+    cidrs: object,
+    *,
+    label: str = "Egress allowlist",
+    error_cls: type[Exception] = ValueError,
+) -> list[str]:
+    """Validate an egress CIDR allowlist, rejecting wildcards (/0, /1), loopback/link-local, and internal cluster CIDRs."""
+    if cidrs is not None and not isinstance(cidrs, (list, tuple)):
+        raise error_cls(f"{label} must be a list of CIDRs")
+    validated: list[str] = []
+    for raw in cidrs or []:
+        try:
+            net = ipaddress.ip_network(str(raw), strict=False)
+        except ValueError as exc:
+            raise error_cls(f"Invalid egress CIDR {raw!r}: {exc}") from None
+        if net.prefixlen <= 1:
+            raise error_cls(f"{label} may not use 0.0.0.0/0, ::/0, or /1 split-world CIDRs")
+        if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
+            raise error_cls(f"{label} may not target loopback/link-local CIDR {raw!r}")
+        if net.version == 4 and any(net.overlaps(priv) for priv in CLUSTER_PRIVATE_NETS):
+            raise error_cls(f"{label} may not target internal cluster CIDR {raw!r}")
+        if net.version == 6 and any(net.overlaps(priv) for priv in CLUSTER_PRIVATE_V6_NETS):
+            raise error_cls(f"{label} may not target internal IPv6 CIDR {raw!r}")
+        validated.append(str(net))
+    return validated
 
 
 def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
