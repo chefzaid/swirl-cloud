@@ -1101,6 +1101,36 @@ function openDiagnosticsHubModal(initialCat = "All") {
   setTimeout(() => searchInp.focus(), 20);
 }
 
+function _renderDeploymentErrorsBody(holder, res) {
+  const sm = res.summary || {};
+  const sigs = res.signatures || [];
+  holder.textContent = "";
+  holder.appendChild(kpiRow(kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
+    kpiCard("Fatal / Crash", String(sm.fatalCount || 0), "PANIC / OOM / CrashLoop"),
+    kpiCard("Errors", String(sm.errorCount || 0), "Exception / 5xx / Refused"),
+    kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`),
+  ));
+  if (!sigs.length) {
+    holder.appendChild(callout(`Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).`, "ok"));
+    return;
+  }
+  holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => {
+    const pillCls = s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted");
+    return [
+      el("span", { class: `pill ${pillCls}`, text: String(s.severity || "").toUpperCase() }),
+      cellMono(`${s.count}×`, true),
+      cellMonoSm(String((s.affectedPods || []).length)),
+      el("div", null,
+        el("div", { class: "mono", style: "font-size:12px;word-break:break-word", text: s.signature }),
+        el("details", { style: "margin-top:4px" },
+          el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
+          el("pre", { class: "code-box", style: "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word", text: s.sampleLine || "" }),
+        ),
+      ),
+    ];
+  })));
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -1119,33 +1149,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
       const url = `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/errors?tail=${encodeURIComponent(tailSel.value)}&previous=${prevCb.checked ? "true" : "false"}`;
       const res = await apiGet(url);
       cachedRes = res;
-      const sm = res.summary || {};
-      const sigs = res.signatures || [];
-      holder.textContent = "";
-      holder.appendChild(kpiRow(kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
-        kpiCard("Fatal / Crash", String(sm.fatalCount || 0), "PANIC / OOM / CrashLoop"),
-        kpiCard("Errors", String(sm.errorCount || 0), "Exception / 5xx / Refused"),
-        kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`),
-      ));
-      if (!sigs.length) {
-        holder.appendChild(callout(`Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).`, "ok"));
-        return;
-      }
-      holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => {
-        const pillCls = s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted");
-        return [
-          el("span", { class: `pill ${pillCls}`, text: String(s.severity || "").toUpperCase() }),
-          cellMono(`${s.count}×`, true),
-          cellMonoSm(String((s.affectedPods || []).length)),
-          el("div", null,
-            el("div", { class: "mono", style: "font-size:12px;word-break:break-word", text: s.signature }),
-            el("details", { style: "margin-top:4px" },
-              el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
-              el("pre", { class: "code-box", style: "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word", text: s.sampleLine || "" }),
-            ),
-          ),
-        ];
-      })));
+      _renderDeploymentErrorsBody(holder, res);
     } catch (e) {
       holder.textContent = "";
       holder.appendChild(callout(e.message || "Failed to analyze logs", "err"));
@@ -1161,9 +1165,9 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
   const body = el("div", null, controls, holder);
   openModal(`Log Error Pattern Analyzer — ${namespace}/${deployment}`, body, [
     btnSm("Export CSV", () => {
-        if (!cachedRes) return;
-        downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
-      }),
+      if (!cachedRes) return;
+      downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
+    }),
     btn(t("close"), closeModal),
   ]);
   loadErrors();
@@ -1197,6 +1201,17 @@ function _createDeploymentLogsControls(handlers) {
   podFilter.addEventListener("change", () => handlers.onFilter());
   filterIn.addEventListener("input", () => handlers.onFilter());
   return { tailSel, podFilter, filterIn, prevCb, autoBtn, toolbar };
+}
+
+function _syncDeploymentLogsPodOptions(podFilter, podsScanned) {
+  const prevSel = podFilter.value;
+  podFilter.textContent = "";
+  podFilter.appendChild(optEl("", `All pods (${podsScanned.length})`));
+  for (const pn of podsScanned) {
+    const o = optEl(pn, pn);
+    if (pn === prevSel) o.selected = true;
+    podFilter.appendChild(o);
+  }
 }
 
 function openLiveDeploymentLogsModal(namespace, deployment) {
@@ -1236,15 +1251,9 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
       if (prevCb.checked) qs.set("previous", "true");
       const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/logs?${qs.toString()}`);
       rawLogs = r.logs || "";
-      const prevSel = podFilter.value;
-      podFilter.textContent = "";
-      podFilter.appendChild(optEl("", `All pods (${(r.podsScanned || []).length})`));
-      for (const pn of (r.podsScanned || [])) {
-        const o = optEl(pn, pn);
-        if (pn === prevSel) o.selected = true;
-        podFilter.appendChild(o);
-      }
-      metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${(r.podsScanned || []).length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
+      const podsScanned = r.podsScanned || [];
+      _syncDeploymentLogsPodOptions(podFilter, podsScanned);
+      metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${podsScanned.length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
       paintMerged();
       if (silent) pre.scrollTop = pre.scrollHeight;
     } catch (e) {
