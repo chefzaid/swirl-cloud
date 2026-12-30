@@ -1,6 +1,230 @@
+async function _openCvesSecurityPostureModal() {
+  const spSlot = cardSub("Computing 6-pillar CISO Security Posture Scorecard from live cluster telemetry…");
+  let cachedMd = "";
+  openModal("Swirl Cloud — 6-Pillar Live Security Posture Scorecard", spSlot, [
+    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-security-posture.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/posture");
+    cachedMd = res.markdown || "";
+    spSlot.textContent = "";
+    const pillars = res.pillars || [];
+    spSlot.appendChild(kpiRow(
+      kpiCard("Security Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
+      kpiCard("Live Pillars", String(pillars.length), "Network · Supply-Chain · PSS · IAM · Vault · TLS"),
+    ));
+    spSlot.appendChild(buildTable(["Security Pillar", "Score", "Live Runtime Evidence"], pillars.map((p) => [
+      cellStrong(p.name),
+      el("span", { class: `pill ${p.score >= 90 ? "pill-ok" : (p.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${p.score} / 100` }),
+      cellMonoMd(p.detail),
+    ])));
+  } catch (e) { spSlot.textContent = ""; spSlot.appendChild(renderActionableError(e)); }
+}
+
+function _openCvesRuntimesModal() {
+  openAsyncAuditModal("Live Architecture & Runtime Stack Bill-of-Materials", "Classifying running container images into Architecture Runtime Stacks…", "/v1/live/workloads/runtimes", (rSlot, res) => {
+    const sm = res.summary || {};
+    rSlot.appendChild(kpiRow(
+      kpiCard("Runtime Stacks", String(sm.stacksCount || 0), `${sm.uniqueImages || 0} unique images`),
+      kpiCard("Containers / Pinned", `${sm.totalContainers || 0} / ${sm.digestPinnedImages || 0}`, "@sha256 digest-pinned images"),
+    ));
+    rSlot.appendChild(buildTable(["Technology Stack", "Images", "Containers", "Digest Pinned", "Samples"], (res.stacks || []).map((s) => [
+      cellStrong(s.stack), String(s.uniqueImages), String(s.containerCount), String(s.digestPinned),
+      el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: (s.sampleImages || []).join(", ") }),
+    ])));
+  });
+}
+
+function _openCvesPrivilegesModal() {
+  openAsyncAuditModal("Live Pod Runtime Privilege & Escalation Scanner", "Deep-scanning running Pods for privileged containers, hostNetwork/PID, hostPath, and root UIDs…", "/v1/live/security/privileges", (pSlot, res) => {
+    const sm = res.summary || {};
+    const rows = res.findings || [];
+    pSlot.appendChild(kpiRow(
+      kpiCard("Privilege Score", `${sm.privilegeScore ?? 100} / 100`, `${sm.cleanPods || 0} / ${sm.podsScanned || 0} clean pods`),
+      kpiCard("Privileged / hostNS", `${sm.privilegedContainers || 0} / ${sm.hostNamespacePods || 0}`, `${sm.hostPathPods || 0} hostPath · ${sm.rootUidContainers || 0} uid0`),
+    ));
+    pSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Severity", "Detected Risks"], rows.slice(0, 60).map((f) => [
+      cellMonoMd(`${f.namespace}/${f.pod}`, true), cellPill(f.severity, f.severity === "critical" ? "err" : "warn"),
+      el("span", { class: "mono", style: "font-size:11.5px", text: (f.risks || []).join(", ") }),
+    ])) : callout("100/100 — Zero privileged containers, hostNamespace pods, or hostPath volumes detected.", "ok"));
+  });
+}
+
+function _openCvesRotationCalendarModal() {
+  openAsyncAuditModal("Live 90-Day Security Rotation Calendar", "Building unified 90-day TLS certificate & Vault credential rotation calendar…", "/v1/live/security/rotation-calendar", (cSlot, res) => {
+    const sm = res.summary || {};
+    const items = res.items || [];
+    cSlot.appendChild(kpiRow(
+      kpiCard("Tracked Assets", String(sm.itemsTotal || 0), `${sm.overdue || 0} overdue · ${sm.due14d || 0} <=14d`),
+      kpiCard("Due Within 30d", String(sm.due30d || 0), "TLS certs + Vault KV secrets"),
+    ));
+    if (!items.length) { cSlot.appendChild(callout("No TLS certificates or Vault credentials tracked in Prometheus yet.")); return; }
+    cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      btnSm("Export CSV", () => downloadCsv("swirl-rotation-calendar.csv", ["Kind", "Target", "DaysRemaining", "Urgency", "Action"], items.map((x) => [x.kind, x.target, x.daysRemaining, x.urgency, x.action]))),
+    ));
+    cSlot.appendChild(buildTable(["Type", "Target", "Days Left", "Urgency", "Action"], items.slice(0, 50).map((x) => [
+      cellPill(x.kind, "muted"), cellMonoMd(x.target, true), cellMono(`${x.daysRemaining}d`),
+      cellPill(x.urgency, x.urgency === "ok" ? "ok" : (x.urgency === "overdue" ? "err" : "warn")),
+      el("span", { style: "font-size:11.5px;color:var(--muted)", text: x.action }),
+    ])));
+  });
+}
+
+function _openCvesServiceAccountsModal() {
+  openAsyncAuditModal("Live Kubernetes ServiceAccount Token Hygiene Audit", "Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…", "/v1/live/security/serviceaccounts", (sSlot, res) => {
+    if (!res || !res.available) { sSlot.appendChild(callout("ServiceAccount audit unavailable.", "warn")); return; }
+    const sSm = res.summary || {};
+    const accs = res.accounts || [];
+    sSlot.appendChild(kpiRow(
+      kpiCard("SA Hygiene Score", `${sSm.hygieneScore ?? 100} / 100`, `${sSm.podsAudited || 0} pods audited`),
+      kpiCard("Default SA w/ Token", String(sSm.defaultSaWithTokenPods || 0), "CIS 5.1.5 / 5.1.6 risk"),
+      kpiCard("Token Disabled", String(sSm.tokenDisabledPods || 0), `${sSm.customSaWithTokenPods || 0} dedicated SA`),
+    ));
+    sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      btnSm("Export CSV", () => downloadCsv("swirl-serviceaccounts-audit.csv", ["Namespace", "ServiceAccount", "IsDefault", "Pods", "MountingToken", "TokenDisabled"], accs.map((a) => [a.namespace, a.serviceAccount, a.isDefault ? "yes" : "no", a.podsCount, a.podsMountingToken, a.podsTokenDisabled]))),
+    ));
+    sSlot.appendChild(buildTable(["Namespace", "ServiceAccount", "Pods", "Mounting Token", "Token Disabled"], accs.slice(0, 60).map((a) => [
+      cellPillMono(a.namespace), cellMono(a.serviceAccount, true), String(a.podsCount),
+      el("span", { class: `pill ${a.isDefault && a.podsMountingToken > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.podsMountingToken) }),
+      String(a.podsTokenDisabled),
+    ])));
+  });
+}
+
+function _openCvesImagePolicyModal() {
+  openAsyncAuditModal("Live Container Image Supply-Chain Policy Audit", "Auditing container images for mutable tags, @sha256 digests, and sovereign registry usage…", "/v1/live/security/image-policy", (iSlot, res) => {
+    if (!res || !res.available) { iSlot.appendChild(callout("Image policy audit unavailable.", "warn")); return; }
+    const iSm = res.summary || {};
+    const viols = res.violations || [];
+    const regs = res.registries || [];
+    iSlot.appendChild(kpiRow(
+      kpiCard("Image Policy Score", `${iSm.policyScore ?? 100} / 100`, `${iSm.containersAudited || 0} containers`),
+      kpiCard("Mutable Tag Violations", String(iSm.mutableTagViolations || 0), `${iSm.digestPinned || 0} @sha256 digest-pinned`),
+      kpiCard("Sovereign Registry", String(iSm.sovereignRegistryContainers || 0), `Always: ${iSm.pullPolicyAlways || 0} · IfNotPresent: ${iSm.pullPolicyIfNotPresent || 0}`),
+    ));
+    if (regs.length) iSlot.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ...regs.map((r) => cellPillMono(`${r.registry}: ${r.containers}`))));
+    iSlot.appendChild(viols.length ? buildTable(["Namespace / Pod", "Container", "Image", "Violation"], viols.map((v) => [
+      cellMonoMd(`${v.namespace}/${v.pod}`, true), cellMono(v.container),
+      el("span", { class: "mono", style: "font-size:11.5px", text: v.image }), cellPill(v.issue, "warn"),
+    ])) : callout("100/100 — Zero mutable :latest/:main tag violations across all running containers.", "ok"));
+  });
+}
+
+function _renderCvesHardeningCard(slot, hard) {
+  if (!hard || !hard.available) return;
+  const hs = hard.summary || {};
+  const hlist = hard.workloads || [];
+  const hNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
+  const hGapsOnly = el("input", { type: "checkbox", checked: true });
+  const hSlot = el("div");
+  function paintHardening() {
+    const nf = hNsSel.value;
+    const rows = hlist.filter((w) => (!nf || w.namespace === nf) && (!hGapsOnly.checked || w.gapCount > 0));
+    hSlot.textContent = "";
+    hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
+      cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true),
+      el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "Hardened" : `${w.gapCount} gap(s)` }),
+      w.gaps.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : el("span", { style: "color:var(--ok)", text: "PSS-Restricted + limits OK" }),
+    ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
+  }
+  hNsSel.addEventListener("change", paintHardening);
+  hGapsOnly.addEventListener("change", paintHardening);
+  paintHardening();
+  slot.appendChild(cardMt(
+    cardHeader(`Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)`, `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.`, pageActions(
+      el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"), hNsSel,
+      btnSm("Export CSV", () => downloadCsv("swirl-workload-hardening.csv", ["Namespace", "Kind", "Workload", "Hardened", "GapCount", "Gaps"], hlist.map((w) => [w.namespace, w.kind, w.name, w.hardened, w.gapCount, (w.gaps || []).join("; ")]))),
+    )),
+    kpiRow(
+      kpiCard("Fully Hardened", `${hs.fullyHardened || 0} / ${hs.totalWorkloads || 0}`, `${hs.complianceScorePct ?? 100}% score`),
+      kpiCard("Non-Root / Privileged", `${hs.nonRootGaps || 0} / ${hs.privilegedCount || 0}`, "runAsNonRoot / privileged"),
+      kpiCard("Read-Only FS / Caps", `${hs.readOnlyFsGaps || 0} / ${hs.capabilitiesGaps || 0}`, "readOnlyRootFs / drop ALL"),
+      kpiCard("Seccomp / Limits", `${hs.seccompGaps || 0} / ${hs.resourceLimitGaps || 0}`, "RuntimeDefault / CPU+RAM"),
+    ),
+    hSlot,
+  ));
+}
+
+function _renderCvesHygieneCard(slot, hygRes) {
+  if (!hygRes || !hygRes.available) return;
+  const ys = hygRes.summary || {};
+  const ylist = hygRes.workloads || [];
+  const yIssuesOnly = el("input", { type: "checkbox", checked: true });
+  const ySlot = el("div");
+  function paintHygiene() {
+    const rows = ylist.filter((w) => !yIssuesOnly.checked || w.issueCount > 0);
+    ySlot.textContent = "";
+    ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
+      cellPill(w.namespace, "muted"), cellMono(`${w.kind}/${w.name}`, true),
+      el("span", { class: `pill ${w.scorePct >= 100 ? "pill-ok" : (w.scorePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${w.scorePct}%` }),
+      w.issues.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => cellPillMono(g))) : el("span", { style: "color:var(--ok)", text: "Probes + Requests/Limits + Pinned OK" }),
+      btnSm("Inspect", () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name)),
+    ])) : callout("100% of workloads pass all SRE production-readiness hygiene checks.", "ok"));
+  }
+  yIssuesOnly.addEventListener("change", paintHygiene);
+  paintHygiene();
+  slot.appendChild(cardMt(
+    cardHeader(`Live SRE Production-Readiness Workload Hygiene (${ys.avgHygieneScorePct ?? 100}% avg)`, `${ys.fullyClean || 0}/${ys.totalWorkloads || 0} workloads have livenessProbe, readinessProbe, CPU/RAM requests, memory limits, and non-:latest tags.`, pageActions(
+      el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, yIssuesOnly, "Gaps only"),
+      btnSm("Export CSV", () => downloadCsv("swirl-workload-hygiene.csv", ["Namespace", "Kind", "Workload", "ScorePct", "IssueCount", "Issues"], ylist.map((w) => [w.namespace, w.kind, w.name, w.scorePct, w.issueCount, (w.issues || []).join("; ")]))),
+    )),
+    kpiRow(
+      kpiCard("Clean Workloads", `${ys.fullyClean || 0} / ${ys.totalWorkloads || 0}`, `${ys.avgHygieneScorePct ?? 100}% avg score`),
+      kpiCard("Missing Probes", `${ys.missingLivenessProbes || 0} live / ${ys.missingReadinessProbes || 0} ready`, "Auto-heal & rollout safety"),
+      kpiCard("Missing Requests / Mem Lim", `${ys.missingRequests || 0} / ${ys.missingMemoryLimits || 0}`, "Scheduler & OOM safety"),
+      kpiCard("Mutable :latest Tags", String(ys.mutableLatestTags || 0), "Immutable tag hygiene"),
+    ),
+    ySlot,
+  ));
+}
+
+function _renderCvesImagesCard(slot, imgRes) {
+  if (!imgRes || !imgRes.available) return;
+  const isum = imgRes.summary || {};
+  const imgs = imgRes.images || [];
+  const imgFilter = el("select", { style: "max-width:190px" },
+    optEl("all", `All images (${imgs.length})`),
+    optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`),
+    optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`),
+    optEl("external", `External registry (${isum.externalRegistry || 0})`),
+  );
+  const imgSlot = el("div");
+  function paintImages() {
+    const f = imgFilter.value;
+    const rows = imgs.filter((x) => f === "all" || (f === "tag" && !x.digestPinned) || (f === "sovereign" && x.sovereignRegistry) || (f === "external" && !x.sovereignRegistry));
+    imgSlot.textContent = "";
+    imgSlot.appendChild(rows.length ? buildTable(["Registry", "Repository : Tag", "Digest Pinning", "Runtime Digest", "Namespaces", "Pods"], rows.map((x) => [
+      cellPill(x.registry, x.sovereignRegistry ? "ok" : "muted"), cellMono(`${x.repository}:${x.tag}`, true),
+      cellPill(x.digestPinned ? "@sha256 Pinned" : "Tag Only", x.digestPinned ? "ok" : "warn"),
+      cellMonoMd((x.runtimeDigests && x.runtimeDigests[0]) || "—"), (x.namespaces || []).join(", "), String(x.podCount || 0),
+    ])) : callout("No images match the selected filter.", "ok"));
+  }
+  imgFilter.addEventListener("change", paintImages);
+  paintImages();
+  slot.appendChild(cardMt(
+    cardHeader(`Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)`, `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.`, pageActions(
+      imgFilter,
+      btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))),
+    )),
+    kpiRow(
+      kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`),
+      kpiCard("@sha256 Pinned", String(isum.digestPinned || 0), `${isum.tagOnly || 0} tag-only`),
+      kpiCard("Sovereign Registry", String(isum.sovereignRegistry || 0), "Private cluster registry"),
+      kpiCard("External Registries", String(isum.externalRegistry || 0), "Upstream verified images"),
+    ),
+    imgSlot,
+  ));
+}
+
 async function renderLiveTabCves(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const vul = await apiGet("/v1/live/security/vulnerabilities").catch(() => ({ available: false, summary: {}, workloads: [], hostVulnerabilities: [] }));
+  const [vul, hard, hygRes, imgRes] = await Promise.all([
+    apiGet("/v1/live/security/vulnerabilities").catch(() => ({ available: false, summary: {}, workloads: [], hostVulnerabilities: [] })),
+    apiGet("/v1/live/security/hardening").catch(() => ({ available: false, summary: {}, workloads: [] })),
+    apiGet("/v1/live/workloads/hygiene").catch(() => ({ available: false, summary: {}, workloads: [] })),
+    apiGet("/v1/live/images").catch(() => ({ available: false, summary: {}, images: [] })),
+  ]);
   if (!vul.available) {
     slot.appendChild(cardBox(callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`)));
     return;
@@ -15,13 +239,10 @@ async function renderLiveTabCves(slot, ctx) {
     const rows = wks.filter((w) => !q || `${w.namespace} ${w.name} ${w.image}`.toLowerCase().includes(q));
     wSlot.textContent = "";
     wSlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Image", "Critical", "High", "Medium", "Low"], rows.map((w) => [
-      w.namespace,
-      cellStrong(`${w.kind}/${w.name}`),
-      cellMono(w.image),
+      w.namespace, cellStrong(`${w.kind}/${w.name}`), cellMono(w.image),
       cellPill(String(w.critical), w.critical > 0 ? "err" : "ok"),
       cellPill(String(w.high), w.high > 0 ? "warn" : "muted"),
-      String(w.medium),
-      String(w.low),
+      String(w.medium), String(w.low),
     ])) : callout("Zero matching workload image vulnerabilities.", "ok"));
   }
   vSearch.addEventListener("input", paintWks);
@@ -33,302 +254,29 @@ async function renderLiveTabCves(slot, ctx) {
     kpiCard("Trivy DB Updated", sm.trivyDbUpdatedIso ? formatDate(sm.trivyDbUpdatedIso) : "—", "In-cluster Trivy Operator"),
     kpiCard("Export Report", "JSON", "Live Prometheus snapshot"),
   ));
-  slot.appendChild(cardBox(cardHeader(`Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)`, "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces.", pageActions(vSearch, btnSm("Security Posture", async () => {
-            const spSlot = cardSub("Computing 6-pillar CISO Security Posture Scorecard from live cluster telemetry…");
-            let cachedMd = "";
-            openModal("Swirl Cloud — 6-Pillar Live Security Posture Scorecard", spSlot, [
-              el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-security-posture.md", cachedMd, "text/markdown"); } }),
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/security/posture");
-              cachedMd = res.markdown || "";
-              spSlot.textContent = "";
-              const pillars = res.pillars || [];
-              spSlot.appendChild(kpiRow(kpiCard("Security Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
-                kpiCard("Live Pillars", String(pillars.length), "Network · Supply-Chain · PSS · IAM · Vault · TLS"),
-              ));
-              spSlot.appendChild(buildTable(["Security Pillar", "Score", "Live Runtime Evidence"], pillars.map((p) => [
-                cellStrong(p.name),
-                el("span", { class: `pill ${p.score >= 90 ? "pill-ok" : (p.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${p.score} / 100` }),
-                cellMonoMd(p.detail),
-              ])));
-            } catch (e) {
-              spSlot.textContent = "";
-              spSlot.appendChild(renderActionableError(e));
-            }
-          }, "btn btn-sm btn-primary"), btnSm("Runtime Stack BOM", async () => {
-            const rSlot = cardSub("Classifying running container images into Architecture Runtime Stacks…");
-            openModal("Live Architecture & Runtime Stack Bill-of-Materials", rSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/workloads/runtimes");
-              const sm = res.summary || {};
-              const rows = res.stacks || [];
-              rSlot.textContent = "";
-              rSlot.appendChild(kpiRow(kpiCard("Runtime Stacks", String(sm.stacksCount || 0), `${sm.uniqueImages || 0} unique images`),
-                kpiCard("Containers / Pinned", `${sm.totalContainers || 0} / ${sm.digestPinnedImages || 0}`, "@sha256 digest-pinned images"),
-              ));
-              rSlot.appendChild(buildTable(["Technology Stack", "Images", "Containers", "Digest Pinned", "Samples"], rows.map((s) => [
-                cellStrong(s.stack),
-                String(s.uniqueImages),
-                String(s.containerCount),
-                String(s.digestPinned),
-                el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: (s.sampleImages || []).join(", ") }),
-              ])));
-            } catch (e) {
-              rSlot.textContent = "";
-              rSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Privilege Scan", async () => {
-            const pSlot = cardSub("Deep-scanning running Pods for privileged containers, hostNetwork/PID, hostPath, and root UIDs…");
-            openModal("Live Pod Runtime Privilege & Escalation Scanner", pSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/security/privileges");
-              const sm = res.summary || {};
-              const rows = res.findings || [];
-              pSlot.textContent = "";
-              pSlot.appendChild(kpiRow(kpiCard("Privilege Score", `${sm.privilegeScore ?? 100} / 100`, `${sm.cleanPods || 0} / ${sm.podsScanned || 0} clean pods`),
-                kpiCard("Privileged / hostNS", `${sm.privilegedContainers || 0} / ${sm.hostNamespacePods || 0}`, `${sm.hostPathPods || 0} hostPath · ${sm.rootUidContainers || 0} uid0`),
-              ));
-              pSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Severity", "Detected Risks"], rows.slice(0, 60).map((f) => [
-                cellMonoMd(`${f.namespace}/${f.pod}`, true),
-                cellPill(f.severity, f.severity === "critical" ? "err" : "warn"),
-                el("span", { class: "mono", style: "font-size:11.5px", text: (f.risks || []).join(", ") }),
-              ])) : callout("100/100 — Zero privileged containers, hostNamespace pods, or hostPath volumes detected.", "ok"));
-            } catch (e) {
-              pSlot.textContent = "";
-              pSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Rotation Calendar", async () => {
-            const cSlot = cardSub("Building unified 90-day TLS certificate & Vault credential rotation calendar…");
-            openModal("Live 90-Day Security Rotation Calendar", cSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/security/rotation-calendar");
-              const sm = res.summary || {};
-              const items = res.items || [];
-              cSlot.textContent = "";
-              cSlot.appendChild(kpiRow(kpiCard("Tracked Assets", String(sm.itemsTotal || 0), `${sm.overdue || 0} overdue · ${sm.due14d || 0} <=14d`),
-                kpiCard("Due Within 30d", String(sm.due30d || 0), "TLS certs + Vault KV secrets"),
-              ));
-              if (items.length) {
-                cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                  el("button", {
-                    class: "btn btn-sm",
-                    type: "button",
-                    text: "Export CSV",
-                    onclick: () => downloadCsv("swirl-rotation-calendar.csv", ["Kind", "Target", "DaysRemaining", "Urgency", "Action"], items.map((x) => [x.kind, x.target, x.daysRemaining, x.urgency, x.action])),
-                  }),
-                ));
-                cSlot.appendChild(buildTable(["Type", "Target", "Days Left", "Urgency", "Action"], items.slice(0, 50).map((x) => [
-                  cellPill(x.kind, "muted"),
-                  cellMonoMd(x.target, true),
-                  cellMono(`${x.daysRemaining}d`),
-                  cellPill(x.urgency, x.urgency === "ok" ? "ok" : (x.urgency === "overdue" ? "err" : "warn")),
-                  el("span", { style: "font-size:11.5px;color:var(--muted)", text: x.action }),
-                ])));
-              } else {
-                cSlot.appendChild(callout("No TLS certificates or Vault credentials tracked in Prometheus yet."));
-              }
-            } catch (e) {
-              cSlot.textContent = "";
-              cSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("SA Token Audit", async () => {
-            const sSlot = cardSub("Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…");
-            openModal("Live Kubernetes ServiceAccount Token Hygiene Audit", sSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/security/serviceaccounts");
-              sSlot.textContent = "";
-              if (!res || !res.available) {
-                sSlot.appendChild(callout("ServiceAccount audit unavailable.", "warn"));
-                return;
-              }
-              const sSm = res.summary || {};
-              const accs = res.accounts || [];
-              sSlot.appendChild(kpiRow(kpiCard("SA Hygiene Score", `${sSm.hygieneScore ?? 100} / 100`, `${sSm.podsAudited || 0} pods audited`),
-                kpiCard("Default SA w/ Token", String(sSm.defaultSaWithTokenPods || 0), "CIS 5.1.5 / 5.1.6 risk"),
-                kpiCard("Token Disabled", String(sSm.tokenDisabledPods || 0), `${sSm.customSaWithTokenPods || 0} dedicated SA`),
-              ));
-              sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                el("button", {
-                  class: "btn btn-sm",
-                  type: "button",
-                  text: "Export CSV",
-                  onclick: () => downloadCsv("swirl-serviceaccounts-audit.csv", ["Namespace", "ServiceAccount", "IsDefault", "Pods", "MountingToken", "TokenDisabled"], accs.map((a) => [a.namespace, a.serviceAccount, a.isDefault ? "yes" : "no", a.podsCount, a.podsMountingToken, a.podsTokenDisabled])),
-                }),
-              ));
-              sSlot.appendChild(buildTable(["Namespace", "ServiceAccount", "Pods", "Mounting Token", "Token Disabled"], accs.slice(0, 60).map((a) => [
-                cellPillMono(a.namespace),
-                cellMono(a.serviceAccount, true),
-                String(a.podsCount),
-                el("span", { class: `pill ${a.isDefault && a.podsMountingToken > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.podsMountingToken) }),
-                String(a.podsTokenDisabled),
-              ])));
-            } catch (e) {
-              sSlot.textContent = "";
-              sSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Image Policy Audit", async () => {
-            const iSlot = cardSub("Auditing container images for mutable tags, @sha256 digests, and sovereign registry usage…");
-            openModal("Live Container Image Supply-Chain Policy Audit", iSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/security/image-policy");
-              iSlot.textContent = "";
-              if (!res || !res.available) {
-                iSlot.appendChild(callout("Image policy audit unavailable.", "warn"));
-                return;
-              }
-              const iSm = res.summary || {};
-              const viols = res.violations || [];
-              const regs = res.registries || [];
-              iSlot.appendChild(kpiRow(kpiCard("Image Policy Score", `${iSm.policyScore ?? 100} / 100`, `${iSm.containersAudited || 0} containers`),
-                kpiCard("Mutable Tag Violations", String(iSm.mutableTagViolations || 0), `${iSm.digestPinned || 0} @sha256 digest-pinned`),
-                kpiCard("Sovereign Registry", String(iSm.sovereignRegistryContainers || 0), `Always: ${iSm.pullPolicyAlways || 0} · IfNotPresent: ${iSm.pullPolicyIfNotPresent || 0}`),
-              ));
-              if (regs.length) {
-                iSlot.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" },
-                  ...regs.map((r) => cellPillMono(`${r.registry}: ${r.containers}`)),
-                ));
-              }
-              if (viols.length) {
-                iSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Image", "Violation"], viols.map((v) => [
-                  cellMonoMd(`${v.namespace}/${v.pod}`, true),
-                  cellMono(v.container),
-                  el("span", { class: "mono", style: "font-size:11.5px", text: v.image }),
-                  cellPill(v.issue, "warn"),
-                ])));
-              } else {
-                iSlot.appendChild(callout("100/100 — Zero mutable :latest/:main tag violations across all running containers.", "ok"));
-              }
-            } catch (e) {
-              iSlot.textContent = "";
-              iSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")))), wSlot));
+  slot.appendChild(cardBox(cardHeader(`Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)`, "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces.", pageActions(
+    vSearch,
+    btnSm("Security Posture", _openCvesSecurityPostureModal, "btn btn-sm btn-primary"),
+    btnSm("Runtime Stack BOM", _openCvesRuntimesModal),
+    btnSm("Privilege Scan", _openCvesPrivilegesModal),
+    btnSm("Rotation Calendar", _openCvesRotationCalendarModal),
+    btnSm("SA Token Audit", _openCvesServiceAccountsModal),
+    btnSm("Image Policy Audit", _openCvesImagePolicyModal),
+    btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")),
+  )), wSlot));
   slot.appendChild(el("details", { class: "card" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      el("div", null,
-        el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }),
-        cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability)."),
-      ),
+      el("div", null, el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }), cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability).")),
       cellPill("Expand Host CVEs"),
     ),
     hostV.length ? buildTable(["CVE ID", "Severity", "Package", "Installed", "Fixed In"], hostV.map((h) => [
-      cellMono(h.vulnId, true),
-      cellPill(h.severity, h.severity === "critical" ? "err" : (h.severity === "high" ? "warn" : "muted")),
-      cellMono(h.package),
-      cellMono(h.installedVersion),
-      cellMono(h.fixedVersion || "—"),
+      cellMono(h.vulnId, true), cellPill(h.severity, h.severity === "critical" ? "err" : (h.severity === "high" ? "warn" : "muted")),
+      cellMono(h.package), cellMono(h.installedVersion), cellMono(h.fixedVersion || "—"),
     ])) : callout("Zero host package vulnerabilities reported.", "ok"),
   ));
-
-  // Live Kubernetes Workload PSS-Restricted Hardening Audit
-  const hard = await apiGet("/v1/live/security/hardening").catch(() => ({ available: false, summary: {}, workloads: [] }));
-  if (hard.available) {
-    const hs = hard.summary || {};
-    const hlist = hard.workloads || [];
-    const hNsSet = Array.from(new Set(hlist.map((w) => w.namespace))).sort();
-    const hNsSel = el("select", { style: "max-width:170px" },
-      optEl("", "All namespaces"),
-      ...hNsSet.map((n) => optEl(n, n)),
-    );
-    const hGapsOnly = el("input", { type: "checkbox", checked: true });
-    const hSlot = el("div");
-    function paintHardening() {
-      const nf = hNsSel.value;
-      const go = hGapsOnly.checked;
-      const rows = hlist.filter((w) => (!nf || w.namespace === nf) && (!go || w.gapCount > 0));
-      hSlot.textContent = "";
-      hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
-        cellPill(w.namespace, "muted"),
-        w.kind,
-        cellMono(w.name, true),
-        el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "Hardened" : `${w.gapCount} gap(s)` }),
-        w.gaps.length
-          ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.gaps.slice(0, 8).map((g) => cellPillMono(g)))
-          : el("span", { style: "color:var(--ok)", text: "PSS-Restricted + limits OK" }),
-      ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
-    }
-    hNsSel.addEventListener("change", paintHardening);
-    hGapsOnly.addEventListener("change", paintHardening);
-    paintHardening();
-    slot.appendChild(cardMt(cardHeader(`Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)`, `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"), hNsSel, btnSm("Export CSV", () => downloadCsv("swirl-workload-hardening.csv", ["Namespace", "Kind", "Workload", "Hardened", "GapCount", "Gaps"], hlist.map((w) => [w.namespace, w.kind, w.name, w.hardened, w.gapCount, (w.gaps || []).join("; ")]))))), kpiRow(kpiCard("Fully Hardened", `${hs.fullyHardened || 0} / ${hs.totalWorkloads || 0}`, `${hs.complianceScorePct ?? 100}% score`),
-        kpiCard("Non-Root / Privileged", `${hs.nonRootGaps || 0} / ${hs.privilegedCount || 0}`, "runAsNonRoot / privileged"),
-        kpiCard("Read-Only FS / Caps", `${hs.readOnlyFsGaps || 0} / ${hs.capabilitiesGaps || 0}`, "readOnlyRootFs / drop ALL"),
-        kpiCard("Seccomp / Limits", `${hs.seccompGaps || 0} / ${hs.resourceLimitGaps || 0}`, "RuntimeDefault / CPU+RAM"),
-      ), hSlot));
-  }
-  const hygRes = await apiGet("/v1/live/workloads/hygiene").catch(() => ({ available: false, summary: {}, workloads: [] }));
-  if (hygRes && hygRes.available) {
-    const ys = hygRes.summary || {};
-    const ylist = hygRes.workloads || [];
-    const yIssuesOnly = el("input", { type: "checkbox", checked: true });
-    const ySlot = el("div");
-    function paintHygiene() {
-      const rows = ylist.filter((w) => !yIssuesOnly.checked || w.issueCount > 0);
-      ySlot.textContent = "";
-      ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
-        cellPill(w.namespace, "muted"),
-        cellMono(`${w.kind}/${w.name}`, true),
-        el("span", { class: `pill ${w.scorePct >= 100 ? "pill-ok" : (w.scorePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${w.scorePct}%` }),
-        w.issues.length
-          ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => cellPillMono(g)))
-          : el("span", { style: "color:var(--ok)", text: "Probes + Requests/Limits + Pinned OK" }),
-        btnSm("Inspect", () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name)),
-      ])) : callout("100% of workloads pass all SRE production-readiness hygiene checks.", "ok"));
-    }
-    yIssuesOnly.addEventListener("change", paintHygiene);
-    paintHygiene();
-    slot.appendChild(cardMt(cardHeader(`Live SRE Production-Readiness Workload Hygiene (${ys.avgHygieneScorePct ?? 100}% avg)`, `${ys.fullyClean || 0}/${ys.totalWorkloads || 0} workloads have livenessProbe, readinessProbe, CPU/RAM requests, memory limits, and non-:latest tags.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, yIssuesOnly, "Gaps only"), btnSm("Export CSV", () => downloadCsv("swirl-workload-hygiene.csv", ["Namespace", "Kind", "Workload", "ScorePct", "IssueCount", "Issues"], ylist.map((w) => [w.namespace, w.kind, w.name, w.scorePct, w.issueCount, (w.issues || []).join("; ")]))))), kpiRow(kpiCard("Clean Workloads", `${ys.fullyClean || 0} / ${ys.totalWorkloads || 0}`, `${ys.avgHygieneScorePct ?? 100}% avg score`),
-        kpiCard("Missing Probes", `${ys.missingLivenessProbes || 0} live / ${ys.missingReadinessProbes || 0} ready`, "Auto-heal & rollout safety"),
-        kpiCard("Missing Requests / Mem Lim", `${ys.missingRequests || 0} / ${ys.missingMemoryLimits || 0}`, "Scheduler & OOM safety"),
-        kpiCard("Mutable :latest Tags", String(ys.mutableLatestTags || 0), "Immutable tag hygiene"),
-      ), ySlot));
-  }
-  const imgRes = await apiGet("/v1/live/images").catch(() => ({ available: false, summary: {}, images: [] }));
-  if (imgRes && imgRes.available) {
-    const isum = imgRes.summary || {};
-    const imgs = imgRes.images || [];
-    const imgFilter = el("select", { style: "max-width:190px" },
-      optEl("all", `All images (${imgs.length})`),
-      optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`),
-      optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`),
-      optEl("external", `External registry (${isum.externalRegistry || 0})`),
-    );
-    const imgSlot = el("div");
-    function paintImages() {
-      const f = imgFilter.value;
-      const rows = imgs.filter((x) => f === "all" || (f === "tag" && !x.digestPinned) || (f === "sovereign" && x.sovereignRegistry) || (f === "external" && !x.sovereignRegistry));
-      imgSlot.textContent = "";
-      imgSlot.appendChild(rows.length ? buildTable(["Registry", "Repository : Tag", "Digest Pinning", "Runtime Digest", "Namespaces", "Pods"], rows.map((x) => [
-        cellPill(x.registry, x.sovereignRegistry ? "ok" : "muted"),
-        cellMono(`${x.repository}:${x.tag}`, true),
-        cellPill(x.digestPinned ? "@sha256 Pinned" : "Tag Only", x.digestPinned ? "ok" : "warn"),
-        cellMonoMd((x.runtimeDigests && x.runtimeDigests[0]) || "—"),
-        (x.namespaces || []).join(", "),
-        String(x.podCount || 0),
-      ])) : callout("No images match the selected filter.", "ok"));
-    }
-    imgFilter.addEventListener("change", paintImages);
-    paintImages();
-    slot.appendChild(cardMt(cardHeader(`Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)`, `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.`, pageActions(imgFilter, btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))))), kpiRow(kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`),
-        kpiCard("@sha256 Pinned", String(isum.digestPinned || 0), `${isum.tagOnly || 0} tag-only`),
-        kpiCard("Sovereign Registry", String(isum.sovereignRegistry || 0), "Private cluster registry"),
-        kpiCard("External Registries", String(isum.externalRegistry || 0), "Upstream verified images"),
-      ), imgSlot));
-  }
-  return;
+  _renderCvesHardeningCard(slot, hard);
+  _renderCvesHygieneCard(slot, hygRes);
+  _renderCvesImagesCard(slot, imgRes);
 }
 
 async function renderLiveTabDatastores(slot, ctx) {
