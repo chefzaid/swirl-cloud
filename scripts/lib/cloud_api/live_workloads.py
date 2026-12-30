@@ -319,140 +319,142 @@ def _wl_section_pods(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _wl_section_apps(ctx, self, method, parsed, parts, principal) -> bool:
-    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
+def _wl_apps_enrich_metrics(ctx, apps_res):
+    if not (apps_res.get("available") and ctx.prom_base and apps_res.get("applications")):
+        return
+    try:
+        cpu_map, mem_map = _pod_prom_usage_maps(ctx)
+        slo_map = {
+            str((r.get("metric") or {}).get("instance") or "").rstrip("/"): round(prom_val(r) * 100.0, 2)
+            for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
+        }
+        total_cpu, total_mem = 0.0, 0.0
+        for app in apps_res["applications"]:
+            a_cpu, a_mem = 0.0, 0.0
+            for p in app.get("pods") or []:
+                k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+                if k_np in mem_map:
+                    p["memoryMiB"] = mem_map[k_np]
+                    a_mem += mem_map[k_np]
+                if k_np in cpu_map:
+                    p["cpuMillicores"] = cpu_map[k_np]
+                    a_cpu += cpu_map[k_np]
+            app["cpuMillicores"], app["memoryMiB"] = round(a_cpu, 1), round(a_mem, 1)
+            total_cpu += a_cpu
+            total_mem += a_mem
+            slos = [slo_map[u.rstrip("/")] for u in (app.get("urls") or []) if u.rstrip("/") in slo_map]
+            app["slo6hPct"] = min(slos) if slos else None
+        apps_res["summary"]["totalCpuMillicores"] = round(total_cpu, 1)
+        apps_res["summary"]["totalMemoryMiB"] = round(total_mem, 1)
+    except Exception:
+        pass
+
+
+def _wl_apps_sleep_env(ctx, self, principal) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
-    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/apps" and method == "GET":
-        apps_res = k8s_client.list_live_applications_360()
-        if apps_res.get("available") and prom_base and apps_res.get("applications"):
-            try:
-                cpu_map, mem_map = _pod_prom_usage_maps(ctx)
-                slo_map = {
-                    str((r.get("metric") or {}).get("instance") or "").rstrip("/"): round(prom_val(r) * 100.0, 2)
-                    for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
-                }
-                total_cpu, total_mem = 0.0, 0.0
-                for app in apps_res["applications"]:
-                    a_cpu, a_mem = 0.0, 0.0
-                    for p in app.get("pods") or []:
-                        k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
-                        if k_np in mem_map:
-                            p["memoryMiB"] = mem_map[k_np]
-                            a_mem += mem_map[k_np]
-                        if k_np in cpu_map:
-                            p["cpuMillicores"] = cpu_map[k_np]
-                            a_cpu += cpu_map[k_np]
-                    app["cpuMillicores"] = round(a_cpu, 1)
-                    app["memoryMiB"] = round(a_mem, 1)
-                    total_cpu += a_cpu
-                    total_mem += a_mem
-                    slos = [slo_map[u.rstrip("/")] for u in (app.get("urls") or []) if u.rstrip("/") in slo_map]
-                    app["slo6hPct"] = min(slos) if slos else None
-                apps_res["summary"]["totalCpuMillicores"] = round(total_cpu, 1)
-                apps_res["summary"]["totalMemoryMiB"] = round(total_mem, 1)
-            except Exception:
-                pass
-        return self._send(200, apps_res)
-    if parsed.path == "/v1/live/apps/sleep-env" and method == "POST":
-        _require_live_dev_or_admin()
-        body = self._read_json()
-        target_ns = live_k8s_ops._valid_name(str(body.get("namespace") or ""), "namespace")
-        action_str = str(body.get("action") or "").strip().lower()
-        if target_ns not in live_k8s_ops.SLEEPABLE_NAMESPACES:
-            raise live_k8s_ops.LiveK8sError(
-                f"Batch sleep/wake is restricted to non-production namespaces ({sorted(live_k8s_ops.SLEEPABLE_NAMESPACES)}), refused {target_ns!r}",
-                status_code=403,
-            )
-        if action_str not in ("sleep", "wake"):
-            raise live_k8s_ops.LiveK8sError("action must be 'sleep' or 'wake'", status_code=400)
-        _check_any_active_freeze(target_ns)
-        target_rep = 0 if action_str == "sleep" else max(1, min(3, _strict_int(body, "replicas", 1)))
-        wl_ns = k8s_client.list_workloads(namespace=target_ns)
-        scaled = []
-        for d in (wl_ns.get("deployments") or []):
-            dname = str(d.get("name") or "")
-            if not dname or str(d.get("namespace") or "") != target_ns:
-                continue
+    ctx.make_require_live_dev_or_admin(principal)()
+    body = self._read_json()
+    target_ns = live_k8s_ops._valid_name(str(body.get("namespace") or ""), "namespace")
+    action_str = str(body.get("action") or "").strip().lower()
+    if target_ns not in live_k8s_ops.SLEEPABLE_NAMESPACES:
+        raise live_k8s_ops.LiveK8sError(
+            f"Batch sleep/wake is restricted to non-production namespaces ({sorted(live_k8s_ops.SLEEPABLE_NAMESPACES)}), refused {target_ns!r}",
+            status_code=403,
+        )
+    if action_str not in ("sleep", "wake"):
+        raise live_k8s_ops.LiveK8sError("action must be 'sleep' or 'wake'", status_code=400)
+    ctx.check_any_active_freeze(target_ns)
+    target_rep = 0 if action_str == "sleep" else max(1, min(3, _strict_int(body, "replicas", 1)))
+    scaled = []
+    for d in (k8s_client.list_workloads(namespace=target_ns).get("deployments") or []):
+        dname = str(d.get("name") or "")
+        if dname and str(d.get("namespace") or "") == target_ns:
             sc_res = k8s_client.scale_deployment(target_ns, dname, target_rep)
             scaled.append({"deployment": dname, "replicas": sc_res.get("replicas", target_rep)})
-        out_res = {
-            "namespace": target_ns, "action": action_str, "targetReplicas": target_rep,
-            "scaledCount": len(scaled), "deployments": scaled, "actor": actor, "executedAt": utc_now_iso(),
+    out_res = {
+        "namespace": target_ns, "action": action_str, "targetReplicas": target_rep,
+        "scaledCount": len(scaled), "deployments": scaled, "actor": actor, "executedAt": utc_now_iso(),
+    }
+    plane._record_audit(actor, role, f"live.env.{action_str}", "cluster", target_ns, target_ns, None, out_res, "allowed", f"batch {action_str} ({target_rep} replicas) across {len(scaled)} deployment(s) in {target_ns}", None)
+    plane.conn.commit()
+    return self._send(200, out_res)
+
+
+def _wl_apps_timeline(ctx, self, app_name: str, principal) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    actor, role = principal["actor"], principal["role"]
+    det = k8s_client.get_argocd_application_details(app_name)
+    if not det.get("available"):
+        return self._send(200, {"available": False, "application": app_name, "items": []})
+    res_names = {str(r["name"]) for r in (det.get("resources") or []) if r.get("name")}
+    app_ns_set = {str(r["namespace"]) for r in (det.get("resources") or []) if r.get("namespace")}
+    timeline = [
+        {
+            "timestamp": str(h.get("deployedAt") or ""), "category": "gitops", "severity": "ok",
+            "title": f"Argo CD deployed revision {h.get('revision', '?')}",
+            "detail": f"History #{h.get('id')} · {det.get('repoURL', '')} ({det.get('targetRevision', 'HEAD')})",
+            "actor": "argocd",
         }
-        plane._record_audit(actor, role, f"live.env.{action_str}", "cluster", target_ns, target_ns, None, out_res, "allowed", f"batch {action_str} ({target_rep} replicas) across {len(scaled)} deployment(s) in {target_ns}", None)
-        plane.conn.commit()
-        return self._send(200, out_res)
-    if len(parts) == 5 and parts[4] == "timeline" and method == "GET":
-        app_name = parts[3]
-        det = k8s_client.get_argocd_application_details(app_name)
-        if not det.get("available"):
-            return self._send(200, {"available": False, "application": app_name, "items": []})
-        timeline, res_names, app_ns_set = [], set(), set()
-        for r in det.get("resources") or []:
-            if r.get("name"):
-                res_names.add(str(r["name"]))
-            if r.get("namespace"):
-                app_ns_set.add(str(r["namespace"]))
-        for h in det.get("history") or []:
-            timeline.append({
-                "timestamp": str(h.get("deployedAt") or ""), "category": "gitops", "severity": "ok",
-                "title": f"Argo CD deployed revision {h.get('revision', '?')}",
-                "detail": f"History #{h.get('id')} · {det.get('repoURL', '')} ({det.get('targetRevision', 'HEAD')})",
-                "actor": "argocd",
-            })
-        for ns_ev in sorted(app_ns_set):
-            if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
-                continue
-            try:
-                for ev in (k8s_client.list_events(namespace=ns_ev, limit=80).get("events") or []):
-                    obj_name = str(ev.get("object") or "").split("/", 1)[-1]
-                    if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
-                        continue
-                    timeline.append({
-                        "timestamp": str(ev.get("lastTimestamp") or ""), "category": "k8s-event",
-                        "severity": "warn" if ev.get("type") == "Warning" else "info",
-                        "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
-                        "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
-                        "actor": f"k8s:{ns_ev}",
-                    })
-            except Exception:
-                pass
+        for h in (det.get("history") or [])
+    ]
+    for ns_ev in sorted(app_ns_set):
+        if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
+            continue
         try:
-            a_clauses, a_params = [], []
-            if role not in ("admin", "owner", "operator"):
-                a_clauses.append("actor = ?")
-                a_params.append(actor)
-            a_where = ("WHERE " + " AND ".join(a_clauses)) if a_clauses else ""
-            a_rows = plane.conn.execute(
-                f"SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events {a_where} ORDER BY id DESC LIMIT 200",
-                a_params,
-            ).fetchall()
-            for ar in a_rows:
-                rid, rsn = str(ar["resource_id"] or ""), str(ar["reason"] or "")
-                if not ((app_name in rid) or (app_name in rsn) or any(rn in rid for rn in res_names if len(rn) >= 4)):
+            for ev in (k8s_client.list_events(namespace=ns_ev, limit=80).get("events") or []):
+                obj_name = str(ev.get("object") or "").split("/", 1)[-1]
+                if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
                     continue
+                timeline.append({
+                    "timestamp": str(ev.get("lastTimestamp") or ""), "category": "k8s-event",
+                    "severity": "warn" if ev.get("type") == "Warning" else "info",
+                    "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
+                    "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
+                    "actor": f"k8s:{ns_ev}",
+                })
+        except Exception:
+            pass
+    try:
+        a_where, a_params = ("", []) if role in ("admin", "owner", "operator") else ("WHERE actor = ?", [actor])
+        a_rows = plane.conn.execute(
+            f"SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events {a_where} ORDER BY id DESC LIMIT 200",
+            a_params,
+        ).fetchall()
+        for ar in a_rows:
+            rid, rsn = str(ar["resource_id"] or ""), str(ar["reason"] or "")
+            if (app_name in rid) or (app_name in rsn) or any(rn in rid for rn in res_names if len(rn) >= 4):
                 timeline.append({
                     "timestamp": str(ar["timestamp"] or ""), "category": "audit",
                     "severity": "ok" if ar["result"] == "allowed" else "warn",
                     "title": f"{ar['action']} ({ar['result']})", "detail": f"{rid} — {rsn}",
                     "actor": f"{ar['actor']} ({ar['role']})",
                 })
-        except Exception:
-            pass
-        timeline.sort(key=lambda x: x["timestamp"], reverse=True)
-        return self._send(200, {
-            "available": True, "application": app_name, "namespaces": sorted(app_ns_set),
-            "summary": {
-                "total": len(timeline),
-                "gitops": sum(1 for x in timeline if x["category"] == "gitops"),
-                "k8sEvents": sum(1 for x in timeline if x["category"] == "k8s-event"),
-                "audit": sum(1 for x in timeline if x["category"] == "audit"),
-                "warnings": sum(1 for x in timeline if x["severity"] == "warn"),
-            },
-            "items": timeline[:100],
-        })
+    except Exception:
+        pass
+    timeline.sort(key=lambda x: x["timestamp"], reverse=True)
+    return self._send(200, {
+        "available": True, "application": app_name, "namespaces": sorted(app_ns_set),
+        "summary": {
+            "total": len(timeline),
+            "gitops": sum(1 for x in timeline if x["category"] == "gitops"),
+            "k8sEvents": sum(1 for x in timeline if x["category"] == "k8s-event"),
+            "audit": sum(1 for x in timeline if x["category"] == "audit"),
+            "warnings": sum(1 for x in timeline if x["severity"] == "warn"),
+        },
+        "items": timeline[:100],
+    })
+
+
+def _wl_section_apps(ctx, self, method, parsed, parts, principal) -> bool:
+    if parsed.path == "/v1/live/apps" and method == "GET":
+        apps_res = ctx.k8s_client.list_live_applications_360()
+        _wl_apps_enrich_metrics(ctx, apps_res)
+        return self._send(200, apps_res)
+    if parsed.path == "/v1/live/apps/sleep-env" and method == "POST":
+        return _wl_apps_sleep_env(ctx, self, principal)
+    if len(parts) == 5 and parts[4] == "timeline" and method == "GET":
+        return _wl_apps_timeline(ctx, self, parts[3], principal)
     return False
 
 
@@ -543,48 +545,18 @@ def _wl_storage_pvcs(ctx, self, method, parsed, parts, principal) -> bool:
     })
 
 
-def _prom_datastores(ctx, parsed):
-    q = ctx.query_prom_instant
+def _prom_first(rows, default=0.0):
+    if not rows:
+        return default
+    try:
+        return prom_val(rows[0])
+    except Exception:
+        return default
 
-    def _fval(rows, default=0.0):
-        if not rows:
-            return default
-        try:
-            return prom_val(rows[0])
-        except Exception:
-            return default
 
-    pg_up_r, pg_sz_r, pg_cn_r = q("pg_up") or [], q("pg_database_size_bytes") or [], q("pg_stat_database_numbackends") or []
-    redis_up_r, redis_cl_r, redis_mem_r = q("redis_up") or [], q("redis_connected_clients") or [], q("redis_memory_used_bytes") or []
-    kafka_br_r, kafka_tp_rows = q("kafka_brokers") or [], q("kafka_topic_partitions") or []
-    kafka_lag_r = q("sum by (consumergroup) (kafka_consumergroup_lag)") or []
-    mongo_up_r, es_health_r = q("mongodb_up") or [], q("elasticsearch_cluster_health_status == 1") or []
-    lh_rob_r, lh_cap_r, lh_act_r = q("longhorn_volume_robustness == 1") or [], q("longhorn_volume_capacity_bytes") or [], q("longhorn_volume_actual_size_bytes") or []
-    lh_du_r, lh_dc_r = q("longhorn_disk_usage_bytes") or [], q("longhorn_disk_capacity_bytes") or []
-
-    pg_map = {}
-    for r in pg_sz_r:
-        db = str((r.get("metric") or {}).get("datname") or "")
-        if db and db not in ("template0", "template1"):
-            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(prom_val(r) / (1024 * 1024), 2)
-    for r in pg_cn_r:
-        db = str((r.get("metric") or {}).get("datname") or "")
-        if db and db not in ("template0", "template1"):
-            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(prom_val(r))
-    pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
-
-    kafka_topics_list = sorted(
-        [{"topic": str((r.get("metric") or {}).get("topic") or ""), "partitions": int(prom_val(r))} for r in kafka_tp_rows if (r.get("metric") or {}).get("topic")],
-        key=lambda x: (x["topic"].startswith("__"), x["topic"]),
-    )
-    kafka_groups = sorted(
-        [{"group": str((r.get("metric") or {}).get("consumergroup") or ""), "lag": max(0, int(prom_val(r)))} for r in kafka_lag_r if (r.get("metric") or {}).get("consumergroup")],
-        key=lambda x: (-x["lag"], x["group"]),
-    )
-    es_color = str((es_health_r[0].get("metric") or {}).get("color") or "unknown") if es_health_r else "unknown"
-
+def _prom_ds_longhorn(q):
     lh_vols = {}
-    for r in lh_cap_r:
+    for r in (q("longhorn_volume_capacity_bytes") or []):
         m = r.get("metric") or {}
         vname = str(m.get("volume") or "")
         if vname:
@@ -593,13 +565,13 @@ def _prom_datastores(ctx, parsed):
                 "pvc": str(m.get("pvc") or ""), "node": str(m.get("exported_node") or m.get("node") or ""),
                 "robustness": "unknown", "capacityGiB": round(prom_val(r) / (1024 ** 3), 2), "actualGiB": 0.0, "usedPct": 0.0,
             }
-    for r in lh_act_r:
+    for r in (q("longhorn_volume_actual_size_bytes") or []):
         vname = str((r.get("metric") or {}).get("volume") or "")
         if vname in lh_vols:
             act = round(prom_val(r) / (1024 ** 3), 2)
             cap = lh_vols[vname]["capacityGiB"]
             lh_vols[vname]["actualGiB"], lh_vols[vname]["usedPct"] = act, round((act / cap) * 100.0, 1) if cap > 0 else 0.0
-    for r in lh_rob_r:
+    for r in (q("longhorn_volume_robustness == 1") or []):
         m = r.get("metric") or {}
         vname = str(m.get("volume") or "")
         if vname in lh_vols:
@@ -622,46 +594,87 @@ def _prom_datastores(ctx, parsed):
         if k_pvc in pvc_days_map:
             v["daysUntilFull"] = pvc_days_map[k_pvc]
     lh_list = sorted(lh_vols.values(), key=lambda x: (x.get("daysUntilFull") if x.get("daysUntilFull") is not None else 999999, -x["actualGiB"], x["namespace"], x["pvc"]))
-    lh_disk_used = round(sum(prom_val(r) for r in lh_du_r) / (1024 ** 3), 1)
-    lh_disk_cap = round(sum(prom_val(r) for r in lh_dc_r) / (1024 ** 3), 1)
-    min_vol_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
+    disk_used = round(sum(prom_val(r) for r in (q("longhorn_disk_usage_bytes") or [])) / (1024 ** 3), 1)
+    disk_cap = round(sum(prom_val(r) for r in (q("longhorn_disk_capacity_bytes") or [])) / (1024 ** 3), 1)
+    min_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
+    return lh_list, disk_used, disk_cap, min_days
 
-    pg_up = _fval(pg_up_r) >= 1.0
-    pg_max_conns = int(_fval(q("pg_settings_max_connections") or []))
-    pg_cache_hit_r = q("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
-    pg_cache_hit = round(prom_val(pg_cache_hit_r[0]), 2) if pg_cache_hit_r else None
+
+def _prom_ds_postgres_and_redis(q):
+    pg_map = {}
+    for r in (q("pg_database_size_bytes") or []):
+        db = str((r.get("metric") or {}).get("datname") or "")
+        if db and db not in ("template0", "template1"):
+            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(prom_val(r) / (1024 * 1024), 2)
+    for r in (q("pg_stat_database_numbackends") or []):
+        db = str((r.get("metric") or {}).get("datname") or "")
+        if db and db not in ("template0", "template1"):
+            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(prom_val(r))
+    pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
+    pg_up = _prom_first(q("pg_up") or []) >= 1.0
+    pg_max = int(_prom_first(q("pg_settings_max_connections") or []))
+    pg_hit_r = q("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
     pg_tx_r = q("sum(rate(pg_stat_database_xact_commit[5m]))") or []
-    pg_tx_s = round(prom_val(pg_tx_r[0]), 1) if pg_tx_r else None
     pg_dl_r = q("sum(pg_stat_database_deadlocks)") or []
-    pg_deadlocks = int(prom_val(pg_dl_r[0])) if pg_dl_r else 0
-    pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
-    pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
-    redis_up = _fval(redis_up_r) >= 1.0
-    redis_hits, redis_misses = _fval(q("redis_keyspace_hits_total") or []), _fval(q("redis_keyspace_misses_total") or [])
-    redis_hit_pct = round((redis_hits / (redis_hits + redis_misses)) * 100.0, 2) if (redis_hits + redis_misses) > 0 else None
-    redis_cmds_s = round(_fval(q("sum(rate(redis_commands_processed_total[5m]))") or []), 2)
-    redis_keys, redis_evict = int(_fval(q("sum(redis_db_keys)") or [])), int(_fval(q("redis_evicted_keys_total") or []))
-    kafka_brokers, mongo_up, es_up = int(_fval(kafka_br_r)), _fval(mongo_up_r) >= 1.0, es_color in ("green", "yellow")
-    redis_clients, redis_mem_mib = int(_fval(redis_cl_r)), round(_fval(redis_mem_r) / (1024 * 1024), 2)
-    pg_total_mib = round(sum(d["sizeMiB"] for d in pg_dbs), 1)
-    pg_det = f"{len(pg_dbs)} DBs · {pg_active_conns}/{pg_max_conns or '?'} conns · {pg_total_mib} MiB" + (f" · {pg_cache_hit}% cache hit" if pg_cache_hit is not None else "") + (f" · {pg_tx_s} tx/s" if pg_tx_s is not None else "")
-    redis_det = f"{redis_clients} clients · {redis_mem_mib} MiB · {redis_keys} keys · {redis_cmds_s} cmd/s" + (f" · {redis_hit_pct}% hit" if redis_hit_pct is not None else "")
+    pg_conns = sum(d["activeConnections"] for d in pg_dbs)
+    pg_info = {
+        "up": pg_up, "maxConnections": pg_max, "activeConnections": pg_conns,
+        "connectionPct": round((pg_conns / pg_max) * 100.0, 1) if pg_max > 0 else None,
+        "cacheHitPct": round(prom_val(pg_hit_r[0]), 2) if pg_hit_r else None,
+        "txPerSec": round(prom_val(pg_tx_r[0]), 1) if pg_tx_r else None,
+        "deadlocks": int(prom_val(pg_dl_r[0])) if pg_dl_r else 0,
+        "totalMiB": round(sum(d["sizeMiB"] for d in pg_dbs), 1), "databases": pg_dbs,
+    }
+    r_hits, r_miss = _prom_first(q("redis_keyspace_hits_total") or []), _prom_first(q("redis_keyspace_misses_total") or [])
+    redis_info = {
+        "up": _prom_first(q("redis_up") or []) >= 1.0,
+        "clients": int(_prom_first(q("redis_connected_clients") or [])),
+        "memoryMiB": round(_prom_first(q("redis_memory_used_bytes") or []) / (1024 * 1024), 2),
+        "hitRatePct": round((r_hits / (r_hits + r_miss)) * 100.0, 2) if (r_hits + r_miss) > 0 else None,
+        "cmdsPerSec": round(_prom_first(q("sum(rate(redis_commands_processed_total[5m]))") or []), 2),
+        "keys": int(_prom_first(q("sum(redis_db_keys)") or [])),
+        "evictedKeys": int(_prom_first(q("redis_evicted_keys_total") or [])),
+    }
+    return pg_info, redis_info
+
+
+def _prom_datastores(ctx, parsed):
+    q = ctx.query_prom_instant
+    pg, rd = _prom_ds_postgres_and_redis(q)
+    lh_list, lh_disk_used, lh_disk_cap, min_vol_days = _prom_ds_longhorn(q)
+    kafka_brokers = int(_prom_first(q("kafka_brokers") or []))
+    kafka_topics = sorted(
+        [{"topic": str((r.get("metric") or {}).get("topic") or ""), "partitions": int(prom_val(r))} for r in (q("kafka_topic_partitions") or []) if (r.get("metric") or {}).get("topic")],
+        key=lambda x: (x["topic"].startswith("__"), x["topic"]),
+    )
+    kafka_groups = sorted(
+        [{"group": str((r.get("metric") or {}).get("consumergroup") or ""), "lag": max(0, int(prom_val(r)))} for r in (q("sum by (consumergroup) (kafka_consumergroup_lag)") or []) if (r.get("metric") or {}).get("consumergroup")],
+        key=lambda x: (-x["lag"], x["group"]),
+    )
+    mongo_up = _prom_first(q("mongodb_up") or []) >= 1.0
+    es_health_r = q("elasticsearch_cluster_health_status == 1") or []
+    es_color = str((es_health_r[0].get("metric") or {}).get("color") or "unknown") if es_health_r else "unknown"
+    es_up = es_color in ("green", "yellow")
+
+    pg_det = f"{len(pg['databases'])} DBs · {pg['activeConnections']}/{pg['maxConnections'] or '?'} conns · {pg['totalMiB']} MiB" + (f" · {pg['cacheHitPct']}% cache hit" if pg["cacheHitPct"] is not None else "") + (f" · {pg['txPerSec']} tx/s" if pg["txPerSec"] is not None else "")
+    rd_det = f"{rd['clients']} clients · {rd['memoryMiB']} MiB · {rd['keys']} keys · {rd['cmdsPerSec']} cmd/s" + (f" · {rd['hitRatePct']}% hit" if rd["hitRatePct"] is not None else "")
     services = [
-        {"name": "PostgreSQL", "up": pg_up, "detail": pg_det},
-        {"name": "Redis", "up": redis_up, "detail": redis_det},
-        {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
+        {"name": "PostgreSQL", "up": pg["up"], "detail": pg_det},
+        {"name": "Redis", "up": rd["up"], "detail": rd_det},
+        {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics)} topics · {len(kafka_groups)} consumer groups"},
         {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
         {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
     ]
     return {
         "summary": {
             "servicesHealthy": sum(1 for s in services if s["up"]), "servicesTotal": len(services),
-            "postgresDatabases": len(pg_dbs), "postgresTotalMiB": pg_total_mib, "postgresConnections": pg_active_conns,
-            "postgresMaxConnections": pg_max_conns, "postgresConnPct": pg_conn_pct, "postgresCacheHitPct": pg_cache_hit,
-            "postgresTxPerSec": pg_tx_s, "postgresDeadlocks": pg_deadlocks,
-            "redisClients": redis_clients, "redisMemoryMiB": redis_mem_mib, "redisKeys": redis_keys,
-            "redisHitRatePct": redis_hit_pct, "redisCmdsPerSec": redis_cmds_s, "redisEvictedKeys": redis_evict,
-            "kafkaBrokers": kafka_brokers, "kafkaTopics": len(kafka_topics_list),
+            "postgresDatabases": len(pg["databases"]), "postgresTotalMiB": pg["totalMiB"],
+            "postgresConnections": pg["activeConnections"], "postgresMaxConnections": pg["maxConnections"],
+            "postgresConnPct": pg["connectionPct"], "postgresCacheHitPct": pg["cacheHitPct"],
+            "postgresTxPerSec": pg["txPerSec"], "postgresDeadlocks": pg["deadlocks"],
+            "redisClients": rd["clients"], "redisMemoryMiB": rd["memoryMiB"], "redisKeys": rd["keys"],
+            "redisHitRatePct": rd["hitRatePct"], "redisCmdsPerSec": rd["cmdsPerSec"], "redisEvictedKeys": rd["evictedKeys"],
+            "kafkaBrokers": kafka_brokers, "kafkaTopics": len(kafka_topics),
             "longhornVolumes": len(lh_list),
             "longhornHealthy": sum(1 for v in lh_list if v["robustness"] == "healthy"),
             "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
@@ -669,11 +682,10 @@ def _prom_datastores(ctx, parsed):
             "minVolumeDaysUntilFull": min_vol_days,
         },
         "services": services,
-        "postgres": {"up": pg_up, "maxConnections": pg_max_conns, "connectionPct": pg_conn_pct, "cacheHitPct": pg_cache_hit, "txPerSec": pg_tx_s, "deadlocks": pg_deadlocks, "databases": pg_dbs},
-        "redis": {"up": redis_up, "clients": redis_clients, "memoryMiB": redis_mem_mib},
-        "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics_list), "topicList": kafka_topics_list, "consumerGroups": kafka_groups},
-        "mongodb": {"up": mongo_up},
-        "elasticsearch": {"up": es_up, "color": es_color},
+        "postgres": {k: pg[k] for k in ("up", "maxConnections", "connectionPct", "cacheHitPct", "txPerSec", "deadlocks", "databases")},
+        "redis": {"up": rd["up"], "clients": rd["clients"], "memoryMiB": rd["memoryMiB"]},
+        "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics), "topicList": kafka_topics, "consumerGroups": kafka_groups},
+        "mongodb": {"up": mongo_up}, "elasticsearch": {"up": es_up, "color": es_color},
         "longhorn": {"diskUsedGiB": lh_disk_used, "diskCapacityGiB": lh_disk_cap, "volumes": lh_list},
     }
 
