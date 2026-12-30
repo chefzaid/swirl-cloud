@@ -257,6 +257,26 @@ def decode_ws_frames(buf: bytearray) -> list[tuple[int, bytes]]:
     return frames
 
 
+def _verify_serial_ws_upgrade(buf: bytearray, ws_key: str) -> None:
+    sep = buf.index(b"\r\n\r\n")
+    header_text = bytes(buf[:sep]).decode("utf-8", errors="replace")
+    del buf[:sep + 4]
+    status_line = header_text.splitlines()[0] if header_text else ""
+    parts = status_line.split(" ", 2)
+    status_code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+    resp_hdrs = {
+        k.strip().lower(): v.strip()
+        for ln in header_text.splitlines()[1:]
+        if ":" in ln
+        for k, v in (ln.split(":", 1),)
+    }
+    if status_code != 101:
+        detail = bytes(buf).decode("utf-8", errors="replace").strip()
+        raise cp.ControlPlaneError(f"Console WebSocket upgrade failed (HTTP {status_code}): {detail or status_line}")
+    if resp_hdrs.get("sec-websocket-accept", "") != websocket_accept_key(ws_key):
+        raise cp.ControlPlaneError("Console WebSocket server returned invalid Sec-WebSocket-Accept")
+
+
 def _open_serial_ws_socket(
     api_url: str,
     websocket_path: str,
@@ -309,23 +329,7 @@ def _open_serial_ws_socket(
             buf.extend(chunk)
             if len(buf) > 32768:
                 raise cp.ControlPlaneError("Console WebSocket upgrade headers too large")
-        sep = buf.index(b"\r\n\r\n")
-        header_text = bytes(buf[:sep]).decode("utf-8", errors="replace")
-        del buf[:sep + 4]
-        status_line = header_text.splitlines()[0] if header_text else ""
-        parts = status_line.split(" ", 2)
-        status_code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
-        resp_hdrs = {
-            k.strip().lower(): v.strip()
-            for ln in header_text.splitlines()[1:]
-            if ":" in ln
-            for k, v in (ln.split(":", 1),)
-        }
-        if status_code != 101:
-            detail = bytes(buf).decode("utf-8", errors="replace").strip()
-            raise cp.ControlPlaneError(f"Console WebSocket upgrade failed (HTTP {status_code}): {detail or status_line}")
-        if resp_hdrs.get("sec-websocket-accept", "") != websocket_accept_key(ws_key):
-            raise cp.ControlPlaneError("Console WebSocket server returned invalid Sec-WebSocket-Accept")
+        _verify_serial_ws_upgrade(buf, ws_key)
         return sock, buf
     except Exception:
         try:
