@@ -2,6 +2,31 @@
 # UFW policy and the worker forwarding guard for configure-node-security.sh,
 # which provides logging, root-file helpers and lib/node-access-policy.sh.
 
+_render_worker_guard_nft_rules() {
+  local interface
+  printf '%s\n' \
+    '# Managed by scripts/configure-node-security.sh' \
+    'table inet swirl_cloud_worker_guard {' \
+    '  chain input_guard {' \
+    '    type filter hook input priority -150; policy accept;' \
+    '    ct state established,related accept'
+  for interface in "$@"; do
+    printf '    iifname "%s" udp sport 67 udp dport 68 accept\n' "$interface"
+    printf '    iifname "%s" udp sport 547 udp dport 546 accept\n' "$interface"
+    printf '    iifname "%s" meta l4proto ipv6-icmp accept\n' "$interface"
+    printf '    iifname "%s" drop\n' "$interface"
+  done
+  printf '%s\n' \
+    '  }' \
+    '  chain forward_guard {' \
+    '    type filter hook forward priority -150; policy accept;' \
+    '    ct state established,related accept'
+  for interface in "$@"; do
+    printf '    iifname "%s" drop\n' "$interface"
+  done
+  printf '%s\n' '  }' '}'
+}
+
 configure_worker_forwarding_guard() {
   local interfaces=("$@")
   local interface
@@ -18,29 +43,7 @@ configure_worker_forwarding_guard() {
   done
   ensure_packages nftables util-linux
   sudo install -d -o root -g root -m 0755 /etc/nftables.d
-  {
-    printf '%s\n' \
-      '# Managed by scripts/configure-node-security.sh' \
-      'table inet swirl_cloud_worker_guard {' \
-      '  chain input_guard {' \
-      '    type filter hook input priority -150; policy accept;' \
-      '    ct state established,related accept'
-    for interface in "${interfaces[@]}"; do
-      printf '    iifname "%s" udp sport 67 udp dport 68 accept\n' "$interface"
-      printf '    iifname "%s" udp sport 547 udp dport 546 accept\n' "$interface"
-      printf '    iifname "%s" meta l4proto ipv6-icmp accept\n' "$interface"
-      printf '    iifname "%s" drop\n' "$interface"
-    done
-    printf '%s\n' \
-      '  }' \
-      '  chain forward_guard {' \
-      '    type filter hook forward priority -150; policy accept;' \
-      '    ct state established,related accept'
-    for interface in "${interfaces[@]}"; do
-      printf '    iifname "%s" drop\n' "$interface"
-    done
-    printf '%s\n' '  }' '}'
-  } | write_root_file /etc/nftables.d/swirl-cloud-worker-ingress.nft 0600
+  _render_worker_guard_nft_rules "${interfaces[@]}" | write_root_file /etc/nftables.d/swirl-cloud-worker-ingress.nft 0600
 
   write_root_file /usr/local/sbin/swirl-cloud-worker-ingress-guard 0755 <<'EOF'
 #!/bin/sh
