@@ -779,19 +779,6 @@ async function renderLiveTabCronjobs(slot, ctx) {
   return;
 }
 
-async function openLiveRoutingAuditModal(title, loadingMsg, url, renderFn) {
-  const mSlot = cardSub(loadingMsg);
-  openModal(title, mSlot, [btn(t("close"), closeModal)]);
-  try {
-    const res = await apiGet(url);
-    mSlot.textContent = "";
-    renderFn(mSlot, res);
-  } catch (e) {
-    mSlot.textContent = "";
-    mSlot.appendChild(renderActionableError(e));
-  }
-}
-
 function _renderRoutingTrafficSection(slot, trfRes) {
   if (!trfRes || !trfRes.available) return;
   const trfSlot = cardMb();
@@ -813,7 +800,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
     trfSlot.textContent = "";
     trfSlot.appendChild(cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${data.window || "1h"})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(
       wSel,
-      btnSm("24h Edge SLI", () => openLiveRoutingAuditModal(
+      btnSm("24h Edge SLI", () => openAsyncAuditModal(
         "Live 24h Edge HTTP Availability SLI (99.9% Target)",
         "Computing 24h Edge HTTP Availability SLI across all Traefik services…",
         "/v1/live/routing/sli",
@@ -833,7 +820,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
           ])));
         },
       )),
-      btnSm("TLS Compliance", () => openLiveRoutingAuditModal(
+      btnSm("TLS Compliance", () => openAsyncAuditModal(
         "Live HTTPS TLS 1.2/1.3 Compliance Audit",
         "Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…",
         "/v1/live/security/tls-compliance",
@@ -857,7 +844,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
       btnSm("Net Top Talkers", openNetTopTalkersModal),
       btnSm("Service Exposure", openServiceExposureModal),
       btnSm("DNS Audit", openDnsAuditModal),
-      btnSm("Packet Drops", () => openLiveRoutingAuditModal(
+      btnSm("Packet Drops", () => openAsyncAuditModal(
         "Live 24h Network Packet Drops & TCP Retransmissions",
         "Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…",
         "/v1/live/network/drops",
@@ -874,7 +861,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
           ])) : callout("Zero Pod/CNI packet drops or RX/TX interface errors in the last 24 hours.", "ok"));
         },
       )),
-      btnSm("TLS & Host Conflicts", () => openLiveRoutingAuditModal(
+      btnSm("TLS & Host Conflicts", () => openAsyncAuditModal(
         "Live Ingress Host Conflict & TLS Certificate Readiness Audit",
         "Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…",
         "/v1/live/routing/tls-audit",
@@ -896,7 +883,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
           }
         },
       )),
-      btnSm("Latency & Error Hotspots", () => openLiveRoutingAuditModal(
+      btnSm("Latency & Error Hotspots", () => openAsyncAuditModal(
         "Live Traefik Slowest Endpoints & Error Hotspots (1h)",
         "Querying Traefik P50/P95/P99 latency histograms and 4xx/5xx error hotspots…",
         "/v1/live/routing/slow-endpoints?window=1h",
@@ -921,7 +908,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
           ])) : callout("No Traefik latency histograms observed in the last hour.", "ok"));
         },
       )),
-      btnSm("Edge Routing Audit", () => openLiveRoutingAuditModal(
+      btnSm("Edge Routing Audit", () => openAsyncAuditModal(
         "Live Edge Routing & Ingress Posture Audit",
         "Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…",
         "/v1/live/routing/audit",
@@ -1487,93 +1474,95 @@ async function renderLiveTabRouting(slot, ctx) {
   _renderRoutingPoliciesAndServicesSection(slot, npRes.policies || [], svcRes);
 }
 
-async function renderLiveTabAlerts(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const [al, silRes, silAud] = await Promise.all([
-    apiGet("/v1/live/alerts").catch(() => ({ available: false, summary: {}, alerts: [], ruleGroups: [] })),
-    apiGet("/v1/live/alerts/silences").catch(() => ({ available: false, silences: [] })),
-    apiGet("/v1/live/alerts/silences/audit").catch(() => ({ available: false, summary: {}, longLivedSilences: [], suppressedAlerts: [] })),
+function _openAlertSilenceModal(presetAlert) {
+  const nameIn = el("input", { type: "text", value: (presetAlert && presetAlert.alertname) || "", placeholder: "e.g. HostMaintenanceServiceFailed" });
+  const nsIn = el("input", { type: "text", value: (presetAlert && presetAlert.namespace) || "", placeholder: "Optional namespace (blank = all)" });
+  const durSel = el("select", null,
+    optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"),
+  );
+  const cmtIn = el("input", { type: "text", placeholder: "Maintenance window / investigation ticket reference" });
+  const errSlot = el("div");
+  openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", el("div", null,
+    errSlot,
+    formRow(formField("Alertname (exact match)", nameIn), formField("Namespace (optional)", nsIn)),
+    formRow(formField("Duration", durSel), formField("Audit Reason (required)", cmtIn)),
+  ), [
+    btn(t("cancel"), closeModal),
+    btn("Create Silence", async () => {
+      errSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", "/v1/live/alerts/silences", {
+          alertname: nameIn.value.trim(),
+          namespace: nsIn.value.trim() || null,
+          durationMinutes: Number(durSel.value || 60),
+          comment: cmtIn.value.trim(),
+        });
+        closeModal();
+        toast(`Created Alertmanager silence ${String(r.silenceId || "").slice(0, 8)} until ${formatDate(r.endsAt)}`, "ok");
+        renderView();
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
   ]);
-  if (silAud && silAud.available && silAud.summary && ((silAud.summary.longLivedOver7d || 0) > 0 || (silAud.summary.suppressedAlertsCount || 0) > 0)) {
-    const sas = silAud.summary;
-    slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Alertmanager Silence Hygiene: ${sas.longLivedOver7d || 0} long-lived silence(s) (>7d remaining) · ${sas.suppressedAlertsCount || 0} firing alert(s) currently suppressed by active silences.` }));
-  }
-  if (!al.available) {
-    slot.appendChild(cardBox(callout(`Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}`)));
-    return;
-  }
-  const sm = al.summary || {};
-  const list = al.alerts || [];
-  const silences = (silRes && silRes.silences) || [];
+}
+
+function _renderAlertsTriageAndSlo(slot) {
   slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
     el("div", null,
       cellStrong("Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?"),
       cardSub("Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns."),
     ),
-    pageActions(btnSm("Notification Pipeline", async () => {
-          const nhSlot = cardSub("Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…");
-          openModal("Live Alerting & Notification Pipeline Health", nhSlot, [
-            btn(t("close"), closeModal),
-          ]);
-          try {
-            const res = await apiGet("/v1/live/notifications/health");
-            const sm = res.summary || {};
-            const ch = res.channels || [];
-            nhSlot.textContent = "";
-            nhSlot.appendChild(kpiRow(kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
-              kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
+    pageActions(
+      btnSm("Notification Pipeline", () => openAsyncAuditModal(
+        "Live Alerting & Notification Pipeline Health",
+        "Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…",
+        "/v1/live/notifications/health",
+        (nhSlot, res) => {
+          const sm = res.summary || {};
+          nhSlot.appendChild(kpiRow(
+            kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
+            kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
+          ));
+          nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], (res.channels || []).map((c) => [
+            cellStrong(c.channel),
+            cellPill(c.status, c.status === "operational" ? "ok" : (c.status === "degraded" ? "err" : "muted")),
+            cellMonoMd(c.detail),
+          ])));
+        },
+      )),
+      btnSm("7d Alert Fatigue Audit", () => openAsyncAuditModal(
+        "Live 7-Day Alert Fatigue & Flapping Leaderboard",
+        "Computing 7-day Prometheus alert flapping and firing frequency…",
+        "/v1/live/alerts/noise",
+        (nSlot, res) => {
+          if (!res || !res.available) {
+            nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn"));
+            return;
+          }
+          const nsSm = res.summary || {};
+          const aRows = res.alerts || [];
+          nSlot.appendChild(kpiRow(
+            kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
+            kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
+            kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
+          ));
+          if (aRows.length) {
+            nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+              btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status]))),
             ));
-            nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], ch.map((c) => [
-              cellStrong(c.channel),
-              cellPill(c.status, c.status === "operational" ? "ok" : (c.status === "degraded" ? "err" : "muted")),
-              cellMonoMd(c.detail),
+            nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
+              cellMonoMd(a.alertname, true),
+              cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
+              cellMono(String(a.flaps7d)),
+              cellMono(String(a.firingSamples7d)),
+              cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok")),
             ])));
-          } catch (e) {
-            nhSlot.textContent = "";
-            nhSlot.appendChild(renderActionableError(e));
+          } else {
+            nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok"));
           }
-        }), btnSm("7d Alert Fatigue Audit", async () => {
-          const nSlot = cardSub("Computing 7-day Prometheus alert flapping and firing frequency…");
-          openModal("Live 7-Day Alert Fatigue & Flapping Leaderboard", nSlot, [
-            btn(t("close"), closeModal),
-          ]);
-          try {
-            const res = await apiGet("/v1/live/alerts/noise");
-            nSlot.textContent = "";
-            if (!res || !res.available) {
-              nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn"));
-              return;
-            }
-            const nsSm = res.summary || {};
-            const aRows = res.alerts || [];
-            nSlot.appendChild(kpiRow(kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
-              kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
-              kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
-            ));
-            if (aRows.length) {
-              nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                el("button", {
-                  class: "btn btn-sm",
-                  type: "button",
-                  text: "Export CSV",
-                  onclick: () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status])),
-                }),
-              ));
-              nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
-                cellMonoMd(a.alertname, true),
-                cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
-                cellMono(String(a.flaps7d)),
-                cellMono(String(a.firingSamples7d)),
-                cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok")),
-              ])));
-            } else {
-              nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok"));
-            }
-          } catch (e) {
-            nSlot.textContent = "";
-            nSlot.appendChild(renderActionableError(e));
-          }
-        }), btnSm("Run Incident Triage", openLiveIncidentTriageModal, "btn btn-sm btn-primary")),
+        },
+      )),
+      btnSm("Run Incident Triage", openLiveIncidentTriageModal, "btn btn-sm btn-primary"),
+    ),
   ));
   const sloCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   slot.appendChild(sloCard);
@@ -1582,24 +1571,27 @@ async function renderLiveTabAlerts(slot, ctx) {
     const ss = sloRes.summary || {};
     const svcs = sloRes.services || [];
     sloCard.style.display = "";
-    sloCard.appendChild(cardHeader(`Live SRE Multi-Window SLO & Error-Budget Burn Matrix (Target ${ss.objectivePct ?? 99.5}%)`, `${ss.healthyCount || 0}/${ss.servicesTotal || 0} healthy · ${ss.slowBurnCount || 0} slow-burn (>=2x) · ${ss.fastBurnCount || 0} fast-burn (>=6x)`, pageActions(btnSm("Weekly SLA Digest", async () => {
-            const dSlot = cardSub("Compiling Weekly Operations & SLA Digest from live cluster telemetry…");
-            let cachedMd = "";
-            openModal("Swirl Cloud — Weekly SLA & Operations Digest", dSlot, [
-              el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-weekly-sla-digest.md", cachedMd, "text/markdown"); } }),
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "weekly-sla-digest"); } }),
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const dg = await apiGet("/v1/live/slo/weekly-digest");
-              cachedMd = dg.markdown || "";
-              dSlot.textContent = "";
-              dSlot.appendChild(renderSafeMarkdown(cachedMd));
-            } catch (e) {
-              dSlot.textContent = "";
-              dSlot.appendChild(callout(e.message || "Failed to generate digest", "err"));
-            }
-          }, "btn btn-sm btn-primary"), btnSm("Export SLO CSV", () => downloadCsv("swirl-slo-burn-rates.csv", ["URL", "Rate5mPct", "Rate30mPct", "Rate1hPct", "Rate6hPct", "Burn1h", "Burn6h", "Status"], svcs.map((x) => [x.url, x.rate5mPct ?? "", x.rate30mPct ?? "", x.rate1hPct ?? "", x.rate6hPct ?? "", x.burnRate1h, x.burnRate6h, x.status]))))));
+    sloCard.appendChild(cardHeader(`Live SRE Multi-Window SLO & Error-Budget Burn Matrix (Target ${ss.objectivePct ?? 99.5}%)`, `${ss.healthyCount || 0}/${ss.servicesTotal || 0} healthy · ${ss.slowBurnCount || 0} slow-burn (>=2x) · ${ss.fastBurnCount || 0} fast-burn (>=6x)`, pageActions(
+      btnSm("Weekly SLA Digest", async () => {
+        const dSlot = cardSub("Compiling Weekly Operations & SLA Digest from live cluster telemetry…");
+        let cachedMd = "";
+        openModal("Swirl Cloud — Weekly SLA & Operations Digest", dSlot, [
+          btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-weekly-sla-digest.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
+          btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd, "weekly-sla-digest"); }),
+          btn(t("close"), closeModal),
+        ]);
+        try {
+          const dg = await apiGet("/v1/live/slo/weekly-digest");
+          cachedMd = dg.markdown || "";
+          dSlot.textContent = "";
+          dSlot.appendChild(renderSafeMarkdown(cachedMd));
+        } catch (e) {
+          dSlot.textContent = "";
+          dSlot.appendChild(callout(e.message || "Failed to generate digest", "err"));
+        }
+      }, "btn btn-sm btn-primary"),
+      btnSm("Export SLO CSV", () => downloadCsv("swirl-slo-burn-rates.csv", ["URL", "Rate5mPct", "Rate30mPct", "Rate1hPct", "Rate6hPct", "Burn1h", "Burn6h", "Status"], svcs.map((x) => [x.url, x.rate5mPct ?? "", x.rate30mPct ?? "", x.rate1hPct ?? "", x.rate6hPct ?? "", x.burnRate1h, x.burnRate6h, x.status]))),
+    )));
     sloCard.appendChild(buildTable(["Service Endpoint", "5m", "30m", "1h", "6h", "1h / 6h Burn", "Budget State"], svcs.slice(0, 30).map((x) => {
       const bCls = x.status === "fast-burn" ? "pill-err" : (x.status === "slow-burn" ? "pill-warn" : "pill-ok");
       return [
@@ -1613,45 +1605,14 @@ async function renderLiveTabAlerts(slot, ctx) {
       ];
     })));
   }).catch(() => {});
-  function openSilenceModal(presetAlert) {
-    const nameIn = el("input", { type: "text", value: (presetAlert && presetAlert.alertname) || "", placeholder: "e.g. HostMaintenanceServiceFailed" });
-    const nsIn = el("input", { type: "text", value: (presetAlert && presetAlert.namespace) || "", placeholder: "Optional namespace (blank = all)" });
-    const durSel = el("select", null,
-      optEl("60", "1 hour"),
-      optEl("240", "4 hours"),
-      optEl("720", "12 hours"),
-      optEl("1440", "24 hours"),
-      optEl("4320", "72 hours"),
-    );
-    const cmtIn = el("input", { type: "text", placeholder: "Maintenance window / investigation ticket reference" });
-    const errSlot = el("div");
-    openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", el("div", null,
-      errSlot,
-      formRow(formField("Alertname (exact match)", nameIn), formField("Namespace (optional)", nsIn)),
-      formRow(formField("Duration", durSel), formField("Audit Reason (required)", cmtIn)),
-    ), [
-      btn(t("cancel"), closeModal),
-      btn("Create Silence", async () => {
-          errSlot.textContent = "";
-          try {
-            const r = await apiRequest("POST", "/v1/live/alerts/silences", {
-              alertname: nameIn.value.trim(),
-              namespace: nsIn.value.trim() || null,
-              durationMinutes: Number(durSel.value || 60),
-              comment: cmtIn.value.trim(),
-            });
-            closeModal();
-            toast(`Created Alertmanager silence ${String(r.silenceId || "").slice(0, 8)} until ${formatDate(r.endsAt)}`, "ok");
-            renderView();
-          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary"),
-    ]);
-  }
+}
+
+function _renderAlertsActiveAndSilences(slot, al, silRes) {
+  const sm = al.summary || {};
+  const list = al.alerts || [];
+  const silences = (silRes && silRes.silences) || [];
   const sevSel = el("select", { style: "max-width:150px" },
-    optEl("", "All severities"),
-    optEl("critical", "Critical only"),
-    optEl("warning", "Warning only"),
-    optEl("info", "Info only"),
+    optEl("", "All severities"), optEl("critical", "Critical only"), optEl("warning", "Warning only"), optEl("info", "Info only"),
   );
   const tblSlot = el("div");
   function paintAlerts() {
@@ -1664,38 +1625,40 @@ async function renderLiveTabAlerts(slot, ctx) {
       cellMono(a.alertname, true),
       cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"),
       el("span", { text: a.summary || a.description || "—" }),
-      pageActions(silRes && silRes.available ? btnSm("Silence", () => openSilenceModal(a)) : null, a.runbookUrl && /^https:\/\//.test(a.runbookUrl)
-          ? el("a", { href: a.runbookUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "Runbook" })
-          : null),
+      pageActions(
+        silRes && silRes.available ? btnSm("Silence", () => _openAlertSilenceModal(a)) : null,
+        a.runbookUrl && /^https:\/\//.test(a.runbookUrl) ? el("a", { href: a.runbookUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "Runbook" }) : null,
+      ),
     ])) : callout("Zero matching active Prometheus alerts.", "ok"));
   }
   sevSel.addEventListener("change", paintAlerts);
   paintAlerts();
-
   slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
     kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`),
     kpiCard("Critical", String(sm.critical || 0), sm.critical ? "Immediate attention" : "0 critical alerts"),
     kpiCard("Active Silences", silRes && silRes.available ? String(silences.length) : "—", "Alertmanager v2"),
     kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`),
   ));
-  slot.appendChild(cardMb(cardHeader(`Live Prometheus Firing & Pending Alerts (${list.length})`, `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.`, pageActions(silRes && silRes.available ? btnSm("+ New Silence", () => openSilenceModal(null), "btn btn-sm btn-primary") : null, sevSel)), tblSlot));
+  slot.appendChild(cardMb(cardHeader(`Live Prometheus Firing & Pending Alerts (${list.length})`, `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.`, pageActions(silRes && silRes.available ? btnSm("+ New Silence", () => _openAlertSilenceModal(null), "btn btn-sm btn-primary") : null, sevSel)), tblSlot));
   if (silRes && silRes.available) {
     slot.appendChild(cardBox(cardHeader(`Live Alertmanager Silences (${silences.length})`, "Time-bounded silences managed via Alertmanager /api/v2 with full audit logging."), silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
-        cellPill(s.state, s.state === "active" ? "info" : "muted"),
-        cellMono((s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ")),
-        formatDate(s.endsAt),
-        s.createdBy || "—",
-        s.comment || "—",
-        btn("Expire", async () => {
-            try {
-              await apiRequest("DELETE", `/v1/live/alerts/silences/${encodeURIComponent(s.id)}`);
-              toast(`Expired silence ${s.id.slice(0, 8)}`, "warn");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"),
-      ])) : cardSub("Zero active or pending Alertmanager silences.")));
+      cellPill(s.state, s.state === "active" ? "info" : "muted"),
+      cellMono((s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ")),
+      formatDate(s.endsAt),
+      s.createdBy || "—",
+      s.comment || "—",
+      btn("Expire", async () => {
+        try {
+          await apiRequest("DELETE", `/v1/live/alerts/silences/${encodeURIComponent(s.id)}`);
+          toast(`Expired silence ${s.id.slice(0, 8)}`, "warn");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ])) : cardSub("Zero active or pending Alertmanager silences.")));
   }
-  // Live Read-Only PromQL SRE Query Workbench
+}
+
+function _renderAlertsPromqlWorkbench(slot) {
   const presets = [
     { label: "Top 10 RAM Pods (MiB)", expr: 'topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}) / 1048576)' },
     { label: "Top 10 CPU Pods (cores)", expr: 'topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))' },
@@ -1707,17 +1670,8 @@ async function renderLiveTabAlerts(slot, ctx) {
     { label: "Node CPU Utilization %", expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)' },
   ];
   const pqIn = el("input", { type: "text", class: "mono", value: presets[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
-  const pqMode = el("select", { style: "max-width:130px" },
-    optEl("instant", "Instant Table"),
-    optEl("range", "Range Chart"),
-  );
-  const pqWin = el("select", { style: "max-width:95px" },
-    ...["1h", "6h", "24h", "7d"].map((wopt) => {
-      const o = optEl(wopt, wopt);
-      if (wopt === "6h") o.selected = true;
-      return o;
-    }),
-  );
+  const pqMode = el("select", { style: "max-width:130px" }, optEl("instant", "Instant Table"), optEl("range", "Range Chart"));
+  const pqWin = el("select", { style: "max-width:95px" }, ...["1h", "6h", "24h", "7d"].map((wopt) => { const o = optEl(wopt, wopt); if (wopt === "6h") o.selected = true; return o; }));
   const pqOut = el("div", { class: "card-sub", style: "margin-top:10px", text: "Click Run Query or select any curated SRE preset above." });
   let lastPqRows = [];
   async function runPromql() {
@@ -1728,30 +1682,15 @@ async function renderLiveTabAlerts(slot, ctx) {
       const qs = new URLSearchParams({ query: expr, mode: pqMode.value, window: pqWin.value });
       const res = await apiGet(`/v1/live/prometheus/query?${qs.toString()}`);
       pqOut.textContent = "";
-      if (!res.available) {
-        pqOut.appendChild(callout(res.reason || "Prometheus unavailable", "warn"));
-        return;
-      }
+      if (!res.available) { pqOut.appendChild(callout(res.reason || "Prometheus unavailable", "warn")); return; }
       const rows = res.results || [];
       lastPqRows = rows;
-      if (!rows.length) {
-        pqOut.appendChild(callout("Query succeeded with 0 matching series."));
-        return;
-      }
+      if (!rows.length) { pqOut.appendChild(callout("Query succeeded with 0 matching series.")); return; }
       if (res.mode === "range") {
         const palette = ["#e8650f", "#6a33a6", "#22c55e", "#38bdf8", "#a855f7", "#f59e0b"];
         pqOut.appendChild(el("div", { class: "grid-2" }, rows.slice(0, 8).map((r, idx) => {
           const lbl = Object.entries(r.metric || {}).filter(([k]) => k !== "__name__").map(([k, v]) => `${k}=${v}`).join(", ") || expr.slice(0, 40);
-          return renderTrendChartCard({
-            label: lbl,
-            unit: "",
-            color: palette[idx % palette.length],
-            current: r.current,
-            min: r.min,
-            max: r.max,
-            avg: r.avg,
-            points: r.points,
-          });
+          return renderTrendChartCard({ label: lbl, unit: "", color: palette[idx % palette.length], current: r.current, min: r.min, max: r.max, avg: r.avg, points: r.points });
         })));
       } else {
         pqOut.appendChild(buildTable(["Metric / Labels", "Value"], rows.map((r) => [
@@ -1759,74 +1698,43 @@ async function renderLiveTabAlerts(slot, ctx) {
           cellMono(String(r.value), true),
         ])));
       }
-    } catch (e) {
-      pqOut.textContent = "";
-      pqOut.appendChild(el("div", { class: "err-callout", text: e.message }));
-    }
+    } catch (e) { pqOut.textContent = ""; pqOut.appendChild(el("div", { class: "err-callout", text: e.message })); }
   }
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
-  slot.appendChild(cardMt(cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))), el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" },
-      ...presets.map((pr) => el("button", {
-        class: "filter-pill",
-        type: "button",
-        text: pr.label,
-        onclick: () => { pqIn.value = pr.expr; runPromql(); },
-      })),
-    ), el("div", { class: "page-actions", style: "flex-wrap:wrap" },
-      pqIn,
-      pqMode,
-      pqWin,
-      btnSm("Run Query", runPromql, "btn btn-sm btn-primary"),
-    ), pqOut));
+  slot.appendChild(cardMt(
+    cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))),
+    el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ...presets.map((pr) => el("button", { class: "filter-pill", type: "button", text: pr.label, onclick: () => { pqIn.value = pr.expr; runPromql(); } }))),
+    el("div", { class: "page-actions", style: "flex-wrap:wrap" }, pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")),
+    pqOut,
+  ));
+  return { pqIn, runPromql };
+}
 
+function _renderAlertsRulesAndTargets(slot, pqIn, runPromql) {
   const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…"));
   slot.appendChild(arCard);
   apiGet("/v1/live/alerts/rules").then((ar) => {
     arCard.textContent = "";
-    if (!ar || !ar.available) {
-      arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable."));
-      return;
-    }
+    if (!ar || !ar.available) { arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable.")); return; }
     const rs = ar.summary || {};
     const rules = ar.rules || [];
     const groups = ar.groups || [];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
-    const gSel = el("select", { style: "max-width:200px" },
-      optEl("", `All groups (${groups.length})`),
-      ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)),
-    );
+    const gSel = el("select", { style: "max-width:200px" }, optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
     const rSearch = el("input", { type: "search", placeholder: "Search alert name or PromQL…", style: "max-width:220px" });
     const stPills = el("div", { class: "filter-pills" });
     const rSlot = el("div");
     function paintRules() {
       const gf = gSel.value;
       const q = rSearch.value.trim().toLowerCase();
-      const vis = rules.filter((r) => {
-        if (stFilter !== "all" && r.state !== stFilter) return false;
-        if (gf && r.group !== gf) return false;
-        if (q && !`${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)) return false;
-        return true;
-      });
+      const vis = rules.filter((r) => (stFilter === "all" || r.state === stFilter) && (!gf || r.group === gf) && (!q || `${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)));
       stPills.textContent = "";
-      for (const [fid, flbl] of [
-        ["all", `All (${rules.length})`],
-        ["firing", `Firing (${rs.firingCount || 0})`],
-        ["pending", `Pending (${rs.pendingCount || 0})`],
-        ["inactive", `Inactive (${rs.inactiveCount || 0})`],
-      ]) {
-        stPills.appendChild(el("button", {
-          class: `filter-pill${stFilter === fid ? " active" : ""}`,
-          type: "button",
-          text: flbl,
-          onclick: () => { stFilter = fid; paintRules(); },
-        }));
+      for (const [fid, flbl] of [["all", `All (${rules.length})`], ["firing", `Firing (${rs.firingCount || 0})`], ["pending", `Pending (${rs.pendingCount || 0})`], ["inactive", `Inactive (${rs.inactiveCount || 0})`]]) {
+        stPills.appendChild(el("button", { class: `filter-pill${stFilter === fid ? " active" : ""}`, type: "button", text: flbl, onclick: () => { stFilter = fid; paintRules(); } }));
       }
       rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => [
-        el("div", null,
-          cellMonoMd(r.name, true),
-          el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r.group }),
-        ),
+        el("div", null, cellMonoMd(r.name, true), el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r.group })),
         cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
         cellPill(r.severity, r.severity === "critical" ? "err" : (r.severity === "warning" ? "warn" : "muted")),
         cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
@@ -1834,18 +1742,16 @@ async function renderLiveTabAlerts(slot, ctx) {
           el("div", { class: "mono", style: "font-size:11px;word-break:break-word", text: r.query.slice(0, 140) + (r.query.length > 140 ? "…" : "") }),
           r.summary ? el("div", { style: "font-size:11px;color:var(--muted)", text: r.summary.slice(0, 100) }) : null,
         ),
-        btnSm("Test in PromQL", () => {
-            pqIn.value = r.query;
-            pqIn.scrollIntoView({ behavior: "smooth", block: "center" });
-            runPromql();
-            toast(`Executed PromQL for alert rule ${r.name}`, "ok");
-          }),
+        btnSm("Test in PromQL", () => { pqIn.value = r.query; pqIn.scrollIntoView({ behavior: "smooth", block: "center" }); runPromql(); toast(`Executed PromQL for alert rule ${r.name}`, "ok"); }),
       ])) : cardSub("No Prometheus alert rules match this filter."));
     }
     gSel.addEventListener("change", paintRules);
     rSearch.addEventListener("input", paintRules);
     paintRules();
-    arCard.appendChild(cardHeader(`Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)`, "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately.", pageActions(btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))), el("span", { class: `pill ${(rs.unhealthyRules || 0) === 0 ? "pill-ok" : "pill-err"}`, text: (rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors` }))));
+    arCard.appendChild(cardHeader(`Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)`, "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately.", pageActions(
+      btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))),
+      el("span", { class: `pill ${(rs.unhealthyRules || 0) === 0 ? "pill-ok" : "pill-err"}`, text: (rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors` }),
+    )));
     arCard.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, stPills, gSel, rSearch));
     arCard.appendChild(rSlot);
   }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
@@ -1854,36 +1760,20 @@ async function renderLiveTabAlerts(slot, ctx) {
   slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
     tgCard.textContent = "";
-    if (!tg || !tg.available) {
-      tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable."));
-      return;
-    }
+    if (!tg || !tg.available) { tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable.")); return; }
     const ts = tg.summary || {};
     const targets = tg.targets || [];
     const jobs = tg.jobs || [];
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
-    const jSel = el("select", { style: "max-width:180px" },
-      optEl("", `All jobs (${jobs.length})`),
-      ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)),
-    );
+    const jSel = el("select", { style: "max-width:180px" }, optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)));
     const fPills = el("div", { class: "filter-pills" });
     const tSlot = el("div");
     function paintTargets() {
       const jf = jSel.value;
-      const vis = targets.filter((t) => {
-        if (jf && t.job !== jf) return false;
-        if (tFilter === "down") return t.health !== "up";
-        if (tFilter === "slow") return Number(t.scrapeDurationMs || 0) >= 500;
-        return true;
-      });
+      const vis = targets.filter((t) => (!jf || t.job === jf) && (tFilter === "all" || (tFilter === "down" ? t.health !== "up" : Number(t.scrapeDurationMs || 0) >= 500)));
       fPills.textContent = "";
       for (const [id, lbl] of [["all", `All (${targets.length})`], ["down", `Down (${ts.targetsDown || 0})`], ["slow", "Slow (>=500ms)"]]) {
-        fPills.appendChild(el("button", {
-          class: `filter-pill${tFilter === id ? " active" : ""}`,
-          type: "button",
-          text: lbl,
-          onclick: () => { tFilter = id; paintTargets(); },
-        }));
+        fPills.appendChild(el("button", { class: `filter-pill${tFilter === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { tFilter = id; paintTargets(); } }));
       }
       tSlot.textContent = "";
       tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], vis.slice(0, 60).map((t) => [
@@ -1896,100 +1786,90 @@ async function renderLiveTabAlerts(slot, ctx) {
     }
     jSel.addEventListener("change", paintTargets);
     paintTargets();
-    tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(fPills, jSel, btnSm("Scrape Job Samples", async () => {
-            const jSlot = cardSub("Profiling Prometheus scrape jobs by samples scraped and duration…");
-            openModal("Live Prometheus Scrape Job Samples & Health Breakdown", jSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/prometheus/jobs");
-              const sm = res.summary || {};
-              const jobsJ = res.jobs || [];
-              jSlot.textContent = "";
-              jSlot.appendChild(kpiRow(kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
-                kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
-              ));
-              jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], jobsJ.map((j) => [
-                cellMonoMd(j.job, true),
-                `${j.targetsUp} / ${j.targetsTotal}`,
-                cellMono(Number(j.samplesScraped || 0).toLocaleString()),
-                `${j.avgScrapeMs} ms`,
-                cellPill(j.status, j.status === "healthy" ? "ok" : "err"),
-              ])));
-            } catch (e) {
-              jSlot.textContent = "";
-              jSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Rule Group Latency", async () => {
-            const rSlot = cardSub("Profiling Prometheus rule group evaluation durations…");
-            openModal("Live Prometheus Rule Group Evaluation Latency", rSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/prometheus/rules-perf");
-              const sm = res.summary || {};
-              const grps = res.groups || [];
-              rSlot.textContent = "";
-              rSlot.appendChild(kpiRow(kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
-                kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
-              ));
-              rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], grps.map((g) => [
-                cellMonoMd(g.name, true),
-                String(g.rulesCount),
-                `${g.intervalSeconds}s`,
-                cellMono(`${g.evaluationMs} ms`),
-                `${g.intervalBudgetPct}%`,
-                cellPill(g.status, g.status === "ok" ? "ok" : (g.status === "watch" ? "warn" : "err")),
-              ])));
-            } catch (e) {
-              rSlot.textContent = "";
-              rSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("TSDB Cardinality", async () => {
-            const cSlot = cardSub("Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…");
-            openModal("Live Prometheus TSDB Metric Cardinality Inspector", cSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/prometheus/cardinality");
-              cSlot.textContent = "";
-              if (!res || !res.available) {
-                cSlot.appendChild(callout((res && res.reason) || "Prometheus TSDB cardinality unavailable.", "warn"));
-                return;
-              }
-              const hs = res.headStats || {};
-              const topM = res.topMetricsBySeries || [];
-              const topL = res.topLabelsByMemoryBytes || [];
-              cSlot.appendChild(kpiRow(kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
-                kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
-                kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
-              ));
-              cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                el("button", {
-                  class: "btn btn-sm",
-                  type: "button",
-                  text: "Export CSV",
-                  onclick: () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value])),
-                }),
-              ));
-              cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
-              cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
-                cellMonoMd(m.name, true),
-                el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
-              ])));
-              if (topL.length) {
-                cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
-                cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [
-                  cellMonoMd(l.name, true),
-                  `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`,
-                ])));
-              }
-            } catch (e) {
-              cSlot.textContent = "";
-              cSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Export CSV", () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError]))))));
+    tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(
+      fPills, jSel,
+      btnSm("Scrape Job Samples", () => openAsyncAuditModal(
+        "Live Prometheus Scrape Job Samples & Health Breakdown",
+        "Profiling Prometheus scrape jobs by samples scraped and duration…",
+        "/v1/live/prometheus/jobs",
+        (jSlot, res) => {
+          const sm = res.summary || {};
+          jSlot.appendChild(kpiRow(
+            kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
+            kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
+          ));
+          jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], (res.jobs || []).map((j) => [
+            cellMonoMd(j.job, true), `${j.targetsUp} / ${j.targetsTotal}`, cellMono(Number(j.samplesScraped || 0).toLocaleString()),
+            `${j.avgScrapeMs} ms`, cellPill(j.status, j.status === "healthy" ? "ok" : "err"),
+          ])));
+        },
+      )),
+      btnSm("Rule Group Latency", () => openAsyncAuditModal(
+        "Live Prometheus Rule Group Evaluation Latency",
+        "Profiling Prometheus rule group evaluation durations…",
+        "/v1/live/prometheus/rules-perf",
+        (rSlot, res) => {
+          const sm = res.summary || {};
+          rSlot.appendChild(kpiRow(
+            kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
+            kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
+          ));
+          rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], (res.groups || []).map((g) => [
+            cellMonoMd(g.name, true), String(g.rulesCount), `${g.intervalSeconds}s`, cellMono(`${g.evaluationMs} ms`), `${g.intervalBudgetPct}%`,
+            cellPill(g.status, g.status === "ok" ? "ok" : (g.status === "watch" ? "warn" : "err")),
+          ])));
+        },
+      )),
+      btnSm("TSDB Cardinality", () => openAsyncAuditModal(
+        "Live Prometheus TSDB Metric Cardinality Inspector",
+        "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…",
+        "/v1/live/prometheus/cardinality",
+        (cSlot, res) => {
+          if (!res || !res.available) { cSlot.appendChild(callout((res && res.reason) || "Prometheus TSDB cardinality unavailable.", "warn")); return; }
+          const hs = res.headStats || {};
+          const topM = res.topMetricsBySeries || [];
+          const topL = res.topLabelsByMemoryBytes || [];
+          cSlot.appendChild(kpiRow(
+            kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
+            kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
+            kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
+          ));
+          cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+            btnSm("Export CSV", () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value]))),
+          ));
+          cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
+          cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
+            cellMonoMd(m.name, true),
+            el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
+          ])));
+          if (topL.length) {
+            cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
+            cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [cellMonoMd(l.name, true), `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`])));
+          }
+        },
+      )),
+      btnSm("Export CSV", () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError]))),
+    )));
     tgCard.appendChild(tSlot);
   }).catch(() => {});
-  return;
+}
+
+async function renderLiveTabAlerts(slot, ctx) {
+  const [al, silRes, silAud] = await Promise.all([
+    apiGet("/v1/live/alerts").catch(() => ({ available: false, summary: {}, alerts: [], ruleGroups: [] })),
+    apiGet("/v1/live/alerts/silences").catch(() => ({ available: false, silences: [] })),
+    apiGet("/v1/live/alerts/silences/audit").catch(() => ({ available: false, summary: {}, longLivedSilences: [], suppressedAlerts: [] })),
+  ]);
+  if (silAud && silAud.available && silAud.summary && ((silAud.summary.longLivedOver7d || 0) > 0 || (silAud.summary.suppressedAlertsCount || 0) > 0)) {
+    const sas = silAud.summary;
+    slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Alertmanager Silence Hygiene: ${sas.longLivedOver7d || 0} long-lived silence(s) (>7d remaining) · ${sas.suppressedAlertsCount || 0} firing alert(s) currently suppressed by active silences.` }));
+  }
+  if (!al.available) {
+    slot.appendChild(cardBox(callout(`Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}`)));
+    return;
+  }
+  _renderAlertsTriageAndSlo(slot);
+  _renderAlertsActiveAndSilences(slot, al, silRes);
+  const { pqIn, runPromql } = _renderAlertsPromqlWorkbench(slot);
+  _renderAlertsRulesAndTargets(slot, pqIn, runPromql);
 }

@@ -1808,7 +1808,7 @@ async function _renderFinopsRightsizing(container) {
     nsSel.addEventListener("change", paintRs);
     paintRs();
     rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(
-      btnSm("Sovereign ROI", () => openLiveRoutingAuditModal(
+      btnSm("Sovereign ROI", () => openAsyncAuditModal(
         "Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings",
         "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…",
         "/v1/live/finops/savings-summary?monthlyEur=180",
@@ -1823,7 +1823,7 @@ async function _renderFinopsRightsizing(container) {
           sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], (res.breakdown || []).map((r) => [r.service, cellMono(`${r.hyperscalerEur} ${cur}`, true)])));
         },
       )),
-      btnSm("Limit Headroom", () => openLiveRoutingAuditModal(
+      btnSm("Limit Headroom", () => openAsyncAuditModal(
         "Live Container Memory Limit Headroom Heatmap",
         "Classifying container memory limit headroom across all running pods…",
         "/v1/live/workloads/headroom",
@@ -1842,7 +1842,7 @@ async function _renderFinopsRightsizing(container) {
           ])));
         },
       )),
-      btnSm("Waste & Reclaim Report", () => openLiveRoutingAuditModal(
+      btnSm("Waste & Reclaim Report", () => openAsyncAuditModal(
         "Live FinOps Idle Capacity & Waste Report",
         "Scanning namespace CPU/RAM slack and detached Longhorn volumes…",
         "/v1/live/finops/waste",

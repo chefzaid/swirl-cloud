@@ -851,3 +851,16 @@ function cardMb(...children) {
 function cardMt(...children) {
   return el("div", { class: "card", style: "margin-top:14px" }, ...children);
 }
+
+async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
+  const mSlot = cardSub(loadingMsg);
+  openModal(title, mSlot, [btn(t("close"), closeModal)]);
+  try {
+    const res = await apiGet(url);
+    mSlot.textContent = "";
+    renderFn(mSlot, res);
+  } catch (e) {
+    mSlot.textContent = "";
+    mSlot.appendChild(renderActionableError(e));
+  }
+}
