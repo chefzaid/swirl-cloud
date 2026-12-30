@@ -3192,7 +3192,8 @@ def _prom_observability_prom_alert_rules_firing_list(ctx, parsed):
 
 
 def _prom_observability_prom_wal_replay_and_head(ctx, parsed):
-    _pwr = lambda expr: ctx.prom_int(expr, round_nearest=True)
+    def _pwr(expr: str) -> int:
+        return ctx.prom_int(expr, round_nearest=True)
 
     wt = _pwr("max(prometheus_tsdb_wal_truncations_total)")
     wtf = _pwr("max(prometheus_tsdb_wal_truncations_failed_total)")
