@@ -1549,6 +1549,71 @@ async function openLiveAuditPackModal() {
   }
 }
 
+function _complianceStatusPill(val) {
+  if (val === 2) return cellPill("Passing", "ok");
+  if (val === 1) return cellPill("No Evidence", "warn");
+  if (val === 0) return cellPill("Failing", "err");
+  return cellPill("Not Measured", "muted");
+}
+
+function _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture) {
+  if (liveOk && Object.keys(liveChks).length) {
+    const chkEntries = Object.entries(liveChks).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+    const failChks = chkEntries.filter(([, v]) => v === 0);
+    const passChks = chkEntries.filter(([, v]) => v === 2);
+    slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px", open: failChks.length > 0 ? "open" : null },
+      el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)` }),
+          cardSub(failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing."),
+        ),
+        pageActions(
+          btnSm("Export Checks CSV", (ev) => {
+            ev.preventDefault();
+            downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
+          }),
+          el("span", { class: `pill ${failChks.length ? "pill-err" : "pill-ok"}`, text: failChks.length ? `${failChks.length} Failing` : "All Passing" }),
+        ),
+      ),
+      buildTable(["Compliance Check ID", "Live Status"], chkEntries.map(([k, v]) => [
+        cellMono(k, true),
+        el("span", { class: `pill ${v === 2 ? "pill-ok" : (v === 0 ? "pill-err" : "pill-warn")}`, text: v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`) }),
+      ])),
+    ));
+  }
+  if (posture && posture.available && (posture.duties || []).length) {
+    const ds = posture.duties;
+    const okCnt = ds.filter((d) => d.status === "ok").length;
+    const dutyBadge = (st) => (st === "ok" ? cellPill("On Track", "ok") : (st === "overdue" ? cellPill("Overdue", "err") : cellPill("Awaiting First Record", "warn")));
+    slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
+      el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+        el("div", null,
+          el("h3", { class: "card-title", text: `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)` }),
+          cardSub("Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics."),
+        ),
+        cellPill("Expand 14 Duties"),
+      ),
+      buildTable(["Duty", "Cadence", "Last Completed", "Status"], ds.map((d) => [
+        cellMono(d.duty, true), d.periodDays ? `Every ${d.periodDays}d` : "—",
+        d.lastDoneIso ? formatDate(d.lastDoneIso) : "Not recorded yet", dutyBadge(d.status),
+      ])),
+    ));
+  }
+}
+
+function _openComplianceControlModal(c, liveOk, liveChks) {
+  openModal(`${c.title} (${c.id})`, el("div", null,
+    el("p", { style: "margin-top:0;color:var(--text-soft)", text: c.objective }),
+    cellStrong("Regulatory Framework Mappings"),
+    codeBox(JSON.stringify(c.frameworks, null, 2)),
+    el("strong", { style: "display:block;margin-top:12px", text: `Automated Checks (${(c.checks || []).length})` }),
+    (c.checks || []).length ? buildTable(["Check ID", "Live", "Proves", "Description"], c.checks.map((chk) => [
+      cellMono(chk.id), liveOk ? _complianceStatusPill(liveChks[`${c.id}:${chk.id}`]) : cellPill("—", "muted"),
+      cellPill(chk.proves, chk.proves === "tool" ? "warn" : "ok"), chk.description,
+    ])) : cardSub("Manual attestation / control-calendar duty."),
+  ), [btn(t("close"), closeModal)]);
+}
+
 async function renderCompliance(container) {
   const exportConnector = async (tgt) => {
     try {
@@ -1558,19 +1623,14 @@ async function renderCompliance(container) {
     } catch (e) { toast(e.message, "err"); }
   };
   container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", [
-    el("button", {
-      class: "btn btn-primary btn-sm",
-      type: "button",
-      text: "Live Audit Pack (SHA-256)",
-      onclick: openLiveAuditPackModal,
-    }),
+    btnSm("Live Audit Pack (SHA-256)", openLiveAuditPackModal, "btn btn-primary btn-sm"),
     btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", async () => {
-        try {
-          const pack = await apiGet("/compliance/oscal");
-          downloadFile("swirl-cloud-oscal-1.2.3.json", JSON.stringify(pack, null, 2), "application/json");
-          toast(`Exported NIST OSCAL 1.2.3 Catalog + SSP + Results (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
-        } catch (e) { toast(e.message, "err"); }
-      }),
+      try {
+        const pack = await apiGet("/compliance/oscal");
+        downloadFile("swirl-cloud-oscal-1.2.3.json", JSON.stringify(pack, null, 2), "application/json");
+        toast(`Exported NIST OSCAL 1.2.3 Catalog + SSP + Results (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }),
     btnSm("Vanta JSON", () => exportConnector("vanta")),
     btnSm("Drata JSON", () => exportConnector("drata")),
     btnSm("Copla JSON", () => exportConnector("copla")),
@@ -1592,13 +1652,6 @@ async function renderCompliance(container) {
     const liveChks = (live && live.checks) || {};
     slot.textContent = "";
 
-    const liveStatusPill = (val) => {
-      if (val === 2) return cellPill("Passing", "ok");
-      if (val === 1) return cellPill("No Evidence", "warn");
-      if (val === 0) return cellPill("Failing", "err");
-      return cellPill("Not Measured", "muted");
-    };
-
     slot.appendChild(el("div", { class: "card", style: "padding:12px 16px;margin-bottom:14px" },
       el("div", { class: "toolbar", style: "margin-bottom:0" },
         el("div", { class: "check-row" },
@@ -1609,14 +1662,12 @@ async function renderCompliance(container) {
       ),
     ));
 
-    const fwKeys = Object.keys(frameworks);
-    slot.appendChild(kpiGrid(fwKeys.map((fk) => {
+    slot.appendChild(kpiGrid(Object.keys(frameworks).map((fk) => {
       const m = liveFw[fk] || {};
       const passPct = m.passing_ratio !== undefined ? Math.round(m.passing_ratio * 100) : null;
       const proofPct = m.proof_ratio !== undefined ? Math.round(m.proof_ratio * 100) : null;
       return el("button", {
-        class: `choice-card${state.complianceFw === fk ? " selected" : ""}`,
-        type: "button",
+        class: `choice-card${state.complianceFw === fk ? " selected" : ""}`, type: "button",
         onclick: () => { state.complianceFw = state.complianceFw === fk ? "all" : fk; renderView(); },
       },
         el("div", { class: "choice-title" }, el("span", { text: frameworks[fk] }), cellPill(fk.toUpperCase())),
@@ -1626,118 +1677,48 @@ async function renderCompliance(container) {
       );
     })));
 
-    if (liveOk && Object.keys(liveChks).length) {
-      const chkEntries = Object.entries(liveChks).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
-      const failChks = chkEntries.filter(([, v]) => v === 0);
-      const passChks = chkEntries.filter(([, v]) => v === 2);
-      slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px", open: failChks.length > 0 ? "open" : null },
-        el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)` }),
-            cardSub(failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing."),
-          ),
-          pageActions(btnSm("Export Checks CSV", (ev) => {
-                ev.preventDefault();
-                downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
-              }), el("span", { class: `pill ${failChks.length ? "pill-err" : "pill-ok"}`, text: failChks.length ? `${failChks.length} Failing` : "All Passing" })),
-        ),
-        buildTable(["Compliance Check ID", "Live Status"], chkEntries.map(([k, v]) => [
-          cellMono(k, true),
-          el("span", { class: `pill ${v === 2 ? "pill-ok" : (v === 0 ? "pill-err" : "pill-warn")}`, text: v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`) }),
-        ])),
-      ));
-    }
-
-    if (posture && posture.available && (posture.duties || []).length) {
-      const ds = posture.duties;
-      const okCnt = ds.filter((d) => d.status === "ok").length;
-      const dutyBadge = (st) => {
-        if (st === "ok") return cellPill("On Track", "ok");
-        if (st === "overdue") return cellPill("Overdue", "err");
-        return cellPill("Awaiting First Record", "warn");
-      };
-      slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
-        el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)` }),
-            cardSub("Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics."),
-          ),
-          cellPill("Expand 14 Duties"),
-        ),
-        buildTable(["Duty", "Cadence", "Last Completed", "Status"], ds.map((d) => [
-          cellMono(d.duty, true),
-          d.periodDays ? `Every ${d.periodDays}d` : "—",
-          d.lastDoneIso ? formatDate(d.lastDoneIso) : "Not recorded yet",
-          dutyBadge(d.status),
-        ])),
-      ));
-    }
+    _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture);
 
     const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
     searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
-
     const stFilter = state.complianceStatus || "all";
     const term = state.complianceSearch.trim().toLowerCase();
     const filtered = controls.filter((c) => {
       if (state.complianceFw !== "all" && !(state.complianceFw in (c.frameworks || {}))) return false;
       const isManual = (c.checks || []).length === 0;
       const cv = liveCtrls[c.id];
-      if (stFilter === "failing" && cv !== 0) return false;
-      if (stFilter === "passing" && cv !== 2) return false;
-      if (stFilter === "manual" && !isManual) return false;
-      if (term && !`${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term)) return false;
-      return true;
+      if ((stFilter === "failing" && cv !== 0) || (stFilter === "passing" && cv !== 2) || (stFilter === "manual" && !isManual)) return false;
+      return !term || `${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term);
+    });
+    const statusPillBtn = (key, label) => el("button", {
+      class: `filter-pill${stFilter === key ? " active" : ""}`, type: "button", text: label,
+      onclick: () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); },
     });
 
-    const tblCard = cardBox(el("div", { class: "toolbar" },
+    slot.appendChild(cardBox(
+      el("div", { class: "toolbar" },
         el("div", { class: "filter-pills" },
           el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
-          el("button", { class: `filter-pill${stFilter === "failing" ? " active" : ""}`, type: "button", text: "Failing Only", onclick: () => { state.complianceStatus = stFilter === "failing" ? "all" : "failing"; renderView(); } }),
-          el("button", { class: `filter-pill${stFilter === "passing" ? " active" : ""}`, type: "button", text: "Passing Only", onclick: () => { state.complianceStatus = stFilter === "passing" ? "all" : "passing"; renderView(); } }),
-          el("button", { class: `filter-pill${stFilter === "manual" ? " active" : ""}`, type: "button", text: "Manual / Duty", onclick: () => { state.complianceStatus = stFilter === "manual" ? "all" : "manual"; renderView(); } }),
+          statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
           state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
         ),
         searchIn,
-      ), buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"],
-        filtered.map((c) => {
-          const toolOnly = (c.checks || []).length > 0 && (c.checks || []).every((k) => k.proves === "tool");
-          const noChecks = (c.checks || []).length === 0;
-          const proofBadge = noChecks
-            ? cellPill("Manual / Duty", "muted")
-            : toolOnly
-              ? cellPill("Tool Proof Only", "warn")
-              : cellPill("Control Verified", "ok");
-          return {
-            raw: c,
-            cells: [
-              el("div", null, cellStrong(c.title), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
-              liveOk ? liveStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
-              String((c.checks || []).length),
-              proofBadge,
-              Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
-            ],
-          };
-        }),
-        {
-          onRowClick: (c) => {
-            openModal(`${c.title} (${c.id})`, el("div", null,
-              el("p", { style: "margin-top:0;color:var(--text-soft)", text: c.objective }),
-              cellStrong("Regulatory Framework Mappings"),
-              codeBox(JSON.stringify(c.frameworks, null, 2)),
-              el("strong", { style: "display:block;margin-top:12px", text: `Automated Checks (${(c.checks || []).length})` }),
-              (c.checks || []).length ? buildTable(["Check ID", "Live", "Proves", "Description"],
-                c.checks.map((chk) => [
-                  cellMono(chk.id),
-                  liveOk ? liveStatusPill(liveChks[`${c.id}:${chk.id}`]) : cellPill("—", "muted"),
-                  cellPill(chk.proves, chk.proves === "tool" ? "warn" : "ok"),
-                  chk.description,
-                ]))
-                : cardSub("Manual attestation / control-calendar duty."),
-            ), [btn(t("close"), closeModal)]);
-          },
-        },
-      ));
-    slot.appendChild(tblCard);
+      ),
+      buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => {
+        const noChecks = (c.checks || []).length === 0;
+        const toolOnly = !noChecks && (c.checks || []).every((k) => k.proves === "tool");
+        return {
+          raw: c,
+          cells: [
+            el("div", null, cellStrong(c.title), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
+            liveOk ? _complianceStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
+            String((c.checks || []).length),
+            noChecks ? cellPill("Manual / Duty", "muted") : (toolOnly ? cellPill("Tool Proof Only", "warn") : cellPill("Control Verified", "ok")),
+            Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
+          ],
+        };
+      }), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) }),
+    ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
