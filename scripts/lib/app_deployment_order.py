@@ -16,11 +16,7 @@ class DeploymentOrderError(ValueError):
     pass
 
 
-def plan_deployment_waves(services: list[dict]) -> dict:
-    """Validate service dependencies and return deterministic start/stop waves."""
-    if not services:
-        raise DeploymentOrderError("At least one service is required")
-
+def _index_and_validate_services(services: list[dict]) -> dict[str, dict]:
     by_name: dict[str, dict] = {}
     for raw in services:
         name = str(raw.get("name", "")).strip()
@@ -50,6 +46,14 @@ def plan_deployment_waves(services: list[dict]) -> dict:
                     f"Stage inversion: {svc['name']!r} ({svc['stage']}) cannot depend on "
                     f"later stage {dep!r} ({by_name[dep]['stage']})"
                 )
+    return by_name
+
+
+def plan_deployment_waves(services: list[dict]) -> dict:
+    """Validate service dependencies and return deterministic start/stop waves."""
+    if not services:
+        raise DeploymentOrderError("At least one service is required")
+    by_name = _index_and_validate_services(services)
 
     # Compute waves respecting both stage order and intra-stage DAG dependencies
     waves: list[dict] = []
