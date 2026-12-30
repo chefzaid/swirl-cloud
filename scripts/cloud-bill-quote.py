@@ -50,34 +50,31 @@ SERVICE_CATEGORY_MAP = {
 }
 
 
+def _entry_fits_category(category, entry, vcpu, mem_mib, storage_gib, ha) -> bool:
+    if category == "vm":
+        return entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(1024, mem_mib) and entry["rootDiskGiB"] >= max(20, storage_gib)
+    if category == "postgres":
+        return (
+            entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(1024, mem_mib)
+            and entry["storageGiB"] >= max(20, storage_gib) and (not ha or entry["ha"])
+        )
+    if category == "volume":
+        return entry["sizeGiB"] >= max(1, storage_gib)
+    if category == "bucket":
+        return entry["quotaGiB"] >= max(1, storage_gib)
+    if category == "valkey":
+        return entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(512, mem_mib) and (not ha or entry["ha"])
+    if category == "clickhouse":
+        return entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(1024, mem_mib) and entry["storageGiB"] >= max(20, storage_gib)
+    return category in ("loadbalancer", "public_ip", "kubernetes", "runner")
+
+
 def _match_size(category, *, vcpu=0, mem_gib=0, storage_gib=0, ha=False, catalog=None):
     sizes = (catalog or cloud_sizes.load_catalogue())["catalog"][category]
     mem_mib = int(round(float(mem_gib) * 1024))
     storage_gib = int(round(float(storage_gib)))
     vcpu = int(round(float(vcpu)))
-    fits = []
-    for entry in sizes:
-        if category == "vm":
-            if entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(1024, mem_mib) and entry["rootDiskGiB"] >= max(20, storage_gib):
-                fits.append(entry)
-        elif category == "postgres":
-            if (entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(1024, mem_mib)
-                    and entry["storageGiB"] >= max(20, storage_gib) and (not ha or entry["ha"])):
-                fits.append(entry)
-        elif category == "volume":
-            if entry["sizeGiB"] >= max(1, storage_gib):
-                fits.append(entry)
-        elif category == "bucket":
-            if entry["quotaGiB"] >= max(1, storage_gib):
-                fits.append(entry)
-        elif category == "valkey":
-            if entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(512, mem_mib) and (not ha or entry["ha"]):
-                fits.append(entry)
-        elif category == "clickhouse":
-            if entry["vcpu"] >= max(1, vcpu) and entry["memoryMiB"] >= max(1024, mem_mib) and entry["storageGiB"] >= max(20, storage_gib):
-                fits.append(entry)
-        elif category in ("loadbalancer", "public_ip", "kubernetes", "runner"):
-            fits.append(entry)
+    fits = [entry for entry in sizes if _entry_fits_category(category, entry, vcpu, mem_mib, storage_gib, ha)]
     if not fits:
         return max(sizes, key=lambda e: float(e["monthlyEur"]))
     return min(fits, key=lambda e: float(e["monthlyEur"]))
