@@ -1180,13 +1180,7 @@ def _run_remote_governance(args, base, proj_prefix):
     return _run_remote_host_or_key(args, base, proj_prefix)
 
 
-def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
-    if cmd == "ai-chat":
-        return _print_json(_remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
-            "model": args.model, "temperature": args.temperature, "messages": [{"role": "user", "content": args.prompt}],
-        }))
-    if cmd == "sync":
-        return _print_json(_remote_request(base, "POST" if args.run else "GET", "/v1/sync/run" if args.run else "/v1/sync/status", payload={} if args.run else None))
+def _run_remote_rag_or_pkg(cmd, args, base, proj_prefix):
     if cmd == "rag":
         if args.action == "list":
             res = _remote_request(base, "GET", f"{proj_prefix}/rag/documents")
@@ -1205,6 +1199,19 @@ def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
                 "slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json),
             }))
         return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{_q(args.release)}"))
+    return None
+
+
+def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
+    if cmd == "ai-chat":
+        return _print_json(_remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
+            "model": args.model, "temperature": args.temperature, "messages": [{"role": "user", "content": args.prompt}],
+        }))
+    if cmd == "sync":
+        return _print_json(_remote_request(base, "POST" if args.run else "GET", "/v1/sync/run" if args.run else "/v1/sync/status", payload={} if args.run else None))
+    rp_rc = _run_remote_rag_or_pkg(cmd, args, base, proj_prefix)
+    if rp_rc is not None:
+        return rp_rc
     if cmd == "sizes":
         return _print_json(_remote_request(base, "GET", "/v1/sizes", query={"category": args.category})["sizes"])
     if cmd == "price-promise":
