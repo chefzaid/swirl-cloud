@@ -91,6 +91,34 @@ def _compute_entry_hash(entry: dict) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
+def _validate_transparency_action(
+    org_id: str,
+    operator: str,
+    action: str,
+    target_resource: str,
+    reason_or_ticket: str,
+    consent_approval_id: str | None,
+    emergency_breakglass: bool,
+) -> tuple[str, str | None, bool]:
+    if (
+        not isinstance(org_id, str) or not org_id.strip()
+        or not isinstance(operator, str) or not operator.strip()
+        or not isinstance(action, str) or not action.strip()
+        or not isinstance(target_resource, str) or not target_resource.strip()
+    ):
+        raise TransparencyLogError("org_id, operator, action, and target_resource are required")
+    if not isinstance(reason_or_ticket, str) or not reason_or_ticket.strip():
+        raise TransparencyLogError("Every operator action must state a ticket or maintenance reason")
+    action_clean = action.strip()
+    consent_clean = consent_approval_id.strip() if isinstance(consent_approval_id, str) and consent_approval_id.strip() else None
+    is_emergency = emergency_breakglass is True
+    if action_clean.lower() in CONSENT_REQUIRED_ACTIONS and not consent_clean and not is_emergency:
+        raise TransparencyLogError(
+            f"Action {action_clean!r} requires customer consent_approval_id (or explicit emergency_breakglass=True)"
+        )
+    return action_clean, consent_clean, is_emergency
+
+
 def record_operator_action(
     plane: cp.CloudControlPlane,
     *,
@@ -108,22 +136,9 @@ def record_operator_action(
 ) -> dict:
     """Append a hash-chained operator action to a customer's transparency log."""
     ensure_transparency_schema(plane)
-    if (
-        not isinstance(org_id, str) or not org_id.strip()
-        or not isinstance(operator, str) or not operator.strip()
-        or not isinstance(action, str) or not action.strip()
-        or not isinstance(target_resource, str) or not target_resource.strip()
-    ):
-        raise TransparencyLogError("org_id, operator, action, and target_resource are required")
-    if not isinstance(reason_or_ticket, str) or not reason_or_ticket.strip():
-        raise TransparencyLogError("Every operator action must state a ticket or maintenance reason")
-    action_clean = action.strip()
-    consent_clean = consent_approval_id.strip() if isinstance(consent_approval_id, str) and consent_approval_id.strip() else None
-    is_emergency = emergency_breakglass is True
-    if action_clean.lower() in CONSENT_REQUIRED_ACTIONS and not consent_clean and not is_emergency:
-        raise TransparencyLogError(
-            f"Action {action_clean!r} requires customer consent_approval_id (or explicit emergency_breakglass=True)"
-        )
+    action_clean, consent_clean, is_emergency = _validate_transparency_action(
+        org_id, operator, action, target_resource, reason_or_ticket, consent_approval_id, emergency_breakglass,
+    )
 
     ts = cp.iso(now)
     eid = cp.new_id("otl")
