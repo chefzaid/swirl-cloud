@@ -526,6 +526,38 @@ function _appendWorkloadsHotspotsCard(slot) {
   }).catch(() => {});
 }
 
+function _paintWorkloadsInventoryTables(inv, filters, slots) {
+  const { deps, stss, dss, pods } = inv;
+  const { ns, q, sortBy } = filters;
+  const { depSlot, stsSlot, podSlot } = slots;
+  const matchW = (w) => (!ns || w.namespace === ns) && (!q || `${w.namespace}/${w.name} ${(w.images || []).join(" ")}`.toLowerCase().includes(q));
+  const fDeps = deps.filter(matchW);
+  const fSts = stss.filter(matchW);
+  const fDs = dss.filter(matchW);
+  const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
+  if (sortBy === "ram") fPods.sort((a, b) => (b.memoryMiB ?? -1) - (a.memoryMiB ?? -1));
+  else if (sortBy === "cpu") fPods.sort((a, b) => (b.cpuMillicores ?? -1) - (a.cpuMillicores ?? -1));
+  else if (sortBy === "restarts") fPods.sort((a, b) => (b.restarts || 0) - (a.restarts || 0));
+
+  depSlot.textContent = "";
+  depSlot.appendChild(buildTable(["Namespace", "Deployment", "Replicas", "Image", "Live Actions"], fDeps.map(_buildLiveDeploymentRow)));
+
+  stsSlot.textContent = "";
+  const combined = [
+    ...fSts.map((s) => ({ kind: "StatefulSet", ns: s.namespace, name: s.name, ready: s.readyReplicas, total: s.replicas, img: (s.images && s.images[0]) || "" })),
+    ...fDs.map((d) => ({ kind: "DaemonSet", ns: d.namespace, name: d.name, ready: d.ready, total: d.desired, img: (d.images && d.images[0]) || "" })),
+  ];
+  stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image", "Action"], combined.map((w) => [
+    w.ns, cellPill(w.kind), cellStrong(w.name),
+    el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
+    cellMono(w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—"),
+    btnSm("Inspect", () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name)),
+  ])) : cardSub("No matching StatefulSets or DaemonSets."));
+
+  podSlot.textContent = "";
+  podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Live CPU / RAM", "Logs / Exec"], fPods.map(_buildLivePodRow)));
+}
+
 function _renderWorkloadsInventoryCards(slot, workloads) {
   const deps = workloads.deployments || [];
   const stss = workloads.statefulSets || [];
@@ -539,37 +571,11 @@ function _renderWorkloadsInventoryCards(slot, workloads) {
   const stsSlot = el("div");
   const podSlot = el("div");
 
-  function paintWorkloads() {
-    const ns = nsSel.value;
-    const q = qIn.value.trim().toLowerCase();
-    const matchW = (w) => (!ns || w.namespace === ns) && (!q || `${w.namespace}/${w.name} ${(w.images || []).join(" ")}`.toLowerCase().includes(q));
-    const fDeps = deps.filter(matchW);
-    const fSts = stss.filter(matchW);
-    const fDs = dss.filter(matchW);
-    const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
-    const sortBy = podSortSel.value;
-    if (sortBy === "ram") fPods.sort((a, b) => (b.memoryMiB ?? -1) - (a.memoryMiB ?? -1));
-    else if (sortBy === "cpu") fPods.sort((a, b) => (b.cpuMillicores ?? -1) - (a.cpuMillicores ?? -1));
-    else if (sortBy === "restarts") fPods.sort((a, b) => (b.restarts || 0) - (a.restarts || 0));
-
-    depSlot.textContent = "";
-    depSlot.appendChild(buildTable(["Namespace", "Deployment", "Replicas", "Image", "Live Actions"], fDeps.map(_buildLiveDeploymentRow)));
-
-    stsSlot.textContent = "";
-    const combined = [
-      ...fSts.map((s) => ({ kind: "StatefulSet", ns: s.namespace, name: s.name, ready: s.readyReplicas, total: s.replicas, img: (s.images && s.images[0]) || "" })),
-      ...fDs.map((d) => ({ kind: "DaemonSet", ns: d.namespace, name: d.name, ready: d.ready, total: d.desired, img: (d.images && d.images[0]) || "" })),
-    ];
-    stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image", "Action"], combined.map((w) => [
-      w.ns, cellPill(w.kind), cellStrong(w.name),
-      el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
-      cellMono(w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—"),
-      btnSm("Inspect", () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name)),
-    ])) : cardSub("No matching StatefulSets or DaemonSets."));
-
-    podSlot.textContent = "";
-    podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Live CPU / RAM", "Logs / Exec"], fPods.map(_buildLivePodRow)));
-  }
+  const paintWorkloads = () => _paintWorkloadsInventoryTables(
+    { deps, stss, dss, pods },
+    { ns: nsSel.value, q: qIn.value.trim().toLowerCase(), sortBy: podSortSel.value },
+    { depSlot, stsSlot, podSlot },
+  );
 
   nsSel.addEventListener("change", paintWorkloads);
   qIn.addEventListener("input", paintWorkloads);
