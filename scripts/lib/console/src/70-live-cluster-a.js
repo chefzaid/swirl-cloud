@@ -1052,6 +1052,64 @@ function _renderRoutingNetpolSummaryCard(slot, npSum, nps) {
   ]))));
 }
 
+function _openTlsGradeDetailModal(host, g) {
+  const hdrs = g.headers || [];
+  const body = el("div", null,
+    el("div", { class: `callout ${g.available ? (g.grade === "A+" || g.grade === "A" ? "ok" : "warn") : "err"}`, style: "margin-bottom:10px", text: g.available ? `Grade ${g.grade} (${g.scorePct ?? 0}%) · HTTP ${g.httpStatus} · ${g.tlsVersion || "TLS"} (${g.tlsCipher || "—"}) · ${g.latencyMs}ms · via ${g.via || "direct"}` : `Probe error: ${g.error || "unreachable"}` }),
+    hdrs.length ? buildTable(["Security Header", "Status", "Value"], hdrs.map((h) => [
+      cellMono(h.header, true),
+      cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
+      el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: h.value || "—" }),
+    ])) : null,
+  );
+  openModal(`Live HTTPS TLS & Security Headers — ${host}`, body, [btn(t("close"), closeModal)]);
+}
+
+async function _openServiceMeshAuditModal() {
+  const holder = cardSub("Auditing all Services, Endpoints, and Ingress backends…");
+  let cachedSa = null;
+  openModal("Live Service Mesh & Dead-Backend Audit", holder, [
+    btnSm("Export JSON", () => { if (cachedSa) downloadFile("swirl-service-mesh-audit.json", JSON.stringify(cachedSa, null, 2), "application/json"); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const sa = await apiGet("/v1/live/services/audit");
+    cachedSa = sa;
+    const sm = sa.summary || {};
+    holder.textContent = "";
+    holder.appendChild(kpiRow(
+      kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
+      kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
+      kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
+      kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
+    ));
+    if ((sa.deadIngressBackends || []).length) {
+      holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--err)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
+      holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
+        cellMono(d.namespace),
+        cellMono(`${d.host}${d.path}`),
+        cellMono(d.service, true),
+        cellPill(d.reason, "err"),
+      ])));
+    } else {
+      holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods." }));
+    }
+    if ((sa.exposedServices || []).length) {
+      holder.appendChild(el("h4", { style: "margin:10px 0 6px", text: `Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})` }));
+      holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
+        cellMono(s.namespace),
+        cellMono(s.name, true),
+        cellPill(s.type),
+        cellMonoSm((s.ports || []).join(", ")),
+        String(s.readyEndpoints),
+      ])));
+    }
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(callout(e.message || "Failed to audit services", "err"));
+  }
+}
+
 function _renderRoutingIngressesSection(slot, ings) {
   const flatRoutes = [];
   for (const ing of ings) {
@@ -1061,18 +1119,6 @@ function _renderRoutingIngressesSection(slot, ings) {
   }
   const tlsGrades = new Map();
   const gradeBtns = [];
-  function openTlsGradeDetailModal(host, g) {
-    const hdrs = g.headers || [];
-    const body = el("div", null,
-      el("div", { class: `callout ${g.available ? (g.grade === "A+" || g.grade === "A" ? "ok" : "warn") : "err"}`, style: "margin-bottom:10px", text: g.available ? `Grade ${g.grade} (${g.scorePct ?? 0}%) · HTTP ${g.httpStatus} · ${g.tlsVersion || "TLS"} (${g.tlsCipher || "—"}) · ${g.latencyMs}ms · via ${g.via || "direct"}` : `Probe error: ${g.error || "unreachable"}` }),
-      hdrs.length ? buildTable(["Security Header", "Status", "Value"], hdrs.map((h) => [
-        cellMono(h.header, true),
-        cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
-        el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: h.value || "—" }),
-      ])) : null,
-    );
-    openModal(`Live HTTPS TLS & Security Headers — ${host}`, body, [btn(t("close"), closeModal)]);
-  }
   async function runGradeHost(host, path, cellEl) {
     cellEl.textContent = "Checking…";
     try {
@@ -1087,7 +1133,7 @@ function _renderRoutingIngressesSection(slot, ings) {
           style: "cursor:pointer;border:none",
           title: "Click to inspect all 5 HTTP security headers",
           text: `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms`,
-          onclick: () => openTlsGradeDetailModal(`${host}${path || "/"}`, g),
+          onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g),
         }));
       } else {
         cellEl.appendChild(el("button", {
@@ -1095,7 +1141,7 @@ function _renderRoutingIngressesSection(slot, ings) {
           type: "button",
           style: "cursor:pointer;border:none",
           text: "Err",
-          onclick: () => openTlsGradeDetailModal(`${host}${path || "/"}`, g || { available: false, error: "failed" }),
+          onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g || { available: false, error: "failed" }),
         }));
       }
     } catch (e) {
@@ -1105,50 +1151,7 @@ function _renderRoutingIngressesSection(slot, ings) {
   }
   const uniqueHosts = Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)));
   slot.appendChild(cardBox(cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(
-    btnSm("Audit Service Mesh", async () => {
-      const holder = cardSub("Auditing all Services, Endpoints, and Ingress backends…");
-      let cachedSa = null;
-      openModal("Live Service Mesh & Dead-Backend Audit", holder, [
-        btnSm("Export JSON", () => { if (cachedSa) downloadFile("swirl-service-mesh-audit.json", JSON.stringify(cachedSa, null, 2), "application/json"); }),
-        btn(t("close"), closeModal),
-      ]);
-      try {
-        const sa = await apiGet("/v1/live/services/audit");
-        cachedSa = sa;
-        const sm = sa.summary || {};
-        holder.textContent = "";
-        holder.appendChild(kpiRow(
-          kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
-          kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
-          kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
-          kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
-        ));
-        if ((sa.deadIngressBackends || []).length) {
-          holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--err)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
-          holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
-            cellMono(d.namespace),
-            cellMono(`${d.host}${d.path}`),
-            cellMono(d.service, true),
-            cellPill(d.reason, "err"),
-          ])));
-        } else {
-          holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods." }));
-        }
-        if ((sa.exposedServices || []).length) {
-          holder.appendChild(el("h4", { style: "margin:10px 0 6px", text: `Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})` }));
-          holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
-            cellMono(s.namespace),
-            cellMono(s.name, true),
-            cellPill(s.type),
-            cellMonoSm((s.ports || []).join(", ")),
-            String(s.readyEndpoints),
-          ])));
-        }
-      } catch (e) {
-        holder.textContent = "";
-        holder.appendChild(callout(e.message || "Failed to audit services", "err"));
-      }
-    }),
+    btnSm("Audit Service Mesh", _openServiceMeshAuditModal),
     btnSm(`Grade All (${uniqueHosts.length})`, async () => {
       try {
         toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
