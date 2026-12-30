@@ -31,6 +31,51 @@ class CustomEnvironmentError(ValueError):
     pass
 
 
+def _validate_single_environment(
+    idx: int,
+    entry: dict,
+    seen: set[str],
+    seen_namespaces: set[str],
+) -> dict:
+    if not isinstance(entry, dict):
+        raise CustomEnvironmentError(f"Environment entry at index {idx} must be a mapping")
+    name = str(entry.get("name", "")).strip()
+    kind = str(entry.get("kind", "")).strip().lower()
+    target = str(entry.get("target", "local")).strip()
+    if not DNS_LABEL_RE.fullmatch(name):
+        raise CustomEnvironmentError(f"Environment name {name!r} must be a valid lowercase DNS label")
+    if name in seen:
+        raise CustomEnvironmentError(f"Duplicate environment name {name!r}")
+    if kind not in KINDS:
+        raise CustomEnvironmentError(
+            f"Environment {name!r} has invalid kind {kind!r}; expected one of {sorted(KINDS)}"
+        )
+    seen.add(name)
+
+    # Preserve legacy default namespaces for int/uat/prod; derive deterministic namespace otherwise
+    default_ns = "apps" if (name == "prod" and kind == "production") else f"apps-{name}"
+    namespace = str(entry.get("namespace") or default_ns).strip()
+    if not DNS_LABEL_RE.fullmatch(namespace):
+        raise CustomEnvironmentError(f"Invalid namespace {namespace!r} for environment {name!r}")
+    if namespace in RESERVED_PLATFORM_NAMESPACES:
+        raise CustomEnvironmentError(
+            f"Namespace {namespace!r} is reserved for platform infrastructure and cannot be assigned to environment {name!r}"
+        )
+    if namespace in seen_namespaces:
+        raise CustomEnvironmentError(
+            f"Duplicate namespace {namespace!r}: each deployment environment must have an isolated namespace"
+        )
+    seen_namespaces.add(namespace)
+    return {
+        "name": name,
+        "kind": kind,
+        "order": idx,
+        "namespace": namespace,
+        "target": target,
+        "behavior": behavior_for_kind(kind),
+    }
+
+
 def validate_environment_topology(environments: list[dict] | None = None) -> list[dict]:
     """Validate an ordered list of installation environments (at least one `production`)."""
     raw = DEFAULT_ENVIRONMENTS if environments is None else environments
@@ -39,54 +84,9 @@ def validate_environment_topology(environments: list[dict] | None = None) -> lis
 
     seen: set[str] = set()
     seen_namespaces: set[str] = set()
-    validated: list[dict] = []
-    prod_count = 0
+    validated = [_validate_single_environment(idx, entry, seen, seen_namespaces) for idx, entry in enumerate(raw)]
 
-    for idx, entry in enumerate(raw):
-        if not isinstance(entry, dict):
-            raise CustomEnvironmentError(f"Environment entry at index {idx} must be a mapping")
-        name = str(entry.get("name", "")).strip()
-        kind = str(entry.get("kind", "")).strip().lower()
-        target = str(entry.get("target", "local")).strip()
-        if not DNS_LABEL_RE.fullmatch(name):
-            raise CustomEnvironmentError(f"Environment name {name!r} must be a valid lowercase DNS label")
-        if name in seen:
-            raise CustomEnvironmentError(f"Duplicate environment name {name!r}")
-        if kind not in KINDS:
-            raise CustomEnvironmentError(
-                f"Environment {name!r} has invalid kind {kind!r}; expected one of {sorted(KINDS)}"
-            )
-        seen.add(name)
-        if kind == "production":
-            prod_count += 1
-
-        # Preserve legacy default namespaces for int/uat/prod; derive deterministic namespace otherwise
-        default_ns = "apps" if (name == "prod" and kind == "production") else f"apps-{name}"
-        namespace = str(entry.get("namespace") or default_ns).strip()
-        if not DNS_LABEL_RE.fullmatch(namespace):
-            raise CustomEnvironmentError(f"Invalid namespace {namespace!r} for environment {name!r}")
-        if namespace in RESERVED_PLATFORM_NAMESPACES:
-            raise CustomEnvironmentError(
-                f"Namespace {namespace!r} is reserved for platform infrastructure and cannot be assigned to environment {name!r}"
-            )
-        if namespace in seen_namespaces:
-            raise CustomEnvironmentError(
-                f"Duplicate namespace {namespace!r}: each deployment environment must have an isolated namespace"
-            )
-        seen_namespaces.add(namespace)
-
-        validated.append(
-            {
-                "name": name,
-                "kind": kind,
-                "order": idx,
-                "namespace": namespace,
-                "target": target,
-                "behavior": behavior_for_kind(kind),
-            }
-        )
-
-    if prod_count < 1:
+    if not any(env["kind"] == "production" for env in validated):
         raise CustomEnvironmentError("Topology must include at least one environment of kind 'production'")
 
     # Production environments must come after non-production environments in promotion order
