@@ -156,8 +156,53 @@ save_migration_backup() {
   echo "[INFO] Private migration backup saved under $backup"
 }
 
+_inspect_existing_vault_state() {
+  VAULT_STATE_JSON="$(kubectl get statefulset vault -n "$NAMESPACE" --ignore-not-found -o json)"
+  EXISTING_VAULT=false
+  TEMPLATE_MIGRATION=false
+  POD_MIGRATION=false
+  if [[ -n "$VAULT_STATE_JSON" ]]; then
+    EXISTING_VAULT=true
+    if ! jq -e 'any(.spec.volumeClaimTemplates[]?; .metadata.name == "audit")' <<< "$VAULT_STATE_JSON" >/dev/null; then
+      TEMPLATE_MIGRATION=true
+      jq -e '.spec.replicas == 1 and (.spec.volumeClaimTemplates | length == 1) and
+        .spec.volumeClaimTemplates[0].metadata.name == "data" and
+        any(.spec.template.spec.volumes[]?; .name == "audit" and .persistentVolumeClaim.claimName == "vault-audit")' \
+        <<< "$VAULT_STATE_JSON" >/dev/null || error "Unsupported existing Vault storage layout; inspect before migration"
+    fi
+    if kubectl get pod vault-0 -n "$NAMESPACE" -o json | jq -e \
+      'any(.spec.volumes[]?; .name == "audit" and .persistentVolumeClaim.claimName == "vault-audit")' >/dev/null; then
+      POD_MIGRATION=true
+    fi
+  elif helm status vault -n "$NAMESPACE" >/dev/null 2>&1; then
+    error "Vault Helm release exists without its StatefulSet; recover the controller before continuing"
+  elif kubectl get pvc -n "$NAMESPACE" -o json | jq -e \
+    'any(.items[]; .metadata.name | test("^(data-vault-|audit-vault-)"))' >/dev/null; then
+    error "Retained Vault PVCs exist without a release; restore the existing cluster before installing"
+  fi
+}
+
+_migrate_vault_zero_pod() {
+  local pod_uid attempt
+  # Both new servers are unsealed, caught up and voting. Only now replace the
+  # old pod so it uses audit-vault-0; its original audit PVC is kept.
+  pod_uid="$(kubectl get pod vault-0 -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
+  verify_ha || error "Raft health changed; refusing to replace vault-0"
+  delete_exact_object "/api/v1/namespaces/$NAMESPACE/pods/vault-0" "$pod_uid" Background
+  for (( attempt=0; attempt<60; attempt++ )); do
+    if kubectl get pod vault-0 -n "$NAMESPACE" -o json | jq -e --arg old "$pod_uid" \
+      '.metadata.uid != $old and .status.phase == "Running"' >/dev/null; then break; fi
+    sleep 5
+  done
+  (( attempt < 60 )) || error "Replacement vault-0 has not started; all PVCs remain retained"
+  wait_healthy
+  kubectl get pod vault-0 -n "$NAMESPACE" -o json | jq -e \
+    'any(.spec.volumes[]?; .name == "audit" and .persistentVolumeClaim.claimName == "audit-vault-0")' >/dev/null || \
+    error "vault-0 has not adopted its per-pod audit storage"
+}
+
 main() {
-  local option nodes state existing=false template_migration=false pod_migration=false pod_uid state_uid attempt
+  local option nodes state_uid
   while (( $# )); do
     case "$1" in
       --namespace|--values|--chart-version)
@@ -185,35 +230,16 @@ main() {
   # shellcheck source=lib/helm-compat.sh
   source "$SCRIPT_DIR/lib/helm-compat.sh"
   sudo install -d -o root -g root -m 0700 "$STATE_DIR"
-  state="$(kubectl get statefulset vault -n "$NAMESPACE" --ignore-not-found -o json)"
-  if [[ -n "$state" ]]; then
-    existing=true
-    if ! jq -e 'any(.spec.volumeClaimTemplates[]?; .metadata.name == "audit")' <<< "$state" >/dev/null; then
-      template_migration=true
-      jq -e '.spec.replicas == 1 and (.spec.volumeClaimTemplates | length == 1) and
-        .spec.volumeClaimTemplates[0].metadata.name == "data" and
-        any(.spec.template.spec.volumes[]?; .name == "audit" and .persistentVolumeClaim.claimName == "vault-audit")' \
-        <<< "$state" >/dev/null || error "Unsupported existing Vault storage layout; inspect before migration"
-    fi
-    if kubectl get pod vault-0 -n "$NAMESPACE" -o json | jq -e \
-      'any(.spec.volumes[]?; .name == "audit" and .persistentVolumeClaim.claimName == "vault-audit")' >/dev/null; then
-      pod_migration=true
-    fi
-  elif helm status vault -n "$NAMESPACE" >/dev/null 2>&1; then
-    error "Vault Helm release exists without its StatefulSet; recover the controller before continuing"
-  elif kubectl get pvc -n "$NAMESPACE" -o json | jq -e \
-    'any(.items[]; .metadata.name | test("^(data-vault-|audit-vault-)"))' >/dev/null; then
-    error "Retained Vault PVCs exist without a release; restore the existing cluster before installing"
-  fi
-  if [[ "$template_migration" == true || "$pod_migration" == true ]]; then
+  _inspect_existing_vault_state
+  if [[ "$TEMPLATE_MIGRATION" == true || "$POD_MIGRATION" == true ]]; then
     [[ "$MIGRATE" == true ]] || error "Existing Vault audit storage needs maintenance migration. Set VAULT_HA_MIGRATE_EXISTING=true after checking recovery backups."
     if ! sudo test -s "$STATE_DIR/vault-unseal-key" || ! sudo test -s "$STATE_DIR/vault-bootstrap-token"; then
       error "Host recovery material is required"
     fi
     save_migration_backup
   fi
-  if [[ "$template_migration" == true ]]; then
-    state_uid="$(jq -r '.metadata.uid' <<< "$state")"
+  if [[ "$TEMPLATE_MIGRATION" == true ]]; then
+    state_uid="$(jq -r '.metadata.uid' <<< "$VAULT_STATE_JSON")"
     # Keep vault-0 running and retain data-vault-0 and vault-audit. The new
     # controller adopts it; OnDelete prevents replacement before quorum exists.
     delete_exact_object "/apis/apps/v1/namespaces/$NAMESPACE/statefulsets/vault" "$state_uid" Orphan
@@ -221,27 +247,13 @@ main() {
   fi
   helm upgrade --install vault hashicorp/vault --namespace "$NAMESPACE" --version "$CHART_VERSION" \
     --values "$VALUES" --values "$REPO_ROOT/config/vault-ha-values.yaml" "${HELM_APPLY[@]}"
-  if [[ "$existing" == false ]]; then
+  if [[ "$EXISTING_VAULT" == false ]]; then
     echo '[INFO] Vault HA pods created. Run configure-vault.sh to initialize once and join/unseal the peers.'
     return
   fi
   wait_healthy
-  if [[ "$pod_migration" == true ]]; then
-    # Both new servers are unsealed, caught up and voting. Only now replace the
-    # old pod so it uses audit-vault-0; its original audit PVC is kept.
-    pod_uid="$(kubectl get pod vault-0 -n "$NAMESPACE" -o jsonpath='{.metadata.uid}')"
-    verify_ha || error "Raft health changed; refusing to replace vault-0"
-    delete_exact_object "/api/v1/namespaces/$NAMESPACE/pods/vault-0" "$pod_uid" Background
-    for (( attempt=0; attempt<60; attempt++ )); do
-      if kubectl get pod vault-0 -n "$NAMESPACE" -o json | jq -e --arg old "$pod_uid" \
-        '.metadata.uid != $old and .status.phase == "Running"' >/dev/null; then break; fi
-      sleep 5
-    done
-    (( attempt < 60 )) || error "Replacement vault-0 has not started; all PVCs remain retained"
-    wait_healthy
-    kubectl get pod vault-0 -n "$NAMESPACE" -o json | jq -e \
-      'any(.spec.volumes[]?; .name == "audit" and .persistentVolumeClaim.claimName == "audit-vault-0")' >/dev/null || \
-      error "vault-0 has not adopted its per-pod audit storage"
+  if [[ "$POD_MIGRATION" == true ]]; then
+    _migrate_vault_zero_pod
   fi
   rollout_changed_peers
   echo '[INFO] Vault has three healthy Raft voters. All original PVCs are retained.'
