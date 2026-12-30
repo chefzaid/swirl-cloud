@@ -678,6 +678,36 @@ class WorkloadsMixin:
             "signatures": sigs[:25],
         }
 
+    @staticmethod
+    def _fmt_container_state(s_obj: dict[str, Any] | None) -> str:
+        if not s_obj:
+            return "unknown"
+        if "running" in s_obj:
+            return f"Running (since {s_obj['running'].get('startedAt', '')})"
+        if "waiting" in s_obj:
+            w = s_obj["waiting"]
+            return f"Waiting ({w.get('reason', '')}: {str(w.get('message', ''))[:120]})"
+        if "terminated" in s_obj:
+            tm = s_obj["terminated"]
+            return f"Terminated ({tm.get('reason', '')} exit={tm.get('exitCode', '')})"
+        return "unknown"
+
+    @staticmethod
+    def _parse_pod_volumes(raw_volumes: list[dict[str, Any]]) -> list[dict[str, str]]:
+        volumes = []
+        for v in raw_volumes:
+            vname = v.get("name", "")
+            vkind = next((k for k in v.keys() if k != "name"), "other")
+            ref = ""
+            if vkind == "persistentVolumeClaim":
+                ref = (v.get(vkind) or {}).get("claimName", "")
+            elif vkind == "configMap":
+                ref = (v.get(vkind) or {}).get("name", "")
+            elif vkind == "secret":
+                ref = "(secret ref)"
+            volumes.append({"name": vname, "kind": vkind, "ref": ref})
+        return volumes
+
     def get_pod_detail(self, namespace: str, pod: str) -> dict[str, Any]:
         """Return safe kubectl-describe-style pod status, resources, security posture, and events (never env values or secrets)."""
         ns = _valid_name(namespace, "namespace")
@@ -691,19 +721,6 @@ class WorkloadsMixin:
         cs_map = {c.get("name", ""): c for c in (st.get("containerStatuses") or [])}
         pod_sc = spec.get("securityContext") or {}
 
-        def _fmt_state(s_obj: dict[str, Any] | None) -> str:
-            if not s_obj:
-                return "unknown"
-            if "running" in s_obj:
-                return f"Running (since {s_obj['running'].get('startedAt', '')})"
-            if "waiting" in s_obj:
-                w = s_obj["waiting"]
-                return f"Waiting ({w.get('reason', '')}: {str(w.get('message', ''))[:120]})"
-            if "terminated" in s_obj:
-                tm = s_obj["terminated"]
-                return f"Terminated ({tm.get('reason', '')} exit={tm.get('exitCode', '')})"
-            return "unknown"
-
         containers = []
         for c in spec.get("containers") or []:
             cname = c.get("name", "")
@@ -715,8 +732,8 @@ class WorkloadsMixin:
                 "image": c.get("image", ""),
                 "ready": bool(cst.get("ready")),
                 "restarts": int(cst.get("restartCount") or 0),
-                "state": _fmt_state(cst.get("state")),
-                "lastState": _fmt_state(cst.get("lastState")) if cst.get("lastState") else "",
+                "state": self._fmt_container_state(cst.get("state")),
+                "lastState": self._fmt_container_state(cst.get("lastState")) if cst.get("lastState") else "",
                 "requests": res.get("requests") or {},
                 "limits": res.get("limits") or {},
                 "readOnlyRootFilesystem": bool(sc.get("readOnlyRootFilesystem")),
@@ -724,18 +741,7 @@ class WorkloadsMixin:
                 "allowPrivilegeEscalation": sc.get("allowPrivilegeEscalation"),
             })
 
-        volumes = []
-        for v in spec.get("volumes") or []:
-            vname = v.get("name", "")
-            vkind = next((k for k in v.keys() if k != "name"), "other")
-            ref = ""
-            if vkind == "persistentVolumeClaim":
-                ref = (v.get(vkind) or {}).get("claimName", "")
-            elif vkind == "configMap":
-                ref = (v.get(vkind) or {}).get("name", "")
-            elif vkind == "secret":
-                ref = "(secret ref)"
-            volumes.append({"name": vname, "kind": vkind, "ref": ref})
+        volumes = self._parse_pod_volumes(spec.get("volumes") or [])
 
         events = []
         try:
