@@ -121,10 +121,7 @@ PLATFORM_COMPONENTS = (
 )
 
 
-def system_security_plan(controls, generated, version, platform=None):
-    """Build a NIST OSCAL 1.2.3 System Security Plan (SSP) describing the installation and controls."""
-    platform = platform or {}
-    revision = str(platform.get("revision", version))
+def _build_ssp_components_and_requirements(controls):
     comp_uuids = {}
     components = []
     for cid, ctype, title, desc in PLATFORM_COMPONENTS:
@@ -153,6 +150,14 @@ def system_security_plan(controls, generated, version, platform=None):
             "control-id": cid,
             "by-components": by_comp,
         })
+    return components, implemented
+
+
+def system_security_plan(controls, generated, version, platform=None):
+    """Build a NIST OSCAL 1.2.3 System Security Plan (SSP) describing the installation and controls."""
+    platform = platform or {}
+    revision = str(platform.get("revision", version))
+    components, implemented = _build_ssp_components_and_requirements(controls)
 
     return {
         "system-security-plan": {
