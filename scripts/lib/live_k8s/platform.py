@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_active_readable_pods, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_active_readable_pods, _iter_running_pods, _pct, _ok_resp
 
 _CM_DIFF_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
 _CM_PATCH_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
@@ -176,15 +176,7 @@ class PlatformMixin:
         """List non-secret application ConfigMaps across mutable application namespaces (apps/apps-int/apps-uat/corp only, never infra)."""
         if not self.available:
             return {"available": False, "configMaps": [], "count": 0}
-        if namespace:
-            ns_list = [_valid_name(namespace, "namespace")]
-            if ns_list[0] not in MUTABLE_WORKLOAD_NAMESPACES:
-                raise LiveK8sError(
-                    f"ConfigMap inspection is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns_list[0]!r}",
-                    status_code=403,
-                )
-        else:
-            ns_list = sorted(MUTABLE_WORKLOAD_NAMESPACES)
+        ns_list = [_require_mutable_ns(namespace, "ConfigMap inspection")] if namespace else sorted(MUTABLE_WORKLOAD_NAMESPACES)
         cms = []
         skip_names = {"kube-root-ca.crt", "istio-ca-root-cert"}
         for ns in ns_list:
@@ -288,13 +280,8 @@ class PlatformMixin:
 
     def patch_app_configmap(self, namespace: str, name: str, updates: dict[str, Any], *, actor: str) -> dict[str, Any]:
         """Patch non-secret keys on an application ConfigMap (refuses infra and rejects secret-like keys or private keys)."""
-        ns = _valid_name(namespace, "namespace")
         cm_name = _valid_name(name, "configmap")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"ConfigMap editing is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "ConfigMap editing")
         if cm_name in ("kube-root-ca.crt", "istio-ca-root-cert"):
             raise LiveK8sError("System trust ConfigMaps cannot be modified", status_code=403)
         if not isinstance(updates, dict) or not updates:
