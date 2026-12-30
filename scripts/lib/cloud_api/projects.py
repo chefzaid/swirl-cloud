@@ -1183,6 +1183,23 @@ def _proj_clones(ctx, self, method, parsed, parts, principal, org_id, project_id
     ))
 
 
+def _proj_exec_verify_jit_grant(plane, org_id: str, project_id: str, raw_jit):
+    if raw_jit is None:
+        return None
+    gid = str(raw_jit.get("grant_id") or "").strip() if isinstance(raw_jit, dict) else str(raw_jit).strip()
+    if not gid:
+        raise cp.AuthorizationError("Invalid production JIT grant: missing grant_id")
+    row = plane.conn.execute(
+        "SELECT after_json FROM audit_events "
+        "WHERE action='exec.jit_grant' AND org_id=? AND project_id=? AND resource_id=? "
+        "ORDER BY timestamp DESC LIMIT 1",
+        (org_id, project_id, gid),
+    ).fetchone()
+    if row is None or not row["after_json"]:
+        raise cp.AuthorizationError("Unrecognized or unverified production JIT grant; obtain an approved grant via /exec/jit-grant")
+    return json.loads(row["after_json"])
+
+
 def _proj_exec(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     if not (len(parts) == 6 and method == "POST"):
         return False
@@ -1208,20 +1225,7 @@ def _proj_exec(ctx, self, method, parsed, parts, principal, org_id, project_id, 
         body = self._read_json()
         req_action = str(body.get("action") or "logs").strip().lower()
         plane._enforce(actor, role, "resource.list" if req_action == "logs" else "resource.update", org_id, project_id, allowed_actions=allowed_actions)
-        raw_jit, verified_jit = body.get("jit_grant"), None
-        if raw_jit is not None:
-            gid = str(raw_jit.get("grant_id") or "").strip() if isinstance(raw_jit, dict) else str(raw_jit).strip()
-            if not gid:
-                raise cp.AuthorizationError("Invalid production JIT grant: missing grant_id")
-            row = plane.conn.execute(
-                "SELECT after_json FROM audit_events "
-                "WHERE action='exec.jit_grant' AND org_id=? AND project_id=? AND resource_id=? "
-                "ORDER BY timestamp DESC LIMIT 1",
-                (org_id, project_id, gid),
-            ).fetchone()
-            if row is None or not row["after_json"]:
-                raise cp.AuthorizationError("Unrecognized or unverified production JIT grant; obtain an approved grant via /exec/jit-grant")
-            verified_jit = json.loads(row["after_json"])
+        verified_jit = _proj_exec_verify_jit_grant(plane, org_id, project_id, body.get("jit_grant"))
         try:
             sess = app_exec_broker.AppExecBroker().start_session(
                 actor=actor, role=role, caller_projects=[project_id],
