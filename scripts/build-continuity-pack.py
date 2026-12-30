@@ -206,6 +206,32 @@ def _verify_continuity_signature(root: Path, manifest: dict, manifest_path: Path
     return errors
 
 
+def _verify_continuity_entry(root: Path, root_resolved: Path, rel: str, meta: object, listed_paths: set[str], errors: list[str]) -> None:
+    rel_path = Path(rel)
+    expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
+    if (
+        rel_path.is_absolute()
+        or ".." in rel_path.parts
+        or not isinstance(expected_sha, str)
+        or not _SHA256_HEX_RE.fullmatch(expected_sha)
+    ):
+        errors.append(f"Unsafe or malformed manifest entry {rel!r}")
+        return
+    fpath = root / rel_path
+    if fpath.is_symlink():
+        errors.append(f"Refusing symlink in continuity pack: {rel}")
+        return
+    if not fpath.resolve().is_relative_to(root_resolved):
+        errors.append(f"Path traversal in continuity pack entry {rel!r}")
+        return
+    if not fpath.is_file():
+        errors.append(f"Missing bundled file {rel}")
+        return
+    listed_paths.add(rel_path.as_posix())
+    if not hmac.compare_digest(sha256_file(fpath), expected_sha):
+        errors.append(f"{rel}: sha256 mismatch")
+
+
 def _verify_continuity_files(root: Path, files: dict) -> tuple[set[str], list[str]]:
     errors: list[str] = []
     for req_file in ("source.tar.gz", "CONTINUITY_GUIDE.md"):
@@ -214,29 +240,7 @@ def _verify_continuity_files(root: Path, files: dict) -> tuple[set[str], list[st
     root_resolved = root.resolve()
     listed_paths: set[str] = set()
     for rel, meta in files.items():
-        rel_path = Path(rel)
-        expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
-        if (
-            rel_path.is_absolute()
-            or ".." in rel_path.parts
-            or not isinstance(expected_sha, str)
-            or not _SHA256_HEX_RE.fullmatch(expected_sha)
-        ):
-            errors.append(f"Unsafe or malformed manifest entry {rel!r}")
-            continue
-        fpath = root / rel_path
-        if fpath.is_symlink():
-            errors.append(f"Refusing symlink in continuity pack: {rel}")
-            continue
-        if not fpath.resolve().is_relative_to(root_resolved):
-            errors.append(f"Path traversal in continuity pack entry {rel!r}")
-            continue
-        if not fpath.is_file():
-            errors.append(f"Missing bundled file {rel}")
-            continue
-        listed_paths.add(rel_path.as_posix())
-        if not hmac.compare_digest(sha256_file(fpath), expected_sha):
-            errors.append(f"{rel}: sha256 mismatch")
+        _verify_continuity_entry(root, root_resolved, rel, meta, listed_paths, errors)
     allowed_meta = {"CONTINUITY_MANIFEST.json", "CONTINUITY_MANIFEST.json.sig"}
     for entry in sorted(root.rglob("*")):
         if entry.is_dir() and not entry.is_symlink():
