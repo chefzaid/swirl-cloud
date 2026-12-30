@@ -913,28 +913,7 @@ def _assert_verify_checks(checks: dict) -> None:
     assert checks["live_dora_tier"] in ("Elite", "High", "Medium", "Low")
 
 
-def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
-    base = base_url.rstrip("/")
-    hdr = {
-        "X-Auth-Request-Email": actor_email,
-        "X-Auth-Request-Groups": actor_groups,
-    }
-
-    def get_json(path: str, auth: bool = True) -> dict:
-        req = Request(base + path, headers=hdr if auth else {})
-        with urlopen(req, timeout=15) as resp:
-            assert resp.status == 200, f"{path} returned {resp.status}"
-            assert resp.headers.get("X-Content-Type-Options") == "nosniff", f"{path} missing nosniff header"
-            assert resp.headers.get("Cache-Control") == "no-store", f"{path} missing no-store header"
-            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
-
-    def post_json(path: str, payload: dict, auth: bool = True) -> dict:
-        h = {**(hdr if auth else {}), "Content-Type": "application/json"}
-        req = Request(base + path, data=json.dumps(payload).encode("utf-8"), headers=h, method="POST")
-        with urlopen(req, timeout=15) as resp:
-            assert resp.status == 200, f"POST {path} returned {resp.status}"
-            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
-
+def _collect_catalog_and_preview_checks(get_json, post_json) -> dict:
     health = get_json("/v1/health", auth=False)
     openapi = get_json("/v1/openapi.json", auth=False)
     docs = get_json("/v1/docs", auth=False)
@@ -965,16 +944,7 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "org_id": "acme", "project_id": "smoke",
         "vms": [{"name": "probe-vm", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096, "disks_gib": [40]}],
     })
-
-    ws_query_ticket_refused = _verify_ws_security(base, hdr)
-    comp_live = get_json("/v1/compliance/live", auth=True)
-    oscal_pack = get_json("/v1/compliance/oscal", auth=True)
-    vanta = get_json("/v1/compliance/connector?target=vanta", auth=True)
-    obs = get_json("/v1/observability/cluster", auth=True)
-    live_checks = _collect_live_endpoint_checks(get_json)
-    css_bytes, js_bytes = _verify_console_assets(base)
-
-    checks = {
+    return {
         "health_ok": health.get("status") == "ok",
         "openapi_paths": len(openapi.get("paths") or {}),
         "help_articles": int(docs.get("total") or 0),
@@ -982,14 +952,6 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "marketplace_apps": int(mkt.get("count") or 0),
         "ai_models": len(ai.get("models") or []),
         "runtimes_count": len(runtimes.get("runtimes") or {}),
-        "live_prometheus_compliance": bool(comp_live.get("available")),
-        "oscal_has_ssp": "system-security-plan" in oscal_pack,
-        "vanta_controls": int(vanta.get("total_controls") or 0),
-        "live_prometheus_observability": bool(obs.get("available")),
-        "argocd_apps": len(obs.get("argocd_apps") or []),
-        **live_checks,
-        "console_css_bytes": css_bytes,
-        "console_js_bytes": js_bytes,
         "price_promise_ok": bool(price_promise.get("promise")),
         "rate_card_currency": str(rate_card.get("currency") or ""),
         "driver_kinds": len(driver_caps.get("kinds") or {}),
@@ -1007,6 +969,50 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "ai_deploy_manifests": len(ai_deploy_preview.get("manifests") or []),
         "ai_training_manifests": len(ai_train_preview.get("manifests") or []),
         "vmware_plan_vms": len(vmware_preview.get("vms") or []),
+    }
+
+
+def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
+    base = base_url.rstrip("/")
+    hdr = {
+        "X-Auth-Request-Email": actor_email,
+        "X-Auth-Request-Groups": actor_groups,
+    }
+
+    def get_json(path: str, auth: bool = True) -> dict:
+        req = Request(base + path, headers=hdr if auth else {})
+        with urlopen(req, timeout=15) as resp:
+            assert resp.status == 200, f"{path} returned {resp.status}"
+            assert resp.headers.get("X-Content-Type-Options") == "nosniff", f"{path} missing nosniff header"
+            assert resp.headers.get("Cache-Control") == "no-store", f"{path} missing no-store header"
+            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
+
+    def post_json(path: str, payload: dict, auth: bool = True) -> dict:
+        h = {**(hdr if auth else {}), "Content-Type": "application/json"}
+        req = Request(base + path, data=json.dumps(payload).encode("utf-8"), headers=h, method="POST")
+        with urlopen(req, timeout=15) as resp:
+            assert resp.status == 200, f"POST {path} returned {resp.status}"
+            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
+
+    catalog_checks = _collect_catalog_and_preview_checks(get_json, post_json)
+    ws_query_ticket_refused = _verify_ws_security(base, hdr)
+    comp_live = get_json("/v1/compliance/live", auth=True)
+    oscal_pack = get_json("/v1/compliance/oscal", auth=True)
+    vanta = get_json("/v1/compliance/connector?target=vanta", auth=True)
+    obs = get_json("/v1/observability/cluster", auth=True)
+    live_checks = _collect_live_endpoint_checks(get_json)
+    css_bytes, js_bytes = _verify_console_assets(base)
+
+    checks = {
+        **catalog_checks,
+        "live_prometheus_compliance": bool(comp_live.get("available")),
+        "oscal_has_ssp": "system-security-plan" in oscal_pack,
+        "vanta_controls": int(vanta.get("total_controls") or 0),
+        "live_prometheus_observability": bool(obs.get("available")),
+        "argocd_apps": len(obs.get("argocd_apps") or []),
+        **live_checks,
+        "console_css_bytes": css_bytes,
+        "console_js_bytes": js_bytes,
         "ws_query_ticket_refused": ws_query_ticket_refused,
     }
     _assert_verify_checks(checks)
