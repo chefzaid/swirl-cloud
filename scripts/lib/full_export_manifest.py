@@ -162,6 +162,35 @@ def build_export_manifest(
     return manifest
 
 
+def _verify_export_manifest_entry(base: Path, base_resolved: Path, entry: object) -> tuple[str | None, str | None]:
+    """Validate one manifest file entry. Returns (verified_domain, error_message)."""
+    if not isinstance(entry, dict):
+        return None, "Manifest file entry must be an object"
+    domain = str(entry.get("domain", "")).strip()
+    if domain not in REQUIRED_DOMAINS:
+        return None, f"Unknown manifest export domain: {domain!r}"
+    rel = str(entry.get("path", "") or "").strip()
+    if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+        return None, f"Unsafe manifest relative path: {rel!r}"
+    raw_path = base / rel
+    if _has_symlink_component(base, rel):
+        return None, f"Symlinked exported file forbidden: {rel!r}"
+    full_path = raw_path.resolve()
+    try:
+        full_path.relative_to(base_resolved)
+    except ValueError:
+        return None, f"Manifest path escapes export directory: {rel!r}"
+    if not full_path.is_file():
+        return None, f"Missing exported file: {rel}"
+    actual_hash = _sha256_file(full_path)
+    claimed_hash = entry.get("sha256")
+    if not isinstance(claimed_hash, str) or not _SHA256_RE.fullmatch(claimed_hash) or not hmac.compare_digest(actual_hash, claimed_hash):
+        return None, f"SHA-256 mismatch for {rel}: expected {claimed_hash}, got {actual_hash}"
+    if domain == "vault_kv_encrypted" and (not rel.endswith(ENCRYPTED_SUFFIXES) or entry.get("encrypted_to_customer_key") is not True):
+        return None, f"Unencrypted Vault export detected: {rel}"
+    return domain, None
+
+
 def verify_export_directory(export_dir: str | Path) -> dict:
     """Verify an export directory completely offline against EXPORT-MANIFEST.json."""
     base = Path(export_dir)
@@ -188,37 +217,9 @@ def verify_export_directory(export_dir: str | Path) -> dict:
 
     base_resolved = base.resolve()
     for entry in manifest["files"]:
-        if not isinstance(entry, dict):
-            failures.append("Manifest file entry must be an object")
-            continue
-        domain = str(entry.get("domain", "")).strip()
-        if domain not in REQUIRED_DOMAINS:
-            failures.append(f"Unknown manifest export domain: {domain!r}")
-            continue
-        rel = str(entry.get("path", "") or "").strip()
-        if not rel or rel.startswith("/") or ".." in Path(rel).parts:
-            failures.append(f"Unsafe manifest relative path: {rel!r}")
-            continue
-        raw_path = base / rel
-        if _has_symlink_component(base, rel):
-            failures.append(f"Symlinked exported file forbidden: {rel!r}")
-            continue
-        full_path = raw_path.resolve()
-        try:
-            full_path.relative_to(base_resolved)
-        except ValueError:
-            failures.append(f"Manifest path escapes export directory: {rel!r}")
-            continue
-        if not full_path.is_file():
-            failures.append(f"Missing exported file: {rel}")
-            continue
-        actual_hash = _sha256_file(full_path)
-        claimed_hash = entry.get("sha256")
-        if not isinstance(claimed_hash, str) or not _SHA256_RE.fullmatch(claimed_hash) or not hmac.compare_digest(actual_hash, claimed_hash):
-            failures.append(f"SHA-256 mismatch for {rel}: expected {claimed_hash}, got {actual_hash}")
-            continue
-        if domain == "vault_kv_encrypted" and (not rel.endswith(ENCRYPTED_SUFFIXES) or entry.get("encrypted_to_customer_key") is not True):
-            failures.append(f"Unencrypted Vault export detected: {rel}")
+        domain, err = _verify_export_manifest_entry(base, base_resolved, entry)
+        if err is not None:
+            failures.append(err)
             continue
         seen_domains.add(domain)
         verified_files += 1
