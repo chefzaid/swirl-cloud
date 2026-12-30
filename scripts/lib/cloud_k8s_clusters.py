@@ -301,6 +301,13 @@ def upgrade_k8s_cluster(
         raise
 
 
+_OIDC_GROUP_ROLE_BINDINGS = (
+    ("admins", "cluster-admin"),
+    ("developers", "edit"),
+    ("viewers", "view"),
+)
+
+
 def render_tenant_addons(resource: dict) -> dict:
     """Render Cozystack/Ubicloud tenant cluster bootstrap add-ons (KubeVirt CSI StorageClass,
     host-backed CCM config, Keycloak OIDC RBAC bindings, and default-deny NetworkPolicy)."""
@@ -342,27 +349,16 @@ def render_tenant_addons(resource: dict) -> dict:
                 "projectId": proj,
             },
         },
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "ClusterRoleBinding",
-            "metadata": {"name": f"swirl-oidc-{org}-admins"},
-            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "cluster-admin"},
-            "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-admins"}],
-        },
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "ClusterRoleBinding",
-            "metadata": {"name": f"swirl-oidc-{org}-developers"},
-            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "edit"},
-            "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-developers"}],
-        },
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "ClusterRoleBinding",
-            "metadata": {"name": f"swirl-oidc-{org}-viewers"},
-            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
-            "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-viewers"}],
-        },
+        *(
+            {
+                "apiVersion": "rbac.authorization.k8s.io/v1",
+                "kind": "ClusterRoleBinding",
+                "metadata": {"name": f"swirl-oidc-{org}-{suffix}"},
+                "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role_name},
+                "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-{suffix}"}],
+            }
+            for suffix, role_name in _OIDC_GROUP_ROLE_BINDINGS
+        ),
         {
             "apiVersion": "networking.k8s.io/v1",
             "kind": "NetworkPolicy",
