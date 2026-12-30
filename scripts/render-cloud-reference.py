@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-import os
 from pathlib import Path
 import sys
 
@@ -23,6 +22,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_sizes  # noqa: E402
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
 import support_sla  # noqa: E402
 
 
@@ -38,6 +38,53 @@ def _load_runtime_support(root: Path = ROOT) -> dict:
     path = root / "config/runtime-support.yaml"
     raw = path.read_text(encoding="utf-8")
     return yaml.safe_load(raw) if yaml is not None else json.loads(raw)
+
+
+def _render_sizes_markdown(sizes: dict) -> list[str]:
+    lines = ["## Fixed-price resource sizes and limits", ""]
+    limit_fields = (
+        "vcpu", "memoryMiB", "rootDiskGiB", "sizeGiB", "storageGiB",
+        "quotaGiB", "instances", "workerNodes", "maxConnections", "ha", "pitr", "storageClass",
+    )
+    for category in cloud_sizes.CATEGORIES:
+        entries = sizes.get(category) or []
+        if not entries:
+            continue
+        lines.extend([f"### `{category}`", "", "| Size | Monthly EUR | Key limits |", "|---|---:|---|"])
+        for entry in entries:
+            limits = [f"{field}={entry[field]}" for field in limit_fields if field in entry]
+            lines.append(f"| `{entry['name']}` | {float(entry['monthlyEur']):.2f} | {', '.join(limits)} |")
+        lines.append("")
+    return lines
+
+
+def _render_support_and_api_markdown(plans: dict, openapi: dict) -> list[str]:
+    lines = [
+        "## Support plans and response SLAs", "",
+        "| Plan | Monthly EUR | Coverage | P1 SLA | P2 SLA | Languages |",
+        "|---|---:|---|---:|---:|---|",
+    ]
+    for plan in plans.values():
+        slas = plan.get("responseTimeMinutes") or {}
+        p1 = f"{slas['P1']}m" if slas.get("P1") is not None else "Best effort"
+        p2 = f"{slas['P2']}m" if slas.get("P2") is not None else "Best effort"
+        langs = ", ".join(plan.get("languages") or [])
+        lines.append(f"| `{plan['id']}` | {float(plan['monthlyEurPerInstallation']):.2f} | {plan['hours']} | {p1} | {p2} | {langs} |")
+    lines.extend([
+        "",
+        f"## REST API reference (`{openapi.get('info', {}).get('version', 'v1')}`)", "",
+        "| Method | Path | Summary |", "|---|---|---|",
+    ])
+    paths = openapi.get("paths") or {}
+    for path in sorted(paths):
+        ops = paths[path]
+        if isinstance(ops, dict):
+            for method in sorted(ops):
+                op = ops[method]
+                if isinstance(op, dict):
+                    lines.append(f"| `{method.upper()}` | `{path}` | {op.get('summary', '')} |")
+    lines.append("")
+    return lines
 
 
 def render_reference_markdown(root: Path = ROOT) -> str:
@@ -63,86 +110,17 @@ def render_reference_markdown(root: Path = ROOT) -> str:
         '  CP --> Kamaji["Kamaji Managed Kubernetes"]',
         "```",
         "",
-        "## Fixed-price resource sizes and limits",
-        "",
     ]
-
-    for category in cloud_sizes.CATEGORIES:
-        entries = sizes.get(category) or []
-        if not entries:
-            continue
-        lines.append(f"### `{category}`")
-        lines.append("")
-        lines.append("| Size | Monthly EUR | Key limits |")
-        lines.append("|---|---:|---|")
-        for entry in entries:
-            limits = []
-            for field in (
-                "vcpu", "memoryMiB", "rootDiskGiB", "sizeGiB", "storageGiB",
-                "quotaGiB", "instances", "workerNodes", "maxConnections", "ha", "pitr", "storageClass",
-            ):
-                if field in entry:
-                    limits.append(f"{field}={entry[field]}")
-            lines.append(f"| `{entry['name']}` | {float(entry['monthlyEur']):.2f} | {', '.join(limits)} |")
-        lines.append("")
-
-    lines.extend(
-        [
-            "## Zero-Dockerfile runtime support table",
-            "",
-            "| Runtime | Supported versions & EOL |",
-            "|---|---|",
-        ]
-    )
+    lines.extend(_render_sizes_markdown(sizes))
+    lines.extend(["## Zero-Dockerfile runtime support table", "", "| Runtime | Supported versions & EOL |", "|---|---|"])
     rt_entries = runtimes.get("runtimes") or {}
     if isinstance(rt_entries, dict):
         for rt_name in sorted(rt_entries):
-            rt_cfg = rt_entries[rt_name]
-            vers = rt_cfg.get("versions") or []
-            rendered = ", ".join(
-                f"{v.get('version')} (EOL {v.get('eolDate')})"
-                for v in vers if isinstance(v, dict)
-            )
+            vers = rt_entries[rt_name].get("versions") or []
+            rendered = ", ".join(f"{v.get('version')} (EOL {v.get('eolDate')})" for v in vers if isinstance(v, dict))
             lines.append(f"| `{rt_name}` | {rendered or 'static'} |")
     lines.append("")
-
-    lines.extend(
-        [
-            "## Support plans and response SLAs",
-            "",
-            "| Plan | Monthly EUR | Coverage | P1 SLA | P2 SLA | Languages |",
-            "|---|---:|---|---:|---:|---|",
-        ]
-    )
-    for plan in plans.values():
-        slas = plan.get("responseTimeMinutes") or {}
-        p1 = f"{slas['P1']}m" if slas.get("P1") is not None else "Best effort"
-        p2 = f"{slas['P2']}m" if slas.get("P2") is not None else "Best effort"
-        langs = ", ".join(plan.get("languages") or [])
-        lines.append(
-            f"| `{plan['id']}` | {float(plan['monthlyEurPerInstallation']):.2f} | {plan['hours']} | {p1} | {p2} | {langs} |"
-        )
-    lines.append("")
-
-    lines.extend(
-        [
-            f"## REST API reference (`{openapi.get('info', {}).get('version', 'v1')}`)",
-            "",
-            "| Method | Path | Summary |",
-            "|---|---|---|",
-        ]
-    )
-    paths = openapi.get("paths") or {}
-    for path in sorted(paths):
-        ops = paths[path]
-        if not isinstance(ops, dict):
-            continue
-        for method in sorted(ops):
-            op = ops[method]
-            if isinstance(op, dict):
-                lines.append(f"| `{method.upper()}` | `{path}` | {op.get('summary', '')} |")
-    lines.append("")
-
+    lines.extend(_render_support_and_api_markdown(plans, openapi))
     return "\n".join(lines)
 
 
@@ -156,11 +134,7 @@ def main(argv=None) -> int:
         if out.is_symlink() or out.parent.is_symlink():
             print(f"ERROR: Refusing to write cloud reference through symlink: {out}", file=sys.stderr)
             return 1
-        out.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(out, flags, 0o644)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(md)
+        _cv_safe_write_text(out, md, mode=0o644, label="cloud reference", mkdir=True)
     else:
         sys.stdout.write(md)
     return 0
