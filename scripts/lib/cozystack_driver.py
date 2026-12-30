@@ -487,7 +487,7 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
     return docs
 
 
-def _render_valkey_manifests(resource, size_entry, ns, name, spec, labels):
+def _build_valkey_container(size_entry, spec):
     valkey_image = str(spec.get("image") or DEFAULT_VALKEY_IMAGE).strip()
     if not DIGEST_IMAGE_RE.fullmatch(valkey_image):
         raise ValueError(f"Valkey container image must be pinned to a 64-hex @sha256 digest: {valkey_image!r}")
@@ -535,6 +535,11 @@ def _render_valkey_manifests(resource, size_entry, ns, name, spec, labels):
             "--maxmemory", f"{maxmem_mb}mb",
             "--maxmemory-policy", "noeviction",
         ]
+    return valkey_container
+
+
+def _render_valkey_manifests(resource, size_entry, ns, name, spec, labels):
+    valkey_container = _build_valkey_container(size_entry, spec)
     valkey_labels = {**labels, "swirl-cloud.io/engine": "valkey"}
     return [
         {
