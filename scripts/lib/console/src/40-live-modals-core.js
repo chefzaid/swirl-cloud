@@ -463,6 +463,32 @@ function openLivePodExecModal(pod) {
   ]);
 }
 
+function _openDeploymentRevisionHistoryModal(namespace, deployment) {
+  openAsyncAuditModal(
+    `Deployment Revision History — ${namespace}/${deployment}`,
+    `Loading ReplicaSet revision history for ${namespace}/${deployment}…`,
+    `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`,
+    (hSlot, hist) => {
+      const revs = hist.revisions || [];
+      const canRollbackNonProd = (namespace === "apps-int" || namespace === "apps-uat");
+      hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
+        cellMono(`#${r.revision}`, true), cellMonoSm(r.replicaSet),
+        el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
+        el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
+        formatDate(r.createdAt),
+        (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
+          try {
+            await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
+            toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn");
+            closeModal();
+            openLiveRolloutWatchModal(namespace, deployment);
+          } catch (err) { toast(err.message, "err"); }
+        }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
+      ])) : cardSub("No ReplicaSet revisions found."));
+    },
+  );
+}
+
 function openLiveRolloutWatchModal(namespace, deployment) {
   const bodySlot = cardSub(`Inspecting rollout status for ${namespace}/${deployment}…`);
   let pollTimer = null;
@@ -517,36 +543,8 @@ function openLiveRolloutWatchModal(namespace, deployment) {
   }
   openModal(`Live Rollout Tracker — ${namespace}/${deployment}`, bodySlot, [
     btnSm("Refresh Now", refreshRollout),
-    btnSm("Revision History", () => {
-      stopPoll();
-      openAsyncAuditModal(
-        `Deployment Revision History — ${namespace}/${deployment}`,
-        `Loading ReplicaSet revision history for ${namespace}/${deployment}…`,
-        `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`,
-        (hSlot, hist) => {
-          const revs = hist.revisions || [];
-          const canRollbackNonProd = (namespace === "apps-int" || namespace === "apps-uat");
-          hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
-            cellMono(`#${r.revision}`, true), cellMonoSm(r.replicaSet),
-            el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
-            el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
-            formatDate(r.createdAt),
-            (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
-              try {
-                await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
-                toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn");
-                closeModal();
-                openLiveRolloutWatchModal(namespace, deployment);
-              } catch (err) { toast(err.message, "err"); }
-            }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
-          ])) : cardSub("No ReplicaSet revisions found."));
-        },
-      );
-    }),
-    btnSm("Env Keys & Diff", () => {
-        stopPoll();
-        openLiveDeploymentEnvKeysModal(namespace, deployment);
-      }),
+    btnSm("Revision History", () => { stopPoll(); _openDeploymentRevisionHistoryModal(namespace, deployment); }),
+    btnSm("Env Keys & Diff", () => { stopPoll(); openLiveDeploymentEnvKeysModal(namespace, deployment); }),
     btn(t("close"), closeModal),
   ], stopPoll);
   refreshRollout();
