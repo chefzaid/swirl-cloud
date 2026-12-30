@@ -145,13 +145,16 @@ def collect(since):
     return sorted(rows, key=lambda row: row["at"]), errors
 
 
+def _escape_md_cell(text):
+    return str(text).replace("|", "/").replace("\r", " ").replace("\n", " ").replace("`", "'")
+
+
 def render(rows, errors, since):
-    cell = lambda text: str(text).replace("|", "/").replace("\r", " ").replace("\n", " ").replace("`", "'")  # noqa: E731
     lines = [f"# Change records since {since:%Y-%m-%d}", "",
              f"{len(rows)} change(s); {sum(not row['approved_by'] for row in rows)} without a recorded approver (review them).", "",
              "| Time (UTC) | Change | Who | Approved by | Revision | Result | Way back |", "|---|---|---|---|---|---|---|"]
-    lines += [f"| {row['at'].replace('T', ' ')[:16]} | {cell(row['change'])} | {cell(row['who'])} | "
-              f"{cell(row['approved_by']) or '**none recorded**'} | {row['revision']} | {cell(row['result'])} | `{cell(row['way_back'])}` |"
+    lines += [f"| {row['at'].replace('T', ' ')[:16]} | {_escape_md_cell(row['change'])} | {_escape_md_cell(row['who'])} | "
+              f"{_escape_md_cell(row['approved_by']) or '**none recorded**'} | {row['revision']} | {_escape_md_cell(row['result'])} | `{_escape_md_cell(row['way_back'])}` |"
               for row in rows]
     if errors:
         lines += ["", "## Not collected", ""] + [f"- {error}" for error in errors]
