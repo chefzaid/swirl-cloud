@@ -111,33 +111,7 @@ configure_repository_delivery() {
     export GITLAB_GROUP_NAME GITLAB_PROJECT_PATH GITOPS_REPOSITORY_URL
 }
 
-configure_backup_destination() {
-    BACKUP_STORAGE="${BACKUP_STORAGE:-s3}"
-    BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH="${BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH:-16}"
-    # Read by configure-k3s-backups.sh with or without off-node storage.
-    export BACKUP_TIME BACKUP_KEEP_LOCAL LONGHORN_BACKUP_CRON LONGHORN_BACKUP_EXCLUDE
-    if [[ -z "$CONFIGURE_OFFSITE_BACKUPS" ]]; then
-        if [[ "$AUTO_APPROVE" == "true" ]]; then
-            [[ -n "$BACKUP_S3_ENDPOINT$BACKUP_S3_BUCKET$BACKUP_S3_ACCESS_KEY$BACKUP_S3_SECRET_KEY$BACKUP_NFS_EXPORT" ]] && \
-                CONFIGURE_OFFSITE_BACKUPS=true || CONFIGURE_OFFSITE_BACKUPS=false
-        elif ask_with_default "Configure encrypted off-node backups?" "Y"; then
-            CONFIGURE_OFFSITE_BACKUPS=true
-        else
-            CONFIGURE_OFFSITE_BACKUPS=false
-        fi
-    fi
-    case "${CONFIGURE_OFFSITE_BACKUPS,,}" in
-        1|true|yes|y) CONFIGURE_OFFSITE_BACKUPS=true ;;
-        0|false|no|n) CONFIGURE_OFFSITE_BACKUPS=false ;;
-        *) error "CONFIGURE_OFFSITE_BACKUPS must be true or false." ;;
-    esac
-    if [[ "$CONFIGURE_OFFSITE_BACKUPS" != "true" ]]; then
-        warn "Backups will remain local and will not survive loss of this server."
-        export CONFIGURE_OFFSITE_BACKUPS
-        return
-    fi
-    [[ "$BACKUP_STORAGE" == s3 || "$BACKUP_STORAGE" == nfs ]] || error "BACKUP_STORAGE must be s3 or nfs."
-
+_prompt_backup_destination() {
     if [[ "$AUTO_APPROVE" != "true" && "$BACKUP_STORAGE" == s3 ]]; then
         cat >&2 <<'EOF'
 
@@ -171,6 +145,9 @@ EOF
             "Confirm recovery-archive encryption password" || \
             error "Backup encryption passwords do not match."
     fi
+}
+
+_validate_backup_destination() {
     if [[ "$BACKUP_STORAGE" == s3 ]]; then
         [[ "$BACKUP_S3_ENDPOINT" == https://* ]] || error "BACKUP_S3_ENDPOINT must use HTTPS."
         [[ "$BACKUP_S3_REGION" =~ ^[A-Za-z0-9._-]+$ ]] || error "BACKUP_S3_REGION is invalid."
@@ -184,6 +161,37 @@ EOF
     fi
     (( ${#BACKUP_REPOSITORY_PASSWORD} >= BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH )) || \
         error "The backup encryption password must contain at least $BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH characters."
+}
+
+configure_backup_destination() {
+    BACKUP_STORAGE="${BACKUP_STORAGE:-s3}"
+    BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH="${BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH:-16}"
+    # Read by configure-k3s-backups.sh with or without off-node storage.
+    export BACKUP_TIME BACKUP_KEEP_LOCAL LONGHORN_BACKUP_CRON LONGHORN_BACKUP_EXCLUDE
+    if [[ -z "$CONFIGURE_OFFSITE_BACKUPS" ]]; then
+        if [[ "$AUTO_APPROVE" == "true" ]]; then
+            [[ -n "$BACKUP_S3_ENDPOINT$BACKUP_S3_BUCKET$BACKUP_S3_ACCESS_KEY$BACKUP_S3_SECRET_KEY$BACKUP_NFS_EXPORT" ]] && \
+                CONFIGURE_OFFSITE_BACKUPS=true || CONFIGURE_OFFSITE_BACKUPS=false
+        elif ask_with_default "Configure encrypted off-node backups?" "Y"; then
+            CONFIGURE_OFFSITE_BACKUPS=true
+        else
+            CONFIGURE_OFFSITE_BACKUPS=false
+        fi
+    fi
+    case "${CONFIGURE_OFFSITE_BACKUPS,,}" in
+        1|true|yes|y) CONFIGURE_OFFSITE_BACKUPS=true ;;
+        0|false|no|n) CONFIGURE_OFFSITE_BACKUPS=false ;;
+        *) error "CONFIGURE_OFFSITE_BACKUPS must be true or false." ;;
+    esac
+    if [[ "$CONFIGURE_OFFSITE_BACKUPS" != "true" ]]; then
+        warn "Backups will remain local and will not survive loss of this server."
+        export CONFIGURE_OFFSITE_BACKUPS
+        return
+    fi
+    [[ "$BACKUP_STORAGE" == s3 || "$BACKUP_STORAGE" == nfs ]] || error "BACKUP_STORAGE must be s3 or nfs."
+
+    _prompt_backup_destination
+    _validate_backup_destination
     export CONFIGURE_OFFSITE_BACKUPS BACKUP_STORAGE BACKUP_S3_ENDPOINT BACKUP_S3_REGION BACKUP_S3_BUCKET
     export BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY BACKUP_REPOSITORY_PASSWORD BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH
     export BACKUP_NFS_EXPORT BACKUP_NFS_PATH
