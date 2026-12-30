@@ -292,10 +292,165 @@ attach_server() {
     printf '%s\n' "$interface_name"
 }
 
+_default_route_interface() {
+    ip -4 route show default | awk 'NR == 1 {for (i=1; i<=NF; i++) if ($i == "dev") {print $(i+1); exit}}'
+}
+
+_verify_existing_vrack_interface() {
+    local configured_interface="$1" prefix="$2"
+    local default_interface existing_cidr actual_mac
+
+    default_interface="$(_default_route_interface)"
+    [[ "$configured_interface" != "$default_interface" ]] || \
+        error "Refusing existing vRack address $PRIVATE_IP on default-route interface $configured_interface."
+    [[ ! "$configured_interface" =~ ^(lo|docker|br-|cni|flannel|veth) ]] || \
+        error "Refusing existing vRack address $PRIVATE_IP on unsupported virtual interface $configured_interface."
+    existing_cidr="$(ip -4 -o address show dev "$configured_interface" | \
+        awk -v address="$PRIVATE_IP" '$4 ~ ("^" address "/") {print $4; exit}')"
+    [[ "$existing_cidr" == "$PRIVATE_IP/$prefix" ]] || \
+        error "Existing address $existing_cidr does not match requested vRack prefix $prefix."
+    if [[ -n "$VLAN_ID" ]]; then
+        [[ "$configured_interface" == "vrack$VLAN_ID" ]] || \
+            error "vRack address $PRIVATE_IP is on $configured_interface, not requested VLAN interface vrack$VLAN_ID."
+    elif [[ -n "$PRIVATE_INTERFACE" ]]; then
+        [[ "$configured_interface" == "$PRIVATE_INTERFACE" ]] || \
+            error "vRack address $PRIVATE_IP is on $configured_interface, not requested $PRIVATE_INTERFACE."
+    fi
+    if [[ -n "$PRIVATE_INTERFACE_MAC" ]]; then
+        [[ "${PRIVATE_INTERFACE_MAC,,}" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] || \
+            error "Invalid private interface MAC address."
+        if [[ -n "$PRIVATE_INTERFACE" ]]; then
+            ip link show dev "$PRIVATE_INTERFACE" >/dev/null 2>&1 || \
+                error "Interface $PRIVATE_INTERFACE does not exist."
+            actual_mac="$(cat "/sys/class/net/$PRIVATE_INTERFACE/address")"
+        else
+            actual_mac="$(cat "/sys/class/net/$configured_interface/address")"
+        fi
+        [[ "${PRIVATE_INTERFACE_MAC,,}" == "${actual_mac,,}" ]] || \
+            error "Existing vRack interface MAC $actual_mac does not match expected $PRIVATE_INTERFACE_MAC."
+    fi
+    info "vRack address $PRIVATE_IP is already configured on $configured_interface."
+    printf '%s\n' "$configured_interface"
+}
+
+_resolve_vrack_interface() {
+    local candidate_interface actual_mac default_interface ssh_server_ip ssh_interface existing_addresses
+
+    if [[ -z "$PRIVATE_INTERFACE" && -n "$PRIVATE_INTERFACE_MAC" ]]; then
+        while IFS= read -r candidate_interface; do
+            actual_mac="$(cat "/sys/class/net/$candidate_interface/address" 2>/dev/null || true)"
+            [[ -n "$actual_mac" ]] || continue
+            if [[ "${actual_mac,,}" == "${PRIVATE_INTERFACE_MAC,,}" ]]; then
+                PRIVATE_INTERFACE="$candidate_interface"
+                info "Matched OVHcloud private NIC MAC $PRIVATE_INTERFACE_MAC to $PRIVATE_INTERFACE."
+                break
+            fi
+        done < <(find /sys/class/net -mindepth 1 -maxdepth 1 | sed 's|.*/||' | LC_ALL=C sort)
+    fi
+    if [[ -z "$PRIVATE_INTERFACE" ]]; then
+        [[ "$NON_INTERACTIVE" != "true" ]] || error "--interface is required when the vRack IP is not configured."
+        ip -br link show >&2
+        prompt PRIVATE_INTERFACE "Physical OVHcloud private/vRack interface name"
+    fi
+    [[ ${#PRIVATE_INTERFACE} -le 15 && "$PRIVATE_INTERFACE" =~ ^[A-Za-z0-9_.-]+$ ]] || \
+        error "Invalid private interface name: $PRIVATE_INTERFACE"
+    ip link show dev "$PRIVATE_INTERFACE" >/dev/null 2>&1 || error "Interface $PRIVATE_INTERFACE does not exist."
+    default_interface="$(_default_route_interface)"
+    [[ "$PRIVATE_INTERFACE" != "$default_interface" ]] || \
+        error "Refusing to configure default-route interface $PRIVATE_INTERFACE as vRack; select the OVHcloud private NIC."
+    if [[ -n "${SSH_CONNECTION:-}" ]]; then
+        read -r _ _ ssh_server_ip _ <<< "$SSH_CONNECTION"
+        ssh_interface="$(interface_owning_ip "$ssh_server_ip")"
+        [[ "$PRIVATE_INTERFACE" != "$ssh_interface" ]] || \
+            error "Refusing to change $PRIVATE_INTERFACE because it carries the current SSH bootstrap session."
+    fi
+    actual_mac="$(cat "/sys/class/net/$PRIVATE_INTERFACE/address")"
+    if [[ -n "$PRIVATE_INTERFACE_MAC" ]]; then
+        [[ "${PRIVATE_INTERFACE_MAC,,}" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] || error "Invalid private interface MAC address."
+        [[ "${PRIVATE_INTERFACE_MAC,,}" == "${actual_mac,,}" ]] || \
+            error "Interface $PRIVATE_INTERFACE has MAC $actual_mac, not expected $PRIVATE_INTERFACE_MAC."
+    else
+        warn "No expected MAC was supplied; verify $actual_mac matches the Private interface in OVHcloud Control Panel."
+    fi
+    existing_addresses="$(ip -4 -o address show dev "$PRIVATE_INTERFACE" scope global | awk '{print $4}')"
+    [[ -z "$existing_addresses" ]] || error "$PRIVATE_INTERFACE already has address(es): $existing_addresses. Reconcile them manually before automation."
+}
+
+_apply_vrack_netplan() {
+    local configured_interface="$1" prefix="$2"
+    local config_file="/etc/netplan/90-swirl-cloud-vrack.yaml" backup_file="" config_content
+
+    if [[ -n "$VLAN_ID" ]]; then
+        config_content="network:
+  version: 2
+  ethernets:
+    $PRIVATE_INTERFACE:
+      dhcp4: false
+      dhcp6: false
+  vlans:
+    $configured_interface:
+      id: $VLAN_ID
+      link: $PRIVATE_INTERFACE
+      dhcp4: false
+      dhcp6: false
+      addresses:
+        - $PRIVATE_IP/$prefix"
+    else
+        config_content="network:
+  version: 2
+  ethernets:
+    $PRIVATE_INTERFACE:
+      dhcp4: false
+      dhcp6: false
+      addresses:
+        - $PRIVATE_IP/$prefix"
+    fi
+    if "${SUDO[@]}" test -f "$config_file"; then
+        backup_file="$TEMP_DIR/netplan-backup.yaml"
+        "${SUDO[@]}" cp "$config_file" "$backup_file"
+    fi
+    printf '%s\n' "$config_content" > "$TEMP_DIR/vrack-netplan.yaml"
+    "${SUDO[@]}" install -o root -g root -m 0600 "$TEMP_DIR/vrack-netplan.yaml" "$config_file"
+    if ! "${SUDO[@]}" netplan generate || ! "${SUDO[@]}" netplan apply; then
+        if [[ -n "$backup_file" ]]; then
+            "${SUDO[@]}" cp "$backup_file" "$config_file"
+        else
+            "${SUDO[@]}" rm -f -- "$config_file"
+        fi
+        "${SUDO[@]}" netplan generate >/dev/null 2>&1 || true
+        "${SUDO[@]}" netplan apply >/dev/null 2>&1 || true
+        error "vRack netplan failed; the managed file was rolled back."
+    fi
+}
+
+_apply_vrack_ifupdown() {
+    local prefix="$1"
+    local config_file="/etc/network/interfaces.d/90-swirl-cloud-vrack" backup_file="" config_content netmask
+
+    command -v ifup >/dev/null 2>&1 || error "ifupdown is required for this Debian network configuration."
+    netmask="$(prefix_to_netmask "$prefix")"
+    config_content="auto $PRIVATE_INTERFACE
+iface $PRIVATE_INTERFACE inet static
+    address $PRIVATE_IP
+    netmask $netmask"
+    if "${SUDO[@]}" test -f "$config_file"; then
+        backup_file="$TEMP_DIR/ifupdown-backup"
+        "${SUDO[@]}" cp "$config_file" "$backup_file"
+    fi
+    printf '%s\n' "$config_content" > "$TEMP_DIR/vrack-ifupdown"
+    "${SUDO[@]}" install -o root -g root -m 0600 "$TEMP_DIR/vrack-ifupdown" "$config_file"
+    if ! "${SUDO[@]}" ifup "$PRIVATE_INTERFACE"; then
+        if [[ -n "$backup_file" ]]; then
+            "${SUDO[@]}" cp "$backup_file" "$config_file"
+        else
+            "${SUDO[@]}" rm -f -- "$config_file"
+        fi
+        error "Could not activate $PRIVATE_INTERFACE; the managed file was rolled back and public networking was not changed."
+    fi
+}
+
 configure_node() {
-    local prefix configured_interface default_interface ssh_server_ip ssh_interface actual_mac existing_addresses existing_cidr
-    local candidate_interface
-    local config_file backup_file="" config_content netmask
+    local prefix configured_interface
 
     if [[ -z "$PRIVATE_IP" || -z "$NETWORK_CIDR" ]]; then
         [[ "$NON_INTERACTIVE" != "true" ]] || error "--private-ip and --network-cidr are required."
@@ -319,77 +474,10 @@ configure_node() {
 
     configured_interface="$(interface_owning_ip "$PRIVATE_IP")"
     if [[ -n "$configured_interface" ]]; then
-        default_interface="$(ip -4 route show default | awk 'NR == 1 {for (i=1; i<=NF; i++) if ($i == "dev") {print $(i+1); exit}}')"
-        [[ "$configured_interface" != "$default_interface" ]] || \
-            error "Refusing existing vRack address $PRIVATE_IP on default-route interface $configured_interface."
-        [[ ! "$configured_interface" =~ ^(lo|docker|br-|cni|flannel|veth) ]] || \
-            error "Refusing existing vRack address $PRIVATE_IP on unsupported virtual interface $configured_interface."
-        existing_cidr="$(ip -4 -o address show dev "$configured_interface" | \
-            awk -v address="$PRIVATE_IP" '$4 ~ ("^" address "/") {print $4; exit}')"
-        [[ "$existing_cidr" == "$PRIVATE_IP/$prefix" ]] || \
-            error "Existing address $existing_cidr does not match requested vRack prefix $prefix."
-        if [[ -n "$VLAN_ID" ]]; then
-            [[ "$configured_interface" == "vrack$VLAN_ID" ]] || \
-                error "vRack address $PRIVATE_IP is on $configured_interface, not requested VLAN interface vrack$VLAN_ID."
-        elif [[ -n "$PRIVATE_INTERFACE" ]]; then
-            [[ "$configured_interface" == "$PRIVATE_INTERFACE" ]] || \
-                error "vRack address $PRIVATE_IP is on $configured_interface, not requested $PRIVATE_INTERFACE."
-        fi
-        if [[ -n "$PRIVATE_INTERFACE_MAC" ]]; then
-            [[ "${PRIVATE_INTERFACE_MAC,,}" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] || \
-                error "Invalid private interface MAC address."
-            if [[ -n "$PRIVATE_INTERFACE" ]]; then
-                ip link show dev "$PRIVATE_INTERFACE" >/dev/null 2>&1 || \
-                    error "Interface $PRIVATE_INTERFACE does not exist."
-                actual_mac="$(cat "/sys/class/net/$PRIVATE_INTERFACE/address")"
-            else
-                actual_mac="$(cat "/sys/class/net/$configured_interface/address")"
-            fi
-            [[ "${PRIVATE_INTERFACE_MAC,,}" == "${actual_mac,,}" ]] || \
-                error "Existing vRack interface MAC $actual_mac does not match expected $PRIVATE_INTERFACE_MAC."
-        fi
-        info "vRack address $PRIVATE_IP is already configured on $configured_interface."
-        printf '%s\n' "$configured_interface"
+        _verify_existing_vrack_interface "$configured_interface" "$prefix"
         return 0
     fi
-    if [[ -z "$PRIVATE_INTERFACE" && -n "$PRIVATE_INTERFACE_MAC" ]]; then
-        while IFS= read -r candidate_interface; do
-            actual_mac="$(cat "/sys/class/net/$candidate_interface/address" 2>/dev/null || true)"
-            [[ -n "$actual_mac" ]] || continue
-            if [[ "${actual_mac,,}" == "${PRIVATE_INTERFACE_MAC,,}" ]]; then
-                PRIVATE_INTERFACE="$candidate_interface"
-                info "Matched OVHcloud private NIC MAC $PRIVATE_INTERFACE_MAC to $PRIVATE_INTERFACE."
-                break
-            fi
-        done < <(find /sys/class/net -mindepth 1 -maxdepth 1 | sed 's|.*/||' | LC_ALL=C sort)
-    fi
-    if [[ -z "$PRIVATE_INTERFACE" ]]; then
-        [[ "$NON_INTERACTIVE" != "true" ]] || error "--interface is required when the vRack IP is not configured."
-        ip -br link show >&2
-        prompt PRIVATE_INTERFACE "Physical OVHcloud private/vRack interface name"
-    fi
-    [[ ${#PRIVATE_INTERFACE} -le 15 && "$PRIVATE_INTERFACE" =~ ^[A-Za-z0-9_.-]+$ ]] || \
-        error "Invalid private interface name: $PRIVATE_INTERFACE"
-    ip link show dev "$PRIVATE_INTERFACE" >/dev/null 2>&1 || error "Interface $PRIVATE_INTERFACE does not exist."
-    default_interface="$(ip -4 route show default | awk 'NR == 1 {for (i=1; i<=NF; i++) if ($i == "dev") {print $(i+1); exit}}')"
-    [[ "$PRIVATE_INTERFACE" != "$default_interface" ]] || \
-        error "Refusing to configure default-route interface $PRIVATE_INTERFACE as vRack; select the OVHcloud private NIC."
-    if [[ -n "${SSH_CONNECTION:-}" ]]; then
-        read -r _ _ ssh_server_ip _ <<< "$SSH_CONNECTION"
-        ssh_interface="$(interface_owning_ip "$ssh_server_ip")"
-        [[ "$PRIVATE_INTERFACE" != "$ssh_interface" ]] || \
-            error "Refusing to change $PRIVATE_INTERFACE because it carries the current SSH bootstrap session."
-    fi
-    actual_mac="$(cat "/sys/class/net/$PRIVATE_INTERFACE/address")"
-    if [[ -n "$PRIVATE_INTERFACE_MAC" ]]; then
-        [[ "${PRIVATE_INTERFACE_MAC,,}" =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] || error "Invalid private interface MAC address."
-        [[ "${PRIVATE_INTERFACE_MAC,,}" == "${actual_mac,,}" ]] || \
-            error "Interface $PRIVATE_INTERFACE has MAC $actual_mac, not expected $PRIVATE_INTERFACE_MAC."
-    else
-        warn "No expected MAC was supplied; verify $actual_mac matches the Private interface in OVHcloud Control Panel."
-    fi
-    existing_addresses="$(ip -4 -o address show dev "$PRIVATE_INTERFACE" scope global | awk '{print $4}')"
-    [[ -z "$existing_addresses" ]] || error "$PRIVATE_INTERFACE already has address(es): $existing_addresses. Reconcile them manually before automation."
+    _resolve_vrack_interface
 
     if [[ -n "$VLAN_ID" ]]; then
         configured_interface="vrack$VLAN_ID"
@@ -403,70 +491,9 @@ configure_node() {
     fi
 
     if command -v netplan >/dev/null 2>&1; then
-        config_file="/etc/netplan/90-swirl-cloud-vrack.yaml"
-        if [[ -n "$VLAN_ID" ]]; then
-            config_content="network:
-  version: 2
-  ethernets:
-    $PRIVATE_INTERFACE:
-      dhcp4: false
-      dhcp6: false
-  vlans:
-    $configured_interface:
-      id: $VLAN_ID
-      link: $PRIVATE_INTERFACE
-      dhcp4: false
-      dhcp6: false
-      addresses:
-        - $PRIVATE_IP/$prefix"
-        else
-            config_content="network:
-  version: 2
-  ethernets:
-    $PRIVATE_INTERFACE:
-      dhcp4: false
-      dhcp6: false
-      addresses:
-        - $PRIVATE_IP/$prefix"
-        fi
-        if "${SUDO[@]}" test -f "$config_file"; then
-            backup_file="$TEMP_DIR/netplan-backup.yaml"
-            "${SUDO[@]}" cp "$config_file" "$backup_file"
-        fi
-        printf '%s\n' "$config_content" > "$TEMP_DIR/vrack-netplan.yaml"
-        "${SUDO[@]}" install -o root -g root -m 0600 "$TEMP_DIR/vrack-netplan.yaml" "$config_file"
-        if ! "${SUDO[@]}" netplan generate || ! "${SUDO[@]}" netplan apply; then
-            if [[ -n "$backup_file" ]]; then
-                "${SUDO[@]}" cp "$backup_file" "$config_file"
-            else
-                "${SUDO[@]}" rm -f -- "$config_file"
-            fi
-            "${SUDO[@]}" netplan generate >/dev/null 2>&1 || true
-            "${SUDO[@]}" netplan apply >/dev/null 2>&1 || true
-            error "vRack netplan failed; the managed file was rolled back."
-        fi
+        _apply_vrack_netplan "$configured_interface" "$prefix"
     elif [[ -d /etc/network/interfaces.d && -z "$VLAN_ID" ]]; then
-        command -v ifup >/dev/null 2>&1 || error "ifupdown is required for this Debian network configuration."
-        config_file="/etc/network/interfaces.d/90-swirl-cloud-vrack"
-        netmask="$(prefix_to_netmask "$prefix")"
-        config_content="auto $PRIVATE_INTERFACE
-iface $PRIVATE_INTERFACE inet static
-    address $PRIVATE_IP
-    netmask $netmask"
-        if "${SUDO[@]}" test -f "$config_file"; then
-            backup_file="$TEMP_DIR/ifupdown-backup"
-            "${SUDO[@]}" cp "$config_file" "$backup_file"
-        fi
-        printf '%s\n' "$config_content" > "$TEMP_DIR/vrack-ifupdown"
-        "${SUDO[@]}" install -o root -g root -m 0600 "$TEMP_DIR/vrack-ifupdown" "$config_file"
-        if ! "${SUDO[@]}" ifup "$PRIVATE_INTERFACE"; then
-            if [[ -n "$backup_file" ]]; then
-                "${SUDO[@]}" cp "$backup_file" "$config_file"
-            else
-                "${SUDO[@]}" rm -f -- "$config_file"
-            fi
-            error "Could not activate $PRIVATE_INTERFACE; the managed file was rolled back and public networking was not changed."
-        fi
+        _apply_vrack_ifupdown "$prefix"
     else
         error "Automatic node networking supports Netplan, or untagged ifupdown. Configure this OS/VLAN manually, then rerun."
     fi
@@ -477,7 +504,7 @@ iface $PRIVATE_INTERFACE inet static
     done
     [[ "$(interface_owning_ip "$PRIVATE_IP")" == "$configured_interface" ]] || \
         error "vRack address $PRIVATE_IP did not become active on $configured_interface."
-    [[ "$(ip -4 route show default | awk 'NR == 1 {for (i=1; i<=NF; i++) if ($i == "dev") {print $(i+1); exit}}')" != "$configured_interface" ]] || \
+    [[ "$(_default_route_interface)" != "$configured_interface" ]] || \
         error "Refusing vRack configuration that replaced the public default route."
     info "OVHcloud vRack node interface $configured_interface is ready at $PRIVATE_IP/$prefix; public routing is unchanged."
     printf '%s\n' "$configured_interface"
