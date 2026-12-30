@@ -810,6 +810,37 @@ async function renderDocs(container) {
   container.appendChild(el("div", { class: "docs-layout" }, listCard, readerCard));
 }
 
+function _openRegisterMarketplacePackageModal(onChanged) {
+  const slugIn = el("input", { type: "text", placeholder: "qdrant-vector" });
+  const nameIn = el("input", { type: "text", placeholder: "Qdrant Vector Engine" });
+  const verIn = el("input", { type: "text", value: "1.13.0" });
+  const srcIn = el("input", { type: "text", placeholder: "oci://ghcr.io/qdrant/charts/qdrant" });
+  const imgIn = el("input", { type: "text", placeholder: "docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>" });
+  const licIn = el("input", { type: "text", value: "Apache-2.0" });
+  const pErr = el("div");
+  openModal("Register SwirlCatalogPackage", el("div", null,
+    pErr,
+    formRow(formField("Slug", slugIn), formField("Display Name", nameIn)),
+    formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
+    formField("Helm/OCI Source Reference", srcIn),
+    formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
+  ), [
+    btn(t("cancel"), closeModal),
+    btn("Register", async () => {
+      pErr.textContent = "";
+      try {
+        await apiRequest("POST", "/catalog/packages", {
+          slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(),
+          spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()],
+        });
+        closeModal();
+        toast(`Registered package ${slugIn.value.trim()}`, "ok");
+        await onChanged();
+      } catch (err) { pErr.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
+  ]);
+}
+
 function _renderMarketplacePackagesCard(container) {
   const pkgSlot = cardMb(cardHeader("Extensible Service Packages (SwirlCatalogPackage)", null, cellPill("Digest-Pinned · SPDX Validated", "ok")));
   const pkgBody = cardSub("Loading catalog packages & project releases…");
@@ -827,36 +858,7 @@ function _renderMarketplacePackagesCard(container) {
       pkgBody.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
         cellPill(`${pkgs.length} Registered Package(s)`),
         cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
-        btnSm("+ Register Package", () => {
-          const slugIn = el("input", { type: "text", placeholder: "qdrant-vector" });
-          const nameIn = el("input", { type: "text", placeholder: "Qdrant Vector Engine" });
-          const verIn = el("input", { type: "text", value: "1.13.0" });
-          const srcIn = el("input", { type: "text", placeholder: "oci://ghcr.io/qdrant/charts/qdrant" });
-          const imgIn = el("input", { type: "text", placeholder: "docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>" });
-          const licIn = el("input", { type: "text", value: "Apache-2.0" });
-          const pErr = el("div");
-          openModal("Register SwirlCatalogPackage", el("div", null,
-            pErr,
-            formRow(formField("Slug", slugIn), formField("Display Name", nameIn)),
-            formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
-            formField("Helm/OCI Source Reference", srcIn),
-            formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
-          ), [
-            btn(t("cancel"), closeModal),
-            btn("Register", async () => {
-              pErr.textContent = "";
-              try {
-                await apiRequest("POST", "/catalog/packages", {
-                  slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(),
-                  spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()],
-                });
-                closeModal();
-                toast(`Registered package ${slugIn.value.trim()}`, "ok");
-                await loadCatalogPackages();
-              } catch (err) { pErr.appendChild(renderActionableError(err)); }
-            }, "btn btn-primary"),
-          ]);
-        }, "btn btn-sm btn-primary"),
+        btnSm("+ Register Package", () => _openRegisterMarketplacePackageModal(loadCatalogPackages), "btn btn-sm btn-primary"),
       ));
       if (pkgs.length) {
         pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
