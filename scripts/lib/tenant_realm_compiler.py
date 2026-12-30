@@ -167,22 +167,20 @@ def evaluate_delegated_action(
     return {"allowed": False, "reason": f"action-denied-for-{actor_role}:{action}"}
 
 
-def compile_byo_idp_config(
-    *,
+def _validate_byo_idp_inputs(
     tenant_slug: str,
     provider_type: str,
     issuer_url: str,
     email_domains: list[str],
     group_role_map: dict[str, str],
     entitled_apps: list[str],
-    scim_enabled: bool = True,
-) -> dict[str, Any]:
-    """Compile BYO-IdP OIDC/SAML broker + home-realm discovery + SCIM rules."""
+    scim_enabled: bool,
+) -> str:
     if not isinstance(tenant_slug, str) or not _SLUG_RE.fullmatch(tenant_slug) or tenant_slug in _RESERVED_SLUGS:
         raise ValueError(f"Invalid tenant_slug: {tenant_slug!r}")
     if provider_type not in ("entra-id", "google-workspace", "okta", "oidc", "saml"):
         raise ValueError(f"Unsupported BYO-IdP provider_type: {provider_type!r}")
-    issuer_url = cv.validate_https_url_no_ssrf(
+    clean_issuer = cv.validate_https_url_no_ssrf(
         str(issuer_url or "").strip(), label="BYO-IdP issuer_url", error_cls=ValueError
     )
     if isinstance(email_domains, (str, bytes)) or not isinstance(email_domains, (list, tuple, set)) or not email_domains:
@@ -195,11 +193,27 @@ def compile_byo_idp_config(
     for app in entitled_apps:
         if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
             raise ValueError(f"Invalid entitled application slug: {app!r}")
-
     if not isinstance(scim_enabled, bool):
         raise ValueError("scim_enabled must be a boolean")
     if not isinstance(group_role_map, dict):
         raise ValueError("group_role_map must be a dict mapping external groups to target roles")
+    return clean_issuer
+
+
+def compile_byo_idp_config(
+    *,
+    tenant_slug: str,
+    provider_type: str,
+    issuer_url: str,
+    email_domains: list[str],
+    group_role_map: dict[str, str],
+    entitled_apps: list[str],
+    scim_enabled: bool = True,
+) -> dict[str, Any]:
+    """Compile BYO-IdP OIDC/SAML broker + home-realm discovery + SCIM rules."""
+    issuer_url = _validate_byo_idp_inputs(
+        tenant_slug, provider_type, issuer_url, email_domains, group_role_map, entitled_apps, scim_enabled
+    )
 
     allowed_targets = {f"access-{a}" for a in entitled_apps} | {"realm-admin", "app-owner", "support-agent"}
     for ext_group, target in group_role_map.items():
