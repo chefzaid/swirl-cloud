@@ -174,6 +174,34 @@ kubelet_healthy() {
     [[ "$(curl -fsS --max-time 5 http://127.0.0.1:10248/healthz 2>/dev/null)" == ok ]]
 }
 
+_install_if_changed() {
+    local src="$1" dest="$2"
+    if sudo cmp -s "$src" "$dest" 2>/dev/null; then
+        return 1
+    fi
+    sudo install -D -o root -g root -m 0644 "$src" "$dest"
+    record_platform_files "$(dirname "$dest")" "$dest"
+}
+
+_restart_and_verify_kubelet() {
+    local service="$1"
+    info "Restarting $service to apply the kubelet memory reservation (workloads keep running)..."
+    sudo systemctl restart "$service"
+    for _ in $(seq 90); do
+        kubelet_healthy && break
+        sleep 2
+    done
+    kubelet_healthy || error "$service restarted but the kubelet is not healthy; check: sudo journalctl -u $service"
+    if systemctl is-active --quiet systemd-logind; then
+        for _ in $(seq 15); do
+            shutdown_armed && break
+            sleep 2
+        done
+        shutdown_armed || error "The kubelet holds no shutdown lock, so pods would stop all at once; check: sudo journalctl -u $service | grep 'node shutdown'"
+    fi
+    info "The kubelet memory reservation is active."
+}
+
 main() {
     # temporary is not local: the EXIT trap runs after main returns.
     local mode="${1:-}" service changed=false file
@@ -218,22 +246,12 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     dropin > "$temporary"
-    if ! sudo cmp -s "$temporary" "$DROPIN_PATH" 2>/dev/null; then
-        sudo install -D -o root -g root -m 0644 "$temporary" "$DROPIN_PATH"
-        record_platform_files "$(dirname "$DROPIN_PATH")" "$DROPIN_PATH"
-        changed=true
-    fi
+    if _install_if_changed "$temporary" "$DROPIN_PATH"; then changed=true; fi
     shutdown_config > "$temporary"
-    if ! sudo cmp -s "$temporary" "$KUBELET_CONFIG_PATH" 2>/dev/null; then
-        sudo install -D -o root -g root -m 0644 "$temporary" "$KUBELET_CONFIG_PATH"
-        record_platform_files "$(dirname "$KUBELET_CONFIG_PATH")" "$KUBELET_CONFIG_PATH"
-        changed=true
-    fi
+    if _install_if_changed "$temporary" "$KUBELET_CONFIG_PATH"; then changed=true; fi
     # The kubelet arms its shutdown manager only when it starts, hence a restart too.
     logind_config > "$temporary"
-    if ! sudo cmp -s "$temporary" "$LOGIND_PATH" 2>/dev/null; then
-        sudo install -D -o root -g root -m 0644 "$temporary" "$LOGIND_PATH"
-        record_platform_files "$(dirname "$LOGIND_PATH")" "$LOGIND_PATH"
+    if _install_if_changed "$temporary" "$LOGIND_PATH"; then
         # As the kubelet does: logind rereads its drop-ins on SIGHUP; sessions stay.
         if systemctl is-active --quiet systemd-logind; then
             sudo systemctl kill --signal=SIGHUP systemd-logind
@@ -247,21 +265,7 @@ main() {
     elif [[ "$changed" == false ]] && ! pending "$service"; then
         info "The kubelet memory reservation is active."
     elif [[ "$mode" == --restart ]]; then
-        info "Restarting $service to apply the kubelet memory reservation (workloads keep running)..."
-        sudo systemctl restart "$service"
-        for _ in $(seq 90); do
-            kubelet_healthy && break
-            sleep 2
-        done
-        kubelet_healthy || error "$service restarted but the kubelet is not healthy; check: sudo journalctl -u $service"
-        if systemctl is-active --quiet systemd-logind; then
-            for _ in $(seq 15); do
-                shutdown_armed && break
-                sleep 2
-            done
-            shutdown_armed || error "The kubelet holds no shutdown lock, so pods would stop all at once; check: sudo journalctl -u $service | grep 'node shutdown'"
-        fi
-        info "The kubelet memory reservation is active."
+        _restart_and_verify_kubelet "$service"
     else
         info "The kubelet memory reservation is configured; it applies at the next K3s restart (or rerun with --restart)."
     fi
