@@ -1653,95 +1653,109 @@ async function _renderFinopsLiveMetering(container) {
   } catch (e) { mSlot.textContent = ""; mSlot.appendChild(renderActionableError(e)); }
 }
 
+function _openSovereignRoiModal() {
+  openAsyncAuditModal(
+    "Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings",
+    "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…",
+    "/v1/live/finops/savings-summary?monthlyEur=180",
+    (sSlot, res) => {
+      const smS = res.summary || {};
+      const cur = res.currency || state.currency || "EUR";
+      sSlot.appendChild(kpiRow(
+        kpiCard("Sovereign Cost", `${smS.bareMetalMonthlyEur} ${cur}/mo`, "Bare-metal K3s cluster"),
+        kpiCard("Hyperscaler Equiv.", `${smS.hyperscalerMonthlyEur} ${cur}/mo`, `${smS.savingsPct}% lower cost`),
+        kpiCard("Annual Savings", `${Number(smS.annualSavingsEur || 0).toLocaleString()} ${cur}/yr`, `${smS.monthlySavingsEur} ${cur}/mo saved`),
+      ));
+      sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], (res.breakdown || []).map((r) => [r.service, cellMono(`${r.hyperscalerEur} ${cur}`, true)])));
+    },
+  );
+}
+
+function _openLimitHeadroomModal() {
+  openAsyncAuditModal(
+    "Live Container Memory Limit Headroom Heatmap",
+    "Classifying container memory limit headroom across all running pods…",
+    "/v1/live/workloads/headroom",
+    (hSlot, res) => {
+      const smH = res.summary || {};
+      hSlot.appendChild(kpiRow(
+        kpiCard("Tight (>=80% limit)", String(smH.tightOver80Pct || 0), `${smH.containersEvaluated || 0} containers evaluated`),
+        kpiCard("Healthy / Under (<15%)", `${smH.healthyBand || 0} / ${smH.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
+      ));
+      hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], (res.containers || []).slice(0, 50).map((c) => [
+        cellMonoMd(`${c.namespace}/${c.pod}`, true),
+        cellMono(c.container),
+        `${c.usedMiB} / ${c.limitMiB}`,
+        el("span", { class: `pill ${c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok")} mono`, text: `${c.memLimitPct}%` }),
+        c.band,
+      ])));
+    },
+  );
+}
+
+function _openFinopsWasteModal() {
+  openAsyncAuditModal(
+    "Live FinOps Idle Capacity & Waste Report",
+    "Scanning namespace CPU/RAM slack and detached Longhorn volumes…",
+    "/v1/live/finops/waste",
+    (wSlot, res) => {
+      const smW = res.summary || {};
+      const opps = res.opportunities || [];
+      wSlot.appendChild(kpiRow(
+        kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
+        kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
+        kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
+        kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
+      ));
+      if (opps.length) {
+        wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+          btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
+        ));
+        wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
+          cellPill(o.category, "warn"),
+          cellMonoMd(o.target, true),
+          cellMonoMd(o.reclaimable),
+          cellStrong(`€${o.estMonthlySavingsEur}/mo`),
+          el("span", { style: "font-size:12px;color:var(--muted)", text: o.action }),
+        ])));
+      } else {
+        wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
+      }
+    },
+  );
+}
+
+async function _openRightsizingYamlPatchesModal() {
+  const holder = cardSub("Computing Kubernetes resources YAML patches with safe 35% headroom…");
+  let cachedY = "";
+  openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
+    btnSm("Copy All YAML", () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); }, "btn btn-sm btn-primary"),
+    btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const pr = await apiGet("/v1/live/finops/rightsizing/patches");
+    const ps = pr.summary || {};
+    cachedY = (pr.patches || []).map((p) => p.yaml).join("\n\n");
+    holder.textContent = "";
+    holder.appendChild(kpiRow(
+      kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
+      kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
+      kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
+    ));
+    holder.appendChild(el("pre", { class: "code-box", style: "max-height:52vh;overflow:auto;font-size:11.5px", text: cachedY || "# All containers are already right-sized!" }));
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(callout(e.message || "Failed to generate patches", "err"));
+  }
+}
+
 function _buildFinopsRightsizingAuditButtons() {
   return [
-    btnSm("Sovereign ROI", () => openAsyncAuditModal(
-      "Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings",
-      "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…",
-      "/v1/live/finops/savings-summary?monthlyEur=180",
-      (sSlot, res) => {
-        const smS = res.summary || {};
-        const cur = res.currency || state.currency || "EUR";
-        sSlot.appendChild(kpiRow(
-          kpiCard("Sovereign Cost", `${smS.bareMetalMonthlyEur} ${cur}/mo`, "Bare-metal K3s cluster"),
-          kpiCard("Hyperscaler Equiv.", `${smS.hyperscalerMonthlyEur} ${cur}/mo`, `${smS.savingsPct}% lower cost`),
-          kpiCard("Annual Savings", `${Number(smS.annualSavingsEur || 0).toLocaleString()} ${cur}/yr`, `${smS.monthlySavingsEur} ${cur}/mo saved`),
-        ));
-        sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], (res.breakdown || []).map((r) => [r.service, cellMono(`${r.hyperscalerEur} ${cur}`, true)])));
-      },
-    )),
-    btnSm("Limit Headroom", () => openAsyncAuditModal(
-      "Live Container Memory Limit Headroom Heatmap",
-      "Classifying container memory limit headroom across all running pods…",
-      "/v1/live/workloads/headroom",
-      (hSlot, res) => {
-        const smH = res.summary || {};
-        hSlot.appendChild(kpiRow(
-          kpiCard("Tight (>=80% limit)", String(smH.tightOver80Pct || 0), `${smH.containersEvaluated || 0} containers evaluated`),
-          kpiCard("Healthy / Under (<15%)", `${smH.healthyBand || 0} / ${smH.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
-        ));
-        hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], (res.containers || []).slice(0, 50).map((c) => [
-          cellMonoMd(`${c.namespace}/${c.pod}`, true),
-          cellMono(c.container),
-          `${c.usedMiB} / ${c.limitMiB}`,
-          el("span", { class: `pill ${c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok")} mono`, text: `${c.memLimitPct}%` }),
-          c.band,
-        ])));
-      },
-    )),
-    btnSm("Waste & Reclaim Report", () => openAsyncAuditModal(
-      "Live FinOps Idle Capacity & Waste Report",
-      "Scanning namespace CPU/RAM slack and detached Longhorn volumes…",
-      "/v1/live/finops/waste",
-      (wSlot, res) => {
-        const smW = res.summary || {};
-        const opps = res.opportunities || [];
-        wSlot.appendChild(kpiRow(
-          kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
-          kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
-          kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
-          kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
-        ));
-        if (opps.length) {
-          wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-            btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
-          ));
-          wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
-            cellPill(o.category, "warn"),
-            cellMonoMd(o.target, true),
-            cellMonoMd(o.reclaimable),
-            cellStrong(`€${o.estMonthlySavingsEur}/mo`),
-            el("span", { style: "font-size:12px;color:var(--muted)", text: o.action }),
-          ])));
-        } else {
-          wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
-        }
-      },
-    )),
-    btnSm("Generate YAML Patches", async () => {
-      const holder = cardSub("Computing Kubernetes resources YAML patches with safe 35% headroom…");
-      let cachedY = "";
-      openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
-        btnSm("Copy All YAML", () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); }, "btn btn-sm btn-primary"),
-        btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }),
-        btn(t("close"), closeModal),
-      ]);
-      try {
-        const pr = await apiGet("/v1/live/finops/rightsizing/patches");
-        const ps = pr.summary || {};
-        cachedY = (pr.patches || []).map((p) => p.yaml).join("\n\n");
-        holder.textContent = "";
-        holder.appendChild(kpiRow(
-          kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
-          kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
-          kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
-        ));
-        holder.appendChild(el("pre", { class: "code-box", style: "max-height:52vh;overflow:auto;font-size:11.5px", text: cachedY || "# All containers are already right-sized!" }));
-      } catch (e) {
-        holder.textContent = "";
-        holder.appendChild(callout(e.message || "Failed to generate patches", "err"));
-      }
-    }, "btn btn-sm btn-primary"),
+    btnSm("Sovereign ROI", _openSovereignRoiModal),
+    btnSm("Limit Headroom", _openLimitHeadroomModal),
+    btnSm("Waste & Reclaim Report", _openFinopsWasteModal),
+    btnSm("Generate YAML Patches", _openRightsizingYamlPatchesModal, "btn btn-sm btn-primary"),
   ];
 }
 
