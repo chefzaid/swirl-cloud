@@ -787,12 +787,45 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         plane.conn.commit()
         return self._send(200, after)
 
+    def _handle_platform_sync_or_drift_route(self, method, path, principal, live_driver, drv_name) -> bool:
+        plane = self._route_ctx.plane
+        actor = principal["actor"]
+        role = principal["role"]
+        allowed_actions = principal.get("allowed_actions")
+        if path == "/v1/drift/status" and method == "GET":
+            if principal.get("org_id"):
+                raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
+            plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+            snap = plane.last_drift_status()
+            if snap is None:
+                try:
+                    plane.reconcile_drift(actor="system:drift-sweep", role="owner")
+                    snap = plane.last_drift_status()
+                except Exception as exc:  # noqa: BLE001
+                    return self._send(200, {"driver": drv_name, "available": False, "reason": str(exc)[:240]})
+            return self._send(200, {"driver": drv_name, "available": True, **(snap or {})})
+        if path == "/v1/sync/status" and method == "GET":
+            if principal.get("org_id"):
+                raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide sync status")
+            plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+            return self._send(200, {"driver": drv_name, "supported": live_driver, **(self._sync_state or {})})
+        if path == "/v1/sync/run" and method == "POST":
+            if principal.get("org_id"):
+                raise cp.AuthorizationError("Project-scoped API keys cannot trigger cluster-wide sync")
+            plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
+            res_s = cloud_status_sync.sync_resources_once(plane)
+            node_s = cloud_status_sync.sync_nodes_once(plane)
+            if self._sync_state is not None:
+                self._sync_state["resources"] = res_s
+                self._sync_state["nodes"] = node_s
+            return self._send(200, {"driver": drv_name, "resources": res_s, "nodes": node_s})
+        return False
+
     def _handle_core_authenticated_route(self, method, parsed, principal) -> bool:
         ctx = self._route_ctx
         plane = ctx.plane
         actor = principal["actor"]
         role = principal["role"]
-        allowed_actions = principal.get("allowed_actions")
         path = parsed.path
         live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
         drv_name = "kubectl" if live_driver else "memory"
@@ -845,33 +878,8 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 return self._send(200, {"driver": drv_name, "available": False, "reason": str(exc)[:240], "kinds": {}})
             return self._send(200, {"driver": drv_name, "available": True, "kinds": kinds})
-        if path == "/v1/drift/status" and method == "GET":
-            if principal.get("org_id"):
-                raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
-            plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
-            snap = plane.last_drift_status()
-            if snap is None:
-                try:
-                    plane.reconcile_drift(actor="system:drift-sweep", role="owner")
-                    snap = plane.last_drift_status()
-                except Exception as exc:  # noqa: BLE001
-                    return self._send(200, {"driver": drv_name, "available": False, "reason": str(exc)[:240]})
-            return self._send(200, {"driver": drv_name, "available": True, **(snap or {})})
-        if path == "/v1/sync/status" and method == "GET":
-            if principal.get("org_id"):
-                raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide sync status")
-            plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
-            return self._send(200, {"driver": drv_name, "supported": live_driver, **(self._sync_state or {})})
-        if path == "/v1/sync/run" and method == "POST":
-            if principal.get("org_id"):
-                raise cp.AuthorizationError("Project-scoped API keys cannot trigger cluster-wide sync")
-            plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
-            res_s = cloud_status_sync.sync_resources_once(plane)
-            node_s = cloud_status_sync.sync_nodes_once(plane)
-            if self._sync_state is not None:
-                self._sync_state["resources"] = res_s
-                self._sync_state["nodes"] = node_s
-            return self._send(200, {"driver": drv_name, "resources": res_s, "nodes": node_s})
+        if self._handle_platform_sync_or_drift_route(method, path, principal, live_driver, drv_name):
+            return True
         if path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
             return self._handle_rate_card_route(method, principal)
         return False
