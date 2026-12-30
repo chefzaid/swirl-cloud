@@ -206,17 +206,22 @@ _IMPORT_COPY_HINTS = {
 }
 
 
+_IMPORT_SLUG_RE = re.compile(r"[^a-z0-9-]+")
+_IMPORT_PORT_RE = re.compile(r"(\d{2,5}):(\d{2,5})")
+_IMPORT_ENV_VAR_RE = re.compile(r"\b([A-Z][A-Z0-9_]*)\b")
+
+
 def _apps_import_manifest(body: dict) -> dict:
     fmt = str(body.get("format") or "procfile").lower()
     content = str(body.get("content") or "").strip()
     if not content:
         raise ValueError("Manifest 'content' is required")
-    app_name = re.sub(r"[^a-z0-9-]+", "-", str(body.get("name") or "imported-app").lower()).strip("-") or "imported-app"
+    app_name = _IMPORT_SLUG_RE.sub("-", str(body.get("name") or "imported-app").lower()).strip("-") or "imported-app"
     addons, secret_keys, processes = [], [], {}
     port = 8080
     if fmt == "app-json":
         doc = json.loads(content)
-        app_name = re.sub(r"[^a-z0-9-]+", "-", str(doc.get("name") or app_name).lower()).strip("-") or app_name
+        app_name = _IMPORT_SLUG_RE.sub("-", str(doc.get("name") or app_name).lower()).strip("-") or app_name
         for a in (doc.get("addons") or []):
             an = str(a.get("plan") if isinstance(a, dict) else a).lower()
             for k, v in _IMPORT_ADDON_ALIASES.items():
@@ -232,13 +237,14 @@ def _apps_import_manifest(body: dict) -> dict:
                 for k, v in _IMPORT_ADDON_ALIASES.items():
                     if k in low and v not in addons:
                         addons.append(v)
-            m_port = re.search(r"(\d{2,5}):(\d{2,5})", low)
+            m_port = _IMPORT_PORT_RE.search(low)
             if m_port:
                 port = int(m_port.group(2))
-            for tok in _IMPORT_SECRET_TOKS:
-                m_env = re.search(r"\b([A-Z][A-Z0-9_]*)\b", line)
-                if m_env and tok in m_env.group(1) and m_env.group(1) not in secret_keys:
-                    secret_keys.append(m_env.group(1))
+            m_env = _IMPORT_ENV_VAR_RE.search(line)
+            if m_env:
+                env_key = m_env.group(1)
+                if env_key not in secret_keys and any(tok in env_key for tok in _IMPORT_SECRET_TOKS):
+                    secret_keys.append(env_key)
     else:
         for line in content.splitlines():
             s = line.strip()
