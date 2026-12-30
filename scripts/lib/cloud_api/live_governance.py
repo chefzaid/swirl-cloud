@@ -241,6 +241,10 @@ def _exec_sre_handover(ctx, self):
     })
 
 
+def _dash(val):
+    return "—" if val is None else val
+
+
 def _render_executive_report_markdown(ts_iso: str, sections: dict) -> str:
     cl, dl = sections["cluster"], sections["deliveryAndSlo"]
     sc, ob = sections["securityAndTrust"], sections["observabilityAndControlPlane"]
@@ -251,20 +255,20 @@ def _render_executive_report_markdown(ts_iso: str, sections: dict) -> str:
         "## 1. Cluster Compute & Workload Health",
         f"- **Kubernetes Nodes:** {cl['nodesReady']}/{cl['nodesTotal']} Ready",
         f"- **Running Pods:** {cl['podsRunning']}/{cl['podsTotal']} (OOMKills: {cl['oomKills']}, CrashLoops: {cl['crashLoops']})",
-        f"- **Host Compute Utilization:** CPU `{cl['cpuUtilizationPct'] if cl['cpuUtilizationPct'] is not None else '—'}%` · Memory `{cl['memoryUtilizationPct'] if cl['memoryUtilizationPct'] is not None else '—'}%`", "",
+        f"- **Host Compute Utilization:** CPU `{_dash(cl['cpuUtilizationPct'])}%` · Memory `{_dash(cl['memoryUtilizationPct'])}%`", "",
         "## 2. GitOps Delivery & SRE SLO Availability",
         f"- **Argo CD GitOps Fleet:** {dl['argocdAppsHealthy']}/{dl['argocdAppsTotal']} Synced & Healthy",
         f"- **6h Synthetic HTTPS SLO (>=99.5%):** {dl['slo6hMeetingTarget']}/{dl['slo6hTotal']} endpoints meeting objective",
-        f"- **GitLab CI Runner Throughput (24h):** {dl['ciJobs24h'] if dl['ciJobs24h'] is not None else '—'} jobs executed", "",
+        f"- **GitLab CI Runner Throughput (24h):** {_dash(dl['ciJobs24h'])} jobs executed", "",
         "## 3. Security, Supply Chain & Vault KMS Posture",
-        f"- **Pod Security Standards (PSS-Restricted):** `{sc['pssCompliancePct'] if sc['pssCompliancePct'] is not None else '—'}%` workloads fully hardened",
+        f"- **Pod Security Standards (PSS-Restricted):** `{_dash(sc['pssCompliancePct'])}%` workloads fully hardened",
         f"- **Container Digest Pinning:** `{sc['imagesDigestPinned']}/{sc['imagesUniqueTotal']}` unique images pinned by `@sha256:`",
-        f"- **Vault KMS & ESO:** Vault `{'UNSEALED' if sc['vaultUnsealed'] else 'Check'}` · ExternalSecrets `{sc['externalSecretsReady']}/{sc['externalSecretsTotal']}` Ready · 24h ESO syncs `{sc['esoSyncCalls24h'] if sc['esoSyncCalls24h'] is not None else '—'}` (`{sc['esoSyncErrors24h']}` errors)",
-        f"- **TLS & Host Hardening:** Earliest HTTPS cert expiry `{sc['earliestHttpsCertDays'] if sc['earliestHttpsCertDays'] is not None else '—'}d` · Lynis index `{sc['lynisHardeningIndex'] if sc['lynisHardeningIndex'] is not None else '—'}/100`", "",
+        f"- **Vault KMS & ESO:** Vault `{'UNSEALED' if sc['vaultUnsealed'] else 'Check'}` · ExternalSecrets `{sc['externalSecretsReady']}/{sc['externalSecretsTotal']}` Ready · 24h ESO syncs `{_dash(sc['esoSyncCalls24h'])}` (`{sc['esoSyncErrors24h']}` errors)",
+        f"- **TLS & Host Hardening:** Earliest HTTPS cert expiry `{_dash(sc['earliestHttpsCertDays'])}d` · Lynis index `{_dash(sc['lynisHardeningIndex'])}/100`", "",
         "## 4. Observability, Logging & Control Plane",
-        f"- **Prometheus Scrape Targets:** `{ob['prometheusTargetsUp'] if ob['prometheusTargetsUp'] is not None else '—'}/{ob['prometheusTargetsTotal'] if ob['prometheusTargetsTotal'] is not None else '—'}` UP",
-        f"- **Centralized Logging:** Elasticsearch `{es_docs_txt}` indexed docs · Fluent Bit `{ob['fluentbitRecordsPerSec'] if ob['fluentbitRecordsPerSec'] is not None else '—'}` rec/s",
-        f"- **CoreDNS Control Plane:** `{ob['corednsQueriesPerSec'] if ob['corednsQueriesPerSec'] is not None else '—'}` req/s · `{ob['corednsServfail1h']}` SERVFAIL (1h)",
+        f"- **Prometheus Scrape Targets:** `{_dash(ob['prometheusTargetsUp'])}/{_dash(ob['prometheusTargetsTotal'])}` UP",
+        f"- **Centralized Logging:** Elasticsearch `{es_docs_txt}` indexed docs · Fluent Bit `{_dash(ob['fluentbitRecordsPerSec'])}` rec/s",
+        f"- **CoreDNS Control Plane:** `{_dash(ob['corednsQueriesPerSec'])}` req/s · `{ob['corednsServfail1h']}` SERVFAIL (1h)",
     ]
     return "\n".join(md_lines) + "\n"
 

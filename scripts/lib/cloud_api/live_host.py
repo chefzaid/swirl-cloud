@@ -332,6 +332,10 @@ def _prom_host_memory_breakdown(ctx, parsed):
     }
 
 
+def _host_flag_check(cid: str, name: str, ok: bool, ok_val: str, bad_val: str, bad_status: str) -> dict:
+    return {"id": cid, "name": name, "value": ok_val if ok else bad_val, "status": "pass" if ok else bad_status}
+
+
 def _build_host_security_checks(ctx) -> list[dict]:
     _hs_q = ctx.prom_scalar
     lynis = _hs_q("swirl_cloud_lynis_hardening_index")
@@ -340,13 +344,14 @@ def _build_host_security_checks(ctx) -> list[dict]:
     aide_chg = _hs_q("sum(swirl_cloud_aide_entries)")
     mail_up = _hs_q("swirl_cloud_mail_relay_up")
     reboot_req = _hs_q("swirl_cloud_reboot_required or node_reboot_required")
+    upd_status = "pass" if (sec_upd is None or sec_upd == 0) else ("warn" if sec_upd <= 5 else "fail")
     return [
         {"id": "lynis", "name": "Lynis CIS Host Hardening Index", "value": f"{opt_int(lynis)}/100" if lynis is not None else "n/a", "status": "pass" if (lynis is None or lynis >= 75) else "warn"},
-        {"id": "smart", "name": "Bare-Metal NVMe/SSD SMART Health", "value": "Healthy" if (smart is None or smart >= 1) else "ALERT", "status": "pass" if (smart is None or smart >= 1) else "fail"},
-        {"id": "updates", "name": "Pending OS Security Updates", "value": str(opt_int(sec_upd)) if sec_upd is not None else "0", "status": "pass" if (sec_upd is None or sec_upd == 0) else ("warn" if sec_upd <= 5 else "fail")},
-        {"id": "aide", "name": "AIDE File-Integrity Changed Entries", "value": str(opt_int(aide_chg)) if aide_chg is not None else "0", "status": "pass" if (aide_chg is None or aide_chg == 0) else "warn"},
-        {"id": "mail", "name": "Host Postfix Alert Mail Relay", "value": "UP" if (mail_up is None or mail_up >= 1) else "DOWN", "status": "pass" if (mail_up is None or mail_up >= 1) else "warn"},
-        {"id": "reboot", "name": "Pending Kernel Reboot Required", "value": "Yes" if (reboot_req is not None and reboot_req >= 1) else "No", "status": "warn" if (reboot_req is not None and reboot_req >= 1) else "pass"},
+        _host_flag_check("smart", "Bare-Metal NVMe/SSD SMART Health", smart is None or smart >= 1, "Healthy", "ALERT", "fail"),
+        {"id": "updates", "name": "Pending OS Security Updates", "value": str(opt_int(sec_upd) or 0), "status": upd_status},
+        {"id": "aide", "name": "AIDE File-Integrity Changed Entries", "value": str(opt_int(aide_chg) or 0), "status": "pass" if (aide_chg is None or aide_chg == 0) else "warn"},
+        _host_flag_check("mail", "Host Postfix Alert Mail Relay", mail_up is None or mail_up >= 1, "UP", "DOWN", "warn"),
+        _host_flag_check("reboot", "Pending Kernel Reboot Required", not (reboot_req is not None and reboot_req >= 1), "No", "Yes", "warn"),
     ]
 
 
