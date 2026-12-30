@@ -786,6 +786,85 @@ class WorkloadsMixin:
             "events": events,
         }
 
+    @staticmethod
+    def _probe_desc(p: dict[str, Any] | None) -> str:
+        if not p:
+            return ""
+        if "httpGet" in p:
+            hg = p["httpGet"]
+            return f"HTTP {hg.get('path', '/')} :{hg.get('port', '')}"
+        if "tcpSocket" in p:
+            return f"TCP :{p['tcpSocket'].get('port', '')}"
+        if "exec" in p:
+            return "exec"
+        if "grpc" in p:
+            return f"gRPC :{p['grpc'].get('port', '')}"
+        return "configured"
+
+    @staticmethod
+    def _env_source_desc(e: dict[str, Any]) -> str:
+        vf = e.get("valueFrom") or {}
+        if "secretKeyRef" in vf:
+            sr = vf["secretKeyRef"]
+            return f"secretKeyRef:{sr.get('name', '?')}/{sr.get('key', '?')}"
+        if "configMapKeyRef" in vf:
+            cr = vf["configMapKeyRef"]
+            return f"configMapKeyRef:{cr.get('name', '?')}/{cr.get('key', '?')}"
+        if "fieldRef" in vf:
+            return f"fieldRef:{vf['fieldRef'].get('fieldPath', '?')}"
+        if "resourceFieldRef" in vf:
+            return f"resourceFieldRef:{vf['resourceFieldRef'].get('resource', '?')}"
+        return "literal (redacted)"
+
+    @classmethod
+    def _summarize_workload_container(cls, c: dict[str, Any], pod_sc: dict[str, Any]) -> dict[str, Any]:
+        sc = c.get("securityContext") or {}
+        res = c.get("resources") or {}
+        drop_caps = [str(x).upper() for x in ((sc.get("capabilities") or {}).get("drop") or [])]
+        env_from = []
+        for ef in c.get("envFrom") or []:
+            if "secretRef" in ef:
+                env_from.append({"kind": "Secret", "name": str(ef["secretRef"].get("name") or "")})
+            elif "configMapRef" in ef:
+                env_from.append({"kind": "ConfigMap", "name": str(ef["configMapRef"].get("name") or "")})
+        return {
+            "name": str(c.get("name") or ""),
+            "image": str(c.get("image") or ""),
+            "ports": [f"{p.get('containerPort')}/{p.get('protocol', 'TCP')}" for p in (c.get("ports") or [])],
+            "requests": res.get("requests") or {},
+            "limits": res.get("limits") or {},
+            "probes": {
+                "liveness": cls._probe_desc(c.get("livenessProbe")),
+                "readiness": cls._probe_desc(c.get("readinessProbe")),
+                "startup": cls._probe_desc(c.get("startupProbe")),
+            },
+            "securityContext": {
+                "runAsNonRoot": bool(sc.get("runAsNonRoot") or pod_sc.get("runAsNonRoot")),
+                "readOnlyRootFilesystem": bool(sc.get("readOnlyRootFilesystem")),
+                "allowPrivilegeEscalation": sc.get("allowPrivilegeEscalation"),
+                "dropAll": "ALL" in drop_caps,
+            },
+            "envKeys": [{"name": str(e.get("name") or ""), "source": cls._env_source_desc(e)} for e in (c.get("env") or []) if e.get("name")],
+            "envFrom": env_from,
+        }
+
+    @staticmethod
+    def _summarize_workload_volume(v: dict[str, Any]) -> dict[str, str]:
+        vname = str(v.get("name") or "")
+        if "persistentVolumeClaim" in v:
+            vtype = f"PVC ({v['persistentVolumeClaim'].get('claimName', '')})"
+        elif "configMap" in v:
+            vtype = f"ConfigMap ({v['configMap'].get('name', '')})"
+        elif "secret" in v:
+            vtype = f"Secret ({v['secret'].get('secretName', '')})"
+        elif "emptyDir" in v:
+            vtype = "emptyDir"
+        elif "projected" in v:
+            vtype = "projected"
+        else:
+            vtype = next((k for k in v.keys() if k != "name"), "volume")
+        return {"name": vname, "type": vtype}
+
     def inspect_workload(self, namespace: str, kind: str, name: str) -> dict[str, Any]:
         """Safe Deployment/StatefulSet/DaemonSet inspector (rollout strategy, probes, limits, security, env key sources — NEVER env values or secrets)."""
         ns = _valid_name(namespace, "namespace")
@@ -811,7 +890,6 @@ class WorkloadsMixin:
         tmpl = (spec.get("template") or {}).get("spec") or {}
         pod_sc = tmpl.get("securityContext") or {}
 
-        strat_str = ""
         if kind_label == "Deployment":
             s_obj = spec.get("strategy") or {}
             ru = s_obj.get("rollingUpdate") or {}
@@ -819,85 +897,7 @@ class WorkloadsMixin:
             if ru:
                 strat_str += f" (maxSurge={ru.get('maxSurge', '25%')}, maxUnavailable={ru.get('maxUnavailable', '25%')})"
         else:
-            us = spec.get("updateStrategy") or {}
-            strat_str = str(us.get("type") or "RollingUpdate")
-
-        def _probe_desc(p: dict[str, Any] | None) -> str:
-            if not p:
-                return ""
-            if "httpGet" in p:
-                hg = p["httpGet"]
-                return f"HTTP {hg.get('path', '/')} :{hg.get('port', '')}"
-            if "tcpSocket" in p:
-                return f"TCP :{p['tcpSocket'].get('port', '')}"
-            if "exec" in p:
-                return "exec"
-            if "grpc" in p:
-                return f"gRPC :{p['grpc'].get('port', '')}"
-            return "configured"
-
-        def _env_source(e: dict[str, Any]) -> str:
-            vf = e.get("valueFrom") or {}
-            if "secretKeyRef" in vf:
-                sr = vf["secretKeyRef"]
-                return f"secretKeyRef:{sr.get('name', '?')}/{sr.get('key', '?')}"
-            if "configMapKeyRef" in vf:
-                cr = vf["configMapKeyRef"]
-                return f"configMapKeyRef:{cr.get('name', '?')}/{cr.get('key', '?')}"
-            if "fieldRef" in vf:
-                return f"fieldRef:{vf['fieldRef'].get('fieldPath', '?')}"
-            if "resourceFieldRef" in vf:
-                return f"resourceFieldRef:{vf['resourceFieldRef'].get('resource', '?')}"
-            return "literal (redacted)"
-
-        containers = []
-        for c in tmpl.get("containers") or []:
-            sc = c.get("securityContext") or {}
-            res = c.get("resources") or {}
-            drop_caps = [str(x).upper() for x in ((sc.get("capabilities") or {}).get("drop") or [])]
-            env_from = []
-            for ef in c.get("envFrom") or []:
-                if "secretRef" in ef:
-                    env_from.append({"kind": "Secret", "name": str(ef["secretRef"].get("name") or "")})
-                elif "configMapRef" in ef:
-                    env_from.append({"kind": "ConfigMap", "name": str(ef["configMapRef"].get("name") or "")})
-            containers.append({
-                "name": str(c.get("name") or ""),
-                "image": str(c.get("image") or ""),
-                "ports": [f"{p.get('containerPort')}/{p.get('protocol', 'TCP')}" for p in (c.get("ports") or [])],
-                "requests": res.get("requests") or {},
-                "limits": res.get("limits") or {},
-                "probes": {
-                    "liveness": _probe_desc(c.get("livenessProbe")),
-                    "readiness": _probe_desc(c.get("readinessProbe")),
-                    "startup": _probe_desc(c.get("startupProbe")),
-                },
-                "securityContext": {
-                    "runAsNonRoot": bool(sc.get("runAsNonRoot") or pod_sc.get("runAsNonRoot")),
-                    "readOnlyRootFilesystem": bool(sc.get("readOnlyRootFilesystem")),
-                    "allowPrivilegeEscalation": sc.get("allowPrivilegeEscalation"),
-                    "dropAll": "ALL" in drop_caps,
-                },
-                "envKeys": [{"name": str(e.get("name") or ""), "source": _env_source(e)} for e in (c.get("env") or []) if e.get("name")],
-                "envFrom": env_from,
-            })
-
-        volumes = []
-        for v in tmpl.get("volumes") or []:
-            vname = str(v.get("name") or "")
-            if "persistentVolumeClaim" in v:
-                vtype = f"PVC ({v['persistentVolumeClaim'].get('claimName', '')})"
-            elif "configMap" in v:
-                vtype = f"ConfigMap ({v['configMap'].get('name', '')})"
-            elif "secret" in v:
-                vtype = f"Secret ({v['secret'].get('secretName', '')})"
-            elif "emptyDir" in v:
-                vtype = "emptyDir"
-            elif "projected" in v:
-                vtype = "projected"
-            else:
-                vtype = next((k for k in v.keys() if k != "name"), "volume")
-            volumes.append({"name": vname, "type": vtype})
+            strat_str = str((spec.get("updateStrategy") or {}).get("type") or "RollingUpdate")
 
         return {
             "available": True,
@@ -916,8 +916,8 @@ class WorkloadsMixin:
                 {"type": str(c.get("type") or ""), "status": str(c.get("status") or ""), "reason": str(c.get("reason") or ""), "message": str(c.get("message") or "")[:200]}
                 for c in (st.get("conditions") or [])
             ],
-            "containers": containers,
-            "volumes": volumes,
+            "containers": [self._summarize_workload_container(c, pod_sc) for c in (tmpl.get("containers") or [])],
+            "volumes": [self._summarize_workload_volume(v) for v in (tmpl.get("volumes") or [])],
         }
 
     def restart_deployment(self, namespace: str, deployment: str, *, actor: str) -> dict[str, Any]:
