@@ -1414,6 +1414,325 @@ async function renderConfigWebhooks(container) {
 }
 
 /* ---------- Zero-Trust Support Access, HYOK KMS & Auditor's Room Studio ---------- */
+function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
+  if (!((certRes && certRes.available) || (hardRes && hardRes.available) || (imgRes && imgRes.available))) return;
+  const cs = (certRes && certRes.summary) || {};
+  const hs = (hardRes && hardRes.summary) || {};
+  const isum = (imgRes && imgRes.summary) || {};
+  const hw = (postRes && postRes.hardware) || {};
+  slot.appendChild(cardMb(
+    cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", pageActions(
+      btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }),
+      btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
+    )),
+    kpiGrid(
+      kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"),
+      kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`),
+      kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`),
+      kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`),
+    ),
+  ));
+
+  const hardList = (hardRes && hardRes.workloads) || [];
+  if (!hardList.length) return;
+  let hMode = "gaps";
+  const hNsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
+  const hPills = el("div", { class: "filter-pills" });
+  const hTblSlot = el("div");
+  function paintHardening() {
+    const nf = hNsSel.value;
+    const vis = hardList.filter((w) => (!nf || w.namespace === nf) && (hMode === "all" || (hMode === "gaps" ? !w.hardened : Boolean(w.hardened))));
+    hPills.textContent = "";
+    for (const [id, lbl] of [["gaps", `With Gaps (${hs.withGaps || 0})`], ["ok", `Hardened (${hs.fullyHardened || 0})`], ["all", `All (${hardList.length})`]]) {
+      hPills.appendChild(el("button", { class: `filter-pill${hMode === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { hMode = id; paintHardening(); } }));
+    }
+    hTblSlot.textContent = "";
+    hTblSlot.appendChild(vis.length ? buildTable(
+      ["Namespace", "Workload", "Containers", "Posture", "Specific Hardening Gaps", "Inspect"],
+      vis.slice(0, 50).map((w) => [
+        cellPillMono(w.namespace),
+        el("div", null, cellMono(w.name, true), cardSub(w.kind)),
+        String(w.containerCount || 0),
+        el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)` }),
+        w.hardened
+          ? el("span", { class: "card-sub", text: "NonRoot · RO-FS · Drop ALL · Seccomp · Limits" })
+          : el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
+        ["Deployment", "StatefulSet", "DaemonSet"].includes(w.kind) ? btnSm("Spec", () => openLiveWorkloadDetailModal(w.namespace, w.kind.toLowerCase(), w.name)) : "—",
+      ]),
+    ) : cardSub("No workloads match the selected PSS filter."));
+  }
+  hNsSel.addEventListener("change", paintHardening);
+  paintHardening();
+  slot.appendChild(cardMb(
+    cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, pageActions(
+      hPills, hNsSel,
+      btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))),
+    )),
+    hTblSlot,
+  ));
+}
+
+function _renderSupportAccessCard(slot, supRes) {
+  const grants = supRes.items || [];
+  const sErr = el("div");
+  const engIn = el("input", { type: "text", placeholder: "engineer@support.example.eu" });
+  const tktIn = el("input", { type: "text", value: "ZAM-2026-1042" });
+  const scopeSel = el("select", null, ...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s)));
+  const ttlIn = el("input", { type: "number", value: "120", min: "15", max: "480" });
+  const supBase = `/orgs/${encodeURIComponent(state.org)}/support-access`;
+  slot.appendChild(cardBox(
+    cardHeader(`Customer-Approved Support Access Grants (${grants.length})`, null, cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok")),
+    sErr,
+    formRow(formField("Vendor Engineer", engIn), formField("Support Ticket Ref", tktIn), formField("Allowed Scope", scopeSel), formField("TTL Minutes (15-480)", ttlIn)),
+    btnSm("Log Support Access Request", async () => {
+      sErr.textContent = "";
+      try {
+        await apiRequest("POST", supBase, { vendor_engineer: engIn.value.trim(), ticket_ref: tktIn.value.trim(), scope: scopeSel.value, ttl_minutes: Number(ttlIn.value) || 120 });
+        toast("Support access request logged (awaiting customer-admin approval)", "ok");
+        renderView();
+      } catch (e) { sErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary btn-sm"),
+    grants.length ? el("div", { style: "margin-top:12px" }, buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"], grants.map((g) => [
+      cellMono(g.ticket_ref), g.vendor_engineer, cellMono(g.scope), `${g.ttl_minutes}m`, statusPill(g.status), g.expires_at ? formatDate(g.expires_at) : "—",
+      pageActions(
+        g.status === "pending_customer_approval" ? btnSm(t("approve"), async () => {
+          try { await apiRequest("POST", `${supBase}/${encodeURIComponent(g.id)}/approve`, {}); toast(`Approved support grant ${g.ticket_ref}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-ok") : null,
+        g.status !== "revoked" ? btn(t("revoke"), async () => {
+          try { await apiRequest("POST", `${supBase}/${encodeURIComponent(g.id)}/revoke`, {}); toast(`Revoked support grant ${g.ticket_ref}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger") : null,
+      ),
+    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No vendor support sessions requested for this organization." }),
+  ));
+}
+
+function _renderHyokKmsCard(slot, hyokRes) {
+  const bind = hyokRes.binding;
+  const liveVk = hyokRes.live_vault_key;
+  const hErr = el("div");
+  const provSel = el("select", null, ...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })));
+  const kmsUrlIn = el("input", { type: "text", value: (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit" });
+  const keyRefIn = el("input", { type: "text", value: (bind && bind.key_ref) || `kek-${state.org}-prod` });
+  const hyokBase = `/orgs/${encodeURIComponent(state.org)}/hyok`;
+  const vkBanner = liveVk && liveVk.available && liveVk.exists
+    ? el("div", {
+      class: `callout ${liveVk.cryptographicallyLocked ? "err" : "ok"}`, style: "margin-bottom:10px",
+      text: liveVk.cryptographicallyLocked
+        ? `LIVE Vault Transit ${liveVk.keyName}: CRYPTOGRAPHICALLY LOCKED (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, exportable=${liveVk.exportable}). Prior ciphertexts are undecryptable until restored.`
+        : `LIVE Vault Transit ${liveVk.keyName}: ACTIVE (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, type=${liveVk.type || "aes256-gcm96"}, exportable=${liveVk.exportable}).`,
+    })
+    : null;
+  slot.appendChild(cardBox(
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
+      bind ? pageActions(bind.status === "active"
+        ? btn("Trigger HYOK Kill-Switch (Withdraw Key)", () => openConfirmModal(
+          `Withdraw HYOK Key for ${state.org}`,
+          `Type "${bind.key_ref}" to trigger the real Vault Transit kill-switch (rotates hyok-${state.org} and raises min_decryption_version so prior ciphertexts cannot decrypt until restored).`,
+          bind.key_ref,
+          async () => {
+            await apiRequest("POST", `${hyokBase}/withdraw`, { reason: "customer kill-switch" });
+            toast("HYOK key WITHDRAWN — live Vault Transit kill-switch active", "warn");
+            renderView();
+          },
+        ), "btn btn-sm btn-danger")
+        : btnSm("Restore HYOK Key", async () => {
+          try { await apiRequest("POST", `${hyokBase}/restore`, { reason: "customer restore" }); toast("HYOK Vault Transit key restored (min_decryption_version=1)", "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-ok")) : null,
+    ),
+    vkBanner, hErr,
+    formRow(formField("External KMS Provider", provSel), formField("Customer KMS HTTPS Endpoint", kmsUrlIn), formField("Customer KEK Key Reference", keyRefIn)),
+    btnSm(bind ? "Update HYOK KMS Binding" : "Bind Customer External KMS (HYOK)", async () => {
+      hErr.textContent = "";
+      try {
+        await apiRequest("PUT", hyokBase, { provider_type: provSel.value, kms_endpoint: kmsUrlIn.value.trim(), key_ref: keyRefIn.value.trim() });
+        toast("HYOK KMS binding saved", "ok");
+        renderView();
+      } catch (e) { hErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary btn-sm"),
+  ));
+}
+
+function _renderAuditorRoomCards(slot) {
+  const orgBase = `/orgs/${encodeURIComponent(state.org)}/auditor-room`;
+  const audOut = el("div");
+  slot.appendChild(cardBox(
+    cardHeader("Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)", null, cellPill("SHA-256 Sealed Bundle")),
+    el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Evaluates policy acceptance rates, JML leaver revocation SLAs, supplier & risk registers alongside all 27 controls and live Prometheus proof scores." }),
+    btn("Generate Read-Only Auditor's Room Bundle", async () => {
+      audOut.textContent = t("loading");
+      try {
+        const b = await apiRequest("POST", orgBase, {});
+        audOut.textContent = "";
+        const findings = (b.governance && b.governance.findings) || [];
+        audOut.appendChild(el("div", { style: "margin-top:12px" },
+          el("div", { class: "page-actions", style: "margin-bottom:10px" },
+            el("span", { class: `pill ${findings.length ? "pill-warn" : "pill-ok"}`, text: findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)" }),
+            btnSm("Download Auditor's Room JSON", () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json"), "btn btn-sm btn-ok"),
+            el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...` }),
+          ),
+          cardSub(`${b.control_count} mapped controls · Live Prometheus proof included: ${b.live_compliance && b.live_compliance.available ? "Yes" : "Static fallback"}`),
+        ));
+        toast("Auditor's Room evidence bundle generated", "ok");
+      } catch (e) { audOut.textContent = ""; audOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+    audOut,
+  ));
+
+  const audTokSlot = cardSub(t("loading"));
+  const aLblIn = el("input", { type: "text", placeholder: "e.g. ISO 27001 Stage-2 Audit (2026)" });
+  const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
+  const aTtlIn = el("input", { type: "number", value: "14", min: "1", max: "30" });
+  const aErr = el("div");
+  async function loadAuditorRoomLive() {
+    try {
+      const [tokRes, qaRes] = await Promise.all([apiGet(`${orgBase}/tokens`), apiGet(`${orgBase}/qa`)]);
+      const toks = tokRes.items || [];
+      const qas = qaRes.items || [];
+      audTokSlot.textContent = "";
+      audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
+        cellStrong(tk.label), tk.auditor_email, cellPill(tk.status, tk.status === "active" ? "ok" : "muted"), formatDate(tk.expires_at),
+        tk.status === "active" ? btn("Revoke", async () => {
+          try { await apiRequest("DELETE", `${orgBase}/tokens/${encodeURIComponent(tk.id)}`); toast(`Revoked auditor token ${tk.label}`, "warn"); loadAuditorRoomLive(); } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger") : el("span", { class: "card-sub", text: "—" }),
+      ])) : cardSub("No external Auditor's Room access tokens issued yet."));
+      if (qas.length) {
+        audTokSlot.appendChild(el("h4", { style: "margin:14px 0 8px", text: `Auditor Q&A Thread (${qas.length})` }));
+        audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
+          q.asked_by, q.question, q.answer ? el("span", { text: `${q.answer} (${q.answered_by})` }) : cellPill("Awaiting Answer", "warn"),
+          btnSm(q.answer ? "Edit Answer" : "Answer", () => {
+            const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
+            ansIn.value = q.answer || "";
+            openModal("Answer Auditor Question", el("div", null, el("div", { class: "callout info", style: "margin-bottom:8px", text: `${q.asked_by}: ${q.question}` }), ansIn), [
+              btn(t("cancel"), closeModal),
+              btn("Save Answer", async () => {
+                try { await apiRequest("POST", `${orgBase}/qa/${encodeURIComponent(q.id)}/answer`, { answer: ansIn.value.trim() }); closeModal(); toast("Saved Auditor's Room answer", "ok"); loadAuditorRoomLive(); } catch (e) { toast(e.message, "err"); }
+              }, "btn btn-primary"),
+            ]);
+          }),
+        ])));
+      }
+    } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }
+  }
+  slot.appendChild(cardBox(
+    cardHeader("Live Token-Scoped Auditor's Room Portal & Q&A", "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A.", cellPill("LIVE · SHA-256 HASHED", "ok")),
+    aErr,
+    formRow(formField("Audit Label", aLblIn), formField("Auditor Email", aMailIn), formField("TTL Days (1-30)", aTtlIn)),
+    el("button", {
+      class: "btn btn-primary btn-sm", style: "margin-bottom:12px", type: "button", text: "Issue Read-Only Auditor Token",
+      onclick: async () => {
+        aErr.textContent = "";
+        try {
+          const tk = (await apiRequest("POST", `${orgBase}/tokens`, { label: aLblIn.value.trim(), auditor_email: aMailIn.value.trim(), ttl_days: Number(aTtlIn.value) || 14 })).token;
+          openModal("Read-Only Auditor's Room Token (Shown Once)", el("div", null,
+            el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.` }),
+            codeBox(`${window.location.origin}${tk.portal_path}`),
+          ), [
+            btnSm("Copy Portal URL", () => copyText(`${window.location.origin}${tk.portal_path}`, "Auditor Portal URL"), "btn btn-sm btn-primary"),
+            btn(t("close"), closeModal),
+          ]);
+          loadAuditorRoomLive();
+        } catch (e) { aErr.appendChild(renderActionableError(e)); }
+      },
+    }),
+    audTokSlot,
+  ));
+  loadAuditorRoomLive();
+}
+
+function _renderJmlLifecycleCard(slot) {
+  const jmlEvSel = el("select", null,
+    optEl("joiner", "Joiner (Onboard across 6 systems)"),
+    optEl("mover", "Mover (Minimal group diff on role change)"),
+    optEl("leaver", "Leaver (Offboard, revoke keys & transfer ownership)"),
+  );
+  const jmlEmailIn = el("input", { type: "text", value: "claire.martin@example.eu" });
+  const jmlRoleSel = el("select", null, ...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
+  const jmlNewRoleSel = el("select", null, ...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
+  const jmlSuccIn = el("input", { type: "text", value: "lead@example.eu", placeholder: "Successor email (required for Leaver)" });
+  const jmlOut = el("div");
+  slot.appendChild(cardBox(
+    cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
+    formRow(formField("Lifecycle Event", jmlEvSel), formField("Employee Email", jmlEmailIn), formField("Role (or Old Role)", jmlRoleSel), formField("New Role (Mover)", jmlNewRoleSel)),
+    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Successor Email (for Leaver ownership transfer)" }), jmlSuccIn),
+    pageActions(
+      btnSm("Generate Audited JML Action Plan", async () => {
+        jmlOut.textContent = "";
+        try {
+          const ev = jmlEvSel.value;
+          const body = { event: ev, employee_id: "EMP-204", email: jmlEmailIn.value.trim() };
+          if (ev === "joiner") body.role = jmlRoleSel.value;
+          if (ev === "mover") { body.old_role = jmlRoleSel.value; body.new_role = jmlNewRoleSel.value; }
+          if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
+          const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
+          jmlOut.appendChild(el("div", { style: "margin-top:10px" },
+            el("div", { class: "page-actions", style: "margin-bottom:6px" },
+              cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"),
+              el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
+            ),
+            codeBox(JSON.stringify(r, null, 2)),
+          ));
+          toast(`Generated JML ${ev} plan`, "ok");
+        } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
+      }, "btn btn-primary btn-sm"),
+      (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => {
+        const target = jmlEmailIn.value.trim();
+        const confIn = el("input", { type: "text", placeholder: target });
+        openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
+          el("div", { class: "callout err", style: "margin-bottom:10px", text: `This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.` }),
+          formField(`Type ${target} to confirm`, confIn),
+        ), [
+          btn(t("cancel"), closeModal),
+          btn("Offboard Live Now", async () => {
+            try {
+              const res = await apiRequest("POST", "/v1/live/jml/offboard", { email: target, confirm_email: confIn.value.trim() });
+              closeModal();
+              jmlOut.textContent = "";
+              jmlOut.appendChild(el("pre", { class: "code-box", style: "margin-top:10px", text: JSON.stringify(res, null, 2) }));
+              toast(`Offboarded ${target} in live Keycloak`, "warn");
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-danger"),
+        ]);
+      }, "btn btn-sm btn-danger") : null,
+    ),
+    jmlOut,
+  ));
+}
+
+function _renderVaultCredentialAgesCard(slot, credRes) {
+  if (!(credRes && credRes.available && (credRes.secrets || []).length)) return;
+  const cSum = credRes.summary || {};
+  const cList = credRes.secrets || [];
+  const cSearch = el("input", { type: "search", placeholder: "Filter Vault path…", style: "max-width:220px" });
+  const cSlot = el("div");
+  function paintCreds() {
+    const q = cSearch.value.trim().toLowerCase();
+    const rows = cList.filter((s) => !q || s.path.toLowerCase().includes(q));
+    cSlot.textContent = "";
+    cSlot.appendChild(buildTable(["Vault Path (Metadata Only)", "Version", "Last Rotated", "Age", "Status"], rows.map((s) => [
+      cellMono(s.path), s.version != null ? `v${s.version}` : "—", s.lastRotatedIso ? formatDate(s.lastRotatedIso) : "—",
+      s.ageDays != null ? `${s.ageDays}d` : "—",
+      el("span", {
+        class: `pill ${s.status === "fresh" ? "pill-ok" : (s.status === "aging" ? "pill-warn" : "pill-err")}`,
+        text: s.status === "fresh" ? "Fresh (<90d)" : (s.status === "aging" ? "Aging (90-300d)" : "Rotation Due"),
+      }),
+    ])));
+  }
+  cSearch.addEventListener("input", paintCreds);
+  paintCreds();
+  slot.appendChild(el("details", { class: "card" },
+    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+      el("div", null,
+        el("h3", { class: "card-title", text: `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)` }),
+        cardSub(`Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`),
+      ),
+      el("span", { class: `pill ${(cSum.rotationDue || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due` }),
+    ),
+    el("div", { style: "margin:8px 0" }, cSearch),
+    cSlot,
+  ));
+}
+
 async function renderSecurityTrust(container) {
   container.appendChild(pageHeader(t("navSecurityTrust"), t("securityTrustDesc"), "security-trust", [
     btnSm("Download Diagnostic Snapshot (SHA-256)", downloadLiveDiagnosticsSnapshot),
@@ -1421,387 +1740,22 @@ async function renderSecurityTrust(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [supRes, hyokRes, certRes, hardRes, imgRes, postRes] = await Promise.all([
+    const [supRes, hyokRes, certRes, hardRes, imgRes, postRes, credRes] = await Promise.all([
       apiGet(`/orgs/${encodeURIComponent(state.org)}/support-access`).catch(() => ({ items: [] })),
       apiGet(`/orgs/${encodeURIComponent(state.org)}/hyok`).catch(() => ({ binding: null })),
       apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
       apiGet("/v1/live/security/hardening").catch(() => ({ available: false, summary: {} })),
       apiGet("/v1/live/images").catch(() => ({ available: false, summary: {} })),
       apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, hardware: {} })),
+      apiGet("/v1/live/vault/credential-ages").catch(() => ({ available: false, secrets: [], summary: {} })),
     ]);
     slot.textContent = "";
-
-    if ((certRes && certRes.available) || (hardRes && hardRes.available) || (imgRes && imgRes.available)) {
-      const cs = (certRes && certRes.summary) || {};
-      const hs = (hardRes && hardRes.summary) || {};
-      const isum = (imgRes && imgRes.summary) || {};
-      const hw = (postRes && postRes.hardware) || {};
-      slot.appendChild(cardMb(cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", pageActions(btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }), btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }))), kpiGrid(kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"), kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`), kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`), kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`))));
-
-      const hardList = (hardRes && hardRes.workloads) || [];
-      if (hardList.length) {
-        let hMode = "gaps";
-        const hNsSet = Array.from(new Set(hardList.map((w) => w.namespace))).sort();
-        const hNsSel = el("select", { style: "max-width:160px" },
-          optEl("", `All namespaces (${hardList.length})`),
-          ...hNsSet.map((n) => optEl(n, n)),
-        );
-        const hPills = el("div", { class: "filter-pills" });
-        const hTblSlot = el("div");
-        function paintHardening() {
-          const nf = hNsSel.value;
-          const vis = hardList.filter((w) => {
-            if (nf && w.namespace !== nf) return false;
-            if (hMode === "gaps") return !w.hardened;
-            if (hMode === "ok") return Boolean(w.hardened);
-            return true;
-          });
-          hPills.textContent = "";
-          for (const [id, lbl] of [["gaps", `With Gaps (${hs.withGaps || 0})`], ["ok", `Hardened (${hs.fullyHardened || 0})`], ["all", `All (${hardList.length})`]]) {
-            hPills.appendChild(el("button", {
-              class: `filter-pill${hMode === id ? " active" : ""}`,
-              type: "button",
-              text: lbl,
-              onclick: () => { hMode = id; paintHardening(); },
-            }));
-          }
-          hTblSlot.textContent = "";
-          hTblSlot.appendChild(vis.length ? buildTable(
-            ["Namespace", "Workload", "Containers", "Posture", "Specific Hardening Gaps", "Inspect"],
-            vis.slice(0, 50).map((w) => [
-              cellPillMono(w.namespace),
-              el("div", null, cellMono(w.name, true), cardSub(w.kind)),
-              String(w.containerCount || 0),
-              el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)` }),
-              w.hardened
-                ? el("span", { class: "card-sub", text: "NonRoot · RO-FS · Drop ALL · Seccomp · Limits" })
-                : el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
-              ["Deployment", "StatefulSet", "DaemonSet"].includes(w.kind)
-                ? btnSm("Spec", () => openLiveWorkloadDetailModal(w.namespace, w.kind.toLowerCase(), w.name))
-                : "—",
-            ]),
-          ) : cardSub("No workloads match the selected PSS filter."));
-        }
-        hNsSel.addEventListener("change", paintHardening);
-        paintHardening();
-        slot.appendChild(cardMb(cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, pageActions(hPills, hNsSel, btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))))), hTblSlot));
-      }
-    }
-
-    // 1. Customer-Approved Time-Limited Support Access (<=8h)
-    const grants = supRes.items || [];
-    const sErr = el("div");
-    const engIn = el("input", { type: "text", placeholder: "engineer@support.example.eu" });
-    const tktIn = el("input", { type: "text", value: "ZAM-2026-1042" });
-    const scopeSel = el("select", null,
-      optEl("read-only-diagnostics", "read-only-diagnostics"),
-      optEl("cluster-maintenance", "cluster-maintenance"),
-      optEl("database-recovery", "database-recovery"),
-    );
-    const ttlIn = el("input", { type: "number", value: "120", min: "15", max: "480" });
-    slot.appendChild(cardBox(cardHeader(`Customer-Approved Support Access Grants (${grants.length})`, null, cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok")), sErr, formRow(formField("Vendor Engineer", engIn), formField("Support Ticket Ref", tktIn), formField("Allowed Scope", scopeSel), formField("TTL Minutes (15-480)", ttlIn)), el("button", {
-        class: "btn btn-primary btn-sm",
-        type: "button",
-        text: "Log Support Access Request",
-        onclick: async () => {
-          sErr.textContent = "";
-          try {
-            await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/support-access`, {
-              vendor_engineer: engIn.value.trim(),
-              ticket_ref: tktIn.value.trim(),
-              scope: scopeSel.value,
-              ttl_minutes: Number(ttlIn.value) || 120,
-            });
-            toast("Support access request logged (awaiting customer-admin approval)", "ok");
-            renderView();
-          } catch (e) { sErr.appendChild(renderActionableError(e)); }
-        },
-      }), grants.length ? el("div", { style: "margin-top:12px" }, buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"],
-        grants.map((g) => [
-          cellMono(g.ticket_ref),
-          g.vendor_engineer,
-          cellMono(g.scope),
-          `${g.ttl_minutes}m`,
-          statusPill(g.status),
-          g.expires_at ? formatDate(g.expires_at) : "—",
-          pageActions(g.status === "pending_customer_approval" ? el("button", {
-              class: "btn btn-sm btn-ok",
-              type: "button",
-              text: t("approve"),
-              onclick: async () => {
-                try {
-                  await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/support-access/${encodeURIComponent(g.id)}/approve`, {});
-                  toast(`Approved support grant ${g.ticket_ref}`, "ok");
-                  renderView();
-                } catch (e) { toast(e.message, "err"); }
-              },
-            }) : null, g.status !== "revoked" ? btn(t("revoke"), async () => {
-                try {
-                  await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/support-access/${encodeURIComponent(g.id)}/revoke`, {});
-                  toast(`Revoked support grant ${g.ticket_ref}`, "warn");
-                  renderView();
-                } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-danger") : null),
-        ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No vendor support sessions requested for this organization." })));
-
-    // 2. HYOK External Customer KMS Binding & Kill-Switch (Live Vault Transit backed)
-    const bind = hyokRes.binding;
-    const liveVk = hyokRes.live_vault_key;
-    const hErr = el("div");
-    const provSel = el("select", null,
-      ...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })),
-    );
-    const kmsUrlIn = el("input", { type: "text", value: (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit" });
-    const keyRefIn = el("input", { type: "text", value: (bind && bind.key_ref) || `kek-${state.org}-prod` });
-    const vkBanner = liveVk && liveVk.available && liveVk.exists
-      ? el("div", {
-          class: `callout ${liveVk.cryptographicallyLocked ? "err" : "ok"}`,
-          style: "margin-bottom:10px",
-          text: liveVk.cryptographicallyLocked
-            ? `LIVE Vault Transit ${liveVk.keyName}: CRYPTOGRAPHICALLY LOCKED (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, exportable=${liveVk.exportable}). Prior ciphertexts are undecryptable until restored.`
-            : `LIVE Vault Transit ${liveVk.keyName}: ACTIVE (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, type=${liveVk.type || "aes256-gcm96"}, exportable=${liveVk.exportable}).`,
-        })
-      : null;
-    slot.appendChild(cardBox(el("div", { class: "card-header" },
-        el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
-        bind ? pageActions(bind.status === "active" ? btn("Trigger HYOK Kill-Switch (Withdraw Key)", () => openConfirmModal(
-              `Withdraw HYOK Key for ${state.org}`,
-              `Type "${bind.key_ref}" to trigger the real Vault Transit kill-switch (rotates hyok-${state.org} and raises min_decryption_version so prior ciphertexts cannot decrypt until restored).`,
-              bind.key_ref,
-              async () => {
-                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/hyok/withdraw`, { reason: "customer kill-switch" });
-                toast("HYOK key WITHDRAWN — live Vault Transit kill-switch active", "warn");
-                renderView();
-              },
-            ), "btn btn-sm btn-danger") : el("button", {
-            class: "btn btn-sm btn-ok",
-            type: "button",
-            text: "Restore HYOK Key",
-            onclick: async () => {
-              try {
-                await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/hyok/restore`, { reason: "customer restore" });
-                toast("HYOK Vault Transit key restored (min_decryption_version=1)", "ok");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            },
-          })) : null,
-      ), vkBanner, hErr, formRow(formField("External KMS Provider", provSel), formField("Customer KMS HTTPS Endpoint", kmsUrlIn), formField("Customer KEK Key Reference", keyRefIn)), el("button", {
-        class: "btn btn-primary btn-sm",
-        type: "button",
-        text: bind ? "Update HYOK KMS Binding" : "Bind Customer External KMS (HYOK)",
-        onclick: async () => {
-          hErr.textContent = "";
-          try {
-            await apiRequest("PUT", `/orgs/${encodeURIComponent(state.org)}/hyok`, {
-              provider_type: provSel.value,
-              kms_endpoint: kmsUrlIn.value.trim(),
-              key_ref: keyRefIn.value.trim(),
-            });
-            toast("HYOK KMS binding saved", "ok");
-            renderView();
-          } catch (e) { hErr.appendChild(renderActionableError(e)); }
-        },
-      })));
-
-    // 3. Read-Only Auditor's Room Bundle Generator
-    const audOut = el("div");
-    slot.appendChild(cardBox(cardHeader("Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)", null, cellPill("SHA-256 Sealed Bundle")), el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Evaluates policy acceptance rates, JML leaver revocation SLAs, supplier & risk registers alongside all 27 controls and live Prometheus proof scores." }), btn("Generate Read-Only Auditor's Room Bundle", async () => {
-          audOut.textContent = t("loading");
-          try {
-            const b = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/auditor-room`, {});
-            audOut.textContent = "";
-            const findings = (b.governance && b.governance.findings) || [];
-            audOut.appendChild(el("div", { style: "margin-top:12px" },
-              el("div", { class: "page-actions", style: "margin-bottom:10px" },
-                el("span", { class: `pill ${findings.length ? "pill-warn" : "pill-ok"}`, text: findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)" }),
-                el("button", { class: "btn btn-sm btn-ok", type: "button", text: "Download Auditor's Room JSON", onclick: () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json") }),
-                el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...` }),
-              ),
-              cardSub(`${b.control_count} mapped controls · Live Prometheus proof included: ${b.live_compliance && b.live_compliance.available ? "Yes" : "Static fallback"}`),
-            ));
-            toast("Auditor's Room evidence bundle generated", "ok");
-          } catch (e) { audOut.textContent = ""; audOut.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary"), audOut));
-
-    // 3b. Live Token-Scoped Read-Only Auditor's Room Portal & Persistent Q&A
-    const audTokSlot = cardSub(t("loading"));
-    const aLblIn = el("input", { type: "text", placeholder: "e.g. ISO 27001 Stage-2 Audit (2026)" });
-    const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
-    const aTtlIn = el("input", { type: "number", value: "14", min: "1", max: "30" });
-    const aErr = el("div");
-    async function loadAuditorRoomLive() {
-      try {
-        const [tokRes, qaRes] = await Promise.all([
-          apiGet(`/orgs/${encodeURIComponent(state.org)}/auditor-room/tokens`),
-          apiGet(`/orgs/${encodeURIComponent(state.org)}/auditor-room/qa`),
-        ]);
-        const toks = tokRes.items || [];
-        const qas = qaRes.items || [];
-        audTokSlot.textContent = "";
-        audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
-          cellStrong(tk.label),
-          tk.auditor_email,
-          cellPill(tk.status, tk.status === "active" ? "ok" : "muted"),
-          formatDate(tk.expires_at),
-          tk.status === "active" ? btn("Revoke", async () => {
-              try {
-                await apiRequest("DELETE", `/orgs/${encodeURIComponent(state.org)}/auditor-room/tokens/${encodeURIComponent(tk.id)}`);
-                toast(`Revoked auditor token ${tk.label}`, "warn");
-                loadAuditorRoomLive();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-danger") : el("span", { class: "card-sub", text: "—" }),
-        ])) : cardSub("No external Auditor's Room access tokens issued yet."));
-
-        if (qas.length) {
-          audTokSlot.appendChild(el("h4", { style: "margin:14px 0 8px", text: `Auditor Q&A Thread (${qas.length})` }));
-          audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
-            q.asked_by,
-            q.question,
-            q.answer ? el("span", { text: `${q.answer} (${q.answered_by})` }) : cellPill("Awaiting Answer", "warn"),
-            btnSm(q.answer ? "Edit Answer" : "Answer", () => {
-                const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
-                ansIn.value = q.answer || "";
-                openModal("Answer Auditor Question", el("div", null,
-                  el("div", { class: "callout info", style: "margin-bottom:8px", text: `${q.asked_by}: ${q.question}` }),
-                  ansIn,
-                ), [
-                  btn(t("cancel"), closeModal),
-                  btn("Save Answer", async () => {
-                      try {
-                        await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/auditor-room/qa/${encodeURIComponent(q.id)}/answer`, { answer: ansIn.value.trim() });
-                        closeModal();
-                        toast("Saved Auditor's Room answer", "ok");
-                        loadAuditorRoomLive();
-                      } catch (e) { toast(e.message, "err"); }
-                    }, "btn btn-primary"),
-                ]);
-              }),
-          ])));
-        }
-      } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }
-    }
-    slot.appendChild(cardBox(cardHeader("Live Token-Scoped Auditor's Room Portal & Q&A", "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A.", cellPill("LIVE · SHA-256 HASHED", "ok")), aErr, formRow(formField("Audit Label", aLblIn), formField("Auditor Email", aMailIn), formField("TTL Days (1-30)", aTtlIn)), el("button", {
-        class: "btn btn-primary btn-sm",
-        style: "margin-bottom:12px",
-        type: "button",
-        text: "Issue Read-Only Auditor Token",
-        onclick: async () => {
-          aErr.textContent = "";
-          try {
-            const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/auditor-room/tokens`, {
-              label: aLblIn.value.trim(),
-              auditor_email: aMailIn.value.trim(),
-              ttl_days: Number(aTtlIn.value) || 14,
-            });
-            const tk = res.token;
-            openModal("Read-Only Auditor's Room Token (Shown Once)", el("div", null,
-              el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.` }),
-              codeBox(`${window.location.origin}${tk.portal_path}`),
-            ), [
-              btnSm("Copy Portal URL", () => copyText(`${window.location.origin}${tk.portal_path}`, "Auditor Portal URL"), "btn btn-sm btn-primary"),
-              btn(t("close"), closeModal),
-            ]);
-            loadAuditorRoomLive();
-          } catch (e) { aErr.appendChild(renderActionableError(e)); }
-        },
-      }), audTokSlot));
-    loadAuditorRoomLive();
-
-    // 4. Joiner / Mover / Leaver (JML) ISO 27001 A.5.18 Identity Lifecycle Planner
-    const jmlEvSel = el("select", null,
-      optEl("joiner", "Joiner (Onboard across 6 systems)"),
-      optEl("mover", "Mover (Minimal group diff on role change)"),
-      optEl("leaver", "Leaver (Offboard, revoke keys & transfer ownership)"),
-    );
-    const jmlEmailIn = el("input", { type: "text", value: "claire.martin@example.eu" });
-    const jmlRoleSel = el("select", null, ...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
-    const jmlNewRoleSel = el("select", null, ...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
-    const jmlSuccIn = el("input", { type: "text", value: "lead@example.eu", placeholder: "Successor email (required for Leaver)" });
-    const jmlOut = el("div");
-    slot.appendChild(cardBox(cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")), formRow(formField("Lifecycle Event", jmlEvSel), formField("Employee Email", jmlEmailIn), formField("Role (or Old Role)", jmlRoleSel), formField("New Role (Mover)", jmlNewRoleSel)), el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Successor Email (for Leaver ownership transfer)" }), jmlSuccIn), pageActions(el("button", {
-          class: "btn btn-primary btn-sm",
-          type: "button",
-          text: "Generate Audited JML Action Plan",
-          onclick: async () => {
-            jmlOut.textContent = "";
-            try {
-              const ev = jmlEvSel.value;
-              const body = { event: ev, employee_id: "EMP-204", email: jmlEmailIn.value.trim() };
-              if (ev === "joiner") body.role = jmlRoleSel.value;
-              if (ev === "mover") { body.old_role = jmlRoleSel.value; body.new_role = jmlNewRoleSel.value; }
-              if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
-              const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
-              jmlOut.appendChild(el("div", { style: "margin-top:10px" },
-                el("div", { class: "page-actions", style: "margin-bottom:6px" },
-                  cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"),
-                  el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
-                ),
-                codeBox(JSON.stringify(r, null, 2)),
-              ));
-              toast(`Generated JML ${ev} plan`, "ok");
-            } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
-          },
-        }), (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => {
-            const target = jmlEmailIn.value.trim();
-            const confIn = el("input", { type: "text", placeholder: target });
-            openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
-              el("div", { class: "callout err", style: "margin-bottom:10px", text: `This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.` }),
-              formField(`Type ${target} to confirm`, confIn),
-            ), [
-              el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-              el("button", {
-                class: "btn btn-danger",
-                type: "button",
-                text: "Offboard Live Now",
-                onclick: async () => {
-                  try {
-                    const res = await apiRequest("POST", "/v1/live/jml/offboard", { email: target, confirm_email: confIn.value.trim() });
-                    closeModal();
-                    jmlOut.textContent = "";
-                    jmlOut.appendChild(el("pre", { class: "code-box", style: "margin-top:10px", text: JSON.stringify(res, null, 2) }));
-                    toast(`Offboarded ${target} in live Keycloak`, "warn");
-                  } catch (e) { toast(e.message, "err"); }
-                },
-              }),
-            ]);
-          }, "btn btn-sm btn-danger") : null), jmlOut));
-
-    // 5. Live Vault Credential Rotation Hygiene (Metadata Only, Zero Secret Values)
-    const credRes = await apiGet("/v1/live/vault/credential-ages").catch(() => ({ available: false, secrets: [], summary: {} }));
-    if (credRes && credRes.available && (credRes.secrets || []).length) {
-      const cSum = credRes.summary || {};
-      const cList = credRes.secrets || [];
-      const cSearch = el("input", { type: "search", placeholder: "Filter Vault path…", style: "max-width:220px" });
-      const cSlot = el("div");
-      function paintCreds() {
-        const q = cSearch.value.trim().toLowerCase();
-        const rows = cList.filter((s) => !q || s.path.toLowerCase().includes(q));
-        cSlot.textContent = "";
-        cSlot.appendChild(buildTable(["Vault Path (Metadata Only)", "Version", "Last Rotated", "Age", "Status"], rows.map((s) => [
-          cellMono(s.path),
-          s.version != null ? `v${s.version}` : "—",
-          s.lastRotatedIso ? formatDate(s.lastRotatedIso) : "—",
-          s.ageDays != null ? `${s.ageDays}d` : "—",
-          el("span", {
-            class: `pill ${s.status === "fresh" ? "pill-ok" : (s.status === "aging" ? "pill-warn" : "pill-err")}`,
-            text: s.status === "fresh" ? "Fresh (<90d)" : (s.status === "aging" ? "Aging (90-300d)" : "Rotation Due"),
-          }),
-        ])));
-      }
-      cSearch.addEventListener("input", paintCreds);
-      paintCreds();
-      slot.appendChild(el("details", { class: "card" },
-        el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)` }),
-            cardSub(`Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`),
-          ),
-          el("span", { class: `pill ${(cSum.rotationDue || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due` }),
-        ),
-        el("div", { style: "margin:8px 0" }, cSearch),
-        cSlot,
-      ));
-    }
+    _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes);
+    _renderSupportAccessCard(slot, supRes);
+    _renderHyokKmsCard(slot, hyokRes);
+    _renderAuditorRoomCards(slot);
+    _renderJmlLifecycleCard(slot);
+    _renderVaultCredentialAgesCard(slot, credRes);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
