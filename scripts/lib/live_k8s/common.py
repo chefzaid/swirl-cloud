@@ -81,6 +81,16 @@ def _require_readable_ns(namespace: str | None, *, required: bool = False) -> st
     return ns
 
 
+def _require_mutable_ns(namespace: str, action: str) -> str:
+    ns = _valid_name(namespace, "namespace")
+    if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+        raise LiveK8sError(
+            f"{action} is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
+            status_code=403,
+        )
+    return ns
+
+
 def _strict_int(value: Any, label: str) -> int:
     try:
         return cloud_validation.strict_int(value, label)
