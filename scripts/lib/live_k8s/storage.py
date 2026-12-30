@@ -1450,13 +1450,10 @@ class StorageMixin:
 
     def audit_pvc_resize_readiness(self) -> dict[str, Any]:
         """Cross-join PVCs with StorageClass.allowVolumeExpansion and detect pending/active PVC filesystem resizes."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
-        try:
-            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/apis/storage.k8s.io/v1/storageclasses", summary={}, pvcs=[])
+        if err is not None:
+            return err
+        pvc_raw, sc_raw = payloads
         sc_expand: dict[str, bool] = {}
         default_sc = ""
         for sc in (sc_raw.get("items") or []):
@@ -1696,13 +1693,10 @@ class StorageMixin:
 
     def audit_pvc_orphan_claims(self) -> dict[str, Any]:
         """Cross-join all PVCs against running/pending Pod mounts to detect unmounted/orphaned PVCs."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "unmountedPvcs": []}
-        try:
-            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-            pod_raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "unmountedPvcs": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/api/v1/pods", summary={}, unmountedPvcs=[])
+        if err is not None:
+            return err
+        pvc_raw, pod_raw = payloads
         mounted: set[tuple[str, str]] = set()
         for p in (pod_raw.get("items") or []):
             ns = str((p.get("metadata") or {}).get("namespace") or "")
@@ -2359,13 +2353,10 @@ class StorageMixin:
 
     def audit_pvc_orphan_unbound_watch(self) -> dict[str, Any]:
         """Detect Bound PersistentVolumeClaims currently mounted by ZERO active Pods (storage cost leak)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "orphans": []}
-        try:
-            pvcs = self._request("GET", "/api/v1/persistentvolumeclaims")
-            pods = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "orphans": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/api/v1/pods", summary={}, orphans=[])
+        if err is not None:
+            return err
+        pvcs, pods = payloads
         mounted: set[tuple[str, str]] = set()
         for p in (pods.get("items") or []):
             phase = str((p.get("status") or {}).get("phase") or "")
