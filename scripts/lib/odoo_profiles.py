@@ -66,16 +66,7 @@ ODOO_BUSINESS_PROFILES: dict[str, dict[str, Any]] = {
 }
 
 
-def resolve_odoo_profiles(
-    selected_profiles: list[str],
-    *,
-    extra_modules: list[str] | None = None,
-    include_french_localization: bool = True,
-) -> dict[str, Any]:
-    """Resolve business profile names into a deduplicated Community module install list."""
-    if not selected_profiles:
-        raise ValueError("Select at least one Odoo business profile")
-
+def _resolve_profile_order(selected_profiles: list[str]) -> list[str]:
     resolved_order: list[str] = []
 
     def _visit(name: str) -> None:
@@ -91,25 +82,44 @@ def resolve_odoo_profiles(
 
     for prof in selected_profiles:
         _visit(prof)
+    return resolved_order
 
+
+def _collect_odoo_modules(
+    resolved_order: list[str],
+    extra_modules: list[str] | None,
+    include_french_localization: bool,
+) -> list[str]:
     modules: list[str] = ["base"]
     for prof in resolved_order:
         for mod in ODOO_BUSINESS_PROFILES[prof]["modules"]:
             if mod not in modules:
                 modules.append(mod)
-
     if include_french_localization and "l10n_fr_account" not in modules:
         modules.append("l10n_fr_account")
-
     for mod in extra_modules or []:
         if mod in FORBIDDEN_ENTERPRISE_MODULES:
             raise ValueError(f"Module {mod!r} is Odoo Enterprise-only and forbidden in Community profiles")
         if mod not in modules:
             modules.append(mod)
-
     bad = [m for m in modules if m in FORBIDDEN_ENTERPRISE_MODULES]
     if bad:
         raise ValueError(f"Forbidden Enterprise-only modules detected: {bad}")
+    return modules
+
+
+def resolve_odoo_profiles(
+    selected_profiles: list[str],
+    *,
+    extra_modules: list[str] | None = None,
+    include_french_localization: bool = True,
+) -> dict[str, Any]:
+    """Resolve business profile names into a deduplicated Community module install list."""
+    if not selected_profiles:
+        raise ValueError("Select at least one Odoo business profile")
+
+    resolved_order = _resolve_profile_order(selected_profiles)
+    modules = _collect_odoo_modules(resolved_order, extra_modules, include_french_localization)
 
     return {
         "profiles": resolved_order,
