@@ -19,7 +19,7 @@ from urllib.request import Request, urlopen
 import cloud_control_plane as cp
 import live_k8s_ops
 import live_webhook_worker
-from cloud_api.common import _read_http_json, _strict_int, prom_rows_map, prom_val
+from cloud_api.common import _read_http_json, _strict_int, opt_round, prom_rows_map, prom_val
 
 
 def _pod_prom_usage_maps(ctx):
@@ -541,7 +541,7 @@ def _wl_storage_pvcs(ctx, self, method, parsed, parts, principal) -> bool:
             "capacityGiB": round(cb / (1024 ** 3), 2) if cb is not None else None,
             "usedPct": round((ub / cb) * 100.0, 1) if (ub is not None and cb and cb > 0) else None,
             "inodeUsedPct": round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None,
-            "daysUntilFull": round(df, 1) if df is not None else None,
+            "daysUntilFull": opt_round(df, 1),
             "canSnapshot": can_snapshot,
         }
 
@@ -1193,7 +1193,7 @@ def _net_dns_audit(ctx, self, parsed):
         try:
             def _dn_q(expr):
                 v = ctx.prom_scalar(expr)
-                return round(v, 2) if v is not None else None
+                return opt_round(v, 2)
 
             qps = _dn_q("sum(rate(coredns_dns_requests_total[5m]))")
             hits = _dn_q("sum(rate(coredns_cache_hits_total[5m]))")
@@ -2111,6 +2111,31 @@ def _prom_workloads_efficiency(ctx, parsed):
     }
 
 
+def _score_container_throttling(
+    ns_k: str, pod_k: str, ctr_k: str, thr_pct: dict, thr_sec: dict, mem_mib: dict, mem_lim: dict,
+) -> dict:
+    key = (ns_k, pod_k, ctr_k)
+    tp = round(max(0.0, min(100.0, thr_pct.get(key, 0.0))), 1)
+    ts = round(max(0.0, thr_sec.get(key, 0.0)), 2)
+    mm = round(mem_mib.get(key, 0.0), 1)
+    ml = round(mem_lim.get(key, 0.0), 1)
+    mp = round((mm / ml) * 100.0, 1) if ml > 0 else None
+    sev = "critical" if (tp >= 25.0 or (mp is not None and mp >= 85.0)) else (
+        "warning" if (tp >= 10.0 or (mp is not None and mp >= 75.0)) else "ok"
+    )
+    return {
+        "namespace": ns_k,
+        "pod": pod_k,
+        "container": ctr_k,
+        "cpuThrottlePct": tp,
+        "throttledSecPerMin": ts,
+        "memoryMiB": mm,
+        "memoryLimitMiB": ml if ml > 0 else None,
+        "memoryPressurePct": mp,
+        "severity": sev,
+    }
+
+
 def _prom_workloads_throttling(ctx, parsed):
     def _qmap(expr):
         out = {}
@@ -2125,51 +2150,22 @@ def _prom_workloads_throttling(ctx, parsed):
     thr_sec = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_seconds_total{container!="",container!="POD"}[5m])) * 60')
     mem_mib = _qmap('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
     mem_lim = _qmap('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
-    items_t = []
-    over10 = over25 = mem75 = mem85 = 0
-    max_thr = max_mem = 0.0
-    for ns_k, pod_k, ctr_k in set(thr_pct) | set(mem_mib):
-        if ns_k not in live_k8s_ops.READABLE_NAMESPACES:
-            continue
-        tp = round(max(0.0, min(100.0, thr_pct.get((ns_k, pod_k, ctr_k), 0.0))), 1)
-        ts = round(max(0.0, thr_sec.get((ns_k, pod_k, ctr_k), 0.0)), 2)
-        mm = round(mem_mib.get((ns_k, pod_k, ctr_k), 0.0), 1)
-        ml = round(mem_lim.get((ns_k, pod_k, ctr_k), 0.0), 1)
-        mp = round((mm / ml) * 100.0, 1) if ml > 0 else None
-        if tp >= 10.0:
-            over10 += 1
-        if tp >= 25.0:
-            over25 += 1
-        if mp is not None and mp >= 75.0:
-            mem75 += 1
-        if mp is not None and mp >= 85.0:
-            mem85 += 1
-        if tp > max_thr:
-            max_thr = tp
-        if mp is not None and mp > max_mem:
-            max_mem = mp
-        sev = "critical" if (tp >= 25.0 or (mp is not None and mp >= 85.0)) else ("warning" if (tp >= 10.0 or (mp is not None and mp >= 75.0)) else "ok")
-        items_t.append({
-            "namespace": ns_k,
-            "pod": pod_k,
-            "container": ctr_k,
-            "cpuThrottlePct": tp,
-            "throttledSecPerMin": ts,
-            "memoryMiB": mm,
-            "memoryLimitMiB": ml if ml > 0 else None,
-            "memoryPressurePct": mp,
-            "severity": sev,
-        })
-    items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
+    items_t = [
+        _score_container_throttling(ns_k, pod_k, ctr_k, thr_pct, thr_sec, mem_mib, mem_lim)
+        for ns_k, pod_k, ctr_k in (set(thr_pct) | set(mem_mib))
+        if ns_k in live_k8s_ops.READABLE_NAMESPACES
+    ]
+    sev_rank = {"critical": 0, "warning": 1}
+    items_t.sort(key=lambda x: (sev_rank.get(x["severity"], 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
     return {
         "summary": {
             "containersObserved": len(items_t),
-            "throttledOver10Pct": over10,
-            "throttledOver25Pct": over25,
-            "memPressureOver75Pct": mem75,
-            "memPressureOver85Pct": mem85,
-            "maxThrottlePct": round(max_thr, 1),
-            "maxMemPressurePct": round(max_mem, 1),
+            "throttledOver10Pct": sum(1 for x in items_t if x["cpuThrottlePct"] >= 10.0),
+            "throttledOver25Pct": sum(1 for x in items_t if x["cpuThrottlePct"] >= 25.0),
+            "memPressureOver75Pct": sum(1 for x in items_t if x["memoryPressurePct"] is not None and x["memoryPressurePct"] >= 75.0),
+            "memPressureOver85Pct": sum(1 for x in items_t if x["memoryPressurePct"] is not None and x["memoryPressurePct"] >= 85.0),
+            "maxThrottlePct": round(max((x["cpuThrottlePct"] for x in items_t), default=0.0), 1),
+            "maxMemPressurePct": round(max((x["memoryPressurePct"] for x in items_t if x["memoryPressurePct"] is not None), default=0.0), 1),
         },
         "items": items_t[:40],
     }
@@ -2486,7 +2482,7 @@ def _prom_certificates(ctx, parsed):
 def _prom_routing_edge_latency(ctx, parsed):
     def _q_ms(expr):
         v = ctx.prom_scalar(expr)
-        return round(v * 1000.0, 2) if v is not None else None
+        return opt_round(v, 2, scale=1000.0)
 
     p50 = _q_ms("histogram_quantile(0.50, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.50, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
     p95 = _q_ms("histogram_quantile(0.95, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.95, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
