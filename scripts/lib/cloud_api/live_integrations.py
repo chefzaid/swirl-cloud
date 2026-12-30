@@ -746,88 +746,41 @@ def _int_argocd(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _int_ops(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
-    k8s_client = ctx.k8s_client
-    gl_client = ctx.gl_client
-    kc_client = ctx.kc_client
-    vault_client = ctx.vault_client
-    webhook_transport = ctx.webhook_transport
-    actor = principal["actor"]
-    role = principal["role"]
-    _require_live_admin = ctx.make_require_live_admin(principal)
-    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/jml/offboard" and method == "POST":
-        _require_live_admin()
-        body = self._read_json()
-        target_email = str(body.get("email") or "").strip().lower()
-        confirm_email = str(body.get("confirm_email") or "").strip().lower()
-        if not target_email or confirm_email != target_email:
-            raise ValueError("confirm_email must match leaver email verbatim")
-        kc_res = kc_client.offboard_user_by_email(target_email, actor_email=actor)
-        # Also revoke any Console SSH keys / API keys belonging to that user
-        console_governance.ensure_governance_schema(plane)
-        revoked_ssh = plane.conn.execute("DELETE FROM user_ssh_keys WHERE lower(actor) = ?", (target_email,)).rowcount
-        now_iso = utc_now_iso()
-        revoked_api = plane.conn.execute(
-            "UPDATE api_keys SET revoked_at = ? WHERE revoked_at IS NULL AND lower(name) LIKE ?",
-            (now_iso, f"%{target_email}%"),
-        ).rowcount
-        out = {
-            "keycloak": kc_res,
-            "gitlab": gl_client.offboard_user_by_email(target_email),
-            "consoleKeysRevoked": {"sshKeys": revoked_ssh, "apiKeys": revoked_api},
-        }
-        plane._record_audit(actor, role, "live.jml.offboard", "cluster", "live", target_email, None, out, "allowed", "executed live JML leaver revocation", None)
-        plane.conn.commit()
-        return self._send(200, out)
-    if len(parts) == 4 and parts[2] == "apply" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
-        return self._send(200, k8s_client.list_managed_resources(parts[3], ns))
-    if len(parts) == 4 and parts[2] == "apply" and method == "POST":
-        _require_live_admin()
-        body = self._read_json()
-        _check_any_active_freeze(body["namespace"])
-        res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
-        plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "apply" and method == "DELETE":
-        _require_live_admin()
-        _check_any_active_freeze(parts[4])
-        res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
-        plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if parts[2] == "db-access":
-        if parsed.path == "/v1/live/db-access/roles" and method == "GET":
-            return self._send(200, vault_client.list_db_access_roles())
-        if parsed.path == "/v1/live/db-access/issue" and method == "POST":
-            _require_live_dev_or_admin()
-            body = self._read_json()
-            try:
-                res = vault_client.issue_db_access_credentials(
-                    str(body.get("role") or ""),
-                    actor=actor,
-                    caller_role=role,
-                )
-            except live_vault_ops.LiveVaultError as exc:
-                return self._send(exc.status_code, {"error": str(exc)})
-            audit_safe = {k: v for k, v in res.items() if k != "password"}
-            plane._record_audit(
-                actor, role, "live.db_access.issue", "cluster", "live",
-                res["role"], None, audit_safe, "allowed",
-                f"minted {res['privilege']} short-lived PostgreSQL login {res['username']} on {res['database']}", None,
-            )
-            plane.conn.commit()
-            return self._send(201, res)
+def _int_jml_offboard(ctx, self, principal) -> bool:
+    plane, gl_client, kc_client = ctx.plane, ctx.gl_client, ctx.kc_client
+    actor, role = principal["actor"], principal["role"]
+    ctx.make_require_live_admin(principal)()
+    body = self._read_json()
+    target_email = str(body.get("email") or "").strip().lower()
+    confirm_email = str(body.get("confirm_email") or "").strip().lower()
+    if not target_email or confirm_email != target_email:
+        raise ValueError("confirm_email must match leaver email verbatim")
+    kc_res = kc_client.offboard_user_by_email(target_email, actor_email=actor)
+    console_governance.ensure_governance_schema(plane)
+    revoked_ssh = plane.conn.execute("DELETE FROM user_ssh_keys WHERE lower(actor) = ?", (target_email,)).rowcount
+    revoked_api = plane.conn.execute(
+        "UPDATE api_keys SET revoked_at = ? WHERE revoked_at IS NULL AND lower(name) LIKE ?",
+        (utc_now_iso(), f"%{target_email}%"),
+    ).rowcount
+    out = {
+        "keycloak": kc_res,
+        "gitlab": gl_client.offboard_user_by_email(target_email),
+        "consoleKeysRevoked": {"sshKeys": revoked_ssh, "apiKeys": revoked_api},
+    }
+    plane._record_audit(actor, role, "live.jml.offboard", "cluster", "live", target_email, None, out, "allowed", "executed live JML leaver revocation", None)
+    plane.conn.commit()
+    return self._send(200, out)
+
+
+def _int_previews(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client, webhook_transport = ctx.plane, ctx.k8s_client, ctx.webhook_transport
+    actor, role = principal["actor"], principal["role"]
     if parsed.path == "/v1/live/previews":
         if method == "GET":
             return self._send(200, k8s_client.list_ephemeral_preview_namespaces())
         if method == "POST":
-            _require_live_dev_or_admin()
-            _check_any_active_freeze("int")
+            ctx.make_require_live_dev_or_admin(principal)()
+            ctx.check_any_active_freeze("int")
             body = self._read_json()
             res = k8s_client.create_ephemeral_preview_namespace(
                 str(body.get("app_name") or ""),
@@ -844,7 +797,7 @@ def _int_ops(ctx, self, method, parsed, parts, principal) -> bool:
             )
             return self._send(201, res)
     if len(parts) == 4 and parts[2] == "previews" and method == "DELETE":
-        _require_live_dev_or_admin()
+        ctx.make_require_live_dev_or_admin(principal)()
         res = k8s_client.delete_ephemeral_preview_namespace(parts[3])
         plane._record_audit(actor, role, "live.preview.delete", "cluster", "live", res["namespace"], None, res, "allowed", f"deleted live ephemeral preview namespace {res['namespace']}", None)
         plane.conn.commit()
@@ -854,6 +807,53 @@ def _int_ops(ctx, self, method, parsed, parts, principal) -> bool:
             transport=webhook_transport,
         )
         return self._send(200, res)
+    return False
+
+
+def _int_ops(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client, vault_client = ctx.plane, ctx.k8s_client, ctx.vault_client
+    actor, role = principal["actor"], principal["role"]
+    if parsed.path == "/v1/live/jml/offboard" and method == "POST":
+        return _int_jml_offboard(ctx, self, principal)
+    if parts[2] == "apply":
+        if len(parts) == 4 and method == "GET":
+            ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
+            return self._send(200, k8s_client.list_managed_resources(parts[3], ns))
+        if len(parts) == 4 and method == "POST":
+            ctx.make_require_live_admin(principal)()
+            body = self._read_json()
+            ctx.check_any_active_freeze(body["namespace"])
+            res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
+            plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
+            plane.conn.commit()
+            return self._send(200, res)
+        if len(parts) == 6 and method == "DELETE":
+            ctx.make_require_live_admin(principal)()
+            ctx.check_any_active_freeze(parts[4])
+            res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
+            plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
+            plane.conn.commit()
+            return self._send(200, res)
+    if parts[2] == "db-access":
+        if parsed.path == "/v1/live/db-access/roles" and method == "GET":
+            return self._send(200, vault_client.list_db_access_roles())
+        if parsed.path == "/v1/live/db-access/issue" and method == "POST":
+            ctx.make_require_live_dev_or_admin(principal)()
+            body = self._read_json()
+            try:
+                res = vault_client.issue_db_access_credentials(str(body.get("role") or ""), actor=actor, caller_role=role)
+            except live_vault_ops.LiveVaultError as exc:
+                return self._send(exc.status_code, {"error": str(exc)})
+            audit_safe = {k: v for k, v in res.items() if k != "password"}
+            plane._record_audit(
+                actor, role, "live.db_access.issue", "cluster", "live",
+                res["role"], None, audit_safe, "allowed",
+                f"minted {res['privilege']} short-lived PostgreSQL login {res['username']} on {res['database']}", None,
+            )
+            plane.conn.commit()
+            return self._send(201, res)
+    if parts[2] == "previews":
+        return _int_previews(ctx, self, method, parsed, parts, principal)
     return False
 
 
