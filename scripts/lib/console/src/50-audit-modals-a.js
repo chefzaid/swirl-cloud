@@ -246,6 +246,28 @@ function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload,
   return { rawBtn, copyMdBtn, exportCsvBtn, exportJsonBtn, copyJsonBtn, copyCurlBtn };
 }
 
+function _createAuditAutoRefreshToggle(wrap, load) {
+  let autoTimer = null;
+  const stopAuto = () => {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  };
+  const autoBtn = btnSm("Auto: Off", () => {
+    if (autoTimer) {
+      stopAuto();
+      autoBtn.textContent = "Auto: Off";
+      autoBtn.className = "btn btn-sm";
+    } else {
+      autoBtn.textContent = "Auto: 15s";
+      autoBtn.className = "btn btn-sm btn-primary";
+      autoTimer = setInterval(() => {
+        if (!wrap.isConnected) { stopAuto(); return; }
+        load();
+      }, 15000);
+    }
+  });
+  return { autoBtn, stopAuto };
+}
+
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
   let latestPayload = null;
   let prevSummary = null;
@@ -282,24 +304,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       bodySlot.appendChild(renderActionableError(e));
     }
   };
-  let autoTimer = null;
-  const stopAuto = () => {
-    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
-  };
-  const autoBtn = btnSm("Auto: Off", () => {
-    if (autoTimer) {
-      stopAuto();
-      autoBtn.textContent = "Auto: Off";
-      autoBtn.className = "btn btn-sm";
-    } else {
-      autoBtn.textContent = "Auto: 15s";
-      autoBtn.className = "btn btn-sm btn-primary";
-      autoTimer = setInterval(() => {
-        if (!wrap.isConnected) { stopAuto(); return; }
-        load();
-      }, 15000);
-    }
-  });
+  const { autoBtn, stopAuto } = _createAuditAutoRefreshToggle(wrap, load);
   const btns = _buildAuditModalActionButtons({
     title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre,
   });
