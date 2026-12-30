@@ -374,18 +374,8 @@ class PlatformMixin:
         apps.sort(key=lambda x: x["name"])
         return {"available": True, "applications": apps, "count": len(apps)}
 
-    def get_argocd_application_details(self, app_name: str) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "Kubernetes API not configured"}
-        name = _valid_name(app_name, "application")
-        a = self._request("GET", f"/apis/argoproj.io/v1alpha1/namespaces/infra/applications/{name}")
-        meta = a.get("metadata") or {}
-        spec = a.get("spec") or {}
-        st = a.get("status") or {}
-        sync = st.get("sync") or {}
-        health = st.get("health") or {}
-        op = st.get("operationState") or {}
-        src = spec.get("source") or {}
+    @staticmethod
+    def _parse_argocd_app_resources(st: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         resources = []
         for r in st.get("resources") or []:
             rh = r.get("health") or {}
@@ -423,6 +413,21 @@ class PlatformMixin:
             }
             for h in (st.get("history") or [])[-15:]
         ]
+        return resources, conditions, list(reversed(hist))
+
+    def get_argocd_application_details(self, app_name: str) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "reason": "Kubernetes API not configured"}
+        name = _valid_name(app_name, "application")
+        a = self._request("GET", f"/apis/argoproj.io/v1alpha1/namespaces/infra/applications/{name}")
+        meta = a.get("metadata") or {}
+        spec = a.get("spec") or {}
+        st = a.get("status") or {}
+        sync = st.get("sync") or {}
+        health = st.get("health") or {}
+        op = st.get("operationState") or {}
+        src = spec.get("source") or {}
+        resources, conditions, history = self._parse_argocd_app_resources(st)
         out_of_sync = sum(1 for r in resources if r["status"] != "Synced")
         unhealthy = sum(1 for r in resources if r["health"] not in ("", "Healthy"))
         return {
@@ -449,7 +454,7 @@ class PlatformMixin:
             },
             "conditions": conditions,
             "resources": resources,
-            "history": list(reversed(hist)),
+            "history": history,
         }
 
     @staticmethod
