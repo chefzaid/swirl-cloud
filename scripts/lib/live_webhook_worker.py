@@ -75,6 +75,83 @@ def ensure_delivery_schema(plane: Any) -> None:
 BACKOFF_SECONDS = (30, 120, 480, 1920, 3600)
 
 
+def _send_webhook_http(
+    url: str,
+    body_bytes: bytes,
+    headers: dict[str, str],
+    *,
+    timeout: int,
+    transport: Callable[[str, bytes, dict[str, str]], tuple[int, str]] | None,
+    skip_ssrf_for_test: bool,
+) -> tuple[int, bool, str]:
+    try:
+        if transport is not None:
+            http_status, resp_text = transport(url, body_bytes, headers)
+            ok = 200 <= http_status < 300
+            return http_status, ok, "" if ok else (resp_text or f"HTTP {http_status}")[:240]
+        if not skip_ssrf_for_test:
+            cv.validate_resolved_ips_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
+        req = Request(url, data=body_bytes, headers=headers, method="POST")
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
+            http_status = int(resp.status)
+            return http_status, 200 <= http_status < 300, ""
+    except deployment_webhooks.WebhookError:
+        raise
+    except HTTPError as exc:
+        with exc:
+            try:
+                err_msg = exc.read(4096).decode("utf-8", errors="replace")[:240]
+            except Exception:
+                err_msg = str(exc.reason)[:240]
+            return int(exc.code), False, err_msg
+    except URLError as exc:
+        return 0, False, f"Network/DNS error: {exc.reason}"[:240]
+    except Exception as exc:
+        return 0, False, str(exc)[:240]
+
+
+def _record_delivery_and_retry(
+    plane: Any,
+    *,
+    delivery_id: str,
+    webhook_id: str,
+    org_id: str,
+    project_id: str,
+    event: str,
+    url: str,
+    signing_secret: str,
+    payload: dict[str, Any],
+    http_status: int,
+    ok: bool,
+    duration_ms: int,
+    err_msg: str,
+    actor: str,
+    ts: str,
+) -> str | None:
+    plane.conn.execute(
+        """
+        INSERT INTO webhook_deliveries
+          (id, webhook_id, org_id, project_id, event, url, http_status, ok, duration_ms, error, actor, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (delivery_id, webhook_id, org_id, project_id, event, url, http_status, 1 if ok else 0, duration_ms, err_msg, actor, ts),
+    )
+    queued_retry_id = None
+    if not ok and (http_status == 0 or http_status >= 500):
+        queued_retry_id = f"rtry-{uuid.uuid4().hex[:10]}"
+        next_at = cv.utc_now_iso(dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=BACKOFF_SECONDS[0]))
+        plane.conn.execute(
+            """
+            INSERT INTO webhook_retry_queue
+              (id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts, next_attempt_at, last_error, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'pending', ?)
+            """,
+            (queued_retry_id, webhook_id, org_id, project_id, event, url, signing_secret, json.dumps(payload, sort_keys=True), actor, len(BACKOFF_SECONDS), next_at, err_msg, ts),
+        )
+    plane.conn.commit()
+    return queued_retry_id
+
+
 def deliver_webhook_now(
     plane: Any,
     *,
@@ -104,7 +181,7 @@ def deliver_webhook_now(
         cv.validate_https_url_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
 
     delivery_id = f"dlv-{uuid.uuid4().hex[:12]}"
-    ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = cv.utc_now_iso()
     body_obj = {**payload, "delivery_id": delivery_id, "event": event, "timestamp": ts}
     body_bytes = json.dumps(body_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
     sig = deployment_webhooks.sign_payload(body_bytes, signing_secret)
@@ -118,63 +195,16 @@ def deliver_webhook_now(
     }
 
     started = time.monotonic()
-    http_status = 0
-    ok = False
-    err_msg = ""
-    try:
-        if transport is not None:
-            http_status, resp_text = transport(url, body_bytes, headers)
-            ok = 200 <= http_status < 300
-            if not ok:
-                err_msg = (resp_text or f"HTTP {http_status}")[:240]
-        else:
-            if not skip_ssrf_for_test:
-                cv.validate_resolved_ips_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
-            req = Request(url, data=body_bytes, headers=headers, method="POST")
-            with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
-                http_status = int(resp.status)
-                ok = 200 <= http_status < 300
-    except deployment_webhooks.WebhookError:
-        raise
-    except HTTPError as exc:
-        with exc:
-            http_status = int(exc.code)
-            ok = False
-            try:
-                err_msg = exc.read(4096).decode("utf-8", errors="replace")[:240]
-            except Exception:
-                err_msg = str(exc.reason)[:240]
-    except URLError as exc:
-        http_status = 0
-        ok = False
-        err_msg = f"Network/DNS error: {exc.reason}"[:240]
-    except Exception as exc:
-        http_status = 0
-        ok = False
-        err_msg = str(exc)[:240]
-
-    duration_ms = int((time.monotonic() - started) * 1000)
-    plane.conn.execute(
-        """
-        INSERT INTO webhook_deliveries
-          (id, webhook_id, org_id, project_id, event, url, http_status, ok, duration_ms, error, actor, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (delivery_id, webhook_id, org_id, project_id, event, url, http_status, 1 if ok else 0, duration_ms, err_msg, actor, ts),
+    http_status, ok, err_msg = _send_webhook_http(
+        url, body_bytes, headers, timeout=timeout, transport=transport, skip_ssrf_for_test=skip_ssrf_for_test,
     )
-    queued_retry_id = None
-    if not ok and (http_status == 0 or http_status >= 500):
-        queued_retry_id = f"rtry-{uuid.uuid4().hex[:10]}"
-        next_at = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=BACKOFF_SECONDS[0])).strftime("%Y-%m-%dT%H:%M:%SZ")
-        plane.conn.execute(
-            """
-            INSERT INTO webhook_retry_queue
-              (id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts, next_attempt_at, last_error, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'pending', ?)
-            """,
-            (queued_retry_id, webhook_id, org_id, project_id, event, url, signing_secret, json.dumps(payload, sort_keys=True), actor, len(BACKOFF_SECONDS), next_at, err_msg, ts),
-        )
-    plane.conn.commit()
+    duration_ms = int((time.monotonic() - started) * 1000)
+    queued_retry_id = _record_delivery_and_retry(
+        plane,
+        delivery_id=delivery_id, webhook_id=webhook_id, org_id=org_id, project_id=project_id,
+        event=event, url=url, signing_secret=signing_secret, payload=payload,
+        http_status=http_status, ok=ok, duration_ms=duration_ms, err_msg=err_msg, actor=actor, ts=ts,
+    )
     return {
         "delivery_id": delivery_id,
         "webhook_id": webhook_id,
