@@ -69,6 +69,26 @@ def _build_selector(*, target_type: str, target_value: str | dict) -> dict:
     raise CloudFirewallError(f"Unsupported target_type {target_type!r}; expected vm, network, or tag")
 
 
+def _parse_rule_spec(rule: dict, direction: str) -> tuple[str, int, int, list, dict]:
+    proto = str(rule.get("protocol", "TCP")).upper()
+    if proto not in ALLOWED_PROTOCOLS:
+        raise CloudFirewallError(f"Unsupported protocol {proto!r}")
+    port, end_port = _validate_port_range(rule)
+    raw_cidrs = rule.get("cidrs")
+    if raw_cidrs is not None:
+        if not isinstance(raw_cidrs, (list, tuple)):
+            raise CloudFirewallError(f"{direction} rule cidrs must be a list")
+        cidrs = list(raw_cidrs)
+    else:
+        cidrs = [rule["cidr"]] if rule.get("cidr") else []
+    if not cidrs:
+        raise CloudFirewallError(f"{direction} rule must specify cidr or cidrs")
+    port_spec = {"protocol": proto, "port": port}
+    if end_port > port:
+        port_spec["endPort"] = end_port
+    return proto, port, end_port, cidrs, port_spec
+
+
 def compile_security_group(
     *,
     org: str,
@@ -94,33 +114,17 @@ def compile_security_group(
 
     compiled_ingress = []
     for rule in ingress_rules or []:
-        proto = str(rule.get("protocol", "TCP")).upper()
-        if proto not in ALLOWED_PROTOCOLS:
-            raise CloudFirewallError(f"Unsupported protocol {proto!r}")
-        port, end_port = _validate_port_range(rule)
-        raw_cidrs = rule.get("cidrs")
-        if raw_cidrs is not None:
-            if not isinstance(raw_cidrs, (list, tuple)):
-                raise CloudFirewallError("Ingress rule cidrs must be a list")
-            cidrs = list(raw_cidrs)
-        else:
-            cidrs = [rule["cidr"]] if rule.get("cidr") else []
-        if not cidrs:
-            raise CloudFirewallError("Ingress rule must specify cidr or cidrs")
+        _proto, port, end_port, cidrs, port_spec = _parse_rule_spec(rule, "Ingress")
         peers = []
         for raw_cidr in cidrs:
             net = _validate_cidr(raw_cidr)
-            is_world = net.prefixlen <= 1
-            if is_world and any(port <= sp <= end_port for sp in SENSITIVE_PORTS):
+            if net.prefixlen <= 1 and any(port <= sp <= end_port for sp in SENSITIVE_PORTS):
                 if not (allow_world_admin_flag and str(justification or "").strip()):
                     raise CloudFirewallError(
                         f"Refusing world-open ({net}) ingress on sensitive port range {port}-{end_port} "
                         "without allow_world_admin=True and justification"
                     )
             peers.append({"ipBlock": {"cidr": str(net)}})
-        port_spec = {"protocol": proto, "port": port}
-        if end_port > port:
-            port_spec["endPort"] = end_port
         compiled_ingress.append({"from": peers, "ports": [port_spec]})
 
     compiled_egress = [
@@ -133,27 +137,12 @@ def compile_security_group(
         }
     ]
     for rule in egress_rules or []:
-        proto = str(rule.get("protocol", "TCP")).upper()
-        if proto not in ALLOWED_PROTOCOLS:
-            raise CloudFirewallError(f"Unsupported protocol {proto!r}")
-        port, end_port = _validate_port_range(rule)
+        proto, port, end_port, cidrs, port_spec = _parse_rule_spec(rule, "Egress")
         if proto == "TCP" and (port <= 25 <= end_port) and not allow_smtp_25_flag:
             raise CloudFirewallError(
                 "Outbound SMTP port 25 is blocked by abuse policy unless allow_smtp_port_25=True"
             )
-        raw_cidrs = rule.get("cidrs")
-        if raw_cidrs is not None:
-            if not isinstance(raw_cidrs, (list, tuple)):
-                raise CloudFirewallError("Egress rule cidrs must be a list")
-            cidrs = list(raw_cidrs)
-        else:
-            cidrs = [rule["cidr"]] if rule.get("cidr") else []
-        if not cidrs:
-            raise CloudFirewallError("Egress rule must specify cidr or cidrs")
         peers = [{"ipBlock": {"cidr": str(_validate_cidr(c))}} for c in cidrs]
-        port_spec = {"protocol": proto, "port": port}
-        if end_port > port:
-            port_spec["endPort"] = end_port
         compiled_egress.append({"to": peers, "ports": [port_spec]})
 
     annotations = {
