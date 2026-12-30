@@ -24,6 +24,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
+_GIT_SUFFIX_RE = re.compile(r"\.git$")
+_KAFKA_USER_PRINCIPAL_RE = re.compile(r"user-principal '([^']+)'")
+_REPO_PATH_RE = re.compile(r"^https?://[^/]+/(.+?)(?:\.git)?/?$")
 REQUEST_TIMEOUT = "--request-timeout=60s"
 
 
@@ -49,7 +52,7 @@ def applications(app):
     for item in kubectl_json("-n", "infra", "get", "applications.argoproj.io")["items"]:
         name = item["metadata"]["name"]
         source = item["spec"].get("source") or (item["spec"].get("sources") or [{}])[0]
-        repository = re.sub(r"\.git$", "", source.get("repoURL", "")).rsplit("/", 1)[-1]
+        repository = _GIT_SUFFIX_RE.sub("", source.get("repoURL", "")).rsplit("/", 1)[-1]
         if name == app or name.startswith(app + "-") and name.rsplit("-", 1)[-1] in ("int", "uat", "prod") or repository == app:
             found.append({"name": name, "namespace": item["spec"].get("destination", {}).get("namespace", ""),
                           "repository": source.get("repoURL", "")})
@@ -72,6 +75,11 @@ SHARED_NAMESPACES = frozenset({"apps", "apps-int", "apps-uat", "apps-dev", "apps
 
 def matches_app_name(name, app):
     return name == app or name.startswith((app + "-", app + "_"))
+
+
+def matches_app_or_underscore(name, app):
+    underscore_app = app.replace("-", "_")
+    return matches_app_name(name, app) or matches_app_name(name, underscore_app)
 
 
 def matches_app_object(obj, app):
@@ -121,7 +129,7 @@ def kafka(app):
                 "--describe", "--entity-type", "users")
     topics = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "kafka-0", "--", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list")
     prefix = app.replace("-", "_") + "_"
-    found = sorted({f"user {match}" for match in re.findall(r"user-principal '([^']+)'", users) if match.startswith(prefix)})
+    found = sorted({f"user {match}" for match in _KAFKA_USER_PRINCIPAL_RE.findall(users) if match.startswith(prefix)})
     return found + sorted(f"topic {topic}" for topic in topics.split() if topic.startswith(app + "."))
 
 
@@ -138,12 +146,10 @@ def mongodb(app):
     out = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/mongodb", "-c", "mongodb", "--",
               "mongosh", "--quiet", "--eval", eval_js)
     payload = json.loads(out.splitlines()[-1])
-    underscore_app = app.replace("-", "_")
-    matches = lambda name: matches_app_name(name, app) or matches_app_name(name, underscore_app)  # noqa: E731
     dbs = sorted(f"database {name}" for name in payload.get("dbs", [])
-                 if name not in ("admin", "config", "local") and matches(name))
+                 if name not in ("admin", "config", "local") and matches_app_or_underscore(name, app))
     users = sorted(f"user {u['user']} (db {u.get('db', '?')})" for u in payload.get("users", [])
-                   if u.get("user") and (matches(u["user"]) or matches(u.get("db", ""))))
+                   if u.get("user") and (matches_app_or_underscore(u["user"], app) or matches_app_or_underscore(u.get("db", ""), app)))
     return dbs + users
 
 
@@ -166,12 +172,10 @@ def mariadb(app):
         'exec mariadb -N -B -u "${MARIADB_ROOT_USER:-root}"',
         stdin=sql,
     )
-    underscore_app = app.replace("-", "_")
-    matches = lambda name: matches_app_name(name, app) or matches_app_name(name, underscore_app)  # noqa: E731
     found = []
     for line in out.splitlines():
         parts = line.strip().split(" ", 1)
-        if len(parts) == 2 and parts[0] in ("database", "user") and matches(parts[1]):
+        if len(parts) == 2 and parts[0] in ("database", "user") and matches_app_or_underscore(parts[1], app):
             found.append(f"{parts[0]} {parts[1]}")
     return sorted(found)
 
@@ -183,11 +187,10 @@ def redis_users(app):
     raw = found.get("data", {}).get("users.acl", "")
     if not raw:
         return []
-    underscore_app = app.replace("-", "_")
     entries = []
     for line in base64.b64decode(raw).decode().splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[0] == "user" and (matches_app_name(parts[1], app) or matches_app_name(parts[1], underscore_app)):
+        if len(parts) >= 2 and parts[0] == "user" and matches_app_or_underscore(parts[1], app):
             prefix = next((token for token in parts[2:] if token.startswith("~")), "")
             entries.append(f"user {parts[1]} ({prefix})" if prefix else f"user {parts[1]}")
     return sorted(entries)
@@ -214,7 +217,7 @@ def registry_projects(argocd_apps):
     paths = set()
     for item in argocd_apps:
         repo = str(item.get("repository", "")).strip()
-        match = re.match(r"^https?://[^/]+/(.+?)(?:\.git)?/?$", repo)
+        match = _REPO_PATH_RE.match(repo)
         if match:
             paths.add(match.group(1))
     return sorted(paths)
