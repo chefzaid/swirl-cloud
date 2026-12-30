@@ -141,6 +141,42 @@ def _rollback_upgrade_checkpoint(
     }
 
 
+def _create_upgrade_checkpoint(
+    norm: dict,
+    *,
+    snapshot_fn,
+    data_checksum_fn,
+    log,
+    audit: list[dict],
+) -> tuple[dict | None, dict | None]:
+    pre_checksum = data_checksum_fn(norm["app"]) if data_checksum_fn else None
+    try:
+        snapshot_id = str(snapshot_fn(norm["app"], norm["from_version"]))
+        if not snapshot_id:
+            raise RuntimeError("snapshot_fn returned empty snapshot identifier")
+    except Exception as exc:
+        log("checkpoint.failed", {"error": str(exc)})
+        return None, {
+            "status": "aborted_snapshot_failed",
+            "app": norm["app"],
+            "active_version": norm["from_version"],
+            "active_image": norm["from_image"],
+            "error": str(exc),
+            "checkpoint": None,
+            "audit": audit,
+        }
+
+    checkpoint = {
+        "snapshot_id": snapshot_id,
+        "from_version": norm["from_version"],
+        "from_image": norm["from_image"],
+        "pre_data_checksum": pre_checksum,
+        "created_at": _iso_now(),
+    }
+    log("checkpoint.created", {"snapshot_id": snapshot_id, "pre_data_checksum": pre_checksum})
+    return checkpoint, None
+
+
 def apply_update_with_checkpoint(
     offer: dict,
     *,
@@ -181,31 +217,11 @@ def apply_update_with_checkpoint(
             "audit": audit,
         }
 
-    pre_checksum = data_checksum_fn(norm["app"]) if data_checksum_fn else None
-    try:
-        snapshot_id = str(snapshot_fn(norm["app"], norm["from_version"]))
-        if not snapshot_id:
-            raise RuntimeError("snapshot_fn returned empty snapshot identifier")
-    except Exception as exc:
-        log("checkpoint.failed", {"error": str(exc)})
-        return {
-            "status": "aborted_snapshot_failed",
-            "app": norm["app"],
-            "active_version": norm["from_version"],
-            "active_image": norm["from_image"],
-            "error": str(exc),
-            "checkpoint": None,
-            "audit": audit,
-        }
-
-    checkpoint = {
-        "snapshot_id": snapshot_id,
-        "from_version": norm["from_version"],
-        "from_image": norm["from_image"],
-        "pre_data_checksum": pre_checksum,
-        "created_at": _iso_now(),
-    }
-    log("checkpoint.created", {"snapshot_id": snapshot_id, "pre_data_checksum": pre_checksum})
+    checkpoint, abort_result = _create_upgrade_checkpoint(
+        norm, snapshot_fn=snapshot_fn, data_checksum_fn=data_checksum_fn, log=log, audit=audit,
+    )
+    if abort_result is not None:
+        return abort_result
 
     deploy_error = None
     try:
