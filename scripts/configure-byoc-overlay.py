@@ -40,34 +40,29 @@ def validate_namespaces(names):
     return cleaned
 
 
-def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cloud-overlay"):
-    """Return declarative Kubernetes manifests for the BYOC governance overlay."""
-    targets = validate_namespaces(namespaces)
-    if mode not in ("audit", "enforce"):
-        raise ValueError(f"mode must be 'audit' or 'enforce', got {mode!r}")
-    if not NS_RE.fullmatch(overlay_namespace):
-        raise ValueError(f"Invalid overlay namespace {overlay_namespace!r}")
+_BYOC_EVIDENCE_COLLECTOR_PY = (
+    "import datetime, hashlib, json, os, ssl, urllib.request\n"
+    "tok = open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip()\n"
+    "ctx = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')\n"
+    "api = f\"https://{os.environ['KUBERNETES_SERVICE_HOST']}:{os.environ['KUBERNETES_SERVICE_PORT']}\"\n"
+    "def get(p):\n"
+    "    req = urllib.request.Request(api + p, headers={'Authorization': 'Bearer ' + tok})\n"
+    "    return json.loads(urllib.request.urlopen(req, context=ctx, timeout=15).read())\n"
+    "targets = [n for n in os.environ.get('TARGET_NAMESPACES', '').split(',') if n]\n"
+    "report = {'generated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'namespaces': {}}\n"
+    "for ns in targets:\n"
+    "    pods = get(f'/api/v1/namespaces/{ns}/pods').get('items', [])\n"
+    "    nps = get(f'/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies').get('items', [])\n"
+    "    report['namespaces'][ns] = {'pods': len(pods), 'network_policies': len(nps)}\n"
+    "raw = json.dumps(report, sort_keys=True)\n"
+    "print(json.dumps({'sha256': hashlib.sha256(raw.encode()).hexdigest(), 'report': report}))\n"
+)
 
-    actions = ["Deny"] if mode == "enforce" else ["Warn", "Audit"]
-    labels = {"app.kubernetes.io/managed-by": "swirl-cloud-byoc-overlay"}
 
-    docs = [
+def _build_byoc_admission_docs(targets, actions, labels):
+    return [
         {
-            "apiVersion": "v1",
-            "kind": "Namespace",
-            "metadata": {
-                "name": overlay_namespace,
-                "labels": {
-                    **labels,
-                    "pod-security.kubernetes.io/enforce": "restricted",
-                    "pod-security.kubernetes.io/audit": "restricted",
-                    "pod-security.kubernetes.io/warn": "restricted",
-                },
-            },
-        },
-        {
-            "apiVersion": "admissionregistration.k8s.io/v1",
-            "kind": "ValidatingAdmissionPolicy",
+            "apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicy",
             "metadata": {"name": "swirl-cloud-byoc-baseline", "labels": labels},
             "spec": {
                 "failurePolicy": "Fail",
@@ -78,14 +73,8 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
                     ]
                 },
                 "variables": [
-                    {
-                        "name": "isWorkload",
-                        "expression": "object.kind in ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet']",
-                    },
-                    {
-                        "name": "podSpec",
-                        "expression": "object.kind == 'Pod' ? object.spec : object.spec.template.spec",
-                    },
+                    {"name": "isWorkload", "expression": "object.kind in ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet']"},
+                    {"name": "podSpec", "expression": "object.kind == 'Pod' ? object.spec : object.spec.template.spec"},
                 ],
                 "validations": [
                     {
@@ -120,66 +109,22 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
             },
         },
         {
-            "apiVersion": "admissionregistration.k8s.io/v1",
-            "kind": "ValidatingAdmissionPolicyBinding",
+            "apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingAdmissionPolicyBinding",
             "metadata": {"name": "swirl-cloud-byoc-baseline-binding", "labels": labels},
             "spec": {
-                "policyName": "swirl-cloud-byoc-baseline",
-                "validationActions": actions,
-                "matchResources": {
-                    "namespaceSelector": {
-                        "matchExpressions": [{
-                            "key": "kubernetes.io/metadata.name",
-                            "operator": "In",
-                            "values": targets,
-                        }]
-                    }
-                },
+                "policyName": "swirl-cloud-byoc-baseline", "validationActions": actions,
+                "matchResources": {"namespaceSelector": {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": targets}]}},
             },
         },
     ]
 
-    for ns in targets:
-        docs.append({
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
-            "metadata": {"name": "swirl-cloud-byoc-default-deny-ingress", "namespace": ns, "labels": labels},
-            "spec": {
-                "podSelector": {},
-                "policyTypes": ["Ingress"],
-                "ingress": [{"from": [{"podSelector": {}}]}],
-            },
-        })
 
-    # Least-privilege daily compliance evidence collector CronJob inside the PSS-restricted overlay namespace
+def _build_byoc_evidence_docs(overlay_namespace, targets, labels):
     evidence_sa = "swirl-cloud-byoc-evidence"
-    collector_py = (
-        "import datetime, hashlib, json, os, ssl, urllib.request\n"
-        "tok = open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip()\n"
-        "ctx = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')\n"
-        "api = f\"https://{os.environ['KUBERNETES_SERVICE_HOST']}:{os.environ['KUBERNETES_SERVICE_PORT']}\"\n"
-        "def get(p):\n"
-        "    req = urllib.request.Request(api + p, headers={'Authorization': 'Bearer ' + tok})\n"
-        "    return json.loads(urllib.request.urlopen(req, context=ctx, timeout=15).read())\n"
-        "targets = [n for n in os.environ.get('TARGET_NAMESPACES', '').split(',') if n]\n"
-        "report = {'generated_at': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'namespaces': {}}\n"
-        "for ns in targets:\n"
-        "    pods = get(f'/api/v1/namespaces/{ns}/pods').get('items', [])\n"
-        "    nps = get(f'/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies').get('items', [])\n"
-        "    report['namespaces'][ns] = {'pods': len(pods), 'network_policies': len(nps)}\n"
-        "raw = json.dumps(report, sort_keys=True)\n"
-        "print(json.dumps({'sha256': hashlib.sha256(raw.encode()).hexdigest(), 'report': report}))\n"
-    )
-    docs.extend([
+    return [
+        {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": evidence_sa, "namespace": overlay_namespace, "labels": labels}, "automountServiceAccountToken": False},
         {
-            "apiVersion": "v1",
-            "kind": "ServiceAccount",
-            "metadata": {"name": evidence_sa, "namespace": overlay_namespace, "labels": labels},
-            "automountServiceAccountToken": False,
-        },
-        {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "ClusterRole",
+            "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole",
             "metadata": {"name": "swirl-cloud-byoc-evidence-reader", "labels": labels},
             "rules": [
                 {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list"]},
@@ -188,52 +133,32 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
             ],
         },
         {
-            "apiVersion": "rbac.authorization.k8s.io/v1",
-            "kind": "ClusterRoleBinding",
+            "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding",
             "metadata": {"name": "swirl-cloud-byoc-evidence-reader", "labels": labels},
             "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "swirl-cloud-byoc-evidence-reader"},
             "subjects": [{"kind": "ServiceAccount", "name": evidence_sa, "namespace": overlay_namespace}],
         },
         {
-            "apiVersion": "batch/v1",
-            "kind": "CronJob",
+            "apiVersion": "batch/v1", "kind": "CronJob",
             "metadata": {"name": "swirl-cloud-byoc-evidence", "namespace": overlay_namespace, "labels": labels},
             "spec": {
-                "schedule": "0 3 * * *",
-                "concurrencyPolicy": "Forbid",
-                "startingDeadlineSeconds": 600,
-                "successfulJobsHistoryLimit": 3,
-                "failedJobsHistoryLimit": 3,
+                "schedule": "0 3 * * *", "concurrencyPolicy": "Forbid", "startingDeadlineSeconds": 600,
+                "successfulJobsHistoryLimit": 3, "failedJobsHistoryLimit": 3,
                 "jobTemplate": {
                     "spec": {
                         "activeDeadlineSeconds": 300,
                         "template": {
                             "metadata": {"labels": {**labels, "app": "swirl-cloud-byoc-evidence"}},
                             "spec": {
-                                "serviceAccountName": evidence_sa,
-                                "automountServiceAccountToken": True,
-                                "hostUsers": False,
-                                "restartPolicy": "OnFailure",
-                                "securityContext": {
-                                    "runAsNonRoot": True,
-                                    "runAsUser": 65532,
-                                    "runAsGroup": 65532,
-                                    "seccompProfile": {"type": "RuntimeDefault"},
-                                },
+                                "serviceAccountName": evidence_sa, "automountServiceAccountToken": True,
+                                "hostUsers": False, "restartPolicy": "OnFailure",
+                                "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
                                 "containers": [{
-                                    "name": "collector",
-                                    "image": EVIDENCE_COLLECTOR_IMAGE,
-                                    "command": ["python3", "-c", collector_py],
+                                    "name": "collector", "image": EVIDENCE_COLLECTOR_IMAGE,
+                                    "command": ["python3", "-c", _BYOC_EVIDENCE_COLLECTOR_PY],
                                     "env": [{"name": "TARGET_NAMESPACES", "value": ",".join(targets)}],
-                                    "resources": {
-                                        "requests": {"cpu": "25m", "memory": "48Mi"},
-                                        "limits": {"cpu": "200m", "memory": "128Mi"},
-                                    },
-                                    "securityContext": {
-                                        "allowPrivilegeEscalation": False,
-                                        "readOnlyRootFilesystem": True,
-                                        "capabilities": {"drop": ["ALL"]},
-                                    },
+                                    "resources": {"requests": {"cpu": "25m", "memory": "48Mi"}, "limits": {"cpu": "200m", "memory": "128Mi"}},
+                                    "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
                                 }],
                             },
                         },
@@ -241,8 +166,38 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
                 },
             },
         },
-    ])
-    return docs
+    ]
+
+
+def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cloud-overlay"):
+    """Return declarative Kubernetes manifests for the BYOC governance overlay."""
+    targets = validate_namespaces(namespaces)
+    if mode not in ("audit", "enforce"):
+        raise ValueError(f"mode must be 'audit' or 'enforce', got {mode!r}")
+    if not NS_RE.fullmatch(overlay_namespace):
+        raise ValueError(f"Invalid overlay namespace {overlay_namespace!r}")
+
+    actions = ["Deny"] if mode == "enforce" else ["Warn", "Audit"]
+    labels = {"app.kubernetes.io/managed-by": "swirl-cloud-byoc-overlay"}
+    ns_doc = {
+        "apiVersion": "v1", "kind": "Namespace",
+        "metadata": {
+            "name": overlay_namespace,
+            "labels": {
+                **labels, "pod-security.kubernetes.io/enforce": "restricted",
+                "pod-security.kubernetes.io/audit": "restricted", "pod-security.kubernetes.io/warn": "restricted",
+            },
+        },
+    }
+    netpol_docs = [
+        {
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": "swirl-cloud-byoc-default-deny-ingress", "namespace": ns, "labels": labels},
+            "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [{"from": [{"podSelector": {}}]}]},
+        }
+        for ns in targets
+    ]
+    return [ns_doc, *_build_byoc_admission_docs(targets, actions, labels), *netpol_docs, *_build_byoc_evidence_docs(overlay_namespace, targets, labels)]
 
 
 def check_cluster_version(kubectl_cmd):
