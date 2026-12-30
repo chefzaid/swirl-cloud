@@ -1132,21 +1132,27 @@ def _obs_events(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
+def _count_recent_argo_deploys(argo_apps: list[dict], now_dt: datetime, days: int = 7) -> int:
+    count = 0
+    cutoff_sec = days * 86400
+    for a in argo_apps:
+        for h in (a.get("history") or []):
+            dts = str(h.get("deployedAt") or "")
+            if dts:
+                try:
+                    if (now_dt - datetime.fromisoformat(dts.replace("Z", "+00:00"))).total_seconds() <= cutoff_sec:
+                        count += 1
+                except ValueError:
+                    pass
+    return count
+
+
 def _obs_slo_weekly_digest(ctx, self) -> bool:
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     now_dt = datetime.now(timezone.utc)
     ts_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     argo_w = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-    dep_7d = 0
-    for a in argo_w:
-        for h in (a.get("history") or []):
-            dts = str(h.get("deployedAt") or "")
-            if dts:
-                try:
-                    if (now_dt - datetime.fromisoformat(dts.replace("Z", "+00:00"))).total_seconds() <= 7 * 86400:
-                        dep_7d += 1
-                except ValueError:
-                    pass
+    dep_7d = _count_recent_argo_deploys(argo_w, now_dt, days=7)
     rst_w = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
     bk_w = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
     slo_vals, comp_p, comp_t = [], 0, 0
@@ -1764,9 +1770,8 @@ def _prom_observability_golden_signals(ctx, parsed):
     }
 
 
-def _prom_observability_logging(ctx, parsed):
+def _prom_es_logging_metrics(ctx) -> dict:
     _prom_f = ctx.prom_scalar
-
     es_color = "unknown"
     for r in (ctx.query_prom_instant("elasticsearch_cluster_health_status") or []):
         if prom_val(r) >= 1.0:
@@ -1784,7 +1789,24 @@ def _prom_observability_logging(ctx, parsed):
     es_heap_pct = round((es_heap_used / es_heap_max) * 100.0, 1) if (es_heap_used is not None and es_heap_max and es_heap_max > 0) else None
     es_used_b = max(0.0, (es_fs_size or 0.0) - (es_fs_avail or 0.0)) if (es_fs_size and es_fs_avail is not None) else None
     es_disk_pct = round((es_used_b / es_fs_size) * 100.0, 1) if (es_used_b is not None and es_fs_size and es_fs_size > 0) else None
+    return {
+        "color": es_color,
+        "totalDocs": int(es_docs) if es_docs is not None else 0,
+        "indexingDocsPerSec": round(es_idx_rate, 1) if es_idx_rate is not None else 0.0,
+        "activeShards": int(es_act_sh) if es_act_sh is not None else 0,
+        "unassignedShards": int(es_un_sh) if es_un_sh is not None else 0,
+        "jvmHeapUsedMiB": round(es_heap_used / (1024 * 1024), 1) if es_heap_used is not None else None,
+        "jvmHeapMaxMiB": round(es_heap_max / (1024 * 1024), 1) if es_heap_max is not None else None,
+        "jvmHeapPct": es_heap_pct,
+        "dataSizeGiB": round(es_fs_size / (1024 ** 3), 2) if es_fs_size is not None else None,
+        "dataUsedGiB": round(es_used_b / (1024 ** 3), 2) if es_used_b is not None else None,
+        "dataAvailGiB": round(es_fs_avail / (1024 ** 3), 2) if es_fs_avail is not None else None,
+        "dataUsedPct": es_disk_pct,
+    }
 
+
+def _prom_observability_logging(ctx, parsed):
+    _prom_f = ctx.prom_scalar
     fb_rps = _prom_f("sum(rate(fluentbit_output_proc_records_total[5m]))")
     fb_kibs = _prom_f("sum(rate(fluentbit_output_proc_bytes_total[5m])) / 1024")
     fb_err = _prom_f("sum(increase(fluentbit_output_errors_total[1h]))")
@@ -1797,20 +1819,7 @@ def _prom_observability_logging(ctx, parsed):
     fb_outputs.sort(key=lambda x: (-x["recordsPerSec"], x["output"]))
 
     return {
-        "elasticsearch": {
-            "color": es_color,
-            "totalDocs": int(es_docs) if es_docs is not None else 0,
-            "indexingDocsPerSec": round(es_idx_rate, 1) if es_idx_rate is not None else 0.0,
-            "activeShards": int(es_act_sh) if es_act_sh is not None else 0,
-            "unassignedShards": int(es_un_sh) if es_un_sh is not None else 0,
-            "jvmHeapUsedMiB": round(es_heap_used / (1024 * 1024), 1) if es_heap_used is not None else None,
-            "jvmHeapMaxMiB": round(es_heap_max / (1024 * 1024), 1) if es_heap_max is not None else None,
-            "jvmHeapPct": es_heap_pct,
-            "dataSizeGiB": round(es_fs_size / (1024 ** 3), 2) if es_fs_size is not None else None,
-            "dataUsedGiB": round(es_used_b / (1024 ** 3), 2) if es_used_b is not None else None,
-            "dataAvailGiB": round(es_fs_avail / (1024 ** 3), 2) if es_fs_avail is not None else None,
-            "dataUsedPct": es_disk_pct,
-        },
+        "elasticsearch": _prom_es_logging_metrics(ctx),
         "fluentbit": {
             "recordsPerSec": round(fb_rps, 1) if fb_rps is not None else 0.0,
             "throughputKiBs": round(fb_kibs, 1) if fb_kibs is not None else 0.0,
