@@ -1910,7 +1910,7 @@ class PlatformMixin:
         quotas.sort(key=lambda x: (x["estMediumPodsFit"] if x["estMediumPodsFit"] is not None else 9999, x["namespace"]))
         return quotas
 
-    def _collect_limit_ranges(self) -> list[dict[str, Any]]:
+    def _collect_quota_limit_ranges(self) -> list[dict[str, Any]]:
         limit_ranges: list[dict[str, Any]] = []
         try:
             lr_raw = self._request("GET", "/api/v1/limitranges")
@@ -1932,7 +1932,7 @@ class PlatformMixin:
         if not self.available:
             return {"available": False, "summary": {}, "quotas": [], "limitRanges": []}
         quotas = self._collect_quota_headroom()
-        limit_ranges = self._collect_limit_ranges()
+        limit_ranges = self._collect_quota_limit_ranges()
         return _ok_resp({
             "summary": {
                 "quotasCount": len(quotas),
