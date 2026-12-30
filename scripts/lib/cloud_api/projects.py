@@ -89,81 +89,72 @@ def _proj_keys_quotas(ctx, self, method, parsed, parts, principal, org_id, proje
     return False
 
 
-def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+def _get_project_resource(plane, res_id, org_id, project_id, actor, role, *, allowed_actions=None, pass_allowed=True, kind=None, not_found_msg="Resource not in project"):
+    kw = {"actor": actor, "role": role}
+    if pass_allowed:
+        kw["allowed_actions"] = allowed_actions
+    res = plane.get_resource(res_id, **kw)
+    if res["org_id"] != org_id or res["project_id"] != project_id or (kind and res["kind"] != kind):
+        raise cp.NotFoundError(not_found_msg)
+    return res
+
+
+def _proj_resource_metrics(ctx, self, org_id, project_id, res_id, principal):
+    plane, prom_base = ctx.plane, ctx.prom_base
+    res = _get_project_resource(plane, res_id, org_id, project_id, principal["actor"], principal["role"], allowed_actions=principal.get("allowed_actions"))
+    ns = cozystack_driver.tenant_namespace(org_id, project_id)
+    kname = cozystack_driver._k8s_name(res_id)
+    metrics_data = {
+        "resourceId": res_id, "kind": res["kind"], "namespace": ns, "clusterName": kname,
+        "endpoints": res.get("endpoints") or {
+            "rwHost": f"{kname}-rw.{ns}.svc", "roHost": f"{kname}-ro.{ns}.svc",
+            "poolerHost": f"{kname}-pooler.{ns}.svc", "roPoolerHost": f"{kname}-pooler-ro.{ns}.svc", "port": 5432,
+        },
+        "prometheusAvailable": bool(prom_base), "metrics": {},
+    }
+    if prom_base:
+        pod_sel = f'namespace="{ns}",pod=~"{kname}.*"'
+        generic_q = {
+            "cpuCores": f'sum(rate(container_cpu_usage_seconds_total{{{pod_sel},container!=""}}[5m]))',
+            "memoryMiB": f'sum(container_memory_working_set_bytes{{{pod_sel},container!=""}}) / 1048576',
+            "restarts": f'sum(kube_pod_container_status_restarts_total{{{pod_sel}}})',
+            "pvcUsedBytes": f'sum(kubelet_volume_stats_used_bytes{{namespace="{ns}",persistentvolumeclaim=~".*{kname}.*"}})',
+            "networkRxBytesPerSec": f'sum(rate(container_network_receive_bytes_total{{{pod_sel}}}[5m]))',
+            "networkTxBytesPerSec": f'sum(rate(container_network_transmit_bytes_total{{{pod_sel}}}[5m]))',
+        }
+        if res["kind"] == "postgres":
+            sel = f'namespace="{ns}",cluster="{kname}"'
+            generic_q.update({
+                "backends": f"sum(cnpg_backends_total{{{sel}}})",
+                "commitsPerSec": f"sum(rate(cnpg_pg_stat_database_xact_commit{{{sel}}}[5m]))",
+                "cacheHitRatio": (
+                    f"sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) / "
+                    f"clamp_min(sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) + sum(cnpg_pg_stat_database_blks_read{{{sel}}}), 1)"
+                ),
+                "replicationLagSeconds": f"max(cnpg_pg_replication_lag{{{sel}}})",
+                "databaseSizeBytes": f"sum(cnpg_pg_database_size_bytes{{{sel}}})",
+            })
+        for mkey, expr in generic_q.items():
+            try:
+                rows = ctx.query_prom_instant(expr) or []
+                if rows:
+                    val = prom_val(rows[0])
+                    if math.isfinite(val):
+                        metrics_data["metrics"][mkey] = round(val, 4)
+            except Exception:  # noqa: BLE001
+                pass
+    return self._send(200, metrics_data)
+
+
+def _proj_resource_get_sub(ctx, self, parsed, org_id, project_id, res_id, sub, principal) -> bool:
     plane = ctx.plane
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
-    actor = principal["actor"]
-    role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
-    tag_scope = principal.get("tag_scope")
-    if section == "resources" and len(parts) == 5:
-        if method == "GET":
-            query = parse_qs(parsed.query)
-            kind = query.get("kind", [None])[0]
-            include_deleted = query.get("include_deleted", ["false"])[0].lower() == "true"
-            limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 50
-            offset = max(0, int(query["offset"][0])) if "offset" in query else 0
-            items = plane.list_resources(
-                org_id, project_id, kind=kind, include_deleted=include_deleted,
-                limit=limit, offset=offset, actor=actor, role=role,
-                allowed_actions=allowed_actions,
-            )
-            total = plane.count_resources(org_id, project_id, kind=kind, include_deleted=include_deleted)
-            return self._send(200, {"items": items, "total": total, "limit": limit, "offset": offset})
-        if method == "POST":
-            body = self._read_json()
-            idem = self.headers.get("Idempotency-Key") or body.get("idempotency_key")
-            resource, job = plane.create_resource(
-                org_id=org_id,
-                project_id=project_id,
-                kind=body["kind"],
-                name=body["name"],
-                size=body.get("size", "standard"),
-                region=body.get("region", "eu-west-1"),
-                spec=body.get("spec"),
-                tags=body.get("tags"),
-                idempotency_key=idem,
-                actor=actor,
-                role=role,
-                tag_scope=tag_scope,
-                allowed_actions=allowed_actions,
-            )
-            if body.get("reconcile"):
-                plane.reconcile_all()
-                resource = plane.get_resource(resource["id"], actor=actor, role=role)
-            return self._send(202, {"resource": resource, "operation": job})
-    if section == "reconcile" and len(parts) == 5 and method == "POST":
-        plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
-        ran = plane.reconcile_all()
-        return self._send(200, {"reconciled": ran})
-    if section == "resources" and len(parts) == 7 and parts[6] == "manifests" and method == "GET":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id:
-            raise cp.NotFoundError("Resource not in project")
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if sub == "manifests":
+        _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions)
         docs = plane.render_resource_manifests(res_id)
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-        return self._send(200, {"resource_id": res_id, "manifests": docs, "yaml": yaml_text})
-    if section == "resources" and len(parts) == 7 and parts[6] == "console-session" and method == "POST":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role)
-        if res["org_id"] != org_id or res["project_id"] != project_id:
-            raise cp.NotFoundError("Resource not in project")
-        body = self._read_json()
-        sess = cloud_console_session.open_console_session(
-            plane, res_id,
-            protocol=body.get("protocol", "serial"),
-            ttl_seconds=_strict_int(body, "ttl_seconds", 600),
-            actor=actor, role=role,
-            tag_scope=tag_scope, allowed_actions=allowed_actions,
-        )
-        return self._send(201, sess)
-    if section == "resources" and len(parts) == 7 and parts[6] == "imds" and method == "GET":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "vm":
-            raise cp.NotFoundError("Virtual machine not in project")
+        return self._send(200, {"resource_id": res_id, "manifests": docs, "yaml": "---\n".join(cozystack_driver._dump_doc(d) for d in docs)})
+    if sub == "imds":
+        res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="vm", not_found_msg="Virtual machine not in project")
         doc = cloud_imds.build_vm_imds_document(res)
         subpath = (parse_qs(parsed.query).get("path") or [""])[0]
         if subpath:
@@ -173,41 +164,95 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
             except KeyError as exc:
                 return self._send(404, {"error": str(exc)})
         return self._send(200, doc)
-    if section == "resources" and len(parts) == 7 and parts[6] == "kubeconfig" and method == "GET":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
-            raise cp.NotFoundError("Managed Kubernetes cluster not found in project")
+    if sub == "kubeconfig":
+        res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Managed Kubernetes cluster not found in project")
         issuer = str(
             res["spec"].get("oidcIssuerUrl")
-            or (f"{os.environ.get('KEYCLOAK_URL', 'https://keycloak.local/auth').rstrip('/')}/realms/{os.environ.get('KEYCLOAK_REALM', org_id)}")
+            or f"{os.environ.get('KEYCLOAK_URL', 'https://keycloak.local/auth').rstrip('/')}/realms/{os.environ.get('KEYCLOAK_REALM', org_id)}"
         )
         rendered_kc = cloud_k8s_clusters.render_oidc_kubeconfig(res, issuer_url=issuer)
-        return self._send(200, {
-            "cluster": res["name"],
-            "auth_mode": "keycloak-oidc-short-lived",
-            "static_admin_certs": False,
-            "kubeconfig_yaml": rendered_kc["yaml"],
-            **rendered_kc,
-        })
-    if section == "resources" and len(parts) == 7 and parts[6] == "addons" and method == "GET":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
-            raise cp.NotFoundError("Managed Kubernetes cluster not found in project")
+        return self._send(200, {"cluster": res["name"], "auth_mode": "keycloak-oidc-short-lived", "static_admin_certs": False, "kubeconfig_yaml": rendered_kc["yaml"], **rendered_kc})
+    if sub == "addons":
+        res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Managed Kubernetes cluster not found in project")
         return self._send(200, cloud_k8s_clusters.render_tenant_addons(res))
-    if section == "resources" and len(parts) == 7 and parts[6] == "tofu" and method == "GET":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id:
-            raise cp.NotFoundError("Resource not in project")
-        hcl = cloud_tofu.render_opentofu(org_id, project_id, [res])
+    if sub == "tofu":
+        res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions)
         cli = (
             f"python3 scripts/swirl-cli.py --org {shlex.quote(str(org_id))} --project {shlex.quote(str(project_id))} "
             f"create --kind {shlex.quote(str(res['kind']))} --name {shlex.quote(str(res['name']))} "
             f"--size {shlex.quote(str(res['size']))} --region {shlex.quote(str(res['region']))}"
         )
-        return self._send(200, {"resource_id": res_id, "hcl": hcl, "cli": cli})
+        return self._send(200, {"resource_id": res_id, "hcl": cloud_tofu.render_opentofu(org_id, project_id, [res]), "cli": cli})
+    if sub == "node-pools":
+        _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Kubernetes cluster not in project")
+        return self._send(200, {"items": cloud_k8s_clusters.list_node_pools(plane, res_id)})
+    return False
+
+
+def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, principal) -> bool:
+    plane = ctx.plane
+    actor, role = principal["actor"], principal["role"]
+    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+    auth_kw = {"actor": actor, "role": role, "tag_scope": tag_scope, "allowed_actions": allowed_actions}
+    _get_project_resource(plane, res_id, org_id, project_id, actor, role, pass_allowed=False)
+    if action == "console-session":
+        body = self._read_json()
+        return self._send(201, cloud_console_session.open_console_session(
+            plane, res_id, protocol=body.get("protocol", "serial"), ttl_seconds=_strict_int(body, "ttl_seconds", 600), **auth_kw,
+        ))
+    if action == "k8s-upgrade":
+        after, job = cloud_k8s_clusters.upgrade_k8s_cluster(plane, res_id, self._read_json()["target_version"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "replicas":
+        body = self._read_json()
+        after, job = plane.scale_postgres_replicas(res_id, count=body.get("count"), standalone=bool(body.get("standalone", False)), name=body.get("name"), size=body.get("size"), **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "upgrade":
+        body = self._read_json()
+        after, job = plane.upgrade_postgres_major(res_id, target_version=body["target_version"], image_name=body.get("image_name"), dry_run=bool(body.get("dry_run", False)), **auth_kw)
+        return self._send(200 if body.get("dry_run") else 202, {"resource": after, "operation": job})
+    if action == "fork":
+        body = self._read_json()
+        after, job = plane.fork_postgres(res_id, new_name=body["name"], size=body.get("size"), snapshot_name=body.get("snapshot_name"), target_time=body.get("target_time"), **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action in ("stop", "start"):
+        after, job = plane.set_resource_state(res_id, "stopped" if action == "stop" else "running", **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "resize":
+        after, job = plane.resize_resource(res_id, self._read_json()["size"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "restore":
+        after, job = plane.restore_deleted_resource(res_id, **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "rebuild":
+        body = self._read_json()
+        sibling = Path(plane.catalog_path).with_name("vm-images.json")
+        img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
+        after, job = plane.rebuild_vm(res_id, body["image"], ssh_public_key=body.get("ssh_public_key"), catalog_path=img_path, **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "reboot":
+        after, job = plane.reboot_vm(res_id, force=bool(self._read_json().get("force", False)), **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "attach-volume":
+        after, job = plane.attach_vm_volume(res_id, self._read_json()["volume_id"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "detach-volume":
+        after, job = plane.detach_vm_volume(res_id, self._read_json()["volume_id"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "pitr":
+        body = self._read_json()
+        after, job = plane.restore_postgres_pitr(res_id, new_name=body["name"], target_time=body["target_time"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    return False
+
+
+def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role = principal["actor"], principal["role"]
+    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+    if section == "reconcile" and len(parts) == 5 and method == "POST":
+        plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, {"reconciled": plane.reconcile_all()})
     if section == "operations" and len(parts) == 5 and method == "GET":
         query = parse_qs(parsed.query)
         limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 50
@@ -218,235 +263,67 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
     if section == "drift" and len(parts) == 5 and method == "POST":
         if principal.get("org_id"):
             raise cp.AuthorizationError("Project-scoped API keys cannot trigger platform-wide drift sweeps")
-        return self._send(200, plane.reconcile_drift(
-            actor=actor, role=role, allowed_actions=allowed_actions,
-        ))
+        return self._send(200, plane.reconcile_drift(actor=actor, role=role, allowed_actions=allowed_actions))
+    if section == "manifests" and len(parts) == 6 and method == "GET":
+        _get_project_resource(plane, parts[5], org_id, project_id, actor, role, allowed_actions=allowed_actions)
+        return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
+    if section == "resources" and len(parts) == 5:
+        if method == "GET":
+            query = parse_qs(parsed.query)
+            kind = query.get("kind", [None])[0]
+            include_deleted = query.get("include_deleted", ["false"])[0].lower() == "true"
+            limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 50
+            offset = max(0, int(query["offset"][0])) if "offset" in query else 0
+            items = plane.list_resources(org_id, project_id, kind=kind, include_deleted=include_deleted, limit=limit, offset=offset, actor=actor, role=role, allowed_actions=allowed_actions)
+            total = plane.count_resources(org_id, project_id, kind=kind, include_deleted=include_deleted)
+            return self._send(200, {"items": items, "total": total, "limit": limit, "offset": offset})
+        if method == "POST":
+            body = self._read_json()
+            resource, job = plane.create_resource(
+                org_id=org_id, project_id=project_id, kind=body["kind"], name=body["name"],
+                size=body.get("size", "standard"), region=body.get("region", "eu-west-1"),
+                spec=body.get("spec"), tags=body.get("tags"),
+                idempotency_key=self.headers.get("Idempotency-Key") or body.get("idempotency_key"),
+                actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions,
+            )
+            if body.get("reconcile"):
+                plane.reconcile_all()
+                resource = plane.get_resource(resource["id"], actor=actor, role=role)
+            return self._send(202, {"resource": resource, "operation": job})
     if section == "resources" and len(parts) == 6:
         res_id = parts[5]
         if method == "GET":
-            res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-            if res["org_id"] != org_id or res["project_id"] != project_id:
-                raise cp.NotFoundError("Resource not in project")
+            res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions)
             return self._send(200, {"resource": res})
         if method == "DELETE":
-            res = plane.get_resource(res_id, actor=actor, role=role)
-            if res["org_id"] != org_id or res["project_id"] != project_id:
-                raise cp.NotFoundError("Resource not in project")
-            after, job = plane.delete_resource(
-                res_id, actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-    if section == "resources" and len(parts) == 7 and parts[6] == "node-pools":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
-            raise cp.NotFoundError("Kubernetes cluster not in project")
-        if method == "GET":
-            return self._send(200, {"items": cloud_k8s_clusters.list_node_pools(plane, res_id)})
-        if method == "POST":
-            body = self._read_json()
-            after, job = cloud_k8s_clusters.upsert_node_pool(
-                plane, res_id,
-                name=body["name"],
-                vm_size=body.get("vm_size", "vm-standard-2"),
-                replicas=_strict_int(body, "replicas", 2),
-                gpus=_strict_int(body, "gpus", 0),
-                labels=body.get("labels"),
-                taints=body.get("taints"),
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
+            _get_project_resource(plane, res_id, org_id, project_id, actor, role, pass_allowed=False)
+            after, job = plane.delete_resource(res_id, actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions)
             return self._send(202, {"resource": after, "operation": job})
     if section == "resources" and len(parts) == 8 and parts[6] == "node-pools" and method == "DELETE":
         res_id, pool_name = parts[5], parts[7]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
-            raise cp.NotFoundError("Kubernetes cluster not in project")
-        after, job = cloud_k8s_clusters.delete_node_pool(
-            plane, res_id, pool_name,
-            actor=actor, role=role,
-            tag_scope=tag_scope, allowed_actions=allowed_actions,
-        )
+        _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Kubernetes cluster not in project")
+        after, job = cloud_k8s_clusters.delete_node_pool(plane, res_id, pool_name, actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions)
         return self._send(202, {"resource": after, "operation": job})
-    if section in ("resources", "postgres") and len(parts) == 7 and parts[6] == "metrics" and method == "GET":
-        res_id = parts[5]
-        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id:
-            raise cp.NotFoundError("Resource not in project")
-        ns = cozystack_driver.tenant_namespace(org_id, project_id)
-        kname = cozystack_driver._k8s_name(res_id)
-        metrics_data = {
-            "resourceId": res_id,
-            "kind": res["kind"],
-            "namespace": ns,
-            "clusterName": kname,
-            "endpoints": res.get("endpoints") or {
-                "rwHost": f"{kname}-rw.{ns}.svc",
-                "roHost": f"{kname}-ro.{ns}.svc",
-                "poolerHost": f"{kname}-pooler.{ns}.svc",
-                "roPoolerHost": f"{kname}-pooler-ro.{ns}.svc",
-                "port": 5432,
-            },
-            "prometheusAvailable": bool(prom_base),
-            "metrics": {},
-        }
-        if prom_base:
-            pod_sel = f'namespace="{ns}",pod=~"{kname}.*"'
-            generic_q = {
-                "cpuCores": f'sum(rate(container_cpu_usage_seconds_total{{{pod_sel},container!=""}}[5m]))',
-                "memoryMiB": f'sum(container_memory_working_set_bytes{{{pod_sel},container!=""}}) / 1048576',
-                "restarts": f'sum(kube_pod_container_status_restarts_total{{{pod_sel}}})',
-                "pvcUsedBytes": f'sum(kubelet_volume_stats_used_bytes{{namespace="{ns}",persistentvolumeclaim=~".*{kname}.*"}})',
-                "networkRxBytesPerSec": f'sum(rate(container_network_receive_bytes_total{{{pod_sel}}}[5m]))',
-                "networkTxBytesPerSec": f'sum(rate(container_network_transmit_bytes_total{{{pod_sel}}}[5m]))',
-            }
-            if res["kind"] == "postgres":
-                sel = f'namespace="{ns}",cluster="{kname}"'
-                generic_q.update({
-                    "backends": f"sum(cnpg_backends_total{{{sel}}})",
-                    "commitsPerSec": f"sum(rate(cnpg_pg_stat_database_xact_commit{{{sel}}}[5m]))",
-                    "cacheHitRatio": (
-                        f"sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) / "
-                        f"clamp_min(sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) + sum(cnpg_pg_stat_database_blks_read{{{sel}}}), 1)"
-                    ),
-                    "replicationLagSeconds": f"max(cnpg_pg_replication_lag{{{sel}}})",
-                    "databaseSizeBytes": f"sum(cnpg_pg_database_size_bytes{{{sel}}})",
-                })
-            for mkey, expr in generic_q.items():
-                try:
-                    rows = _query_prom_instant(expr) or []
-                    if rows:
-                        val = prom_val(rows[0])
-                        if math.isfinite(val):
-                            metrics_data["metrics"][mkey] = round(val, 4)
-                except Exception:  # noqa: BLE001
-                    pass
-        return self._send(200, metrics_data)
-    if section in ("resources", "postgres") and len(parts) == 7 and method == "POST":
-        res_id, action = parts[5], parts[6]
-        res = plane.get_resource(res_id, actor=actor, role=role)
-        if res["org_id"] != org_id or res["project_id"] != project_id:
-            raise cp.NotFoundError("Resource not in project")
-        if action == "k8s-upgrade":
+    if section in ("resources", "postgres") and len(parts) == 7:
+        res_id, sub = parts[5], parts[6]
+        if sub == "metrics" and method == "GET":
+            return _proj_resource_metrics(ctx, self, org_id, project_id, res_id, principal)
+        if section == "resources" and sub == "node-pools" and method == "POST":
+            _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Kubernetes cluster not in project")
             body = self._read_json()
-            after, job = cloud_k8s_clusters.upgrade_k8s_cluster(
-                plane, res_id, body["target_version"],
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
+            after, job = cloud_k8s_clusters.upsert_node_pool(
+                plane, res_id, name=body["name"], vm_size=body.get("vm_size", "vm-standard-2"),
+                replicas=_strict_int(body, "replicas", 2), gpus=_strict_int(body, "gpus", 0),
+                labels=body.get("labels"), taints=body.get("taints"),
+                actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions,
             )
             return self._send(202, {"resource": after, "operation": job})
-        if action == "replicas":
-            body = self._read_json()
-            after, job = plane.scale_postgres_replicas(
-                res_id,
-                count=body.get("count"),
-                standalone=bool(body.get("standalone", False)),
-                name=body.get("name"),
-                size=body.get("size"),
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "upgrade":
-            body = self._read_json()
-            after, job = plane.upgrade_postgres_major(
-                res_id,
-                target_version=body["target_version"],
-                image_name=body.get("image_name"),
-                dry_run=bool(body.get("dry_run", False)),
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(200 if body.get("dry_run") else 202, {"resource": after, "operation": job})
-        if action == "fork":
-            body = self._read_json()
-            after, job = plane.fork_postgres(
-                res_id,
-                new_name=body["name"],
-                size=body.get("size"),
-                snapshot_name=body.get("snapshot_name"),
-                target_time=body.get("target_time"),
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "stop":
-            after, job = plane.set_resource_state(
-                res_id, "stopped", actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "start":
-            after, job = plane.set_resource_state(
-                res_id, "running", actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "resize":
-            body = self._read_json()
-            after, job = plane.resize_resource(
-                res_id, body["size"], actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "restore":
-            after, job = plane.restore_deleted_resource(
-                res_id, actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "rebuild":
-            body = self._read_json()
-            sibling = Path(plane.catalog_path).with_name("vm-images.json")
-            img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
-            after, job = plane.rebuild_vm(
-                res_id, body["image"],
-                ssh_public_key=body.get("ssh_public_key"),
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-                catalog_path=img_path,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "reboot":
-            body = self._read_json()
-            after, job = plane.reboot_vm(
-                res_id, force=bool(body.get("force", False)),
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "attach-volume":
-            body = self._read_json()
-            after, job = plane.attach_vm_volume(
-                res_id, body["volume_id"],
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "detach-volume":
-            body = self._read_json()
-            after, job = plane.detach_vm_volume(
-                res_id, body["volume_id"],
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if action == "pitr":
-            body = self._read_json()
-            after, job = plane.restore_postgres_pitr(
-                res_id,
-                new_name=body["name"],
-                target_time=body["target_time"],
-                actor=actor, role=role,
-                tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-    if section == "manifests" and len(parts) == 6 and method == "GET":
-        res = plane.get_resource(parts[5], actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id:
-            raise cp.NotFoundError("Resource not in project")
-        return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
+        if section == "resources" and method == "GET":
+            return _proj_resource_get_sub(ctx, self, parsed, org_id, project_id, res_id, sub, principal)
+        if method == "POST":
+            if sub == "console-session" and section != "resources":
+                return False
+            return _proj_resource_post_action(ctx, self, org_id, project_id, res_id, sub, principal)
     return False
 
 
