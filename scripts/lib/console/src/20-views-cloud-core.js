@@ -1905,6 +1905,28 @@ function _renderFinopsBillQuote(container) {
   container.appendChild(qOut);
 }
 
+function _renderLiveOfficeHoursTable(ohLiveTableSlot, items, onReload) {
+  if (!items.length) {
+    ohLiveTableSlot.appendChild(callout("No active office-hours CronJobs in apps-int or apps-uat yet."));
+    return;
+  }
+  ohLiveTableSlot.appendChild(buildTable(
+    ["Namespace", "CronJob", "Deployment", "Action", "Replicas", "Schedule (TZ)", "Last Scheduled", ""],
+    items.map((c) => [
+      cellMono(c.namespace), cellMono(c.name, true), cellMono(c.deployment),
+      cellPill(c.action || "—", c.action === "wake" ? "ok" : "info"), String(c.targetReplicas),
+      `${c.schedule} (${c.timeZone})`, c.lastScheduleTime ? String(c.lastScheduleTime).slice(0, 16).replace("T", " ") : "pending",
+      btn("Delete", async () => {
+        try {
+          await apiRequest("DELETE", `/v1/live/finops/office-hours/${encodeURIComponent(c.namespace)}/${encodeURIComponent(c.name)}`);
+          toast(`Deleted live CronJob ${c.namespace}/${c.name}`, "ok");
+          await onReload();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ]),
+  ));
+}
+
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const liveOhSlot = el("div", { style: "margin-top:14px" });
   const ohNsSel = el("select", null, optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
@@ -1921,26 +1943,7 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
         ohLiveTableSlot.appendChild(callout("Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs."));
         return;
       }
-      const items = res.items || [];
-      if (!items.length) {
-        ohLiveTableSlot.appendChild(callout("No active office-hours CronJobs in apps-int or apps-uat yet."));
-        return;
-      }
-      ohLiveTableSlot.appendChild(buildTable(
-        ["Namespace", "CronJob", "Deployment", "Action", "Replicas", "Schedule (TZ)", "Last Scheduled", ""],
-        items.map((c) => [
-          cellMono(c.namespace), cellMono(c.name, true), cellMono(c.deployment),
-          cellPill(c.action || "—", c.action === "wake" ? "ok" : "info"), String(c.targetReplicas),
-          `${c.schedule} (${c.timeZone})`, c.lastScheduleTime ? String(c.lastScheduleTime).slice(0, 16).replace("T", " ") : "pending",
-          btn("Delete", async () => {
-            try {
-              await apiRequest("DELETE", `/v1/live/finops/office-hours/${encodeURIComponent(c.namespace)}/${encodeURIComponent(c.name)}`);
-              toast(`Deleted live CronJob ${c.namespace}/${c.name}`, "ok");
-              await loadLiveOfficeHours();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"),
-        ]),
-      ));
+      _renderLiveOfficeHoursTable(ohLiveTableSlot, res.items || [], loadLiveOfficeHours);
     } catch (e) { ohLiveTableSlot.appendChild(renderActionableError(e)); }
   }
 
