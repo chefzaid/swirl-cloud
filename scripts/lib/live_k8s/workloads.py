@@ -1460,6 +1460,31 @@ class WorkloadsMixin:
             raise LiveK8sError(f"{label} handshake failed Sec-WebSocket-Accept verification", status_code=502)
         return leftover, resp_hdrs.get("sec-websocket-protocol", "")
 
+    @staticmethod
+    def _build_ws_upgrade_request(
+        path: str, host: str, port: int, token: str, subprotocols: tuple[str, ...]
+    ) -> tuple[bytes, str]:
+        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        expected_accept = base64.b64encode(
+            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+        ).decode("ascii")
+        req_lines = [
+            f"GET {path} HTTP/1.1",
+            f"Host: {host}:{port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {ws_key}",
+            "Sec-WebSocket-Version: 13",
+            f"Authorization: Bearer {token}",
+        ]
+        if subprotocols:
+            for sp in subprotocols:
+                if not isinstance(sp, str) or not WS_SUBPROTOCOL_RE.fullmatch(sp):
+                    raise LiveK8sError(f"Invalid WebSocket subprotocol: {sp!r}", status_code=400)
+            req_lines.append(f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}")
+        req_lines.extend(["", ""])
+        return "\r\n".join(req_lines).encode("utf-8"), expected_accept
+
     def _open_k8s_websocket(
         self,
         path: str,
@@ -1475,26 +1500,7 @@ class WorkloadsMixin:
         host = parsed.hostname or "kubernetes.default.svc"
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         use_tls = parsed.scheme == "https"
-
-        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
-        expected_accept = base64.b64encode(
-            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-        ).decode("ascii")
-        req_lines = [
-            f"GET {path} HTTP/1.1",
-            f"Host: {host}:{port}",
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            f"Sec-WebSocket-Key: {ws_key}",
-            "Sec-WebSocket-Version: 13",
-            f"Authorization: Bearer {self._token}",
-        ]
-        if subprotocols:
-            for sp in subprotocols:
-                if not isinstance(sp, str) or not WS_SUBPROTOCOL_RE.fullmatch(sp):
-                    raise LiveK8sError(f"Invalid WebSocket subprotocol: {sp!r}", status_code=400)
-            req_lines.append(f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}")
-        req_lines.extend(["", ""])
+        req_bytes, expected_accept = self._build_ws_upgrade_request(path, host, port, self._token, subprotocols)
 
         try:
             raw_sock = socket.create_connection((host, port), timeout=conn_timeout)
@@ -1518,7 +1524,7 @@ class WorkloadsMixin:
         sock.settimeout(conn_timeout)
         buf = bytearray()
         try:
-            sock.sendall("\r\n".join(req_lines).encode("utf-8"))
+            sock.sendall(req_bytes)
             while b"\r\n\r\n" not in buf:
                 chunk = sock.recv(4096)
                 if not chunk:
