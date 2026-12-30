@@ -218,6 +218,19 @@ function _renderCvesImagesCard(slot, imgRes) {
   ));
 }
 
+function _renderHostCvesDetailsCard(hostV) {
+  return el("details", { class: "card" },
+    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+      el("div", null, el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }), cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability).")),
+      cellPill("Expand Host CVEs"),
+    ),
+    hostV.length ? buildTable(["CVE ID", "Severity", "Package", "Installed", "Fixed In"], hostV.map((h) => [
+      cellMono(h.vulnId, true), cellPill(h.severity, h.severity === "critical" ? "err" : (h.severity === "high" ? "warn" : "muted")),
+      cellMono(h.package), cellMono(h.installedVersion), cellMono(h.fixedVersion || "—"),
+    ])) : callout("Zero host package vulnerabilities reported.", "ok"),
+  );
+}
+
 async function renderLiveTabCves(slot, ctx) {
   const [vul, hard, hygRes, imgRes] = await Promise.all([
     apiGet("/v1/live/security/vulnerabilities").catch(() => ({ available: false, summary: {}, workloads: [], hostVulnerabilities: [] })),
@@ -231,7 +244,6 @@ async function renderLiveTabCves(slot, ctx) {
   }
   const sm = vul.summary || {};
   const wks = vul.workloads || [];
-  const hostV = vul.hostVulnerabilities || [];
   const vSearch = el("input", { type: "search", placeholder: "Filter namespace, workload, image…", style: "max-width:250px" });
   const wSlot = el("div");
   function paintWks() {
@@ -264,16 +276,7 @@ async function renderLiveTabCves(slot, ctx) {
     btnSm("Image Policy Audit", _openCvesImagePolicyModal),
     btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")),
   )), wSlot));
-  slot.appendChild(el("details", { class: "card" },
-    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      el("div", null, el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }), cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability).")),
-      cellPill("Expand Host CVEs"),
-    ),
-    hostV.length ? buildTable(["CVE ID", "Severity", "Package", "Installed", "Fixed In"], hostV.map((h) => [
-      cellMono(h.vulnId, true), cellPill(h.severity, h.severity === "critical" ? "err" : (h.severity === "high" ? "warn" : "muted")),
-      cellMono(h.package), cellMono(h.installedVersion), cellMono(h.fixedVersion || "—"),
-    ])) : callout("Zero host package vulnerabilities reported.", "ok"),
-  ));
+  slot.appendChild(_renderHostCvesDetailsCard(vul.hostVulnerabilities || []));
   _renderCvesHardeningCard(slot, hard);
   _renderCvesHygieneCard(slot, hygRes);
   _renderCvesImagesCard(slot, imgRes);
