@@ -871,11 +871,67 @@ async function renderLiveTabDbAccess(slot, ctx) {
   return;
 }
 
-async function renderLiveTabBackups(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const bvs = backups.backupVolumes || [];
-  const snaps = backups.snapshots || [];
-  const pvcs = backups.pvcs || [];
+async function _openDrReportModal() {
+  const rSlot = cardSub("Compiling SHA-256 checksummed Disaster Recovery & Continuity Evidence Report…");
+  let cachedMd = "";
+  openModal("Swirl Cloud — Live Disaster Recovery Evidence Report", rSlot, [
+    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-dr-evidence-report.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/dr/report");
+    cachedMd = res.markdown || "";
+    const bs = res.backupSummary || {};
+    rSlot.textContent = "";
+    rSlot.appendChild(kpiRow(
+      kpiCard("Backup Coverage", `${bs.backupCoveragePct ?? 0}%`, `${bs.backedUpCount || 0} / ${bs.volumesTotal || 0} volumes`),
+      kpiCard("Max RPO Age", `${bs.maxRpoAgeHours ?? 0}h`, `${bs.freshUnder26h || 0} fresh <=26h`),
+      kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), "Tamper-evident audit pack"),
+    ));
+    rSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
+  } catch (e) {
+    rSlot.textContent = "";
+    rSlot.appendChild(renderActionableError(e));
+  }
+}
+
+function _openBackupRpoAuditModal() {
+  openAsyncAuditModal(
+    "Live Longhorn Off-Site Backup RPO Freshness Audit",
+    "Auditing off-site Longhorn backup RPO freshness across all persistent volumes…",
+    "/v1/live/storage/backups/audit",
+    (bSlot, res) => {
+      if (!res || !res.available) {
+        bSlot.appendChild(callout((res && res.reason) || "Backup RPO audit unavailable.", "warn"));
+        return;
+      }
+      const sm = res.summary || {};
+      const rows = res.volumes || [];
+      bSlot.appendChild(kpiRow(
+        kpiCard("Backup Coverage", `${sm.backupCoveragePct ?? 0}%`, `${sm.backedUpCount || 0} / ${sm.volumesTotal || 0} volumes`),
+        kpiCard("Fresh (<=26h)", String(sm.freshUnder26h || 0), `${sm.staleOver24h || 0} >24h · ${sm.staleOver72h || 0} >72h`),
+        kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`),
+      ));
+      bSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+        btnSm("Export CSV", () => downloadCsv(
+          "swirl-backup-rpo-audit.csv",
+          ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"],
+          rows.map((v) => [v.pvcRef, v.volume, v.state, v.actualGiB, v.rpoAgeHours ?? "", v.snapshotCount, v.status, v.lastBackupAt]),
+        )),
+      ));
+      bSlot.appendChild(buildTable(["PVC / Volume", "Actual GiB", "RPO Age", "Snapshots", "Status"], rows.slice(0, 50).map((v) => [
+        el("div", null, cellMonoMd(v.pvcRef || v.volume, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
+        `${v.actualGiB} GiB`,
+        v.rpoAgeHours != null ? `${v.rpoAgeHours}h` : "never",
+        String(v.snapshotCount || 0),
+        cellPill(v.status, v.status === "fresh" ? "ok" : (v.status === "stale-24h" ? "warn" : "err")),
+      ])));
+    },
+  );
+}
+
+function _renderBackupsLonghornHealth(slot) {
   const lhCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   slot.appendChild(lhCard);
   apiGet("/v1/live/storage/health").then((sh) => {
@@ -883,66 +939,18 @@ async function renderLiveTabBackups(slot, ctx) {
     const ss = sh.summary || {};
     const vols = sh.volumes || [];
     lhCard.style.display = "";
-    lhCard.appendChild(cardHeader(`Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`, `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`, pageActions(el("span", { class: `pill ${(ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`) }), btnSm("DR Evidence Report", async () => {
-            const rSlot = cardSub("Compiling SHA-256 checksummed Disaster Recovery & Continuity Evidence Report…");
-            let cachedMd = "";
-            openModal("Swirl Cloud — Live Disaster Recovery Evidence Report", rSlot, [
-              el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-dr-evidence-report.md", cachedMd, "text/markdown"); } }),
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/dr/report");
-              cachedMd = res.markdown || "";
-              const bs = res.backupSummary || {};
-              rSlot.textContent = "";
-              rSlot.appendChild(kpiRow(kpiCard("Backup Coverage", `${bs.backupCoveragePct ?? 0}%`, `${bs.backedUpCount || 0} / ${bs.volumesTotal || 0} volumes`),
-                kpiCard("Max RPO Age", `${bs.maxRpoAgeHours ?? 0}h`, `${bs.freshUnder26h || 0} fresh <=26h`),
-                kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), "Tamper-evident audit pack"),
-              ));
-              rSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
-            } catch (e) {
-              rSlot.textContent = "";
-              rSlot.appendChild(renderActionableError(e));
-            }
-          }, "btn btn-sm btn-primary"), btnSm("Backup RPO Audit", async () => {
-            const bSlot = cardSub("Auditing off-site Longhorn backup RPO freshness across all persistent volumes…");
-            openModal("Live Longhorn Off-Site Backup RPO Freshness Audit", bSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/storage/backups/audit");
-              bSlot.textContent = "";
-              if (!res || !res.available) {
-                bSlot.appendChild(callout((res && res.reason) || "Backup RPO audit unavailable.", "warn"));
-                return;
-              }
-              const sm = res.summary || {};
-              const rows = res.volumes || [];
-              bSlot.appendChild(kpiRow(kpiCard("Backup Coverage", `${sm.backupCoveragePct ?? 0}%`, `${sm.backedUpCount || 0} / ${sm.volumesTotal || 0} volumes`),
-                kpiCard("Fresh (<=26h)", String(sm.freshUnder26h || 0), `${sm.staleOver24h || 0} >24h · ${sm.staleOver72h || 0} >72h`),
-                kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`),
-              ));
-              bSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                el("button", {
-                  class: "btn btn-sm",
-                  type: "button",
-                  text: "Export CSV",
-                  onclick: () => downloadCsv("swirl-backup-rpo-audit.csv", ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"], rows.map((v) => [v.pvcRef, v.volume, v.state, v.actualGiB, v.rpoAgeHours ?? "", v.snapshotCount, v.status, v.lastBackupAt])),
-                }),
-              ));
-              bSlot.appendChild(buildTable(["PVC / Volume", "Actual GiB", "RPO Age", "Snapshots", "Status"], rows.slice(0, 50).map((v) => [
-                el("div", null, cellMonoMd(v.pvcRef || v.volume, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
-                `${v.actualGiB} GiB`,
-                v.rpoAgeHours != null ? `${v.rpoAgeHours}h` : "never",
-                String(v.snapshotCount || 0),
-                cellPill(v.status, v.status === "fresh" ? "ok" : (v.status === "stale-24h" ? "warn" : "err")),
-              ])));
-            } catch (e) {
-              bSlot.textContent = "";
-              bSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))))));
+    const statusCls = (ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok");
+    const statusText = (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`);
+    lhCard.appendChild(cardHeader(
+      `Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`,
+      `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`,
+      pageActions(
+        el("span", { class: `pill ${statusCls}`, text: statusText }),
+        btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"),
+        btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
+        btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))),
+      ),
+    ));
     lhCard.appendChild(buildTable(["PVC / Volume", "State", "Robustness", "Replicas", "Actual / Nominal", "Last Off-Site Backup"], vols.slice(0, 25).map((v) => [
       el("div", null, cellMonoMd(v.pvcRef || v.name, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
       cellPill(v.state, v.state === "attached" ? "info" : "muted"),
@@ -952,6 +960,9 @@ async function renderLiveTabBackups(slot, ctx) {
       v.lastBackupAt ? formatDate(v.lastBackupAt) : "—",
     ])));
   }).catch(() => {});
+}
+
+function _renderBackupsPlatformPosture(slot) {
   const platBkSlot = cardSub(t("loading"));
   slot.appendChild(cardBox(cardHeader("Live Nightly Off-Site Backups, Weekly DB Restore Proof & Host Posture", "Real-time telemetry from Prometheus node-exporter (systemd backup timers, weekly PostgreSQL restore drill, Lynis & SMART).", cellPill("LIVE PROMETHEUS", "ok")), platBkSlot));
   apiGet("/v1/live/backups/platform").then((pb) => {
@@ -961,34 +972,26 @@ async function renderLiveTabBackups(slot, ctx) {
       return;
     }
     const hp = pb.hostPosture || {};
-    platBkSlot.appendChild(kpiRow(kpiCard("Lynis Hardening", hp.lynisHardeningIndex != null ? `${hp.lynisHardeningIndex}/100` : "—", "Host CIS score"),
+    platBkSlot.appendChild(kpiRow(
+      kpiCard("Lynis Hardening", hp.lynisHardeningIndex != null ? `${hp.lynisHardeningIndex}/100` : "—", "Host CIS score"),
       kpiCard("Disk SMART", hp.smartHealthy === 1 ? "Healthy" : (hp.smartHealthy === 0 ? "Alert" : "—"), "Bare-metal SSD"),
       kpiCard("Security Updates", hp.securityUpdatesPending != null ? String(hp.securityUpdatesPending) : "—", "Pending packages"),
-      kpiCard(
-        "Mail Relay",
-        hp.mailRelayUp === 1 ? "Up" : (hp.mailRelayUp === 0 ? "Down" : "—"),
-        `${hp.mailRelayDeferredQueue ?? 0} deferred · ${hp.mailRelayConfiguredSenders ?? 0} senders`,
-      ),
+      kpiCard("Mail Relay", hp.mailRelayUp === 1 ? "Up" : (hp.mailRelayUp === 0 ? "Down" : "—"), `${hp.mailRelayDeferredQueue ?? 0} deferred · ${hp.mailRelayConfiguredSenders ?? 0} senders`),
     ));
     if ((pb.restoreChecks || []).length) {
       platBkSlot.appendChild(buildTable(["Verified Restore Check", "Target DB", "Last Verified", "Measured RTO"], pb.restoreChecks.map((rc) => [
-        cellPill(rc.kind, "ok"),
-        cellMono(rc.database, true),
-        formatDate(rc.lastSuccessIso),
-        `${rc.durationSeconds}s`,
+        cellPill(rc.kind, "ok"), cellMono(rc.database, true), formatDate(rc.lastSuccessIso), `${rc.durationSeconds}s`,
       ])));
     }
     if ((pb.systemdUnits || []).length) {
       platBkSlot.appendChild(el("div", { style: "margin-top:10px" }, buildTable(["Host Timer / Service", "Node", "Last Run", "Last Success"], pb.systemdUnits.map((u) => [
-        cellMono(u.unit),
-        u.node || "—",
-        cellPill(u.lastRunSuccess ? "OK" : "Failed", u.lastRunSuccess ? "ok" : "err"),
-        formatDate(u.lastSuccessIso),
+        cellMono(u.unit), u.node || "—", cellPill(u.lastRunSuccess ? "OK" : "Failed", u.lastRunSuccess ? "ok" : "err"), formatDate(u.lastSuccessIso),
       ]))));
     }
   }).catch((e) => { platBkSlot.textContent = ""; platBkSlot.appendChild(renderActionableError(e)); });
+}
 
-  // 1-Click Sandboxed PostgreSQL & MongoDB Restore Verification / Clone Jobs
+function _renderBackupsDbRestoreCard(slot) {
   const dbJobsSlot = cardSub(t("loading"));
   const dbEngSel = el("select", null,
     optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"),
@@ -1027,117 +1030,131 @@ async function renderLiveTabBackups(slot, ctx) {
           j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
           el("div", { style: "display:flex;gap:6px" },
             j.podName ? btnSm("Logs", async () => {
-                try {
-                  const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
-                  openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [
-                    btn(t("close"), closeModal),
-                  ]);
-                } catch (e) { toast(e.message, "err"); }
-              }) : null,
+              try {
+                const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
+                openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [btn(t("close"), closeModal)]);
+              } catch (e) { toast(e.message, "err"); }
+            }) : null,
             btn("Delete", async () => {
-                try {
-                  await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`);
-                  toast(`Deleted restore job ${j.name}`, "warn");
-                  loadDbRestoreJobs();
-                } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-danger"),
+              try {
+                await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`);
+                toast(`Deleted restore job ${j.name}`, "warn");
+                loadDbRestoreJobs();
+              } catch (e) { toast(e.message, "err"); }
+            }, "btn btn-sm btn-danger"),
           ),
         ]),
       ) : cardSub("No Console-triggered database restore verification jobs running or completed."));
     } catch (e) { dbJobsSlot.textContent = ""; dbJobsSlot.appendChild(renderActionableError(e)); }
   }
 
-  slot.appendChild(cardBox(cardHeader("1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)", "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live.", btnSm("Refresh Jobs", loadDbRestoreJobs)), dbErr, dbChips, formRow(formField("Database Engine", dbEngSel), formField("Target Database Name", dbNameIn), formField("Execution Mode", dbModeSel), el("div", { class: "field", style: "justify-content:flex-end" },
+  slot.appendChild(cardBox(
+    cardHeader("1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)", "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live.", btnSm("Refresh Jobs", loadDbRestoreJobs)),
+    dbErr,
+    dbChips,
+    formRow(
+      formField("Database Engine", dbEngSel),
+      formField("Target Database Name", dbNameIn),
+      formField("Execution Mode", dbModeSel),
+      el("div", { class: "field", style: "justify-content:flex-end" },
         btn("Run Live Restore Job", async () => {
-            dbErr.textContent = "";
-            try {
-              const r = await apiRequest("POST", "/v1/live/backups/database-restore", {
-                engine: dbEngSel.value,
-                database: dbNameIn.value.trim(),
-                mode: dbModeSel.value,
-              });
-              toast(`Launched live ${r.engine} ${r.mode} job ${r.name}`, "ok");
-              loadDbRestoreJobs();
-            } catch (e) { dbErr.appendChild(renderActionableError(e)); }
-          }, "btn btn-primary"),
-      )), dbJobsSlot));
+          dbErr.textContent = "";
+          try {
+            const r = await apiRequest("POST", "/v1/live/backups/database-restore", {
+              engine: dbEngSel.value,
+              database: dbNameIn.value.trim(),
+              mode: dbModeSel.value,
+            });
+            toast(`Launched live ${r.engine} ${r.mode} job ${r.name}`, "ok");
+            loadDbRestoreJobs();
+          } catch (e) { dbErr.appendChild(renderActionableError(e)); }
+        }, "btn btn-primary"),
+      ),
+    ),
+    dbJobsSlot,
+  ));
   loadDbRestoreJobs();
+}
 
-  slot.appendChild(cardBox(cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length})`, "Real Longhorn BackupVolume objects reporting latest off-site encrypted backup timestamps."), buildTable(["PVC", "Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
+async function _openPvcRestoreSandboxModal(p) {
+  try {
+    const hist = await apiGet(`/live/backups/history?volume=${encodeURIComponent(p.volumeName)}`);
+    const bks = hist.backups || [];
+    openModal(`Restore Off-Site Backup to Sandbox PVC — ${p.namespace}/${p.name}`, bks.length ? el("div", null,
+      el("div", { class: "callout info", style: "margin-bottom:10px", text: "Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched." }),
+      buildTable(["Backup", "Created At", "Size", "Action"], bks.map((bk) => [
+        cellMono(bk.name),
+        formatDate(bk.createdAt),
+        bk.sizeBytes ? `${(bk.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
+        btnSm("Restore Beside Live", async () => {
+          try {
+            const r = await apiRequest("POST", "/live/backups/restore", { namespace: p.namespace, pvc: p.name, backupName: bk.name });
+            closeModal();
+            toast(`Started sandboxed restore -> ${r.namespace}/${r.restoredPvc}`, "ok");
+            renderView();
+          } catch (err) { toast(err.message, "err"); }
+        }, "btn btn-sm btn-primary"),
+      ])),
+    ) : cardSub(`No completed off-site Longhorn backups found for ${p.volumeName}.`), [btn(t("close"), closeModal)]);
+  } catch (e) { toast(e.message, "err"); }
+}
+
+function _renderBackupsPvcsAndSnapshots(slot, bvs, pvcs, snaps) {
+  slot.appendChild(cardBox(
+    cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length})`, "Real Longhorn BackupVolume objects reporting latest off-site encrypted backup timestamps."),
+    buildTable(["PVC", "Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
       cellStrong(b.pvcRef || "—"),
       cellMono(b.name),
       cellMono(b.lastBackupName || "—"),
       formatDate(b.lastBackupAt),
       b.sizeBytes ? `${(b.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
-    ]))));
+    ])),
+  ));
   slot.appendChild(cardBox(cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`), buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => {
-      const btns = el("div", { class: "page-actions" });
-      if (p.storageClass === "longhorn" && !p.isRestoreSandbox) {
-        btns.appendChild(btnSm("Snapshot Now", async () => {
-            try {
-              const r = await apiRequest("POST", "/live/backups/snapshot", { namespace: p.namespace, pvc: p.name, snapshot_class: "longhorn-snapshot" });
-              toast(`Created live CSI VolumeSnapshot ${r.namespace}/${r.name}`, "ok");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"));
-      }
-      if (p.canRestoreSandbox && !p.isRestoreSandbox) {
-        btns.appendChild(btnSm("Restore to Sandbox", async () => {
-            try {
-              const hist = await apiGet(`/live/backups/history?volume=${encodeURIComponent(p.volumeName)}`);
-              const bks = hist.backups || [];
-              openModal(`Restore Off-Site Backup to Sandbox PVC — ${p.namespace}/${p.name}`, bks.length ? el("div", null,
-                el("div", { class: "callout info", style: "margin-bottom:10px", text: "Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched." }),
-                buildTable(["Backup", "Created At", "Size", "Action"], bks.map((bk) => [
-                  cellMono(bk.name),
-                  formatDate(bk.createdAt),
-                  bk.sizeBytes ? `${(bk.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
-                  el("button", {
-                    class: "btn btn-sm btn-primary",
-                    type: "button",
-                    text: "Restore Beside Live",
-                    onclick: async () => {
-                      try {
-                        const r = await apiRequest("POST", "/live/backups/restore", { namespace: p.namespace, pvc: p.name, backupName: bk.name });
-                        closeModal();
-                        toast(`Started sandboxed restore -> ${r.namespace}/${r.restoredPvc}`, "ok");
-                        renderView();
-                      } catch (err) { toast(err.message, "err"); }
-                    },
-                  }),
-                ])),
-              ) : cardSub(`No completed off-site Longhorn backups found for ${p.volumeName}.`), [
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { toast(e.message, "err"); }
-          }));
-      }
-      if (p.isRestoreSandbox) {
-        btns.appendChild(btn("Delete Sandbox PVC", async () => {
-            try {
-              await apiRequest("DELETE", `/live/backups/sandbox/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
-              toast(`Deleted restore sandbox PVC ${p.namespace}/${p.name}`, "warn");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"));
-      }
-      if (!btns.children.length) {
-        btns.appendChild(cellPill("Non-Longhorn", "muted"));
-      }
-      return [
-        p.namespace,
-        el("div", null, cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
-        p.storageClass || "—",
-        p.capacity || "—",
-        btns,
-      ];
-    }))));
+    const btns = el("div", { class: "page-actions" });
+    if (p.storageClass === "longhorn" && !p.isRestoreSandbox) {
+      btns.appendChild(btnSm("Snapshot Now", async () => {
+        try {
+          const r = await apiRequest("POST", "/live/backups/snapshot", { namespace: p.namespace, pvc: p.name, snapshot_class: "longhorn-snapshot" });
+          toast(`Created live CSI VolumeSnapshot ${r.namespace}/${r.name}`, "ok");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-primary"));
+    }
+    if (p.canRestoreSandbox && !p.isRestoreSandbox) {
+      btns.appendChild(btnSm("Restore to Sandbox", () => _openPvcRestoreSandboxModal(p)));
+    }
+    if (p.isRestoreSandbox) {
+      btns.appendChild(btn("Delete Sandbox PVC", async () => {
+        try {
+          await apiRequest("DELETE", `/live/backups/sandbox/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
+          toast(`Deleted restore sandbox PVC ${p.namespace}/${p.name}`, "warn");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"));
+    }
+    if (!btns.children.length) btns.appendChild(cellPill("Non-Longhorn", "muted"));
+    return [
+      p.namespace,
+      el("div", null, cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
+      p.storageClass || "—",
+      p.capacity || "—",
+      btns,
+    ];
+  }))));
   slot.appendChild(cardBox(cardHeader(`Live CSI VolumeSnapshots (${snaps.length})`), snaps.length ? buildTable(["Namespace", "Snapshot", "Source PVC", "Class", "Ready", "Created"], snaps.map((s) => [
-      s.namespace, s.name, s.sourcePvc, s.snapshotClass,
-      cellPill(s.readyToUse ? "Ready" : "Pending", s.readyToUse ? "ok" : "warn"),
-      formatDate(s.creationTime),
-    ])) : cardSub("No active CSI VolumeSnapshots yet. Use Take Snapshot Now on any Longhorn PVC above.")));
-  return;
+    s.namespace, s.name, s.sourcePvc, s.snapshotClass,
+    cellPill(s.readyToUse ? "Ready" : "Pending", s.readyToUse ? "ok" : "warn"),
+    formatDate(s.creationTime),
+  ])) : cardSub("No active CSI VolumeSnapshots yet. Use Take Snapshot Now on any Longhorn PVC above.")));
+}
+
+async function renderLiveTabBackups(slot, ctx) {
+  const { backups } = ctx;
+  _renderBackupsLonghornHealth(slot);
+  _renderBackupsPlatformPosture(slot);
+  _renderBackupsDbRestoreCard(slot);
+  _renderBackupsPvcsAndSnapshots(slot, backups.backupVolumes || [], backups.pvcs || [], backups.snapshots || []);
 }
 
 async function _openLiveDrainReadinessModal() {
