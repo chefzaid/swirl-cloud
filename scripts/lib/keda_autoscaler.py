@@ -137,6 +137,28 @@ def _build_office_hours_cron_trigger(office_hours_cron: dict, *, min_r: int, max
     }
 
 
+def _validate_scaled_object_bounds(
+    app_name: str, namespace: str, env: str, min_replicas: int, max_replicas: int, cooldown_period: int, allow_prod_scale_to_zero: bool
+) -> tuple[str, int, int]:
+    if not SLUG_RE.fullmatch(str(app_name or "")):
+        raise KedaAutoscalerError(f"Invalid app_name {app_name!r}")
+    if not SLUG_RE.fullmatch(str(namespace or "")) or str(namespace) in RESERVED_NAMESPACES:
+        raise KedaAutoscalerError(f"Invalid or reserved platform namespace {namespace!r}")
+    env_n = str(env or "").strip().lower()
+    if env_n not in ("dev", "int", "uat", "staging", "prod"):
+        raise KedaAutoscalerError(f"Invalid env {env!r}")
+    if isinstance(min_replicas, bool) or isinstance(max_replicas, bool) or isinstance(cooldown_period, bool):
+        raise KedaAutoscalerError("min_replicas, max_replicas, and cooldown_period must be integers, not booleans")
+    min_r, max_r = int(min_replicas), int(max_replicas)
+    if min_r < 0 or max_r < 1 or max_r > MAX_REPLICAS_CEILING or max_r < min_r:
+        raise KedaAutoscalerError(f"Replica bounds invalid (min={min_r}, max={max_r}, ceiling={MAX_REPLICAS_CEILING})")
+    if env_n == "prod" and min_r == 0 and allow_prod_scale_to_zero is not True:
+        raise KedaAutoscalerError("Refusing scale-to-zero (min_replicas=0) in prod without allow_prod_scale_to_zero=True")
+    if int(cooldown_period) < 30 or int(cooldown_period) > 3600:
+        raise KedaAutoscalerError("cooldown_period must be between 30 and 3600 seconds")
+    return env_n, min_r, max_r
+
+
 def compile_scaled_object(
     *,
     app_name: str,
@@ -152,28 +174,9 @@ def compile_scaled_object(
     allow_prod_scale_to_zero: bool = False,
 ) -> dict:
     """Compile a validated KEDA ScaledObject manifest."""
-    if not SLUG_RE.fullmatch(str(app_name or "")):
-        raise KedaAutoscalerError(f"Invalid app_name {app_name!r}")
-    if not SLUG_RE.fullmatch(str(namespace or "")) or str(namespace) in RESERVED_NAMESPACES:
-        raise KedaAutoscalerError(f"Invalid or reserved platform namespace {namespace!r}")
-    env_n = str(env or "").strip().lower()
-    if env_n not in ("dev", "int", "uat", "staging", "prod"):
-        raise KedaAutoscalerError(f"Invalid env {env!r}")
-
-    if isinstance(min_replicas, bool) or isinstance(max_replicas, bool) or isinstance(cooldown_period, bool):
-        raise KedaAutoscalerError("min_replicas, max_replicas, and cooldown_period must be integers, not booleans")
-    min_r = int(min_replicas)
-    max_r = int(max_replicas)
-    if min_r < 0 or max_r < 1 or max_r > MAX_REPLICAS_CEILING or max_r < min_r:
-        raise KedaAutoscalerError(
-            f"Replica bounds invalid (min={min_r}, max={max_r}, ceiling={MAX_REPLICAS_CEILING})"
-        )
-    if env_n == "prod" and min_r == 0 and allow_prod_scale_to_zero is not True:
-        raise KedaAutoscalerError(
-            "Refusing scale-to-zero (min_replicas=0) in prod without allow_prod_scale_to_zero=True"
-        )
-    if int(cooldown_period) < 30 or int(cooldown_period) > 3600:
-        raise KedaAutoscalerError("cooldown_period must be between 30 and 3600 seconds")
+    env_n, min_r, max_r = _validate_scaled_object_bounds(
+        app_name, namespace, env, min_replicas, max_replicas, cooldown_period, allow_prod_scale_to_zero
+    )
 
     triggers: list[dict] = []
     if kafka_trigger:
