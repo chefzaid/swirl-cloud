@@ -15,11 +15,13 @@ Examples:
 import argparse
 import hashlib
 import hmac
+import io
 import json
 import os
 from pathlib import Path
 import shlex
 import sys
+import tarfile
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
@@ -782,8 +784,6 @@ def _run_remote_org(args, base, org_q):
                 raise RemoteApiError(f"HTTP {err.code}: {err.read(65536).decode('utf-8', errors='replace')[:240]}") from err
         computed_sha = hashlib.sha256(raw_gz).hexdigest()
         if sha:
-            import io
-            import tarfile
             try:
                 with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
                     manifest_member = next(
