@@ -561,35 +561,30 @@ function _renderPipelinesRegistryCard(slot, regRes) {
   ));
 }
 
-async function renderLiveTabPipelines(slot, ctx) {
-  const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
-    apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
-    apiGet("/v1/live/gitlab/runners").catch(() => ({ available: false, summary: {}, runners: [] })),
-    apiGet("/v1/live/dora/metrics").catch(() => ({ available: false })),
-    apiGet("/v1/live/gitlab/merge-requests").catch(() => ({ available: false, mergeRequests: [] })),
-    apiGet("/v1/live/gitlab/registry").catch(() => ({ available: false, repositories: [] })),
-  ]);
-  if (doraRes && doraRes.available) {
-    const df = doraRes.deploymentFrequency || {};
-    const lt = doraRes.leadTime || {};
-    const cf = doraRes.changeFailureRate || {};
-    const rl = doraRes.reliability || {};
-    const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
-    slot.appendChild(cardMb(
-      cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(
-        el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }),
-        btnSm("Release Tags", _openPipelinesReleasesModal),
-        btnSm("CI Failure Forensics", _openPipelinesFailuresModal),
-        btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")),
-      )),
-      kpiGrid(
-        kpiCard("Deployment Frequency", `${df.deploys7d || 0} / 7d (${df.deploysPerDay ?? 0}/day)`, `Tier: ${df.tier || "—"} · ${df.deploys30d || 0} in 30d`),
-        kpiCard("CI Lead Time (Avg)", lt.avgCiSeconds != null ? `${Math.round(lt.avgCiSeconds)}s` : "—", `Tier: ${lt.tier || "—"} · P95 ${lt.p95CiSeconds != null ? `${Math.round(lt.p95CiSeconds)}s` : "—"} · Argo ${lt.argocdReconcileP95Seconds ?? "—"}s`),
-        kpiCard("Change Failure Rate", `${cf.failureRatePct ?? 0}%`, `Tier: ${cf.tier || "—"} · ${cf.failedPipelines || 0} fail / ${cf.evaluatedPipelines || 0} done`),
-        kpiCard("SLO Reliability (6h)", rl.avgSlo6hPct != null ? `${rl.avgSlo6hPct}%` : "—", `Tier: ${rl.tier || "—"} · ${rl.endpointsMeetingSlo || 0}/${rl.endpointsTotal || 0} >=99.5%`),
-      ),
-    ));
-  }
+function _renderPipelinesDoraCard(slot, doraRes) {
+  if (!doraRes || !doraRes.available) return;
+  const df = doraRes.deploymentFrequency || {};
+  const lt = doraRes.leadTime || {};
+  const cf = doraRes.changeFailureRate || {};
+  const rl = doraRes.reliability || {};
+  const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
+  slot.appendChild(cardMb(
+    cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(
+      el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }),
+      btnSm("Release Tags", _openPipelinesReleasesModal),
+      btnSm("CI Failure Forensics", _openPipelinesFailuresModal),
+      btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")),
+    )),
+    kpiGrid(
+      kpiCard("Deployment Frequency", `${df.deploys7d || 0} / 7d (${df.deploysPerDay ?? 0}/day)`, `Tier: ${df.tier || "—"} · ${df.deploys30d || 0} in 30d`),
+      kpiCard("CI Lead Time (Avg)", lt.avgCiSeconds != null ? `${Math.round(lt.avgCiSeconds)}s` : "—", `Tier: ${lt.tier || "—"} · P95 ${lt.p95CiSeconds != null ? `${Math.round(lt.p95CiSeconds)}s` : "—"} · Argo ${lt.argocdReconcileP95Seconds ?? "—"}s`),
+      kpiCard("Change Failure Rate", `${cf.failureRatePct ?? 0}%`, `Tier: ${cf.tier || "—"} · ${cf.failedPipelines || 0} fail / ${cf.evaluatedPipelines || 0} done`),
+      kpiCard("SLO Reliability (6h)", rl.avgSlo6hPct != null ? `${rl.avgSlo6hPct}%` : "—", `Tier: ${rl.tier || "—"} · ${rl.endpointsMeetingSlo || 0}/${rl.endpointsTotal || 0} >=99.5%`),
+    ),
+  ));
+}
+
+function _renderPipelinesMrRadarCard(slot) {
   const mrRadarCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   slot.appendChild(mrRadarCard);
   apiGet("/v1/live/gitlab/mrs/audit").then((mra) => {
@@ -607,6 +602,36 @@ async function renderLiveTabPipelines(slot, ctx) {
       cellPill(m.stale ? "Stale >7d" : (m.draft ? "Draft" : "Active"), m.stale ? "warn" : (m.draft ? "muted" : "ok")),
     ])) : callout("Zero open Merge Requests across all GitLab repositories — clean review queue!", "ok"));
   }).catch(() => {});
+}
+
+function _openPipelineTriggerModal(projMap) {
+  const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
+  const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
+  const errS = el("div");
+  openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null, errS, formField("Repository", rSel), formField("Branch or Tag (ref)", refIn)), [
+    btn(t("cancel"), closeModal),
+    btn("Run Pipeline Now", async () => {
+      errS.textContent = "";
+      try {
+        const r = await apiRequest("POST", `/v1/live/gitlab/projects/${encodeURIComponent(rSel.value)}/pipeline`, { ref: refIn.value.trim() || "main" });
+        closeModal();
+        toast(`Triggered pipeline #${r.pipelineId} on ${r.ref} (${r.status})`, "ok");
+        renderView();
+      } catch (e) { errS.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+async function renderLiveTabPipelines(slot, ctx) {
+  const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
+    apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
+    apiGet("/v1/live/gitlab/runners").catch(() => ({ available: false, summary: {}, runners: [] })),
+    apiGet("/v1/live/dora/metrics").catch(() => ({ available: false })),
+    apiGet("/v1/live/gitlab/merge-requests").catch(() => ({ available: false, mergeRequests: [] })),
+    apiGet("/v1/live/gitlab/registry").catch(() => ({ available: false, repositories: [] })),
+  ]);
+  _renderPipelinesDoraCard(slot, doraRes);
+  _renderPipelinesMrRadarCard(slot);
   if (runRes && runRes.available && runRes.summary) {
     const rs = runRes.summary;
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
@@ -670,23 +695,7 @@ async function renderLiveTabPipelines(slot, ctx) {
   ));
   const projMap = new Map();
   for (const p of pls) { if (p.projectId && p.projectPath && !projMap.has(p.projectId)) projMap.set(p.projectId, p.projectPath); }
-  const runPipeBtn = btnSm("+ Run Pipeline", () => {
-    const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
-    const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
-    const errS = el("div");
-    openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null, errS, formField("Repository", rSel), formField("Branch or Tag (ref)", refIn)), [
-      btn(t("cancel"), closeModal),
-      btn("Run Pipeline Now", async () => {
-        errS.textContent = "";
-        try {
-          const r = await apiRequest("POST", `/v1/live/gitlab/projects/${encodeURIComponent(rSel.value)}/pipeline`, { ref: refIn.value.trim() || "main" });
-          closeModal();
-          toast(`Triggered pipeline #${r.pipelineId} on ${r.ref} (${r.status})`, "ok");
-          renderView();
-        } catch (e) { errS.appendChild(renderActionableError(e)); }
-      }, "btn btn-primary"),
-    ]);
-  }, "btn btn-sm btn-primary");
+  const runPipeBtn = btnSm("+ Run Pipeline", () => _openPipelineTriggerModal(projMap), "btn btn-sm btn-primary");
   slot.appendChild(cardMb(cardHeader(`Live GitLab CI/CD Pipelines (${pls.length})`, "Real-time CI pipeline runs across all platform & application repositories in GitLab.", pageActions(pSel, projMap.size ? runPipeBtn : null)), pSlot));
 
   if (mrRes && mrRes.available) {
