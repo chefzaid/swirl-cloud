@@ -64,6 +64,25 @@ class UpdateReleaseEntry:
             raise ValueError("support_until must be after published_at")
 
 
+def _sign_update_feed_file(feed_path: Path, signing_key_path: str | Path, namespace: str) -> None:
+    sig_path = Path(f"{feed_path}.sig")
+    if feed_path.is_symlink():
+        raise ValueError(f"Refusing to write update feed through symlink: {feed_path}")
+    if sig_path.is_symlink():
+        raise ValueError(f"Refusing to write update feed signature through symlink: {sig_path}")
+    if str(feed_path).startswith("-"):
+        raise ValueError("Invalid signing_key_path, feed_path, or ssh-keygen namespace")
+    try:
+        proc = subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", str(signing_key_path), "-n", namespace, str(feed_path)],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("ssh-keygen -Y sign timed out after 30s") from None
+    if proc.returncode != 0:
+        raise RuntimeError(f"ssh-keygen -Y sign failed: {proc.stderr.strip()}")
+
+
 def build_signed_update_feed(
     *,
     feed_url: str,
@@ -113,29 +132,11 @@ def build_signed_update_feed(
         raise ValueError(f"Refusing to write update feed into symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     feed_path = out / "feed.json"
-    sig_path = Path(f"{feed_path}.sig")
     if feed_path.is_symlink():
         raise ValueError(f"Refusing to write update feed through symlink: {feed_path}")
-    if sig_path.is_symlink():
-        raise ValueError(f"Refusing to write update feed signature through symlink: {sig_path}")
-    if (
-        str(signing_key_path).startswith("-")
-        or str(feed_path).startswith("-")
-        or not re.fullmatch(r"[A-Za-z0-9._:/@-]{1,128}", str(namespace or ""))
-    ):
-        raise ValueError("Invalid signing_key_path, feed_path, or ssh-keygen namespace")
     raw = json.dumps(feed_obj, indent=2, sort_keys=True) + "\n"
     cv.safe_write_text(feed_path, raw, mode=0o600, label="update feed")
-
-    try:
-        proc = subprocess.run(
-            ["ssh-keygen", "-Y", "sign", "-f", str(signing_key_path), "-n", namespace, str(feed_path)],
-            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
-        )
-    except subprocess.TimeoutExpired:
-        raise RuntimeError("ssh-keygen -Y sign timed out after 30s") from None
-    if proc.returncode != 0:
-        raise RuntimeError(f"ssh-keygen -Y sign failed: {proc.stderr.strip()}")
+    _sign_update_feed_file(feed_path, signing_key_path, namespace)
     return {
         "feedPath": str(feed_path),
         "signaturePath": f"{feed_path}.sig",
