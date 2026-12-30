@@ -63,6 +63,47 @@ def _has_symlink_component(base: Path, rel_path: str) -> bool:
     return False
 
 
+def _record_export_artifact(base: Path, base_resolved: Path, item: object, seen_paths: set[str]) -> tuple[str, dict]:
+    if not isinstance(item, dict):
+        raise FullExportError("Each export artifact entry must be an object")
+    domain = str(item.get("domain", "")).strip()
+    rel_path = str(item.get("path", "")).strip()
+    if domain not in REQUIRED_DOMAINS:
+        raise FullExportError(f"Unknown export domain {domain!r}")
+    if not rel_path or rel_path.startswith("/") or ".." in Path(rel_path).parts:
+        raise FullExportError(f"Unsafe export relative path {rel_path!r}")
+    if rel_path in seen_paths:
+        raise FullExportError(f"Duplicate export artifact path {rel_path!r}")
+    seen_paths.add(rel_path)
+    raw_path = base / rel_path
+    if _has_symlink_component(base, rel_path):
+        raise FullExportError(f"Symlinked export artifact is forbidden: {rel_path!r}")
+    full_path = raw_path.resolve()
+    try:
+        full_path.relative_to(base_resolved)
+    except ValueError as exc:
+        raise FullExportError(f"Export path escapes export directory: {rel_path!r}") from exc
+    if not full_path.is_file():
+        raise FullExportError(f"Exported file missing on disk: {rel_path}")
+    if domain == "vault_kv_encrypted":
+        if item.get("encrypted_to_customer_key") is not True:
+            raise FullExportError("vault_kv_encrypted artifact must set encrypted_to_customer_key=True")
+        if not rel_path.endswith(ENCRYPTED_SUFFIXES):
+            raise FullExportError(
+                f"Vault KV export {rel_path!r} must be encrypted ({', '.join(ENCRYPTED_SUFFIXES)}), never plaintext"
+            )
+    enc_flag = item.get("encrypted_to_customer_key", False)
+    if not isinstance(enc_flag, bool):
+        raise FullExportError(f"encrypted_to_customer_key must be a boolean for {rel_path!r}")
+    return domain, {
+        "domain": domain,
+        "path": rel_path,
+        "bytes": full_path.stat().st_size,
+        "sha256": _sha256_file(full_path),
+        "encrypted_to_customer_key": enc_flag,
+    }
+
+
 def build_export_manifest(
     *,
     export_dir: str | Path,
@@ -84,52 +125,11 @@ def build_export_manifest(
     seen_domains: set[str] = set()
     seen_paths: set[str] = set()
     recorded_files: list[dict] = []
-
     base_resolved = base.resolve()
     for item in artifacts:
-        if not isinstance(item, dict):
-            raise FullExportError("Each export artifact entry must be an object")
-        domain = str(item.get("domain", "")).strip()
-        rel_path = str(item.get("path", "")).strip()
-        if domain not in REQUIRED_DOMAINS:
-            raise FullExportError(f"Unknown export domain {domain!r}")
-        if not rel_path or rel_path.startswith("/") or ".." in Path(rel_path).parts:
-            raise FullExportError(f"Unsafe export relative path {rel_path!r}")
-        if rel_path in seen_paths:
-            raise FullExportError(f"Duplicate export artifact path {rel_path!r}")
-        seen_paths.add(rel_path)
-        raw_path = base / rel_path
-        if _has_symlink_component(base, rel_path):
-            raise FullExportError(f"Symlinked export artifact is forbidden: {rel_path!r}")
-        full_path = raw_path.resolve()
-        try:
-            full_path.relative_to(base_resolved)
-        except ValueError as exc:
-            raise FullExportError(f"Export path escapes export directory: {rel_path!r}") from exc
-        if not full_path.is_file():
-            raise FullExportError(f"Exported file missing on disk: {rel_path}")
-
-        if domain == "vault_kv_encrypted":
-            if item.get("encrypted_to_customer_key") is not True:
-                raise FullExportError("vault_kv_encrypted artifact must set encrypted_to_customer_key=True")
-            if not rel_path.endswith(ENCRYPTED_SUFFIXES):
-                raise FullExportError(
-                    f"Vault KV export {rel_path!r} must be encrypted ({', '.join(ENCRYPTED_SUFFIXES)}), never plaintext"
-                )
-
-        enc_flag = item.get("encrypted_to_customer_key", False)
-        if not isinstance(enc_flag, bool):
-            raise FullExportError(f"encrypted_to_customer_key must be a boolean for {rel_path!r}")
+        domain, rec = _record_export_artifact(base, base_resolved, item, seen_paths)
         seen_domains.add(domain)
-        recorded_files.append(
-            {
-                "domain": domain,
-                "path": rel_path,
-                "bytes": full_path.stat().st_size,
-                "sha256": _sha256_file(full_path),
-                "encrypted_to_customer_key": enc_flag,
-            }
-        )
+        recorded_files.append(rec)
 
     missing_domains = sorted(REQUIRED_DOMAINS - seen_domains)
     if missing_domains:
@@ -145,19 +145,17 @@ def build_export_manifest(
             raise FullExportError("Every excluded item must declare both path and reason")
         clean_exclusions.append({"path": epath, "reason": reason})
 
-    ts = _cv_utc_now_iso(now)
     manifest = {
         "schemaVersion": 1,
         "installation_id": installation_id,
-        "exported_at": ts,
+        "exported_at": _cv_utc_now_iso(now),
         "customer_key_fingerprint": customer_key_fingerprint.strip(),
         "domains_count": len(seen_domains),
         "files": sorted(recorded_files, key=lambda r: r["path"]),
         "exclusions": clean_exclusions,
     }
-    manifest_out = base / "EXPORT-MANIFEST.json"
     _cv_safe_write_text(
-        manifest_out,
+        base / "EXPORT-MANIFEST.json",
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         mode=0o600,
         label="EXPORT-MANIFEST.json",
