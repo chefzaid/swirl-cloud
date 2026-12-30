@@ -996,7 +996,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
   ));
 }
 
-function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addonData) {
+function _renderMarketplaceAppsCard(slot, mktData) {
   const mktApps = mktData.apps || [];
   const mktSearchIn = el("input", { type: "search", placeholder: "Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", style: "max-width:340px" });
   const mktGridSlot = el("div");
@@ -1033,7 +1033,9 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   mktSearchIn.addEventListener("input", paintMarketplaceGrid);
   paintMarketplaceGrid();
   slot.appendChild(cardBox(cardHeader(`One-Click Sovereign Application & Module Marketplace (${mktApps.length})`, "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades.", mktSearchIn), mktGridSlot));
+}
 
+function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
   const platMods = modData.modules || [];
   const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
   const modCatSel = el("select", { style: "max-width:170px" }, optEl("", `All Categories (${platMods.length})`), ...modCategories.map((c) => optEl(c, c)));
@@ -1108,7 +1110,11 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   modSearchIn.addEventListener("input", paintPlatformModules);
   paintPlatformModules();
   slot.appendChild(cardBox(cardHeader(`Platform Capability Catalog (${platMods.length} Sovereign Modules)`, `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).`, pageActions(modCatSel, modSearchIn)), modGridSlot));
+}
 
+function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addonData) {
+  _renderMarketplaceAppsCard(slot, mktData);
+  _renderPlatformModulesCatalogCard(slot, modData, modLive);
   const addons = addonData.addons || [];
   slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
     el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
