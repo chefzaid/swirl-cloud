@@ -77,32 +77,26 @@ EOF
   sudo systemctl restart swirl-cloud-worker-ingress-guard.service
 }
 
-configure_ufw() {
-  local cloudflare_response=""
-  local cloudflare_cidrs=()
-  local cluster_interface=""
-  local cidr interface
-  local untrusted_interfaces=()
-  local blocked_interfaces=()
-
-  ensure_packages ufw
-
+_resolve_ufw_cluster_interface() {
+  local out_var="$1" resolved_iface=""
   if private_node_policy; then
-    cluster_interface="$(ip -4 route get "$CONTROL_PLANE_IP" 2>/dev/null | \
+    resolved_iface="$(ip -4 route get "$CONTROL_PLANE_IP" 2>/dev/null | \
       awk '{for (i=1; i<=NF; i++) if ($i == "dev") {print $(i+1); exit}}')"
-    [[ -n "$cluster_interface" ]] || err "Unable to determine the private interface used to reach $CONTROL_PLANE_IP"
-    [[ "$cluster_interface" == "tailscale0" ]] || [[ ! "$cluster_interface" =~ ^(lo|docker|br-|cni|flannel|veth) ]] || \
-      err "Route to the control plane uses unsupported virtual interface $cluster_interface"
+    [[ -n "$resolved_iface" ]] || err "Unable to determine the private interface used to reach $CONTROL_PLANE_IP"
+    [[ "$resolved_iface" == "tailscale0" ]] || [[ ! "$resolved_iface" =~ ^(lo|docker|br-|cni|flannel|veth) ]] || \
+      err "Route to the control plane uses unsupported virtual interface $resolved_iface"
   elif [[ -n "$K3S_NODE_NETWORK_CIDR" ]]; then
-    cluster_interface="$(detect_control_plane_cluster_interface || true)"
-    [[ -n "$cluster_interface" ]] || \
+    resolved_iface="$(detect_control_plane_cluster_interface || true)"
+    [[ -n "$resolved_iface" ]] || \
       err "Unable to find a private control-plane interface within $K3S_NODE_NETWORK_CIDR"
   fi
-
   if [[ -n "$K3S_NODE_NETWORK_CIDR" ]] && ! trusted_private_cidr "$K3S_NODE_NETWORK_CIDR"; then
     err "K3S_NODE_NETWORK_CIDR must be RFC1918 or Tailscale 100.64.0.0/10: $K3S_NODE_NETWORK_CIDR"
   fi
+  printf -v "$out_var" '%s' "$resolved_iface"
+}
 
+_resolve_cloudflare_proxy_policy() {
   if [[ "$NODE_ROLE" == "control-plane" ]] && ! private_node_policy; then
     if [[ "$SERVER_EXPOSURE" == "local" ]]; then
       CLOUDFLARE_PROXY_ONLY=false
@@ -118,28 +112,13 @@ configure_ufw() {
     # Workers and additional private control planes do not terminate public ingress.
     CLOUDFLARE_PROXY_ONLY=false
   fi
+}
 
-  # Fetch the allowlist before resetting UFW so an API failure cannot leave the
-  # firewall disabled.
-  if [[ "$NODE_ROLE" == "control-plane" && "$CLOUDFLARE_PROXY_ONLY" == "true" ]]; then
-    ensure_packages ca-certificates curl jq
-    cloudflare_response="$(curl -fsS --connect-timeout 15 --max-time 30 https://api.cloudflare.com/client/v4/ips)" || err "Unable to download Cloudflare proxy networks"
-    jq -e '.success == true and ((.result.ipv4_cidrs | length) + (.result.ipv6_cidrs | length) > 0)' \
-      <<< "$cloudflare_response" >/dev/null || err "Cloudflare returned an invalid proxy network list"
-    mapfile -t cloudflare_cidrs < <(jq -r '.result.ipv4_cidrs[], .result.ipv6_cidrs[]' <<< "$cloudflare_response")
-  fi
-
-  info "Configuring UFW baseline..."
-  sudo sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw
-  if sudo grep -q '^IPV6=' /etc/default/ufw; then
-    sudo sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
-  else
-    printf 'IPV6=yes\n' | sudo tee -a /etc/default/ufw >/dev/null
-  fi
-  sudo ufw --force reset >/dev/null
-  sudo ufw default deny incoming >/dev/null
-  sudo ufw default allow outgoing >/dev/null
-  sudo ufw logging medium >/dev/null
+_apply_ufw_ingress_rules() {
+  local cluster_interface="$1"
+  shift
+  local cidr interface
+  local untrusted_interfaces=()
 
   info "Allowing required inbound ports..."
   if [[ "$NODE_ROLE" == "control-plane" ]] && ! private_node_policy; then
@@ -147,7 +126,7 @@ configure_ufw() {
     sudo ufw allow "$HARDENED_SSH_PORT/tcp" >/dev/null
     if [[ "$CLOUDFLARE_PROXY_ONLY" == "true" ]]; then
       info "Restricting ports 80/443 to Cloudflare proxy networks..."
-      for cidr in "${cloudflare_cidrs[@]}"; do
+      for cidr in "$@"; do
         sudo ufw allow from "$cidr" to any port 80 proto tcp comment 'Cloudflare proxy' >/dev/null
         sudo ufw allow from "$cidr" to any port 443 proto tcp comment 'Cloudflare proxy' >/dev/null
       done
@@ -176,6 +155,10 @@ configure_ufw() {
       blocked_interfaces+=("$interface")
     done
   fi
+}
+
+_apply_ufw_cluster_network_rules() {
+  local cluster_interface="$1"
   if [[ -n "$K3S_NODE_NETWORK_CIDR" ]]; then
     if [[ "$NODE_ROLE" == "control-plane" ]]; then
       info "Restricting the K3s API, embedded etcd, Flannel, and kubelet traffic to $K3S_NODE_NETWORK_CIDR on $cluster_interface..."
@@ -202,6 +185,42 @@ configure_ufw() {
     # local-network rule when workers join.
     warn "K3S_NODE_NETWORK_CIDR is unset; the K3s API and peer ports are not exposed publicly."
   fi
+}
+
+configure_ufw() {
+  local cloudflare_response=""
+  local cloudflare_cidrs=()
+  local cluster_interface=""
+  local blocked_interfaces=()
+
+  ensure_packages ufw
+  _resolve_ufw_cluster_interface cluster_interface
+  _resolve_cloudflare_proxy_policy
+
+  # Fetch the allowlist before resetting UFW so an API failure cannot leave the
+  # firewall disabled.
+  if [[ "$NODE_ROLE" == "control-plane" && "$CLOUDFLARE_PROXY_ONLY" == "true" ]]; then
+    ensure_packages ca-certificates curl jq
+    cloudflare_response="$(curl -fsS --connect-timeout 15 --max-time 30 https://api.cloudflare.com/client/v4/ips)" || err "Unable to download Cloudflare proxy networks"
+    jq -e '.success == true and ((.result.ipv4_cidrs | length) + (.result.ipv6_cidrs | length) > 0)' \
+      <<< "$cloudflare_response" >/dev/null || err "Cloudflare returned an invalid proxy network list"
+    mapfile -t cloudflare_cidrs < <(jq -r '.result.ipv4_cidrs[], .result.ipv6_cidrs[]' <<< "$cloudflare_response")
+  fi
+
+  info "Configuring UFW baseline..."
+  sudo sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw
+  if sudo grep -q '^IPV6=' /etc/default/ufw; then
+    sudo sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
+  else
+    printf 'IPV6=yes\n' | sudo tee -a /etc/default/ufw >/dev/null
+  fi
+  sudo ufw --force reset >/dev/null
+  sudo ufw default deny incoming >/dev/null
+  sudo ufw default allow outgoing >/dev/null
+  sudo ufw logging medium >/dev/null
+
+  _apply_ufw_ingress_rules "$cluster_interface" "${cloudflare_cidrs[@]}"
+  _apply_ufw_cluster_network_rules "$cluster_interface"
 
   if ip link show cni0 >/dev/null 2>&1; then
     sudo ufw allow in on cni0 >/dev/null
