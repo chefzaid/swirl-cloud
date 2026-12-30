@@ -1415,6 +1415,52 @@ async function openConsoleStatusModal() {
   }
 }
 
+function _renderRouteTraceHttpsGradeSlot(host) {
+  const secSlot = el("div", { style: "margin-bottom:12px" });
+  secSlot.appendChild(btnSm(`Run Live HTTPS & Security-Headers Grade on ${host}`, async () => {
+    secSlot.textContent = `Probing live TLS & security headers on https://${host}/…`;
+    try {
+      const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}`);
+      secSlot.textContent = "";
+      if (!chk.available) {
+        secSlot.appendChild(callout(`Live HTTPS probe failed: ${chk.error || "unreachable"}`, "warn"));
+        return;
+      }
+      const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
+      secSlot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px" },
+        el("span", { class: `pill ${gCls}`, text: `Security Grade: ${chk.grade}` }),
+        cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`),
+      ));
+      secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
+        cellMono(h.header, true),
+        cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
+        el("span", { class: "mono", style: "font-size:11.5px", text: h.value || "—" }),
+      ])));
+    } catch (e) {
+      secSlot.textContent = "";
+      secSlot.appendChild(renderActionableError(e));
+    }
+  }, "btn btn-sm btn-primary"));
+  return secSlot;
+}
+
+function _renderRouteTraceBlastRadiusSlot(namespace, serviceName) {
+  const brSlot = el("div", { style: "margin-bottom:10px" });
+  brSlot.appendChild(btnSm(`Analyze Blast Radius (${namespace}/${serviceName || "all"})`, async () => {
+    brSlot.textContent = "Computing blast-radius impact across Ingresses, Workloads, PVCs, and Argo CD…";
+    try {
+      const br = await apiGet(`/v1/live/topology/blast-radius?namespace=${encodeURIComponent(namespace)}&service=${encodeURIComponent(serviceName || "")}`);
+      const smB = br.summary || {};
+      brSlot.textContent = "";
+      brSlot.appendChild(el("div", { class: `callout ${br.blastTier === "critical-edge" || br.blastTier === "critical-platform" ? "warn" : "info"}`, text: `Blast Tier: ${br.blastTier} · ${smB.exposedHostsCount || 0} public host(s) · ${smB.workloadsCount || 0} workload(s) · ${smB.pvcsCount || 0} PVC(s) · Argo CD: ${(br.argocdApplications || []).join(", ") || "none"}` }));
+    } catch (e) {
+      brSlot.textContent = "";
+      brSlot.appendChild(renderActionableError(e));
+    }
+  }));
+  return brSlot;
+}
+
 async function openLiveRouteTraceModal(namespace, host, serviceName) {
   const holder = cardSub(`Tracing live serving path for ${host || serviceName} in ${namespace}…`);
   openModal(`Live End-to-End Route Trace — ${host || serviceName}`, holder, [
@@ -1442,49 +1488,9 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
         cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
       ]))));
     }
-    if (tr.host) {
-      const secSlot = el("div", { style: "margin-bottom:12px" });
-      secSlot.appendChild(btnSm(`Run Live HTTPS & Security-Headers Grade on ${tr.host}`, async () => {
-          secSlot.textContent = `Probing live TLS & security headers on https://${tr.host}/…`;
-          try {
-            const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(tr.host)}`);
-            secSlot.textContent = "";
-            if (!chk.available) {
-              secSlot.appendChild(callout(`Live HTTPS probe failed: ${chk.error || "unreachable"}`, "warn"));
-              return;
-            }
-            const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
-            secSlot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px" },
-              el("span", { class: `pill ${gCls}`, text: `Security Grade: ${chk.grade}` }),
-              cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`),
-            ));
-            secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
-              cellMono(h.header, true),
-              cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
-              el("span", { class: "mono", style: "font-size:11.5px", text: h.value || "—" }),
-            ])));
-          } catch (e) {
-            secSlot.textContent = "";
-            secSlot.appendChild(renderActionableError(e));
-          }
-        }, "btn btn-sm btn-primary"));
-      holder.appendChild(secSlot);
-    }
+    if (tr.host) holder.appendChild(_renderRouteTraceHttpsGradeSlot(tr.host));
     holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `5. Backing Pods in ${namespace} (${pods.length})` }));
-    const brSlot = el("div", { style: "margin-bottom:10px" });
-    brSlot.appendChild(btnSm(`Analyze Blast Radius (${namespace}/${serviceName || "all"})`, async () => {
-        brSlot.textContent = "Computing blast-radius impact across Ingresses, Workloads, PVCs, and Argo CD…";
-        try {
-          const br = await apiGet(`/v1/live/topology/blast-radius?namespace=${encodeURIComponent(namespace)}&service=${encodeURIComponent(serviceName || "")}`);
-          const smB = br.summary || {};
-          brSlot.textContent = "";
-          brSlot.appendChild(el("div", { class: `callout ${br.blastTier === "critical-edge" || br.blastTier === "critical-platform" ? "warn" : "info"}`, text: `Blast Tier: ${br.blastTier} · ${smB.exposedHostsCount || 0} public host(s) · ${smB.workloadsCount || 0} workload(s) · ${smB.pvcsCount || 0} PVC(s) · Argo CD: ${(br.argocdApplications || []).join(", ") || "none"}` }));
-        } catch (e) {
-          brSlot.textContent = "";
-          brSlot.appendChild(renderActionableError(e));
-        }
-      }));
-    holder.appendChild(brSlot);
+    holder.appendChild(_renderRouteTraceBlastRadiusSlot(namespace, serviceName));
     holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
       cellMono(p.name, true),
       cellPill(p.ready ? "Ready" : p.phase, p.ready ? "ok" : "warn"),
