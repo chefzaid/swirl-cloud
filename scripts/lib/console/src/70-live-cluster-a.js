@@ -47,31 +47,32 @@ function _openNonProdSleepWakeModal() {
   ]);
 }
 
+function _renderApps360EnvCell(cell) {
+  if (!cell) return el("span", { style: "color:var(--muted)", text: "—" });
+  const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
+  const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
+  return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
+    el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
+      el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}` }),
+      el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
+    ),
+    tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: tagsTxt }) : null,
+    el("div", { style: "display:flex;gap:4px;margin-top:2px" },
+      btnSm("Timeline", () => openLiveAppTimelineModal(cell.appName)),
+      btnSm("Sync", async () => {
+        try {
+          await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(cell.appName)}/sync`, { sync: true });
+          toast(`Triggered live Argo CD sync on ${cell.appName}`, "ok");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }),
+    ),
+  );
+}
+
 function _renderApps360EnvMatrix(slot, envMat) {
   if (!envMat || !envMat.available || !(envMat.families || []).length) return;
   const ms = envMat.summary || {};
-  const renderEnvCell = (cell) => {
-    if (!cell) return el("span", { style: "color:var(--muted)", text: "—" });
-    const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
-    const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
-    return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
-      el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
-        el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}` }),
-        el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
-      ),
-      tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: tagsTxt }) : null,
-      el("div", { style: "display:flex;gap:4px;margin-top:2px" },
-        btnSm("Timeline", () => openLiveAppTimelineModal(cell.appName)),
-        btnSm("Sync", async () => {
-          try {
-            await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(cell.appName)}/sync`, { sync: true });
-            toast(`Triggered live Argo CD sync on ${cell.appName}`, "ok");
-            renderView();
-          } catch (e) { toast(e.message, "err"); }
-        }),
-      ),
-    );
-  };
   slot.appendChild(cardMb(
     cardHeader(
       `Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`,
@@ -100,7 +101,7 @@ function _renderApps360EnvMatrix(slot, envMat) {
       const pillCls = f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted");
       const parityLbl = f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env");
       return [
-        cellMono(f.family, true), renderEnvCell(e.int), renderEnvCell(e.uat), renderEnvCell(e.prod), renderEnvCell(e.corp),
+        cellMono(f.family, true), _renderApps360EnvCell(e.int), _renderApps360EnvCell(e.uat), _renderApps360EnvCell(e.prod), _renderApps360EnvCell(e.corp),
         el("div", { style: "display:flex;flex-direction:column;gap:4px" },
           el("span", { class: `pill ${pillCls}`, text: parityLbl }),
           ...(f.driftReasons || []).slice(0, 2).map((r) => el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r })),
