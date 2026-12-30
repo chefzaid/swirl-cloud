@@ -574,6 +574,35 @@ function renderInlineMarkdown(text, currentSection = "", allowLinks = true) {
   return frag;
 }
 
+function _consumeMarkdownFencedCode(wrap, lines, startIdx) {
+  const lang = lines[startIdx].slice(3).trim() || "snippet";
+  const buf = [];
+  let i = startIdx + 1;
+  while (i < lines.length && !lines[i].startsWith("```")) {
+    buf.push(lines[i]);
+    i += 1;
+  }
+  const codeTxt = buf.join("\n");
+  wrap.appendChild(el("div", { class: "code-header" },
+    el("span", { class: "mono", style: "color:var(--muted)", text: lang }),
+    btnSm(t("copy"), () => copyText(codeTxt)),
+  ));
+  wrap.appendChild(codeBox(codeTxt));
+  return i + 1;
+}
+
+function _consumeMarkdownTable(wrap, lines, startIdx, currentSection) {
+  const headers = lines[startIdx].split("|").slice(1, -1).map((s) => s.trim());
+  let i = startIdx + 2;
+  const rows = [];
+  while (i < lines.length && lines[i].startsWith("|")) {
+    rows.push(lines[i].split("|").slice(1, -1).map((s) => renderInlineMarkdown(s.trim(), currentSection)));
+    i += 1;
+  }
+  wrap.appendChild(buildTable(headers, rows));
+  return i;
+}
+
 function renderSafeMarkdown(md, currentSection = "") {
   const wrap = el("div", { class: "docs-article" });
   const lines = String(md || "").split("\n");
@@ -581,20 +610,7 @@ function renderSafeMarkdown(md, currentSection = "") {
   while (i < lines.length) {
     const line = lines[i];
     if (line.startsWith("```")) {
-      const lang = line.slice(3).trim() || "snippet";
-      const buf = [];
-      i += 1;
-      while (i < lines.length && !lines[i].startsWith("```")) {
-        buf.push(lines[i]);
-        i += 1;
-      }
-      const codeTxt = buf.join("\n");
-      wrap.appendChild(el("div", { class: "code-header" },
-        el("span", { class: "mono", style: "color:var(--muted)", text: lang }),
-        btnSm(t("copy"), () => copyText(codeTxt)),
-      ));
-      wrap.appendChild(codeBox(codeTxt));
-      i += 1;
+      i = _consumeMarkdownFencedCode(wrap, lines, i);
       continue;
     }
     if (line.trim() === "---") {
@@ -602,21 +618,10 @@ function renderSafeMarkdown(md, currentSection = "") {
       i += 1;
       continue;
     }
-    if (line.startsWith("#### ")) {
-      const heading = line.slice(5).trim();
-      wrap.appendChild(el("h4", { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
-      i += 1;
-      continue;
-    }
-    if (line.startsWith("### ")) {
-      const heading = line.slice(4).trim();
-      wrap.appendChild(el("h3", { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
-      i += 1;
-      continue;
-    }
-    if (line.startsWith("## ")) {
-      const heading = line.slice(3).trim();
-      wrap.appendChild(el("h2", { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
+    const hMatch = line.match(/^(#{2,4})\s+(.*)$/);
+    if (hMatch) {
+      const heading = hMatch[2].trim();
+      wrap.appendChild(el(`h${hMatch[1].length}`, { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
       i += 1;
       continue;
     }
@@ -641,14 +646,7 @@ function renderSafeMarkdown(md, currentSection = "") {
       continue;
     }
     if (line.startsWith("| ") && i + 1 < lines.length && lines[i + 1].startsWith("| ---")) {
-      const headers = line.split("|").slice(1, -1).map((s) => s.trim());
-      i += 2;
-      const rows = [];
-      while (i < lines.length && lines[i].startsWith("|")) {
-        rows.push(lines[i].split("|").slice(1, -1).map((s) => renderInlineMarkdown(s.trim(), currentSection)));
-        i += 1;
-      }
-      wrap.appendChild(buildTable(headers, rows));
+      i = _consumeMarkdownTable(wrap, lines, i, currentSection);
       continue;
     }
     if (line.startsWith("- ") || line.startsWith("* ")) {
