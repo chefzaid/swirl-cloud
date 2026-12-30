@@ -1052,6 +1052,103 @@ function renderScopeSelectors() {
   });
 }
 
+function _mountTopbarPulsePills(pill, badge) {
+  if (!pill || !pill.parentNode || document.getElementById("live-pulse-pill")) return;
+  const pulseBtn = el("button", {
+    id: "live-pulse-pill",
+    class: "pill pill-ok",
+    type: "button",
+    style: "cursor:pointer;border:none;font-size:11.5px",
+    text: "Cluster: Checking…",
+    onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); },
+  });
+  const rttBtn = el("button", {
+    id: "live-rtt-pill",
+    class: "pill pill-info",
+    type: "button",
+    style: "cursor:pointer;border:none;font-size:11.5px",
+    title: "Click to open 6-Backend Live Latency Benchmark",
+    text: "Backends: …",
+    onclick: () => openBackendLatencyModal(),
+  });
+  pill.parentNode.insertBefore(pulseBtn, badge);
+  pill.parentNode.insertBefore(rttBtn, badge);
+  const updatePulse = async () => {
+    try {
+      const [al, a3, lat] = await Promise.all([
+        apiGet("/v1/live/alerts").catch(() => null),
+        apiGet("/v1/live/apps").catch(() => null),
+        apiGet("/v1/live/status/latency").catch(() => null),
+      ]);
+      const firing = (al && al.available && al.summary && al.summary.firing) || 0;
+      const crit = (al && al.available && al.summary && al.summary.critical) || 0;
+      const hApps = (a3 && a3.available && a3.summary && a3.summary.healthyApps) || 0;
+      const tApps = (a3 && a3.available && a3.summary && a3.summary.totalApps) || 0;
+      state._pulseFiring = firing > 0;
+      if (crit > 0) {
+        pulseBtn.className = "pill pill-err";
+        pulseBtn.textContent = `${crit} Critical · ${firing} Firing`;
+      } else if (firing > 0) {
+        pulseBtn.className = "pill pill-warn";
+        pulseBtn.textContent = `${firing} Firing Alert${firing === 1 ? "" : "s"}`;
+      } else {
+        pulseBtn.className = "pill pill-ok";
+        pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
+      }
+      if (lat && lat.available && lat.summary) {
+        const okB = lat.summary.backendsHealthy ?? lat.summary.healthyCount ?? 0;
+        const totB = lat.summary.backendsConfigured ?? lat.summary.probedCount ?? 0;
+        const avgMs = lat.summary.avgRttMs ?? 0;
+        rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
+        rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
+        const tip = (lat.backends || []).map((b) => `${b.backend}: ${b.healthy ? "OK" : "ERR"} (${b.rttMs ?? "—"}ms)`).join(" · ");
+        if (tip) rttBtn.title = `6-Backend Live RTT — ${tip}`;
+      } else {
+        rttBtn.className = "pill pill-muted";
+        rttBtn.textContent = "Backends";
+      }
+    } catch (_) {
+      pulseBtn.textContent = "Live K8s";
+    }
+  };
+  updatePulse();
+  if (!state._pulseInterval) {
+    state._pulseInterval = setInterval(updatePulse, 60_000);
+  }
+}
+
+function _renderTopbarModeBanner(driver, liveK8s) {
+  const banner = document.getElementById("mode-banner");
+  banner.textContent = "";
+  if (state.bannerDismissed) {
+    banner.classList.add("hidden");
+    return;
+  }
+  const liveVault = Boolean(state.me && state.me.live_vault);
+  const liveKc = Boolean(state.me && state.me.live_keycloak);
+  const liveGl = Boolean(state.me && state.me.live_gitlab);
+  const liveList = [
+    liveK8s ? "K3s/Argo CD/Longhorn" : null,
+    liveVault ? "Vault KV (Write-Only)" : null,
+    liveKc ? "Keycloak IAM" : null,
+    liveGl ? "GitLab MRs" : null,
+  ].filter(Boolean);
+  banner.className = `mode-banner ${(driver === "kubectl" || liveList.length) ? "live" : "sandbox"}`;
+  const bTitle = driver === "kubectl"
+    ? t("modeLiveTitle")
+    : (liveList.length ? `Live Platform Control Connected (${liveList.join(" · ")}) · Cozystack IaaS in Sandbox` : t("modeSandboxTitle"));
+  const bBody = driver === "kubectl"
+    ? t("modeLiveBody")
+    : (liveList.length
+      ? "Workloads, pod logs, rollout restart, non-prod sleep/wake, Argo CD sync/rollback, Longhorn backups/sandbox restore, Vault write-only secrets, Keycloak IAM/JML, GitLab MRs, and Compliance/Metering run LIVE on this cluster. Bare-metal VM/VPC/CNPG IaaS provisioning stays in Sandbox until Cozystack/KubeVirt nodes are enrolled."
+      : t("modeSandboxBody"));
+  banner.appendChild(el("div", { class: "mode-banner-body" },
+    el("div", { class: "mode-banner-title", text: bTitle }),
+    el("div", { text: bBody }),
+  ));
+  banner.appendChild(pageActions(liveK8s ? btnSm("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary") : null, liveKc ? btnSm("People & IAM", () => navigate("live-iam")) : null, btnSm("?", () => openHelpDrawer("overview")), el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.bannerDismissed = true; renderTopbarMeta(); } })));
+}
+
 function renderTopbarMeta() {
   document.getElementById("brand-sub").textContent = t("subtitle");
   document.getElementById("cmd-trigger-label").textContent = t("cmdTrigger");
@@ -1069,105 +1166,10 @@ function renderTopbarMeta() {
   ));
 
   const badge = document.getElementById("session-badge");
-  if (state.me) {
-    badge.textContent = `${state.me.actor} (${state.me.role})`;
-  } else {
-    badge.textContent = "Guest / API key";
-  }
+  badge.textContent = state.me ? `${state.me.actor} (${state.me.role})` : "Guest / API key";
 
-  if (liveK8s && pill && pill.parentNode && !document.getElementById("live-pulse-pill")) {
-    const pulseBtn = el("button", {
-      id: "live-pulse-pill",
-      class: "pill pill-ok",
-      type: "button",
-      style: "cursor:pointer;border:none;font-size:11.5px",
-      text: "Cluster: Checking…",
-      onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); },
-    });
-    const rttBtn = el("button", {
-      id: "live-rtt-pill",
-      class: "pill pill-info",
-      type: "button",
-      style: "cursor:pointer;border:none;font-size:11.5px",
-      title: "Click to open 6-Backend Live Latency Benchmark",
-      text: "Backends: …",
-      onclick: () => openBackendLatencyModal(),
-    });
-    pill.parentNode.insertBefore(pulseBtn, badge);
-    pill.parentNode.insertBefore(rttBtn, badge);
-    const updatePulse = async () => {
-      try {
-        const [al, a3, lat] = await Promise.all([
-          apiGet("/v1/live/alerts").catch(() => null),
-          apiGet("/v1/live/apps").catch(() => null),
-          apiGet("/v1/live/status/latency").catch(() => null),
-        ]);
-        const firing = (al && al.available && al.summary && al.summary.firing) || 0;
-        const crit = (al && al.available && al.summary && al.summary.critical) || 0;
-        const hApps = (a3 && a3.available && a3.summary && a3.summary.healthyApps) || 0;
-        const tApps = (a3 && a3.available && a3.summary && a3.summary.totalApps) || 0;
-        state._pulseFiring = firing > 0;
-        if (crit > 0) {
-          pulseBtn.className = "pill pill-err";
-          pulseBtn.textContent = `${crit} Critical · ${firing} Firing`;
-        } else if (firing > 0) {
-          pulseBtn.className = "pill pill-warn";
-          pulseBtn.textContent = `${firing} Firing Alert${firing === 1 ? "" : "s"}`;
-        } else {
-          pulseBtn.className = "pill pill-ok";
-          pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
-        }
-        if (lat && lat.available && lat.summary) {
-          const okB = lat.summary.backendsHealthy ?? lat.summary.healthyCount ?? 0;
-          const totB = lat.summary.backendsConfigured ?? lat.summary.probedCount ?? 0;
-          const avgMs = lat.summary.avgRttMs ?? 0;
-          rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
-          rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
-          const tip = (lat.backends || []).map((b) => `${b.backend}: ${b.healthy ? "OK" : "ERR"} (${b.rttMs ?? "—"}ms)`).join(" · ");
-          if (tip) rttBtn.title = `6-Backend Live RTT — ${tip}`;
-        } else {
-          rttBtn.className = "pill pill-muted";
-          rttBtn.textContent = "Backends";
-        }
-      } catch (_) {
-        pulseBtn.textContent = "Live K8s";
-      }
-    };
-    updatePulse();
-    if (!state._pulseInterval) {
-      state._pulseInterval = setInterval(updatePulse, 60_000);
-    }
-  }
-
-  const banner = document.getElementById("mode-banner");
-  banner.textContent = "";
-  if (state.bannerDismissed) {
-    banner.classList.add("hidden");
-  } else {
-    const liveVault = Boolean(state.me && state.me.live_vault);
-    const liveKc = Boolean(state.me && state.me.live_keycloak);
-    const liveGl = Boolean(state.me && state.me.live_gitlab);
-    const liveList = [
-      liveK8s ? "K3s/Argo CD/Longhorn" : null,
-      liveVault ? "Vault KV (Write-Only)" : null,
-      liveKc ? "Keycloak IAM" : null,
-      liveGl ? "GitLab MRs" : null,
-    ].filter(Boolean);
-    banner.className = `mode-banner ${(driver === "kubectl" || liveList.length) ? "live" : "sandbox"}`;
-    const bTitle = driver === "kubectl"
-      ? t("modeLiveTitle")
-      : (liveList.length ? `Live Platform Control Connected (${liveList.join(" · ")}) · Cozystack IaaS in Sandbox` : t("modeSandboxTitle"));
-    const bBody = driver === "kubectl"
-      ? t("modeLiveBody")
-      : (liveList.length
-        ? "Workloads, pod logs, rollout restart, non-prod sleep/wake, Argo CD sync/rollback, Longhorn backups/sandbox restore, Vault write-only secrets, Keycloak IAM/JML, GitLab MRs, and Compliance/Metering run LIVE on this cluster. Bare-metal VM/VPC/CNPG IaaS provisioning stays in Sandbox until Cozystack/KubeVirt nodes are enrolled."
-        : t("modeSandboxBody"));
-    banner.appendChild(el("div", { class: "mode-banner-body" },
-      el("div", { class: "mode-banner-title", text: bTitle }),
-      el("div", { text: bBody }),
-    ));
-    banner.appendChild(pageActions(liveK8s ? btnSm("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary") : null, liveKc ? btnSm("People & IAM", () => navigate("live-iam")) : null, btnSm("?", () => openHelpDrawer("overview")), el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.bannerDismissed = true; renderTopbarMeta(); } })));
-  }
+  if (liveK8s) _mountTopbarPulsePills(pill, badge);
+  _renderTopbarModeBanner(driver, liveK8s);
 }
 
 /* ---------- Project Directory Modal ---------- */
