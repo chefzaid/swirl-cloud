@@ -228,27 +228,14 @@ def _select_volume_sizes(extra_disks_gib: list[int], vol_sizes: list[dict]) -> l
     return chosen
 
 
-def render_kubevirt_migration_manifests(
+def _build_vddk_source(
     vm: dict,
-    mapped_size: dict,
-    extra_vols: list[dict],
     *,
-    namespace: str,
-    vcenter_url: str | None = None,
-    vcenter_secret_ref: str | None = None,
-    vcenter_thumbprint: str | None = None,
-    storage_class: str = "longhorn",
-) -> list[dict]:
-    """Render CDI DataVolume(s) + KubeVirt VirtualMachine tailored for Linux or Windows guests."""
-    if not NS_RE.fullmatch(str(namespace or "")):
-        raise VmwareImportError(f"Invalid Kubernetes namespace {namespace!r}")
-    is_win = vm["os_family"] == "windows"
-    slug = vm["slug"]
-    root_gib = max(vm["disks_gib"][0], int(mapped_size["rootDiskGiB"]))
-
-    vddk_src: dict = {
-        "backingFile": f"[{vm['network']}] {vm['name']}/{vm['name']}.vmdk",
-    }
+    vcenter_url: str | None,
+    vcenter_secret_ref: str | None,
+    vcenter_thumbprint: str | None,
+) -> dict:
+    vddk_src: dict = {"backingFile": f"[{vm['network']}] {vm['name']}/{vm['name']}.vmdk"}
     if vcenter_url:
         raw_vc = str(vcenter_url).strip()
         parsed_vc = urlparse(raw_vc)
@@ -267,7 +254,45 @@ def render_kubevirt_migration_manifests(
         vddk_src["thumbprint"] = str(vcenter_thumbprint)
     if vm.get("uuid"):
         vddk_src["uuid"] = str(vm["uuid"])
+    return vddk_src
 
+
+def _build_cdi_datavolume(name: str, namespace: str, labels: dict, source: dict, size_gib: int, storage_class: str) -> dict:
+    return {
+        "apiVersion": "cdi.kubevirt.io/v1beta1",
+        "kind": "DataVolume",
+        "metadata": {"name": name, "namespace": namespace, "labels": dict(labels)},
+        "spec": {
+            "source": source,
+            "storage": {
+                "accessModes": ["ReadWriteOnce"],
+                "resources": {"requests": {"storage": f"{size_gib}Gi"}},
+                "storageClassName": storage_class,
+            },
+        },
+    }
+
+
+def render_kubevirt_migration_manifests(
+    vm: dict,
+    mapped_size: dict,
+    extra_vols: list[dict],
+    *,
+    namespace: str,
+    vcenter_url: str | None = None,
+    vcenter_secret_ref: str | None = None,
+    vcenter_thumbprint: str | None = None,
+    storage_class: str = "longhorn",
+) -> list[dict]:
+    """Render CDI DataVolume(s) + KubeVirt VirtualMachine tailored for Linux or Windows guests."""
+    if not NS_RE.fullmatch(str(namespace or "")):
+        raise VmwareImportError(f"Invalid Kubernetes namespace {namespace!r}")
+    is_win = vm["os_family"] == "windows"
+    slug = vm["slug"]
+    root_gib = max(vm["disks_gib"][0], int(mapped_size["rootDiskGiB"]))
+    vddk_src = _build_vddk_source(
+        vm, vcenter_url=vcenter_url, vcenter_secret_ref=vcenter_secret_ref, vcenter_thumbprint=vcenter_thumbprint,
+    )
     managed_labels = {
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
         "swirl.cloud/migrated-from": "vmware-vsphere",
@@ -275,51 +300,19 @@ def render_kubevirt_migration_manifests(
     }
 
     docs: list[dict] = [
-        {
-            "apiVersion": "cdi.kubevirt.io/v1beta1",
-            "kind": "DataVolume",
-            "metadata": {
-                "name": f"{slug}-root",
-                "namespace": namespace,
-                "labels": dict(managed_labels),
-            },
-            "spec": {
-                "source": {"vddk": vddk_src},
-                "storage": {
-                    "accessModes": ["ReadWriteOnce"],
-                    "resources": {"requests": {"storage": f"{root_gib}Gi"}},
-                    "storageClassName": storage_class,
-                },
-            },
-        }
+        _build_cdi_datavolume(f"{slug}-root", namespace, managed_labels, {"vddk": vddk_src}, root_gib, storage_class),
     ]
-
     disks: list[dict] = [{"name": "rootdisk", "disk": {"bus": "virtio"}, "bootOrder": 1}]
     volumes: list[dict] = [{"name": "rootdisk", "dataVolume": {"name": f"{slug}-root"}}]
 
     for idx, ev in enumerate(extra_vols, start=1):
         dv_name = f"{slug}-data-{idx}"
-        docs.append({
-            "apiVersion": "cdi.kubevirt.io/v1beta1",
-            "kind": "DataVolume",
-            "metadata": {"name": dv_name, "namespace": namespace, "labels": dict(managed_labels)},
-            "spec": {
-                "source": {"blank": {}},
-                "storage": {
-                    "accessModes": ["ReadWriteOnce"],
-                    "resources": {"requests": {"storage": f"{ev['requestedGiB']}Gi"}},
-                    "storageClassName": storage_class,
-                },
-            },
-        })
+        docs.append(_build_cdi_datavolume(dv_name, namespace, managed_labels, {"blank": {}}, ev["requestedGiB"], storage_class))
         disks.append({"name": f"datadisk-{idx}", "disk": {"bus": "virtio"}})
         volumes.append({"name": f"datadisk-{idx}", "dataVolume": {"name": dv_name}})
 
     features: dict = {"acpi": {}}
-    devices: dict = {
-        "disks": disks,
-        "interfaces": [{"name": "default", "masquerade": {}}],
-    }
+    devices: dict = {"disks": disks, "interfaces": [{"name": "default", "masquerade": {}}]}
     firmware: dict = {}
 
     if is_win:
@@ -353,10 +346,7 @@ def render_kubevirt_migration_manifests(
         "metadata": {
             "name": slug,
             "namespace": namespace,
-            "labels": {
-                **managed_labels,
-                "swirl.cloud/size": mapped_size["name"],
-            },
+            "labels": {**managed_labels, "swirl.cloud/size": mapped_size["name"]},
         },
         "spec": {
             "running": False,  # Start after rehearsal verification & virt-v2v cut-over
