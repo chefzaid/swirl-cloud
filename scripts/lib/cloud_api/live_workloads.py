@@ -1067,350 +1067,286 @@ def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
+def _net_services_audit(ctx, self, parsed):
     k8s_client = ctx.k8s_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
-    ROOT = ctx.root_dir
-    if parsed.path == "/v1/live/services/audit" and method == "GET":
-        svc_r = k8s_client.list_services() if k8s_client.available else {"available": False, "services": []}
-        if not svc_r.get("available"):
-            return self._send(200, {"available": False, "summary": {}, "deadIngressBackends": [], "unhealthyServices": [], "exposedServices": []})
-        rt_r = k8s_client.list_ingresses_and_certs()
-        svcs_all = svc_r.get("services") or []
-        svc_idx = {(s["namespace"], s["name"]): s for s in svcs_all}
-        dead_backends = []
-        for ing in (rt_r.get("ingresses") or []):
-            i_ns = str(ing.get("namespace") or "")
-            for r in (ing.get("routes") or []):
-                b_svc = str(r.get("service") or "")
-                if not b_svc:
-                    continue
-                s_obj = svc_idx.get((i_ns, b_svc))
-                if s_obj is None:
-                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": "service-not-found"})
-                elif not s_obj.get("healthy"):
-                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": f"zero-ready-endpoints (notReady={s_obj.get('notReadyEndpoints', 0)})"})
-        unhealthy_svcs = [s for s in svcs_all if not s.get("healthy")]
-        not_ready_svcs = [s for s in svcs_all if int(s.get("notReadyEndpoints") or 0) > 0]
-        exposed_svcs = [s for s in svcs_all if s.get("type") in ("NodePort", "LoadBalancer")]
-        tot_s = len(svcs_all)
-        score_s = round(((tot_s - len(unhealthy_svcs)) / tot_s) * 100.0, 1) if tot_s else 100.0
-        return ctx.ok(self, {
-            "summary": {
-                "servicesTotal": tot_s,
-                "healthyServices": tot_s - len(unhealthy_svcs),
-                "unhealthyServices": len(unhealthy_svcs),
-                "servicesWithNotReadyPods": len(not_ready_svcs),
-                "deadIngressBackends": len(dead_backends),
-                "exposedNodePortOrLb": len(exposed_svcs),
-                "meshHealthScorePct": score_s,
-            },
-            "deadIngressBackends": dead_backends,
-            "unhealthyServices": unhealthy_svcs[:30],
-            "exposedServices": exposed_svcs[:20],
-        })
-    if parsed.path == "/v1/live/services" and method == "GET":
-        q = parse_qs(parsed.query)
-        ns_filter = (q.get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.list_services(namespace=ns_filter))
-    if parsed.path == "/v1/live/topology/blast-radius" and method == "GET":
-        q = parse_qs(parsed.query)
-        ns_b = (q.get("namespace") or ["apps"])[0].strip() or "apps"
-        svc_b = (q.get("service") or [""])[0].strip()
-        return self._send(200, k8s_client.analyze_blast_radius(ns_b, svc_b))
-    if parsed.path == "/v1/live/topology/graph" and method == "GET":
-        ns_f = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.get_topology_graph(namespace=ns_f))
-    if parsed.path == "/v1/live/routing/check" and method == "GET":
-        q = parse_qs(parsed.query)
-        target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
-        target_path = (q.get("path", ["/"])[0] or "/").strip() or "/"
-        if not target_path.startswith("/") or not re.match(r"^/[A-Za-z0-9._/-]{0,120}\Z", target_path):
-            target_path = "/"
-        if not target_host or not re.match(r"^[a-z0-9.-]{1,253}\Z", target_host):
-            raise live_k8s_ops.LiveK8sError("Valid published Ingress hostname is required", status_code=400)
-        rt_chk = k8s_client.list_ingresses_and_certs()
-        allowed_hosts = {
-            str(route.get("host") or "").strip().lower()
-            for ing in (rt_chk.get("ingresses") or [])
-            for route in (ing.get("routes") or [])
-            if route.get("host")
-        }
-        if target_host not in allowed_hosts:
-            raise live_k8s_ops.LiveK8sError(
-                f"Refused live HTTPS check for {target_host!r}: only published Kubernetes Ingress hosts are allowed (SSRF guard)",
-                status_code=403,
+    svc_r = k8s_client.list_services() if k8s_client.available else {"available": False, "services": []}
+    if not svc_r.get("available"):
+        return self._send(200, {"available": False, "summary": {}, "deadIngressBackends": [], "unhealthyServices": [], "exposedServices": []})
+    rt_r = k8s_client.list_ingresses_and_certs()
+    svcs_all = svc_r.get("services") or []
+    svc_idx = {(s["namespace"], s["name"]): s for s in svcs_all}
+    dead_backends = []
+    for ing in (rt_r.get("ingresses") or []):
+        i_ns = str(ing.get("namespace") or "")
+        for r in (ing.get("routes") or []):
+            b_svc = str(r.get("service") or "")
+            if not b_svc:
+                continue
+            s_obj = svc_idx.get((i_ns, b_svc))
+            if s_obj is None:
+                dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": "service-not-found"})
+            elif not s_obj.get("healthy"):
+                dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": f"zero-ready-endpoints (notReady={s_obj.get('notReadyEndpoints', 0)})"})
+    unhealthy_svcs = [s for s in svcs_all if not s.get("healthy")]
+    not_ready_svcs = [s for s in svcs_all if int(s.get("notReadyEndpoints") or 0) > 0]
+    exposed_svcs = [s for s in svcs_all if s.get("type") in ("NodePort", "LoadBalancer")]
+    tot_s = len(svcs_all)
+    return ctx.ok(self, {
+        "summary": {
+            "servicesTotal": tot_s, "healthyServices": tot_s - len(unhealthy_svcs), "unhealthyServices": len(unhealthy_svcs),
+            "servicesWithNotReadyPods": len(not_ready_svcs), "deadIngressBackends": len(dead_backends),
+            "exposedNodePortOrLb": len(exposed_svcs), "meshHealthScorePct": round(((tot_s - len(unhealthy_svcs)) / tot_s) * 100.0, 1) if tot_s else 100.0,
+        },
+        "deadIngressBackends": dead_backends, "unhealthyServices": unhealthy_svcs[:30], "exposedServices": exposed_svcs[:20],
+    })
+
+
+def _net_routing_check(ctx, self, parsed):
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    q = parse_qs(parsed.query)
+    target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
+    target_path = (q.get("path", ["/"])[0] or "/").strip() or "/"
+    if not target_path.startswith("/") or not re.match(r"^/[A-Za-z0-9._/-]{0,120}\Z", target_path):
+        target_path = "/"
+    if not target_host or not re.match(r"^[a-z0-9.-]{1,253}\Z", target_host):
+        raise live_k8s_ops.LiveK8sError("Valid published Ingress hostname is required", status_code=400)
+    rt_chk = k8s_client.list_ingresses_and_certs()
+    allowed_hosts = {str(route.get("host") or "").strip().lower() for ing in (rt_chk.get("ingresses") or []) for route in (ing.get("routes") or []) if route.get("host")}
+    if target_host not in allowed_hosts:
+        raise live_k8s_ops.LiveK8sError(f"Refused live HTTPS check for {target_host!r}: only published Kubernetes Ingress hosts are allowed (SSRF guard)", status_code=403)
+    import http.client as _hc  # noqa: PLC0415
+    import socket as _sock  # noqa: PLC0415
+    import ssl as _ssl  # noqa: PLC0415
+    t0 = time.monotonic()
+    traefik_addr = os.environ.get("SWIRL_TRAEFIK_HTTPS_ADDR", "traefik.infra.svc.cluster.local").strip()
+    use_incluster = False
+    if traefik_addr:
+        try:
+            _sock.getaddrinfo(traefik_addr, 443, type=_sock.SOCK_STREAM)
+            use_incluster = True
+        except OSError:
+            use_incluster = False
+    connect_host = traefik_addr if use_incluster else target_host
+
+    class _SniHTTPSConnection(_hc.HTTPSConnection):
+        def __init__(self, c_host, port, *, sni_host, **kw):
+            super().__init__(c_host, port, **kw)
+            self._sni_host = sni_host
+
+        def connect(self):
+            raw = _sock.create_connection((self.host, self.port), self.timeout)
+            self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
+
+    def _probe_once(cafile: str | None = None):
+        c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=_ssl.create_default_context(cafile=cafile))
+        try:
+            c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
+            r_h = c.getresponse()
+            r_h.read(512)
+            s = c.sock
+            return r_h.status, list(r_h.getheaders()), (s.version() if s else ""), ((s.cipher() or ("",))[0] if s else ""), (s.getpeercert() if s else {})
+        finally:
+            try:
+                c.close()
+            except Exception:
+                pass
+
+    try:
+        tls_verified = "ca-verified"
+        try:
+            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once()
+        except _ssl.SSLCertVerificationError:
+            origin_ca = next(
+                (str(p) for p in (Path(os.environ.get("SWIRL_ORIGIN_CA_FILE") or ""), Path("/app-docs/cloudflare-origin-ca.pem"), ctx.root_dir / "config/cloudflare-origin-ca.pem") if str(p) and p.is_file()),
+                None,
             )
-        import http.client as _hc  # noqa: PLC0415
-        import socket as _sock  # noqa: PLC0415
-        import ssl as _ssl  # noqa: PLC0415
-        t0 = time.monotonic()
-        traefik_addr = os.environ.get("SWIRL_TRAEFIK_HTTPS_ADDR", "traefik.infra.svc.cluster.local").strip()
-        use_incluster = False
-        if traefik_addr:
+            if not use_incluster or not origin_ca:
+                raise
+            tls_verified = "origin-ca-verified"
+            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(cafile=origin_ca)
+        lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        not_after = str((cert or {}).get("notAfter") or "")
+        days_left = None
+        if not_after:
             try:
-                _sock.getaddrinfo(traefik_addr, 443, type=_sock.SOCK_STREAM)
-                use_incluster = True
-            except OSError:
-                use_incluster = False
-        connect_host = traefik_addr if use_incluster else target_host
-
-        class _SniHTTPSConnection(_hc.HTTPSConnection):
-            def __init__(self, c_host, port, *, sni_host, **kw):
-                super().__init__(c_host, port, **kw)
-                self._sni_host = sni_host
-
-            def connect(self):
-                raw = _sock.create_connection((self.host, self.port), self.timeout)
-                self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
-
-        def _probe_once(cafile: str | None = None):
-            ssl_ctx = _ssl.create_default_context(cafile=cafile)
-            c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=ssl_ctx)
+                exp_dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+                days_left = round((exp_dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
+            except Exception:
+                days_left = None
+        if days_left is None and prom_base:
             try:
-                c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
-                r_h = c.getresponse()
-                r_h.read(512)
-                s = c.sock
-                return r_h.status, list(r_h.getheaders()), (s.version() if s else ""), ((s.cipher() or ("",))[0] if s else ""), (s.getpeercert() if s else {})
-            finally:
-                try:
-                    c.close()
-                except Exception:
-                    pass
+                esc_host = target_host.replace(".", "\\\\.")
+                rows_ssl = ctx.query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{esc_host}(?:/.*|$)"}}') or []
+                if rows_ssl:
+                    days_left = round((prom_val(rows_ssl[0]) - time.time()) / 86400.0, 1)
+            except Exception:
+                pass
+        hdr_map = {k.lower(): v for k, v in hdr_list}
+        sec_checks = [
+            ("Strict-Transport-Security", "strict-transport-security" in hdr_map, hdr_map.get("strict-transport-security", "")),
+            ("Content-Security-Policy", "content-security-policy" in hdr_map, hdr_map.get("content-security-policy", "")[:120]),
+            ("X-Content-Type-Options", "x-content-type-options" in hdr_map, hdr_map.get("x-content-type-options", "")),
+            ("X-Frame-Options", "x-frame-options" in hdr_map or "frame-ancestors" in hdr_map.get("content-security-policy", "").lower(), hdr_map.get("x-frame-options", "")),
+            ("Referrer-Policy", "referrer-policy" in hdr_map, hdr_map.get("referrer-policy", "")),
+        ]
+        present_cnt = sum(1 for _, ok_h, _ in sec_checks if ok_h)
+        score_pct = round((present_cnt / len(sec_checks)) * 100.0, 1) if sec_checks else 0.0
+        grade = "A+" if (present_cnt == 5 and tls_ver == "TLSv1.3") else ("A" if present_cnt >= 4 else ("B" if present_cnt >= 3 else ("C" if present_cnt >= 2 else "D")))
+        return self._send(200, {
+            "available": True, "host": target_host, "path": target_path,
+            "via": "traefik-in-cluster" if use_incluster else "direct", "tlsVerified": tls_verified,
+            "checkedAt": utc_now_iso(), "httpStatus": http_st, "latencyMs": lat_ms, "tlsVersion": tls_ver,
+            "tlsCipher": tls_ciph, "certDaysRemaining": days_left, "grade": grade, "scorePct": score_pct,
+            "headersPresent": present_cnt, "headersTotal": len(sec_checks),
+            "headers": [{"header": h, "present": ok_h, "value": val} for h, ok_h, val in sec_checks],
+        })
+    except Exception as exc:
+        return self._send(200, {
+            "available": False, "host": target_host, "via": "traefik-in-cluster" if use_incluster else "direct",
+            "error": str(exc)[:200], "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
+        })
+
+
+def _net_routing_trace(ctx, self, parsed):
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    q = parse_qs(parsed.query)
+    ns = (q.get("namespace") or [""])[0].strip()
+    host = (q.get("host") or [""])[0].strip()
+    svc_name = (q.get("service") or [""])[0].strip()
+    if not ns or ns not in live_k8s_ops.READABLE_NAMESPACES:
+        return self._send(403, {"error": f"Route trace denied for namespace {ns!r}"})
+    if not host and not svc_name:
+        return self._send(400, {"error": "Provide host and/or service query parameter"})
+    matched_ing = []
+    for ing in (k8s_client.list_ingresses_and_certs().get("ingresses") or []):
+        if ing.get("namespace") != ns:
+            continue
+        for r in ing.get("routes") or []:
+            if (host and r.get("host") == host) or (svc_name and r.get("service") == svc_name):
+                matched_ing.append({
+                    "ingress": ing.get("name"), "ingressClass": ing.get("ingressClass") or "traefik",
+                    "host": r.get("host") or "", "path": r.get("path") or "/", "service": r.get("service") or "",
+                    "port": r.get("port"), "tls": bool(r.get("tls")),
+                })
+                if not svc_name and r.get("service"):
+                    svc_name = str(r["service"])
+                if not host and r.get("host"):
+                    host = str(r["host"])
+    svc_obj = next((s for s in (k8s_client.list_services(namespace=ns).get("services") or []) if s.get("name") == svc_name), None)
+    base_pref = svc_name.rstrip("-")
+    backing_pods = [p for p in (k8s_client.list_workloads(namespace=ns).get("pods") or []) if base_pref and (p["name"].startswith(f"{base_pref}-") or base_pref in p["name"])][:10]
+    np_sum = next((x for x in (k8s_client.list_network_policies(namespace=ns).get("namespaceSummary") or []) if x.get("namespace") == ns), {})
+    probe_info = {}
+    if prom_base and host:
+        target_prefix = f"https://{host}"
+        now_ts = time.time()
+
+        def _first_match(expr):
+            for r in (ctx.query_prom_instant(expr) or []):
+                inst = str((r.get("metric") or {}).get("instance") or "")
+                if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
+                    return inst, r
+            return None, None
 
         try:
-            tls_verified = "ca-verified"
-            try:
-                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once()
-            except _ssl.SSLCertVerificationError:
-                origin_ca = next(
-                    (str(p) for p in (
-                        Path(os.environ.get("SWIRL_ORIGIN_CA_FILE") or ""),
-                        Path("/app-docs/cloudflare-origin-ca.pem"),
-                        ROOT / "config/cloudflare-origin-ca.pem",
-                    ) if str(p) and p.is_file()),
-                    None,
-                )
-                if not use_incluster or not origin_ca:
-                    raise
-                # Traefik serves the Cloudflare Origin CA cert in-cluster; verify against the pinned Origin CA.
-                tls_verified = "origin-ca-verified"
-                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(cafile=origin_ca)
-            lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
-            not_after = str((cert or {}).get("notAfter") or "")
-            days_left = None
-            if not_after:
-                try:
-                    exp_dt = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-                    days_left = round((exp_dt - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
-                except Exception:
-                    days_left = None
-            if days_left is None and prom_base:
-                try:
-                    esc_host = target_host.replace(".", "\\\\.")
-                    rows_ssl = _query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{esc_host}(?:/.*|$)"}}') or []
-                    if rows_ssl:
-                        days_left = round((prom_val(rows_ssl[0]) - time.time()) / 86400.0, 1)
-                except Exception:
-                    pass
-            hdr_map = {k.lower(): v for k, v in hdr_list}
-            sec_checks = [
-                ("Strict-Transport-Security", "strict-transport-security" in hdr_map, hdr_map.get("strict-transport-security", "")),
-                ("Content-Security-Policy", "content-security-policy" in hdr_map, hdr_map.get("content-security-policy", "")[:120]),
-                ("X-Content-Type-Options", "x-content-type-options" in hdr_map, hdr_map.get("x-content-type-options", "")),
-                ("X-Frame-Options", "x-frame-options" in hdr_map or "frame-ancestors" in hdr_map.get("content-security-policy", "").lower(), hdr_map.get("x-frame-options", "")),
-                ("Referrer-Policy", "referrer-policy" in hdr_map, hdr_map.get("referrer-policy", "")),
-            ]
-            present_cnt = sum(1 for _, ok_h, _ in sec_checks if ok_h)
-            score_pct = round((present_cnt / len(sec_checks)) * 100.0, 1) if sec_checks else 0.0
-            grade = "A+" if (present_cnt == 5 and tls_ver == "TLSv1.3") else ("A" if present_cnt >= 4 else ("B" if present_cnt >= 3 else ("C" if present_cnt >= 2 else "D")))
-            return self._send(200, {
-                "available": True,
-                "host": target_host,
-                "path": target_path,
-                "via": "traefik-in-cluster" if use_incluster else "direct",
-                "tlsVerified": tls_verified,
-                "checkedAt": utc_now_iso(),
-                "httpStatus": http_st,
-                "latencyMs": lat_ms,
-                "tlsVersion": tls_ver,
-                "tlsCipher": tls_ciph,
-                "certDaysRemaining": days_left,
-                "grade": grade,
-                "scorePct": score_pct,
-                "headersPresent": present_cnt,
-                "headersTotal": len(sec_checks),
-                "headers": [{"header": h, "present": ok_h, "value": val} for h, ok_h, val in sec_checks],
-            })
-        except Exception as exc:
-            return self._send(200, {
-                "available": False,
-                "host": target_host,
-                "via": "traefik-in-cluster" if use_incluster else "direct",
-                "error": str(exc)[:200],
-                "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
-            })
-    if parsed.path == "/v1/live/routing/trace" and method == "GET":
-        q = parse_qs(parsed.query)
-        ns = (q.get("namespace") or [""])[0].strip()
-        host = (q.get("host") or [""])[0].strip()
-        svc_name = (q.get("service") or [""])[0].strip()
-        if not ns or ns not in live_k8s_ops.READABLE_NAMESPACES:
-            return self._send(403, {"error": f"Route trace denied for namespace {ns!r}"})
-        if not host and not svc_name:
-            return self._send(400, {"error": "Provide host and/or service query parameter"})
-        rt_d = k8s_client.list_ingresses_and_certs()
-        matched_ing = []
-        for ing in rt_d.get("ingresses") or []:
-            if ing.get("namespace") != ns:
-                continue
-            for r in ing.get("routes") or []:
-                if (host and r.get("host") == host) or (svc_name and r.get("service") == svc_name):
-                    matched_ing.append({
-                        "ingress": ing.get("name"),
-                        "ingressClass": ing.get("ingressClass") or "traefik",
-                        "host": r.get("host") or "",
-                        "path": r.get("path") or "/",
-                        "service": r.get("service") or "",
-                        "port": r.get("port"),
-                        "tls": bool(r.get("tls")),
-                    })
-                    if not svc_name and r.get("service"):
-                        svc_name = str(r["service"])
-                    if not host and r.get("host"):
-                        host = str(r["host"])
-        svcs_d = k8s_client.list_services(namespace=ns)
-        svc_obj = next((s for s in (svcs_d.get("services") or []) if s.get("name") == svc_name), None)
-        wl_d = k8s_client.list_workloads(namespace=ns)
-        base_pref = svc_name.rstrip("-")
-        backing_pods = [
-            p for p in (wl_d.get("pods") or [])
-            if base_pref and (p["name"].startswith(f"{base_pref}-") or base_pref in p["name"])
-        ][:10]
-        np_d = k8s_client.list_network_policies(namespace=ns)
-        np_sum = next((x for x in (np_d.get("namespaceSummary") or []) if x.get("namespace") == ns), {})
-        probe_info = {}
-        if prom_base and host:
-            try:
-                target_prefix = f"https://{host}"
-                now_ts = time.time()
-                for r in (_query_prom_instant("probe_success") or []):
-                    inst = str((r.get("metric") or {}).get("instance") or "")
-                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                        probe_info["url"] = inst
-                        probe_info["up"] = prom_val(r) >= 1.0
-                        break
-                for r in (_query_prom_instant("probe_http_status_code") or []):
-                    inst = str((r.get("metric") or {}).get("instance") or "")
-                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                        probe_info["statusCode"] = int(prom_val(r))
-                        break
-                for r in (_query_prom_instant("probe_duration_seconds") or []):
-                    inst = str((r.get("metric") or {}).get("instance") or "")
-                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                        probe_info["latencyMs"] = round(prom_val(r) * 1000.0, 1)
-                        break
-                for r in (_query_prom_instant("probe_tls_version_info") or []):
-                    inst = str((r.get("metric") or {}).get("instance") or "")
-                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                        probe_info["tlsVersion"] = str((r.get("metric") or {}).get("version") or "")
-                        break
-                for r in (_query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
-                    inst = str((r.get("metric") or {}).get("instance") or "")
-                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                        probe_info["certDaysRemaining"] = round((prom_val(r) - now_ts) / 86400.0, 1)
-                        break
-                for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []):
-                    inst = str((r.get("metric") or {}).get("instance") or "")
-                    if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                        probe_info["slo6hPct"] = round(prom_val(r) * 100.0, 2)
-                        break
-            except Exception:
-                pass
-        return self._send(200, {
-            "available": True,
-            "namespace": ns,
-            "host": host,
-            "serviceName": svc_name,
-            "probe": probe_info,
-            "ingresses": matched_ing,
-            "service": svc_obj,
-            "backingPods": backing_pods,
-            "networkPolicy": {
-                "policyCount": np_sum.get("policyCount", 0),
-                "defaultDenyIngress": bool(np_sum.get("defaultDenyIngress")),
-                "defaultDenyEgress": bool(np_sum.get("defaultDenyEgress")),
-            },
-        })
-    if parsed.path == "/v1/live/network/ingress-tls-cert-expiry-map" and method == "GET":
-        cm_res = k8s_client.audit_ingress_tls_cert_expiry_map()
-        if cm_res.get("available"):
-            return self._send(200, cm_res)
-        if prom_base:
-            try:
-                ex_r = _query_prom_instant("probe_ssl_earliest_cert_expiry") or []
-                now_ts = time.time()
-                rows_ce = []
-                exp_14 = 0
-                for r in ex_r:
-                    mt = r.get("metric") or {}
-                    exp_ts = prom_val(r)
-                    if exp_ts <= 0:
-                        continue
-                    d_left = round((exp_ts - now_ts) / 86400.0, 1)
-                    if d_left < 14.0:
-                        exp_14 += 1
-                    na_iso = datetime.fromtimestamp(exp_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    rows_ce.append({
-                        "namespace": str(mt.get("namespace") or "edge"),
-                        "certificate": str(mt.get("instance") or "https"),
-                        "ready": d_left > 0,
-                        "daysLeft": d_left,
-                        "notAfter": na_iso,
-                    })
-                rows_ce.sort(key=lambda x: (x["daysLeft"], x["certificate"]))
-                min_d = rows_ce[0]["daysLeft"] if rows_ce else 0.0
-                return self._send(200, {
-                    "available": True,
-                    "source": "prometheus-blackbox-ssl",
-                    "checkedAt": utc_now_iso(),
-                    "summary": {
-                        "certificatesTotal": len(rows_ce),
-                        "notReadyCount": sum(1 for x in rows_ce if not x["ready"]),
-                        "expiringUnder14dCount": exp_14,
-                        "soonestExpiryDays": min_d,
-                    },
-                    "certificates": rows_ce[:60],
-                })
-            except Exception:
-                pass
+            inst, r = _first_match("probe_success")
+            if r is not None:
+                probe_info["url"], probe_info["up"] = inst, prom_val(r) >= 1.0
+            for expr, key, conv in (
+                ("probe_http_status_code", "statusCode", lambda row: int(prom_val(row))),
+                ("probe_duration_seconds", "latencyMs", lambda row: round(prom_val(row) * 1000.0, 1)),
+                ("probe_tls_version_info", "tlsVersion", lambda row: str((row.get("metric") or {}).get("version") or "")),
+                ("probe_ssl_earliest_cert_expiry", "certDaysRemaining", lambda row: round((prom_val(row) - now_ts) / 86400.0, 1)),
+                ("swirl_cloud_slo:probe_success:ratio_rate6h", "slo6hPct", lambda row: round(prom_val(row) * 100.0, 2)),
+            ):
+                _, mr = _first_match(expr)
+                if mr is not None:
+                    probe_info[key] = conv(mr)
+        except Exception:
+            pass
+    return self._send(200, {
+        "available": True, "namespace": ns, "host": host, "serviceName": svc_name,
+        "probe": probe_info, "ingresses": matched_ing, "service": svc_obj, "backingPods": backing_pods,
+        "networkPolicy": {
+            "policyCount": np_sum.get("policyCount", 0),
+            "defaultDenyIngress": bool(np_sum.get("defaultDenyIngress")),
+            "defaultDenyEgress": bool(np_sum.get("defaultDenyEgress")),
+        },
+    })
+
+
+def _net_ingress_tls_expiry_map(ctx, self, parsed):
+    cm_res = ctx.k8s_client.audit_ingress_tls_cert_expiry_map()
+    if cm_res.get("available"):
         return self._send(200, cm_res)
-    if parsed.path == "/v1/live/network/dns-audit" and method == "GET":
-        pod_dns = k8s_client.audit_pod_dns_policies() if k8s_client.available else {"available": False, "summary": {}, "byPolicy": [], "customNdots": []}
-        coredns = {}
-        if prom_base:
-            try:
-                def _dn_q(expr):
-                    rq = _query_prom_instant(expr) or []
-                    return round(prom_val(rq[0]), 2) if rq else None
-                qps = _dn_q("sum(rate(coredns_dns_requests_total[5m]))")
-                hits = _dn_q("sum(rate(coredns_cache_hits_total[5m]))")
-                misses = _dn_q("sum(rate(coredns_cache_misses_total[5m]))")
-                servfail = _dn_q('sum(rate(coredns_dns_responses_total{rcode="SERVFAIL"}[5m]))')
-                nxdom = _dn_q('sum(rate(coredns_dns_responses_total{rcode="NXDOMAIN"}[5m]))')
-                hit_pct = round(100.0 * hits / (hits + misses), 1) if (hits is not None and misses is not None and (hits + misses) > 0) else None
-                coredns = {"qps5m": qps, "cacheHitPct": hit_pct, "servfailRps": servfail or 0.0, "nxdomainRps": nxdom or 0.0}
-            except Exception:
-                coredns = {}
-        return ctx.ok(self, {
-            "summary": pod_dns.get("summary") or {},
-            "coredns": coredns,
-            "byPolicy": pod_dns.get("byPolicy") or [],
-            "customNdots": pod_dns.get("customNdots") or [],
-        })
-    return False
+    if ctx.prom_base:
+        try:
+            now_ts = time.time()
+            rows_ce, exp_14 = [], 0
+            for r in (ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
+                mt = r.get("metric") or {}
+                exp_ts = prom_val(r)
+                if exp_ts <= 0:
+                    continue
+                d_left = round((exp_ts - now_ts) / 86400.0, 1)
+                exp_14 += int(d_left < 14.0)
+                rows_ce.append({
+                    "namespace": str(mt.get("namespace") or "edge"), "certificate": str(mt.get("instance") or "https"),
+                    "ready": d_left > 0, "daysLeft": d_left,
+                    "notAfter": datetime.fromtimestamp(exp_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                })
+            rows_ce.sort(key=lambda x: (x["daysLeft"], x["certificate"]))
+            return self._send(200, {
+                "available": True, "source": "prometheus-blackbox-ssl", "checkedAt": utc_now_iso(),
+                "summary": {
+                    "certificatesTotal": len(rows_ce), "notReadyCount": sum(1 for x in rows_ce if not x["ready"]),
+                    "expiringUnder14dCount": exp_14, "soonestExpiryDays": rows_ce[0]["daysLeft"] if rows_ce else 0.0,
+                },
+                "certificates": rows_ce[:60],
+            })
+        except Exception:
+            pass
+    return self._send(200, cm_res)
+
+
+def _net_dns_audit(ctx, self, parsed):
+    pod_dns = ctx.k8s_client.audit_pod_dns_policies() if ctx.k8s_client.available else {"available": False, "summary": {}, "byPolicy": [], "customNdots": []}
+    coredns = {}
+    if ctx.prom_base:
+        try:
+            def _dn_q(expr):
+                rq = ctx.query_prom_instant(expr) or []
+                return round(prom_val(rq[0]), 2) if rq else None
+
+            qps = _dn_q("sum(rate(coredns_dns_requests_total[5m]))")
+            hits = _dn_q("sum(rate(coredns_cache_hits_total[5m]))")
+            misses = _dn_q("sum(rate(coredns_cache_misses_total[5m]))")
+            servfail = _dn_q('sum(rate(coredns_dns_responses_total{rcode="SERVFAIL"}[5m]))')
+            nxdom = _dn_q('sum(rate(coredns_dns_responses_total{rcode="NXDOMAIN"}[5m]))')
+            hit_pct = round(100.0 * hits / (hits + misses), 1) if (hits is not None and misses is not None and (hits + misses) > 0) else None
+            coredns = {"qps5m": qps, "cacheHitPct": hit_pct, "servfailRps": servfail or 0.0, "nxdomainRps": nxdom or 0.0}
+        except Exception:
+            coredns = {}
+    return ctx.ok(self, {"summary": pod_dns.get("summary") or {}, "coredns": coredns, "byPolicy": pod_dns.get("byPolicy") or [], "customNdots": pod_dns.get("customNdots") or []})
+
+
+_NET_ROUTING_GET_HANDLERS = {
+    "/v1/live/services/audit": _net_services_audit,
+    "/v1/live/services": lambda ctx, self, p: self._send(200, ctx.k8s_client.list_services(namespace=(parse_qs(p.query).get("namespace") or [""])[0].strip() or None)),
+    "/v1/live/topology/blast-radius": lambda ctx, self, p: self._send(200, ctx.k8s_client.analyze_blast_radius((parse_qs(p.query).get("namespace") or ["apps"])[0].strip() or "apps", (parse_qs(p.query).get("service") or [""])[0].strip())),
+    "/v1/live/topology/graph": lambda ctx, self, p: self._send(200, ctx.k8s_client.get_topology_graph(namespace=(parse_qs(p.query).get("namespace", [""])[0] or "").strip() or None)),
+    "/v1/live/routing/check": _net_routing_check,
+    "/v1/live/routing/trace": _net_routing_trace,
+    "/v1/live/network/ingress-tls-cert-expiry-map": _net_ingress_tls_expiry_map,
+    "/v1/live/network/dns-audit": _net_dns_audit,
+}
+
+
+def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
+    handler = _NET_ROUTING_GET_HANDLERS.get(parsed.path)
+    return handler(ctx, self, parsed) if handler else False
 
 
 _SECTION_HANDLERS = {
