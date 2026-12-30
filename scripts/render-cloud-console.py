@@ -27,7 +27,6 @@ DEFAULT_PRIMARY_COLOR = "#6a33a6"
 
 
 def _load_asset(filename: str) -> str:
-    import os  # noqa: PLC0415
     if not filename or "/" in filename or "\\" in filename or ".." in filename:
         raise ValueError(f"Invalid console asset filename {filename!r}")
     here = pathlib.Path(__file__).resolve().parent
@@ -58,43 +57,19 @@ def _load_asset(filename: str) -> str:
     raise FileNotFoundError(f"Console asset {filename!r} not found beside {here}")
 
 
-def render_console_bundle(
-    output_dir: str | pathlib.Path,
+def _build_console_index_html(
     *,
-    brand_name: str = "Swirl Cloud",
-    primary_color: str = DEFAULT_PRIMARY_COLOR,
-    api_base: str = "/v1",
-    default_org: str = "demo",
-    default_project: str = "sandbox",
-    lang: str = "en",
-) -> dict:
-    if not isinstance(primary_color, str) or not HEX_RE.fullmatch(primary_color):
-        raise ValueError(f"primary_color must be #RRGGBB, got {primary_color!r}")
-    if lang not in ("en", "fr", "de"):
-        raise ValueError(f"lang must be 'en', 'fr', or 'de', got {lang!r}")
-    raw_api = str(api_base or "").strip()
-    if (
-        not raw_api
-        or raw_api.startswith("//")
-        or any(ch.isspace() or ord(ch) < 32 for ch in raw_api)
-        or not raw_api.startswith(("/", "http://", "https://"))
-    ):
-        raise ValueError(f"api_base must be a relative path or http(s):// URL, got {api_base!r}")
-    out = pathlib.Path(output_dir)
-    if out.is_symlink():
-        raise ValueError(f"Refusing to render console bundle through symlinked directory: {out}")
-    out.mkdir(parents=True, exist_ok=True)
-
+    brand_name: str,
+    raw_api: str,
+    default_org: str,
+    default_project: str,
+) -> str:
     safe_brand = html.escape(brand_name)
     safe_initial = html.escape((brand_name.strip()[:1] or "S").upper())
     safe_api = html.escape(raw_api.rstrip("/"))
     safe_org = html.escape(default_org)
     safe_proj = html.escape(default_project)
-
-    css = _load_asset("console.css").replace("__PRIMARY_COLOR__", primary_color)
-    js = _load_asset("console.js")
-
-    index_html = (
+    return (
         '<!doctype html>\n'
         f'<html lang="en" data-theme="dark" data-api-base="{safe_api}" data-default-org="{safe_org}" data-default-project="{safe_proj}">\n'
         '<head>\n'
@@ -153,6 +128,40 @@ def render_console_bundle(
         '  <script src="/console/console.js"></script>\n'
         '</body>\n'
         '</html>\n'
+    )
+
+
+def render_console_bundle(
+    output_dir: str | pathlib.Path,
+    *,
+    brand_name: str = "Swirl Cloud",
+    primary_color: str = DEFAULT_PRIMARY_COLOR,
+    api_base: str = "/v1",
+    default_org: str = "demo",
+    default_project: str = "sandbox",
+    lang: str = "en",
+) -> dict:
+    if not isinstance(primary_color, str) or not HEX_RE.fullmatch(primary_color):
+        raise ValueError(f"primary_color must be #RRGGBB, got {primary_color!r}")
+    if lang not in ("en", "fr", "de"):
+        raise ValueError(f"lang must be 'en', 'fr', or 'de', got {lang!r}")
+    raw_api = str(api_base or "").strip()
+    if (
+        not raw_api
+        or raw_api.startswith("//")
+        or any(ch.isspace() or ord(ch) < 32 for ch in raw_api)
+        or not raw_api.startswith(("/", "http://", "https://"))
+    ):
+        raise ValueError(f"api_base must be a relative path or http(s):// URL, got {api_base!r}")
+    out = pathlib.Path(output_dir)
+    if out.is_symlink():
+        raise ValueError(f"Refusing to render console bundle through symlinked directory: {out}")
+    out.mkdir(parents=True, exist_ok=True)
+
+    css = _load_asset("console.css").replace("__PRIMARY_COLOR__", primary_color)
+    js = _load_asset("console.js")
+    index_html = _build_console_index_html(
+        brand_name=brand_name, raw_api=raw_api, default_org=default_org, default_project=default_project,
     )
 
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
