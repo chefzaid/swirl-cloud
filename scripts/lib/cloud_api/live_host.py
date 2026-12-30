@@ -93,8 +93,7 @@ def _prom_host_maintenance(ctx, parsed):
     _one_f = ctx.prom_scalar
     units = _collect_host_systemd_units(ctx, now_ts)
 
-    aide_rows = ctx.query_prom_instant("swirl_cloud_aide_entries") or []
-    aide_counts = prom_rows_map(aide_rows, 'change', as_int=True)
+    aide_counts = ctx.prom_label_map("swirl_cloud_aide_entries", 'change', as_int=True)
     aide_ts = _one_f("swirl_cloud_aide_report_timestamp_seconds")
 
     seal_ts = _one_f("swirl_cloud_audit_seal_last_success_timestamp_seconds")
@@ -510,10 +509,8 @@ def _prom_host_kernel(ctx, parsed):
 
 def _prom_host_network_interface_rx_tx_mbps(ctx, parsed):
     nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
-    rx_r = ctx.query_prom_instant(f"rate(node_network_receive_bytes_total{{{nf}}}[5m]) * 8 / 1000000") or []
-    tx_r = ctx.query_prom_instant(f"rate(node_network_transmit_bytes_total{{{nf}}}[5m]) * 8 / 1000000") or []
-    rx_m = prom_rows_map(rx_r, 'device', ndigits=3)
-    tx_m = prom_rows_map(tx_r, 'device', ndigits=3)
+    rx_m = ctx.prom_label_map(f"rate(node_network_receive_bytes_total{{{nf}}}[5m]) * 8 / 1000000", 'device', ndigits=3)
+    tx_m = ctx.prom_label_map(f"rate(node_network_transmit_bytes_total{{{nf}}}[5m]) * 8 / 1000000", 'device', ndigits=3)
     devs = sorted(set(rx_m) | set(tx_m))
     rows_bw = []
     tot_rx = tot_tx = 0.0
@@ -632,10 +629,8 @@ def _prom_host_memory_buffers_and_cached_ratio(ctx, parsed):
 
 def _prom_host_disk_utilization_busy_pct_top(ctx, parsed):
     df = 'device!~"loop.*|ram.*|dm-.*"'
-    busy_r = ctx.query_prom_instant(f"rate(node_disk_io_time_seconds_total{{{df}}}[5m]) * 100") or []
-    wq_r = ctx.query_prom_instant(f"rate(node_disk_io_time_weighted_seconds_total{{{df}}}[5m])") or []
-    busy_m = prom_rows_map(busy_r, 'device', ndigits=2)
-    wq_m = prom_rows_map(wq_r, 'device', ndigits=3)
+    busy_m = ctx.prom_label_map(f"rate(node_disk_io_time_seconds_total{{{df}}}[5m]) * 100", 'device', ndigits=2)
+    wq_m = ctx.prom_label_map(f"rate(node_disk_io_time_weighted_seconds_total{{{df}}}[5m])", 'device', ndigits=3)
     rows_dk = []
     for d in sorted(set(busy_m) | set(wq_m)):
         if not d:
@@ -659,8 +654,7 @@ def _prom_host_disk_utilization_busy_pct_top(ctx, parsed):
 
 
 def _prom_host_cpu_softirq_and_steal_watch(ctx, parsed):
-    cm_r = ctx.query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100") or []
-    m_map = prom_rows_map(cm_r, 'mode', ndigits=2)
+    m_map = ctx.prom_label_map("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100", 'mode', ndigits=2)
     rows_cm = [
         {"mode": k, "pct": v}
         for k, v in sorted(m_map.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -736,10 +730,8 @@ def _prom_host_memory_anon_and_shmem_watch(ctx, parsed):
 
 def _prom_host_disk_read_write_throughput_mbs(ctx, parsed):
     df = 'device!~"loop.*|ram.*|dm-.*"'
-    rd_r = ctx.query_prom_instant(f"rate(node_disk_read_bytes_total{{{df}}}[5m]) / 1048576") or []
-    wr_r = ctx.query_prom_instant(f"rate(node_disk_written_bytes_total{{{df}}}[5m]) / 1048576") or []
-    rd_m = prom_rows_map(rd_r, 'device', ndigits=3)
-    wr_m = prom_rows_map(wr_r, 'device', ndigits=3)
+    rd_m = ctx.prom_label_map(f"rate(node_disk_read_bytes_total{{{df}}}[5m]) / 1048576", 'device', ndigits=3)
+    wr_m = ctx.prom_label_map(f"rate(node_disk_written_bytes_total{{{df}}}[5m]) / 1048576", 'device', ndigits=3)
     rows_tp = []
     tot_r = tot_w = 0.0
     for d in sorted(set(rd_m) | set(wr_m)):
@@ -920,12 +912,9 @@ def _prom_host_memory_hugepages_and_vmalloc_watch(ctx, parsed):
 
 def _prom_host_disk_queue_depth_and_merged_io(ctx, parsed):
     df = 'device!~"loop.*|ram.*|dm-.*"'
-    qd_r = ctx.query_prom_instant(f"node_disk_io_now{{{df}}}") or []
-    rm_r = ctx.query_prom_instant(f"rate(node_disk_reads_merged_total{{{df}}}[5m])") or []
-    wm_r = ctx.query_prom_instant(f"rate(node_disk_writes_merged_total{{{df}}}[5m])") or []
-    qd_m = prom_rows_map(qd_r, 'device', as_int=True)
-    rm_m = prom_rows_map(rm_r, 'device', ndigits=2)
-    wm_m = prom_rows_map(wm_r, 'device', ndigits=2)
+    qd_m = ctx.prom_label_map(f"node_disk_io_now{{{df}}}", 'device', as_int=True)
+    rm_m = ctx.prom_label_map(f"rate(node_disk_reads_merged_total{{{df}}}[5m])", 'device', ndigits=2)
+    wm_m = ctx.prom_label_map(f"rate(node_disk_writes_merged_total{{{df}}}[5m])", 'device', ndigits=2)
     rows_qm = []
     for d in sorted(set(qd_m) | set(rm_m) | set(wm_m)):
         if not d:
@@ -1344,10 +1333,8 @@ def _prom_host_network_icmp_errors_rate_watch(ctx, parsed):
 
 def _prom_host_disk_await_latency_top(ctx, parsed):
     df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
-    ra_r = ctx.query_prom_instant(f"rate(node_disk_read_time_seconds_total{{{df}}}[5m]) / clamp_min(rate(node_disk_reads_completed_total{{{df}}}[5m]), 0.001) * 1000") or []
-    wa_r = ctx.query_prom_instant(f"rate(node_disk_write_time_seconds_total{{{df}}}[5m]) / clamp_min(rate(node_disk_writes_completed_total{{{df}}}[5m]), 0.001) * 1000") or []
-    ra_m = prom_rows_map(ra_r, 'device', ndigits=2)
-    wa_m = prom_rows_map(wa_r, 'device', ndigits=2)
+    ra_m = ctx.prom_label_map(f"rate(node_disk_read_time_seconds_total{{{df}}}[5m]) / clamp_min(rate(node_disk_reads_completed_total{{{df}}}[5m]), 0.001) * 1000", 'device', ndigits=2)
+    wa_m = ctx.prom_label_map(f"rate(node_disk_write_time_seconds_total{{{df}}}[5m]) / clamp_min(rate(node_disk_writes_completed_total{{{df}}}[5m]), 0.001) * 1000", 'device', ndigits=2)
     devs = sorted(set(ra_m) | set(wa_m))
     rows_aw = [
         {
@@ -1453,10 +1440,8 @@ def _prom_host_memory_dirty_writeback_watch(ctx, parsed):
 
 def _prom_host_disk_iops_read_write_top(ctx, parsed):
     df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
-    ri_r = ctx.query_prom_instant(f"rate(node_disk_reads_completed_total{{{df}}}[5m])") or []
-    wi_r = ctx.query_prom_instant(f"rate(node_disk_writes_completed_total{{{df}}}[5m])") or []
-    ri_m = prom_rows_map(ri_r, 'device', ndigits=1)
-    wi_m = prom_rows_map(wi_r, 'device', ndigits=1)
+    ri_m = ctx.prom_label_map(f"rate(node_disk_reads_completed_total{{{df}}}[5m])", 'device', ndigits=1)
+    wi_m = ctx.prom_label_map(f"rate(node_disk_writes_completed_total{{{df}}}[5m])", 'device', ndigits=1)
     devs = sorted(set(ri_m) | set(wi_m))
     rows_io = []
     tot_ri = tot_wi = 0.0
@@ -1532,11 +1517,9 @@ def _prom_host_memory_vmstat_page_faults(ctx, parsed):
 
 def _prom_host_network_interface_speed_and_mtu(ctx, parsed):
     nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
-    sp_r = ctx.query_prom_instant(f"node_network_speed_bytes{{{nf}}}") or []
-    mt_r = ctx.query_prom_instant(f"node_network_mtu_bytes{{{nf}}}") or []
     up_r = ctx.query_prom_instant(f"node_network_up{{{nf}}}") or []
-    sp_m = prom_rows_map(sp_r, 'device', scale=8.0, div=1_000_000_000.0, ndigits=2)
-    mt_m = prom_rows_map(mt_r, 'device', as_int=True, round_int=True)
+    sp_m = ctx.prom_label_map(f"node_network_speed_bytes{{{nf}}}", 'device', scale=8.0, div=1_000_000_000.0, ndigits=2)
+    mt_m = ctx.prom_label_map(f"node_network_mtu_bytes{{{nf}}}", 'device', as_int=True, round_int=True)
     up_m = {str((r.get("metric") or {}).get("device") or ""): int(round(prom_val(r))) >= 1 for r in up_r}
     devs = sorted(set(mt_m) | set(up_m) | set(sp_m))
     rows_ns = [
@@ -1587,10 +1570,8 @@ def _prom_host_cpu_load_per_core_ratio(ctx, parsed):
 
 def _prom_host_disk_read_write_bytes_rate(ctx, parsed):
     df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
-    rb_r = ctx.query_prom_instant(f"rate(node_disk_read_bytes_total{{{df}}}[5m]) / 1048576") or []
-    wb_r = ctx.query_prom_instant(f"rate(node_disk_written_bytes_total{{{df}}}[5m]) / 1048576") or []
-    rb_m = prom_rows_map(rb_r, 'device', ndigits=3)
-    wb_m = prom_rows_map(wb_r, 'device', ndigits=3)
+    rb_m = ctx.prom_label_map(f"rate(node_disk_read_bytes_total{{{df}}}[5m]) / 1048576", 'device', ndigits=3)
+    wb_m = ctx.prom_label_map(f"rate(node_disk_written_bytes_total{{{df}}}[5m]) / 1048576", 'device', ndigits=3)
     devs = sorted(set(rb_m) | set(wb_m))
     rows_dr = []
     tot_r = tot_w = 0.0
@@ -1644,8 +1625,7 @@ def _prom_host_network_tcp_established_and_tw(ctx, parsed):
 def _prom_host_filesystem_space_pressure_top(ctx, parsed):
     fsf = 'mountpoint!~"/var/lib/kubelet/.*",fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs"'
     sz_r = ctx.query_prom_instant(f"node_filesystem_size_bytes{{{fsf}}}") or []
-    av_r = ctx.query_prom_instant(f"node_filesystem_avail_bytes{{{fsf}}}") or []
-    av_m = prom_rows_map(av_r, 'mountpoint')
+    av_m = ctx.prom_label_map(f"node_filesystem_avail_bytes{{{fsf}}}", 'mountpoint')
     rows_fs = []
     over80 = 0
     for r in sz_r:
@@ -1736,12 +1716,9 @@ def _prom_host_memory_page_cache_and_slab(ctx, parsed):
 
 def _prom_host_network_interface_errors_watch(ctx, parsed):
     nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
-    up_r = ctx.query_prom_instant(f"node_network_up{{{nf}}}") or []
-    rx_r = ctx.query_prom_instant(f"sum by (device) (increase(node_network_receive_errs_total{{{nf}}}[24h]))") or []
-    tx_r = ctx.query_prom_instant(f"sum by (device) (increase(node_network_transmit_errs_total{{{nf}}}[24h]))") or []
-    up_m = prom_rows_map(up_r, 'device', as_int=True, round_int=True)
-    rx_m = prom_rows_map(rx_r, 'device', as_int=True, round_int=True)
-    tx_m = prom_rows_map(tx_r, 'device', as_int=True, round_int=True)
+    up_m = ctx.prom_label_map(f"node_network_up{{{nf}}}", 'device', as_int=True, round_int=True)
+    rx_m = ctx.prom_label_map(f"sum by (device) (increase(node_network_receive_errs_total{{{nf}}}[24h]))", 'device', as_int=True, round_int=True)
+    tx_m = ctx.prom_label_map(f"sum by (device) (increase(node_network_transmit_errs_total{{{nf}}}[24h]))", 'device', as_int=True, round_int=True)
     devs = sorted(set(up_m) | set(rx_m) | set(tx_m))
     rows_ni = []
     tot_errs = up_cnt = 0
@@ -1769,10 +1746,8 @@ def _prom_host_network_interface_errors_watch(ctx, parsed):
 
 def _prom_host_disk_queue_in_flight_watch(ctx, parsed):
     df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
-    q_r = ctx.query_prom_instant(f"node_disk_io_now{{{df}}}") or []
-    u_r = ctx.query_prom_instant(f"rate(node_disk_io_time_seconds_total{{{df}}}[5m]) * 100") or []
-    q_map = prom_rows_map(q_r, 'device', as_int=True, round_int=True)
-    u_map = prom_rows_map(u_r, 'device', ndigits=2)
+    q_map = ctx.prom_label_map(f"node_disk_io_now{{{df}}}", 'device', as_int=True, round_int=True)
+    u_map = ctx.prom_label_map(f"rate(node_disk_io_time_seconds_total{{{df}}}[5m]) * 100", 'device', ndigits=2)
     devs = sorted(set(q_map) | set(u_map))
     rows_dq = [
         {"device": d, "inFlightQueue": q_map.get(d, 0), "busyUtilPct": u_map.get(d, 0.0)}
@@ -1793,8 +1768,7 @@ def _prom_host_disk_queue_in_flight_watch(ctx, parsed):
 
 
 def _prom_host_cpu_softirq_steal_watch(ctx, parsed):
-    m_r = ctx.query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100") or []
-    mp = prom_rows_map(m_r, 'mode', ndigits=3)
+    mp = ctx.prom_label_map("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100", 'mode', ndigits=3)
     irq_p = mp.get("irq", 0.0)
     sirq_p = mp.get("softirq", 0.0)
     stl_p = mp.get("steal", 0.0)
@@ -2185,9 +2159,8 @@ def _prom_host_network_tcp_retransmits_detail(ctx, parsed):
 
 def _prom_host_filesystem_readonly_errors(ctx, parsed):
     ro_r = ctx.query_prom_instant('node_filesystem_readonly{fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"}') or []
-    er_r = ctx.query_prom_instant('node_filesystem_device_error{fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"}') or []
     fd_r = ctx.query_prom_instant("max(node_filefd_allocated)") or []
-    er_map = prom_rows_map(er_r, 'mountpoint', as_int=True, round_int=True)
+    er_map = ctx.prom_label_map('node_filesystem_device_error{fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"}', 'mountpoint', as_int=True, round_int=True)
     rows_fs = []
     ro_cnt = err_cnt = 0
     for r in ro_r:
@@ -2298,8 +2271,7 @@ def _prom_host_time_ntp_drift(ctx, parsed):
 
 def _prom_host_cpu_temperatures_power(ctx, parsed):
     tr = ctx.query_prom_instant("node_hwmon_temp_celsius") or []
-    mx_r = ctx.query_prom_instant("node_hwmon_temp_crit_celsius") or []
-    crit_map = prom_rows_map(mx_r, ('chip', 'sensor'), ndigits=1)
+    crit_map = ctx.prom_label_map("node_hwmon_temp_crit_celsius", ('chip', 'sensor'), ndigits=1)
     rows_tm = []
     for it in tr:
         m = it.get("metric") or {}
