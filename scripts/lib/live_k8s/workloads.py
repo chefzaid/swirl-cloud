@@ -962,17 +962,20 @@ class WorkloadsMixin:
                         status_code=400,
                     )
 
+    @staticmethod
+    def _extract_cronjob_pod_spec(manifest: dict[str, Any]) -> dict[str, Any]:
+        cur: Any = manifest
+        for key in ("spec", "jobTemplate", "spec", "template", "spec"):
+            cur = cur.get(key) if isinstance(cur, dict) else None
+        if not isinstance(cur, dict):
+            raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
+        return cur
+
     @classmethod
     def _validate_cronjob_pss_restricted(cls, manifest: dict[str, Any]) -> None:
         if "kind" in manifest and manifest["kind"] != "CronJob":
             raise LiveK8sError(f"Expected CronJob manifest kind, got {manifest['kind']!r}", status_code=400)
-        spec_obj = manifest.get("spec")
-        jt_obj = spec_obj.get("jobTemplate") if isinstance(spec_obj, dict) else None
-        jt_spec = jt_obj.get("spec") if isinstance(jt_obj, dict) else None
-        tpl_obj = jt_spec.get("template") if isinstance(jt_spec, dict) else None
-        pod_spec = tpl_obj.get("spec") if isinstance(tpl_obj, dict) else None
-        if not isinstance(pod_spec, dict):
-            raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
+        pod_spec = cls._extract_cronjob_pod_spec(manifest)
         if pod_spec.get("hostUsers") is not False:
             raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
         if pod_spec.get("hostNetwork") or pod_spec.get("hostPID") or pod_spec.get("hostIPC"):
@@ -1713,7 +1716,24 @@ class WorkloadsMixin:
         )
 
     @staticmethod
+    def _build_overprovisioned_advice(
+        req_cpu: float, req_mem: float, act_cpu: float | None, act_mem: float | None, over_cpu: bool, over_mem: bool
+    ) -> tuple[str, float, float]:
+        save_m = max(0.0, req_mem - max(act_mem * 2.0, 64.0)) if over_mem else 0.0
+        save_c = max(0.0, req_cpu - max(act_cpu * 2.5, 50.0)) if over_cpu else 0.0
+        rec_mem_mib = int(max(act_mem * 2.0, 64.0)) if save_m > 0 else int(req_mem)
+        rec_cpu_mc = int(max(act_cpu * 2.5, 50.0)) if save_c > 0 else int(req_cpu)
+        parts_adv = []
+        if save_m >= 32:
+            parts_adv.append(f"RAM req {int(req_mem)} -> {rec_mem_mib} MiB")
+        if save_c >= 50:
+            parts_adv.append(f"CPU req {int(req_cpu)}m -> {rec_cpu_mc}m")
+        advice = "Reclaimable headroom: " + (", ".join(parts_adv) if parts_adv else "low utilization vs request")
+        return advice, save_m, save_c
+
+    @classmethod
     def _classify_container_rightsizing(
+        cls,
         req_cpu: float,
         lim_cpu: float,
         req_mem: float,
@@ -1734,16 +1754,7 @@ class WorkloadsMixin:
         over_mem = act_mem is not None and req_mem >= 256.0 and act_mem < req_mem * 0.25
         over_cpu = act_cpu is not None and req_cpu >= 250.0 and act_cpu < req_cpu * 0.15
         if over_mem or over_cpu:
-            save_m = max(0.0, req_mem - max(act_mem * 2.0, 64.0)) if over_mem else 0.0
-            save_c = max(0.0, req_cpu - max(act_cpu * 2.5, 50.0)) if over_cpu else 0.0
-            rec_mem_mib = int(max(act_mem * 2.0, 64.0)) if save_m > 0 else int(req_mem)
-            rec_cpu_mc = int(max(act_cpu * 2.5, 50.0)) if save_c > 0 else int(req_cpu)
-            parts_adv = []
-            if save_m >= 32:
-                parts_adv.append(f"RAM req {int(req_mem)} -> {rec_mem_mib} MiB")
-            if save_c >= 50:
-                parts_adv.append(f"CPU req {int(req_cpu)}m -> {rec_cpu_mc}m")
-            advice = "Reclaimable headroom: " + (", ".join(parts_adv) if parts_adv else "low utilization vs request")
+            advice, save_m, save_c = cls._build_overprovisioned_advice(req_cpu, req_mem, act_cpu, act_mem, over_cpu, over_mem)
             return "over-provisioned", advice, mem_lim_pct, cpu_lim_pct, save_m, save_c
         return "right-sized", "Balanced request/limit headroom", mem_lim_pct, cpu_lim_pct, 0.0, 0.0
 

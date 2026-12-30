@@ -2067,6 +2067,26 @@ class PlatformMixin:
             "events": out[:lim],
         })
 
+    @staticmethod
+    def _record_pod_cm_refs(ns: str, pname: str, spec: dict[str, Any], used: dict[tuple[str, str], set[str]]) -> None:
+        for v in (spec.get("volumes") or []):
+            cm = (v.get("configMap") or {}).get("name")
+            if cm:
+                used.setdefault((ns, str(cm)), set()).add(pname)
+            for src in ((v.get("projected") or {}).get("sources") or []):
+                pcm = (src.get("configMap") or {}).get("name")
+                if pcm:
+                    used.setdefault((ns, str(pcm)), set()).add(pname)
+        for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
+            for ef in (c.get("envFrom") or []):
+                cm = (ef.get("configMapRef") or {}).get("name")
+                if cm:
+                    used.setdefault((ns, str(cm)), set()).add(pname)
+            for e in (c.get("env") or []):
+                cm = ((e.get("valueFrom") or {}).get("configMapKeyRef") or {}).get("name")
+                if cm:
+                    used.setdefault((ns, str(cm)), set()).add(pname)
+
     def _collect_pod_configmap_refs(self) -> dict[tuple[str, str], set[str]]:
         used: dict[tuple[str, str], set[str]] = {}
         try:
@@ -2078,25 +2098,7 @@ class PlatformMixin:
                     continue
                 if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                     continue
-                pname = str(meta.get("name") or "")
-                spec = pod.get("spec") or {}
-                for v in (spec.get("volumes") or []):
-                    cm = (v.get("configMap") or {}).get("name")
-                    if cm:
-                        used.setdefault((ns, str(cm)), set()).add(pname)
-                    for src in ((v.get("projected") or {}).get("sources") or []):
-                        pcm = (src.get("configMap") or {}).get("name")
-                        if pcm:
-                            used.setdefault((ns, str(pcm)), set()).add(pname)
-                for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
-                    for ef in (c.get("envFrom") or []):
-                        cm = (ef.get("configMapRef") or {}).get("name")
-                        if cm:
-                            used.setdefault((ns, str(cm)), set()).add(pname)
-                    for e in (c.get("env") or []):
-                        cm = ((e.get("valueFrom") or {}).get("configMapKeyRef") or {}).get("name")
-                        if cm:
-                            used.setdefault((ns, str(cm)), set()).add(pname)
+                self._record_pod_cm_refs(ns, str(meta.get("name") or ""), pod.get("spec") or {}, used)
         except LiveK8sError:
             pass
         return used
