@@ -978,6 +978,51 @@ function _renderDiagnosticsHubStatusLine(statusLine, { filteredCount, totalCount
   statusLine.appendChild(rightCtrl);
 }
 
+function _buildDiagnosticsHubTopRow(catalogLength, sweepBanner) {
+  const topRow = el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" });
+  const searchInp = el("input", { class: "input", type: "search", style: "flex:1;min-width:220px", placeholder: `Search ${catalogLength} live enterprise diagnostics (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom, Vault)…` });
+  topRow.appendChild(searchInp);
+  topRow.appendChild(btnSm("All-7 Sweep", () => _runDiagnosticsAll7Sweep(sweepBanner), "btn btn-sm btn-primary"));
+  topRow.appendChild(btnSm("6-Pillar", () => _runDiagnosticsPillarSweep(sweepBanner)));
+  for (const dk of ["Security", "Storage", "Network", "FinOps", "Obs", "GitOps", "Host"]) {
+    topRow.appendChild(btnSm(dk, () => _runDiagnosticsDomainSweep(sweepBanner, dk)));
+  }
+  return { topRow, searchInp };
+}
+
+function _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, handlers) {
+  searchInp.addEventListener("input", () => handlers.onQuery(searchInp.value));
+  searchInp.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && searchInp.value) {
+      ev.preventDefault(); ev.stopPropagation();
+      searchInp.value = "";
+      handlers.onQuery("");
+      return;
+    }
+    if (ev.key === "ArrowDown") {
+      const firstCard = listSlot.querySelector('[role="button"]');
+      if (firstCard) { ev.preventDefault(); firstCard.focus(); }
+      return;
+    }
+    if (ev.key === "Enter") {
+      const firstItem = handlers.getFirstFiltered();
+      if (firstItem) { ev.preventDefault(); handlers.onLaunch(firstItem); }
+    }
+  });
+  if (typeof window !== "undefined") {
+    window._swirlHubSelectCatByIndex = (idx) => {
+      if (!wrap.isConnected || idx < 0 || idx >= cats.length) return false;
+      handlers.onSelectCat(cats[idx]);
+      return true;
+    };
+    window._swirlHubFocusSearch = () => {
+      if (!wrap.isConnected) return false;
+      searchInp.focus(); searchInp.select();
+      return true;
+    };
+  }
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = DIAGNOSTICS_HUB_CATALOG;
   const prefs = _loadDiagnosticsHubPrefs();
@@ -986,14 +1031,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   let activeCat = initialCat || "All";
   let query = "";
   const sweepBanner = el("div", { style: "margin-bottom:10px" });
-  const topRow = el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" });
-  const searchInp = el("input", { class: "input", type: "search", style: "flex:1;min-width:220px", placeholder: `Search ${catalog.length} live enterprise diagnostics (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom, Vault)…` });
-  topRow.appendChild(searchInp);
-  topRow.appendChild(btnSm("All-7 Sweep", () => _runDiagnosticsAll7Sweep(sweepBanner), "btn btn-sm btn-primary"));
-  topRow.appendChild(btnSm("6-Pillar", () => _runDiagnosticsPillarSweep(sweepBanner)));
-  for (const dk of ["Security", "Storage", "Network", "FinOps", "Obs", "GitOps", "Host"]) {
-    topRow.appendChild(btnSm(dk, () => _runDiagnosticsDomainSweep(sweepBanner, dk)));
-  }
+  const { topRow, searchInp } = _buildDiagnosticsHubTopRow(catalog.length, sweepBanner);
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px" });
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
   const listSlot = el("div", { class: "hub-grid" });
@@ -1025,9 +1063,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     }
     filtered.forEach((item) => {
       listSlot.appendChild(_buildDiagnosticsHubCard(item, {
-        isPinned: pinnedSet.has(item.title),
-        onTogglePin: togglePin,
-        onLaunch: launchItem,
+        isPinned: pinnedSet.has(item.title), onTogglePin: togglePin, onLaunch: launchItem,
       }));
     });
   };
@@ -1038,52 +1074,23 @@ function openDiagnosticsHubModal(initialCat = "All") {
       const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : (c === "Recent" ? recentLen : catalog.filter((x) => x.cat === c).length));
       const label = c === "Pinned" ? `★ Pinned (${cnt})` : (c === "Recent" ? `⏱ Recent (${cnt})` : `${c} (${cnt})`);
       chipBar.appendChild(el("button", {
-        type: "button",
-        class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`,
-        text: label,
+        type: "button", class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`, text: label,
         title: idx < 9 ? `Quick jump: press ${idx + 1}` : c,
         onclick: () => { activeCat = c; renderChips(); renderList(); },
       }));
     });
   };
-  searchInp.addEventListener("input", () => { query = searchInp.value; renderList(); });
-  searchInp.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && searchInp.value) {
-      ev.preventDefault(); ev.stopPropagation();
-      searchInp.value = ""; query = ""; renderList();
-      return;
-    }
-    if (ev.key === "ArrowDown") {
-      const firstCard = listSlot.querySelector('[role="button"]');
-      if (firstCard) { ev.preventDefault(); firstCard.focus(); }
-      return;
-    }
-    if (ev.key === "Enter" && lastFiltered.length) {
-      ev.preventDefault();
-      launchItem(lastFiltered[0]);
-    }
-  });
   const wrap = el("div", {}, sweepBanner, topRow, chipBar, statusLine, listSlot);
-  if (typeof window !== "undefined") {
-    window._swirlHubSelectCatByIndex = (idx) => {
-      if (!wrap.isConnected || idx < 0 || idx >= cats.length) return false;
-      activeCat = cats[idx]; renderChips(); renderList();
-      return true;
-    };
-    window._swirlHubFocusSearch = () => {
-      if (!wrap.isConnected) return false;
-      searchInp.focus(); searchInp.select();
-      return true;
-    };
-  }
+  _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, {
+    onQuery: (q) => { query = q; renderList(); },
+    onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); },
+    getFirstFiltered: () => lastFiltered[0] || null,
+    onLaunch: launchItem,
+  });
   renderChips();
   renderList();
   openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, [
-    el("button", {
-      class: "btn btn-sm", type: "button", text: "⌨ Keys",
-      title: "Keyboard Shortcuts Cheat Sheet (Shift+K)",
-      onclick: () => openKeyboardShortcutsModal(),
-    }),
+    el("button", { class: "btn btn-sm", type: "button", text: "⌨ Keys", title: "Keyboard Shortcuts Cheat Sheet (Shift+K)", onclick: () => openKeyboardShortcutsModal() }),
     btnSm("Export Catalog CSV", () => {
       downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc]));
       toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok");
