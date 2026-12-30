@@ -364,84 +364,77 @@ class OpsMcpServer:
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, sort_keys=True) + "\n")
 
+    _DNS_LABEL_RE = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?")
+    _APP_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,128}")
+
+    def _reject_tool_call(self, name: str, args: dict, reason: str, message: str):
+        self._record_audit(tool=name, allowed=False, arguments=args, reason=reason)
+        raise OpsMcpError(message)
+
+    def _dispatch_tool_call(self, name: str, args: dict) -> dict | list:
+        if name == "prom_query":
+            query = str(args.get("query", "")).strip()
+            if not query or len(query) > 2000:
+                self._reject_tool_call(name, args, "invalid_query", "prom_query requires a non-empty query <= 2000 chars")
+            return self.backends.prom_query(query)
+        if name == "kibana_log_search":
+            query = str(args.get("query", "")).strip()
+            if not query or len(query) > 500:
+                self._reject_tool_call(name, args, "invalid_query", "kibana_log_search requires a non-empty query <= 500 chars")
+            raw_ns = args.get("namespace")
+            namespace = (str(raw_ns).strip() if raw_ns is not None else "") or None
+            if (raw_ns is not None and isinstance(raw_ns, str) and ("\n" in raw_ns or "\r" in raw_ns)) or (
+                namespace and not self._DNS_LABEL_RE.fullmatch(namespace)
+            ):
+                self._reject_tool_call(name, args, "invalid_namespace", "kibana_log_search namespace must be a valid DNS label")
+            return self.backends.kibana_log_search(
+                query=query, namespace=namespace,
+                minutes=_strict_int(args.get("minutes"), 60, "minutes"),
+                limit=_strict_int(args.get("limit"), 20, "limit"),
+            )
+        if name == "argocd_app_status":
+            app_name = str(args.get("app_name", "")).strip()
+            if not app_name or not self._APP_NAME_RE.fullmatch(app_name) or ".." in app_name:
+                self._reject_tool_call(name, args, "invalid_app_name", "argocd_app_status requires a valid app_name")
+            return self.backends.argocd_app_status(app_name)
+        if name == "gitlab_issues":
+            project = str(args.get("project", "")).strip()
+            if not project or len(project) > 200 or ".." in project or any(c.isspace() or ord(c) < 32 for c in project):
+                self._reject_tool_call(name, args, "invalid_project", "gitlab_issues requires a valid project path")
+            kind = str(args.get("kind", "issues"))
+            state = str(args.get("state", "opened"))
+            limit = _strict_int(args.get("limit"), 20, "limit")
+            if kind not in ("issues", "merge_requests"):
+                self._reject_tool_call(name, args, "invalid_kind", f"Unsupported kind {kind!r}")
+            if state not in ("opened", "closed", "all"):
+                self._reject_tool_call(name, args, "invalid_state", f"Unsupported state {state!r}")
+            return self.backends.gitlab_issues(project=project, kind=kind, state=state, limit=limit)
+        if name == "alert_runbook_lookup":
+            alert_name = str(args.get("alert_name", "")).strip()
+            if not alert_name or len(alert_name) > 128:
+                self._reject_tool_call(name, args, "invalid_alert_name", "alert_runbook_lookup requires a non-empty alert_name <= 128 chars")
+            limit = _strict_int(args.get("limit"), 5, "limit")
+            backend = self.backends if hasattr(self.backends, "alert_runbook_lookup") else DefaultReadOnlyBackends()
+            return backend.alert_runbook_lookup(alert_name=alert_name, limit=limit)
+        if name == "odoo_leads":
+            stage = args.get("stage")
+            if stage is not None and (not isinstance(stage, str) or len(stage.strip()) > 80):
+                self._reject_tool_call(name, args, "invalid_stage", "odoo_leads stage must be a string <= 80 chars")
+            return self.backends.odoo_leads(stage=stage, limit=_strict_int(args.get("limit"), 20, "limit"))
+        raise OpsMcpError(f"Unhandled tool {name!r}")
+
     def _call_tool(self, name: str, arguments: dict | None) -> dict | list:
         args = arguments if isinstance(arguments, dict) else {}
         spec = TOOLS_BY_NAME.get(name)
         if spec is None:
-            self._record_audit(tool=name, allowed=False, arguments=args, reason="unknown_tool")
-            raise OpsMcpError(f"Unknown or write-prohibited tool {name!r}")
-
+            self._reject_tool_call(name, args, "unknown_tool", f"Unknown or write-prohibited tool {name!r}")
         if not (self.groups & spec["allowed_groups"]):
             self._record_audit(tool=name, allowed=False, arguments=args, reason="group_denied")
             raise OpsAuthorizationError(
                 f"User {self.username!r} lacks required group for {name!r} "
                 f"(needs one of {sorted(spec['allowed_groups'])})"
             )
-
-        if name == "prom_query":
-            query = str(args.get("query", "")).strip()
-            if not query or len(query) > 2000:
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_query")
-                raise OpsMcpError("prom_query requires a non-empty query <= 2000 chars")
-            result = self.backends.prom_query(query)
-        elif name == "kibana_log_search":
-            query = str(args.get("query", "")).strip()
-            if not query or len(query) > 500:
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_query")
-                raise OpsMcpError("kibana_log_search requires a non-empty query <= 500 chars")
-            raw_ns = args.get("namespace")
-            namespace = str(raw_ns).strip() if raw_ns is not None else ""
-            namespace = namespace or None
-            if raw_ns is not None and isinstance(raw_ns, str) and ("\n" in raw_ns or "\r" in raw_ns):
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_namespace")
-                raise OpsMcpError("kibana_log_search namespace must be a valid DNS label")
-            if namespace and not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", namespace):
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_namespace")
-                raise OpsMcpError("kibana_log_search namespace must be a valid DNS label")
-            minutes = _strict_int(args.get("minutes"), 60, "minutes")
-            limit = _strict_int(args.get("limit"), 20, "limit")
-            result = self.backends.kibana_log_search(query=query, namespace=namespace, minutes=minutes, limit=limit)
-        elif name == "argocd_app_status":
-            app_name = str(args.get("app_name", "")).strip()
-            if not app_name or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", app_name) or ".." in app_name:
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_app_name")
-                raise OpsMcpError("argocd_app_status requires a valid app_name")
-            result = self.backends.argocd_app_status(app_name)
-        elif name == "gitlab_issues":
-            project = str(args.get("project", "")).strip()
-            if not project or len(project) > 200 or ".." in project or any(c.isspace() or ord(c) < 32 for c in project):
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_project")
-                raise OpsMcpError("gitlab_issues requires a valid project path")
-            kind = str(args.get("kind", "issues"))
-            state = str(args.get("state", "opened"))
-            limit = _strict_int(args.get("limit"), 20, "limit")
-            if kind not in ("issues", "merge_requests"):
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_kind")
-                raise OpsMcpError(f"Unsupported kind {kind!r}")
-            if state not in ("opened", "closed", "all"):
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_state")
-                raise OpsMcpError(f"Unsupported state {state!r}")
-            result = self.backends.gitlab_issues(project=project, kind=kind, state=state, limit=limit)
-        elif name == "alert_runbook_lookup":
-            alert_name = str(args.get("alert_name", "")).strip()
-            if not alert_name or len(alert_name) > 128:
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_alert_name")
-                raise OpsMcpError("alert_runbook_lookup requires a non-empty alert_name <= 128 chars")
-            limit = _strict_int(args.get("limit"), 5, "limit")
-            if hasattr(self.backends, "alert_runbook_lookup"):
-                result = self.backends.alert_runbook_lookup(alert_name=alert_name, limit=limit)
-            else:
-                result = DefaultReadOnlyBackends().alert_runbook_lookup(alert_name=alert_name, limit=limit)
-        elif name == "odoo_leads":
-            stage = args.get("stage")
-            if stage is not None and (not isinstance(stage, str) or len(stage.strip()) > 80):
-                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_stage")
-                raise OpsMcpError("odoo_leads stage must be a string <= 80 chars")
-            limit = _strict_int(args.get("limit"), 20, "limit")
-            result = self.backends.odoo_leads(stage=stage, limit=limit)
-        else:
-            raise OpsMcpError(f"Unhandled tool {name!r}")
-
+        result = self._dispatch_tool_call(name, args)
         self._record_audit(tool=name, allowed=True, arguments=args, reason="ok")
         return result
 
