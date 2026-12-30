@@ -620,28 +620,30 @@ function formatDate(isoStr) {
   return s;
 }
 
+function _appendHighlightedKv(pre, prefix, key, sep, val, { trailingComma = false, singleQuotes = false } = {}) {
+  pre.appendChild(document.createTextNode(prefix));
+  pre.appendChild(el("span", { class: "tok-key", text: key }));
+  pre.appendChild(document.createTextNode(sep));
+  const strRe = singleQuotes ? /^["'].*["']$/ : (trailingComma ? /^".*",?$/ : /^".*"$/);
+  const boolRe = trailingComma ? /^(true|false|null),?$/ : /^(true|false|null)$/;
+  const numRe = trailingComma ? /^-?\d+(\.\d+)?,?$/ : /^-?\d+(\.\d+)?$/;
+  if (strRe.test(val)) pre.appendChild(el("span", { class: "tok-str", text: val }));
+  else if (boolRe.test(val)) pre.appendChild(el("span", { class: "tok-bool", text: val }));
+  else if (numRe.test(val)) pre.appendChild(el("span", { class: "tok-num", text: val }));
+  else pre.appendChild(document.createTextNode(val));
+}
+
 function renderCodeBox(text, lang = "yaml") {
   const pre = el("pre", { class: "code-box" });
-  const src = String(text || "");
-  const lines = src.split("\n");
+  const lines = String(text || "").split("\n");
   lines.forEach((line, idx) => {
     const trimmed = line.trimStart();
     if (trimmed.startsWith("#") || trimmed.startsWith("//")) {
       pre.appendChild(el("span", { class: "tok-cmt", text: line }));
     } else if (lang === "json") {
       const m = line.match(/^(\s*)("[^"]+")(\s*:\s*)(.*)$/);
-      if (m) {
-        pre.appendChild(document.createTextNode(m[1]));
-        pre.appendChild(el("span", { class: "tok-key", text: m[2] }));
-        pre.appendChild(document.createTextNode(m[3]));
-        const val = m[4];
-        if (/^".*",?$/.test(val)) pre.appendChild(el("span", { class: "tok-str", text: val }));
-        else if (/^(true|false|null),?$/.test(val)) pre.appendChild(el("span", { class: "tok-bool", text: val }));
-        else if (/^-?\d+(\.\d+)?,?$/.test(val)) pre.appendChild(el("span", { class: "tok-num", text: val }));
-        else pre.appendChild(document.createTextNode(val));
-      } else {
-        pre.appendChild(document.createTextNode(line));
-      }
+      if (m) _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { trailingComma: true });
+      else pre.appendChild(document.createTextNode(line));
     } else if (lang === "hcl") {
       const m = line.match(/^(\s*)(resource|data|variable|output|locals|provider|terraform)\b(.*)$/);
       const kv = line.match(/^(\s*)([a-zA-Z0-9_-]+)(\s*=\s*)(.*)$/);
@@ -650,33 +652,15 @@ function renderCodeBox(text, lang = "yaml") {
         pre.appendChild(el("span", { class: "tok-kw", text: m[2] }));
         pre.appendChild(document.createTextNode(m[3]));
       } else if (kv) {
-        pre.appendChild(document.createTextNode(kv[1]));
-        pre.appendChild(el("span", { class: "tok-key", text: kv[2] }));
-        pre.appendChild(document.createTextNode(kv[3]));
-        const val = kv[4];
-        if (/^".*"$/.test(val)) pre.appendChild(el("span", { class: "tok-str", text: val }));
-        else if (/^(true|false|null)$/.test(val)) pre.appendChild(el("span", { class: "tok-bool", text: val }));
-        else if (/^-?\d+(\.\d+)?$/.test(val)) pre.appendChild(el("span", { class: "tok-num", text: val }));
-        else pre.appendChild(document.createTextNode(val));
+        _appendHighlightedKv(pre, kv[1], kv[2], kv[3], kv[4]);
       } else {
         pre.appendChild(document.createTextNode(line));
       }
     } else {
       const m = line.match(/^(\s*-?\s*)([A-Za-z0-9_./-]+)(:\s*)(.*)$/);
-      if (m && line !== "---") {
-        pre.appendChild(document.createTextNode(m[1]));
-        pre.appendChild(el("span", { class: "tok-key", text: m[2] }));
-        pre.appendChild(document.createTextNode(m[3]));
-        const val = m[4];
-        if (/^(true|false|null)$/.test(val)) pre.appendChild(el("span", { class: "tok-bool", text: val }));
-        else if (/^-?\d+(\.\d+)?$/.test(val)) pre.appendChild(el("span", { class: "tok-num", text: val }));
-        else if (/^["'].*["']$/.test(val)) pre.appendChild(el("span", { class: "tok-str", text: val }));
-        else pre.appendChild(document.createTextNode(val));
-      } else if (line === "---") {
-        pre.appendChild(el("span", { class: "tok-kw", text: line }));
-      } else {
-        pre.appendChild(document.createTextNode(line));
-      }
+      if (m && line !== "---") _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { singleQuotes: true });
+      else if (line === "---") pre.appendChild(el("span", { class: "tok-kw", text: line }));
+      else pre.appendChild(document.createTextNode(line));
     }
     if (idx < lines.length - 1) pre.appendChild(document.createTextNode("\n"));
   });
