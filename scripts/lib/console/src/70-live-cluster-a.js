@@ -1671,7 +1671,7 @@ function _renderAlertsPromqlWorkbench(slot) {
   return { pqIn, runPromql };
 }
 
-function _renderAlertsRulesAndTargets(slot, pqIn, runPromql) {
+function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
   const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…"));
   slot.appendChild(arCard);
   apiGet("/v1/live/alerts/rules").then((ar) => {
@@ -1716,7 +1716,74 @@ function _renderAlertsRulesAndTargets(slot, pqIn, runPromql) {
     arCard.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, stPills, gSel, rSearch));
     arCard.appendChild(rSlot);
   }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
+}
 
+function _buildPrometheusDiagnosticsButtons() {
+  return [
+    btnSm("Scrape Job Samples", () => openAsyncAuditModal(
+      "Live Prometheus Scrape Job Samples & Health Breakdown",
+      "Profiling Prometheus scrape jobs by samples scraped and duration…",
+      "/v1/live/prometheus/jobs",
+      (jSlot, res) => {
+        const sm = res.summary || {};
+        jSlot.appendChild(kpiRow(
+          kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
+          kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
+        ));
+        jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], (res.jobs || []).map((j) => [
+          cellMonoMd(j.job, true), `${j.targetsUp} / ${j.targetsTotal}`, cellMono(Number(j.samplesScraped || 0).toLocaleString()),
+          `${j.avgScrapeMs} ms`, cellPill(j.status, j.status === "healthy" ? "ok" : "err"),
+        ])));
+      },
+    )),
+    btnSm("Rule Group Latency", () => openAsyncAuditModal(
+      "Live Prometheus Rule Group Evaluation Latency",
+      "Profiling Prometheus rule group evaluation durations…",
+      "/v1/live/prometheus/rules-perf",
+      (rSlot, res) => {
+        const sm = res.summary || {};
+        rSlot.appendChild(kpiRow(
+          kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
+          kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
+        ));
+        rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], (res.groups || []).map((g) => [
+          cellMonoMd(g.name, true), String(g.rulesCount), `${g.intervalSeconds}s`, cellMono(`${g.evaluationMs} ms`), `${g.intervalBudgetPct}%`,
+          cellPill(g.status, g.status === "ok" ? "ok" : (g.status === "watch" ? "warn" : "err")),
+        ])));
+      },
+    )),
+    btnSm("TSDB Cardinality", () => openAsyncAuditModal(
+      "Live Prometheus TSDB Metric Cardinality Inspector",
+      "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…",
+      "/v1/live/prometheus/cardinality",
+      (cSlot, res) => {
+        if (!res || !res.available) { cSlot.appendChild(callout((res && res.reason) || "Prometheus TSDB cardinality unavailable.", "warn")); return; }
+        const hs = res.headStats || {};
+        const topM = res.topMetricsBySeries || [];
+        const topL = res.topLabelsByMemoryBytes || [];
+        cSlot.appendChild(kpiRow(
+          kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
+          kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
+          kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
+        ));
+        cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+          btnSm("Export CSV", () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value]))),
+        ));
+        cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
+        cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
+          cellMonoMd(m.name, true),
+          el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
+        ])));
+        if (topL.length) {
+          cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
+          cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [cellMonoMd(l.name, true), `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`])));
+        }
+      },
+    )),
+  ];
+}
+
+function _renderPrometheusTargetsCard(slot) {
   const tgCard = cardMt(cardSub("Loading live Prometheus scrape targets & TSDB health…"));
   slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
@@ -1749,70 +1816,16 @@ function _renderAlertsRulesAndTargets(slot, pqIn, runPromql) {
     paintTargets();
     tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(
       fPills, jSel,
-      btnSm("Scrape Job Samples", () => openAsyncAuditModal(
-        "Live Prometheus Scrape Job Samples & Health Breakdown",
-        "Profiling Prometheus scrape jobs by samples scraped and duration…",
-        "/v1/live/prometheus/jobs",
-        (jSlot, res) => {
-          const sm = res.summary || {};
-          jSlot.appendChild(kpiRow(
-            kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
-            kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
-          ));
-          jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], (res.jobs || []).map((j) => [
-            cellMonoMd(j.job, true), `${j.targetsUp} / ${j.targetsTotal}`, cellMono(Number(j.samplesScraped || 0).toLocaleString()),
-            `${j.avgScrapeMs} ms`, cellPill(j.status, j.status === "healthy" ? "ok" : "err"),
-          ])));
-        },
-      )),
-      btnSm("Rule Group Latency", () => openAsyncAuditModal(
-        "Live Prometheus Rule Group Evaluation Latency",
-        "Profiling Prometheus rule group evaluation durations…",
-        "/v1/live/prometheus/rules-perf",
-        (rSlot, res) => {
-          const sm = res.summary || {};
-          rSlot.appendChild(kpiRow(
-            kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
-            kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
-          ));
-          rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], (res.groups || []).map((g) => [
-            cellMonoMd(g.name, true), String(g.rulesCount), `${g.intervalSeconds}s`, cellMono(`${g.evaluationMs} ms`), `${g.intervalBudgetPct}%`,
-            cellPill(g.status, g.status === "ok" ? "ok" : (g.status === "watch" ? "warn" : "err")),
-          ])));
-        },
-      )),
-      btnSm("TSDB Cardinality", () => openAsyncAuditModal(
-        "Live Prometheus TSDB Metric Cardinality Inspector",
-        "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…",
-        "/v1/live/prometheus/cardinality",
-        (cSlot, res) => {
-          if (!res || !res.available) { cSlot.appendChild(callout((res && res.reason) || "Prometheus TSDB cardinality unavailable.", "warn")); return; }
-          const hs = res.headStats || {};
-          const topM = res.topMetricsBySeries || [];
-          const topL = res.topLabelsByMemoryBytes || [];
-          cSlot.appendChild(kpiRow(
-            kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
-            kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
-            kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
-          ));
-          cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-            btnSm("Export CSV", () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value]))),
-          ));
-          cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
-          cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
-            cellMonoMd(m.name, true),
-            el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
-          ])));
-          if (topL.length) {
-            cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
-            cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [cellMonoMd(l.name, true), `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`])));
-          }
-        },
-      )),
+      ..._buildPrometheusDiagnosticsButtons(),
       btnSm("Export CSV", () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError]))),
     )));
     tgCard.appendChild(tSlot);
   }).catch(() => {});
+}
+
+function _renderAlertsRulesAndTargets(slot, pqIn, runPromql) {
+  _renderAlertRulesCatalogCard(slot, pqIn, runPromql);
+  _renderPrometheusTargetsCard(slot);
 }
 
 async function renderLiveTabAlerts(slot, ctx) {
