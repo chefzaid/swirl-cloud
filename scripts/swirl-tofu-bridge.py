@@ -213,62 +213,75 @@ def _resolve_val(val, addr_to_id: dict[str, str]):
     return val
 
 
+_SIMPLE_SPEC_ATTRS: dict[str, tuple[tuple[str, str], ...]] = {
+    "volume": (("access_mode", "accessMode"), ("storage_class", "storageClass")),
+    "valkey": (("password_secret", "passwordSecret"),),
+    "kubernetes": (("kubernetes_version", "version"),),
+    "bucket": (("bucket_class", "bucketClass"),),
+}
+
+
+def _build_vm_spec(attrs: dict, addr_to_id: dict[str, str]) -> dict[str, object]:
+    spec: dict[str, object] = {"image": attrs.get("image", "ubuntu-24.04-lts")}
+    if "network_id" in attrs:
+        spec["networkId"] = _resolve_val(attrs["network_id"], addr_to_id)
+    if "volume_ids" in attrs:
+        spec["volumeIds"] = _resolve_val(attrs["volume_ids"], addr_to_id)
+    if "confidential_vm" in attrs:
+        if not isinstance(attrs["confidential_vm"], bool):
+            raise BridgeError("vm.confidential_vm must be a boolean")
+        if attrs["confidential_vm"] is True:
+            spec["confidential"] = True
+    if "gpus" in attrs:
+        if isinstance(attrs["gpus"], bool):
+            raise BridgeError("vm.gpus must be an integer, not boolean")
+        spec["gpus"] = int(attrs["gpus"])
+    if "gpu_device_name" in attrs:
+        spec["gpuDeviceName"] = attrs["gpu_device_name"]
+    return spec
+
+
+def _build_firewall_spec(attrs: dict, addr_to_id: dict[str, str]) -> dict[str, object]:
+    spec: dict[str, object] = {}
+    if "target_resource_id" in attrs:
+        spec["targetResourceId"] = _resolve_val(attrs["target_resource_id"], addr_to_id)
+    if "ingress_rules_json" in attrs:
+        spec["ingress"] = json.loads(str(attrs["ingress_rules_json"]))
+    if "egress_rules_json" in attrs:
+        spec["egress"] = json.loads(str(attrs["egress_rules_json"]))
+    if "ingress" not in spec and "egress" not in spec:
+        spec["ingress"] = [{"protocol": "TCP", "port": 443, "cidr": "10.0.0.0/8"}]
+    return spec
+
+
+def _build_postgres_spec(attrs: dict) -> dict[str, object]:
+    spec: dict[str, object] = {}
+    if "backup_destination_path" in attrs:
+        spec["backupDestinationPath"] = attrs["backup_destination_path"]
+    if "extensions" in attrs:
+        if not isinstance(attrs["extensions"], list):
+            raise BridgeError("postgres.extensions must be a list of extension names")
+        spec["extensions"] = list(attrs["extensions"])
+    if "pitr_target_time" in attrs:
+        spec["pitrTargetTime"] = attrs["pitr_target_time"]
+    return spec
+
+
 def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
     attrs = res["attrs"]
     kind = res["kind"]
-    spec: dict[str, object] = {}
     if kind == "network":
-        spec["cidr"] = attrs.get("cidr", "10.240.0.0/24")
-    elif kind == "volume":
-        if "access_mode" in attrs:
-            spec["accessMode"] = attrs["access_mode"]
-        if "storage_class" in attrs:
-            spec["storageClass"] = attrs["storage_class"]
-    elif kind == "vm":
-        spec["image"] = attrs.get("image", "ubuntu-24.04-lts")
-        if "network_id" in attrs:
-            spec["networkId"] = _resolve_val(attrs["network_id"], addr_to_id)
-        if "volume_ids" in attrs:
-            spec["volumeIds"] = _resolve_val(attrs["volume_ids"], addr_to_id)
-        if "confidential_vm" in attrs:
-            if not isinstance(attrs["confidential_vm"], bool):
-                raise BridgeError("vm.confidential_vm must be a boolean")
-            if attrs["confidential_vm"] is True:
-                spec["confidential"] = True
-        if "gpus" in attrs:
-            if isinstance(attrs["gpus"], bool):
-                raise BridgeError("vm.gpus must be an integer, not boolean")
-            spec["gpus"] = int(attrs["gpus"])
-        if "gpu_device_name" in attrs:
-            spec["gpuDeviceName"] = attrs["gpu_device_name"]
-    elif kind == "firewall":
-        if "target_resource_id" in attrs:
-            spec["targetResourceId"] = _resolve_val(attrs["target_resource_id"], addr_to_id)
-        if "ingress_rules_json" in attrs:
-            spec["ingress"] = json.loads(str(attrs["ingress_rules_json"]))
-        if "egress_rules_json" in attrs:
-            spec["egress"] = json.loads(str(attrs["egress_rules_json"]))
-        if "ingress" not in spec and "egress" not in spec:
-            spec["ingress"] = [{"protocol": "TCP", "port": 443, "cidr": "10.0.0.0/8"}]
-    elif kind == "postgres":
-        if "backup_destination_path" in attrs:
-            spec["backupDestinationPath"] = attrs["backup_destination_path"]
-        if "extensions" in attrs:
-            if not isinstance(attrs["extensions"], list):
-                raise BridgeError("postgres.extensions must be a list of extension names")
-            spec["extensions"] = list(attrs["extensions"])
-        if "pitr_target_time" in attrs:
-            spec["pitrTargetTime"] = attrs["pitr_target_time"]
-    elif kind == "valkey":
-        if "password_secret" in attrs:
-            spec["passwordSecret"] = attrs["password_secret"]
-    elif kind == "kubernetes":
-        if "kubernetes_version" in attrs:
-            spec["version"] = attrs["kubernetes_version"]
-    elif kind == "bucket":
-        if "bucket_class" in attrs:
-            spec["bucketClass"] = attrs["bucket_class"]
-    elif kind == "loadbalancer":
+        return {"cidr": attrs.get("cidr", "10.240.0.0/24")}
+    if kind in _SIMPLE_SPEC_ATTRS:
+        return {spec_k: attrs[attr_k] for attr_k, spec_k in _SIMPLE_SPEC_ATTRS[kind] if attr_k in attrs}
+    if kind == "vm":
+        return _build_vm_spec(attrs, addr_to_id)
+    if kind == "firewall":
+        return _build_firewall_spec(attrs, addr_to_id)
+    if kind == "postgres":
+        return _build_postgres_spec(attrs)
+    spec: dict[str, object] = {}
+    if kind == "loadbalancer":
         if "visibility" in attrs:
             spec["visibility"] = attrs["visibility"]
         if "floating_ip_id" in attrs:
