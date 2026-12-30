@@ -286,27 +286,30 @@ def plan(app, sources=None):
     return result
 
 
+def _render_section(title, items):
+    return [f"## {title}", ""] + ([f"- {item}" for item in items] or ["None found."]) + [""]
+
+
 def render(result):
     app = result["application"]
-    section = lambda title, items: [f"## {title}", ""] + ([f"- {item}" for item in items] or ["None found."]) + [""]  # noqa: E731
     lines = [f"# Offboarding plan: {app}", "", "Read-only inventory; nothing was changed.", ""]
-    lines += section("Argo CD Applications", [f"{a['name']} -> {a['namespace']} ({a['repository']})" for a in result["argocd"]])
-    lines += section("GitLab projects and Container Registry paths", result["registry_projects"])
-    lines += section("Public hostnames (DNS records and availability probes)", result["hosts"])
-    lines += section("Volumes (export, then delete)", result["volumes"])
-    lines += section("Vault paths", result["vault"])
-    lines += section("PostgreSQL roles and databases", result["postgres"])
-    lines += section("MongoDB databases and users", result["mongodb"])
+    lines += _render_section("Argo CD Applications", [f"{a['name']} -> {a['namespace']} ({a['repository']})" for a in result["argocd"]])
+    lines += _render_section("GitLab projects and Container Registry paths", result["registry_projects"])
+    lines += _render_section("Public hostnames (DNS records and availability probes)", result["hosts"])
+    lines += _render_section("Volumes (export, then delete)", result["volumes"])
+    lines += _render_section("Vault paths", result["vault"])
+    lines += _render_section("PostgreSQL roles and databases", result["postgres"])
+    lines += _render_section("MongoDB databases and users", result["mongodb"])
     if result.get("mariadb"):
-        lines += section("MariaDB databases and users", result["mariadb"])
-    lines += section("Redis ACL users", result["redis"])
-    lines += section("Kafka users and topics", result["kafka"])
-    lines += section("Mail relay login", result["mail"])
-    lines += section("Alert rules", result["alerts"])
-    lines += section("Vulnerability exceptions", result["vulnerability_exceptions"])
-    lines += section("Keycloak clients", result["keycloak"])
+        lines += _render_section("MariaDB databases and users", result["mariadb"])
+    lines += _render_section("Redis ACL users", result["redis"])
+    lines += _render_section("Kafka users and topics", result["kafka"])
+    lines += _render_section("Mail relay login", result["mail"])
+    lines += _render_section("Alert rules", result["alerts"])
+    lines += _render_section("Vulnerability exceptions", result["vulnerability_exceptions"])
+    lines += _render_section("Keycloak clients", result["keycloak"])
     if result["not_checked"]:
-        lines += section("Not checked", result["not_checked"])
+        lines += _render_section("Not checked", result["not_checked"])
     lines += ["## Order", "",
               "1. Export: a dump of each database above (PostgreSQL and MongoDB), a copy of each volume (checkpoint or Longhorn backup), and the GitLab"
               " project export with its Container Registry images. Keep them as long as the processing records say.",
