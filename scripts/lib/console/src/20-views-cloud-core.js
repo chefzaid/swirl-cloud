@@ -1486,6 +1486,23 @@ function _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus) 
   }));
 }
 
+function _buildRateCardMutationButtons(card, canEdit, changedPayload, submit) {
+  const saveBtn = el("button", {
+    class: "btn btn-primary btn-sm", type: "button", text: "Save changes", disabled: true,
+    onclick: () => submit(changedPayload(), "Rate card saved and audited"),
+  });
+  const resetBtn = el("button", {
+    class: "btn btn-sm btn-danger", type: "button", text: "Reset to catalogue", disabled: !canEdit || card.overrideCount === 0,
+    onclick: () => openConfirmModal("Reset rate card", "Every price, metering rate and currency override returns to the published catalogue. Existing resources keep their locked prices.", "reset", async () => {
+      await apiRequest("DELETE", "/pricing/rate-card");
+      await refreshSizesAfterRateCard();
+      toast("Rate card reset to the published catalogue", "ok");
+      renderView();
+    }),
+  });
+  return { saveBtn, resetBtn };
+}
+
 async function renderRateCard(container) {
   const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
   const slot = el("div", { text: t("loading") });
@@ -1506,13 +1523,6 @@ async function renderRateCard(container) {
   const status = el("div", { class: "card-sub", style: "margin-top:8px" });
 
   const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
-  const updateStatus = () => {
-    const body = changedPayload();
-    const n = (body.prices || []).length + Object.keys(body.metering || {}).length + (body.currency ? 1 : 0);
-    status.textContent = n ? `${n} unsaved change${n === 1 ? "" : "s"}` : `${card.overrideCount} active override${card.overrideCount === 1 ? "" : "s"} · ${card.pricePromise}`;
-    saveBtn.disabled = !canEdit || n === 0;
-  };
-
   async function submit(body, label) {
     try {
       await apiRequest("PUT", "/pricing/rate-card", body);
@@ -1521,20 +1531,13 @@ async function renderRateCard(container) {
       renderView();
     } catch (e) { toast(e.message, "err"); }
   }
-
-  const saveBtn = el("button", {
-    class: "btn btn-primary btn-sm", type: "button", text: "Save changes", disabled: true,
-    onclick: () => submit(changedPayload(), "Rate card saved and audited"),
-  });
-  const resetBtn = el("button", {
-    class: "btn btn-sm btn-danger", type: "button", text: "Reset to catalogue", disabled: !canEdit || card.overrideCount === 0,
-    onclick: () => openConfirmModal("Reset rate card", "Every price, metering rate and currency override returns to the published catalogue. Existing resources keep their locked prices.", "reset", async () => {
-      await apiRequest("DELETE", "/pricing/rate-card");
-      await refreshSizesAfterRateCard();
-      toast("Rate card reset to the published catalogue", "ok");
-      renderView();
-    }),
-  });
+  const { saveBtn, resetBtn } = _buildRateCardMutationButtons(card, canEdit, changedPayload, submit);
+  const updateStatus = () => {
+    const body = changedPayload();
+    const n = (body.prices || []).length + Object.keys(body.metering || {}).length + (body.currency ? 1 : 0);
+    status.textContent = n ? `${n} unsaved change${n === 1 ? "" : "s"}` : `${card.overrideCount} active override${card.overrideCount === 1 ? "" : "s"} · ${card.pricePromise}`;
+    saveBtn.disabled = !canEdit || n === 0;
+  };
   const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, submit);
 
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : el("div", { class: "callout info", style: "margin-bottom:10px", text: "Read-only: only owners and administrators can change the rate card." }), el("div", { class: "check-row", style: "margin-bottom:12px" },
