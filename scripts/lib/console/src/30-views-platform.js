@@ -244,12 +244,12 @@ async function renderTopology(container) {
   try {
     const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc, liveGraph] = await Promise.all([
       apiGet(`${scopeBase()}/peerings`).catch(() => ({ items: [] })),
-      apiGet("/v1/live/capacity").catch(() => ({ available: false })),
-      apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
-      apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [] })),
-      apiGet("/v1/live/datastores").catch(() => ({ available: false, services: [], summary: {} })),
-      apiGet("/v1/live/services").catch(() => ({ available: false, services: [] })),
-      apiGet("/v1/live/topology/graph").catch(() => ({ available: false, summary: {}, nodes: [], edges: [] })),
+      apiGetLive("/v1/live/capacity"),
+      apiGetLive("/v1/live/networkpolicies", { namespaceSummary: [], policies: [] }),
+      apiGetLive("/v1/live/routing", { ingresses: [] }),
+      apiGetLive("/v1/live/datastores", { services: [], summary: {} }),
+      apiGetLive("/v1/live/services", { services: [] }),
+      apiGetLive("/v1/live/topology/graph", { summary: {}, nodes: [], edges: [] }),
     ]);
     slot.textContent = "";
     const isLight = state.theme === "light";
@@ -272,8 +272,8 @@ async function renderTopology(container) {
 
 function _renderLiveFirewallSummaryCard(liveFwSlot) {
   Promise.all([
-    apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
-    apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, hardware: {} })),
+    apiGetLive("/v1/live/networkpolicies", { namespaceSummary: [], policies: [] }),
+    apiGetLive("/v1/live/telemetry/posture", { hardware: {} }),
   ]).then(([npRes, postRes]) => {
     if ((!npRes || !npRes.available) && (!postRes || !postRes.available)) return;
     const npSum = (npRes && npRes.namespaceSummary) || [];
@@ -1173,7 +1173,7 @@ async function _openConfigMapDriftModal() {
 }
 
 async function _renderLiveAppConfigMapsCard(slot, onChanged) {
-  const cmRes = await apiGet("/v1/live/configmaps").catch(() => ({ available: false, configMaps: [] }));
+  const cmRes = await apiGetLive("/v1/live/configmaps", { configMaps: [] });
   if (!cmRes || !cmRes.available) return;
   const cms = cmRes.configMaps || [];
   const cmNsSet = Array.from(new Set(cms.map((c) => c.namespace))).sort();
@@ -1726,11 +1726,11 @@ async function renderSecurityTrust(container) {
     const [supRes, hyokRes, certRes, hardRes, imgRes, postRes, credRes] = await Promise.all([
       apiGet(`/orgs/${encodeURIComponent(state.org)}/support-access`).catch(() => ({ items: [] })),
       apiGet(`/orgs/${encodeURIComponent(state.org)}/hyok`).catch(() => ({ binding: null })),
-      apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
-      apiGet("/v1/live/security/hardening").catch(() => ({ available: false, summary: {} })),
-      apiGet("/v1/live/images").catch(() => ({ available: false, summary: {} })),
-      apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, hardware: {} })),
-      apiGet("/v1/live/vault/credential-ages").catch(() => ({ available: false, secrets: [], summary: {} })),
+      apiGetLive("/v1/live/certificates", { summary: {} }),
+      apiGetLive("/v1/live/security/hardening", { summary: {} }),
+      apiGetLive("/v1/live/images", { summary: {} }),
+      apiGetLive("/v1/live/telemetry/posture", { hardware: {} }),
+      apiGetLive("/v1/live/vault/credential-ages", { secrets: [], summary: {} }),
     ]);
     slot.textContent = "";
     _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes);
