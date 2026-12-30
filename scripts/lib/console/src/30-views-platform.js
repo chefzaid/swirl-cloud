@@ -2137,6 +2137,36 @@ function renderDevStudio(container) {
   renderTab(container, el("div"), el("div"));
 }
 
+function _renderPartnerFleetCard(container) {
+  const pidIn = el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" });
+  const instIn = el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" });
+  const fOut = cardSub("Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health).");
+  container.appendChild(cardBox(cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, el("div", { class: "check-row" },
+    pidIn,
+    instIn,
+    btnSm("Enroll Cluster", async () => {
+      try {
+        const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
+        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, el("div", null,
+          el("div", { class: "callout ok", style: "margin-bottom:8px", text: "HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256." }),
+          codeBox(JSON.stringify(enr, null, 2)),
+        ), [
+          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Secret", onclick: () => copyText(enr.hmac_secret, "Fleet HMAC secret") }),
+          btn(t("close"), closeModal),
+        ]);
+      } catch (e) { toast(e.message, "err"); }
+    }),
+    btnSm("Inspect Fleet", async () => {
+      fOut.textContent = t("loading");
+      try {
+        const r = await apiGet(`/fleet/health?partner_id=${encodeURIComponent(pidIn.value.trim())}`);
+        fOut.textContent = "";
+        fOut.appendChild(codeBox(JSON.stringify(r, null, 2)));
+      } catch (e) { fOut.textContent = ""; fOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+  )), fOut));
+}
+
 /* ---------- MSP / Reseller Partner White-Label & Fleet Health Studio ---------- */
 function renderPartnerStudio(container) {
   container.appendChild(pageHeader(t("navPartner"), t("partnerDesc"), "overview", []));
@@ -2151,86 +2181,52 @@ function renderPartnerStudio(container) {
   const marginIn = el("input", { type: "number", value: "25", min: "0", max: "80" });
   const bErr = el("div");
   const bOut = el("div");
+  const readBrandingPayload = () => ({
+    brandName: bNameIn.value.trim(),
+    slug: slugIn.value.trim(),
+    domain: domIn.value.trim(),
+    supportEmail: emailIn.value.trim(),
+    primaryColor: primIn.value.trim(),
+    accentColor: accIn.value.trim(),
+    marginPct: Number(marginIn.value),
+    languages: ["en"],
+  });
 
   container.appendChild(cardBox(cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")), bErr, formRow(formField("Partner Brand Name", bNameIn), formField("Partner Slug", slugIn), formField("Portal Domain", domIn), formField("Support Email", emailIn)), formRow(formField("Primary Color (#RRGGBB)", primIn), formField("Accent Color (#RRGGBB)", accIn), formField("Reseller Margin (%)", marginIn)), pageActions(btn("Validate Contrast & Compile Partner Theme", async () => {
-          bErr.textContent = "";
-          bOut.textContent = "";
-          try {
-            const res = await apiRequest("POST", "/partner/branding/compile", {
-              brandName: bNameIn.value.trim(),
-              slug: slugIn.value.trim(),
-              domain: domIn.value.trim(),
-              supportEmail: emailIn.value.trim(),
-              primaryColor: primIn.value.trim(),
-              accentColor: accIn.value.trim(),
-              marginPct: Number(marginIn.value),
-              languages: ["en"],
-            });
-            bOut.appendChild(el("div", { style: "margin-top:12px" },
-              el("div", { class: "page-actions", style: "margin-bottom:8px" },
-                cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"),
-                cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"),
-                cellPill(`Reseller Margin: ${res.marginPct}%`),
-                btnSm("Copy Partner CSS", () => copyText(res.portalCss || "", "Partner CSS")),
-              ),
-              codeBox(res.portalCss || JSON.stringify(res, null, 2)),
-            ));
-            toast("Partner theme passed WCAG AA & SVG security checks", "ok");
-          } catch (e) { bErr.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary"), btnSm("Apply Live to Console", async () => {
-          bErr.textContent = "";
-          try {
-            const applied = await apiRequest("PUT", "/partner/branding/apply", {
-              brandName: bNameIn.value.trim(),
-              slug: slugIn.value.trim(),
-              domain: domIn.value.trim(),
-              supportEmail: emailIn.value.trim(),
-              primaryColor: primIn.value.trim(),
-              accentColor: accIn.value.trim(),
-              marginPct: Number(marginIn.value),
-              languages: ["en"],
-            });
-            applyRuntimeBrandingToDom(applied);
-            const kcNote = (applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : "";
-            toast(`Applied live white-label theme: ${applied.brandName}${kcNote}`, "ok");
-          } catch (e) { bErr.appendChild(renderActionableError(e)); }
-        }), btn("Reset Default Theme", async () => {
-          try {
-            const rst = await apiRequest("DELETE", "/partner/branding/apply", {});
-            applyRuntimeBrandingToDom({ active: false });
-            const kcNote = (rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : "";
-            toast(`Reset Console theme to Swirl Cloud defaults${kcNote}`, "warn");
-          } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger")), bOut));
+    bErr.textContent = "";
+    bOut.textContent = "";
+    try {
+      const res = await apiRequest("POST", "/partner/branding/compile", readBrandingPayload());
+      bOut.appendChild(el("div", { style: "margin-top:12px" },
+        el("div", { class: "page-actions", style: "margin-bottom:8px" },
+          cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"),
+          cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"),
+          cellPill(`Reseller Margin: ${res.marginPct}%`),
+          btnSm("Copy Partner CSS", () => copyText(res.portalCss || "", "Partner CSS")),
+        ),
+        codeBox(res.portalCss || JSON.stringify(res, null, 2)),
+      ));
+      toast("Partner theme passed WCAG AA & SVG security checks", "ok");
+    } catch (e) { bErr.appendChild(renderActionableError(e)); }
+  }, "btn btn-primary"), btnSm("Apply Live to Console", async () => {
+    bErr.textContent = "";
+    try {
+      const applied = await apiRequest("PUT", "/partner/branding/apply", readBrandingPayload());
+      applyRuntimeBrandingToDom(applied);
+      const kcNote = (applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : "";
+      toast(`Applied live white-label theme: ${applied.brandName}${kcNote}`, "ok");
+    } catch (e) { bErr.appendChild(renderActionableError(e)); }
+  }), btn("Reset Default Theme", async () => {
+    try {
+      const rst = await apiRequest("DELETE", "/partner/branding/apply", {});
+      applyRuntimeBrandingToDom({ active: false });
+      const kcNote = (rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : "";
+      toast(`Reset Console theme to Swirl Cloud defaults${kcNote}`, "warn");
+    } catch (e) { toast(e.message, "err"); }
+  }, "btn btn-sm btn-danger")), bOut));
 
   // 2. Zero-PII Multi-Cluster Partner Fleet Health & Signed Heartbeat Enrollment
-  const pidIn = el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" });
-  const instIn = el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" });
-  const fOut = cardSub("Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health).");
-  container.appendChild(cardBox(cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, el("div", { class: "check-row" },
-        pidIn,
-        instIn,
-        btnSm("Enroll Cluster", async () => {
-            try {
-              const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
-              openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, el("div", null,
-                el("div", { class: "callout ok", style: "margin-bottom:8px", text: "HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256." }),
-                codeBox(JSON.stringify(enr, null, 2)),
-              ), [
-                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Secret", onclick: () => copyText(enr.hmac_secret, "Fleet HMAC secret") }),
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { toast(e.message, "err"); }
-          }),
-        btnSm("Inspect Fleet", async () => {
-            fOut.textContent = t("loading");
-            try {
-              const r = await apiGet(`/fleet/health?partner_id=${encodeURIComponent(pidIn.value.trim())}`);
-              fOut.textContent = "";
-              fOut.appendChild(codeBox(JSON.stringify(r, null, 2)));
-            } catch (e) { fOut.textContent = ""; fOut.appendChild(renderActionableError(e)); }
-          }, "btn btn-sm btn-primary"),
-      )), fOut));
+  _renderPartnerFleetCard(container);
 }
 
 /* ---------- Real-Time SSE Project Event Stream ---------- */
