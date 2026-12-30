@@ -780,24 +780,12 @@ class StorageMixin:
             "volumes": rows[:150],
         })
 
-    def list_longhorn_recurring_jobs(self) -> dict[str, Any]:
-        """Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage."""
-        if not self.available:
-            return {"available": False, "summary": {}, "jobs": [], "uncoveredVolumes": []}
-        try:
-            rj_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "jobs": [], "uncoveredVolumes": []}
-        try:
-            vol_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-            vol_items = vol_raw.get("items") or []
-        except LiveK8sError:
-            vol_items = []
-
-        jobs = []
+    @staticmethod
+    def _parse_longhorn_recurring_jobs(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], set[str], set[str]]:
+        jobs: list[dict[str, Any]] = []
         backup_groups: set[str] = set()
         backup_job_names: set[str] = set()
-        for item in (rj_raw.get("items") or []):
+        for item in items:
             meta = item.get("metadata") or {}
             spec = item.get("spec") or {}
             name = str(meta.get("name") or spec.get("name") or "")
@@ -815,38 +803,50 @@ class StorageMixin:
                 "groups": groups,
                 "matchedVolumes": 0,
             })
+        return jobs, backup_groups, backup_job_names
 
+    @staticmethod
+    def _extract_volume_recurring_labels(labels: dict[str, Any]) -> tuple[set[str], set[str]]:
+        vol_groups: set[str] = set()
+        vol_jobs: set[str] = set()
+        for lk, lv in labels.items():
+            if str(lv).lower() != "enabled":
+                continue
+            if lk.startswith("recurring-job-group.longhorn.io/"):
+                vol_groups.add(lk.split("/", 1)[1])
+            elif lk.startswith("recurring-job.longhorn.io/"):
+                vol_jobs.add(lk.split("/", 1)[1])
+        # Longhorn implicitly attaches volumes with no explicit recurring-job labels to the 'default' group
+        if not vol_groups and not vol_jobs:
+            vol_groups.add("default")
+        return vol_groups, vol_jobs
+
+    def list_longhorn_recurring_jobs(self) -> dict[str, Any]:
+        """Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage."""
+        if not self.available:
+            return {"available": False, "summary": {}, "jobs": [], "uncoveredVolumes": []}
+        try:
+            rj_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs")
+        except LiveK8sError as exc:
+            return {"available": False, "error": str(exc), "summary": {}, "jobs": [], "uncoveredVolumes": []}
+        try:
+            vol_items = (self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes") or {}).get("items") or []
+        except LiveK8sError:
+            vol_items = []
+
+        jobs, backup_groups, backup_job_names = self._parse_longhorn_recurring_jobs(rj_raw.get("items") or [])
         uncovered = []
         covered_count = 0
         for v in vol_items:
-            vmeta = v.get("metadata") or {}
-            vspec = v.get("spec") or {}
-            vstat = v.get("status") or {}
+            vmeta, vspec, vstat = v.get("metadata") or {}, v.get("spec") or {}, v.get("status") or {}
             vname = str(vmeta.get("name") or "")
-            labels = vmeta.get("labels") or {}
             kstat = vstat.get("kubernetesStatus") or {}
-            pvc_label = (
-                f"{kstat.get('namespace', '')}/{kstat.get('pvcName', '')}"
-                if kstat.get("pvcName")
-                else vname
-            )
-            vol_groups = set()
-            vol_jobs = set()
-            for lk, lv in labels.items():
-                if str(lv).lower() != "enabled":
-                    continue
-                if lk.startswith("recurring-job-group.longhorn.io/"):
-                    vol_groups.add(lk.split("/", 1)[1])
-                elif lk.startswith("recurring-job.longhorn.io/"):
-                    vol_jobs.add(lk.split("/", 1)[1])
-            # Longhorn implicitly attaches volumes with no explicit recurring-job labels to the 'default' group
-            if not vol_groups and not vol_jobs:
-                vol_groups.add("default")
+            pvc_label = f"{kstat.get('namespace', '')}/{kstat.get('pvcName', '')}" if kstat.get("pvcName") else vname
+            vol_groups, vol_jobs = self._extract_volume_recurring_labels(vmeta.get("labels") or {})
             for j in jobs:
                 if j["name"] in vol_jobs or (set(j["groups"]) & vol_groups):
                     j["matchedVolumes"] += 1
-            has_backup = bool((vol_jobs & backup_job_names) or (vol_groups & backup_groups))
-            if has_backup:
+            if (vol_jobs & backup_job_names) or (vol_groups & backup_groups):
                 covered_count += 1
             else:
                 uncovered.append({
@@ -860,7 +860,6 @@ class StorageMixin:
         jobs.sort(key=lambda x: (x["task"], x["name"]))
         uncovered.sort(key=lambda x: x["pvc"])
         tot_vols = len(vol_items)
-        cov_pct = round(100.0 * covered_count / tot_vols, 1) if tot_vols else 100.0
         return _ok_resp({
             "summary": {
                 "totalJobs": len(jobs),
@@ -870,7 +869,7 @@ class StorageMixin:
                 "totalVolumes": tot_vols,
                 "backupCoveredVolumes": covered_count,
                 "uncoveredVolumes": len(uncovered),
-                "coveragePct": cov_pct,
+                "coveragePct": round(100.0 * covered_count / tot_vols, 1) if tot_vols else 100.0,
             },
             "jobs": jobs,
             "uncoveredVolumes": uncovered[:40],
