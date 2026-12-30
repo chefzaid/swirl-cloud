@@ -927,6 +927,49 @@ def _net_services_audit(ctx, self, parsed):
     })
 
 
+def _probe_sni_https(connect_host: str, target_host: str, target_path: str, *, cafile: str | None = None):
+    import http.client as _hc  # noqa: PLC0415
+    import socket as _sock  # noqa: PLC0415
+    import ssl as _ssl  # noqa: PLC0415
+
+    class _SniHTTPSConnection(_hc.HTTPSConnection):
+        def __init__(self, c_host, port, *, sni_host, **kw):
+            super().__init__(c_host, port, **kw)
+            self._sni_host = sni_host
+
+        def connect(self):
+            raw = _sock.create_connection((self.host, self.port), self.timeout)
+            self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
+
+    c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=_ssl.create_default_context(cafile=cafile))
+    try:
+        c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
+        r_h = c.getresponse()
+        r_h.read(512)
+        s = c.sock
+        return r_h.status, list(r_h.getheaders()), (s.version() if s else ""), ((s.cipher() or ("",))[0] if s else ""), (s.getpeercert() if s else {})
+    finally:
+        try:
+            c.close()
+        except Exception:
+            pass
+
+
+def _grade_security_headers(hdr_list: list[tuple[str, str]], tls_ver: str) -> tuple[str, float, int, list[dict]]:
+    hdr_map = {k.lower(): v for k, v in hdr_list}
+    sec_checks = [
+        ("Strict-Transport-Security", "strict-transport-security" in hdr_map, hdr_map.get("strict-transport-security", "")),
+        ("Content-Security-Policy", "content-security-policy" in hdr_map, hdr_map.get("content-security-policy", "")[:120]),
+        ("X-Content-Type-Options", "x-content-type-options" in hdr_map, hdr_map.get("x-content-type-options", "")),
+        ("X-Frame-Options", "x-frame-options" in hdr_map or "frame-ancestors" in hdr_map.get("content-security-policy", "").lower(), hdr_map.get("x-frame-options", "")),
+        ("Referrer-Policy", "referrer-policy" in hdr_map, hdr_map.get("referrer-policy", "")),
+    ]
+    present_cnt = sum(1 for _, ok_h, _ in sec_checks if ok_h)
+    score_pct = round((present_cnt / len(sec_checks)) * 100.0, 1) if sec_checks else 0.0
+    grade = "A+" if (present_cnt == 5 and tls_ver == "TLSv1.3") else ("A" if present_cnt >= 4 else ("B" if present_cnt >= 3 else ("C" if present_cnt >= 2 else "D")))
+    return grade, score_pct, present_cnt, [{"header": h, "present": ok_h, "value": val} for h, ok_h, val in sec_checks]
+
+
 def _net_routing_check(ctx, self, parsed):
     k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
     q = parse_qs(parsed.query)
@@ -940,7 +983,6 @@ def _net_routing_check(ctx, self, parsed):
     allowed_hosts = {str(route.get("host") or "").strip().lower() for ing in (rt_chk.get("ingresses") or []) for route in (ing.get("routes") or []) if route.get("host")}
     if target_host not in allowed_hosts:
         raise live_k8s_ops.LiveK8sError(f"Refused live HTTPS check for {target_host!r}: only published Kubernetes Ingress hosts are allowed (SSRF guard)", status_code=403)
-    import http.client as _hc  # noqa: PLC0415
     import socket as _sock  # noqa: PLC0415
     import ssl as _ssl  # noqa: PLC0415
     t0 = time.monotonic()
@@ -954,33 +996,10 @@ def _net_routing_check(ctx, self, parsed):
             use_incluster = False
     connect_host = traefik_addr if use_incluster else target_host
 
-    class _SniHTTPSConnection(_hc.HTTPSConnection):
-        def __init__(self, c_host, port, *, sni_host, **kw):
-            super().__init__(c_host, port, **kw)
-            self._sni_host = sni_host
-
-        def connect(self):
-            raw = _sock.create_connection((self.host, self.port), self.timeout)
-            self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
-
-    def _probe_once(cafile: str | None = None):
-        c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=_ssl.create_default_context(cafile=cafile))
-        try:
-            c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
-            r_h = c.getresponse()
-            r_h.read(512)
-            s = c.sock
-            return r_h.status, list(r_h.getheaders()), (s.version() if s else ""), ((s.cipher() or ("",))[0] if s else ""), (s.getpeercert() if s else {})
-        finally:
-            try:
-                c.close()
-            except Exception:
-                pass
-
     try:
         tls_verified = "ca-verified"
         try:
-            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once()
+            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_sni_https(connect_host, target_host, target_path)
         except _ssl.SSLCertVerificationError:
             origin_ca = next(
                 (str(p) for p in (Path(os.environ.get("SWIRL_ORIGIN_CA_FILE") or ""), Path("/app-docs/cloudflare-origin-ca.pem"), ctx.root_dir / "config/cloudflare-origin-ca.pem") if str(p) and p.is_file()),
@@ -989,7 +1008,7 @@ def _net_routing_check(ctx, self, parsed):
             if not use_incluster or not origin_ca:
                 raise
             tls_verified = "origin-ca-verified"
-            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(cafile=origin_ca)
+            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_sni_https(connect_host, target_host, target_path, cafile=origin_ca)
         lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
         not_after = str((cert or {}).get("notAfter") or "")
         days_left = None
@@ -1007,24 +1026,13 @@ def _net_routing_check(ctx, self, parsed):
                     days_left = round((prom_val(rows_ssl[0]) - time.time()) / 86400.0, 1)
             except Exception:
                 pass
-        hdr_map = {k.lower(): v for k, v in hdr_list}
-        sec_checks = [
-            ("Strict-Transport-Security", "strict-transport-security" in hdr_map, hdr_map.get("strict-transport-security", "")),
-            ("Content-Security-Policy", "content-security-policy" in hdr_map, hdr_map.get("content-security-policy", "")[:120]),
-            ("X-Content-Type-Options", "x-content-type-options" in hdr_map, hdr_map.get("x-content-type-options", "")),
-            ("X-Frame-Options", "x-frame-options" in hdr_map or "frame-ancestors" in hdr_map.get("content-security-policy", "").lower(), hdr_map.get("x-frame-options", "")),
-            ("Referrer-Policy", "referrer-policy" in hdr_map, hdr_map.get("referrer-policy", "")),
-        ]
-        present_cnt = sum(1 for _, ok_h, _ in sec_checks if ok_h)
-        score_pct = round((present_cnt / len(sec_checks)) * 100.0, 1) if sec_checks else 0.0
-        grade = "A+" if (present_cnt == 5 and tls_ver == "TLSv1.3") else ("A" if present_cnt >= 4 else ("B" if present_cnt >= 3 else ("C" if present_cnt >= 2 else "D")))
+        grade, score_pct, present_cnt, headers_out = _grade_security_headers(hdr_list, tls_ver)
         return self._send(200, {
             "available": True, "host": target_host, "path": target_path,
             "via": "traefik-in-cluster" if use_incluster else "direct", "tlsVerified": tls_verified,
             "checkedAt": utc_now_iso(), "httpStatus": http_st, "latencyMs": lat_ms, "tlsVersion": tls_ver,
             "tlsCipher": tls_ciph, "certDaysRemaining": days_left, "grade": grade, "scorePct": score_pct,
-            "headersPresent": present_cnt, "headersTotal": len(sec_checks),
-            "headers": [{"header": h, "present": ok_h, "value": val} for h, ok_h, val in sec_checks],
+            "headersPresent": present_cnt, "headersTotal": len(headers_out), "headers": headers_out,
         })
     except Exception as exc:
         return self._send(200, {
