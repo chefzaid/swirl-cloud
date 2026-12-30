@@ -1482,6 +1482,23 @@ def _obs_incidents(ctx, self, method, parsed, parts, principal) -> bool:
     return handler(ctx, self, parsed) if handler else False
 
 
+_PROBE_TARGET_RE = re.compile(r"[a-zA-Z0-9._:/?=&%-]{1,256}")
+
+
+def _extract_prom_series_map(res, transform):
+    out = {}
+    if not res:
+        return out
+    for v in (res[0].get("values") or []):
+        try:
+            fv = float(v[1])
+            if math.isfinite(fv):
+                out[int(float(v[0]))] = transform(fv)
+        except (TypeError, ValueError, IndexError):
+            continue
+    return out
+
+
 def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
     if parsed.path != "/v1/live/probes/history" or method != "GET":
         return False
@@ -1500,7 +1517,7 @@ def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
             first_p = ctx.query_prom_instant('probe_success{job=~".*blackbox.*"}') or ctx.query_prom_instant("probe_success") or []
             if first_p:
                 target = str((first_p[0].get("metric") or {}).get("instance") or "")
-        if not target or not re.fullmatch(r"[a-zA-Z0-9._:/?=&%-]{1,256}", target):
+        if not target or not _PROBE_TARGET_RE.fullmatch(target):
             return self._send(400, {"error": "Invalid or missing probe target URL"})
         end_ts = int(time.time())
         start_ts = end_ts - mins_p * 60
@@ -1510,23 +1527,8 @@ def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
             lat_res = ((_read_http_json(r1).get("data") or {}).get("result") or [])
         with urlopen(up_url, timeout=5) as r2:
             up_res = ((_read_http_json(r2).get("data") or {}).get("result") or [])
-        lat_map, up_map = {}, {}
-        if lat_res:
-            for v in (lat_res[0].get("values") or []):
-                try:
-                    fv = float(v[1])
-                    if math.isfinite(fv):
-                        lat_map[int(float(v[0]))] = round(fv, 1)
-                except (TypeError, ValueError, IndexError):
-                    continue
-        if up_res:
-            for v in (up_res[0].get("values") or []):
-                try:
-                    fv = float(v[1])
-                    if math.isfinite(fv):
-                        up_map[int(float(v[0]))] = int(round(fv))
-                except (TypeError, ValueError, IndexError):
-                    continue
+        lat_map = _extract_prom_series_map(lat_res, lambda fv: round(fv, 1))
+        up_map = _extract_prom_series_map(up_res, lambda fv: int(round(fv)))
         all_ts = sorted(set(lat_map.keys()) | set(up_map.keys()))
         pts = [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
         lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
