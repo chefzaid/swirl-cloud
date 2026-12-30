@@ -125,6 +125,16 @@ def validate_thresholds(overrides: dict | None = None) -> dict[str, float]:
     return merged
 
 
+def _tenant_alert_rule(alert: str, expr: str, for_dur: str, severity: str, org: str, project: str, summary: str) -> dict:
+    return {
+        "alert": alert,
+        "expr": expr,
+        "for": for_dur,
+        "labels": {"severity": severity, "swirl_org": org, "swirl_project": project},
+        "annotations": {"summary": summary},
+    }
+
+
 def render_tenant_prometheus_rule(
     *,
     org: str,
@@ -137,48 +147,30 @@ def render_tenant_prometheus_rule(
     t = validate_thresholds(thresholds)
 
     rules = [
-        {
-            "alert": "TenantVMHighCpuSteal",
-            "expr": f'rate(kubevirt_vmi_cpu_steal_seconds_total{{namespace="{ns}"}}[5m]) > {t["vm_cpu_steal_ratio"]}',
-            "for": "10m",
-            "labels": {"severity": "warning", "swirl_org": org, "swirl_project": project},
-            "annotations": {
-                "summary": f"VM CPU steal above {t['vm_cpu_steal_ratio']:.0%} in {org}/{project}",
-            },
-        },
-        {
-            "alert": "TenantVolumeNearFull",
-            "expr": (
-                f'(kubelet_volume_stats_used_bytes{{namespace="{ns}"}} / '
-                f'kubelet_volume_stats_capacity_bytes{{namespace="{ns}"}}) > {t["volume_used_ratio"]}'
-            ),
-            "for": "15m",
-            "labels": {"severity": "warning", "swirl_org": org, "swirl_project": project},
-            "annotations": {
-                "summary": f"Block volume above {t['volume_used_ratio']:.0%} full in {org}/{project}",
-            },
-        },
-        {
-            "alert": "TenantPostgresReplicationLagHigh",
-            "expr": f'cnpg_pg_replication_lag{{namespace="{ns}"}} > {t["postgres_lag_seconds"]}',
-            "for": "5m",
-            "labels": {"severity": "critical", "swirl_org": org, "swirl_project": project},
-            "annotations": {
-                "summary": f"Managed PostgreSQL replication lag > {t['postgres_lag_seconds']}s in {org}/{project}",
-            },
-        },
-        {
-            "alert": "TenantBucketQuotaNearLimit",
-            "expr": (
-                f'(swirl_bucket_used_bytes{{namespace="{ns}"}} / '
-                f'swirl_bucket_quota_bytes{{namespace="{ns}"}}) > {t["bucket_used_ratio"]}'
-            ),
-            "for": "30m",
-            "labels": {"severity": "warning", "swirl_org": org, "swirl_project": project},
-            "annotations": {
-                "summary": f"Object storage bucket above {t['bucket_used_ratio']:.0%} quota in {org}/{project}",
-            },
-        },
+        _tenant_alert_rule(
+            "TenantVMHighCpuSteal",
+            f'rate(kubevirt_vmi_cpu_steal_seconds_total{{namespace="{ns}"}}[5m]) > {t["vm_cpu_steal_ratio"]}',
+            "10m", "warning", org, project,
+            f"VM CPU steal above {t['vm_cpu_steal_ratio']:.0%} in {org}/{project}",
+        ),
+        _tenant_alert_rule(
+            "TenantVolumeNearFull",
+            f'(kubelet_volume_stats_used_bytes{{namespace="{ns}"}} / kubelet_volume_stats_capacity_bytes{{namespace="{ns}"}}) > {t["volume_used_ratio"]}',
+            "15m", "warning", org, project,
+            f"Block volume above {t['volume_used_ratio']:.0%} full in {org}/{project}",
+        ),
+        _tenant_alert_rule(
+            "TenantPostgresReplicationLagHigh",
+            f'cnpg_pg_replication_lag{{namespace="{ns}"}} > {t["postgres_lag_seconds"]}',
+            "5m", "critical", org, project,
+            f"Managed PostgreSQL replication lag > {t['postgres_lag_seconds']}s in {org}/{project}",
+        ),
+        _tenant_alert_rule(
+            "TenantBucketQuotaNearLimit",
+            f'(swirl_bucket_used_bytes{{namespace="{ns}"}} / swirl_bucket_quota_bytes{{namespace="{ns}"}}) > {t["bucket_used_ratio"]}',
+            "30m", "warning", org, project,
+            f"Object storage bucket above {t['bucket_used_ratio']:.0%} quota in {org}/{project}",
+        ),
     ]
 
     for extra in custom_rules or []:
@@ -192,15 +184,7 @@ def render_tenant_prometheus_rule(
         for_dur = str(extra.get("for", "5m")).strip()
         if not DURATION_RE.fullmatch(for_dur):
             raise TenantObservabilityError(f"Invalid alert duration {for_dur!r}; expected e.g. 5m, 30s, 1h")
-        rules.append(
-            {
-                "alert": alert_name,
-                "expr": expr,
-                "for": for_dur,
-                "labels": {"severity": severity, "swirl_org": org, "swirl_project": project},
-                "annotations": {"summary": str(extra.get("summary", alert_name))},
-            }
-        )
+        rules.append(_tenant_alert_rule(alert_name, expr, for_dur, severity, org, project, str(extra.get("summary", alert_name))))
 
     # Self-verify every generated rule obeys strict tenant namespace isolation
     for rule in rules:
@@ -218,14 +202,7 @@ def render_tenant_prometheus_rule(
                 "swirl-cloud.io/project": project,
             },
         },
-        "spec": {
-            "groups": [
-                {
-                    "name": f"{ns}.resources",
-                    "rules": rules,
-                }
-            ]
-        },
+        "spec": {"groups": [{"name": f"{ns}.resources", "rules": rules}]},
     }
 
 
