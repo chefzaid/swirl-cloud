@@ -277,14 +277,7 @@ def _verify_serial_ws_upgrade(buf: bytearray, ws_key: str) -> None:
         raise cp.ControlPlaneError("Console WebSocket server returned invalid Sec-WebSocket-Accept")
 
 
-def _open_serial_ws_socket(
-    api_url: str,
-    websocket_path: str,
-    *,
-    ticket: str,
-    bearer_token: str | None,
-    connect_timeout: float,
-) -> tuple[socket.socket, bytearray]:
+def _parse_serial_ws_target(api_url: str) -> tuple[str, int, str, bool]:
     raw_api_url = str(api_url or "").strip()
     if not raw_api_url or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in raw_api_url):
         raise cp.ControlPlaneError("API URL must not contain whitespace or control characters")
@@ -297,10 +290,21 @@ def _open_serial_ws_socket(
     use_tls = scheme in ("https", "wss")
     port = parsed.port or (443 if use_tls else 80)
     host_hdr = parsed.hostname if parsed.port is None else f"{parsed.hostname}:{port}"
+    return parsed.hostname, port, host_hdr, use_tls
 
-    raw_sock = socket.create_connection((parsed.hostname, port), timeout=connect_timeout)
+
+def _open_serial_ws_socket(
+    api_url: str,
+    websocket_path: str,
+    *,
+    ticket: str,
+    bearer_token: str | None,
+    connect_timeout: float,
+) -> tuple[socket.socket, bytearray]:
+    hostname, port, host_hdr, use_tls = _parse_serial_ws_target(api_url)
+    raw_sock = socket.create_connection((hostname, port), timeout=connect_timeout)
     try:
-        sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=parsed.hostname) if use_tls else raw_sock
+        sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=hostname) if use_tls else raw_sock
     except Exception:
         try:
             raw_sock.close()
