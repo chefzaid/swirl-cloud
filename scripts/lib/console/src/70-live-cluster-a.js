@@ -1765,6 +1765,30 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
   }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
 }
 
+function _renderTsdbCardinalityModal(cSlot, res) {
+  if (!res || !res.available) { cSlot.appendChild(callout((res && res.reason) || "Prometheus TSDB cardinality unavailable.", "warn")); return; }
+  const hs = res.headStats || {};
+  const topM = res.topMetricsBySeries || [];
+  const topL = res.topLabelsByMemoryBytes || [];
+  cSlot.appendChild(kpiRow(
+    kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
+    kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
+    kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
+  ));
+  cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    btnSm("Export CSV", () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value]))),
+  ));
+  cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
+  cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
+    cellMonoMd(m.name, true),
+    el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
+  ])));
+  if (topL.length) {
+    cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
+    cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [cellMonoMd(l.name, true), `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`])));
+  }
+}
+
 function _buildPrometheusDiagnosticsButtons() {
   return [
     btnSm("Scrape Job Samples", () => openAsyncAuditModal(
@@ -1803,29 +1827,7 @@ function _buildPrometheusDiagnosticsButtons() {
       "Live Prometheus TSDB Metric Cardinality Inspector",
       "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…",
       "/v1/live/prometheus/cardinality",
-      (cSlot, res) => {
-        if (!res || !res.available) { cSlot.appendChild(callout((res && res.reason) || "Prometheus TSDB cardinality unavailable.", "warn")); return; }
-        const hs = res.headStats || {};
-        const topM = res.topMetricsBySeries || [];
-        const topL = res.topLabelsByMemoryBytes || [];
-        cSlot.appendChild(kpiRow(
-          kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
-          kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
-          kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
-        ));
-        cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-          btnSm("Export CSV", () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value]))),
-        ));
-        cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
-        cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
-          cellMonoMd(m.name, true),
-          el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
-        ])));
-        if (topL.length) {
-          cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
-          cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [cellMonoMd(l.name, true), `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`])));
-        }
-      },
+      _renderTsdbCardinalityModal,
     )),
   ];
 }
