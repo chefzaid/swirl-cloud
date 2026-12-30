@@ -112,44 +112,82 @@ def _handle_public_price_promise(ctx: RouteContext, plane, handler) -> bool:
     )))
 
 
+def _pub_metrics(ctx, handler, parsed):
+    return bool(handler._send_text(200, ctx.plane.prometheus_metrics()))
+
+
+def _pub_openapi(ctx, handler, parsed):
+    return bool(handler._send(200, openapi_spec()))
+
+
+def _pub_sizes(ctx, handler, parsed):
+    category = parse_qs(parsed.query).get("category", [None])[0]
+    return bool(handler._send(200, {
+        "sizes": cloud_rate_card.effective_sizes(ctx.plane.conn, ctx.plane.catalog_path, category),
+        "currency": cloud_rate_card.currency(ctx.plane.conn),
+    }))
+
+
+def _pub_images(ctx, handler, parsed):
+    return bool(handler._send(200, {"images": cloud_images.load_and_validate_images(_resolve_vm_images_path(ctx.plane))}))
+
+
+def _pub_images_manifests(ctx, handler, parsed):
+    return _handle_public_images_manifests(ctx.plane, handler, parsed)
+
+
+def _pub_regions(ctx, handler, parsed):
+    return bool(handler._send(200, {"regions": cloud_regions.EU_REGIONS}))
+
+
+def _pub_docs(ctx, handler, parsed):
+    return bool(handler._send(200, _filter_help_docs(ctx.load_help_docs(), parsed.query)))
+
+
+def _pub_marketplace(ctx, handler, parsed):
+    return bool(handler._send(200, {"apps": SOVEREIGN_MARKETPLACE_APPS, "count": len(SOVEREIGN_MARKETPLACE_APPS)}))
+
+
+def _pub_modules(ctx, handler, parsed):
+    return bool(handler._send(200, _filter_module_catalog(ctx.load_module_catalog(), parsed.query)))
+
+
+def _pub_compliance_controls(ctx, handler, parsed):
+    raw = ctx.load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+    return bool(handler._send(200, _format_compliance_controls(raw)))
+
+
+def _pub_price_promise(ctx, handler, parsed):
+    return _handle_public_price_promise(ctx, ctx.plane, handler)
+
+
+_PUBLIC_STATIC_HANDLERS = {
+    "/v1/metrics": _pub_metrics,
+    "/v1/openapi.json": _pub_openapi,
+    "/v1/sizes": _pub_sizes,
+    "/v1/images": _pub_images,
+    "/v1/images/manifests": _pub_images_manifests,
+    "/v1/regions": _pub_regions,
+    "/v1/docs": _pub_docs,
+    "/v1/catalog/marketplace-apps": _pub_marketplace,
+    "/v1/catalog/modules": _pub_modules,
+    "/v1/compliance/controls": _pub_compliance_controls,
+    "/v1/price-promise": _pub_price_promise,
+}
+
+
 def dispatch_public_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str]) -> bool:
     """Dispatch unauthenticated read-only /v1/* catalog, docs, metrics, and metadata endpoints."""
     if method != "GET" or not parts or parts[0] != "v1":
         return False
 
-    plane = ctx.plane
     path = parsed.path
-
     if path in _BUNDLE_CATALOG_ROUTES:
         json_name, yaml_rel = _BUNDLE_CATALOG_ROUTES[path]
         return bool(handler._send(200, ctx.load_bundle_json(json_name, yaml_rel)))
-    if path == "/v1/metrics":
-        return bool(handler._send_text(200, plane.prometheus_metrics()))
-    if path == "/v1/openapi.json":
-        return bool(handler._send(200, openapi_spec()))
-    if path == "/v1/sizes":
-        category = parse_qs(parsed.query).get("category", [None])[0]
-        return bool(handler._send(200, {
-            "sizes": cloud_rate_card.effective_sizes(plane.conn, plane.catalog_path, category),
-            "currency": cloud_rate_card.currency(plane.conn),
-        }))
-    if path == "/v1/images":
-        return bool(handler._send(200, {"images": cloud_images.load_and_validate_images(_resolve_vm_images_path(plane))}))
-    if path == "/v1/images/manifests":
-        return _handle_public_images_manifests(plane, handler, parsed)
-    if path == "/v1/regions":
-        return bool(handler._send(200, {"regions": cloud_regions.EU_REGIONS}))
-    if path == "/v1/docs":
-        return bool(handler._send(200, _filter_help_docs(ctx.load_help_docs(), parsed.query)))
+    fn = _PUBLIC_STATIC_HANDLERS.get(path)
+    if fn is not None:
+        return fn(ctx, handler, parsed)
     if len(parts) == 4 and parts[1] == "docs":
         return _handle_public_doc_article(ctx, handler, parts)
-    if path == "/v1/catalog/marketplace-apps":
-        return bool(handler._send(200, {"apps": SOVEREIGN_MARKETPLACE_APPS, "count": len(SOVEREIGN_MARKETPLACE_APPS)}))
-    if path == "/v1/catalog/modules":
-        return bool(handler._send(200, _filter_module_catalog(ctx.load_module_catalog(), parsed.query)))
-    if path == "/v1/compliance/controls":
-        raw = ctx.load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
-        return bool(handler._send(200, _format_compliance_controls(raw)))
-    if path == "/v1/price-promise":
-        return _handle_public_price_promise(ctx, plane, handler)
     return False
