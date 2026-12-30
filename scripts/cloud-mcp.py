@@ -1482,6 +1482,37 @@ class McpServer:
         }
 
 
+def _resolve_mcp_principal(plane, args, api_key: str) -> dict | None:
+    if plane is not None:
+        if api_key:
+            principal = plane.authenticate_api_key(api_key)
+            if principal is None:
+                print("ERROR: SWIRL_CLOUD_API_KEY is invalid, expired or revoked", file=sys.stderr)
+            return principal
+        if not args.org or not args.project:
+            print("ERROR: Provide SWIRL_CLOUD_API_KEY or both --org and --project for read-only local mode", file=sys.stderr)
+            return None
+        return {
+            "actor": "mcp:local-readonly",
+            "role": "agent",
+            "org_id": args.org,
+            "project_id": args.project,
+            "allowed_actions": set(cp.READ_ACTIONS),
+            "tag_scope": None,
+        }
+    if not api_key:
+        print("ERROR: Remote-only --api-url MCP mode requires SWIRL_CLOUD_API_KEY", file=sys.stderr)
+        return None
+    return {
+        "actor": "mcp:remote-readonly",
+        "role": "agent",
+        "org_id": args.org or "default",
+        "project_id": args.project or "default",
+        "allowed_actions": set(cp.READ_ACTIONS),
+        "tag_scope": None,
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", help="Durable control-plane SQLite database path (optional when --api-url is set for live read-only mode)")
@@ -1497,36 +1528,9 @@ def main(argv=None):
 
     plane = cp.CloudControlPlane(args.db) if args.db else None
     try:
-        if plane is not None:
-            if api_key:
-                principal = plane.authenticate_api_key(api_key)
-                if principal is None:
-                    print("ERROR: SWIRL_CLOUD_API_KEY is invalid, expired or revoked", file=sys.stderr)
-                    return 1
-            else:
-                if not args.org or not args.project:
-                    print("ERROR: Provide SWIRL_CLOUD_API_KEY or both --org and --project for read-only local mode", file=sys.stderr)
-                    return 1
-                principal = {
-                    "actor": "mcp:local-readonly",
-                    "role": "agent",
-                    "org_id": args.org,
-                    "project_id": args.project,
-                    "allowed_actions": set(cp.READ_ACTIONS),
-                    "tag_scope": None,
-                }
-        else:
-            if not api_key:
-                print("ERROR: Remote-only --api-url MCP mode requires SWIRL_CLOUD_API_KEY", file=sys.stderr)
-                return 1
-            principal = {
-                "actor": "mcp:remote-readonly",
-                "role": "agent",
-                "org_id": args.org or "default",
-                "project_id": args.project or "default",
-                "allowed_actions": set(cp.READ_ACTIONS),
-                "tag_scope": None,
-            }
+        principal = _resolve_mcp_principal(plane, args, api_key)
+        if principal is None:
+            return 1
 
         server = McpServer(plane, principal, api_url=args.api_url, api_token=api_key)
         for raw_line in sys.stdin:
