@@ -326,7 +326,7 @@ def _finops_savings_summary(ctx, self, parsed, principal):
     except ValueError:
         bare_eur = 180.0
     cap = k8s_client.get_cluster_capacity() if k8s_client.available else {}
-    lh_s = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+    lh_s = ctx.k8s_summary("list_longhorn_volumes_health")
     cpu_cores = float(((cap.get("cluster") or {}).get("cpuAllocatableCores")) or 16.0)
     ram_gib = float(((cap.get("cluster") or {}).get("memoryAllocatableGiB")) or 125.0)
     stor_gib = float(lh_s.get("totalNominalGiB") or 200.0)
@@ -425,11 +425,7 @@ def dispatch_live_finops(ctx, self, method, parsed, parts, principal) -> bool:
 
 
 def _ns_prom_map(ctx, expr: str) -> dict[str, float]:
-    return {
-        str((r.get("metric") or {}).get("namespace") or ""): prom_val(r)
-        for r in (ctx.query_prom_instant(expr) or [])
-        if (r.get("metric") or {}).get("namespace")
-    }
+    return ctx.prom_label_map(expr, 'namespace', non_empty=True)
 
 
 def _container_prom_map(ctx, expr: str) -> dict[tuple[str, str, str], float]:
@@ -749,8 +745,8 @@ def _prom_finops_pod_cpu_usage_top(ctx, parsed):
 
 
 def _prom_finops_namespace_network_bandwidth_split(ctx, parsed):
-    rx_m = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 1) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m])) / 1024') or []) if (r.get("metric") or {}).get("namespace")}
-    tx_m = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 1) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m])) / 1024') or []) if (r.get("metric") or {}).get("namespace")}
+    rx_m = ctx.prom_label_map('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m])) / 1024', 'namespace', ndigits=1, non_empty=True)
+    tx_m = ctx.prom_label_map('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m])) / 1024', 'namespace', ndigits=1, non_empty=True)
     rows_nb = []
     for ns in sorted(set(rx_m) | set(tx_m)):
         rv, tv = rx_m.get(ns, 0.0), tx_m.get(ns, 0.0)
@@ -770,8 +766,8 @@ def _prom_finops_namespace_network_bandwidth_split(ctx, parsed):
 
 
 def _prom_finops_namespace_memory_limits_slack(ctx, parsed):
-    lim_m = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 2) for r in (ctx.query_prom_instant('sum by (namespace) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1073741824') or []) if (r.get("metric") or {}).get("namespace")}
-    ws_m = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 2) for r in (ctx.query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824') or []) if (r.get("metric") or {}).get("namespace")}
+    lim_m = ctx.prom_label_map('sum by (namespace) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1073741824', 'namespace', ndigits=2, non_empty=True)
+    ws_m = ctx.prom_label_map('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824', 'namespace', ndigits=2, non_empty=True)
     rows_ms = []
     for ns in sorted(set(lim_m) | set(ws_m)):
         lv, wv = lim_m.get(ns, 0.0), ws_m.get(ns, 0.0)
@@ -793,8 +789,8 @@ def _prom_finops_namespace_memory_limits_slack(ctx, parsed):
 
 
 def _prom_finops_namespace_pvc_efficiency(ctx, parsed):
-    us_m = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 2) for r in (ctx.query_prom_instant("sum by (namespace) (kubelet_volume_stats_used_bytes) / 1073741824") or []) if (r.get("metric") or {}).get("namespace")}
-    ca_m = {str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 2) for r in (ctx.query_prom_instant("sum by (namespace) (kubelet_volume_stats_capacity_bytes) / 1073741824") or []) if (r.get("metric") or {}).get("namespace")}
+    us_m = ctx.prom_label_map("sum by (namespace) (kubelet_volume_stats_used_bytes) / 1073741824", 'namespace', ndigits=2, non_empty=True)
+    ca_m = ctx.prom_label_map("sum by (namespace) (kubelet_volume_stats_capacity_bytes) / 1073741824", 'namespace', ndigits=2, non_empty=True)
     rows_pe = []
     for ns in sorted(set(ca_m) | set(us_m)):
         u_g, c_g = us_m.get(ns, 0.0), ca_m.get(ns, 0.0)
@@ -816,8 +812,8 @@ def _prom_finops_namespace_pvc_efficiency(ctx, parsed):
 
 
 def _prom_finops_namespace_cpu_throttling_share(ctx, parsed):
-    thr_m = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
-    per_m = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
+    thr_m = ctx.prom_label_map('sum by (namespace) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m]))', 'namespace', non_empty=True)
+    per_m = ctx.prom_label_map('sum by (namespace) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m]))', 'namespace', non_empty=True)
     rows_ct = []
     for ns in sorted(set(per_m) | set(thr_m)):
         tv, pv = thr_m.get(ns, 0.0), per_m.get(ns, 0.0)
@@ -835,16 +831,8 @@ def _prom_finops_namespace_cpu_throttling_share(ctx, parsed):
 
 
 def _prom_finops_namespace_memory_rss_vs_cache(ctx, parsed):
-    rss_m = {
-        str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 1)
-        for r in (ctx.query_prom_instant('sum by (namespace) (container_memory_rss{container!="",container!="POD"}) / 1048576') or [])
-        if (r.get("metric") or {}).get("namespace")
-    }
-    cac_m = {
-        str((r.get("metric") or {}).get("namespace") or ""): round(prom_val(r), 1)
-        for r in (ctx.query_prom_instant('sum by (namespace) (container_memory_cache{container!="",container!="POD"}) / 1048576') or [])
-        if (r.get("metric") or {}).get("namespace")
-    }
+    rss_m = ctx.prom_label_map('sum by (namespace) (container_memory_rss{container!="",container!="POD"}) / 1048576', 'namespace', ndigits=1, non_empty=True)
+    cac_m = ctx.prom_label_map('sum by (namespace) (container_memory_cache{container!="",container!="POD"}) / 1048576', 'namespace', ndigits=1, non_empty=True)
     rows_rc = []
     for ns in sorted(set(rss_m) | set(cac_m)):
         rv, cv = rss_m.get(ns, 0.0), cac_m.get(ns, 0.0)
@@ -893,8 +881,8 @@ def _prom_finops_pod_disk_io_top(ctx, parsed):
 
 
 def _prom_finops_pod_network_io_top(ctx, parsed):
-    rx_p = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / 1024.0, 1) for r in (ctx.query_prom_instant('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
-    tx_p = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / 1024.0, 1) for r in (ctx.query_prom_instant('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
+    rx_p = ctx.prom_label_map('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))', ('namespace', 'pod'), div=1024.0, ndigits=1)
+    tx_p = ctx.prom_label_map('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))', ('namespace', 'pod'), div=1024.0, ndigits=1)
     rows_pn2 = []
     for k in (set(rx_p) | set(tx_p)):
         if not k[0] or not k[1]:
@@ -913,9 +901,9 @@ def _prom_finops_pod_network_io_top(ctx, parsed):
 
 
 def _prom_finops_namespace_pod_density(ctx, parsed):
-    pc_m = {str((r.get("metric") or {}).get("namespace") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)') or []) if (r.get("metric") or {}).get("namespace")}
-    cc_m = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
-    mc_m = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) / 1048576.0 for r in (ctx.query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})') or []) if (r.get("metric") or {}).get("namespace")}
+    pc_m = ctx.prom_label_map('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)', 'namespace', as_int=True, round_int=True, non_empty=True)
+    cc_m = ctx.prom_label_map('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))', 'namespace', scale=1000.0, non_empty=True)
+    mc_m = ctx.prom_label_map('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})', 'namespace', div=1048576.0, non_empty=True)
     rows_pd = []
     for ns in sorted(pc_m):
         pcnt = max(1, pc_m[ns])
@@ -969,8 +957,8 @@ def _prom_finops_cluster_utilization_summary(ctx, parsed):
 
 
 def _prom_finops_namespace_cost_split(ctx, parsed):
-    cpu_ns = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or [])}
-    mem_ns = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) / 1073741824.0 for r in (ctx.query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})') or [])}
+    cpu_ns = ctx.prom_label_map('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))', 'namespace')
+    mem_ns = ctx.prom_label_map('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})', 'namespace', div=1073741824.0)
     tot_cpu = sum(cpu_ns.values())
     tot_mem = sum(mem_ns.values())
     rows_nc = []
@@ -1022,10 +1010,7 @@ def _prom_finops_cpu_throttling_top(ctx, parsed):
 
 def _prom_finops_mem_utilization(ctx, parsed):
     top_m = ctx.query_prom_instant('topk(20, sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}))') or []
-    req_m = {
-        (str((it.get("metric") or {}).get("namespace") or ""), str((it.get("metric") or {}).get("pod") or ""), str((it.get("metric") or {}).get("container") or "")): prom_val(it)
-        for it in (ctx.query_prom_instant('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="memory"})') or [])
-    }
+    req_m = ctx.prom_label_map('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="memory"})', ('namespace', 'pod', 'container'))
     rows_m = []
     tot_mib = 0.0
     for it in top_m:
@@ -1055,10 +1040,7 @@ def _prom_finops_mem_utilization(ctx, parsed):
 
 def _prom_finops_cpu_utilization(ctx, parsed):
     top_u = ctx.query_prom_instant('topk(20, sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m])))') or []
-    req_m = {
-        (str((it.get("metric") or {}).get("namespace") or ""), str((it.get("metric") or {}).get("pod") or ""), str((it.get("metric") or {}).get("container") or "")): prom_val(it)
-        for it in (ctx.query_prom_instant('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu"})') or [])
-    }
+    req_m = ctx.prom_label_map('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu"})', ('namespace', 'pod', 'container'))
     rows_u = []
     tot_c = 0.0
     for it in top_u:
