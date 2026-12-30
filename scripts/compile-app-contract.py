@@ -327,6 +327,19 @@ def _validate_contract_env_vars(raw_env):
     return env_vars
 
 
+def _validate_contract_resources(res_cfg):
+    cfg = dict(res_cfg or {})
+    resources = {
+        "requests": {"cpu": str(cfg.get("cpuRequest", "100m")).strip(), "memory": str(cfg.get("memoryRequest", "256Mi")).strip()},
+        "limits": {"cpu": str(cfg.get("cpuLimit", "500m")).strip(), "memory": str(cfg.get("memoryLimit", "512Mi")).strip()},
+    }
+    for scope, qmap in resources.items():
+        for rk, rv in qmap.items():
+            if not K8S_QUANTITY_RE.fullmatch(rv):
+                raise AppContractError(f"Invalid Kubernetes quantity {rv!r} for resources.{scope}.{rk}")
+    return resources
+
+
 def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
     """Validate and normalize a single-file app contract."""
     if contract.get("schemaVersion", 1) != 1:
@@ -361,16 +374,7 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
     if not DNS_LABEL_RE.fullmatch(host_prefix):
         raise AppContractError(f"Invalid hostPrefix {host_prefix!r}")
 
-    res_cfg = dict(contract.get("resources") or {})
-    resources = {
-        "requests": {"cpu": str(res_cfg.get("cpuRequest", "100m")).strip(), "memory": str(res_cfg.get("memoryRequest", "256Mi")).strip()},
-        "limits": {"cpu": str(res_cfg.get("cpuLimit", "500m")).strip(), "memory": str(res_cfg.get("memoryLimit", "512Mi")).strip()},
-    }
-    for scope, qmap in resources.items():
-        for rk, rv in qmap.items():
-            if not K8S_QUANTITY_RE.fullmatch(rv):
-                raise AppContractError(f"Invalid Kubernetes quantity {rv!r} for resources.{scope}.{rk}")
-
+    resources = _validate_contract_resources(contract.get("resources"))
     env_vars = _validate_contract_env_vars(contract.get("env"))
 
     return {
