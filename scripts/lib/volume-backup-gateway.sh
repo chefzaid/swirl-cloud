@@ -53,12 +53,11 @@ apply_volume_backup_storage() {
     | kubectl apply -f - >/dev/null
 }
 
-apply_volume_backup_gateway() {
-  local changed remote
-  volume_backup_gateway_keys
+_apply_volume_backup_secrets() {
+  local out_var="$1" applied
   # Secrets reach jq through its environment, never its arguments.
   export BACKUP_REPOSITORY_PASSWORD BACKUP_S3_ACCESS_KEY BACKUP_S3_SECRET_KEY
-  changed="$(jq -n --arg name "$VOLUME_BACKUP_GATEWAY" --arg storage "$BACKUP_STORAGE" '
+  applied="$(jq -n --arg name "$VOLUME_BACKUP_GATEWAY" --arg storage "$BACKUP_STORAGE" '
     {apiVersion:"v1",kind:"Secret",type:"Opaque",metadata:{name:$name,namespace:"longhorn-system"},
      stringData:({S3_ACCESS_KEY:$ENV.VOLUME_BACKUP_S3_ACCESS_KEY,S3_SECRET_KEY:$ENV.VOLUME_BACKUP_S3_SECRET_KEY,
                   CRYPT_PASSWORD:$ENV.BACKUP_REPOSITORY_PASSWORD}
@@ -70,6 +69,13 @@ apply_volume_backup_gateway() {
      stringData:{AWS_ACCESS_KEY_ID:$ENV.VOLUME_BACKUP_S3_ACCESS_KEY,AWS_SECRET_ACCESS_KEY:$ENV.VOLUME_BACKUP_S3_SECRET_KEY,
                  AWS_ENDPOINTS:$endpoint,VIRTUAL_HOSTED_STYLE:"false"}}' \
     | kubectl apply -f - >/dev/null
+  printf -v "$out_var" '%s' "$applied"
+}
+
+apply_volume_backup_gateway() {
+  local changed="" remote
+  volume_backup_gateway_keys
+  _apply_volume_backup_secrets changed
   if [[ "$BACKUP_STORAGE" == nfs ]]; then
     apply_volume_backup_storage
     remote="/backup/$BACKUP_NFS_PATH/volume-backups"
