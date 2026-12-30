@@ -1558,9 +1558,8 @@ def _prom_workloads_headroom(ctx, parsed):
 
 def _prom_storage_longhorn_volume_actual_vs_provisioned(ctx, parsed):
     cap_r = ctx.query_prom_instant("longhorn_volume_capacity_bytes") or []
-    act_r = ctx.query_prom_instant("longhorn_volume_actual_size_bytes") or []
     cap_m = prom_rows_map(cap_r, 'volume', div=1024.0 ** 3, ndigits=2)
-    act_m = prom_rows_map(act_r, 'volume', div=1024.0 ** 3, ndigits=2)
+    act_m = ctx.prom_label_map("longhorn_volume_actual_size_bytes", 'volume', div=1024.0 ** 3, ndigits=2)
     pvc_m = {str((r.get("metric") or {}).get("volume") or ""): f"{(r.get('metric') or {}).get('pvc_namespace', '')}/{(r.get('metric') or {}).get('pvc', '')}".strip("/") for r in cap_r}
     rows_lv = []
     tot_c = tot_a = 0.0
@@ -1634,8 +1633,7 @@ def _prom_storage_longhorn_volume_robustness_matrix(ctx, parsed):
 
 def _prom_storage_longhorn_volume_size_and_actual(ctx, parsed):
     cap_r = ctx.query_prom_instant("longhorn_volume_capacity_bytes") or []
-    act_r = ctx.query_prom_instant("longhorn_volume_actual_size_bytes") or []
-    act_m = prom_rows_map(act_r, 'volume')
+    act_m = ctx.prom_label_map("longhorn_volume_actual_size_bytes", 'volume')
     rows_lh = []
     tot_cap = tot_act = 0.0
     for r in cap_r:
@@ -1669,10 +1667,8 @@ def _prom_storage_longhorn_volume_size_and_actual(ctx, parsed):
 
 
 def _prom_storage_pvc_inode_utilization_top(ctx, parsed):
-    iu_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)") or []
-    it_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)") or []
-    iu_m = prom_rows_map(iu_r, ('namespace', 'persistentvolumeclaim'))
-    it_m = prom_rows_map(it_r, ('namespace', 'persistentvolumeclaim'))
+    iu_m = ctx.prom_label_map("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)", ('namespace', 'persistentvolumeclaim'))
+    it_m = ctx.prom_label_map("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)", ('namespace', 'persistentvolumeclaim'))
     rows_in = []
     over70 = 0
     for k, tot_i in it_m.items():
@@ -1703,10 +1699,8 @@ def _prom_storage_pvc_inode_utilization_top(ctx, parsed):
 
 
 def _prom_storage_pvc_capacity_utilization_top(ctx, parsed):
-    u_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)") or []
-    c_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)") or []
-    u_m = prom_rows_map(u_r, ('namespace', 'persistentvolumeclaim'))
-    c_m = prom_rows_map(c_r, ('namespace', 'persistentvolumeclaim'))
+    u_m = ctx.prom_label_map("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)", ('namespace', 'persistentvolumeclaim'))
+    c_m = ctx.prom_label_map("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)", ('namespace', 'persistentvolumeclaim'))
     rows_pu = []
     over75 = 0
     for k, cap_b in c_m.items():
@@ -1866,8 +1860,7 @@ def _prom_network_coredns_health(ctx, parsed):
 
 def _prom_workloads_restart_velocity(ctx, parsed):
     r24 = ctx.query_prom_instant("topk(20, sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[24h])) > 0)") or []
-    r1 = ctx.query_prom_instant("sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[1h])) > 0") or []
-    m1 = prom_rows_map(r1, ('namespace', 'pod', 'container'), as_int=True, round_int=True)
+    m1 = ctx.prom_label_map("sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[1h])) > 0", ('namespace', 'pod', 'container'), as_int=True, round_int=True)
     rows_rv = []
     tot24 = tot1 = 0
     for it in r24:
