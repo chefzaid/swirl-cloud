@@ -195,6 +195,24 @@ class CosiGarageReconciler:
             content_type="application/merge-patch+json",
         )
 
+    def _build_cosi_bucket_manifest(
+        self, bucket_name: str, ns: str, name: str, claim: dict, labels: dict,
+    ) -> dict:
+        meta = claim.get("metadata") or {}
+        return {
+            "apiVersion": f"{COSI_GROUP}/{COSI_VERSION}",
+            "kind": "Bucket",
+            "metadata": {"name": bucket_name, "labels": labels},
+            "spec": {
+                "driverName": "garage.cosi.swirl-cloud.io",
+                "bucketClassName": (claim.get("spec") or {}).get("bucketClassName", "swirl-s3-standard"),
+                "bucketClaim": {"name": name, "namespace": ns, "uid": meta.get("uid", "")},
+                "protocols": ["s3"],
+                "deletionPolicy": "Delete",
+                "parameters": {"endpoint": self.s3_endpoint, "region": self.s3_region},
+            },
+        }
+
     def reconcile_claim(self, claim: dict) -> bool:
         meta = claim.get("metadata") or {}
         ns = meta.get("namespace") or ""
@@ -240,23 +258,10 @@ class CosiGarageReconciler:
         )
 
         # Create/update cluster-scoped COSI Bucket object.
-        bucket_obj = {
-            "apiVersion": f"{COSI_GROUP}/{COSI_VERSION}",
-            "kind": "Bucket",
-            "metadata": {"name": bucket_name, "labels": labels},
-            "spec": {
-                "driverName": "garage.cosi.swirl-cloud.io",
-                "bucketClassName": (claim.get("spec") or {}).get("bucketClassName", "swirl-s3-standard"),
-                "bucketClaim": {"name": name, "namespace": ns, "uid": meta.get("uid", "")},
-                "protocols": ["s3"],
-                "deletionPolicy": "Delete",
-                "parameters": {"endpoint": self.s3_endpoint, "region": self.s3_region},
-            },
-        }
         self.k8s._request(
             "PATCH",
             f"{self._bucket_path(bucket_name)}?fieldManager=swirl-cosi-garage&force=true",
-            bucket_obj,
+            self._build_cosi_bucket_manifest(bucket_name, ns, name, claim, labels),
             content_type="application/apply-patch+yaml",
         )
 

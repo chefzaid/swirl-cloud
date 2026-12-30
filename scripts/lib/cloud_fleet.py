@@ -136,14 +136,7 @@ def _parse_float_field(payload: dict, key: str, default: float) -> float:
     return val
 
 
-def record_heartbeat(
-    plane: cp.CloudControlPlane,
-    payload: dict,
-    *,
-    now: datetime | None = None,
-) -> dict:
-    """Validate and upsert a zero-PII installation heartbeat."""
-    ensure_fleet_schema(plane)
+def _validate_heartbeat_payload(payload: dict) -> tuple:
     if not isinstance(payload, dict):
         raise FleetError("Heartbeat payload must be a JSON object")
 
@@ -193,6 +186,27 @@ def record_heartbeat(
     metadata = payload.get("metadata") or {}
     if not isinstance(metadata, dict):
         raise FleetError("metadata must be an object")
+
+    return (
+        inst_id, partner_id, release_version, sizing_profile, sector_profile,
+        sovereignty_mode, country_code, node_count, ratio,
+        active_alerts, eol_warnings, last_backup_at, last_restore_drill_at, metadata,
+    )
+
+
+def record_heartbeat(
+    plane: cp.CloudControlPlane,
+    payload: dict,
+    *,
+    now: datetime | None = None,
+) -> dict:
+    """Validate and upsert a zero-PII installation heartbeat."""
+    ensure_fleet_schema(plane)
+    (
+        inst_id, partner_id, release_version, sizing_profile, sector_profile,
+        sovereignty_mode, country_code, node_count, ratio,
+        active_alerts, eol_warnings, last_backup_at, last_restore_drill_at, metadata,
+    ) = _validate_heartbeat_payload(payload)
 
     # Prevent hijacking another partner's installation_id
     existing = plane.conn.execute(
