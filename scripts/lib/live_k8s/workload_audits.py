@@ -388,6 +388,27 @@ class WorkloadAuditsMixin:
             "workloads": rows[:150],
         })
 
+    @staticmethod
+    def _inspect_container_image_policy(ns: str, pname: str, c: dict[str, Any]) -> tuple[str, str, bool, bool, dict[str, Any] | None]:
+        img = str(c.get("image") or "")
+        pp = str(c.get("imagePullPolicy") or "IfNotPresent")
+        first_seg = img.split("/", 1)[0] if "/" in img else "docker.io"
+        reg = first_seg if ("." in first_seg or ":" in first_seg) else "docker.io"
+        is_sovereign = (reg.startswith("registry.") and reg != "registry.k8s.io") or reg.endswith(".internal") or "localhost" in reg
+        has_digest = "@sha256:" in img
+        tag_part = img.split("@", 1)[0].rsplit(":", 1)[1] if ":" in img.split("@", 1)[0].rsplit("/", 1)[-1] else ""
+        violation = None
+        if (not has_digest) and (tag_part in ("", "latest", "main", "master", "dev", "edge")):
+            violation = {
+                "namespace": ns,
+                "pod": pname,
+                "container": str(c.get("name") or ""),
+                "image": img,
+                "pullPolicy": pp,
+                "issue": f"Mutable tag ({tag_part or 'implicit :latest'}) without @sha256 digest",
+            }
+        return pp, reg, is_sovereign, has_digest, violation
+
     def audit_image_policy(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running container images for mutable tags (:latest/:main), digest pinning, pullPolicy, and sovereign registry usage."""
         if not self.available:
@@ -397,52 +418,32 @@ class WorkloadAuditsMixin:
             ns_filter = _valid_name(namespace, "namespace")
             if ns_filter not in READABLE_NAMESPACES:
                 raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "violations": [], "registries": []}
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, violations=[], registries=[])
+        if err is not None:
+            return err
         total_c = digest_pinned = mutable_tag = sovereign_c = pull_always = pull_if_not_present = 0
         reg_counts: dict[str, int] = {}
         violations: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if ns_filter and ns != ns_filter:
+            if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
                 continue
             pname = str(meta.get("name") or "")
             spec = p.get("spec") or {}
             for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
-                img = str(c.get("image") or "")
-                if not img:
+                if not str(c.get("image") or ""):
                     continue
                 total_c += 1
-                pp = str(c.get("imagePullPolicy") or "IfNotPresent")
-                if pp == "Always":
-                    pull_always += 1
-                elif pp == "IfNotPresent":
-                    pull_if_not_present += 1
-                first_seg = img.split("/", 1)[0] if "/" in img else "docker.io"
-                reg = first_seg if ("." in first_seg or ":" in first_seg) else "docker.io"
+                pp, reg, is_sovereign, has_digest, violation = self._inspect_container_image_policy(ns, pname, c)
+                pull_always += int(pp == "Always")
+                pull_if_not_present += int(pp == "IfNotPresent")
                 reg_counts[reg] = reg_counts.get(reg, 0) + 1
-                if (reg.startswith("registry.") and reg != "registry.k8s.io") or reg.endswith(".internal") or "localhost" in reg:
-                    sovereign_c += 1
-                has_digest = "@sha256:" in img
-                if has_digest:
-                    digest_pinned += 1
-                tag_part = img.split("@", 1)[0].rsplit(":", 1)[1] if ":" in img.split("@", 1)[0].rsplit("/", 1)[-1] else ""
-                is_mutable = (not has_digest) and (tag_part in ("", "latest", "main", "master", "dev", "edge"))
-                if is_mutable:
+                sovereign_c += int(is_sovereign)
+                digest_pinned += int(has_digest)
+                if violation is not None:
                     mutable_tag += 1
-                    violations.append({
-                        "namespace": ns,
-                        "pod": pname,
-                        "container": str(c.get("name") or ""),
-                        "image": img,
-                        "pullPolicy": pp,
-                        "issue": f"Mutable tag ({tag_part or 'implicit :latest'}) without @sha256 digest",
-                    })
+                    violations.append(violation)
         score = round(100.0 - ((mutable_tag / total_c) * 80.0), 1) if total_c else 100.0
         regs = [{"registry": k, "containers": v} for k, v in sorted(reg_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
         return _ok_resp({
