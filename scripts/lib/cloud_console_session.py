@@ -375,6 +375,21 @@ def _drain_serial_ws_frames(sock: socket.socket, buf: bytearray, out_stream) -> 
     return written, saw_activity, False
 
 
+def _handle_serial_ws_read(sock: socket.socket, buf: bytearray, out_stream) -> tuple[int, bool, bool, bool]:
+    """Read available WebSocket bytes and drain frames. Returns (wrote, active, closed, want_retry)."""
+    try:
+        chunk = sock.recv(16384)
+    except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+        return 0, False, False, True
+    if not chunk:
+        return 0, False, True, False
+    buf.extend(chunk)
+    if len(buf) > MAX_WS_FRAME_BYTES + 65536:
+        raise cp.ControlPlaneError("Console WebSocket receive buffer exceeded frame size limit")
+    wrote, active, closed = _drain_serial_ws_frames(sock, buf, out_stream)
+    return wrote, active, closed, False
+
+
 def _run_serial_console_loop(
     sock: socket.socket,
     buf: bytearray,
@@ -415,17 +430,9 @@ def _run_serial_console_loop(
                 wait_s = 0.1 if eof_at is not None else min(0.5, max(0.05, idle_timeout - (now_mono - last_activity)))
                 ready, _, _ = select.select(watch, [], [], wait_s)
             if sock in ready:
-                try:
-                    chunk = sock.recv(16384)
-                except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+                wrote, active, closed, want_retry = _handle_serial_ws_read(sock, buf, out_stream)
+                if want_retry:
                     continue
-                if not chunk:
-                    reason = "server_closed"
-                    break
-                buf.extend(chunk)
-                if len(buf) > MAX_WS_FRAME_BYTES + 65536:
-                    raise cp.ControlPlaneError("Console WebSocket receive buffer exceeded frame size limit")
-                wrote, active, closed = _drain_serial_ws_frames(sock, buf, out_stream)
                 bytes_out += wrote
                 if active:
                     last_activity = time.monotonic()
