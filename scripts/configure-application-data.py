@@ -23,6 +23,13 @@ from lib.deployment_environments import InventoryError, load_inventory
 from lib.onboarding_services import ServiceError, Services
 
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,62}\Z")
+APP_DNS_LABEL = re.compile(r"[a-z][a-z0-9-]{0,30}")
+CREDENTIAL_PASSWORD = re.compile(r"[A-Za-z0-9_-]{32,}")
+REDIS_ACL_SCOPED = re.compile(r"user [a-z][a-z0-9_]+ on #[0-9a-f]{64} ~[a-z0-9:-]+\* resetchannels -@all [a-z+| ]+")
+REDIS_ACL_LEGACY = re.compile(r"user legacy_platform on #[0-9a-f]{64} ~\* &\* \+@all")
+KAFKA_QUOTA_RE = re.compile(r"\b(producer_byte_rate|consumer_byte_rate|controller_mutation_rate)=([0-9.]+(?:E[0-9]+)?)")
+KAFKA_ACL_RESOURCE_RE = re.compile(r"Current ACLs for resource `ResourcePattern\(resourceType=([A-Z_]+), name=([^,]+), patternType=([A-Z_]+)\)`:")
+KAFKA_ACL_RULE_RE = re.compile(r"\(principal=([^,]+), host=([^,]+), operation=([A-Z_]+), permissionType=([A-Z_]+)\)")
 REDIS_SECRET = "application-redis-auth"
 REDIS_ADMIN_PATH = "infra/application-redis"
 REDIS_LEGACY_PATH = "infra/application-redis-legacy"
@@ -58,7 +65,7 @@ def apply(document):
 
 
 def identity(application, environment, database=None):
-    if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", application) or environment not in ("int", "uat", "prod"):
+    if not APP_DNS_LABEL.fullmatch(application) or environment not in ("int", "uat", "prod"):
         raise ServiceError("Use an application DNS label and int, uat or prod")
     username = application.replace("-", "_") + "_" + environment
     database = database or username
@@ -74,7 +81,7 @@ def credentials(api, path, expected):
     if existing:
         if any(existing.get(key) != value for key, value in expected.items()):
             raise ServiceError("Existing Vault credentials belong to another application/data identity")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", existing.get("password", "")):
+        if not CREDENTIAL_PASSWORD.fullmatch(existing.get("password", "")):
             raise ServiceError("Existing application credentials are invalid; perform an explicit credential migration")
         return existing
     value = {**expected, "password": secrets.token_urlsafe(36)}
@@ -98,8 +105,8 @@ def redis_secret(admin, current=None, user_line=None):
             for line in previous:
                 if line.startswith("user default "):
                     continue
-                scoped = re.fullmatch(r"user [a-z][a-z0-9_]+ on #[0-9a-f]{64} ~[a-z0-9:-]+\* resetchannels -@all [a-z+| ]+", line)
-                legacy = re.fullmatch(r"user legacy_platform on #[0-9a-f]{64} ~\* &\* \+@all", line)
+                scoped = REDIS_ACL_SCOPED.fullmatch(line)
+                legacy = REDIS_ACL_LEGACY.fullmatch(line)
                 if not scoped and not legacy:
                     raise ValueError()
                 lines.append(line)
@@ -367,7 +374,7 @@ def provision_transit(api, spec, service_account, namespace, rotate=False):
     environment's Kubernetes auth mount for the application's service account."""
     if not SERVICE_ACCOUNT.fullmatch(service_account or "") or not SERVICE_ACCOUNT.fullmatch(namespace or ""):
         raise ServiceError("Field encryption needs a valid service account and namespace")
-    if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", spec.get("application", "")) or spec.get("environment") not in ("int", "uat", "prod"):
+    if not APP_DNS_LABEL.fullmatch(spec.get("application", "")) or spec.get("environment") not in ("int", "uat", "prod"):
         raise ServiceError("Field encryption needs a valid application DNS label and environment")
     key, policy, role = transit_names(spec)
     mounts = api.request("GET", "/v1/sys/mounts") or {}
@@ -465,7 +472,7 @@ def kafka_quotas(spec):
 
 
 def validate_kafka_quotas(output, spec):
-    found = dict(re.findall(r"\b(producer_byte_rate|consumer_byte_rate|controller_mutation_rate)=([0-9.]+(?:E[0-9]+)?)", output))
+    found = dict(KAFKA_QUOTA_RE.findall(output))
     if {key: float(value) for key, value in found.items()} != {key: float(value) for key, value in KAFKA_QUOTAS[spec["environment"]].items()}:
         raise ServiceError("Kafka did not keep the environment's quotas")
 
@@ -479,11 +486,11 @@ def kafka_acl_rules(output, principal):
             continue
         if line == f"ACLs for principal `{principal}`":
             continue
-        match = re.fullmatch(r"Current ACLs for resource `ResourcePattern\(resourceType=([A-Z_]+), name=([^,]+), patternType=([A-Z_]+)\)`:", line)
+        match = KAFKA_ACL_RESOURCE_RE.fullmatch(line)
         if match:
             resource = match.groups()
             continue
-        rule = re.fullmatch(r"\(principal=([^,]+), host=([^,]+), operation=([A-Z_]+), permissionType=([A-Z_]+)\)", line)
+        rule = KAFKA_ACL_RULE_RE.fullmatch(line)
         if not resource or not rule:
             raise ServiceError("Unrecognized Kafka ACL output; verify the managed principal before proceeding")
         yield resource, *rule.groups()
@@ -648,7 +655,7 @@ def main():
     check_options(args, inventory)
     require_inventory_platform(inventory)
     if args.remove_mail:
-        if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", args.application):
+        if not APP_DNS_LABEL.fullmatch(args.application):
             raise ServiceError("Use the application's DNS label")
         print(f"Removed {args.application}'s mail relay login." if remove_mail(args.application)
               else f"{args.application} has no mail relay login.")
