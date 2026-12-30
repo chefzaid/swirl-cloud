@@ -947,7 +947,7 @@ function openCommandPalette() {
     const cache = state._cmdLiveCache;
     const loadLiveCmds = (cache && (nowMs - cache.at) < 30_000)
       ? Promise.resolve(cache.items)
-      : apiGet("/v1/live/search?limit=220").catch(() => ({ items: [] })).then((res) => {
+      : apiGetOr("/v1/live/search?limit=220", { items: [] }).then((res) => {
         const items = _mapLiveSearchItemsToCommands(res.items, goLiveTab);
         state._cmdLiveCache = { at: Date.now(), items };
         return items;
@@ -1118,9 +1118,9 @@ function _mountTopbarPulsePills(pill, badge) {
   const updatePulse = async () => {
     try {
       const [al, a3, lat] = await Promise.all([
-        apiGet("/v1/live/alerts").catch(() => null),
-        apiGet("/v1/live/apps").catch(() => null),
-        apiGet("/v1/live/status/latency").catch(() => null),
+        apiGetOr("/v1/live/alerts"),
+        apiGetOr("/v1/live/apps"),
+        apiGetOr("/v1/live/status/latency"),
       ]);
       _paintTopbarPulseStatus(pulseBtn, rttBtn, al, a3, lat);
     } catch (_) {

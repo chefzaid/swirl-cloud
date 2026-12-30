@@ -918,7 +918,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
         type: "button",
         text: wopt,
         onclick: async () => {
-          const next = await apiGet(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`).catch(() => null);
+          const next = await apiGetOr(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`);
           if (next && next.available) paintTrafficCard(next);
         },
       })),

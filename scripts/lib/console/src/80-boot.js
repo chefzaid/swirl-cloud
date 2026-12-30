@@ -83,11 +83,11 @@ function toggleTheme() {
 
 async function refreshCoreData() {
   const [dir, resAll, quota, appr, freeze] = await Promise.all([
-    apiGet("/directory").catch(() => ({ organizations: [] })),
-    apiGet(`${scopeBase()}/resources?include_deleted=true`).catch(() => ({ items: [] })),
-    apiGet(`${scopeBase()}/quotas`).catch(() => null),
-    apiGet(`${scopeBase()}/approvals`).catch(() => ({ items: [] })),
-    apiGet(`${scopeBase()}/freeze?env=prod`).catch(() => null),
+    apiGetOr("/directory", { organizations: [] }),
+    apiGetOr(`${scopeBase()}/resources?include_deleted=true`, { items: [] }),
+    apiGetOr(`${scopeBase()}/quotas`),
+    apiGetOr(`${scopeBase()}/approvals`, { items: [] }),
+    apiGetOr(`${scopeBase()}/freeze?env=prod`),
   ]);
   state.directory = dir.organizations || [];
   const all = resAll.items || [];
@@ -127,10 +127,10 @@ async function boot() {
     apiGet("/sizes").catch(() => ({ sizes: {} })),
     apiGet("/regions").catch(() => ({ regions: {} })),
     apiGet("/images").catch(() => ({ images: {} })),
-    apiGet("/me").catch(() => null),
-    apiGet("/docs").catch(() => ({ sections: [], articles: [] })),
-    apiGet("/me/ssh-keys").catch(() => ({ items: [] })),
-    apiGet("/branding").catch(() => ({ active: false })),
+    apiGetOr("/me"),
+    apiGetOr("/docs", { sections: [], articles: [] }),
+    apiGetOr("/me/ssh-keys", { items: [] }),
+    apiGetOr("/branding", { active: false }),
     apiGet("/driver/capabilities").catch(() => ({ kinds: {} })),
   ]);
   applyRuntimeBrandingToDom(brandMeta);
