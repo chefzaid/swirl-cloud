@@ -1132,35 +1132,37 @@ async function renderSnapshots(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+function _openRequestPeeringModal(vpcs) {
+  const srcSel = el("select", null, ...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`)));
+  const dstIn = el("input", { type: "text", placeholder: "Target VPC resource ID (net_...)" });
+  const errSlot = el("div");
+  openModal("Request VPC Peering", el("div", null,
+    errSlot,
+    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Source VPC (this project)" }), srcSel),
+    formField("Target VPC ID", dstIn),
+  ), [
+    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Request",
+      onclick: async () => {
+        errSlot.textContent = "";
+        try {
+          await apiRequest("POST", `${scopeBase()}/peerings`, { source_network_id: srcSel.value, target_network_id: dstIn.value.trim() });
+          closeModal();
+          toast("VPC peering requested (awaits target owner approval)", "ok");
+          renderView();
+        } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+      },
+    }),
+  ]);
+}
+
 async function renderPeerings(container) {
   const vpcs = state.resources.filter((r) => r.kind === "network");
   container.appendChild(pageHeader(t("navPeerings"), t("peeringsDesc"), "resources", [
-    btn("+ Request Peering", () => {
-        const srcSel = el("select", null, ...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`)));
-        const dstIn = el("input", { type: "text", placeholder: "Target VPC resource ID (net_...)" });
-        const errSlot = el("div");
-        openModal("Request VPC Peering", el("div", null,
-          errSlot,
-          el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Source VPC (this project)" }), srcSel),
-          formField("Target VPC ID", dstIn),
-        ), [
-          el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-          el("button", {
-            class: "btn btn-primary",
-            type: "button",
-            text: "Request",
-            onclick: async () => {
-              errSlot.textContent = "";
-              try {
-                await apiRequest("POST", `${scopeBase()}/peerings`, { source_network_id: srcSel.value, target_network_id: dstIn.value.trim() });
-                closeModal();
-                toast("VPC peering requested (awaits target owner approval)", "ok");
-                renderView();
-              } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-            },
-          }),
-        ]);
-      }, "btn btn-primary"),
+    btn("+ Request Peering", () => _openRequestPeeringModal(vpcs), "btn btn-primary"),
   ]));
   const slot = el("div", { class: "card", text: t("loading") });
   container.appendChild(slot);
@@ -1474,6 +1476,16 @@ function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
   return sizesCard;
 }
 
+function _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus) {
+  return buildTable(["Rate", "Default", "Effective", "Status"], card.metering.map((m) => {
+    const inp = el("input", { type: "number", min: "0", step: "0.01", value: String(m.value), style: "width:120px", disabled: !canEdit, "aria-label": m.label });
+    inp.addEventListener("input", updateStatus);
+    meterInputs.set(m.key, inp);
+    return [m.label, cellMono(m.default.toFixed(2)), inp,
+      cellPill(m.overridden ? "custom" : "default", m.overridden ? "warn" : "muted")];
+  }));
+}
+
 async function renderRateCard(container) {
   const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
   const slot = el("div", { text: t("loading") });
@@ -1528,13 +1540,7 @@ async function renderRateCard(container) {
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : el("div", { class: "callout info", style: "margin-bottom:10px", text: "Read-only: only owners and administrators can change the rate card." }), el("div", { class: "check-row", style: "margin-bottom:12px" },
     el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
     el("span", { class: "card-sub", text: "Labels every price; amounts are not converted." }),
-  ), el("h4", { style: "margin:6px 0", text: "Live metering unit rates" }), buildTable(["Rate", "Default", "Effective", "Status"], card.metering.map((m) => {
-    const inp = el("input", { type: "number", min: "0", step: "0.01", value: String(m.value), style: "width:120px", disabled: !canEdit, "aria-label": m.label });
-    inp.addEventListener("input", updateStatus);
-    meterInputs.set(m.key, inp);
-    return [m.label, cellMono(m.default.toFixed(2)), inp,
-      cellPill(m.overridden ? "custom" : "default", m.overridden ? "warn" : "muted")];
-  })), status));
+  ), el("h4", { style: "margin:6px 0", text: "Live metering unit rates" }), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
   currencyIn.addEventListener("input", updateStatus);
 
   container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus));
