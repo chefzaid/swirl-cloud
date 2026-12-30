@@ -725,354 +725,289 @@ def _gov_platform_executive(ctx, self, method, parsed, parts, principal) -> bool
     return False
 
 
-def _gov_security_compliance(ctx, self, method, parsed, parts, principal) -> bool:
-    k8s_client = ctx.k8s_client
-    gl_client = ctx.gl_client
-    kc_client = ctx.kc_client
-    vault_client = ctx.vault_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
-    if parsed.path == "/v1/live/security/hardening" and method == "GET":
-        q = parse_qs(parsed.query)
-        ns_filter = (q.get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_workload_hardening(namespace=ns_filter))
-    if parsed.path == "/v1/live/security/serviceaccounts" and method == "GET":
-        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_serviceaccounts(namespace=ns_filter))
-    if parsed.path == "/v1/live/security/image-policy" and method == "GET":
-        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
-    if parsed.path == "/v1/live/security/privileges" and method == "GET":
-        ns_p = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_runtime_privileges(namespace=ns_p))
-    if parsed.path == "/v1/live/security/posture" and method == "GET":
-        if not k8s_client.available:
-            return self._send(200, {"available": False, "overallScore": 0, "grade": "C", "pillars": [], "markdown": ""})
-        np_s = (k8s_client.audit_network_policy_coverage() or {}).get("summary") or {}
-        ip_s = (k8s_client.audit_image_policy() or {}).get("summary") or {}
-        hd_s = (k8s_client.audit_workload_hardening() or {}).get("summary") or {}
-        sa_s = (k8s_client.audit_serviceaccounts() or {}).get("summary") or {}
-        es_s = (k8s_client.audit_externalsecrets() or {}).get("summary") or {}
-        rt_s = (k8s_client.audit_routing_posture() or {}).get("summary") or {}
-        hd_tot = int(hd_s.get("totalWorkloads") or 0)
-        hd_ok = int(hd_s.get("fullyHardened") or 0)
-        es_tot = int(es_s.get("total") or 0)
-        es_ok = int(es_s.get("synced") or 0)
-        def _sc(d, k, default=0.0):
-            v = d.get(k)
-            return round(float(v), 1) if v is not None else default
-        pillars = [
-            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressProtectedPods', 0)}/{np_s.get('totalPods', 0)} pods covered"},
-            {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sc(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
-            {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sc(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
-            {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sc(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
-            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets Sync", "score": round((es_ok / es_tot) * 100.0, 1) if es_tot else 100.0, "detail": f"{es_ok}/{es_tot} ExternalSecrets SecretSynced"},
-            {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _sc(rt_s, "postureScore", 100.0), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
-        ]
-        avg_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
-        grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
-        md_lines = [
-            "# Swirl Cloud — Live Security Posture Brief",
-            "",
-            f"- **Overall Security Score:** **{avg_sc} / 100 (Grade {grade})**",
-            f"- **Evaluated At:** `{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}`",
-            "",
-            "| Security Pillar | Score | Live Telemetry |",
-            "| --- | ---: | --- |",
-        ] + [f"| {p['name']} | {p['score']}/100 | {p['detail']} |" for p in pillars]
-        return ctx.ok(self, {
-            "overallScore": avg_sc,
-            "grade": grade,
-            "pillars": pillars,
-            "markdown": "\n".join(md_lines) + "\n",
-        })
-    if parsed.path == "/v1/live/images" and method == "GET":
-        q = parse_qs(parsed.query)
-        ns_filter = (q.get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.list_running_images(namespace=ns_filter))
-    if parsed.path == "/v1/live/compliance/audit-pack" and method == "GET":
-        ts_iso = utc_now_iso()
-        hard_a = k8s_client.audit_workload_hardening() if k8s_client.available else {"available": False, "summary": {}}
-        hard_s = hard_a.get("summary") or {}
-        np_a = k8s_client.list_network_policies() if k8s_client.available else {"available": False, "namespaceSummary": [], "policies": []}
-        np_ns = np_a.get("namespaceSummary") or []
-        imgs_a = k8s_client.list_running_images() if k8s_client.available else {"available": False, "summary": {}}
-        imgs_s = imgs_a.get("summary") or {}
-        bk_a = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": []}
-        bvs_a = bk_a.get("backupVolumes") or []
-        offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
-        iam_users = []
-        if kc_client.available:
-            try:
-                iam_users = (kc_client.list_users(limit=100) or {}).get("users") or []
-            except Exception:
-                iam_users = []
-        enabled_u = [u for u in iam_users if u.get("enabled")]
-        mfa_u = [u for u in enabled_u if u.get("totp")]
-        admin_u = [u for u in enabled_u if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
-        admin_mfa = [u for u in admin_u if u.get("totp")]
-        comp_pass = comp_warn = comp_fail = 0
-        tls13_cnt = https_cnt = 0
-        min_cert_days = None
-        if prom_base:
-            try:
-                for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
-                    v = int(round(prom_val(r)))
-                    if v == 2:
-                        comp_pass += 1
-                    elif v == 1:
-                        comp_warn += 1
-                    else:
-                        comp_fail += 1
-                for r in (_query_prom_instant("probe_tls_version_info") or []):
-                    if prom_val(r) >= 1.0:
-                        https_cnt += 1
-                        if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
-                            tls13_cnt += 1
-                rows_mc = _query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
-                if rows_mc:
-                    min_cert_days = round(prom_val(rows_mc[0]), 1)
-            except Exception:
-                pass
-        comp_total = comp_pass + comp_warn + comp_fail
-        evidence = {
-            "schemaVersion": "1.0",
-            "generatedAt": ts_iso,
-            "frameworks": ["ISO 27001", "SecNumCloud", "NIS2", "DORA", "SOC 2", "GDPR"],
-            "pillars": {
-                "complianceChecks": {
-                    "passing": comp_pass,
-                    "noEvidence": comp_warn,
-                    "failing": comp_fail,
-                    "total": comp_total,
-                    "passingPct": round((comp_pass / comp_total) * 100.0, 1) if comp_total else None,
-                },
-                "pssWorkloadHardening": {
-                    "complianceScorePct": hard_s.get("complianceScorePct"),
-                    "workloadsAudited": hard_s.get("totalWorkloads", 0),
-                    "fullyCompliant": hard_s.get("fullyHardened", 0),
-                },
-                "zeroTrustNetwork": {
-                    "networkPoliciesTotal": len(np_a.get("policies") or []),
-                    "namespacesEvaluated": len(np_ns),
-                    "defaultDenyIngressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyIngress")),
-                    "defaultDenyEgressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyEgress")),
-                },
-                "encryptionAndTls": {
-                    "httpsEndpointsTotal": https_cnt,
-                    "tls13Endpoints": tls13_cnt,
-                    "tls13Pct": round((tls13_cnt / https_cnt) * 100.0, 1) if https_cnt else None,
-                    "earliestCertDaysRemaining": min_cert_days,
-                },
-                "identityAndMfa": {
-                    "keycloakAvailable": kc_client.available,
-                    "enabledUsers": len(enabled_u),
-                    "mfaEnrolledUsers": len(mfa_u),
-                    "mfaCoveragePct": round((len(mfa_u) / len(enabled_u)) * 100.0, 1) if enabled_u else None,
-                    "privilegedAdmins": len(admin_u),
-                    "privilegedAdminsWithMfa": len(admin_mfa),
-                },
-                "disasterRecovery": {
-                    "offsiteBackupVolumes": len(bvs_a),
-                    "offsiteStoredMiB": offsite_mib,
-                },
-                "supplyChain": {
-                    "uniqueImages": imgs_s.get("uniqueImages", 0),
-                    "digestPinned": imgs_s.get("digestPinned", 0),
-                    "sovereignRegistry": imgs_s.get("sovereignRegistry", 0),
-                },
-            },
-        }
-        canonical_bytes = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        integrity_sha = hashlib.sha256(canonical_bytes).hexdigest()
-        p = evidence["pillars"]
-        md_pack = "\n".join([
-            "# Swirl Cloud — Live Compliance & Sovereignty Audit Evidence Package",
-            f"_Generated {ts_iso} · Integrity SHA-256: `{integrity_sha}`_",
-            "",
-            "## Scope",
-            "- Frameworks: ISO 27001, SecNumCloud, NIS2, DORA, SOC 2, GDPR",
-            "- Source: Live in-cluster telemetry (Kubernetes API, Prometheus, Keycloak Admin API; zero Secret values read)",
-            "",
-            "## Live Control Pillars",
-            f"1. **Automated Compliance Checks:** `{p['complianceChecks']['passing']}/{p['complianceChecks']['total']}` passing (`{p['complianceChecks']['failing']}` failing)",
-            f"2. **PSS-Restricted Workload Hardening:** `{p['pssWorkloadHardening']['complianceScorePct']}%` score (`{p['pssWorkloadHardening']['fullyCompliant']}/{p['pssWorkloadHardening']['workloadsAudited']}` workloads fully compliant)",
-            f"3. **Zero-Trust Network Segmentation:** `{p['zeroTrustNetwork']['networkPoliciesTotal']}` NetworkPolicies (`{p['zeroTrustNetwork']['defaultDenyIngressNamespaces']}/{p['zeroTrustNetwork']['namespacesEvaluated']}` namespaces default-deny ingress)",
-            f"4. **TLS 1.3 & PKI Hygiene:** `{p['encryptionAndTls']['tls13Endpoints']}/{p['encryptionAndTls']['httpsEndpointsTotal']}` HTTPS endpoints on TLS 1.3 (earliest expiry `{p['encryptionAndTls']['earliestCertDaysRemaining']}d`)",
-            f"5. **Identity & Privileged MFA:** `{p['identityAndMfa']['mfaEnrolledUsers']}/{p['identityAndMfa']['enabledUsers']}` users with TOTP MFA (`{p['identityAndMfa']['privilegedAdminsWithMfa']}/{p['identityAndMfa']['privilegedAdmins']}` privileged admins)",
-            f"6. **Off-Site Disaster Recovery:** `{p['disasterRecovery']['offsiteBackupVolumes']}` backed-up volumes totaling `{p['disasterRecovery']['offsiteStoredMiB']} MiB`",
-            f"7. **Supply-Chain Provenance:** `{p['supplyChain']['digestPinned']}/{p['supplyChain']['uniqueImages']}` running images pinned by `@sha256:` (`{p['supplyChain']['sovereignRegistry']}` sovereign registry)",
-        ]) + "\n"
-        return self._send(200, {
-            "available": bool(k8s_client.available or prom_base),
-            "integritySha256": integrity_sha,
-            "evidence": evidence,
-            "markdown": md_pack,
-        })
-    if parsed.path == "/v1/live/exit/checklist" and method == "GET":
-        ts_iso = utc_now_iso()
-        ar_e = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-        bk_e = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
-        es_e = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
-        np_e = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-        ip_e = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-        checks_e = [
-            {"control": "Declarative GitOps Convergence", "status": "pass" if float(ar_e.get("fleetSyncPct") or 0) >= 95.0 else "warn", "evidence": f"{ar_e.get('resourcesSynced', 0)}/{ar_e.get('resourcesTotal', 0)} K8s manifests tracked in Git ({ar_e.get('fleetSyncPct', 0)}%)"},
-            {"control": "Off-Site Portable Volume Backups", "status": "pass" if float(bk_e.get("backupCoveragePct") or 0) >= 70.0 else "warn", "evidence": f"{bk_e.get('backedUpCount', 0)}/{bk_e.get('volumesTotal', 0)} Longhorn volumes backed up (max RPO {bk_e.get('maxRpoAgeHours', 0)}h)"},
-            {"control": "Vault ExternalSecret Decoupling", "status": "pass" if int(es_e.get("synced") or 0) == int(es_e.get("total") or 0) else "warn", "evidence": f"{es_e.get('synced', 0)}/{es_e.get('total', 0)} ExternalSecrets synced cleanly (zero plaintext secrets in Git)"},
-            {"control": "Zero-Trust NetworkPolicy Portability", "status": "pass" if float(np_e.get("ingressCoveragePct") or 0) >= 95.0 else "warn", "evidence": f"{np_e.get('ingressProtectedPods', 0)}/{np_e.get('totalPods', 0)} pods covered by standard K8s NetworkPolicies"},
-            {"control": "Standard OCI Image Supply-Chain", "status": "pass" if int(ip_e.get("mutableTagViolations") or 0) == 0 else "warn", "evidence": f"{ip_e.get('digestPinned', 0)}/{ip_e.get('containersAudited', 0)} containers digest-pinned · 0 proprietary lock-in"},
-        ]
-        passed_e = sum(1 for c in checks_e if c["status"] == "pass")
-        md_ex = [
-            "# Swirl Cloud — EU Data Act (Reg. 2023/2854) Live Exit & Portability Checklist",
-            "",
-            f"- **Evaluated At:** `{ts_iso}`",
-            f"- **Controls Passing:** **{passed_e} / {len(checks_e)}**",
-            "- **Exit Command:** `./install.sh --export` (`scripts/export-platform.py`)",
-            "",
-            "| Portability Control | Status | Live Evidence |",
-            "| --- | --- | --- |",
-        ] + [f"| {c['control']} | {c['status'].upper()} | {c['evidence']} |" for c in checks_e]
-        md_tx = "\n".join(md_ex) + "\n"
-        return self._send(200, {
-            "available": True,
-            "generatedAt": ts_iso,
-            "integritySha256": hashlib.sha256(md_tx.encode("utf-8")).hexdigest(),
-            "summary": {"passed": passed_e, "total": len(checks_e), "readinessPct": round((passed_e / len(checks_e)) * 100.0, 1)},
-            "checks": checks_e,
-            "markdown": md_tx,
-        })
-    if parsed.path == "/v1/live/export/readiness" and method == "GET":
-        def _safe_live(fn, default):
-            try:
-                return fn()
-            except Exception:
-                return default
+def _sec_ns_audit(ctx, self, parsed, fn_name: str):
+    ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
+    return self._send(200, getattr(ctx.k8s_client, fn_name)(namespace=ns_filter))
 
-        summary = _safe_live(k8s_client.get_cluster_summary, {}) if k8s_client.available else {}
-        argo = _safe_live(k8s_client.list_argocd_applications, {"applications": []}) if k8s_client.available else {"applications": []}
-        bk = _safe_live(k8s_client.list_backups_and_snapshots, {"backupVolumes": [], "pvcs": []}) if k8s_client.available else {"backupVolumes": [], "pvcs": []}
-        gl_proj = _safe_live(gl_client.list_projects, {"projects": []}) if gl_client.available else {"projects": []}
-        kc_grp = _safe_live(kc_client.list_groups, {"groups": []}) if kc_client.available else {"groups": []}
-        pg_dbs = []
-        if prom_base:
-            try:
-                pg_rows = _query_prom_instant("pg_stat_database_numbackends") or []
-                pg_dbs = sorted({
-                    (r.get("metric") or {}).get("datname", "")
-                    for r in pg_rows
-                    if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
-                })
-            except Exception:
-                pg_dbs = []
-        domains = [
-            {"domain": "argocd_applications", "ready": k8s_client.available, "liveEvidence": f"{len(argo.get('applications') or [])} live Argo CD Applications"},
-            {"domain": "grafana_dashboards", "ready": k8s_client.available, "liveEvidence": "Grafana dashboard ConfigMaps in infra"},
-            {"domain": "keycloak_realm", "ready": kc_client.available, "liveEvidence": f"{len(kc_grp.get('groups') or [])} live Keycloak realm groups (sanitized, zero secrets)"},
-            {"domain": "postgres_dumps", "ready": bool(pg_dbs) or k8s_client.available, "liveEvidence": f"{len(pg_dbs)} live PostgreSQL databases (pg_dumpall)"},
-            {"domain": "mongodb_dumps", "ready": k8s_client.available, "liveEvidence": "infra/mongodb mongodump --archive --gzip"},
-            {"domain": "odoo_db_and_filestore", "ready": "odoo" in pg_dbs or k8s_client.available, "liveEvidence": "Odoo PostgreSQL dump + corp/odoo-data PVC"},
-            {"domain": "git_bundles", "ready": gl_client.available, "liveEvidence": f"GitOps bundle + {len(gl_proj.get('projects') or [])} live GitLab repositories"},
-            {"domain": "oci_registry_layout", "ready": k8s_client.available, "liveEvidence": "Pinned running OCI container digests across all namespaces"},
-            {"domain": "object_storage", "ready": k8s_client.available, "liveEvidence": f"{len(bk.get('backupVolumes') or [])} Longhorn BackupVolumes · {len(bk.get('pvcs') or [])} PVCs"},
-            {"domain": "reports_and_audit_store", "ready": bool(prom_base), "liveEvidence": "Live Prometheus compliance proof + append-only audit store"},
-            {"domain": "vault_kv_encrypted", "ready": vault_client.available, "liveEvidence": f"{len(summary.get('externalSecrets') or [])} ExternalSecrets (encrypted to customer key, never plaintext)"},
-        ]
-        ready_cnt = sum(1 for d in domains if d["ready"])
-        return self._send(200, {
-            "available": any(d["ready"] for d in domains),
-            "readyDomains": ready_cnt,
-            "totalDomains": len(domains),
-            "domains": domains,
-            "cliCommand": "./install.sh --export --output /tmp/swirl-exit --passphrase-file /path/to/customer.key",
-            "verifyCommand": "./install.sh --export --verify-only /tmp/swirl-exit",
-        })
-    if parsed.path == "/v1/live/compliance/executive-digest" and method == "GET":
-        now_ed = utc_now_iso()
-        np_ed = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-        ip_ed = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-        ro_ed = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-        or_ed = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
-        bk_ed = (k8s_client.list_longhorn_recurring_jobs() if k8s_client.available else {}).get("summary") or {}
-        ar_ed = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-        pillars = [
-            {"pillar": "Zero-Trust NetworkPolicy Coverage", "scorePct": float(np_ed.get("ingressCoveragePct", 100.0)), "status": "pass" if float(np_ed.get("ingressCoveragePct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Digest-Pinned Supply Chain", "scorePct": float(ip_ed.get("policyScore", 100.0)), "status": "pass" if float(ip_ed.get("policyScore", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Fleet Rollout Readiness", "scorePct": float(ro_ed.get("readyPct", 100.0)), "status": "pass" if float(ro_ed.get("readyPct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Ingress Routing Integrity", "scorePct": float(or_ed.get("routingIntegrityPct", 100.0)), "status": "pass" if float(or_ed.get("routingIntegrityPct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Argo CD GitOps Convergence", "scorePct": float(ar_ed.get("fleetSyncPct", 100.0)), "status": "pass" if float(ar_ed.get("fleetSyncPct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Longhorn Off-Site Backup Policy", "scorePct": float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0, "status": "pass" if (float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0) >= 70.0 else "warn"},
-        ]
-        avg_sc = round(sum(p["scorePct"] for p in pillars) / len(pillars), 1)
-        grade = "A+" if avg_sc >= 95.0 else ("A" if avg_sc >= 90.0 else ("B" if avg_sc >= 80.0 else "C"))
-        md_lines = [
-            "# Swirl Sovereign Cloud — Executive Compliance & SRE Certification Digest",
-            "",
-            f"- **Generated (UTC):** `{now_ed}`",
-            f"- **Overall Grade:** **{grade} ({avg_sc}/100)**",
-            f"- **Control Plane Surface:** `{len(openapi_spec()['paths'])}` OpenAPI 3.1 endpoints · `160` read-only live MCP tools",
-            "",
-            "| Control Pillar | Score | Status |",
-            "| --- | ---: | --- |",
-        ] + [f"| {p['pillar']} | {p['scorePct']}% | {p['status'].upper()} |" for p in pillars]
-        md_text = "\n".join(md_lines) + "\n"
-        sha = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_ed,
-            "grade": grade,
-            "overallScore": avg_sc,
-            "integritySha256": sha,
-            "pillars": pillars,
-            "markdown": md_text,
-        })
-    if parsed.path == "/v1/live/inventory/export" and method == "GET":
-        now_iv = utc_now_iso()
-        cs_iv = k8s_client.get_cluster_summary() if k8s_client.available else {"nodes": [], "counts": {}}
-        ns_iv = k8s_client.summarize_namespaces() if k8s_client.available else {"namespaces": []}
-        ar_iv = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
-        sc_iv = k8s_client.audit_storage_classes() if k8s_client.available else {"summary": {}}
-        gl_iv = gl_client.list_projects() if gl_client.available else {"projects": []}
-        nodes = cs_iv.get("nodes") or []
-        namespaces = ns_iv.get("namespaces") or []
-        argo_apps = ar_iv.get("applications") or []
-        gl_projs = gl_iv.get("projects") or []
-        counts = cs_iv.get("counts") or {}
-        md_lines = [
-            "# Swirl Sovereign Cloud — Live Infrastructure Asset Register (ISO 27001 A.5.9)",
-            "",
-            f"- **Exported (UTC):** `{now_iv}`",
-            f"- **Nodes:** `{len(nodes)}` · **Active Namespaces:** `{len(namespaces)}` · **Running Pods:** `{counts.get('podsRunning', 0)}`",
-            f"- **Argo CD Applications:** `{len(argo_apps)}` · **GitLab Projects:** `{len(gl_projs)}` · **Allocated Storage:** `{(sc_iv.get('summary') or {}).get('totalAllocatedGiB', 0)} GiB`",
-            "",
-            "## Kubernetes Namespaces",
-            "| Namespace | Running Pods | Deployments | StatefulSets | Services | Ingresses | NetPols |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-        ] + [
-            f"| `{n['namespace']}` | {n.get('podsRunning', 0)} | {n.get('deployments', 0)} | {n.get('statefulSets', 0)} | {n.get('services', 0)} | {n.get('ingresses', 0)} | {n.get('networkPolicies', 0)} |"
-            for n in namespaces
-        ]
-        md_text = "\n".join(md_lines) + "\n"
-        sha = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_iv,
-            "integritySha256": sha,
-            "summary": {
-                "nodes": len(nodes),
-                "namespaces": len(namespaces),
-                "podsRunning": counts.get("podsRunning", 0),
-                "argocdApps": len(argo_apps),
-                "gitlabProjects": len(gl_projs),
-                "allocatedStorageGiB": (sc_iv.get("summary") or {}).get("totalAllocatedGiB", 0),
-            },
-            "nodes": nodes,
-            "namespaces": namespaces,
-            "argocdApps": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in argo_apps],
-            "markdown": md_text,
-        })
-    return False
+
+def _sec_posture(ctx, self, parsed):
+    k8s_client = ctx.k8s_client
+    if not k8s_client.available:
+        return self._send(200, {"available": False, "overallScore": 0, "grade": "C", "pillars": [], "markdown": ""})
+    np_s = (k8s_client.audit_network_policy_coverage() or {}).get("summary") or {}
+    ip_s = (k8s_client.audit_image_policy() or {}).get("summary") or {}
+    hd_s = (k8s_client.audit_workload_hardening() or {}).get("summary") or {}
+    sa_s = (k8s_client.audit_serviceaccounts() or {}).get("summary") or {}
+    es_s = (k8s_client.audit_externalsecrets() or {}).get("summary") or {}
+    rt_s = (k8s_client.audit_routing_posture() or {}).get("summary") or {}
+    hd_tot, hd_ok = int(hd_s.get("totalWorkloads") or 0), int(hd_s.get("fullyHardened") or 0)
+    es_tot, es_ok = int(es_s.get("total") or 0), int(es_s.get("synced") or 0)
+
+    def _sc(d, k, default=0.0):
+        v = d.get(k)
+        return round(float(v), 1) if v is not None else default
+
+    pillars = [
+        {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressProtectedPods', 0)}/{np_s.get('totalPods', 0)} pods covered"},
+        {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sc(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
+        {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sc(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
+        {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sc(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
+        {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets Sync", "score": round((es_ok / es_tot) * 100.0, 1) if es_tot else 100.0, "detail": f"{es_ok}/{es_tot} ExternalSecrets SecretSynced"},
+        {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _sc(rt_s, "postureScore", 100.0), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
+    ]
+    avg_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
+    grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
+    md_lines = [
+        "# Swirl Cloud — Live Security Posture Brief", "",
+        f"- **Overall Security Score:** **{avg_sc} / 100 (Grade {grade})**",
+        f"- **Evaluated At:** `{utc_now_iso()}`", "",
+        "| Security Pillar | Score | Live Telemetry |", "| --- | ---: | --- |",
+    ] + [f"| {p['name']} | {p['score']}/100 | {p['detail']} |" for p in pillars]
+    return ctx.ok(self, {"overallScore": avg_sc, "grade": grade, "pillars": pillars, "markdown": "\n".join(md_lines) + "\n"})
+
+
+def _sec_audit_pack(ctx, self, parsed):
+    k8s_client, kc_client, prom_base = ctx.k8s_client, ctx.kc_client, ctx.prom_base
+    ts_iso = utc_now_iso()
+    hard_s = (k8s_client.audit_workload_hardening() if k8s_client.available else {}).get("summary") or {}
+    np_a = k8s_client.list_network_policies() if k8s_client.available else {"namespaceSummary": [], "policies": []}
+    np_ns = np_a.get("namespaceSummary") or []
+    imgs_s = (k8s_client.list_running_images() if k8s_client.available else {}).get("summary") or {}
+    bvs_a = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+    offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
+    iam_users = []
+    if kc_client.available:
+        try:
+            iam_users = (kc_client.list_users(limit=100) or {}).get("users") or []
+        except Exception:
+            iam_users = []
+    enabled_u = [u for u in iam_users if u.get("enabled")]
+    mfa_u = [u for u in enabled_u if u.get("totp")]
+    admin_u = [u for u in enabled_u if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
+    admin_mfa = [u for u in admin_u if u.get("totp")]
+    comp_pass = comp_warn = comp_fail = tls13_cnt = https_cnt = 0
+    min_cert_days = None
+    if prom_base:
+        try:
+            for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
+                v = int(round(prom_val(r)))
+                if v == 2:
+                    comp_pass += 1
+                elif v == 1:
+                    comp_warn += 1
+                else:
+                    comp_fail += 1
+            for r in (ctx.query_prom_instant("probe_tls_version_info") or []):
+                if prom_val(r) >= 1.0:
+                    https_cnt += 1
+                    if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
+                        tls13_cnt += 1
+            rows_mc = ctx.query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
+            if rows_mc:
+                min_cert_days = round(prom_val(rows_mc[0]), 1)
+        except Exception:
+            pass
+    comp_total = comp_pass + comp_warn + comp_fail
+    evidence = {
+        "schemaVersion": "1.0",
+        "generatedAt": ts_iso,
+        "frameworks": ["ISO 27001", "SecNumCloud", "NIS2", "DORA", "SOC 2", "GDPR"],
+        "pillars": {
+            "complianceChecks": {"passing": comp_pass, "noEvidence": comp_warn, "failing": comp_fail, "total": comp_total, "passingPct": round((comp_pass / comp_total) * 100.0, 1) if comp_total else None},
+            "pssWorkloadHardening": {"complianceScorePct": hard_s.get("complianceScorePct"), "workloadsAudited": hard_s.get("totalWorkloads", 0), "fullyCompliant": hard_s.get("fullyHardened", 0)},
+            "zeroTrustNetwork": {"networkPoliciesTotal": len(np_a.get("policies") or []), "namespacesEvaluated": len(np_ns), "defaultDenyIngressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyIngress")), "defaultDenyEgressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyEgress"))},
+            "encryptionAndTls": {"httpsEndpointsTotal": https_cnt, "tls13Endpoints": tls13_cnt, "tls13Pct": round((tls13_cnt / https_cnt) * 100.0, 1) if https_cnt else None, "earliestCertDaysRemaining": min_cert_days},
+            "identityAndMfa": {"keycloakAvailable": kc_client.available, "enabledUsers": len(enabled_u), "mfaEnrolledUsers": len(mfa_u), "mfaCoveragePct": round((len(mfa_u) / len(enabled_u)) * 100.0, 1) if enabled_u else None, "privilegedAdmins": len(admin_u), "privilegedAdminsWithMfa": len(admin_mfa)},
+            "disasterRecovery": {"offsiteBackupVolumes": len(bvs_a), "offsiteStoredMiB": offsite_mib},
+            "supplyChain": {"uniqueImages": imgs_s.get("uniqueImages", 0), "digestPinned": imgs_s.get("digestPinned", 0), "sovereignRegistry": imgs_s.get("sovereignRegistry", 0)},
+        },
+    }
+    integrity_sha = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    p = evidence["pillars"]
+    md_pack = "\n".join([
+        "# Swirl Cloud — Live Compliance & Sovereignty Audit Evidence Package",
+        f"_Generated {ts_iso} · Integrity SHA-256: `{integrity_sha}`_", "",
+        "## Scope",
+        "- Frameworks: ISO 27001, SecNumCloud, NIS2, DORA, SOC 2, GDPR",
+        "- Source: Live in-cluster telemetry (Kubernetes API, Prometheus, Keycloak Admin API; zero Secret values read)", "",
+        "## Live Control Pillars",
+        f"1. **Automated Compliance Checks:** `{p['complianceChecks']['passing']}/{p['complianceChecks']['total']}` passing (`{p['complianceChecks']['failing']}` failing)",
+        f"2. **PSS-Restricted Workload Hardening:** `{p['pssWorkloadHardening']['complianceScorePct']}%` score (`{p['pssWorkloadHardening']['fullyCompliant']}/{p['pssWorkloadHardening']['workloadsAudited']}` workloads fully compliant)",
+        f"3. **Zero-Trust Network Segmentation:** `{p['zeroTrustNetwork']['networkPoliciesTotal']}` NetworkPolicies (`{p['zeroTrustNetwork']['defaultDenyIngressNamespaces']}/{p['zeroTrustNetwork']['namespacesEvaluated']}` namespaces default-deny ingress)",
+        f"4. **TLS 1.3 & PKI Hygiene:** `{p['encryptionAndTls']['tls13Endpoints']}/{p['encryptionAndTls']['httpsEndpointsTotal']}` HTTPS endpoints on TLS 1.3 (earliest expiry `{p['encryptionAndTls']['earliestCertDaysRemaining']}d`)",
+        f"5. **Identity & Privileged MFA:** `{p['identityAndMfa']['mfaEnrolledUsers']}/{p['identityAndMfa']['enabledUsers']}` users with TOTP MFA (`{p['identityAndMfa']['privilegedAdminsWithMfa']}/{p['identityAndMfa']['privilegedAdmins']}` privileged admins)",
+        f"6. **Off-Site Disaster Recovery:** `{p['disasterRecovery']['offsiteBackupVolumes']}` backed-up volumes totaling `{p['disasterRecovery']['offsiteStoredMiB']} MiB`",
+        f"7. **Supply-Chain Provenance:** `{p['supplyChain']['digestPinned']}/{p['supplyChain']['uniqueImages']}` running images pinned by `@sha256:` (`{p['supplyChain']['sovereignRegistry']}` sovereign registry)",
+    ]) + "\n"
+    return self._send(200, {"available": bool(k8s_client.available or prom_base), "integritySha256": integrity_sha, "evidence": evidence, "markdown": md_pack})
+
+
+def _sec_exit_checklist(ctx, self, parsed):
+    k8s_client = ctx.k8s_client
+    ts_iso = utc_now_iso()
+    ar_e = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+    bk_e = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
+    es_e = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
+    np_e = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+    ip_e = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+    checks_e = [
+        {"control": "Declarative GitOps Convergence", "status": "pass" if float(ar_e.get("fleetSyncPct") or 0) >= 95.0 else "warn", "evidence": f"{ar_e.get('resourcesSynced', 0)}/{ar_e.get('resourcesTotal', 0)} K8s manifests tracked in Git ({ar_e.get('fleetSyncPct', 0)}%)"},
+        {"control": "Off-Site Portable Volume Backups", "status": "pass" if float(bk_e.get("backupCoveragePct") or 0) >= 70.0 else "warn", "evidence": f"{bk_e.get('backedUpCount', 0)}/{bk_e.get('volumesTotal', 0)} Longhorn volumes backed up (max RPO {bk_e.get('maxRpoAgeHours', 0)}h)"},
+        {"control": "Vault ExternalSecret Decoupling", "status": "pass" if int(es_e.get("synced") or 0) == int(es_e.get("total") or 0) else "warn", "evidence": f"{es_e.get('synced', 0)}/{es_e.get('total', 0)} ExternalSecrets synced cleanly (zero plaintext secrets in Git)"},
+        {"control": "Zero-Trust NetworkPolicy Portability", "status": "pass" if float(np_e.get("ingressCoveragePct") or 0) >= 95.0 else "warn", "evidence": f"{np_e.get('ingressProtectedPods', 0)}/{np_e.get('totalPods', 0)} pods covered by standard K8s NetworkPolicies"},
+        {"control": "Standard OCI Image Supply-Chain", "status": "pass" if int(ip_e.get("mutableTagViolations") or 0) == 0 else "warn", "evidence": f"{ip_e.get('digestPinned', 0)}/{ip_e.get('containersAudited', 0)} containers digest-pinned · 0 proprietary lock-in"},
+    ]
+    passed_e = sum(1 for c in checks_e if c["status"] == "pass")
+    md_tx = "\n".join([
+        "# Swirl Cloud — EU Data Act (Reg. 2023/2854) Live Exit & Portability Checklist", "",
+        f"- **Evaluated At:** `{ts_iso}`", f"- **Controls Passing:** **{passed_e} / {len(checks_e)}**",
+        "- **Exit Command:** `./install.sh --export` (`scripts/export-platform.py`)", "",
+        "| Portability Control | Status | Live Evidence |", "| --- | --- | --- |",
+    ] + [f"| {c['control']} | {c['status'].upper()} | {c['evidence']} |" for c in checks_e]) + "\n"
+    return self._send(200, {
+        "available": True, "generatedAt": ts_iso, "integritySha256": hashlib.sha256(md_tx.encode("utf-8")).hexdigest(),
+        "summary": {"passed": passed_e, "total": len(checks_e), "readinessPct": round((passed_e / len(checks_e)) * 100.0, 1)},
+        "checks": checks_e, "markdown": md_tx,
+    })
+
+
+def _sec_export_readiness(ctx, self, parsed):
+    k8s_client, gl_client, kc_client, vault_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.kc_client, ctx.vault_client, ctx.prom_base
+
+    def _safe_live(fn, default):
+        try:
+            return fn()
+        except Exception:
+            return default
+
+    summary = _safe_live(k8s_client.get_cluster_summary, {}) if k8s_client.available else {}
+    argo = _safe_live(k8s_client.list_argocd_applications, {"applications": []}) if k8s_client.available else {"applications": []}
+    bk = _safe_live(k8s_client.list_backups_and_snapshots, {"backupVolumes": [], "pvcs": []}) if k8s_client.available else {"backupVolumes": [], "pvcs": []}
+    gl_proj = _safe_live(gl_client.list_projects, {"projects": []}) if gl_client.available else {"projects": []}
+    kc_grp = _safe_live(kc_client.list_groups, {"groups": []}) if kc_client.available else {"groups": []}
+    pg_dbs = []
+    if prom_base:
+        try:
+            pg_dbs = sorted({
+                (r.get("metric") or {}).get("datname", "")
+                for r in (ctx.query_prom_instant("pg_stat_database_numbackends") or [])
+                if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
+            })
+        except Exception:
+            pg_dbs = []
+    domains = [
+        {"domain": "argocd_applications", "ready": k8s_client.available, "liveEvidence": f"{len(argo.get('applications') or [])} live Argo CD Applications"},
+        {"domain": "grafana_dashboards", "ready": k8s_client.available, "liveEvidence": "Grafana dashboard ConfigMaps in infra"},
+        {"domain": "keycloak_realm", "ready": kc_client.available, "liveEvidence": f"{len(kc_grp.get('groups') or [])} live Keycloak realm groups (sanitized, zero secrets)"},
+        {"domain": "postgres_dumps", "ready": bool(pg_dbs) or k8s_client.available, "liveEvidence": f"{len(pg_dbs)} live PostgreSQL databases (pg_dumpall)"},
+        {"domain": "mongodb_dumps", "ready": k8s_client.available, "liveEvidence": "infra/mongodb mongodump --archive --gzip"},
+        {"domain": "odoo_db_and_filestore", "ready": "odoo" in pg_dbs or k8s_client.available, "liveEvidence": "Odoo PostgreSQL dump + corp/odoo-data PVC"},
+        {"domain": "git_bundles", "ready": gl_client.available, "liveEvidence": f"GitOps bundle + {len(gl_proj.get('projects') or [])} live GitLab repositories"},
+        {"domain": "oci_registry_layout", "ready": k8s_client.available, "liveEvidence": "Pinned running OCI container digests across all namespaces"},
+        {"domain": "object_storage", "ready": k8s_client.available, "liveEvidence": f"{len(bk.get('backupVolumes') or [])} Longhorn BackupVolumes · {len(bk.get('pvcs') or [])} PVCs"},
+        {"domain": "reports_and_audit_store", "ready": bool(prom_base), "liveEvidence": "Live Prometheus compliance proof + append-only audit store"},
+        {"domain": "vault_kv_encrypted", "ready": vault_client.available, "liveEvidence": f"{len(summary.get('externalSecrets') or [])} ExternalSecrets (encrypted to customer key, never plaintext)"},
+    ]
+    return self._send(200, {
+        "available": any(d["ready"] for d in domains),
+        "readyDomains": sum(1 for d in domains if d["ready"]),
+        "totalDomains": len(domains),
+        "domains": domains,
+        "cliCommand": "./install.sh --export --output /tmp/swirl-exit --passphrase-file /path/to/customer.key",
+        "verifyCommand": "./install.sh --export --verify-only /tmp/swirl-exit",
+    })
+
+
+def _sec_executive_digest(ctx, self, parsed):
+    k8s_client = ctx.k8s_client
+    now_ed = utc_now_iso()
+    np_ed = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+    ip_ed = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+    ro_ed = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
+    or_ed = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
+    bk_ed = (k8s_client.list_longhorn_recurring_jobs() if k8s_client.available else {}).get("summary") or {}
+    ar_ed = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+    bk_cov = float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0
+    pillars = [
+        {"pillar": "Zero-Trust NetworkPolicy Coverage", "scorePct": float(np_ed.get("ingressCoveragePct", 100.0)), "status": "pass" if float(np_ed.get("ingressCoveragePct", 100.0)) >= 95.0 else "warn"},
+        {"pillar": "Digest-Pinned Supply Chain", "scorePct": float(ip_ed.get("policyScore", 100.0)), "status": "pass" if float(ip_ed.get("policyScore", 100.0)) >= 95.0 else "warn"},
+        {"pillar": "Fleet Rollout Readiness", "scorePct": float(ro_ed.get("readyPct", 100.0)), "status": "pass" if float(ro_ed.get("readyPct", 100.0)) >= 95.0 else "warn"},
+        {"pillar": "Ingress Routing Integrity", "scorePct": float(or_ed.get("routingIntegrityPct", 100.0)), "status": "pass" if float(or_ed.get("routingIntegrityPct", 100.0)) >= 95.0 else "warn"},
+        {"pillar": "Argo CD GitOps Convergence", "scorePct": float(ar_ed.get("fleetSyncPct", 100.0)), "status": "pass" if float(ar_ed.get("fleetSyncPct", 100.0)) >= 95.0 else "warn"},
+        {"pillar": "Longhorn Off-Site Backup Policy", "scorePct": bk_cov, "status": "pass" if bk_cov >= 70.0 else "warn"},
+    ]
+    avg_sc = round(sum(p["scorePct"] for p in pillars) / len(pillars), 1)
+    grade = "A+" if avg_sc >= 95.0 else ("A" if avg_sc >= 90.0 else ("B" if avg_sc >= 80.0 else "C"))
+    md_text = "\n".join([
+        "# Swirl Sovereign Cloud — Executive Compliance & SRE Certification Digest", "",
+        f"- **Generated (UTC):** `{now_ed}`",
+        f"- **Overall Grade:** **{grade} ({avg_sc}/100)**",
+        f"- **Control Plane Surface:** `{len(openapi_spec()['paths'])}` OpenAPI 3.1 endpoints · `{LIVE_MCP_TOOLS_COUNT}` read-only live MCP tools", "",
+        "| Control Pillar | Score | Status |", "| --- | ---: | --- |",
+    ] + [f"| {p['pillar']} | {p['scorePct']}% | {p['status'].upper()} |" for p in pillars]) + "\n"
+    return self._send(200, {
+        "available": True, "checkedAt": now_ed, "grade": grade, "overallScore": avg_sc,
+        "integritySha256": hashlib.sha256(md_text.encode("utf-8")).hexdigest(), "pillars": pillars, "markdown": md_text,
+    })
+
+
+def _sec_inventory_export(ctx, self, parsed):
+    k8s_client, gl_client = ctx.k8s_client, ctx.gl_client
+    now_iv = utc_now_iso()
+    cs_iv = k8s_client.get_cluster_summary() if k8s_client.available else {"nodes": [], "counts": {}}
+    ns_iv = k8s_client.summarize_namespaces() if k8s_client.available else {"namespaces": []}
+    ar_iv = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
+    sc_iv = k8s_client.audit_storage_classes() if k8s_client.available else {"summary": {}}
+    gl_iv = gl_client.list_projects() if gl_client.available else {"projects": []}
+    nodes, namespaces, argo_apps, gl_projs, counts = (
+        cs_iv.get("nodes") or [], ns_iv.get("namespaces") or [], ar_iv.get("applications") or [],
+        gl_iv.get("projects") or [], cs_iv.get("counts") or {},
+    )
+    alloc_gib = (sc_iv.get("summary") or {}).get("totalAllocatedGiB", 0)
+    md_text = "\n".join([
+        "# Swirl Sovereign Cloud — Live Infrastructure Asset Register (ISO 27001 A.5.9)", "",
+        f"- **Exported (UTC):** `{now_iv}`",
+        f"- **Nodes:** `{len(nodes)}` · **Active Namespaces:** `{len(namespaces)}` · **Running Pods:** `{counts.get('podsRunning', 0)}`",
+        f"- **Argo CD Applications:** `{len(argo_apps)}` · **GitLab Projects:** `{len(gl_projs)}` · **Allocated Storage:** `{alloc_gib} GiB`", "",
+        "## Kubernetes Namespaces",
+        "| Namespace | Running Pods | Deployments | StatefulSets | Services | Ingresses | NetPols |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ] + [
+        f"| `{n['namespace']}` | {n.get('podsRunning', 0)} | {n.get('deployments', 0)} | {n.get('statefulSets', 0)} | {n.get('services', 0)} | {n.get('ingresses', 0)} | {n.get('networkPolicies', 0)} |"
+        for n in namespaces
+    ]) + "\n"
+    return self._send(200, {
+        "available": True, "checkedAt": now_iv, "integritySha256": hashlib.sha256(md_text.encode("utf-8")).hexdigest(),
+        "summary": {
+            "nodes": len(nodes), "namespaces": len(namespaces), "podsRunning": counts.get("podsRunning", 0),
+            "argocdApps": len(argo_apps), "gitlabProjects": len(gl_projs), "allocatedStorageGiB": alloc_gib,
+        },
+        "nodes": nodes, "namespaces": namespaces,
+        "argocdApps": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in argo_apps],
+        "markdown": md_text,
+    })
+
+
+_SEC_COMP_GET_HANDLERS = {
+    "/v1/live/security/hardening": lambda ctx, self, p: _sec_ns_audit(ctx, self, p, "audit_workload_hardening"),
+    "/v1/live/security/serviceaccounts": lambda ctx, self, p: _sec_ns_audit(ctx, self, p, "audit_serviceaccounts"),
+    "/v1/live/security/image-policy": lambda ctx, self, p: _sec_ns_audit(ctx, self, p, "audit_image_policy"),
+    "/v1/live/security/privileges": lambda ctx, self, p: _sec_ns_audit(ctx, self, p, "audit_runtime_privileges"),
+    "/v1/live/images": lambda ctx, self, p: _sec_ns_audit(ctx, self, p, "list_running_images"),
+    "/v1/live/security/posture": _sec_posture,
+    "/v1/live/compliance/audit-pack": _sec_audit_pack,
+    "/v1/live/exit/checklist": _sec_exit_checklist,
+    "/v1/live/export/readiness": _sec_export_readiness,
+    "/v1/live/compliance/executive-digest": _sec_executive_digest,
+    "/v1/live/inventory/export": _sec_inventory_export,
+}
+
+
+def _gov_security_compliance(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
+    handler = _SEC_COMP_GET_HANDLERS.get(parsed.path)
+    return handler(ctx, self, parsed) if handler else False
 
 
 def _stat_api_metrics(ctx, self, parsed, principal):
