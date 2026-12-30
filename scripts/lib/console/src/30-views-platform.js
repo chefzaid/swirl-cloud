@@ -609,7 +609,7 @@ function _renderTelemetryDrainsCard(drains) {
   );
 }
 
-function _renderPresignAlertsRwxCards(buckets) {
+function _renderS3PresignCard(buckets) {
   const psBktIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets` });
   const psKeyIn = el("input", { type: "text", value: "exports/report-2026.csv" });
   const psMethSel = el("select", null, optEl("GET", "GET (download)"), optEl("PUT", "PUT (upload)"));
@@ -617,7 +617,7 @@ function _renderPresignAlertsRwxCards(buckets) {
   const psAkIn = el("input", { type: "text", placeholder: "SWIRL... access key ID" });
   const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
   const psOut = el("div");
-  const presignCard = cardBox(
+  return cardBox(
     cardHeader("SigV4 Presigned S3 Object URL Minter", null, cellPill("HTTPS-Only · Max 7 Days (604800s)")),
     formRow(formField("Bucket", psBktIn), formField("Object Key", psKeyIn), formField("Method", psMethSel), formField("Expiry (seconds)", psExpIn)),
     formRow(formField("Access Key ID", psAkIn), formField("Secret Access Key", psSkIn)),
@@ -633,13 +633,15 @@ function _renderPresignAlertsRwxCards(buckets) {
     }, "btn btn-sm btn-primary"),
     psOut,
   );
+}
 
+function _renderTenantAlertsCard() {
   const alCpuIn = el("input", { type: "number", value: "0.10", step: "0.01" });
   const alVolIn = el("input", { type: "number", value: "0.85", step: "0.05" });
   const alPgIn = el("input", { type: "number", value: "30", step: "5" });
   const alBktIn = el("input", { type: "number", value: "0.85", step: "0.05" });
   const alOut = el("div");
-  const alertsCard = cardBox(
+  return cardBox(
     cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")),
     formRow(formField("VM CPU Steal Ratio (0.02..0.50)", alCpuIn), formField("Volume Used Ratio (0.50..0.95)", alVolIn), formField("PostgreSQL Lag (5..300s)", alPgIn), formField("S3 Quota Ratio (0.50..0.98)", alBktIn)),
     btnSm("Compile Namespace-Isolated PrometheusRule", async () => {
@@ -656,7 +658,9 @@ function _renderPresignAlertsRwxCards(buckets) {
     }, "btn btn-sm btn-primary"),
     alOut,
   );
+}
 
+function _renderSharedRwxCard() {
   const rwxNameIn = el("input", { type: "text", value: `${state.project}-shared-media`, placeholder: "shared-media" });
   const rwxSizeIn = el("input", { type: "number", value: "25", min: "5", max: "2000" });
   const rwxScSel = el("select", null,
@@ -664,7 +668,7 @@ function _renderPresignAlertsRwxCards(buckets) {
     optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"),
   );
   const rwxOut = el("div");
-  const rwxCard = cardBox(
+  return cardBox(
     cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")),
     formRow(formField("Volume Claim Name", rwxNameIn), formField("Size (GiB)", rwxSizeIn), formField("RWX StorageClass", rwxScSel)),
     btnSm("Compile Quota-Checked RWX PVC", async () => {
@@ -684,7 +688,10 @@ function _renderPresignAlertsRwxCards(buckets) {
     }, "btn btn-sm btn-primary"),
     rwxOut,
   );
-  return [presignCard, alertsCard, rwxCard];
+}
+
+function _renderPresignAlertsRwxCards(buckets) {
+  return [_renderS3PresignCard(buckets), _renderTenantAlertsCard(), _renderSharedRwxCard()];
 }
 
 async function renderStorageDrains(container) {
