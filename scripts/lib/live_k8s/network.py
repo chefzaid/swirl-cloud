@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _utc_now_iso, _valid_name, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _valid_name, _pct, _ok_resp
 
 
 def _matches_label_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
@@ -116,10 +116,8 @@ class NetworkMixin:
     def list_network_policies(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "policies": [], "namespaceSummary": []}
-        if namespace:
-            ns = _valid_name(namespace, "namespace")
-            if ns not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+        ns = _require_readable_ns(namespace)
+        if ns:
             raw = self._request("GET", f"/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies")
         else:
             raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
@@ -247,12 +245,8 @@ class NetworkMixin:
         """List live Kubernetes Services joined with live ready/not-ready Endpoints across readable namespaces."""
         if not self.available:
             return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "count": 0, "unhealthyCount": 0, "services": []}
-        namespaces = sorted(READABLE_NAMESPACES)
-        if namespace:
-            ns_clean = _valid_name(namespace, "namespace")
-            if ns_clean not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
-            namespaces = [ns_clean]
+        ns_clean = _require_readable_ns(namespace)
+        namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
 
         services: list[dict[str, Any]] = []
         for ns_name in namespaces:
