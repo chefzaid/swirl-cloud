@@ -66,19 +66,8 @@ def _finite_metric(raw, label: str, *, lo: float | None = None, hi: float | None
     return val
 
 
-def evaluate_governance_registers(
-    *,
-    as_of: str,
-    policies: list[dict],
-    people: dict,
-    suppliers: list[dict],
-    risks: list[dict],
-) -> dict:
-    """Validate policy acceptance, JML SLAs, supplier reviews, and risk ownership."""
-    ref_date = date.fromisoformat(as_of)
-    findings: list[str] = []
-
-    policy_rows = []
+def _evaluate_policy_register(policies: list[dict], findings: list[str]) -> list[dict]:
+    rows = []
     for pol in policies:
         raw_total = pol.get("total_staff", 0)
         raw_acc = pol.get("accepted_staff", 0)
@@ -91,15 +80,67 @@ def evaluate_governance_registers(
         rate = round(accepted / total, 4)
         if rate < 1.0:
             findings.append(f"Policy {pol['id']} v{pol['version']} acceptance at {rate:.0%} (<100%)")
-        policy_rows.append(
-            {
-                "id": str(pol["id"]),
-                "title": str(pol["title"]),
-                "version": str(pol["version"]),
-                "approved_by": str(pol.get("approved_by", "")),
-                "acceptance_rate": rate,
-            }
-        )
+        rows.append({
+            "id": str(pol["id"]),
+            "title": str(pol["title"]),
+            "version": str(pol["version"]),
+            "approved_by": str(pol.get("approved_by", "")),
+            "acceptance_rate": rate,
+        })
+    return rows
+
+
+def _evaluate_supplier_register(suppliers: list[dict], ref_date: date, findings: list[str]) -> list[dict]:
+    rows = []
+    for sup in suppliers:
+        due = date.fromisoformat(str(sup["review_due_date"]))
+        overdue = due < ref_date
+        if overdue:
+            findings.append(f"Supplier review overdue: {sup['name']} (due {due.isoformat()})")
+        rows.append({
+            "name": str(sup["name"]),
+            "data_class": str(sup.get("data_class", "internal")),
+            "certificate": str(sup.get("certificate", "none")),
+            "review_due_date": due.isoformat(),
+            "overdue": overdue,
+        })
+    return rows
+
+
+def _evaluate_risk_register(risks: list[dict], ref_date: date, findings: list[str]) -> list[dict]:
+    rows = []
+    for r in risks:
+        owner = str(r.get("owner", "")).strip()
+        due = date.fromisoformat(str(r["review_due_date"]))
+        overdue = due < ref_date
+        if not owner:
+            findings.append(f"Risk {r['id']} has no assigned owner")
+        if overdue:
+            findings.append(f"Risk review overdue: {r['id']} (due {due.isoformat()})")
+        rows.append({
+            "id": str(r["id"]),
+            "title": str(r["title"]),
+            "owner": owner,
+            "treatment": str(r.get("treatment", "mitigate")),
+            "review_due_date": due.isoformat(),
+            "overdue": overdue,
+        })
+    return rows
+
+
+def evaluate_governance_registers(
+    *,
+    as_of: str,
+    policies: list[dict],
+    people: dict,
+    suppliers: list[dict],
+    risks: list[dict],
+) -> dict:
+    """Validate policy acceptance, JML SLAs, supplier reviews, and risk ownership."""
+    ref_date = date.fromisoformat(as_of)
+    findings: list[str] = []
+
+    policy_rows = _evaluate_policy_register(policies, findings)
 
     leaver_sla_hours = _finite_metric(people.get("leaver_revocation_sla_hours", 4.0), "leaver_revocation_sla_hours", lo=0.01)
     max_observed = _finite_metric(people.get("max_observed_leaver_hours", 0.0), "max_observed_leaver_hours", lo=0.0)
@@ -111,41 +152,8 @@ def evaluate_governance_registers(
     if joiners_trained_pct < 100.0:
         findings.append(f"Joiner security training incomplete ({joiners_trained_pct:.1f}%)")
 
-    supplier_rows = []
-    for sup in suppliers:
-        due = date.fromisoformat(str(sup["review_due_date"]))
-        overdue = due < ref_date
-        if overdue:
-            findings.append(f"Supplier review overdue: {sup['name']} (due {due.isoformat()})")
-        supplier_rows.append(
-            {
-                "name": str(sup["name"]),
-                "data_class": str(sup.get("data_class", "internal")),
-                "certificate": str(sup.get("certificate", "none")),
-                "review_due_date": due.isoformat(),
-                "overdue": overdue,
-            }
-        )
-
-    risk_rows = []
-    for r in risks:
-        owner = str(r.get("owner", "")).strip()
-        due = date.fromisoformat(str(r["review_due_date"]))
-        overdue = due < ref_date
-        if not owner:
-            findings.append(f"Risk {r['id']} has no assigned owner")
-        if overdue:
-            findings.append(f"Risk review overdue: {r['id']} (due {due.isoformat()})")
-        risk_rows.append(
-            {
-                "id": str(r["id"]),
-                "title": str(r["title"]),
-                "owner": owner,
-                "treatment": str(r.get("treatment", "mitigate")),
-                "review_due_date": due.isoformat(),
-                "overdue": overdue,
-            }
-        )
+    supplier_rows = _evaluate_supplier_register(suppliers, ref_date, findings)
+    risk_rows = _evaluate_risk_register(risks, ref_date, findings)
 
     return {
         "as_of": ref_date.isoformat(),
