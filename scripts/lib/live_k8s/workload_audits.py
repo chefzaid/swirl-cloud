@@ -978,30 +978,22 @@ class WorkloadAuditsMixin:
             return {"available": False, "summary": {}, "unmanaged": []}
         unmanaged = []
         tot = managed = 0
-        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets"), ("DaemonSet", "/apis/apps/v1/daemonsets")):
-            try:
-                raw = self._request("GET", ep)
-            except LiveK8sError:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
-                tot += 1
-                ann = meta.get("annotations") or {}
-                lbl = meta.get("labels") or {}
-                has_argo = bool(ann.get("argocd.argoproj.io/tracking-id") or lbl.get("app.kubernetes.io/instance"))
-                if has_argo:
-                    managed += 1
-                else:
-                    unmanaged.append({
-                        "namespace": ns,
-                        "kind": kind_lbl,
-                        "name": str(meta.get("name") or ""),
-                        "managedBy": str(lbl.get("app.kubernetes.io/managed-by") or "unknown"),
-                        "createdAt": str(meta.get("creationTimestamp") or ""),
-                    })
+        for kind_lbl, ns, item in self._iter_apps_workloads(include_daemonsets=True):
+            meta = item.get("metadata") or {}
+            tot += 1
+            ann = meta.get("annotations") or {}
+            lbl = meta.get("labels") or {}
+            has_argo = bool(ann.get("argocd.argoproj.io/tracking-id") or lbl.get("app.kubernetes.io/instance"))
+            if has_argo:
+                managed += 1
+            else:
+                unmanaged.append({
+                    "namespace": ns,
+                    "kind": kind_lbl,
+                    "name": str(meta.get("name") or ""),
+                    "managedBy": str(lbl.get("app.kubernetes.io/managed-by") or "unknown"),
+                    "createdAt": str(meta.get("creationTimestamp") or ""),
+                })
         unmanaged.sort(key=lambda x: (x["namespace"], x["kind"], x["name"]))
         return _ok_resp({
             "summary": {
@@ -1104,32 +1096,24 @@ class WorkloadAuditsMixin:
             return {"available": False, "summary": {}, "missingLabels": []}
         missing = []
         tot = labeled = part_of = 0
-        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets"), ("DaemonSet", "/apis/apps/v1/daemonsets")):
-            try:
-                raw = self._request("GET", ep)
-            except LiveK8sError:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
-                tot += 1
-                lbl = meta.get("labels") or {}
-                has_app = bool(lbl.get("app.kubernetes.io/name") or lbl.get("app"))
-                has_part = bool(lbl.get("app.kubernetes.io/part-of") or lbl.get("app.kubernetes.io/instance"))
-                if has_app:
-                    labeled += 1
-                if has_part:
-                    part_of += 1
-                if not (has_app and has_part):
-                    missing.append({
-                        "namespace": ns,
-                        "kind": kind_lbl,
-                        "name": str(meta.get("name") or ""),
-                        "hasAppLabel": has_app,
-                        "hasPartOfOrInstance": has_part,
-                    })
+        for kind_lbl, ns, item in self._iter_apps_workloads(include_daemonsets=True):
+            meta = item.get("metadata") or {}
+            tot += 1
+            lbl = meta.get("labels") or {}
+            has_app = bool(lbl.get("app.kubernetes.io/name") or lbl.get("app"))
+            has_part = bool(lbl.get("app.kubernetes.io/part-of") or lbl.get("app.kubernetes.io/instance"))
+            if has_app:
+                labeled += 1
+            if has_part:
+                part_of += 1
+            if not (has_app and has_part):
+                missing.append({
+                    "namespace": ns,
+                    "kind": kind_lbl,
+                    "name": str(meta.get("name") or ""),
+                    "hasAppLabel": has_app,
+                    "hasPartOfOrInstance": has_part,
+                })
         missing.sort(key=lambda x: (x["hasAppLabel"], x["namespace"], x["name"]))
         return _ok_resp({
             "summary": {
