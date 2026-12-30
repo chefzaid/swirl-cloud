@@ -279,6 +279,72 @@ async function renderLiveTabCves(slot, ctx) {
   _renderCvesImagesCard(slot, imgRes);
 }
 
+function _openDatastoresForecastModal() {
+  openAsyncAuditModal("Live PVC Storage Growth Runway (Days to 85% Full)", "Computing 7d linear storage growth rates and days until 85% full per PVC…", "/v1/live/storage/forecast", (fSlot, res) => {
+    const sm = res.summary || {};
+    fSlot.appendChild(kpiRow(
+      kpiCard("PVCs Analyzed", String(sm.pvcsAnalyzed || 0), `${sm.growingPvcs || 0} growing (>10 MiB/d)`),
+      kpiCard("Critical / Watch", `${sm.criticalCount || 0} / ${sm.watchCount || 0}`, "Fill runway threshold 85%"),
+    ));
+    fSlot.appendChild(buildTable(["Namespace / PVC", "Used / Cap GiB", "Used %", "Growth / day", "Days to 85%", "Status"], (res.pvcs || []).slice(0, 35).map((p) => [
+      cellMonoMd(`${p.namespace}/${p.pvc}`, true), `${p.usedGiB} / ${p.capacityGiB}`, `${p.usedPct}%`,
+      `${p.growthGiBPerDay >= 0 ? "+" : ""}${p.growthGiBPerDay} GiB`, p.daysTo85Pct != null ? `${p.daysTo85Pct}d` : "stable",
+      cellPill(p.status, p.status === "healthy" ? "ok" : (p.status === "watch" ? "warn" : "err")),
+    ])));
+  });
+}
+
+function _openDatastoresIopsModal() {
+  openAsyncAuditModal("Live Bare-Metal Storage IOPS & Latency Profiler", "Querying live bare-metal NVMe/SSD IOPS, read/write latency ms, and I/O utilization…", "/v1/live/storage/iops", (iSlot, res) => {
+    const sm = res.summary || {};
+    const devs = res.devices || [];
+    iSlot.appendChild(kpiRow(
+      kpiCard("Total IOPS", String(sm.totalIops ?? 0), `${sm.devicesCount || 0} block device(s)`),
+      kpiCard("Peak I/O Util / W-Lat", `${sm.maxIoUtilPct ?? 0}%`, `Max write latency: ${sm.maxWriteLatencyMs ?? 0} ms`),
+    ));
+    iSlot.appendChild(devs.length ? buildTable(["Device", "Read IOPS", "Write IOPS", "Read ms", "Write ms", "I/O Util %", "Status"], devs.map((d) => [
+      cellMono(d.device, true), String(d.readIops), String(d.writeIops), `${d.readLatencyMs}`, `${d.writeLatencyMs}`, `${d.ioUtilPct}%`,
+      cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "watch" ? "warn" : "err")),
+    ])) : callout("No NVMe/SSD block device metrics reported."));
+  });
+}
+
+function _openDatastoresEphemeralModal() {
+  openAsyncAuditModal("Live Pod Ephemeral Storage Pressure (Anti-Eviction)", "Querying top 20 pods consuming node ephemeral rootfs/EmptyDir storage…", "/v1/live/storage/ephemeral", (eSlot, res) => {
+    if (!res || !res.available) { eSlot.appendChild(callout((res && res.reason) || "Ephemeral storage telemetry unavailable.", "warn")); return; }
+    const sm = res.summary || {};
+    const podsE = res.pods || [];
+    eSlot.appendChild(kpiRow(
+      kpiCard("Top Pod Usage", `${sm.topPodMiB ?? 0} MiB`, `${sm.podsObserved || 0} pods measured`),
+      kpiCard("Over 1 GiB / 5 GiB", `${sm.over1GiB || 0} / ${sm.over5GiB || 0}`, `Total top: ${sm.totalTopEphemeralMiB ?? 0} MiB`),
+    ));
+    eSlot.appendChild(podsE.length ? buildTable(["Namespace", "Pod", "Ephemeral Used", "Status"], podsE.map((p) => [
+      cellPillMono(p.namespace), cellMonoMd(p.pod, true), cellMono(`${p.usedMiB} MiB`),
+      cellPill(p.status, p.status === "ok" ? "ok" : (p.status === "watch" ? "warn" : "err")),
+    ])) : callout("Zero high ephemeral disk usage pods detected.", "ok"));
+  });
+}
+
+function _openDatastoresSaturationModal() {
+  openAsyncAuditModal("Live Datastore Saturation & Tuning Advisor", "Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…", "/v1/live/datastores/saturation", (sSlot, res) => {
+    if (!res || !res.available) { sSlot.appendChild(callout((res && res.reason) || "Saturation advisor unavailable.", "warn")); return; }
+    const smS = res.summary || {};
+    const sigs = res.signals || [];
+    sSlot.appendChild(kpiRow(
+      kpiCard("Overall Posture", (res.overallStatus || "healthy").toUpperCase(), `${smS.signalsTotal || 0} datastore signals`),
+      kpiCard("Healthy Signals", String(smS.healthyCount || 0), `${smS.watchCount || 0} watch · ${smS.criticalCount || 0} critical`),
+    ));
+    sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      btnSm("Export CSV", () => downloadCsv("swirl-datastores-saturation.csv", ["Engine", "Metric", "Value", "Status", "Recommendation"], sigs.map((s) => [s.engine, s.metric, s.value, s.status, s.recommendation]))),
+    ));
+    sSlot.appendChild(buildTable(["Engine", "Signal", "Live Value", "Status", "Tuning Recommendation"], sigs.map((s) => [
+      cellStrong(s.engine), s.metric, cellMonoMd(s.value),
+      cellPill(s.status, s.status === "healthy" ? "ok" : (s.status === "watch" ? "warn" : "err")),
+      el("span", { style: "font-size:12px;color:var(--muted)", text: s.recommendation }),
+    ])));
+  });
+}
+
 async function renderLiveTabDatastores(slot, ctx) {
   const { summary, workloads, argo, backups, c } = ctx;
   const [ds, logTel] = await Promise.all([
@@ -314,117 +380,17 @@ async function renderLiveTabDatastores(slot, ctx) {
         ...fb.outputs.map((o) => cellPillMono(`${o.output}: ${o.recordsPerSec} rec/s`)),
       ) : null));
   }
-  slot.appendChild(cardMb(cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(btnSm("Backup Policies", openLonghornRecurringJobsModal), btnSm("Pod Mounts Audit", openPodVolumeMountsModal), btnSm("StorageClasses", openStorageClassesModal), btnSm("Thin Replicas", openLonghornReplicasModal), btnSm("Backup Footprint", openBackupFootprintModal), btnSm("PVC Growth Runway", async () => {
-            const fSlot = cardSub("Computing 7d linear storage growth rates and days until 85% full per PVC…");
-            openModal("Live PVC Storage Growth Runway (Days to 85% Full)", fSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/storage/forecast");
-              const sm = res.summary || {};
-              const rows = res.pvcs || [];
-              fSlot.textContent = "";
-              fSlot.appendChild(kpiRow(kpiCard("PVCs Analyzed", String(sm.pvcsAnalyzed || 0), `${sm.growingPvcs || 0} growing (>10 MiB/d)`),
-                kpiCard("Critical / Watch", `${sm.criticalCount || 0} / ${sm.watchCount || 0}`, "Fill runway threshold 85%"),
-              ));
-              fSlot.appendChild(buildTable(["Namespace / PVC", "Used / Cap GiB", "Used %", "Growth / day", "Days to 85%", "Status"], rows.slice(0, 35).map((p) => [
-                cellMonoMd(`${p.namespace}/${p.pvc}`, true),
-                `${p.usedGiB} / ${p.capacityGiB}`,
-                `${p.usedPct}%`,
-                `${p.growthGiBPerDay >= 0 ? "+" : ""}${p.growthGiBPerDay} GiB`,
-                p.daysTo85Pct != null ? `${p.daysTo85Pct}d` : "stable",
-                cellPill(p.status, p.status === "healthy" ? "ok" : (p.status === "watch" ? "warn" : "err")),
-              ])));
-            } catch (e) {
-              fSlot.textContent = "";
-              fSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("NVMe IOPS & Latency", async () => {
-            const iSlot = cardSub("Querying live bare-metal NVMe/SSD IOPS, read/write latency ms, and I/O utilization…");
-            openModal("Live Bare-Metal Storage IOPS & Latency Profiler", iSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/storage/iops");
-              const sm = res.summary || {};
-              const devs = res.devices || [];
-              iSlot.textContent = "";
-              iSlot.appendChild(kpiRow(kpiCard("Total IOPS", String(sm.totalIops ?? 0), `${sm.devicesCount || 0} block device(s)`),
-                kpiCard("Peak I/O Util / W-Lat", `${sm.maxIoUtilPct ?? 0}%`, `Max write latency: ${sm.maxWriteLatencyMs ?? 0} ms`),
-              ));
-              iSlot.appendChild(devs.length ? buildTable(["Device", "Read IOPS", "Write IOPS", "Read ms", "Write ms", "I/O Util %", "Status"], devs.map((d) => [
-                cellMono(d.device, true),
-                String(d.readIops), String(d.writeIops), `${d.readLatencyMs}`, `${d.writeLatencyMs}`, `${d.ioUtilPct}%`,
-                cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "watch" ? "warn" : "err")),
-              ])) : callout("No NVMe/SSD block device metrics reported."));
-            } catch (e) {
-              iSlot.textContent = "";
-              iSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Ephemeral Disk Top-Pods", async () => {
-            const eSlot = cardSub("Querying top 20 pods consuming node ephemeral rootfs/EmptyDir storage…");
-            openModal("Live Pod Ephemeral Storage Pressure (Anti-Eviction)", eSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/storage/ephemeral");
-              eSlot.textContent = "";
-              if (!res || !res.available) {
-                eSlot.appendChild(callout((res && res.reason) || "Ephemeral storage telemetry unavailable.", "warn"));
-                return;
-              }
-              const sm = res.summary || {};
-              const podsE = res.pods || [];
-              eSlot.appendChild(kpiRow(kpiCard("Top Pod Usage", `${sm.topPodMiB ?? 0} MiB`, `${sm.podsObserved || 0} pods measured`),
-                kpiCard("Over 1 GiB / 5 GiB", `${sm.over1GiB || 0} / ${sm.over5GiB || 0}`, `Total top: ${sm.totalTopEphemeralMiB ?? 0} MiB`),
-              ));
-              eSlot.appendChild(podsE.length ? buildTable(["Namespace", "Pod", "Ephemeral Used", "Status"], podsE.map((p) => [
-                cellPillMono(p.namespace),
-                cellMonoMd(p.pod, true),
-                cellMono(`${p.usedMiB} MiB`),
-                cellPill(p.status, p.status === "ok" ? "ok" : (p.status === "watch" ? "warn" : "err")),
-              ])) : callout("Zero high ephemeral disk usage pods detected.", "ok"));
-            } catch (e) {
-              eSlot.textContent = "";
-              eSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Saturation Advisor", async () => {
-          const sSlot = cardSub("Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…");
-          openModal("Live Datastore Saturation & Tuning Advisor", sSlot, [
-            btn(t("close"), closeModal),
-          ]);
-          try {
-            const res = await apiGet("/v1/live/datastores/saturation");
-            sSlot.textContent = "";
-            if (!res || !res.available) {
-              sSlot.appendChild(callout((res && res.reason) || "Saturation advisor unavailable.", "warn"));
-              return;
-            }
-            const smS = res.summary || {};
-            const sigs = res.signals || [];
-            sSlot.appendChild(kpiRow(kpiCard("Overall Posture", (res.overallStatus || "healthy").toUpperCase(), `${smS.signalsTotal || 0} datastore signals`),
-              kpiCard("Healthy Signals", String(smS.healthyCount || 0), `${smS.watchCount || 0} watch · ${smS.criticalCount || 0} critical`),
-            ));
-            sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-              el("button", {
-                class: "btn btn-sm",
-                type: "button",
-                text: "Export CSV",
-                onclick: () => downloadCsv("swirl-datastores-saturation.csv", ["Engine", "Metric", "Value", "Status", "Recommendation"], sigs.map((s) => [s.engine, s.metric, s.value, s.status, s.recommendation])),
-              }),
-            ));
-            sSlot.appendChild(buildTable(["Engine", "Signal", "Live Value", "Status", "Tuning Recommendation"], sigs.map((s) => [
-              cellStrong(s.engine),
-              s.metric,
-              cellMonoMd(s.value),
-              cellPill(s.status, s.status === "healthy" ? "ok" : (s.status === "watch" ? "warn" : "err")),
-              el("span", { style: "font-size:12px;color:var(--muted)", text: s.recommendation }),
-            ])));
-          } catch (e) {
-            sSlot.textContent = "";
-            sSlot.appendChild(renderActionableError(e));
-          }
-        }, "btn btn-sm btn-primary"))), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
+  slot.appendChild(cardMb(cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(
+    btnSm("Backup Policies", openLonghornRecurringJobsModal),
+    btnSm("Pod Mounts Audit", openPodVolumeMountsModal),
+    btnSm("StorageClasses", openStorageClassesModal),
+    btnSm("Thin Replicas", openLonghornReplicasModal),
+    btnSm("Backup Footprint", openBackupFootprintModal),
+    btnSm("PVC Growth Runway", _openDatastoresForecastModal),
+    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal),
+    btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal),
+    btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"),
+  )), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
       cellStrong(s.name),
       cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"),
       cellMono(s.detail),
@@ -816,6 +782,43 @@ async function renderLiveTabPipelines(slot, ctx) {
   return;
 }
 
+function _openArgocdVelocityModal() {
+  openAsyncAuditModal("Live Argo CD GitOps Deployment Velocity (24h / 7d / 30d)", "Computing per-application GitOps deployment velocity from Argo CD history…", "/v1/live/argocd/velocity", (vSlot, res) => {
+    const sm = res.summary || {};
+    vSlot.appendChild(kpiRow(kpiCard("Deploys (24h / 7d / 30d)", `${sm.deploys24h || 0} / ${sm.deploys7d || 0} / ${sm.deploys30d || 0}`, `${sm.activeApps7d || 0} active apps (7d)`)));
+    vSlot.appendChild(buildTable(["Application", "24h", "7d", "30d", "Revision", "Last Deployed"], (res.applications || []).map((a) => [
+      cellStrong(a.application), String(a.deploys24h), String(a.deploys7d), String(a.deploys30d),
+      cellMono(a.revision || "—"), a.lastDeployedAt ? formatDate(a.lastDeployedAt) : "—",
+    ])));
+  });
+}
+
+function _openArgocdDriftModal() {
+  openAsyncAuditModal("Live Argo CD Fleet-Wide GitOps Resource Drift Audit", "Auditing every Argo CD managed Kubernetes resource across the fleet…", "/v1/live/argocd/drift", (dSlot, res) => {
+    if (!res || !res.available) { dSlot.appendChild(callout((res && res.reason) || "Fleet drift audit unavailable.", "warn")); return; }
+    const sm = res.summary || {};
+    const rows = res.driftedResources || [];
+    dSlot.appendChild(kpiRow(
+      kpiCard("Fleet Sync Ratio", `${sm.fleetSyncPct ?? 100}%`, `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} resources Synced`),
+      kpiCard("Fleet Health Ratio", `${sm.fleetHealthPct ?? 100}%`, `${sm.resourcesUnhealthy || 0} unhealthy resource(s)`),
+      kpiCard("OutOfSync Resources", String(sm.resourcesOutOfSync || 0), `${sm.applicationsSynced || 0}/${sm.applicationsTotal || 0} apps Synced`),
+    ));
+    if (!rows.length) {
+      dSlot.appendChild(callout(`100% GitOps convergence — all ${sm.resourcesTotal || 0} Kubernetes resources across ${sm.applicationsTotal || 0} Applications are Synced and Healthy.`, "ok"));
+      return;
+    }
+    dSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      btnSm("Export Drift CSV", () => downloadCsv("swirl-argocd-fleet-drift.csv", ["Application", "Kind", "Namespace", "Name", "SyncStatus", "HealthStatus", "Message"], rows.map((r) => [r.application, r.kind, r.namespace, r.name, r.syncStatus, r.healthStatus, r.healthMessage]))),
+    ));
+    dSlot.appendChild(buildTable(["Application", "Kind", "Namespace / Name", "Sync", "Health", "Tree"], rows.slice(0, 60).map((r) => [
+      cellStrong(r.application), cellMonoMd(r.kind), cellMonoMd(`${r.namespace ? `${r.namespace}/` : ""}${r.name}`),
+      cellPill(r.syncStatus, r.syncStatus === "Synced" ? "ok" : "warn"),
+      cellPill(r.healthStatus, r.healthStatus === "Healthy" || r.healthStatus === "None" ? "ok" : "err"),
+      btnSm("Tree", () => openLiveArgocdDetailsModal(r.application)),
+    ])));
+  });
+}
+
 async function renderLiveTabArgocd(slot, ctx) {
   const { summary, workloads, argo, backups, c } = ctx;
   const apps = argo.applications || [];
@@ -851,71 +854,7 @@ async function renderLiveTabArgocd(slot, ctx) {
                 }, "btn btn-primary"),
               btn(t("close"), closeModal),
             ]);
-          }, "btn btn-sm btn-primary") : null, btnSm("Deploy Velocity", async () => {
-            const vSlot = cardSub("Computing per-application GitOps deployment velocity from Argo CD history…");
-            openModal("Live Argo CD GitOps Deployment Velocity (24h / 7d / 30d)", vSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/argocd/velocity");
-              const sm = res.summary || {};
-              const rows = res.applications || [];
-              vSlot.textContent = "";
-              vSlot.appendChild(kpiRow(kpiCard("Deploys (24h / 7d / 30d)", `${sm.deploys24h || 0} / ${sm.deploys7d || 0} / ${sm.deploys30d || 0}`, `${sm.activeApps7d || 0} active apps (7d)`),
-              ));
-              vSlot.appendChild(buildTable(["Application", "24h", "7d", "30d", "Revision", "Last Deployed"], rows.map((a) => [
-                cellStrong(a.application),
-                String(a.deploys24h), String(a.deploys7d), String(a.deploys30d),
-                cellMono(a.revision || "—"),
-                a.lastDeployedAt ? formatDate(a.lastDeployedAt) : "—",
-              ])));
-            } catch (e) {
-              vSlot.textContent = "";
-              vSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Fleet Drift Audit", async () => {
-            const dSlot = cardSub("Auditing every Argo CD managed Kubernetes resource across the fleet…");
-            openModal("Live Argo CD Fleet-Wide GitOps Resource Drift Audit", dSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/argocd/drift");
-              dSlot.textContent = "";
-              if (!res || !res.available) {
-                dSlot.appendChild(callout((res && res.reason) || "Fleet drift audit unavailable.", "warn"));
-                return;
-              }
-              const sm = res.summary || {};
-              const rows = res.driftedResources || [];
-              dSlot.appendChild(kpiRow(kpiCard("Fleet Sync Ratio", `${sm.fleetSyncPct ?? 100}%`, `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} resources Synced`),
-                kpiCard("Fleet Health Ratio", `${sm.fleetHealthPct ?? 100}%`, `${sm.resourcesUnhealthy || 0} unhealthy resource(s)`),
-                kpiCard("OutOfSync Resources", String(sm.resourcesOutOfSync || 0), `${sm.applicationsSynced || 0}/${sm.applicationsTotal || 0} apps Synced`),
-              ));
-              if (rows.length) {
-                dSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                  el("button", {
-                    class: "btn btn-sm",
-                    type: "button",
-                    text: "Export Drift CSV",
-                    onclick: () => downloadCsv("swirl-argocd-fleet-drift.csv", ["Application", "Kind", "Namespace", "Name", "SyncStatus", "HealthStatus", "Message"], rows.map((r) => [r.application, r.kind, r.namespace, r.name, r.syncStatus, r.healthStatus, r.healthMessage])),
-                  }),
-                ));
-                dSlot.appendChild(buildTable(["Application", "Kind", "Namespace / Name", "Sync", "Health", "Tree"], rows.slice(0, 60).map((r) => [
-                  cellStrong(r.application),
-                  cellMonoMd(r.kind),
-                  cellMonoMd(`${r.namespace ? `${r.namespace}/` : ""}${r.name}`),
-                  cellPill(r.syncStatus, r.syncStatus === "Synced" ? "ok" : "warn"),
-                  cellPill(r.healthStatus, r.healthStatus === "Healthy" || r.healthStatus === "None" ? "ok" : "err"),
-                  el("button", { class: "btn btn-sm", type: "button", text: "Tree", onclick: () => openLiveArgocdDetailsModal(r.application) }),
-                ])));
-              } else {
-                dSlot.appendChild(callout(`100% GitOps convergence — all ${sm.resourcesTotal || 0} Kubernetes resources across ${sm.applicationsTotal || 0} Applications are Synced and Healthy.`, "ok"));
-              }
-            } catch (e) {
-              dSlot.textContent = "";
-              dSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Release Pre-Flight", openReleasePreflightModal), btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))))), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
+          }, "btn btn-sm btn-primary") : null, btnSm("Deploy Velocity", _openArgocdVelocityModal), btnSm("Fleet Drift Audit", _openArgocdDriftModal), btnSm("Release Pre-Flight", openReleasePreflightModal), btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))))), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
       cellStrong(a.name),
       cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
       cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
