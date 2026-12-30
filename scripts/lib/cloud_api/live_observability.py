@@ -25,121 +25,264 @@ def _am_api_get(ctx, subpath: str, timeout: int = 5):
         return _read_http_json(resp)
 
 
-def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
-    prom_base = ctx.prom_base
-    am_base = ctx.am_base
-    actor = principal["actor"]
-    role = principal["role"]
-    _require_live_admin = ctx.make_require_live_admin(principal)
-    if parsed.path == "/v1/live/notifications/health" and method == "GET":
-        channels = []
-        am_ok = False
-        am_ver = ""
-        am_silences = 0
-        if am_base:
-            try:
-                am_st = _am_api_get(ctx, "/api/v2/status")
-                am_ver = str((am_st.get("versionInfo") or {}).get("version") or "")
-                am_ok = True
-            except Exception:
-                am_ok = False
-            try:
-                s_list = _am_api_get(ctx, "/api/v2/silences")
-                am_silences = sum(1 for s in (s_list or []) if (s.get("status") or {}).get("state") == "active")
-            except Exception:
-                am_silences = 0
-        channels.append({"channel": "Alertmanager", "status": "operational" if am_ok else ("unconfigured" if not am_base else "degraded"), "detail": f"v{am_ver} · {am_silences} active silence(s)" if am_ok else "Not reachable"})
-        mail_up = None
-        if prom_base:
-            try:
-                r_m = ctx.query_prom_instant("swirl_cloud_mail_relay_up") or []
-                mail_up = prom_val(r_m[0]) if r_m else None
-            except Exception:
-                mail_up = None
-        channels.append({"channel": "Postfix SMTP Relay", "status": "operational" if (mail_up is not None and mail_up >= 1.0) else ("unknown" if mail_up is None else "degraded"), "detail": "swirl_cloud_mail_relay_up=1" if (mail_up is not None and mail_up >= 1.0) else "Check host postfix timer"})
+def _am_guard(ctx, self, fn, *, missing_reason: str = "alertmanager_url not configured", **empty):
+    if not ctx.am_base:
+        return self._send(200, {"available": False, "reason": missing_reason, **empty})
+    try:
+        return fn()
+    except Exception as exc:
+        return ctx.prom_unavailable(self, str(exc), **empty)
+
+
+def _am_get_notifications_health(ctx, self):
+    channels = []
+    am_ok, am_ver, am_silences = False, "", 0
+    if ctx.am_base:
         try:
-            wh_cnt = int(plane.conn.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0])
+            am_ver = str((_am_api_get(ctx, "/api/v2/status").get("versionInfo") or {}).get("version") or "")
+            am_ok = True
         except Exception:
-            wh_cnt = 0
-        channels.append({"channel": "Console Webhooks", "status": "operational", "detail": f"{wh_cnt} registered webhook subscription(s)"})
-        return ctx.ok(self, {
-            "summary": {
-                "channelsTotal": len(channels),
-                "operationalCount": sum(1 for c in channels if c["status"] == "operational"),
-                "activeSilences": am_silences,
-                "webhooksRegistered": wh_cnt,
-            },
-            "channels": channels,
-        })
-    if parsed.path == "/v1/live/alerts/silences/audit" and method == "GET":
-        if not am_base:
-            return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "summary": {}, "longLivedSilences": [], "suppressedAlerts": []})
+            am_ok = False
         try:
-            raw_sil = _am_api_get(ctx, "/api/v2/silences", timeout=8)
-            raw_sup = _am_api_get(ctx, "/api/v2/alerts?silenced=true&active=false&inhibited=false", timeout=8)
-            now_dt = datetime.now(timezone.utc)
-            active_s = pending_s = expired_s = 0
-            long_lived = []
-            for s in (raw_sil or []):
-                st = str((s.get("status") or {}).get("state") or "")
-                if st == "active":
-                    active_s += 1
-                elif st == "pending":
-                    pending_s += 1
-                else:
-                    expired_s += 1
-                    continue
-                ends = str(s.get("endsAt") or "")
-                rem_d = None
-                if ends:
-                    try:
-                        rem_d = round((datetime.fromisoformat(ends.replace("Z", "+00:00")) - now_dt).total_seconds() / 86400.0, 1)
-                    except ValueError:
-                        rem_d = None
-                if rem_d is not None and rem_d >= 7.0:
-                    long_lived.append({
-                        "id": s.get("id"), "state": st, "createdBy": s.get("createdBy"),
-                        "comment": str(s.get("comment") or "")[:160], "remainingDays": rem_d, "endsAt": ends,
-                        "matchers": [f"{m.get('name')}={m.get('value')}" for m in (s.get("matchers") or [])],
-                    })
-            sup_out = [
-                {
-                    "alertname": str((al.get("labels") or {}).get("alertname") or "Alert"),
-                    "severity": str((al.get("labels") or {}).get("severity") or "info"),
-                    "namespace": str((al.get("labels") or {}).get("namespace") or ""),
-                    "silencedBy": list((al.get("status") or {}).get("silencedBy") or []),
-                    "startsAt": str(al.get("startsAt") or ""),
-                }
-                for al in (raw_sup or [])
-            ]
-            return self._send(200, {
-                "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "summary": {"activeSilences": active_s, "pendingSilences": pending_s, "expiredSilences": expired_s, "longLivedOver7d": len(long_lived), "suppressedAlertsCount": len(sup_out)},
-                "longLivedSilences": long_lived, "suppressedAlerts": sup_out[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, longLivedSilences=[], suppressedAlerts=[])
-    if parsed.path == "/v1/live/alerts/silences" and method == "GET":
-        if not am_base:
-            return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "silences": []})
+            am_silences = sum(1 for s in (_am_api_get(ctx, "/api/v2/silences") or []) if (s.get("status") or {}).get("state") == "active")
+        except Exception:
+            am_silences = 0
+    channels.append({"channel": "Alertmanager", "status": "operational" if am_ok else ("unconfigured" if not ctx.am_base else "degraded"), "detail": f"v{am_ver} · {am_silences} active silence(s)" if am_ok else "Not reachable"})
+    mail_up = None
+    if ctx.prom_base:
         try:
-            raw_s = _am_api_get(ctx, "/api/v2/silences", timeout=8)
-            silences = []
-            for s in (raw_s if isinstance(raw_s, list) else []):
-                st_val = str((s.get("status") or {}).get("state") or "")
-                if st_val == "expired":
-                    continue
-                silences.append({
-                    "id": str(s.get("id") or ""), "state": st_val,
-                    "matchers": [{"name": str(m.get("name") or ""), "value": str(m.get("value") or ""), "isRegex": bool(m.get("isRegex"))} for m in (s.get("matchers") or [])],
-                    "startsAt": str(s.get("startsAt") or ""), "endsAt": str(s.get("endsAt") or ""),
-                    "createdBy": str(s.get("createdBy") or ""), "comment": str(s.get("comment") or ""),
+            r_m = ctx.query_prom_instant("swirl_cloud_mail_relay_up") or []
+            mail_up = prom_val(r_m[0]) if r_m else None
+        except Exception:
+            mail_up = None
+    channels.append({"channel": "Postfix SMTP Relay", "status": "operational" if (mail_up is not None and mail_up >= 1.0) else ("unknown" if mail_up is None else "degraded"), "detail": "swirl_cloud_mail_relay_up=1" if (mail_up is not None and mail_up >= 1.0) else "Check host postfix timer"})
+    try:
+        wh_cnt = int(ctx.plane.conn.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0])
+    except Exception:
+        wh_cnt = 0
+    channels.append({"channel": "Console Webhooks", "status": "operational", "detail": f"{wh_cnt} registered webhook subscription(s)"})
+    return ctx.ok(self, {
+        "summary": {
+            "channelsTotal": len(channels), "operationalCount": sum(1 for c in channels if c["status"] == "operational"),
+            "activeSilences": am_silences, "webhooksRegistered": wh_cnt,
+        },
+        "channels": channels,
+    })
+
+
+def _am_get_silences_audit_legacy(ctx, self):
+    def _run():
+        raw_sil = _am_api_get(ctx, "/api/v2/silences", timeout=8)
+        raw_sup = _am_api_get(ctx, "/api/v2/alerts?silenced=true&active=false&inhibited=false", timeout=8)
+        now_dt = datetime.now(timezone.utc)
+        active_s = pending_s = expired_s = 0
+        long_lived = []
+        for s in (raw_sil or []):
+            st = str((s.get("status") or {}).get("state") or "")
+            if st == "active":
+                active_s += 1
+            elif st == "pending":
+                pending_s += 1
+            else:
+                expired_s += 1
+                continue
+            ends = str(s.get("endsAt") or "")
+            rem_d = None
+            if ends:
+                try:
+                    rem_d = round((datetime.fromisoformat(ends.replace("Z", "+00:00")) - now_dt).total_seconds() / 86400.0, 1)
+                except ValueError:
+                    rem_d = None
+            if rem_d is not None and rem_d >= 7.0:
+                long_lived.append({
+                    "id": s.get("id"), "state": st, "createdBy": s.get("createdBy"),
+                    "comment": str(s.get("comment") or "")[:160], "remainingDays": rem_d, "endsAt": ends,
+                    "matchers": [f"{m.get('name')}={m.get('value')}" for m in (s.get("matchers") or [])],
                 })
-            silences.sort(key=lambda x: x["endsAt"])
-            return self._send(200, {"available": True, "count": len(silences), "silences": silences})
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), silences=[])
+        sup_out = [
+            {
+                "alertname": str((al.get("labels") or {}).get("alertname") or "Alert"),
+                "severity": str((al.get("labels") or {}).get("severity") or "info"),
+                "namespace": str((al.get("labels") or {}).get("namespace") or ""),
+                "silencedBy": list((al.get("status") or {}).get("silencedBy") or []),
+                "startsAt": str(al.get("startsAt") or ""),
+            }
+            for al in (raw_sup or [])
+        ]
+        return self._send(200, {
+            "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "summary": {"activeSilences": active_s, "pendingSilences": pending_s, "expiredSilences": expired_s, "longLivedOver7d": len(long_lived), "suppressedAlertsCount": len(sup_out)},
+            "longLivedSilences": long_lived, "suppressedAlerts": sup_out[:40],
+        })
+    return _am_guard(ctx, self, _run, missing_reason="ALERTMANAGER_URL not configured", summary={}, longLivedSilences=[], suppressedAlerts=[])
+
+
+def _am_get_silences(ctx, self):
+    def _run():
+        raw_s = _am_api_get(ctx, "/api/v2/silences", timeout=8)
+        silences = [
+            {
+                "id": str(s.get("id") or ""), "state": str((s.get("status") or {}).get("state") or ""),
+                "matchers": [{"name": str(m.get("name") or ""), "value": str(m.get("value") or ""), "isRegex": bool(m.get("isRegex"))} for m in (s.get("matchers") or [])],
+                "startsAt": str(s.get("startsAt") or ""), "endsAt": str(s.get("endsAt") or ""),
+                "createdBy": str(s.get("createdBy") or ""), "comment": str(s.get("comment") or ""),
+            }
+            for s in (raw_s if isinstance(raw_s, list) else [])
+            if str((s.get("status") or {}).get("state") or "") != "expired"
+        ]
+        silences.sort(key=lambda x: x["endsAt"])
+        return self._send(200, {"available": True, "count": len(silences), "silences": silences})
+    return _am_guard(ctx, self, _run, missing_reason="ALERTMANAGER_URL not configured", silences=[])
+
+
+def _am_get_silences_forecast(ctx, self):
+    def _run():
+        sils = _am_api_get(ctx, "/api/v2/silences") or []
+        now_sf = datetime.now(timezone.utc)
+        act_c = pend_c = exp_c = 0
+        soon = []
+        for s in sils:
+            st_s = str((s.get("status") or {}).get("state") or "")
+            if st_s == "active":
+                act_c += 1
+                try:
+                    hrs = round((datetime.fromisoformat(str(s.get("endsAt") or "").replace("Z", "+00:00")) - now_sf).total_seconds() / 3600.0, 1)
+                except Exception:
+                    hrs = None
+                if hrs is not None and hrs <= 24.0:
+                    soon.append({"id": str(s.get("id") or "")[:12], "createdBy": str(s.get("createdBy") or ""), "hoursRemaining": hrs, "comment": str(s.get("comment") or "")[:100]})
+            elif st_s == "pending":
+                pend_c += 1
+            else:
+                exp_c += 1
+        return self._send(200, {
+            "available": True, "checkedAt": now_sf.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "summary": {"activeCount": act_c, "pendingCount": pend_c, "expiredCount": exp_c, "expiringWithin24hCount": len(soon)},
+            "expiringSoon": soon[:30],
+        })
+    return _am_guard(ctx, self, _run, summary={}, expiringSoon=[])
+
+
+def _am_get_mute_intervals(ctx, self):
+    def _run():
+        raw_cfg = str((_am_api_get(ctx, "/api/v2/status").get("config") or {}).get("original") or "")
+        intervals, inhibit_cnt, sec = [], 0, ""
+        group_wait = group_interval = repeat_interval = None
+        for line in raw_cfg.splitlines():
+            sl = line.strip()
+            if not sl or sl.startswith("#"):
+                continue
+            if not line.startswith(" ") and sl.endswith(":"):
+                sec = sl[:-1]
+                continue
+            if sec in ("mute_time_intervals", "time_intervals") and sl.startswith("- name:"):
+                intervals.append({"name": sl.split(":", 1)[1].strip().strip("'\""), "section": sec})
+            elif sec == "inhibit_rules" and sl.startswith("- "):
+                inhibit_cnt += 1
+            elif sec == "route":
+                if sl.startswith("group_wait:") and group_wait is None:
+                    group_wait = sl.split(":", 1)[1].strip()
+                elif sl.startswith("group_interval:") and group_interval is None:
+                    group_interval = sl.split(":", 1)[1].strip()
+                elif sl.startswith("repeat_interval:") and repeat_interval is None:
+                    repeat_interval = sl.split(":", 1)[1].strip()
+        return ctx.ok(self, {
+            "summary": {"muteIntervalsCount": len(intervals), "inhibitRulesCount": inhibit_cnt, "groupWait": group_wait or "default", "groupInterval": group_interval or "default", "repeatInterval": repeat_interval or "default"},
+            "intervals": intervals,
+        })
+    return _am_guard(ctx, self, _run, summary={}, intervals=[])
+
+
+def _am_get_silences_audit(ctx, self):
+    def _run():
+        raw_s = _am_api_get(ctx, "/api/v2/silences")
+        now_dt = datetime.now(timezone.utc)
+        active_rows, long_term, exp_24h, expired_cnt = [], 0, 0, 0
+        for s in (raw_s or []):
+            st_s = str((s.get("status") or {}).get("state") or "")
+            if st_s == "expired":
+                expired_cnt += 1
+                continue
+            rem_h = dur_d = 0.0
+            try:
+                t_st = datetime.fromisoformat(str(s.get("startsAt") or "").replace("Z", "+00:00"))
+                t_en = datetime.fromisoformat(str(s.get("endsAt") or "").replace("Z", "+00:00"))
+                rem_h = round(max(0.0, (t_en - now_dt).total_seconds() / 3600.0), 1)
+                dur_d = round(max(0.0, (t_en - t_st).total_seconds() / 86400.0), 1)
+            except ValueError:
+                pass
+            long_term += int(dur_d > 30.0)
+            exp_24h += int(rem_h <= 24.0)
+            active_rows.append({
+                "id": str(s.get("id") or "")[:12], "state": st_s,
+                "createdBy": str(s.get("createdBy") or ""), "comment": str(s.get("comment") or "")[:120],
+                "matchers": [f"{m.get('name', '')}{'=~' if m.get('isRegex') else '='}{m.get('value', '')}" for m in (s.get("matchers") or [])],
+                "durationDays": dur_d, "remainingHours": rem_h, "longTermRisk": dur_d > 30.0,
+            })
+        active_rows.sort(key=lambda x: (not x["longTermRisk"], x["remainingHours"]))
+        return self._send(200, {
+            "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "summary": {"activeCount": len(active_rows), "longTermOver30d": long_term, "expiringWithin24h": exp_24h, "expiredHistoryCount": expired_cnt},
+            "silences": active_rows[:50],
+        })
+    return _am_guard(ctx, self, _run, summary={}, silences=[])
+
+
+def _am_get_routing(ctx, self):
+    def _run():
+        am_st = _am_api_get(ctx, "/api/v2/status")
+        raw_cfg = str((am_st.get("config") or {}).get("original") or "")
+        receivers, routes_info, inhibit_cnt, cur_section, cur_recv = [], [], 0, "", None
+        for line in raw_cfg.splitlines():
+            st_l = line.strip()
+            if not st_l or st_l.startswith("#"):
+                continue
+            if not line.startswith(" ") and st_l.endswith(":"):
+                cur_section = st_l[:-1]
+                continue
+            if cur_section == "receivers":
+                if st_l.startswith("- name:"):
+                    cur_recv = {"name": st_l.split(":", 1)[1].strip().strip("'\""), "channels": []}
+                    receivers.append(cur_recv)
+                elif cur_recv is not None and st_l.endswith("_configs:"):
+                    ch = st_l.replace("_configs:", "")
+                    if ch not in cur_recv["channels"]:
+                        cur_recv["channels"].append(ch)
+            elif cur_section == "route":
+                if any(st_l.startswith(k) for k in ("receiver:", "- receiver:", "group_wait:", "group_interval:", "repeat_interval:", "matchers:", "group_by:")):
+                    routes_info.append(st_l)
+            elif cur_section == "inhibit_rules" and st_l.startswith("- "):
+                inhibit_cnt += 1
+        return ctx.ok(self, {
+            "version": str((am_st.get("versionInfo") or {}).get("version") or ""),
+            "clusterStatus": str((am_st.get("cluster") or {}).get("status") or ""),
+            "summary": {
+                "receiversCount": len(receivers), "activeChannelReceivers": sum(1 for r in receivers if r["channels"]),
+                "nullReceivers": sum(1 for r in receivers if not r["channels"]), "inhibitRulesCount": inhibit_cnt,
+            },
+            "receivers": receivers, "routeSummary": routes_info[:40],
+        })
+    return _am_guard(ctx, self, _run, receivers=[], routeSummary=[])
+
+
+_ALERT_NOTIF_GET_HANDLERS = {
+    "/v1/live/notifications/health": _am_get_notifications_health,
+    "/v1/live/alerts/silences/audit": _am_get_silences_audit_legacy,
+    "/v1/live/alerts/silences": _am_get_silences,
+    "/v1/live/alerts/silences-forecast": _am_get_silences_forecast,
+    "/v1/live/alerts/mute-intervals": _am_get_mute_intervals,
+    "/v1/live/alerts/silences-audit": _am_get_silences_audit,
+    "/v1/live/alerts/routing": _am_get_routing,
+}
+
+
+def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bool:
+    if method == "GET":
+        handler = _ALERT_NOTIF_GET_HANDLERS.get(parsed.path)
+        return handler(ctx, self) if handler else False
+    plane, am_base = ctx.plane, ctx.am_base
+    actor, role = principal["actor"], principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
     if parsed.path == "/v1/live/alerts/silences" and method == "POST":
         _require_live_admin()
         if not am_base:
@@ -190,148 +333,6 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         plane._record_audit(actor, role, "live.alert.silence.expire", "cluster", "live", sid, None, res_s, "allowed", f"expired Alertmanager silence {sid}", None)
         plane.conn.commit()
         return self._send(200, res_s)
-    if parsed.path == "/v1/live/alerts/silences-forecast" and method == "GET":
-        if not am_base:
-            return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "expiringSoon": []})
-        try:
-            sils = _am_api_get(ctx, "/api/v2/silences") or []
-            now_sf = datetime.now(timezone.utc)
-            act_c = pend_c = exp_c = 0
-            soon = []
-            for s in sils:
-                st_s = str((s.get("status") or {}).get("state") or "")
-                if st_s == "active":
-                    act_c += 1
-                    try:
-                        hrs = round((datetime.fromisoformat(str(s.get("endsAt") or "").replace("Z", "+00:00")) - now_sf).total_seconds() / 3600.0, 1)
-                    except Exception:
-                        hrs = None
-                    if hrs is not None and hrs <= 24.0:
-                        soon.append({"id": str(s.get("id") or "")[:12], "createdBy": str(s.get("createdBy") or ""), "hoursRemaining": hrs, "comment": str(s.get("comment") or "")[:100]})
-                elif st_s == "pending":
-                    pend_c += 1
-                else:
-                    exp_c += 1
-            return self._send(200, {
-                "available": True, "checkedAt": now_sf.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "summary": {"activeCount": act_c, "pendingCount": pend_c, "expiredCount": exp_c, "expiringWithin24hCount": len(soon)},
-                "expiringSoon": soon[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, expiringSoon=[])
-    if parsed.path == "/v1/live/alerts/mute-intervals" and method == "GET":
-        if not am_base:
-            return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "intervals": []})
-        try:
-            am_st = _am_api_get(ctx, "/api/v2/status")
-            raw_cfg = str((am_st.get("config") or {}).get("original") or "")
-            intervals, inhibit_cnt, sec = [], 0, ""
-            group_wait = group_interval = repeat_interval = None
-            for line in raw_cfg.splitlines():
-                sl = line.strip()
-                if not sl or sl.startswith("#"):
-                    continue
-                if not line.startswith(" ") and sl.endswith(":"):
-                    sec = sl[:-1]
-                    continue
-                if sec in ("mute_time_intervals", "time_intervals") and sl.startswith("- name:"):
-                    intervals.append({"name": sl.split(":", 1)[1].strip().strip("'\""), "section": sec})
-                elif sec == "inhibit_rules" and sl.startswith("- "):
-                    inhibit_cnt += 1
-                elif sec == "route":
-                    if sl.startswith("group_wait:") and group_wait is None:
-                        group_wait = sl.split(":", 1)[1].strip()
-                    elif sl.startswith("group_interval:") and group_interval is None:
-                        group_interval = sl.split(":", 1)[1].strip()
-                    elif sl.startswith("repeat_interval:") and repeat_interval is None:
-                        repeat_interval = sl.split(":", 1)[1].strip()
-            return ctx.ok(self, {
-                "summary": {
-                    "muteIntervalsCount": len(intervals), "inhibitRulesCount": inhibit_cnt,
-                    "groupWait": group_wait or "default", "groupInterval": group_interval or "default", "repeatInterval": repeat_interval or "default",
-                },
-                "intervals": intervals,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, intervals=[])
-    if parsed.path == "/v1/live/alerts/silences-audit" and method == "GET":
-        if not am_base:
-            return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "silences": []})
-        try:
-            raw_s = _am_api_get(ctx, "/api/v2/silences")
-            now_dt = datetime.now(timezone.utc)
-            active_rows, long_term, exp_24h, expired_cnt = [], 0, 0, 0
-            for s in (raw_s or []):
-                st_s = str((s.get("status") or {}).get("state") or "")
-                if st_s == "expired":
-                    expired_cnt += 1
-                    continue
-                rem_h = dur_d = 0.0
-                try:
-                    t_st = datetime.fromisoformat(str(s.get("startsAt") or "").replace("Z", "+00:00"))
-                    t_en = datetime.fromisoformat(str(s.get("endsAt") or "").replace("Z", "+00:00"))
-                    rem_h = round(max(0.0, (t_en - now_dt).total_seconds() / 3600.0), 1)
-                    dur_d = round(max(0.0, (t_en - t_st).total_seconds() / 86400.0), 1)
-                except ValueError:
-                    pass
-                if dur_d > 30.0:
-                    long_term += 1
-                if rem_h <= 24.0:
-                    exp_24h += 1
-                active_rows.append({
-                    "id": str(s.get("id") or "")[:12], "state": st_s,
-                    "createdBy": str(s.get("createdBy") or ""), "comment": str(s.get("comment") or "")[:120],
-                    "matchers": [f"{m.get('name', '')}{'=~' if m.get('isRegex') else '='}{m.get('value', '')}" for m in (s.get("matchers") or [])],
-                    "durationDays": dur_d, "remainingHours": rem_h, "longTermRisk": dur_d > 30.0,
-                })
-            active_rows.sort(key=lambda x: (not x["longTermRisk"], x["remainingHours"]))
-            return self._send(200, {
-                "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "summary": {"activeCount": len(active_rows), "longTermOver30d": long_term, "expiringWithin24h": exp_24h, "expiredHistoryCount": expired_cnt},
-                "silences": active_rows[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, silences=[])
-    if parsed.path == "/v1/live/alerts/routing" and method == "GET":
-        if not am_base:
-            return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "receivers": [], "routeSummary": []})
-        try:
-            am_st = _am_api_get(ctx, "/api/v2/status")
-            raw_cfg = str((am_st.get("config") or {}).get("original") or "")
-            receivers, routes_info, inhibit_cnt, cur_section, cur_recv = [], [], 0, "", None
-            for line in raw_cfg.splitlines():
-                st_l = line.strip()
-                if not st_l or st_l.startswith("#"):
-                    continue
-                if not line.startswith(" ") and st_l.endswith(":"):
-                    cur_section = st_l[:-1]
-                    continue
-                if cur_section == "receivers":
-                    if st_l.startswith("- name:"):
-                        cur_recv = {"name": st_l.split(":", 1)[1].strip().strip("'\""), "channels": []}
-                        receivers.append(cur_recv)
-                    elif cur_recv is not None and st_l.endswith("_configs:"):
-                        ch = st_l.replace("_configs:", "")
-                        if ch not in cur_recv["channels"]:
-                            cur_recv["channels"].append(ch)
-                elif cur_section == "route":
-                    if any(st_l.startswith(k) for k in ("receiver:", "- receiver:", "group_wait:", "group_interval:", "repeat_interval:", "matchers:", "group_by:")):
-                        routes_info.append(st_l)
-                elif cur_section == "inhibit_rules" and st_l.startswith("- "):
-                    inhibit_cnt += 1
-            return ctx.ok(self, {
-                "version": str((am_st.get("versionInfo") or {}).get("version") or ""),
-                "clusterStatus": str((am_st.get("cluster") or {}).get("status") or ""),
-                "summary": {
-                    "receiversCount": len(receivers),
-                    "activeChannelReceivers": sum(1 for r in receivers if r["channels"]),
-                    "nullReceivers": sum(1 for r in receivers if not r["channels"]),
-                    "inhibitRulesCount": inhibit_cnt,
-                },
-                "receivers": receivers, "routeSummary": routes_info[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), receivers=[], routeSummary=[])
     return False
 
 
