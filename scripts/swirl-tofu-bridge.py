@@ -157,7 +157,7 @@ def parse_swirl_hcl(text: str) -> dict:
     }
 
 
-def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload: dict | None = None, idempotency_key: str | None = None) -> dict:
+def _build_bridge_request(base_url: str, method: str, path: str, *, api_key: str, payload: dict | None, idempotency_key: str | None) -> tuple[str, Request]:
     root = str(base_url or "").strip().rstrip("/")
     parsed_url = urlparse(root)
     if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname or any(ch.isspace() or ord(ch) < 32 for ch in root):
@@ -166,10 +166,7 @@ def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload
         raise BridgeError("Swirl Cloud endpoint must not contain embedded credentials")
     if any(ch in ("\r", "\n") for ch in api_key):
         raise BridgeError("SWIRL_CLOUD_API_KEY must not contain CR/LF characters")
-    if root.endswith("/v1") and path.startswith("/v1/"):
-        url = root[:-3] + path
-    else:
-        url = root + path
+    url = (root[:-3] + path) if (root.endswith("/v1") and path.startswith("/v1/")) else (root + path)
     headers = {"Authorization": f"Bearer {api_key}"}
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
@@ -177,7 +174,11 @@ def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    req = Request(url, data=data, method=method, headers=headers)
+    return url, Request(url, data=data, method=method, headers=headers)
+
+
+def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload: dict | None = None, idempotency_key: str | None = None) -> dict:
+    url, req = _build_bridge_request(base_url, method, path, api_key=api_key, payload=payload, idempotency_key=idempotency_key)
     try:
         with urlopen(req, timeout=30) as resp:
             raw_bytes = resp.read(16 * 1024 * 1024 + 1)
