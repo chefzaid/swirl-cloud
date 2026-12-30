@@ -1436,7 +1436,7 @@ def _triage_collect_firing_alerts(ctx, add_finding):
         add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
 
 
-def _triage_collect_capacity_and_oom(ctx, k8s_client, add_finding):
+def _triage_collect_pvc_and_certs(ctx, add_finding):
     try:
         for r in (ctx.query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
             days = round(prom_val(r), 1)
@@ -1453,6 +1453,10 @@ def _triage_collect_capacity_and_oom(ctx, k8s_client, add_finding):
                 add_finding("critical" if days <= 14.0 else "warning", "certificate", str((r.get("metric") or {}).get("instance") or ""), f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
     except Exception:
         pass
+
+
+def _triage_collect_capacity_and_oom(ctx, k8s_client, add_finding):
+    _triage_collect_pvc_and_certs(ctx, add_finding)
     try:
         if k8s_client.available:
             mem_m = ctx.prom_label_map('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})', ('namespace', 'pod', 'container'), div=1024 * 1024, ndigits=1)
