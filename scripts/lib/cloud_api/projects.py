@@ -514,15 +514,94 @@ def _proj_governance(ctx, self, method, parsed, parts, principal, org_id, projec
     return False
 
 
+def _proj_sse_stream(plane, self, parsed, principal, org_id, project_id) -> bool:
+    actor, role = principal["actor"], principal["role"]
+    plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    query = parse_qs(parsed.query)
+    once = query.get("once", ["false"])[0].lower() == "true"
+
+    def _snap():
+        items = plane.list_resources(org_id, project_id, actor=actor, role=role)
+        evts = plane.list_audit_events(org_id, project_id, limit=1, actor=actor, role=role)
+        return {
+            "org_id": org_id,
+            "project_id": project_id,
+            "resource_count": len(items),
+            "running_count": sum(1 for r in items if r.get("actual_state") == "running"),
+            "latest_event_id": evts[0]["id"] if evts else None,
+            "latest_action": evts[0]["action"] if evts else None,
+            "timestamp": cp.iso(None),
+        }
+
+    self.send_response(200)
+    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+    self.send_header("Cache-Control", "no-cache")
+    self.send_header("X-Accel-Buffering", "no")
+    self.end_headers()
+    try:
+        last = _snap()
+        self.wfile.write(f"event: snapshot\ndata: {json.dumps(last)}\n\n".encode("utf-8"))
+        self.wfile.flush()
+        if once:
+            return True
+        deadline = time.monotonic() + 45.0
+        while time.monotonic() < deadline:
+            time.sleep(2.5)
+            cur = _snap()
+            if (
+                cur["latest_event_id"] != last["latest_event_id"]
+                or cur["resource_count"] != last["resource_count"]
+                or cur["running_count"] != last["running_count"]
+            ):
+                last = cur
+                self.wfile.write(f"event: update\ndata: {json.dumps(cur)}\n\n".encode("utf-8"))
+            else:
+                self.wfile.write(b": heartbeat\n\n")
+            self.wfile.flush()
+    except OSError:
+        pass
+    return True
+
+
+def _proj_monthly_invoice(plane, self, parsed, principal, org_id, project_id):
+    actor, role = principal["actor"], principal["role"]
+    plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    query = parse_qs(parsed.query)
+    now_utc = cp.utcnow()
+    try:
+        year = int(query.get("year", [str(now_utc.year)])[0])
+        month = int(query.get("month", [str(now_utc.month)])[0])
+    except ValueError:
+        return self._send(400, {"error": "year and month must be valid integers"})
+    country = query.get("country", ["FR"])[0]
+    eu_vat = query.get("eu_vat_valid", ["false"])[0].lower() == "true"
+    avail_raw = query.get("availability_pct", [None])[0]
+    if avail_raw is not None:
+        try:
+            avail = float(avail_raw)
+        except ValueError:
+            return self._send(400, {"error": "availability_pct must be a finite number"})
+        if not math.isfinite(avail) or avail < 0.0 or avail > 100.0:
+            return self._send(400, {"error": "availability_pct must be between 0 and 100"})
+    else:
+        avail = None
+    inv = cloud_billing.generate_monthly_invoice(
+        plane, org_id, year, month,
+        customer_country=country, eu_vat_valid=eu_vat,
+        measured_availability_pct=avail,
+    )
+    return self._send(200, inv)
+
+
 def _proj_billing_stream(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if len(parts) != 5 or method != "GET":
+        return False
     plane = ctx.plane
-    cloud_bill_quote = ctx.cloud_bill_quote
-    actor = principal["actor"]
-    role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
-    if section == "metering" and len(parts) == 5 and method == "GET":
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if section == "metering":
         return self._send(200, plane.metering_report(org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions))
-    if section == "focus" and len(parts) == 5 and method == "GET":
+    if section == "focus":
+        cloud_bill_quote = ctx.cloud_bill_quote
         if cloud_bill_quote is None:
             raise cp.NotFoundError("cloud-bill-quote module unavailable")
         plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions)
@@ -533,79 +612,10 @@ def _proj_billing_stream(ctx, self, method, parsed, parts, principal, org_id, pr
             "records": records,
             "csv": cloud_bill_quote.format_focus_csv(records),
         })
-    if section == "stream" and len(parts) == 5 and method == "GET":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        query = parse_qs(parsed.query)
-        once = query.get("once", ["false"])[0].lower() == "true"
-
-        def _snap():
-            items = plane.list_resources(org_id, project_id, actor=actor, role=role)
-            evts = plane.list_audit_events(org_id, project_id, limit=1, actor=actor, role=role)
-            return {
-                "org_id": org_id,
-                "project_id": project_id,
-                "resource_count": len(items),
-                "running_count": sum(1 for r in items if r.get("actual_state") == "running"),
-                "latest_event_id": evts[0]["id"] if evts else None,
-                "latest_action": evts[0]["action"] if evts else None,
-                "timestamp": cp.iso(None),
-            }
-
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("X-Accel-Buffering", "no")
-        self.end_headers()
-        try:
-            last = _snap()
-            self.wfile.write(f"event: snapshot\ndata: {json.dumps(last)}\n\n".encode("utf-8"))
-            self.wfile.flush()
-            if once:
-                return True
-            deadline = time.monotonic() + 45.0
-            while time.monotonic() < deadline:
-                time.sleep(2.5)
-                cur = _snap()
-                if (
-                    cur["latest_event_id"] != last["latest_event_id"]
-                    or cur["resource_count"] != last["resource_count"]
-                    or cur["running_count"] != last["running_count"]
-                ):
-                    last = cur
-                    self.wfile.write(f"event: update\ndata: {json.dumps(cur)}\n\n".encode("utf-8"))
-                else:
-                    self.wfile.write(b": heartbeat\n\n")
-                self.wfile.flush()
-        except OSError:
-            pass
-        return True
-    if section == "invoice" and len(parts) == 5 and method == "GET":
-        plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions)
-        query = parse_qs(parsed.query)
-        now_utc = cp.utcnow()
-        try:
-            year = int(query.get("year", [str(now_utc.year)])[0])
-            month = int(query.get("month", [str(now_utc.month)])[0])
-        except ValueError:
-            return self._send(400, {"error": "year and month must be valid integers"})
-        country = query.get("country", ["FR"])[0]
-        eu_vat = query.get("eu_vat_valid", ["false"])[0].lower() == "true"
-        avail_raw = query.get("availability_pct", [None])[0]
-        if avail_raw is not None:
-            try:
-                avail = float(avail_raw)
-            except ValueError:
-                return self._send(400, {"error": "availability_pct must be a finite number"})
-            if not math.isfinite(avail) or avail < 0.0 or avail > 100.0:
-                return self._send(400, {"error": "availability_pct must be between 0 and 100"})
-        else:
-            avail = None
-        inv = cloud_billing.generate_monthly_invoice(
-            plane, org_id, year, month,
-            customer_country=country, eu_vat_valid=eu_vat,
-            measured_availability_pct=avail,
-        )
-        return self._send(200, inv)
+    if section == "stream":
+        return _proj_sse_stream(plane, self, parsed, principal, org_id, project_id)
+    if section == "invoice":
+        return _proj_monthly_invoice(plane, self, parsed, principal, org_id, project_id)
     return False
 
 
