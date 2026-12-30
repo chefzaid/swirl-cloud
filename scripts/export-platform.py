@@ -103,6 +103,206 @@ def _write_json(path: Path, payload: Any) -> None:
     _write_private_bytes(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"))
 
 
+def _kctl_json(kctl: Callable[..., tuple[int, bytes, bytes]], *args: str, default: Any, timeout: int = 90) -> tuple[int, Any]:
+    rc, stdout, _ = kctl(*args, timeout=timeout)
+    if rc == 0 and stdout.strip():
+        return rc, json.loads(stdout.decode("utf-8", "replace"))
+    return rc, default
+
+
+def _export_platform_k8s_domains(out: Path, kctl, artifacts: list[dict[str, Any]], warnings: list[str]) -> None:
+    # 1. Argo CD Applications
+    rc, argo_data = _kctl_json(kctl, "-n", "infra", "get", "applications.argoproj.io", "-o", "json", default={"items": []})
+    if rc != 0:
+        warnings.append("argocd_applications: kubectl fallback empty")
+    _write_json(out / "argocd_applications/applications.json", argo_data)
+    artifacts.append({"domain": "argocd_applications", "path": "argocd_applications/applications.json"})
+
+    # 2. Grafana dashboards
+    _, cm_doc = _kctl_json(kctl, "-n", "infra", "get", "configmap", "-o", "json", default={"items": []})
+    dash_items = []
+    for cm in (cm_doc.get("items") or []):
+        name = (cm.get("metadata") or {}).get("name", "")
+        labels = (cm.get("metadata") or {}).get("labels") or {}
+        if labels.get("grafana_dashboard") == "1" or "grafana" in name or "dashboard" in name:
+            dash_items.append({"name": name, "labels": labels, "dataKeys": sorted((cm.get("data") or {}).keys()), "data": cm.get("data") or {}})
+    _write_json(out / "grafana_dashboards/dashboards.json", {"dashboards": dash_items, "count": len(dash_items)})
+    artifacts.append({"domain": "grafana_dashboards", "path": "grafana_dashboards/dashboards.json"})
+
+    # 3. Keycloak realm (sanitized structure, zero secrets)
+    _, kc_doc = _kctl_json(kctl, "-n", "infra", "get", "cm", "keycloak-theme", "keycloak-partner-theme", "-o", "json", default={"items": []})
+    _, iam_groups = _kctl_json(
+        kctl, "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--", "python3", "-c",
+        "import json,urllib.request; "
+        "req=urllib.request.Request('http://127.0.0.1:8090/v1/live/iam/groups',headers={'X-Auth-Request-Email':'export@local','X-Auth-Request-Groups':'platform-admins'}); "
+        "print(urllib.request.urlopen(req,timeout=10).read().decode())",
+        default={"available": False},
+    )
+    _write_json(out / "keycloak_realm/realm-structure.json", {
+        "sanitized": True, "secretsIncluded": False, "groups": iam_groups,
+        "themeConfigMaps": [(c.get("metadata") or {}).get("name") for c in (kc_doc.get("items") or [])],
+    })
+    artifacts.append({"domain": "keycloak_realm", "path": "keycloak_realm/realm-structure.json"})
+
+
+def _export_database_domains(out: Path, kctl, schema_only_db: bool, artifacts: list[dict[str, Any]], warnings: list[str]) -> None:
+    rc_pg_ha, pg_ha_out, _ = kctl("-n", "infra", "get", "pod", "-l", "cnpg.io/cluster=postgres-ha,role=primary", "-o", "name", timeout=30)
+    pg_ha_line = pg_ha_out.decode("utf-8", "replace").strip().splitlines()[0] if rc_pg_ha == 0 and pg_ha_out.strip() else ""
+    pg_target = pg_ha_line if pg_ha_line.startswith("pod/") else "deploy/postgres"
+
+    # 4. PostgreSQL dumps (real pg_dumpall streamed to gzip)
+    pg_flag = "--schema-only" if schema_only_db else "--clean --if-exists"
+    rc, pg_out, pg_err = kctl("-n", "infra", "exec", pg_target, "-c", "postgres", "--", "sh", "-c", f'pg_dumpall -U "${{POSTGRES_USER:-postgres}}" {pg_flag}', timeout=180)
+    pg_path = out / "postgres_dumps/postgres-all.sql.gz"
+    if rc == 0 and pg_out:
+        _write_private_bytes(pg_path, gzip.compress(pg_out))
+    else:
+        warnings.append(f"postgres_dumps: pg_dumpall unavailable ({pg_err.decode('utf-8', 'replace')[:120]})")
+        _write_private_bytes(pg_path, gzip.compress(b"-- postgres_dumps unavailable in current environment\n"))
+    artifacts.append({"domain": "postgres_dumps", "path": "postgres_dumps/postgres-all.sql.gz"})
+
+    # 5. MongoDB dumps (real mongodump --archive --gzip; password passed via --config pipe, never argv)
+    rc, mg_out, mg_err = kctl(
+        "-n", "infra", "exec", "deploy/mongodb", "-c", "mongodb", "--", "sh", "-ceu",
+        "quoted=$(printf '%s' \"$MONGO_INITDB_ROOT_PASSWORD\" | sed \"s/'/''/g\"); "
+        "exec mongodump --config=/dev/fd/3 --username \"$MONGO_INITDB_ROOT_USERNAME\" "
+        "--authenticationDatabase admin --archive --gzip 3<<EOF 2>/dev/null\n"
+        "password: '$quoted'\nEOF",
+        timeout=180,
+    )
+    mg_path = out / "mongodb_dumps/mongodb.archive.gz"
+    if rc == 0 and mg_out:
+        _write_private_bytes(mg_path, mg_out)
+    else:
+        warnings.append(f"mongodb_dumps: mongodump unavailable ({mg_err.decode('utf-8', 'replace')[:120]})")
+        _write_private_bytes(mg_path, gzip.compress(b""))
+    artifacts.append({"domain": "mongodb_dumps", "path": "mongodb_dumps/mongodb.archive.gz"})
+
+    # 6. Odoo database & filestore inventory
+    rc, odoo_out, _ = kctl("-n", "infra", "exec", pg_target, "-c", "postgres", "--", "sh", "-c", f'pg_dump -Fc {"--schema-only" if schema_only_db else ""} -U "${{POSTGRES_USER:-postgres}}" -d odoo', timeout=180)
+    odoo_dump = out / "odoo_db_and_filestore/odoo-db.dump"
+    if rc == 0 and odoo_out:
+        _write_private_bytes(odoo_dump, odoo_out)
+    else:
+        _write_private_bytes(odoo_dump, b"PGDMP-UNAVAILABLE\n")
+        warnings.append("odoo_db_and_filestore: odoo database dump unavailable")
+    _, odoo_pvc_doc = _kctl_json(kctl, "-n", "corp", "get", "pvc", "-o", "json", default={"items": []})
+    _write_json(out / "odoo_db_and_filestore/filestore-inventory.json", {
+        "corpPvcs": [
+            {"name": (p.get("metadata") or {}).get("name"), "volumeName": (p.get("spec") or {}).get("volumeName"), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage")}
+            for p in (odoo_pvc_doc.get("items") or [])
+        ],
+    })
+    artifacts.append({"domain": "odoo_db_and_filestore", "path": "odoo_db_and_filestore/odoo-db.dump"})
+    artifacts.append({"domain": "odoo_db_and_filestore", "path": "odoo_db_and_filestore/filestore-inventory.json"})
+
+
+def _export_git_oci_storage_domains(out: Path, kctl, runner, artifacts: list[dict[str, Any]], warnings: list[str]) -> None:
+    # 7. Git bundles & GitLab project inventory
+    bundle_path = out / "git_bundles/swirl-cloud.bundle"
+    if bundle_path.parent.is_symlink():
+        raise ExportRunnerError(f"Refusing symlinked export subdirectory: {bundle_path.parent}")
+    bundle_path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(bundle_path.parent, 0o700)
+    if bundle_path.is_symlink():
+        raise ExportRunnerError(f"Refusing symlinked export destination: {bundle_path}")
+    rc_git, _, _ = runner(["git", "-C", str(ROOT), "bundle", "create", str(bundle_path), "HEAD"], timeout=90)
+    if rc_git != 0 or not bundle_path.is_file():
+        _write_private_bytes(bundle_path, b"git-bundle-unavailable\n")
+        warnings.append("git_bundles: local git bundle unavailable")
+    else:
+        os.chmod(bundle_path, 0o600)
+    _, gl_projects = _kctl_json(
+        kctl, "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--", "python3", "-c",
+        "import urllib.request; "
+        "req=urllib.request.Request('http://127.0.0.1:8090/v1/live/gitlab/projects',headers={'X-Auth-Request-Email':'export@local','X-Auth-Request-Groups':'platform-admins'}); "
+        "print(urllib.request.urlopen(req,timeout=10).read().decode())",
+        default={"available": False, "projects": []},
+    )
+    _write_json(out / "git_bundles/gitlab-projects.json", gl_projects)
+    artifacts.append({"domain": "git_bundles", "path": "git_bundles/swirl-cloud.bundle"})
+    artifacts.append({"domain": "git_bundles", "path": "git_bundles/gitlab-projects.json"})
+
+    # 8. OCI registry layout / running image digest inventory
+    _, pods_doc = _kctl_json(kctl, "get", "pods", "-A", "-o", "json", default={"items": []})
+    images = {
+        img_id
+        for pod in (pods_doc.get("items") or [])
+        for st in ((pod.get("status") or {}).get("containerStatuses") or [])
+        if (img_id := st.get("imageID") or st.get("image") or "")
+    }
+    _write_json(out / "oci_registry_layout/running-image-digests.json", {"imageCount": len(images), "images": sorted(images)})
+    artifacts.append({"domain": "oci_registry_layout", "path": "oci_registry_layout/running-image-digests.json"})
+
+    # 9. Object storage & Longhorn backup volumes / PVCs
+    _, bv_doc = _kctl_json(kctl, "-n", "longhorn-system", "get", "backupvolumes.longhorn.io", "-o", "json", default={"items": []})
+    _, apvc_doc = _kctl_json(kctl, "get", "pvc", "-A", "-o", "json", default={"items": []})
+    bvs, apvcs = bv_doc.get("items") or [], apvc_doc.get("items") or []
+    _write_json(out / "object_storage/storage-and-backups.json", {
+        "backupVolumesCount": len(bvs),
+        "backupVolumes": [
+            {"name": (b.get("metadata") or {}).get("name"), "lastBackupName": (b.get("status") or {}).get("lastBackupName"), "lastBackupAt": (b.get("status") or {}).get("lastBackupAt"), "dataStored": (b.get("status") or {}).get("dataStored")}
+            for b in bvs
+        ],
+        "pvcCount": len(apvcs),
+        "pvcs": [
+            {"namespace": (p.get("metadata") or {}).get("namespace"), "name": (p.get("metadata") or {}).get("name"), "volumeName": (p.get("spec") or {}).get("volumeName"), "storageClass": (p.get("spec") or {}).get("storageClassName")}
+            for p in apvcs
+        ],
+    })
+    artifacts.append({"domain": "object_storage", "path": "object_storage/storage-and-backups.json"})
+
+
+def _export_audit_and_vault_domains(
+    out: Path, kctl, installation_id: str, passphrase_bytes: bytes,
+    artifacts: list[dict[str, Any]], warnings: list[str],
+) -> None:
+    # 10. Compliance reports & audit store
+    _, reports = _kctl_json(
+        kctl, "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--", "python3", "-c",
+        "import json,urllib.request; "
+        "hdr={'X-Auth-Request-Email':'export@local','X-Auth-Request-Groups':'platform-admins'}; "
+        "c=json.loads(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8090/v1/compliance/live',headers=hdr),timeout=10).read()); "
+        "p=json.loads(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8090/v1/live/backups/platform',headers=hdr),timeout=10).read()); "
+        "print(json.dumps({'compliance':c,'platformBackupProof':p}))",
+        default={"available": False},
+    )
+    _write_json(out / "reports_and_audit_store/compliance-and-audit.json", reports)
+    artifacts.append({"domain": "reports_and_audit_store", "path": "reports_and_audit_store/compliance-and-audit.json"})
+
+    # 10b. Control-plane atomic SQLite snapshot exported as portable SQL
+    rc_cp_sql, cp_sql_out, cp_sql_err = kctl(
+        "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
+        "python3", "-m", "cloud_pg_schema", "export", "--db", "/var/lib/swirl-cloud-cp/cloud.db", "--snapshot",
+        timeout=60,
+    )
+    cp_sql_path = out / "reports_and_audit_store/control-plane-state.sql.gz"
+    if rc_cp_sql == 0 and cp_sql_out:
+        _write_private_bytes(cp_sql_path, gzip.compress(cp_sql_out))
+        artifacts.append({"domain": "reports_and_audit_store", "path": "reports_and_audit_store/control-plane-state.sql.gz"})
+    else:
+        warnings.append(f"reports_and_audit_store: control-plane SQL snapshot unavailable ({cp_sql_err.decode('utf-8', 'replace')[:120]})")
+
+    # 11. Vault KV encrypted to customer key (NEVER written as plaintext to disk!)
+    _, es_doc = _kctl_json(kctl, "get", "externalsecrets.external-secrets.io", "-A", "-o", "json", default={"items": []})
+    vault_payload = {
+        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "installation_id": installation_id,
+        "externalSecretsInventory": [
+            {
+                "namespace": (e.get("metadata") or {}).get("namespace"),
+                "name": (e.get("metadata") or {}).get("name"),
+                "targetSecret": ((e.get("spec") or {}).get("target") or {}).get("name"),
+                "vaultKeys": [(d.get("remoteRef") or {}).get("key") for d in ((e.get("spec") or {}).get("data") or [])],
+            }
+            for e in (es_doc.get("items") or [])
+        ],
+    }
+    vault_enc_path = out / "vault_kv_encrypted/vault-kv.json.enc"
+    _encrypt_bytes_openssl(json.dumps(vault_payload, indent=2, sort_keys=True).encode("utf-8"), passphrase_bytes, vault_enc_path)
+    artifacts.append({"domain": "vault_kv_encrypted", "path": "vault_kv_encrypted/vault-kv.json.enc", "encrypted_to_customer_key": True})
+
+
 def run_sovereign_export(
     *,
     output_dir: Path,
@@ -133,258 +333,21 @@ def run_sovereign_export(
     def _kctl(*args: str, timeout: int = 90) -> tuple[int, bytes, bytes]:
         return runner(["kubectl", *args], timeout=timeout)
 
-    # 1. Argo CD Applications
-    rc, stdout, _ = _kctl("-n", "infra", "get", "applications.argoproj.io", "-o", "json")
-    argo_data = json.loads(stdout.decode("utf-8", "replace")) if rc == 0 and stdout.strip() else {"items": []}
-    if rc != 0:
-        warnings.append("argocd_applications: kubectl fallback empty")
-    _write_json(out / "argocd_applications/applications.json", argo_data)
-    artifacts.append({"domain": "argocd_applications", "path": "argocd_applications/applications.json"})
-
-    # 2. Grafana dashboards
-    rc, stdout, _ = _kctl("-n", "infra", "get", "configmap", "-o", "json")
-    dash_items = []
-    if rc == 0 and stdout.strip():
-        all_cms = json.loads(stdout.decode("utf-8", "replace")).get("items") or []
-        for cm in all_cms:
-            name = (cm.get("metadata") or {}).get("name", "")
-            labels = (cm.get("metadata") or {}).get("labels") or {}
-            if labels.get("grafana_dashboard") == "1" or "grafana" in name or "dashboard" in name:
-                dash_items.append({"name": name, "labels": labels, "dataKeys": sorted((cm.get("data") or {}).keys()), "data": cm.get("data") or {}})
-    _write_json(out / "grafana_dashboards/dashboards.json", {"dashboards": dash_items, "count": len(dash_items)})
-    artifacts.append({"domain": "grafana_dashboards", "path": "grafana_dashboards/dashboards.json"})
-
-    # 3. Keycloak realm (sanitized structure, zero secrets)
-    rc, stdout, _ = _kctl("-n", "infra", "get", "cm", "keycloak-theme", "keycloak-partner-theme", "-o", "json")
-    kc_cms = json.loads(stdout.decode("utf-8", "replace")).get("items", []) if rc == 0 and stdout.strip() else []
-    rc_iam, iam_out, _ = _kctl(
-        "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
-        "python3", "-c",
-        "import json,urllib.request; "
-        "req=urllib.request.Request('http://127.0.0.1:8090/v1/live/iam/groups',headers={'X-Auth-Request-Email':'export@local','X-Auth-Request-Groups':'platform-admins'}); "
-        "print(urllib.request.urlopen(req,timeout=10).read().decode())",
-    )
-    iam_groups = json.loads(iam_out.decode("utf-8", "replace")) if rc_iam == 0 and iam_out.strip() else {"available": False}
-    _write_json(out / "keycloak_realm/realm-structure.json", {
-        "sanitized": True,
-        "secretsIncluded": False,
-        "groups": iam_groups,
-        "themeConfigMaps": [(c.get("metadata") or {}).get("name") for c in kc_cms],
-    })
-    artifacts.append({"domain": "keycloak_realm", "path": "keycloak_realm/realm-structure.json"})
-
-    # Resolve CloudNativePG HA primary pod if deployed; fall back to single-node deploy/postgres
-    rc_pg_ha, pg_ha_out, _ = _kctl(
-        "-n", "infra", "get", "pod",
-        "-l", "cnpg.io/cluster=postgres-ha,role=primary",
-        "-o", "name",
-        timeout=30,
-    )
-    pg_ha_line = pg_ha_out.decode("utf-8", "replace").strip().splitlines()[0] if rc_pg_ha == 0 and pg_ha_out.strip() else ""
-    pg_target = pg_ha_line if pg_ha_line.startswith("pod/") else "deploy/postgres"
-
-    # 4. PostgreSQL dumps (real pg_dumpall streamed to gzip)
-    pg_flag = "--schema-only" if schema_only_db else "--clean --if-exists"
-    rc, pg_out, pg_err = _kctl(
-        "-n", "infra", "exec", pg_target, "-c", "postgres", "--",
-        "sh", "-c", f'pg_dumpall -U "${{POSTGRES_USER:-postgres}}" {pg_flag}',
-        timeout=180,
-    )
-    pg_path = out / "postgres_dumps/postgres-all.sql.gz"
-    if rc == 0 and pg_out:
-        _write_private_bytes(pg_path, gzip.compress(pg_out))
-    else:
-        warnings.append(f"postgres_dumps: pg_dumpall unavailable ({pg_err.decode('utf-8', 'replace')[:120]})")
-        _write_private_bytes(pg_path, gzip.compress(b"-- postgres_dumps unavailable in current environment\n"))
-    artifacts.append({"domain": "postgres_dumps", "path": "postgres_dumps/postgres-all.sql.gz"})
-
-    # 5. MongoDB dumps (real mongodump --archive --gzip; password passed via --config pipe, never argv)
-    rc, mg_out, mg_err = _kctl(
-        "-n", "infra", "exec", "deploy/mongodb", "-c", "mongodb", "--",
-        "sh", "-ceu",
-        "quoted=$(printf '%s' \"$MONGO_INITDB_ROOT_PASSWORD\" | sed \"s/'/''/g\"); "
-        "exec mongodump --config=/dev/fd/3 --username \"$MONGO_INITDB_ROOT_USERNAME\" "
-        "--authenticationDatabase admin --archive --gzip 3<<EOF 2>/dev/null\n"
-        "password: '$quoted'\n"
-        "EOF",
-        timeout=180,
-    )
-    mg_path = out / "mongodb_dumps/mongodb.archive.gz"
-    if rc == 0 and mg_out:
-        _write_private_bytes(mg_path, mg_out)
-    else:
-        warnings.append(f"mongodb_dumps: mongodump unavailable ({mg_err.decode('utf-8', 'replace')[:120]})")
-        _write_private_bytes(mg_path, gzip.compress(b""))
-    artifacts.append({"domain": "mongodb_dumps", "path": "mongodb_dumps/mongodb.archive.gz"})
-
-    # 6. Odoo database & filestore inventory
-    rc, odoo_out, _ = _kctl(
-        "-n", "infra", "exec", pg_target, "-c", "postgres", "--",
-        "sh", "-c", f'pg_dump -Fc {"--schema-only" if schema_only_db else ""} -U "${{POSTGRES_USER:-postgres}}" -d odoo',
-        timeout=180,
-    )
-    odoo_dump = out / "odoo_db_and_filestore/odoo-db.dump"
-    if rc == 0 and odoo_out:
-        _write_private_bytes(odoo_dump, odoo_out)
-    else:
-        _write_private_bytes(odoo_dump, b"PGDMP-UNAVAILABLE\n")
-        warnings.append("odoo_db_and_filestore: odoo database dump unavailable")
-    rc_pvc, odoo_pvc_raw, _ = _kctl("-n", "corp", "get", "pvc", "-o", "json")
-    odoo_pvcs = json.loads(odoo_pvc_raw.decode("utf-8", "replace")).get("items", []) if rc_pvc == 0 and odoo_pvc_raw.strip() else []
-    _write_json(out / "odoo_db_and_filestore/filestore-inventory.json", {
-        "corpPvcs": [
-            {"name": (p.get("metadata") or {}).get("name"), "volumeName": (p.get("spec") or {}).get("volumeName"), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage")}
-            for p in odoo_pvcs
-        ],
-    })
-    artifacts.append({"domain": "odoo_db_and_filestore", "path": "odoo_db_and_filestore/odoo-db.dump"})
-    artifacts.append({"domain": "odoo_db_and_filestore", "path": "odoo_db_and_filestore/filestore-inventory.json"})
-
-    # 7. Git bundles & GitLab project inventory
-    bundle_path = out / "git_bundles/swirl-cloud.bundle"
-    if bundle_path.parent.is_symlink():
-        raise ExportRunnerError(f"Refusing symlinked export subdirectory: {bundle_path.parent}")
-    bundle_path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(bundle_path.parent, 0o700)
-    if bundle_path.is_symlink():
-        raise ExportRunnerError(f"Refusing symlinked export destination: {bundle_path}")
-    rc_git, _, _ = runner(["git", "-C", str(ROOT), "bundle", "create", str(bundle_path), "HEAD"], timeout=90)
-    if rc_git != 0 or not bundle_path.is_file():
-        _write_private_bytes(bundle_path, b"git-bundle-unavailable\n")
-        warnings.append("git_bundles: local git bundle unavailable")
-    else:
-        os.chmod(bundle_path, 0o600)
-    rc_gl, gl_out, _ = _kctl(
-        "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
-        "python3", "-c",
-        "import urllib.request; "
-        "req=urllib.request.Request('http://127.0.0.1:8090/v1/live/gitlab/projects',headers={'X-Auth-Request-Email':'export@local','X-Auth-Request-Groups':'platform-admins'}); "
-        "print(urllib.request.urlopen(req,timeout=10).read().decode())",
-    )
-    gl_projects = json.loads(gl_out.decode("utf-8", "replace")) if rc_gl == 0 and gl_out.strip() else {"available": False, "projects": []}
-    _write_json(out / "git_bundles/gitlab-projects.json", gl_projects)
-    artifacts.append({"domain": "git_bundles", "path": "git_bundles/swirl-cloud.bundle"})
-    artifacts.append({"domain": "git_bundles", "path": "git_bundles/gitlab-projects.json"})
-
-    # 8. OCI registry layout / running image digest inventory
-    rc_pods, pods_raw, _ = _kctl("get", "pods", "-A", "-o", "json")
-    images: set[str] = set()
-    if rc_pods == 0 and pods_raw.strip():
-        for pod in json.loads(pods_raw.decode("utf-8", "replace")).get("items") or []:
-            for st in (pod.get("status") or {}).get("containerStatuses") or []:
-                img_id = st.get("imageID") or st.get("image") or ""
-                if img_id:
-                    images.add(img_id)
-    _write_json(out / "oci_registry_layout/running-image-digests.json", {
-        "imageCount": len(images),
-        "images": sorted(images),
-    })
-    artifacts.append({"domain": "oci_registry_layout", "path": "oci_registry_layout/running-image-digests.json"})
-
-    # 9. Object storage & Longhorn backup volumes / PVCs
-    rc_bv, bv_raw, _ = _kctl("-n", "longhorn-system", "get", "backupvolumes.longhorn.io", "-o", "json")
-    bvs = json.loads(bv_raw.decode("utf-8", "replace")).get("items", []) if rc_bv == 0 and bv_raw.strip() else []
-    rc_apvc, apvc_raw, _ = _kctl("get", "pvc", "-A", "-o", "json")
-    apvcs = json.loads(apvc_raw.decode("utf-8", "replace")).get("items", []) if rc_apvc == 0 and apvc_raw.strip() else []
-    _write_json(out / "object_storage/storage-and-backups.json", {
-        "backupVolumesCount": len(bvs),
-        "backupVolumes": [
-            {
-                "name": (b.get("metadata") or {}).get("name"),
-                "lastBackupName": (b.get("status") or {}).get("lastBackupName"),
-                "lastBackupAt": (b.get("status") or {}).get("lastBackupAt"),
-                "dataStored": (b.get("status") or {}).get("dataStored"),
-            }
-            for b in bvs
-        ],
-        "pvcCount": len(apvcs),
-        "pvcs": [
-            {
-                "namespace": (p.get("metadata") or {}).get("namespace"),
-                "name": (p.get("metadata") or {}).get("name"),
-                "volumeName": (p.get("spec") or {}).get("volumeName"),
-                "storageClass": (p.get("spec") or {}).get("storageClassName"),
-            }
-            for p in apvcs
-        ],
-    })
-    artifacts.append({"domain": "object_storage", "path": "object_storage/storage-and-backups.json"})
-
-    # 10. Compliance reports & audit store
-    rc_rep, rep_out, _ = _kctl(
-        "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
-        "python3", "-c",
-        "import json,urllib.request; "
-        "hdr={'X-Auth-Request-Email':'export@local','X-Auth-Request-Groups':'platform-admins'}; "
-        "c=json.loads(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8090/v1/compliance/live',headers=hdr),timeout=10).read()); "
-        "p=json.loads(urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8090/v1/live/backups/platform',headers=hdr),timeout=10).read()); "
-        "print(json.dumps({'compliance':c,'platformBackupProof':p}))",
-    )
-    reports = json.loads(rep_out.decode("utf-8", "replace")) if rc_rep == 0 and rep_out.strip() else {"available": False}
-    _write_json(out / "reports_and_audit_store/compliance-and-audit.json", reports)
-    artifacts.append({"domain": "reports_and_audit_store", "path": "reports_and_audit_store/compliance-and-audit.json"})
-
-    # 10b. Control-plane atomic SQLite snapshot exported as portable SQL (all 42 tables + audit_events, zero plaintext secrets)
-    rc_cp_sql, cp_sql_out, cp_sql_err = _kctl(
-        "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
-        "python3", "-m", "cloud_pg_schema", "export", "--db", "/var/lib/swirl-cloud-cp/cloud.db", "--snapshot",
-        timeout=60,
-    )
-    cp_sql_path = out / "reports_and_audit_store/control-plane-state.sql.gz"
-    if rc_cp_sql == 0 and cp_sql_out:
-        _write_private_bytes(cp_sql_path, gzip.compress(cp_sql_out))
-        artifacts.append({"domain": "reports_and_audit_store", "path": "reports_and_audit_store/control-plane-state.sql.gz"})
-    else:
-        warnings.append(f"reports_and_audit_store: control-plane SQL snapshot unavailable ({cp_sql_err.decode('utf-8', 'replace')[:120]})")
-
-    # 11. Vault KV encrypted to customer key (NEVER written as plaintext to disk!)
-    rc_es, es_raw, _ = _kctl("get", "externalsecrets.external-secrets.io", "-A", "-o", "json")
-    es_items = json.loads(es_raw.decode("utf-8", "replace")).get("items", []) if rc_es == 0 and es_raw.strip() else []
-    vault_payload = {
-        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "installation_id": installation_id,
-        "externalSecretsInventory": [
-            {
-                "namespace": (e.get("metadata") or {}).get("namespace"),
-                "name": (e.get("metadata") or {}).get("name"),
-                "targetSecret": ((e.get("spec") or {}).get("target") or {}).get("name"),
-                "vaultKeys": [
-                    (d.get("remoteRef") or {}).get("key")
-                    for d in ((e.get("spec") or {}).get("data") or [])
-                ],
-            }
-            for e in es_items
-        ],
-    }
-    vault_enc_path = out / "vault_kv_encrypted/vault-kv.json.enc"
-    _encrypt_bytes_openssl(
-        json.dumps(vault_payload, indent=2, sort_keys=True).encode("utf-8"),
-        passphrase_bytes,
-        vault_enc_path,
-    )
-    artifacts.append({
-        "domain": "vault_kv_encrypted",
-        "path": "vault_kv_encrypted/vault-kv.json.enc",
-        "encrypted_to_customer_key": True,
-    })
+    _export_platform_k8s_domains(out, _kctl, artifacts, warnings)
+    _export_database_domains(out, _kctl, schema_only_db, artifacts, warnings)
+    _export_git_oci_storage_domains(out, _kctl, runner, artifacts, warnings)
+    _export_audit_and_vault_domains(out, _kctl, installation_id, passphrase_bytes, artifacts, warnings)
 
     manifest = fem.build_export_manifest(
-        export_dir=out,
-        installation_id=installation_id,
-        artifacts=artifacts,
-        exclusions=DEFAULT_EXCLUSIONS,
-        customer_key_fingerprint=key_fp,
+        export_dir=out, installation_id=installation_id, artifacts=artifacts,
+        exclusions=DEFAULT_EXCLUSIONS, customer_key_fingerprint=key_fp,
     )
     verification = fem.verify_export_directory(out)
     return {
-        "output_dir": str(out),
-        "manifest_path": str(out / "EXPORT-MANIFEST.json"),
-        "domains_count": manifest["domains_count"],
-        "files_count": len(manifest["files"]),
+        "output_dir": str(out), "manifest_path": str(out / "EXPORT-MANIFEST.json"),
+        "domains_count": manifest["domains_count"], "files_count": len(manifest["files"]),
         "total_bytes": sum(f["bytes"] for f in manifest["files"]),
-        "customer_key_fingerprint": key_fp,
-        "verification": verification,
-        "warnings": warnings,
+        "customer_key_fingerprint": key_fp, "verification": verification, "warnings": warnings,
     }
 
 
