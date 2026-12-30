@@ -1123,6 +1123,52 @@ class PlatformMixin:
             "events": out,
         })
 
+    @staticmethod
+    def _link_topology_services(
+        services: list[dict[str, Any]],
+        dep_by_ns: dict[str, list[dict[str, Any]]],
+        ns_filter: str | None,
+        add_node,
+        add_edge,
+    ) -> dict[tuple[str, str], str]:
+        svc_ids: dict[tuple[str, str], str] = {}
+        for s in services:
+            sns, snm = str(s.get("namespace") or ""), str(s.get("name") or "")
+            if ns_filter and sns != ns_filter:
+                continue
+            sid = f"svc:{sns}/{snm}"
+            add_node(sid, "Service", sns, snm, "ready" if s.get("healthy") else "no-endpoints")
+            svc_ids[(sns, snm)] = sid
+            for d in dep_by_ns.get(sns, []):
+                dnm = str(d.get("name") or "")
+                if dnm == snm or snm.startswith(f"{dnm}-") or dnm.startswith(f"{snm}-"):
+                    add_edge(sid, f"deploy:{sns}/{dnm}", "routes-to")
+        return svc_ids
+
+    @staticmethod
+    def _link_topology_ingresses(
+        ingresses: list[dict[str, Any]],
+        svc_ids: dict[tuple[str, str], str],
+        ns_filter: str | None,
+        add_node,
+        add_edge,
+    ) -> None:
+        for ing in ingresses:
+            ins = str(ing.get("namespace") or "")
+            if ns_filter and ins != ns_filter:
+                continue
+            for route in ing.get("routes") or []:
+                host = str(route.get("host") or "")
+                snm = str(route.get("service") or "")
+                if not host:
+                    continue
+                iid = f"ingress:{ins}/{host}"
+                add_node(iid, "Ingress", ins, host, "https")
+                if snm:
+                    sid = svc_ids.get((ins, snm)) or f"svc:{ins}/{snm}"
+                    add_node(sid, "Service", ins, snm, "linked")
+                    add_edge(iid, sid, "exposes")
+
     def get_topology_graph(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Build a live Kubernetes dependency graph joining Ingresses -> Services -> Deployments/StatefulSets -> PVCs."""
         if not self.available:
@@ -1161,34 +1207,8 @@ class PlatformMixin:
             _add_node(nid, "Deployment", dns, dnm, "ready" if ok else "degraded")
             dep_by_ns.setdefault(dns, []).append(d)
 
-        svc_ids: dict[tuple[str, str], str] = {}
-        for s in svcs.get("services") or []:
-            sns, snm = str(s.get("namespace") or ""), str(s.get("name") or "")
-            if ns_filter and sns != ns_filter:
-                continue
-            sid = f"svc:{sns}/{snm}"
-            _add_node(sid, "Service", sns, snm, "ready" if s.get("healthy") else "no-endpoints")
-            svc_ids[(sns, snm)] = sid
-            for d in dep_by_ns.get(sns, []):
-                dnm = str(d.get("name") or "")
-                if dnm == snm or snm.startswith(f"{dnm}-") or dnm.startswith(f"{snm}-"):
-                    _add_edge(sid, f"deploy:{sns}/{dnm}", "routes-to")
-
-        for ing in rt.get("ingresses") or []:
-            ins = str(ing.get("namespace") or "")
-            if ns_filter and ins != ns_filter:
-                continue
-            for route in ing.get("routes") or []:
-                host = str(route.get("host") or "")
-                snm = str(route.get("service") or "")
-                if not host:
-                    continue
-                iid = f"ingress:{ins}/{host}"
-                _add_node(iid, "Ingress", ins, host, "https")
-                if snm:
-                    sid = svc_ids.get((ins, snm)) or f"svc:{ins}/{snm}"
-                    _add_node(sid, "Service", ins, snm, "linked")
-                    _add_edge(iid, sid, "exposes")
+        svc_ids = self._link_topology_services(svcs.get("services") or [], dep_by_ns, ns_filter, _add_node, _add_edge)
+        self._link_topology_ingresses(rt.get("ingresses") or [], svc_ids, ns_filter, _add_node, _add_edge)
 
         node_list = sorted(nodes.values(), key=lambda x: (x["namespace"], x["kind"], x["label"]))
         return _ok_resp({
