@@ -161,16 +161,15 @@ def _build_auth_k8s_manifests(
     return configmap, external_secret
 
 
-def compile_auth_claim(
+def _validate_auth_claim_inputs(
     *,
     org_id: str,
     app_name: str,
     namespace: str,
     keycloak_base_url: str,
     claim: dict,
-    customer_realm_name: str = "customers",
-) -> dict:
-    """Validate an application sign-in claim and emit Keycloak + Vault/K8s manifests."""
+    customer_realm_name: str,
+) -> tuple[str, str, str, list[str], list[str], bool, bool, bool, list[str]]:
     if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(app_name or "")):
         raise AuthClaimError("org_id and app_name must be lowercase DNS slugs")
     ns_clean = str(namespace or "").strip()
@@ -211,7 +210,30 @@ def compile_auth_claim(
     unknown_p = sorted(set(providers) - ALLOWED_PROVIDERS)
     if unknown_p:
         raise AuthClaimError(f"Unsupported socialProviders: {', '.join(unknown_p)}")
+    return ns_clean, kc_base, mode, redirects, web_origins, self_reg, verify_email, public_client, providers
 
+
+def compile_auth_claim(
+    *,
+    org_id: str,
+    app_name: str,
+    namespace: str,
+    keycloak_base_url: str,
+    claim: dict,
+    customer_realm_name: str = "customers",
+) -> dict:
+    """Validate an application sign-in claim and emit Keycloak + Vault/K8s manifests."""
+    (
+        ns_clean, kc_base, mode, redirects, web_origins,
+        self_reg, verify_email, public_client, providers,
+    ) = _validate_auth_claim_inputs(
+        org_id=org_id,
+        app_name=app_name,
+        namespace=namespace,
+        keycloak_base_url=keycloak_base_url,
+        claim=claim,
+        customer_realm_name=customer_realm_name,
+    )
     primary_color, logo_url, display_name = _validate_auth_branding(claim.get("branding") or {}, app_name)
 
     realm_name = customer_realm_name if mode == "customer-realm" else f"app-{org_id}-{app_name}"
