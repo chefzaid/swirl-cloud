@@ -29,6 +29,32 @@ def _finite_nonneg(value: object, label: str) -> float:
     return num
 
 
+def _validate_support_plan_entry(plan: object, seen_ids: dict[str, dict]) -> tuple[str, dict]:
+    if not isinstance(plan, dict):
+        raise SupportSlaError("Each support plan entry must be a mapping")
+    pid = str(plan.get("id", "")).strip()
+    if not pid or pid in seen_ids:
+        raise SupportSlaError(f"Missing or duplicate support plan id {pid!r}")
+    monthly_eur = _finite_nonneg(plan.get("monthlyEurPerInstallation", -1), f"Plan {pid!r} monthlyEurPerInstallation")
+    rt = plan.get("responseTimeMinutes")
+    if not isinstance(rt, dict):
+        raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes must be a mapping")
+    for sev in SEVERITIES:
+        if sev not in rt:
+            raise SupportSlaError(f"Plan {pid!r} missing responseTimeMinutes.{sev}")
+        val = rt[sev]
+        if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val <= 0):
+            raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes.{sev} must be a positive integer or null")
+    # Paid plans must define monotonic SLA response targets (P1 <= P2 <= P3 <= P4)
+    if monthly_eur > 0:
+        vals = [rt[s] for s in SEVERITIES]
+        if any(v is None for v in vals):
+            raise SupportSlaError(f"Paid plan {pid!r} must define concrete targets for P1-P4")
+        if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
+            raise SupportSlaError(f"Plan {pid!r} response targets must be non-decreasing P1<=P2<=P3<=P4")
+    return pid, plan
+
+
 def load_and_validate_support_plans(path: pathlib.Path | None = None) -> dict[str, dict]:
     p = pathlib.Path(path) if path is not None else DEFAULT_PLANS_PATH
     if p.is_symlink():
@@ -45,29 +71,8 @@ def load_and_validate_support_plans(path: pathlib.Path | None = None) -> dict[st
 
     out: dict[str, dict] = {}
     for plan in plans:
-        if not isinstance(plan, dict):
-            raise SupportSlaError("Each support plan entry must be a mapping")
-        pid = str(plan.get("id", "")).strip()
-        if not pid or pid in out:
-            raise SupportSlaError(f"Missing or duplicate support plan id {pid!r}")
-        monthly_eur = _finite_nonneg(plan.get("monthlyEurPerInstallation", -1), f"Plan {pid!r} monthlyEurPerInstallation")
-        rt = plan.get("responseTimeMinutes")
-        if not isinstance(rt, dict):
-            raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes must be a mapping")
-        for sev in SEVERITIES:
-            if sev not in rt:
-                raise SupportSlaError(f"Plan {pid!r} missing responseTimeMinutes.{sev}")
-            val = rt[sev]
-            if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val <= 0):
-                raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes.{sev} must be a positive integer or null")
-        # Paid plans must define monotonic SLA response targets (P1 <= P2 <= P3 <= P4)
-        if monthly_eur > 0:
-            vals = [rt[s] for s in SEVERITIES]
-            if any(v is None for v in vals):
-                raise SupportSlaError(f"Paid plan {pid!r} must define concrete targets for P1-P4")
-            if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
-                raise SupportSlaError(f"Plan {pid!r} response targets must be non-decreasing P1<=P2<=P3<=P4")
-        out[pid] = plan
+        pid, validated_plan = _validate_support_plan_entry(plan, out)
+        out[pid] = validated_plan
     return out
 
 
