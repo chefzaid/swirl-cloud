@@ -1,11 +1,44 @@
+function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
+  const missing = (drift && drift.missing_in_driver) || [];
+  const orphaned = (drift && drift.orphaned_in_driver) || [];
+  slot.appendChild(cardBox(el("div", { class: "card-header" },
+    el("h3", { class: "card-title" },
+      el("span", { text: "Scheduled Control-Plane Drift Sweep" }),
+      statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
+    ),
+    el("span", { class: "mono", style: "font-size:12px;color:var(--muted)", text: `driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}` }),
+  ), el("div", { class: "kpi-grid", style: "margin-top:8px" },
+    kpiCard("Sync State", !drift || !drift.available ? "N/A" : (drift.in_sync ? "In Sync" : "Drift"), "5-minute background sweep"),
+    kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
+    kpiCard("Orphaned in Driver", String(orphaned.length), orphaned.length ? orphaned.slice(0, 3).join(", ") : "Zero unowned cluster objects"),
+  )));
+  const reasonIn = el("input", { type: "text", value: freeze.reason || "scheduled release freeze", placeholder: "Freeze reason" });
+  slot.appendChild(cardBox(el("div", { class: "card-header" },
+    el("h3", { class: "card-title" }, el("span", { text: "Production Release Freeze" }), statusPill(freeze.frozen ? "frozen" : "open")),
+    el("button", {
+      class: `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`,
+      type: "button",
+      text: freeze.frozen ? "Lift Prod Freeze" : "Enable Prod Freeze",
+      onclick: async () => {
+        try {
+          await apiRequest("PUT", `${scopeBase()}/freeze`, { env: "prod", frozen: !freeze.frozen, reason: reasonIn.value.trim() || "operator freeze" });
+          toast(!freeze.frozen ? "Prod release freeze ENABLED" : "Prod release freeze lifted", "warn");
+          await refreshCoreData();
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      },
+    }),
+  ), formField("Freeze Reason", reasonIn)));
+}
+
 async function renderApprovals(container) {
   container.appendChild(pageHeader(t("navApprovals"), t("approvalsDesc"), "approvals", [
     btnSm("Run Drift Check", async () => {
-        try {
-          const d = await apiRequest("POST", `${scopeBase()}/drift`, {});
-          toast(d.in_sync ? "Control plane & driver are 100% in sync" : `Drift detected: missing=${d.missing_in_driver.length}, orphaned=${d.orphaned_in_driver.length}`, d.in_sync ? "ok" : "warn");
-        } catch (e) { toast(e.message, "err"); }
-      }),
+      try {
+        const d = await apiRequest("POST", `${scopeBase()}/drift`, {});
+        toast(d.in_sync ? "Control plane & driver are 100% in sync" : `Drift detected: missing=${d.missing_in_driver.length}, orphaned=${d.orphaned_in_driver.length}`, d.in_sync ? "ok" : "warn");
+      } catch (e) { toast(e.message, "err"); }
+    }),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -16,36 +49,7 @@ async function renderApprovals(container) {
       apiGet("/drift/status").catch(() => ({ available: false })),
     ]);
     slot.textContent = "";
-    const missing = (drift && drift.missing_in_driver) || [];
-    const orphaned = (drift && drift.orphaned_in_driver) || [];
-    slot.appendChild(cardBox(el("div", { class: "card-header" },
-        el("h3", { class: "card-title" },
-          el("span", { text: "Scheduled Control-Plane Drift Sweep" }),
-          statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
-        ),
-        el("span", { class: "mono", style: "font-size:12px;color:var(--muted)", text: `driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}` }),
-      ), el("div", { class: "kpi-grid", style: "margin-top:8px" },
-        kpiCard("Sync State", !drift || !drift.available ? "N/A" : (drift.in_sync ? "In Sync" : "Drift"), "5-minute background sweep"),
-        kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
-        kpiCard("Orphaned in Driver", String(orphaned.length), orphaned.length ? orphaned.slice(0, 3).join(", ") : "Zero unowned cluster objects"),
-      )));
-    const reasonIn = el("input", { type: "text", value: freeze.reason || "scheduled release freeze", placeholder: "Freeze reason" });
-    slot.appendChild(cardBox(el("div", { class: "card-header" },
-        el("h3", { class: "card-title" }, el("span", { text: "Production Release Freeze" }), statusPill(freeze.frozen ? "frozen" : "open")),
-        el("button", {
-          class: `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`,
-          type: "button",
-          text: freeze.frozen ? "Lift Prod Freeze" : "Enable Prod Freeze",
-          onclick: async () => {
-            try {
-              await apiRequest("PUT", `${scopeBase()}/freeze`, { env: "prod", frozen: !freeze.frozen, reason: reasonIn.value.trim() || "operator freeze" });
-              toast(!freeze.frozen ? "Prod release freeze ENABLED" : "Prod release freeze lifted", "warn");
-              await refreshCoreData();
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          },
-        }),
-      ), formField("Freeze Reason", reasonIn)));
+    _renderApprovalsDriftAndFreezeCards(slot, drift, freeze);
 
     const items = appr.items || [];
     const apprCard = cardBox(cardHeader(`Dual-Approval Order Inbox (${items.length})`));
@@ -607,6 +611,21 @@ function _consumeMarkdownTable(wrap, lines, startIdx, currentSection) {
   return i;
 }
 
+function _consumeMarkdownList(wrap, lines, startIdx, currentSection, ordered) {
+  const listEl = el(ordered ? "ol" : "ul");
+  let i = startIdx;
+  const matches = ordered
+    ? (l) => /^\d+\.\s+/.test(l)
+    : (l) => l.startsWith("- ") || l.startsWith("* ");
+  while (i < lines.length && matches(lines[i])) {
+    const text = ordered ? lines[i].replace(/^\d+\.\s+/, "") : lines[i].slice(2);
+    listEl.appendChild(el("li", null, renderInlineMarkdown(text, currentSection)));
+    i += 1;
+  }
+  wrap.appendChild(listEl);
+  return i;
+}
+
 function renderSafeMarkdown(md, currentSection = "") {
   const wrap = el("div", { class: "docs-article" });
   const lines = String(md || "").split("\n");
@@ -654,21 +673,11 @@ function renderSafeMarkdown(md, currentSection = "") {
       continue;
     }
     if (line.startsWith("- ") || line.startsWith("* ")) {
-      const ul = el("ul");
-      while (i < lines.length && (lines[i].startsWith("- ") || lines[i].startsWith("* "))) {
-        ul.appendChild(el("li", null, renderInlineMarkdown(lines[i].slice(2), currentSection)));
-        i += 1;
-      }
-      wrap.appendChild(ul);
+      i = _consumeMarkdownList(wrap, lines, i, currentSection, false);
       continue;
     }
     if (/^\d+\.\s+/.test(line)) {
-      const ol = el("ol");
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
-        ol.appendChild(el("li", null, renderInlineMarkdown(lines[i].replace(/^\d+\.\s+/, ""), currentSection)));
-        i += 1;
-      }
-      wrap.appendChild(ol);
+      i = _consumeMarkdownList(wrap, lines, i, currentSection, true);
       continue;
     }
     if (line.trim()) {
