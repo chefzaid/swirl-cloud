@@ -512,12 +512,9 @@ class SecurityMixin:
 
     def audit_namespace_pss_labels(self) -> dict[str, Any]:
         """Audit Kubernetes Namespace Pod Security Standards (PSS) enforce/audit/warn labels."""
-        if not self.available:
-            return {"available": False, "summary": {}, "namespaces": []}
-        try:
-            raw = self._request("GET", "/api/v1/namespaces")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "namespaces": []}
+        raw, err = self._fetch_k8s_raw("/api/v1/namespaces", reason="", error_key="error", summary={}, namespaces=[])
+        if err is not None:
+            return err
         rows = []
         restricted_cnt = baseline_cnt = privileged_cnt = unlabeled_cnt = 0
         for item in (raw.get("items") or []):
