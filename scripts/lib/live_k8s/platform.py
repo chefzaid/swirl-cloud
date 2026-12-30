@@ -2786,13 +2786,10 @@ class PlatformMixin:
 
     def audit_namespaces_health(self) -> dict[str, Any]:
         """Audit cluster namespaces for lifecycle phase, Terminating hangs, PSS labels, and pod density."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
-        try:
-            ns_raw = self._request("GET", "/api/v1/namespaces")
-            pods_raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/namespaces", "/api/v1/pods", summary={}, namespaces=[])
+        if err is not None:
+            return err
+        ns_raw, pods_raw = payloads
         pod_counts: dict[str, int] = {}
         for p in (pods_raw.get("items") or []):
             pns = str((p.get("metadata") or {}).get("namespace") or "")
@@ -2829,13 +2826,10 @@ class PlatformMixin:
 
     def audit_priority_classes(self) -> dict[str, Any]:
         """Audit PriorityClasses and running Pod priority protection across critical namespaces."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "priorityClasses": [], "byNamespace": []}
-        try:
-            pcs_raw = self._request("GET", "/apis/scheduling.k8s.io/v1/priorityclasses")
-            pods_raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "priorityClasses": [], "byNamespace": []}
+        payloads, err = self._fetch_k8s_multi("/apis/scheduling.k8s.io/v1/priorityclasses", "/api/v1/pods", summary={}, priorityClasses=[], byNamespace=[])
+        if err is not None:
+            return err
+        pcs_raw, pods_raw = payloads
         pcs = [
             {
                 "name": str((p.get("metadata") or {}).get("name") or ""),
@@ -2877,13 +2871,10 @@ class PlatformMixin:
 
     def audit_limitranges_coverage(self) -> dict[str, Any]:
         """Audit cluster namespaces for LimitRange default container CPU/memory guardrails."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "limitRanges": [], "uncoveredNamespaces": []}
-        try:
-            lr_raw = self._request("GET", "/api/v1/limitranges")
-            ns_raw = self._request("GET", "/api/v1/namespaces")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "limitRanges": [], "uncoveredNamespaces": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/limitranges", "/api/v1/namespaces", summary={}, limitRanges=[], uncoveredNamespaces=[])
+        if err is not None:
+            return err
+        lr_raw, ns_raw = payloads
         covered_ns: set[str] = set()
         rows: list[dict[str, Any]] = []
         for lr in (lr_raw.get("items") or []):
@@ -2963,13 +2954,10 @@ class PlatformMixin:
 
     def audit_node_share(self) -> dict[str, Any]:
         """Identify top pods consuming the largest share of cluster allocatable CPU & Memory requests."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "topPods": []}
-        try:
-            nodes_raw = self._request("GET", "/api/v1/nodes")
-            pods_raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "topPods": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/nodes", "/api/v1/pods", summary={}, topPods=[])
+        if err is not None:
+            return err
+        nodes_raw, pods_raw = payloads
         alloc_cpu = sum(self._parse_cpu_cores(((n.get("status") or {}).get("allocatable") or {}).get("cpu") or "0") for n in (nodes_raw.get("items") or []))
         alloc_mem = sum(self._parse_mem_gib(((n.get("status") or {}).get("allocatable") or {}).get("memory") or "0") for n in (nodes_raw.get("items") or []))
         rows: list[dict[str, Any]] = []
@@ -3043,13 +3031,10 @@ class PlatformMixin:
 
     def audit_netpol_matrix(self) -> dict[str, Any]:
         """Build per-namespace zero-trust NetworkPolicy Ingress & Egress enforcement matrix."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
-        try:
-            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-            ns_raw = self._request("GET", "/api/v1/namespaces")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/networkpolicies", "/api/v1/namespaces", summary={}, namespaces=[])
+        if err is not None:
+            return err
+        np_raw, ns_raw = payloads
         by_ns: dict[str, dict[str, Any]] = {}
         for n in (ns_raw.get("items") or []):
             name = str((n.get("metadata") or {}).get("name") or "")
@@ -3168,15 +3153,10 @@ class PlatformMixin:
 
     def audit_ns_topology(self) -> dict[str, Any]:
         """Build per-namespace connectivity summary fusing Running Pods, Services, Ingresses, and NetworkPolicies."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
-        try:
-            pods_r = self._request("GET", "/api/v1/pods")
-            svcs_r = self._request("GET", "/api/v1/services")
-            ings_r = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-            nps_r = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/pods", "/api/v1/services", "/apis/networking.k8s.io/v1/ingresses", "/apis/networking.k8s.io/v1/networkpolicies", summary={}, namespaces=[])
+        if err is not None:
+            return err
+        pods_r, svcs_r, ings_r, nps_r = payloads
         m: dict[str, dict[str, Any]] = {}
         def _slot(ns: str) -> dict[str, Any]:
             return m.setdefault(ns, {"namespace": ns, "runningPods": 0, "services": 0, "ingresses": 0, "networkPolicies": 0})
@@ -3665,14 +3645,10 @@ class PlatformMixin:
 
     def audit_namespace_quotas_limitranges(self) -> dict[str, Any]:
         """Map every readable namespace to its ResourceQuota and LimitRange guardrail counts."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
-        try:
-            ns_raw = self._request("GET", "/api/v1/namespaces")
-            rq_raw = self._request("GET", "/api/v1/resourcequotas")
-            lr_raw = self._request("GET", "/api/v1/limitranges")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        payloads, err = self._fetch_k8s_multi("/api/v1/namespaces", "/api/v1/resourcequotas", "/api/v1/limitranges", summary={}, namespaces=[])
+        if err is not None:
+            return err
+        ns_raw, rq_raw, lr_raw = payloads
         rq_c: dict[str, int] = {}
         for x in (rq_raw.get("items") or []):
             ns = str((x.get("metadata") or {}).get("namespace") or "")
