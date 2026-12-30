@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
 
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
 _PULLED_IMAGE_RE = re.compile(r'image "([^"]+)"')
@@ -649,13 +649,8 @@ class WorkloadAuditsMixin:
         now_dt = dt.datetime.now(dt.timezone.utc)
         findings = []
         tot_c = pinned_always = mutable_ifnot = stale_30d = 0
-        for pod in (raw.get("items") or []):
+        for ns, pod in _iter_active_readable_pods(raw):
             meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
             pname = str(meta.get("name") or "")
             cts = str(meta.get("creationTimestamp") or "")
             parsed_cts = _parse_iso_dt(cts)
@@ -1008,14 +1003,8 @@ class WorkloadAuditsMixin:
         raw = self._request("GET", "/api/v1/pods")
         all_ports = []
         host_ports = []
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, pod in _iter_active_readable_pods(raw):
+            pname = str((pod.get("metadata") or {}).get("name") or "")
             for c in ((pod.get("spec") or {}).get("containers") or []):
                 cname = str(c.get("name") or "")
                 for p in (c.get("ports") or []):
