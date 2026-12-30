@@ -35,9 +35,14 @@ configure_sshd() {
   # a client that has none (an SFTP panel, an older terminal), at the cost of
   # classical key exchange for that client. Unset, a rerun keeps the server's
   # current choice, so it never locks out a client that works today.
+  local current_ssh_cfg=""
   local fallback="${SSH_CLASSICAL_KEX_FALLBACK:-}"
+  local ca_keys="${SSH_TRUSTED_USER_CA_KEYS_FILE:-}"
+  if [[ -z "$fallback" || -z "$ca_keys" ]]; then
+    current_ssh_cfg="$(sudo cat "$config_path" 2>/dev/null || true)"
+  fi
   if [[ -z "$fallback" ]]; then
-    if sudo cat "$config_path" 2>/dev/null | grep -Eq '^KexAlgorithms .*curve25519-sha256'; then fallback=true; else fallback=false; fi
+    if grep -Eq '^KexAlgorithms .*curve25519-sha256' <<< "$current_ssh_cfg"; then fallback=true; else fallback=false; fi
   fi
   [[ "$fallback" =~ ^(true|false)$ ]] || err "SSH_CLASSICAL_KEX_FALLBACK must be true or false"
   if [[ "$fallback" == true ]]; then kex+=",curve25519-sha256,curve25519-sha256@libssh.org"; fi
@@ -45,9 +50,8 @@ configure_sshd() {
   # Opt-in Vault SSH User CA trust (TODO §46): unset keeps any existing CA line
   # on reruns; "none" removes it; an absolute path validates and enables
   # TrustedUserCAKeys + LogLevel VERBOSE (so every certificate Key ID is logged).
-  local ca_keys="${SSH_TRUSTED_USER_CA_KEYS_FILE:-}"
   if [[ -z "$ca_keys" ]]; then
-    ca_keys="$(sudo cat "$config_path" 2>/dev/null | sed -n 's/^TrustedUserCAKeys //p' | head -n 1 || true)"
+    ca_keys="$(sed -n '/^TrustedUserCAKeys /{s/^TrustedUserCAKeys //p;q;}' <<< "$current_ssh_cfg")"
   elif [[ "$ca_keys" == "none" ]]; then
     ca_keys=""
   fi
@@ -412,7 +416,10 @@ EOF
 remove_legacy_rkhunter() {
   local removed_units=false
   local unit_file
-  if systemctl list-unit-files swirl-cloud-rkhunter.timer swirl-cloud-rkhunter.service --no-legend 2>/dev/null | grep -q swirl-cloud-rkhunter; then
+  local rkhunter_units
+  local rkhunter_status
+  rkhunter_units="$(systemctl list-unit-files swirl-cloud-rkhunter.timer swirl-cloud-rkhunter.service --no-legend 2>/dev/null || true)"
+  if grep -q swirl-cloud-rkhunter <<< "$rkhunter_units"; then
     sudo systemctl disable --now swirl-cloud-rkhunter.timer swirl-cloud-rkhunter.service >/dev/null 2>&1 || true
   fi
   for unit_file in /etc/systemd/system/swirl-cloud-rkhunter.timer /etc/systemd/system/swirl-cloud-rkhunter.service; do
@@ -428,7 +435,8 @@ remove_legacy_rkhunter() {
     /usr/local/sbin/swirl-cloud-rkhunter-weekly \
     /etc/rkhunter.conf.local \
     /var/lib/node_exporter/textfile_collector/swirl_cloud_rkhunter.prom
-  if dpkg -s rkhunter >/dev/null 2>&1 || dpkg-query -W -f='${Status}\n' rkhunter 2>/dev/null | grep -q 'config-files'; then
+  rkhunter_status="$(dpkg-query -W -f='${Status}\n' rkhunter 2>/dev/null || true)"
+  if dpkg -s rkhunter >/dev/null 2>&1 || grep -q 'config-files' <<< "$rkhunter_status"; then
     sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq rkhunter >/dev/null
   fi
   sudo rm -rf /var/lib/rkhunter /var/log/rkhunter.log /var/log/rkhunter.log.*
@@ -926,7 +934,9 @@ disable_unused_rpcbind() {
     return 0
   fi
 
-  if systemctl list-unit-files rpcbind.service rpcbind.socket --no-legend 2>/dev/null | grep -q rpcbind; then
+  local rpcbind_units
+  rpcbind_units="$(systemctl list-unit-files rpcbind.service rpcbind.socket --no-legend 2>/dev/null || true)"
+  if grep -q rpcbind <<< "$rpcbind_units"; then
     sudo systemctl disable --now rpcbind.socket rpcbind.service >/dev/null 2>&1 || true
   fi
 }

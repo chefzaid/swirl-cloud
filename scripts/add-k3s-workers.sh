@@ -623,7 +623,11 @@ info "Reconciling K3s private networking on $CONTROL_PLANE_IP via $CONTROL_PLANE
     --private-interface "$CONTROL_PLANE_CLUSTER_INTERFACE" \
     --restart
 
-if command -v ufw >/dev/null 2>&1 && "${LOCAL_SUDO[@]}" ufw status | grep -q '^Status: active'; then
+ufw_status=""
+if command -v ufw >/dev/null 2>&1; then
+    ufw_status="$("${LOCAL_SUDO[@]}" ufw status 2>/dev/null || true)"
+fi
+if grep -q '^Status: active' <<< "$ufw_status"; then
     [[ -n "$NODE_NETWORK_CIDR" ]] || error "UFW is active on the control plane. Provide --node-network-cidr to open only the trusted private network."
     info "Allowing K3s node traffic from $NODE_NETWORK_CIDR on the control plane..."
     "${LOCAL_SUDO[@]}" sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw
