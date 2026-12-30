@@ -33,7 +33,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 load5 = _hi("avg(node_load5)")
                 load15 = _hi("avg(node_load15)")
                 cc = _hi('count(node_cpu_seconds_total{mode="idle"})')
-                cpu_cores = int(round(cc)) if cc is not None else None
+                cpu_cores = opt_int(cc)
                 mem_b = _hi("sum(node_memory_MemTotal_bytes)")
                 ram_gib = round(mem_b / (1024 ** 3), 1) if mem_b is not None else None
                 un_rows = _query_prom_instant("node_uname_info") or []
@@ -49,9 +49,9 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "kernelRelease": uname_rel,
                 "cpuCores": cpu_cores,
                 "ramTotalGiB": ram_gib,
-                "load1": round(load1, 2) if load1 is not None else None,
-                "load5": round(load5, 2) if load5 is not None else None,
-                "load15": round(load15, 2) if load15 is not None else None,
+                "load1": opt_round(load1, 2),
+                "load5": opt_round(load5, 2),
+                "load15": opt_round(load15, 2),
             },
             "nodes": nodes_hi,
         })
@@ -133,7 +133,7 @@ def _prom_host_maintenance(ctx, parsed):
             "restoreDrillLastSuccessAt": _fmt_epoch_iso(rc_ts),
             "restoreDrillAgeDays": round((now_ts - rc_ts) / 86400.0, 1) if (rc_ts and rc_ts > 0) else None,
             "restoreDrillDatabase": rc_db,
-            "restoreDrillDurationSeconds": round(rc_dur, 1) if rc_dur is not None else None,
+            "restoreDrillDurationSeconds": opt_round(rc_dur, 1),
         },
         "mailRelay": {
             "up": bool(mail_up is not None and mail_up >= 1.0),
@@ -332,31 +332,30 @@ def _prom_host_memory_breakdown(ctx, parsed):
     }
 
 
-def _prom_host_security(ctx, parsed):
+def _build_host_security_checks(ctx) -> list[dict]:
     _hs_q = ctx.prom_scalar
-
     lynis = _hs_q("swirl_cloud_lynis_hardening_index")
     smart = _hs_q("swirl_cloud_smart_healthy")
     sec_upd = _hs_q("swirl_cloud_security_updates_pending")
     aide_chg = _hs_q("sum(swirl_cloud_aide_entries)")
     mail_up = _hs_q("swirl_cloud_mail_relay_up")
     reboot_req = _hs_q("swirl_cloud_reboot_required or node_reboot_required")
-    checks = [
-        {"id": "lynis", "name": "Lynis CIS Host Hardening Index", "value": f"{int(round(lynis))}/100" if lynis is not None else "n/a", "status": "pass" if (lynis is None or lynis >= 75) else "warn"},
+    return [
+        {"id": "lynis", "name": "Lynis CIS Host Hardening Index", "value": f"{opt_int(lynis)}/100" if lynis is not None else "n/a", "status": "pass" if (lynis is None or lynis >= 75) else "warn"},
         {"id": "smart", "name": "Bare-Metal NVMe/SSD SMART Health", "value": "Healthy" if (smart is None or smart >= 1) else "ALERT", "status": "pass" if (smart is None or smart >= 1) else "fail"},
-        {"id": "updates", "name": "Pending OS Security Updates", "value": str(int(round(sec_upd))) if sec_upd is not None else "0", "status": "pass" if (sec_upd is None or sec_upd == 0) else ("warn" if sec_upd <= 5 else "fail")},
-        {"id": "aide", "name": "AIDE File-Integrity Changed Entries", "value": str(int(round(aide_chg))) if aide_chg is not None else "0", "status": "pass" if (aide_chg is None or aide_chg == 0) else "warn"},
+        {"id": "updates", "name": "Pending OS Security Updates", "value": str(opt_int(sec_upd)) if sec_upd is not None else "0", "status": "pass" if (sec_upd is None or sec_upd == 0) else ("warn" if sec_upd <= 5 else "fail")},
+        {"id": "aide", "name": "AIDE File-Integrity Changed Entries", "value": str(opt_int(aide_chg)) if aide_chg is not None else "0", "status": "pass" if (aide_chg is None or aide_chg == 0) else "warn"},
         {"id": "mail", "name": "Host Postfix Alert Mail Relay", "value": "UP" if (mail_up is None or mail_up >= 1) else "DOWN", "status": "pass" if (mail_up is None or mail_up >= 1) else "warn"},
         {"id": "reboot", "name": "Pending Kernel Reboot Required", "value": "Yes" if (reboot_req is not None and reboot_req >= 1) else "No", "status": "warn" if (reboot_req is not None and reboot_req >= 1) else "pass"},
     ]
-    score = 100
-    for c in checks:
-        if c["status"] == "fail":
-            score -= 25
-        elif c["status"] == "warn":
-            score -= 10
+
+
+def _prom_host_security(ctx, parsed):
+    checks = _build_host_security_checks(ctx)
+    penalties = {"fail": 25, "warn": 10}
+    score = max(0, 100 - sum(penalties.get(c["status"], 0) for c in checks))
     return {
-        "score": max(0, score),
+        "score": score,
         "summary": {
             "passed": sum(1 for c in checks if c["status"] == "pass"),
             "warned": sum(1 for c in checks if c["status"] == "warn"),
@@ -3075,7 +3074,7 @@ def _prom_host_time_sync(ctx, parsed):
     boot = _ts_v("min(node_boot_time_seconds)")
     now_t = _ts_v("max(node_time_seconds)") or time.time()
     up_days = round(max(0.0, (now_t - boot) / 86400.0), 2) if boot else None
-    off_ms = round(off_s * 1000.0, 3) if off_s is not None else None
+    off_ms = opt_round(off_s, 3, scale=1000.0)
     is_ok = (synced is None or synced >= 1.0) and (off_ms is None or off_ms < 50.0)
     return {
         "status": "synchronized" if is_ok else "drift-warning",
