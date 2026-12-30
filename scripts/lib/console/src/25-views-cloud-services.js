@@ -630,6 +630,19 @@ function _consumeMarkdownList(wrap, lines, startIdx, currentSection, ordered) {
   return i;
 }
 
+function _consumeMarkdownBlockquote(wrap, lines, startIdx, currentSection) {
+  let i = startIdx;
+  const qLines = [];
+  while (i < lines.length && lines[i].startsWith("> ")) {
+    qLines.push(lines[i].slice(2));
+    i += 1;
+  }
+  const bq = el("blockquote", { class: "doc-quote" });
+  bq.appendChild(renderInlineMarkdown(qLines.join(" "), currentSection));
+  wrap.appendChild(bq);
+  return i;
+}
+
 function renderSafeMarkdown(md, currentSection = "") {
   const wrap = el("div", { class: "docs-article" });
   const lines = String(md || "").split("\n");
@@ -653,14 +666,7 @@ function renderSafeMarkdown(md, currentSection = "") {
       continue;
     }
     if (line.startsWith("> ")) {
-      const qLines = [];
-      while (i < lines.length && lines[i].startsWith("> ")) {
-        qLines.push(lines[i].slice(2));
-        i += 1;
-      }
-      const bq = el("blockquote", { class: "doc-quote" });
-      bq.appendChild(renderInlineMarkdown(qLines.join(" "), currentSection));
-      wrap.appendChild(bq);
+      i = _consumeMarkdownBlockquote(wrap, lines, i, currentSection);
       continue;
     }
     const imgMatch = line.trim().match(/^<img\s+[^>]*alt="([^"]+)"[^>]*\/?>$/i);
