@@ -704,16 +704,28 @@ def _build_resource_spec(args, kind):
     return spec
 
 
+def _parse_opt_rate_float(raw_val: str):
+    cleaned = raw_val.strip()
+    return None if cleaned.lower() in ("", "null", "none") else float(cleaned)
+
+
+def _parse_rate_card_prices(price_items):
+    prices = []
+    for item in price_items:
+        if "=" not in item or "/" not in item.split("=", 1)[0]:
+            raise ValueError(f"--price entry {item!r} must be CATEGORY/SIZE=VALUE")
+        lhs, v = item.split("=", 1)
+        cat, name = lhs.split("/", 1)
+        prices.append({"category": cat.strip(), "name": name.strip(), "monthlyEur": _parse_opt_rate_float(v)})
+    return prices
+
+
 def _build_rate_card_payload(args):
     if args.from_json:
         raw = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("--from-json must contain a JSON object")
-        body = {"replace": True}
-        for k in ("currency", "metering", "prices"):
-            if k in raw:
-                body[k] = raw[k]
-        return body
+        return {"replace": True, **{k: raw[k] for k in ("currency", "metering", "prices") if k in raw}}
     body = {}
     if args.currency:
         body["currency"] = args.currency
@@ -723,21 +735,10 @@ def _build_rate_card_payload(args):
             if "=" not in item:
                 raise ValueError(f"--metering entry {item!r} must be KEY=VALUE")
             k, v = item.split("=", 1)
-            metering[k.strip()] = None if v.strip().lower() in ("", "null", "none") else float(v.strip())
+            metering[k.strip()] = _parse_opt_rate_float(v)
         body["metering"] = metering
     if args.price:
-        prices = []
-        for item in args.price:
-            if "=" not in item or "/" not in item.split("=", 1)[0]:
-                raise ValueError(f"--price entry {item!r} must be CATEGORY/SIZE=VALUE")
-            lhs, v = item.split("=", 1)
-            cat, name = lhs.split("/", 1)
-            prices.append({
-                "category": cat.strip(),
-                "name": name.strip(),
-                "monthlyEur": None if v.strip().lower() in ("", "null", "none") else float(v.strip()),
-            })
-        body["prices"] = prices
+        body["prices"] = _parse_rate_card_prices(args.price)
     return body
 
 
