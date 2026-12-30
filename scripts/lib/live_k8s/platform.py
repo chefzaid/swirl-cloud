@@ -2418,30 +2418,22 @@ class PlatformMixin:
             return {"available": False, "summary": {}, "workloads": []}
         rows = []
         with_prestop = short_grace = 0
-        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
-            try:
-                raw = self._request("GET", ep)
-            except LiveK8sError:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
-                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
-                grace = int(pspec.get("terminationGracePeriodSeconds") if pspec.get("terminationGracePeriodSeconds") is not None else 30)
-                has_ps = any(bool((c.get("lifecycle") or {}).get("preStop")) for c in (pspec.get("containers") or []))
-                if has_ps:
-                    with_prestop += 1
-                if grace < 15:
-                    short_grace += 1
-                rows.append({
-                    "namespace": ns,
-                    "kind": kind_lbl,
-                    "name": str(meta.get("name") or ""),
-                    "terminationGracePeriodSeconds": grace,
-                    "hasPreStopHook": has_ps,
-                })
+        for kind_lbl, ns, item in self._iter_apps_workloads():
+            meta = item.get("metadata") or {}
+            pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+            grace = int(pspec.get("terminationGracePeriodSeconds") if pspec.get("terminationGracePeriodSeconds") is not None else 30)
+            has_ps = any(bool((c.get("lifecycle") or {}).get("preStop")) for c in (pspec.get("containers") or []))
+            if has_ps:
+                with_prestop += 1
+            if grace < 15:
+                short_grace += 1
+            rows.append({
+                "namespace": ns,
+                "kind": kind_lbl,
+                "name": str(meta.get("name") or ""),
+                "terminationGracePeriodSeconds": grace,
+                "hasPreStopHook": has_ps,
+            })
         rows.sort(key=lambda x: (x["hasPreStopHook"], x["terminationGracePeriodSeconds"], x["namespace"], x["name"]))
         tot = len(rows)
         return _ok_resp({
@@ -2509,39 +2501,31 @@ class PlatformMixin:
             return {"available": False, "summary": {}, "workloads": []}
         rows = []
         ha_rep = spread_cnt = probe_cnt = 0
-        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
-            try:
-                raw = self._request("GET", ep)
-            except LiveK8sError:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in READABLE_NAMESPACES:
-                    continue
-                spec = item.get("spec") or {}
-                reps = int(spec.get("replicas") or 0)
-                pspec = ((spec.get("template") or {}).get("spec") or {})
-                aff = pspec.get("affinity") or {}
-                has_spread = bool(pspec.get("topologySpreadConstraints") or aff.get("podAntiAffinity"))
-                has_probe = any(bool(c.get("readinessProbe")) for c in (pspec.get("containers") or []))
-                is_ha = reps >= 2
-                if is_ha:
-                    ha_rep += 1
-                if has_spread:
-                    spread_cnt += 1
-                if has_probe:
-                    probe_cnt += 1
-                score = (40 if is_ha else 0) + (30 if has_probe else 0) + (30 if has_spread else 0)
-                rows.append({
-                    "namespace": ns,
-                    "kind": kind_lbl,
-                    "name": str(meta.get("name") or ""),
-                    "replicas": reps,
-                    "hasReadinessProbe": has_probe,
-                    "hasAntiAffinityOrSpread": has_spread,
-                    "haScore": score,
-                })
+        for kind_lbl, ns, item in self._iter_apps_workloads():
+            meta = item.get("metadata") or {}
+            spec = item.get("spec") or {}
+            reps = int(spec.get("replicas") or 0)
+            pspec = ((spec.get("template") or {}).get("spec") or {})
+            aff = pspec.get("affinity") or {}
+            has_spread = bool(pspec.get("topologySpreadConstraints") or aff.get("podAntiAffinity"))
+            has_probe = any(bool(c.get("readinessProbe")) for c in (pspec.get("containers") or []))
+            is_ha = reps >= 2
+            if is_ha:
+                ha_rep += 1
+            if has_spread:
+                spread_cnt += 1
+            if has_probe:
+                probe_cnt += 1
+            score = (40 if is_ha else 0) + (30 if has_probe else 0) + (30 if has_spread else 0)
+            rows.append({
+                "namespace": ns,
+                "kind": kind_lbl,
+                "name": str(meta.get("name") or ""),
+                "replicas": reps,
+                "hasReadinessProbe": has_probe,
+                "hasAntiAffinityOrSpread": has_spread,
+                "haScore": score,
+            })
         rows.sort(key=lambda x: (-x["haScore"], x["namespace"], x["name"]))
         tot = len(rows)
         return _ok_resp({
@@ -2700,37 +2684,31 @@ class PlatformMixin:
             return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
         scanned = with_startup = aggressive = 0
         findings: list[dict[str, Any]] = []
-        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
-            try:
-                raw = self._request("GET", ep)
-            except Exception:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                name = str(meta.get("name") or "")
-                cs = (((item.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
-                for c in cs:
-                    scanned += 1
-                    sp = c.get("startupProbe")
-                    lp = c.get("livenessProbe")
-                    if sp:
-                        with_startup += 1
-                    elif lp:
-                        init_d = int(lp.get("initialDelaySeconds") or 0)
-                        per_s = int(lp.get("periodSeconds") or 10)
-                        fail_t = int(lp.get("failureThreshold") or 3)
-                        grace_s = init_d + per_s * fail_t
-                        if grace_s < 45:
-                            aggressive += 1
-                            findings.append({
-                                "namespace": ns,
-                                "kind": kind,
-                                "workload": name,
-                                "container": str(c.get("name") or ""),
-                                "livenessGraceSeconds": grace_s,
-                                "recommendation": "Add startupProbe or widen livenessProbe grace >= 45s",
-                            })
+        for kind, ns, item in self._iter_apps_workloads(readable_only=False):
+            meta = item.get("metadata") or {}
+            name = str(meta.get("name") or "")
+            cs = (((item.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+            for c in cs:
+                scanned += 1
+                sp = c.get("startupProbe")
+                lp = c.get("livenessProbe")
+                if sp:
+                    with_startup += 1
+                elif lp:
+                    init_d = int(lp.get("initialDelaySeconds") or 0)
+                    per_s = int(lp.get("periodSeconds") or 10)
+                    fail_t = int(lp.get("failureThreshold") or 3)
+                    grace_s = init_d + per_s * fail_t
+                    if grace_s < 45:
+                        aggressive += 1
+                        findings.append({
+                            "namespace": ns,
+                            "kind": kind,
+                            "workload": name,
+                            "container": str(c.get("name") or ""),
+                            "livenessGraceSeconds": grace_s,
+                            "recommendation": "Add startupProbe or widen livenessProbe grace >= 45s",
+                        })
         findings.sort(key=lambda x: (x["livenessGraceSeconds"], x["namespace"], x["workload"]))
         return _ok_resp({
             "summary": {
@@ -2748,32 +2726,27 @@ class PlatformMixin:
             return {"available": False, "reason": self.disabled_reason, "summary": {}, "workloads": []}
         multi = with_spread = 0
         rows: list[dict[str, Any]] = []
-        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
-            try:
-                raw = self._request("GET", ep)
-            except Exception:
+        for kind, ns, item in self._iter_apps_workloads(readable_only=False):
+            meta = item.get("metadata") or {}
+            spec = item.get("spec") or {}
+            reps = int(spec.get("replicas") or 0)
+            if reps < 2:
                 continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                spec = item.get("spec") or {}
-                reps = int(spec.get("replicas") or 0)
-                if reps < 2:
-                    continue
-                multi += 1
-                pspec = ((spec.get("template") or {}).get("spec") or {})
-                has_tsc = bool(pspec.get("topologySpreadConstraints"))
-                has_aa = bool((pspec.get("affinity") or {}).get("podAntiAffinity"))
-                if has_tsc or has_aa:
-                    with_spread += 1
-                rows.append({
-                    "namespace": str(meta.get("namespace") or ""),
-                    "kind": kind,
-                    "name": str(meta.get("name") or ""),
-                    "replicas": reps,
-                    "hasTopologySpread": has_tsc,
-                    "hasPodAntiAffinity": has_aa,
-                    "spreadProtected": has_tsc or has_aa,
-                })
+            multi += 1
+            pspec = ((spec.get("template") or {}).get("spec") or {})
+            has_tsc = bool(pspec.get("topologySpreadConstraints"))
+            has_aa = bool((pspec.get("affinity") or {}).get("podAntiAffinity"))
+            if has_tsc or has_aa:
+                with_spread += 1
+            rows.append({
+                "namespace": ns,
+                "kind": kind,
+                "name": str(meta.get("name") or ""),
+                "replicas": reps,
+                "hasTopologySpread": has_tsc,
+                "hasPodAntiAffinity": has_aa,
+                "spreadProtected": has_tsc or has_aa,
+            })
         rows.sort(key=lambda x: (x["spreadProtected"], -x["replicas"], x["namespace"], x["name"]))
         return _ok_resp({
             "summary": {
@@ -2903,17 +2876,9 @@ class PlatformMixin:
 
     def audit_es_freshness(self) -> dict[str, Any]:
         """Audit ExternalSecret sync freshness, refreshInterval configuration, and SecretSynced health."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "externalSecrets": []}
-        raw = None
-        for ep in ("/apis/external-secrets.io/v1/externalsecrets", "/apis/external-secrets.io/v1beta1/externalsecrets"):
-            try:
-                raw = self._request("GET", ep)
-                break
-            except Exception:
-                continue
-        if raw is None:
-            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "externalSecrets": []}
+        raw, err = self._fetch_externalsecrets_raw(summary={}, externalSecrets=[])
+        if err is not None:
+            return err
         items = list(raw.get("items") or [])
         synced = failed = never_refreshed = 0
         rows: list[dict[str, Any]] = []
@@ -3406,35 +3371,30 @@ class PlatformMixin:
             return {"available": False, "reason": self.disabled_reason, "summary": {}, "hookedWorkloads": []}
         scanned = with_prestop = with_poststart = custom_grace = 0
         hooked: list[dict[str, Any]] = []
-        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
-            try:
-                raw = self._request("GET", ep)
-            except Exception:
-                continue
-            for item in (raw.get("items") or []):
-                meta = item.get("metadata") or {}
-                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
-                grace = pspec.get("terminationGracePeriodSeconds")
-                if grace is not None and int(grace) != 30:
-                    custom_grace += 1
-                for c in (pspec.get("containers") or []):
-                    scanned += 1
-                    lc = c.get("lifecycle") or {}
-                    hp = bool(lc.get("preStop"))
-                    hs = bool(lc.get("postStart"))
-                    if hp:
-                        with_prestop += 1
-                    if hs:
-                        with_poststart += 1
-                    if hp or hs:
-                        hooked.append({
-                            "namespace": str(meta.get("namespace") or ""),
-                            "workload": f"{kind}/{meta.get('name', '')}",
-                            "container": str(c.get("name") or ""),
-                            "preStop": hp,
-                            "postStart": hs,
-                            "graceSeconds": int(grace) if grace is not None else 30,
-                        })
+        for kind, ns, item in self._iter_apps_workloads(readable_only=False):
+            meta = item.get("metadata") or {}
+            pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+            grace = pspec.get("terminationGracePeriodSeconds")
+            if grace is not None and int(grace) != 30:
+                custom_grace += 1
+            for c in (pspec.get("containers") or []):
+                scanned += 1
+                lc = c.get("lifecycle") or {}
+                hp = bool(lc.get("preStop"))
+                hs = bool(lc.get("postStart"))
+                if hp:
+                    with_prestop += 1
+                if hs:
+                    with_poststart += 1
+                if hp or hs:
+                    hooked.append({
+                        "namespace": ns,
+                        "workload": f"{kind}/{meta.get('name', '')}",
+                        "container": str(c.get("name") or ""),
+                        "preStop": hp,
+                        "postStart": hs,
+                        "graceSeconds": int(grace) if grace is not None else 30,
+                    })
         return _ok_resp({
             "summary": {
                 "containersScanned": scanned,
