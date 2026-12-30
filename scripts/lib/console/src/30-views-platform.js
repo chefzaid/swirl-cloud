@@ -1059,24 +1059,26 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
   ));
 }
 
+function _formatConfigMapDiffText(cm, key, val) {
+  const k = key.trim();
+  if (!k) return "# Enter a key name to preview the change";
+  const existed = Boolean(cm.data && Object.prototype.hasOwnProperty.call(cm.data, k));
+  const oldVal = existed ? String(cm.data[k] || "") : "";
+  const secWarn = /(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)/i.test(k);
+  return [
+    `# Diff preview for ${cm.namespace}/${cm.name} [${k}]`,
+    secWarn ? "! WARNING: Key name resembles a secret and will be blocked by the server (use Vault KV v2)." : "",
+    existed ? `- ${k} = ${oldVal.slice(0, 140)}` : `# (new key ${k})`,
+    `+ ${k} = ${val.slice(0, 140)}`,
+  ].filter(Boolean).join("\n");
+}
+
 function _openLiveConfigMapModal(cm, onChanged) {
   const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
   const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
   const diffPre = el("pre", { class: "code-box", style: "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px" });
   const cmErr = el("div");
-  function paintDiff() {
-    const k = keySel.value.trim();
-    if (!k) { diffPre.textContent = "# Enter a key name to preview the change"; return; }
-    const existed = Boolean(cm.data && Object.prototype.hasOwnProperty.call(cm.data, k));
-    const oldVal = existed ? String(cm.data[k] || "") : "";
-    const secWarn = /(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)/i.test(k);
-    diffPre.textContent = [
-      `# Diff preview for ${cm.namespace}/${cm.name} [${k}]`,
-      secWarn ? "! WARNING: Key name resembles a secret and will be blocked by the server (use Vault KV v2)." : "",
-      existed ? `- ${k} = ${oldVal.slice(0, 140)}` : `# (new key ${k})`,
-      `+ ${k} = ${valIn.value.slice(0, 140)}`,
-    ].filter(Boolean).join("\n");
-  }
+  const paintDiff = () => { diffPre.textContent = _formatConfigMapDiffText(cm, keySel.value, valIn.value); };
   keySel.addEventListener("input", paintDiff);
   valIn.addEventListener("input", paintDiff);
   paintDiff();
