@@ -1082,10 +1082,80 @@ def _run_remote_resource(args, base, proj_prefix, kind):
     ))
 
 
+def _run_remote_governance(args, base, proj_prefix):
+    cmd = args.command
+    if cmd == "approval":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/approvals")["items"])
+        if args.action == "request":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
+                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
+                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
+            }))
+        if args.action == "approve":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals/{_q(args.approval_id)}/approve", payload={}))
+    if cmd == "freeze":
+        if args.action == "show":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}))
+        frozen = args.action == "set"
+        payload = {"env": args.env, "frozen": frozen, **({"reason": args.reason} if frozen else {})}
+        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/freeze", payload=payload))
+    if cmd == "peering":
+        if args.action == "request":
+            payload = {"source_network_id": args.source_network_id, "target_network_id": args.target_network_id}
+            if args.endpoint_resource_id:
+                payload["endpoint_resource_id"] = args.endpoint_resource_id
+            if args.endpoint_port is not None:
+                payload["endpoint_port"] = args.endpoint_port
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload))
+        if args.action == "approve":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings/{_q(args.peering_id)}/approve", payload={}))
+    if cmd == "quota":
+        if args.action == "show":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/quotas"))
+        updates = {k: v for k, v in {
+            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
+            "bucket_gib": args.bucket_gib, "resources": args.resources,
+            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
+            "monthly_ceiling_eur": args.monthly_ceiling_eur,
+        }.items() if v is not None}
+        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates))
+    if cmd == "snapshot":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/snapshots")["items"])
+        if args.action == "create":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots", payload={
+                "resource_id": args.resource_id, "name": args.name, "retention_days": args.retention_days,
+            }))
+        if args.action == "restore":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots/{_q(args.snapshot_id)}/restore", payload={"name": args.name}))
+    if cmd == "host":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", "/v1/hosts", query={"region": args.region})["items"])
+        if args.action == "enroll":
+            return _print_json(_remote_request(base, "POST", "/v1/hosts", payload={
+                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
+                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
+                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
+            })["host"])
+        if args.action in ("drain", "retire"):
+            return _print_json(_remote_request(base, "POST", f"/v1/hosts/{_q(args.host_id)}/{args.action}"))
+    if cmd == "key":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/keys")["items"])
+        if args.action == "revoke":
+            return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{_q(args.key_id)}"))
+        scope = parse_tags(args.tag_scope) if args.tag_scope else None
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/keys", payload={
+            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
+        }))
+    return None
+
+
 def _run_remote(args):
     base = args.api_url
-    org_q = quote(str(args.org), safe="")
-    proj_prefix = f"/v1/projects/{org_q}/{quote(str(args.project), safe='')}"
+    org_q = _q(args.org)
+    proj_prefix = f"/v1/projects/{org_q}/{_q(args.project)}"
     cmd = args.command
 
     if cmd == "ai-chat":
@@ -1102,7 +1172,7 @@ def _run_remote(args):
         elif args.action == "query":
             res = _remote_request(base, "POST", f"{proj_prefix}/rag/query", payload={"question": args.question, "top_k": args.top_k, "model": args.model})
         else:
-            res = _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{quote(args.document_id, safe='')}")
+            res = _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{_q(args.document_id)}")
         return _print_json(res)
     if cmd == "pkg":
         if args.action == "list":
@@ -1111,7 +1181,7 @@ def _run_remote(args):
             return _print_json(_remote_request(base, "POST", f"{proj_prefix}/packages", payload={
                 "slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json),
             }))
-        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{quote(str(args.release), safe='')}"))
+        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{_q(args.release)}"))
     if cmd == "sizes":
         return _print_json(_remote_request(base, "GET", "/v1/sizes", query={"category": args.category})["sizes"])
     if cmd == "price-promise":
@@ -1135,46 +1205,8 @@ def _run_remote(args):
         return _print_json(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=_build_rate_card_payload(args)))
     if cmd == "org":
         return _run_remote_org(args, base, org_q)
-    if cmd == "approval":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/approvals")["items"])
-        if args.action == "request":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
-                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
-                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
-            }))
-        if args.action == "approve":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals/{quote(str(args.approval_id), safe='')}/approve", payload={}))
-    if cmd == "freeze":
-        if args.action == "show":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}))
-        frozen = args.action == "set"
-        payload = {"env": args.env, "frozen": frozen}
-        if frozen:
-            payload["reason"] = args.reason
-        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/freeze", payload=payload))
-    if cmd == "peering":
-        if args.action == "request":
-            payload = {"source_network_id": args.source_network_id, "target_network_id": args.target_network_id}
-            if args.endpoint_resource_id:
-                payload["endpoint_resource_id"] = args.endpoint_resource_id
-            if args.endpoint_port is not None:
-                payload["endpoint_port"] = args.endpoint_port
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload))
-        if args.action == "approve":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings/{quote(str(args.peering_id), safe='')}/approve", payload={}))
-    if cmd == "quota":
-        if args.action == "show":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/quotas"))
-        updates = {k: v for k, v in {
-            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
-            "bucket_gib": args.bucket_gib, "resources": args.resources,
-            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
-            "monthly_ceiling_eur": args.monthly_ceiling_eur,
-        }.items() if v is not None}
-        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates))
     if cmd == "render":
-        res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{quote(str(args.resource_id), safe='')}")
+        res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{_q(args.resource_id)}")
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
         return 0
     if cmd == "reconcile":
@@ -1196,37 +1228,11 @@ def _run_remote(args):
         res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"limit": 500})
         print(cloud_tofu.render_opentofu(args.org, args.project, res["items"], endpoint=args.endpoint))
         return 0
-    if cmd == "snapshot":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/snapshots")["items"])
-        if args.action == "create":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots", payload={
-                "resource_id": args.resource_id, "name": args.name, "retention_days": args.retention_days,
-            }))
-        if args.action == "restore":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots/{quote(str(args.snapshot_id), safe='')}/restore", payload={"name": args.name}))
-    if cmd == "host":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", "/v1/hosts", query={"region": args.region})["items"])
-        if args.action == "enroll":
-            return _print_json(_remote_request(base, "POST", "/v1/hosts", payload={
-                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
-                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
-                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
-            })["host"])
-        if args.action in ("drain", "retire"):
-            return _print_json(_remote_request(base, "POST", f"/v1/hosts/{quote(str(args.host_id), safe='')}/{args.action}"))
     if cmd == "live":
         return _run_remote_live(args, base)
-    if cmd == "key":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/keys")["items"])
-        if args.action == "revoke":
-            return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{quote(str(args.key_id), safe='')}"))
-        scope = parse_tags(args.tag_scope) if args.tag_scope else None
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/keys", payload={
-            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
-        }))
+    gov_rc = _run_remote_governance(args, base, proj_prefix)
+    if gov_rc is not None:
+        return gov_rc
     return _run_remote_resource(args, base, proj_prefix, KIND_MAP[cmd])
 
 
