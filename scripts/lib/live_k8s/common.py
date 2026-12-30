@@ -144,12 +144,18 @@ def _iter_running_pods(raw: dict[str, Any]):
         yield str((p.get("metadata") or {}).get("namespace") or ""), p
 
 
-def _iter_active_readable_pods(raw: dict[str, Any], ns_filter: str | None = None):
-    """Yield (namespace, pod_dict) for every non-terminal pod in READABLE_NAMESPACES."""
-    for p in (raw.get("items") or []):
-        ns = str(((p.get("metadata") or {}).get("namespace")) or "")
+def _iter_readable_items(raw: dict[str, Any], ns_filter: str | None = None):
+    """Yield (namespace, item) for every Kubernetes list item inside READABLE_NAMESPACES."""
+    for item in (raw.get("items") or []):
+        ns = str(((item.get("metadata") or {}).get("namespace")) or "")
         if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
             continue
+        yield ns, item
+
+
+def _iter_active_readable_pods(raw: dict[str, Any], ns_filter: str | None = None):
+    """Yield (namespace, pod_dict) for every non-terminal pod in READABLE_NAMESPACES."""
+    for ns, p in _iter_readable_items(raw, ns_filter):
         if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
             continue
         yield ns, p
