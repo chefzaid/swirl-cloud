@@ -429,6 +429,20 @@ def _drain_initial_serial_buf(sock: socket.socket, buf: bytearray, out_stream) -
     return _drain_serial_ws_frames(sock, buf, out_stream)
 
 
+def _check_serial_loop_timeout(
+    now_mono: float,
+    last_activity: float,
+    idle_timeout: float,
+    eof_at: float | None,
+    eof_drain_seconds: float,
+) -> str | None:
+    if now_mono - last_activity > idle_timeout:
+        return "idle_timeout"
+    if eof_at is not None and now_mono - eof_at >= eof_drain_seconds:
+        return "stdin_eof"
+    return None
+
+
 def _run_serial_console_loop(
     sock: socket.socket,
     buf: bytearray,
@@ -454,11 +468,9 @@ def _run_serial_console_loop(
             return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": "server_closed"}
         while True:
             now_mono = time.monotonic()
-            if now_mono - last_activity > idle_timeout:
-                reason = "idle_timeout"
-                break
-            if eof_at is not None and now_mono - eof_at >= eof_drain_seconds:
-                reason = "stdin_eof"
+            stop_reason = _check_serial_loop_timeout(now_mono, last_activity, idle_timeout, eof_at, eof_drain_seconds)
+            if stop_reason is not None:
+                reason = stop_reason
                 break
             ready = _select_serial_ready(sock, in_fd, stdin_open, eof_at, now_mono, last_activity, idle_timeout)
             if sock in ready:
