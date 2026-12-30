@@ -208,13 +208,13 @@ async function _openOverviewHandoverModal() {
 
 function _populateOverviewLiveKpis(liveKpiSlot) {
   Promise.all([
-    apiGet("/v1/live/cluster/summary").catch(() => null),
-    apiGet("/v1/live/capacity").catch(() => null),
-    apiGet("/v1/live/datastores").catch(() => null),
-    apiGet("/v1/live/argocd/applications").catch(() => null),
-    apiGet("/v1/live/alerts").catch(() => null),
-    apiGet("/v1/compliance/live").catch(() => null),
-    apiGet("/v1/live/metering").catch(() => null),
+    apiGetOr("/v1/live/cluster/summary"),
+    apiGetOr("/v1/live/capacity"),
+    apiGetOr("/v1/live/datastores"),
+    apiGetOr("/v1/live/argocd/applications"),
+    apiGetOr("/v1/live/alerts"),
+    apiGetOr("/v1/compliance/live"),
+    apiGetOr("/v1/live/metering"),
   ]).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
     liveKpiSlot.textContent = "";
     const nodes = (sum && sum.nodes) || [];
@@ -1091,7 +1091,7 @@ async function renderSnapshots(container) {
   container.appendChild(slot);
   try {
     const [data, liveBk, drRes] = await Promise.all([
-      apiGet(`${scopeBase()}/snapshots`).catch(() => ({ items: [] })),
+      apiGetOr(`${scopeBase()}/snapshots`, { items: [] }),
       apiGetLive("/v1/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
       apiGetLive("/v1/live/dr/readiness", { controls: [], volumes: [], summary: {} }),
     ]);
@@ -1350,7 +1350,7 @@ async function renderHosts(container) {
   container.appendChild(slot);
   try {
     const [data, liveSum, liveCap, livePost, liveGov, liveStor] = await Promise.all([
-      apiGet("/hosts").catch(() => ({ items: [] })),
+      apiGetOr("/hosts", { items: [] }),
       apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
       apiGetLive("/v1/live/capacity"),
       apiGetLive("/v1/live/telemetry/posture"),
@@ -1394,7 +1394,7 @@ const RATE_CARD_CATEGORY_LABELS = {
 };
 
 async function refreshSizesAfterRateCard() {
-  const sz = await apiGet("/sizes").catch(() => null);
+  const sz = await apiGetOr("/sizes");
   if (sz) {
     state.sizes = sz.sizes || state.sizes;
     state.currency = sz.currency || "EUR";
@@ -2018,7 +2018,7 @@ async function _renderFinopsQuotas(container) {
     const [quota, pp, inv] = await Promise.all([
       apiGet(`${scopeBase()}/quotas`),
       apiGet("/price-promise"),
-      apiGet(`${scopeBase()}/invoice`).catch(() => null),
+      apiGetOr(`${scopeBase()}/invoice`),
     ]);
     slot.textContent = "";
     const u = quota.used || {};

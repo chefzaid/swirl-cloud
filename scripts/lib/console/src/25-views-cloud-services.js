@@ -225,7 +225,7 @@ async function renderKeys(container) {
   container.appendChild(sshSlot);
   const [keysRes, sshRes] = await Promise.allSettled([
     apiGet(`${scopeBase()}/keys`),
-    apiGet("/me/ssh-keys").catch(() => ({ items: [] })),
+    apiGetOr("/me/ssh-keys", { items: [] }),
   ]);
   slot.textContent = "";
   if (keysRes.status === "fulfilled") {
@@ -404,7 +404,7 @@ async function renderTransparency(container) {
     const [doc, maint, liveAud] = await Promise.all([
       apiGet(`/orgs/${encodeURIComponent(state.org)}/transparency-log`),
       apiGetLive("/v1/live/host/maintenance", { backups: {} }),
-      apiGet("/v1/live/audit?limit=100").catch(() => ({ items: [] })),
+      apiGetOr("/v1/live/audit?limit=100", { items: [] }),
     ]);
     const entries = doc.entries || [];
     const bk = (maint && maint.backups) || {};
@@ -759,7 +759,7 @@ function _renderDocsSectionPills() {
       text: "All Sections",
       onclick: async () => {
         state.docsSection = "";
-        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}`).catch(() => ({ articles: [] }));
+        const res = await apiGetOr(`/docs?q=${encodeURIComponent(state.docsQuery)}`, { articles: [] });
         state.docsArticles = res.articles || [];
         renderView();
       },
@@ -770,7 +770,7 @@ function _renderDocsSectionPills() {
       text: `${s.title} (${s.count})`,
       onclick: async () => {
         state.docsSection = s.id;
-        const res = await apiGet(`/docs?q=${encodeURIComponent(state.docsQuery)}&section=${encodeURIComponent(s.id)}`).catch(() => ({ articles: [] }));
+        const res = await apiGetOr(`/docs?q=${encodeURIComponent(state.docsQuery)}&section=${encodeURIComponent(s.id)}`, { articles: [] });
         state.docsArticles = res.articles || [];
         renderView();
       },
@@ -781,7 +781,7 @@ function _renderDocsSectionPills() {
 async function renderDocs(container) {
   container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
   if (!state.docsArticles.length && !state.docsQuery && !state.docsSection) {
-    const d = await apiGet("/docs").catch(() => ({ sections: [], articles: [] }));
+    const d = await apiGetOr("/docs", { sections: [], articles: [] });
     state.docsSections = d.sections || [];
     state.docsArticles = d.articles || [];
   }
@@ -815,7 +815,7 @@ async function renderDocs(container) {
     const seq = ++docsSearchSeq;
     state.docsQuery = searchIn.value;
     const q = state.docsQuery.trim();
-    const res = await apiGet(`/docs?q=${encodeURIComponent(q)}&section=${encodeURIComponent(state.docsSection)}`).catch(() => ({ articles: [] }));
+    const res = await apiGetOr(`/docs?q=${encodeURIComponent(q)}&section=${encodeURIComponent(state.docsSection)}`, { articles: [] });
     if (seq !== docsSearchSeq) return;
     state.docsArticles = res.articles || [];
     populateDocsList();
@@ -871,8 +871,8 @@ function _renderMarketplacePackagesCard(container) {
   async function loadCatalogPackages() {
     try {
       const [pkgsRes, instRes] = await Promise.all([
-        apiGet("/catalog/packages").catch(() => ({ items: [] })),
-        apiGet(`${scopeBase()}/packages`).catch(() => ({ items: [] })),
+        apiGetOr("/catalog/packages", { items: [] }),
+        apiGetOr(`${scopeBase()}/packages`, { items: [] }),
       ]);
       const pkgs = pkgsRes.items || [];
       const installs = instRes.items || [];
@@ -1268,11 +1268,11 @@ async function renderAppsMarketplace(container) {
     const [rtData, addonData, mktData, modData, modLive, depData, prvData] = await Promise.all([
       apiGet("/catalog/runtimes"),
       apiGet("/catalog/addons"),
-      apiGet("/catalog/marketplace-apps").catch(() => ({ apps: [] })),
+      apiGetOr("/catalog/marketplace-apps", { apps: [] }),
       apiGet("/catalog/modules").catch(() => ({ modules: [], summary: {} })),
       (state.me && state.me.live_k8s) ? apiGet("/v1/live/catalog/status").catch(() => ({ statuses: {} })) : Promise.resolve({ statuses: {} }),
-      apiGet(`${scopeBase()}/deployments`).catch(() => ({ items: [] })),
-      apiGet(`${scopeBase()}/previews`).catch(() => ({ items: [] })),
+      apiGetOr(`${scopeBase()}/deployments`, { items: [] }),
+      apiGetOr(`${scopeBase()}/previews`, { items: [] }),
     ]);
     slot.textContent = "";
     _renderMarketplaceContractStudio(slot, rtData);

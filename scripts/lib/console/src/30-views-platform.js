@@ -243,7 +243,7 @@ async function renderTopology(container) {
   container.appendChild(slot);
   try {
     const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc, liveGraph] = await Promise.all([
-      apiGet(`${scopeBase()}/peerings`).catch(() => ({ items: [] })),
+      apiGetOr(`${scopeBase()}/peerings`, { items: [] }),
       apiGetLive("/v1/live/capacity"),
       apiGetLive("/v1/live/networkpolicies", { namespaceSummary: [], policies: [] }),
       apiGetLive("/v1/live/routing", { ingresses: [] }),
@@ -497,7 +497,7 @@ function _renderS3KeysCard(buckets, keys) {
             el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(creds, "S3 credentials") }),
           ));
           toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
-          const refreshed = await apiGet(`${scopeBase()}/buckets/keys`).catch(() => ({ items: [] }));
+          const refreshed = await apiGetOr(`${scopeBase()}/buckets/keys`, { items: [] });
           paintKeysTable(refreshed.items || []);
         } catch (e) { keyErr.appendChild(renderActionableError(e)); }
       }, "btn btn-primary"),
@@ -703,8 +703,8 @@ async function renderStorageDrains(container) {
   container.appendChild(slot);
   try {
     const [keysRes, drainsRes] = await Promise.all([
-      apiGet(`${scopeBase()}/buckets/keys`).catch(() => ({ items: [] })),
-      apiGet(`${scopeBase()}/drains`).catch(() => ({ items: [] })),
+      apiGetOr(`${scopeBase()}/buckets/keys`, { items: [] }),
+      apiGetOr(`${scopeBase()}/drains`, { items: [] }),
     ]);
     slot.textContent = "";
     const buckets = state.resources.filter((r) => r.kind === "bucket");
@@ -921,8 +921,8 @@ async function renderOrgExit(container) {
   container.appendChild(slot);
   try {
     const [orgQuotas, orgPolicy] = await Promise.all([
-      apiGet(`/orgs/${encodeURIComponent(state.org)}/quotas`).catch(() => null),
-      apiGet(`/orgs/${encodeURIComponent(state.org)}/policy`).catch(() => null),
+      apiGetOr(`/orgs/${encodeURIComponent(state.org)}/quotas`),
+      apiGetOr(`/orgs/${encodeURIComponent(state.org)}/policy`),
     ]);
     slot.textContent = "";
     if (orgQuotas) {
@@ -1375,7 +1375,7 @@ async function renderConfigWebhooks(container) {
       const qs = `?env=${encodeURIComponent(envVal)}${appVal ? `&app=${encodeURIComponent(appVal)}` : ""}`;
       const [cfg, wh] = await Promise.all([
         apiGet(`${scopeBase()}/config${qs}`),
-        apiGet(`${scopeBase()}/webhooks`).catch(() => ({ items: [] })),
+        apiGetOr(`${scopeBase()}/webhooks`, { items: [] }),
       ]);
       slot.textContent = "";
       if (state.me && state.me.live_vault) _renderLiveVaultKvCard(slot, envVal, appVal);
@@ -1724,8 +1724,8 @@ async function renderSecurityTrust(container) {
   container.appendChild(slot);
   try {
     const [supRes, hyokRes, certRes, hardRes, imgRes, postRes, credRes] = await Promise.all([
-      apiGet(`/orgs/${encodeURIComponent(state.org)}/support-access`).catch(() => ({ items: [] })),
-      apiGet(`/orgs/${encodeURIComponent(state.org)}/hyok`).catch(() => ({ binding: null })),
+      apiGetOr(`/orgs/${encodeURIComponent(state.org)}/support-access`, { items: [] }),
+      apiGetOr(`/orgs/${encodeURIComponent(state.org)}/hyok`, { binding: null }),
       apiGetLive("/v1/live/certificates", { summary: {} }),
       apiGetLive("/v1/live/security/hardening", { summary: {} }),
       apiGetLive("/v1/live/images", { summary: {} }),
