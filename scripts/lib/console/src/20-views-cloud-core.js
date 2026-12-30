@@ -1425,6 +1425,34 @@ function _buildRateCardTransferControls(card, canEdit, submit) {
   return { exportBtn, importBtn, fileIn };
 }
 
+function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
+  const filterIn = el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" });
+  const sizesCard = cardBox();
+  const tableSlot = el("div");
+  const drawSizes = () => {
+    const q = filterIn.value.trim().toLowerCase();
+    tableSlot.textContent = "";
+    const rows = card.sizes.filter((s) => !q || `${s.category} ${s.name} ${RATE_CARD_CATEGORY_LABELS[s.category] || ""}`.toLowerCase().includes(q));
+    tableSlot.appendChild(buildTable(["Service", "Size", "Catalogue price", "Your price / month", "Status"], rows.map((s) => {
+      const inp = priceInputs.get(`${s.category}/${s.name}`);
+      return [RATE_CARD_CATEGORY_LABELS[s.category] || s.category, cellMono(s.name),
+        cellMono(s.catalogueMonthlyEur.toFixed(2)), inp,
+        cellPill(s.overridden ? "custom" : "catalogue", s.overridden ? "warn" : "muted")];
+    })));
+  };
+  card.sizes.forEach((s) => {
+    const key = `${s.category}/${s.name}`;
+    const inp = el("input", { type: "number", min: "0.01", step: "0.01", value: String(s.monthlyEur), style: "width:120px", disabled: !canEdit, "aria-label": `${key} monthly price` });
+    inp.addEventListener("input", updateStatus);
+    priceInputs.set(key, inp);
+  });
+  filterIn.addEventListener("input", drawSizes);
+  sizesCard.appendChild(cardHeader(`Size prices (${card.sizes.length})`, `Prices in ${card.currency} per month. Larger sizes in a family may not cost less than smaller ones.`, filterIn));
+  sizesCard.appendChild(tableSlot);
+  drawSizes();
+  return sizesCard;
+}
+
 async function renderRateCard(container) {
   const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
   const slot = el("div", { text: t("loading") });
@@ -1442,7 +1470,6 @@ async function renderRateCard(container) {
   const priceInputs = new Map();
   const meterInputs = new Map();
   const currencyIn = el("input", { type: "text", value: card.currency, maxlength: "3", style: "width:90px;text-transform:uppercase", disabled: !canEdit, "aria-label": "Currency code" });
-  const filterIn = el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" });
   const status = el("div", { class: "card-sub", style: "margin-top:8px" });
 
   const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
@@ -1489,30 +1516,7 @@ async function renderRateCard(container) {
   })), status));
   currencyIn.addEventListener("input", updateStatus);
 
-  const sizesCard = cardBox();
-  const tableSlot = el("div");
-  const drawSizes = () => {
-    const q = filterIn.value.trim().toLowerCase();
-    tableSlot.textContent = "";
-    const rows = card.sizes.filter((s) => !q || `${s.category} ${s.name} ${RATE_CARD_CATEGORY_LABELS[s.category] || ""}`.toLowerCase().includes(q));
-    tableSlot.appendChild(buildTable(["Service", "Size", "Catalogue price", "Your price / month", "Status"], rows.map((s) => {
-      const inp = priceInputs.get(`${s.category}/${s.name}`);
-      return [RATE_CARD_CATEGORY_LABELS[s.category] || s.category, cellMono(s.name),
-        cellMono(s.catalogueMonthlyEur.toFixed(2)), inp,
-        cellPill(s.overridden ? "custom" : "catalogue", s.overridden ? "warn" : "muted")];
-    })));
-  };
-  card.sizes.forEach((s) => {
-    const key = `${s.category}/${s.name}`;
-    const inp = el("input", { type: "number", min: "0.01", step: "0.01", value: String(s.monthlyEur), style: "width:120px", disabled: !canEdit, "aria-label": `${key} monthly price` });
-    inp.addEventListener("input", updateStatus);
-    priceInputs.set(key, inp);
-  });
-  filterIn.addEventListener("input", drawSizes);
-  sizesCard.appendChild(cardHeader(`Size prices (${card.sizes.length})`, `Prices in ${card.currency} per month. Larger sizes in a family may not cost less than smaller ones.`, filterIn));
-  sizesCard.appendChild(tableSlot);
-  drawSizes();
-  container.appendChild(sizesCard);
+  container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus));
   updateStatus();
 }
 
