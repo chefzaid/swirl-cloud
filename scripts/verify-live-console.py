@@ -817,6 +817,102 @@ def _extract_field(payload: dict, cast_mode: str, field_path: str):
     raise ValueError(f"Unsupported cast_mode: {cast_mode!r}")
 
 
+def _verify_ws_security(base: str, hdr: dict) -> bool:
+    ws_query_ticket_refused = False
+    try:
+        with urlopen(Request(base + "/v1/vms/res_probe/console/serial?ticket=leak", headers=hdr), timeout=10):
+            pass
+    except HTTPError as exc:
+        with exc:
+            ws_query_ticket_refused = (exc.code == 400)
+
+    ws_cross_origin_refused = False
+    try:
+        ws_evil_hdr = {
+            **hdr,
+            "Upgrade": "websocket",
+            "Connection": "Upgrade",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "Origin": "https://evil.example",
+        }
+        with urlopen(Request(base + "/v1/vms/res_probe/console/serial", headers=ws_evil_hdr), timeout=10):
+            pass
+    except HTTPError as exc:
+        with exc:
+            ws_cross_origin_refused = (exc.code == 403)
+    assert ws_cross_origin_refused, "Cross-origin WebSocket upgrade must be refused with HTTP 403"
+    return ws_query_ticket_refused
+
+
+def _fetch_console_asset(url: str, label: str, max_bytes: int = 8 * 1024 * 1024) -> tuple[str, object]:
+    with urlopen(Request(url), timeout=15) as resp:
+        raw = resp.read(max_bytes + 1)
+        assert len(raw) <= max_bytes, f"{label} exceeded 8 MiB"
+        return raw.decode("utf-8"), resp.headers
+
+
+def _verify_console_assets(base: str) -> tuple[int, int]:
+    html, html_hdrs = _fetch_console_asset(base + "/console/", "console index.html")
+    csp = html_hdrs.get("Content-Security-Policy", "")
+    assert "default-src 'self'" in csp, f"Missing strict CSP: {csp!r}"
+    assert "https://" not in html, "Unexpected external HTTPS URL in console index.html"
+
+    css, _ = _fetch_console_asset(base + "/console/console.css", "console.css")
+    assert len(css) > 1000, "Unexpectedly empty console.css"
+
+    js, _ = _fetch_console_asset(base + "/console/console.js", "console.js")
+    assert "innerHTML" not in js, "Forbidden innerHTML found in console.js"
+    return len(css), len(js)
+
+
+def _collect_live_endpoint_checks(get_json) -> dict[str, object]:
+    live_responses: dict[str, dict] = {}
+    live_checks: dict[str, object] = {}
+    for check_key, ep_path, cast_mode, field_path in _LIVE_ENDPOINT_SPECS:
+        assert check_key not in live_checks, f"Duplicate live check key: {check_key}"
+        if ep_path not in live_responses:
+            live_responses[ep_path] = get_json(ep_path, auth=True)
+        live_checks[check_key] = _extract_field(live_responses[ep_path], cast_mode, field_path)
+
+    live_cif = live_responses["/v1/live/gitlab/ci/failures"]
+    assert all(f.get("id") is not None for f in (live_cif.get("recentFailures") or [])), (
+        f"null pipeline id in live_cif: {live_cif.get('recentFailures')}"
+    )
+    return live_checks
+
+
+def _assert_verify_checks(checks: dict) -> None:
+    assert checks["health_ok"]
+    assert checks["openapi_paths"] >= 1050
+    assert checks["help_articles"] >= 30
+    assert checks["marketplace_apps"] >= 8
+    assert checks["price_promise_ok"]
+    assert checks["rate_card_currency"] != ""
+    assert checks["driver_kinds"] >= 19
+    assert checks["sync_driver"] in ("kubectl", "memory")
+    assert checks["golden_image_manifests"] >= 8
+    assert checks["ai_openai_models"] >= 4
+    assert checks["ai_usage_has_eur"]
+    assert checks["catalog_packages_ok"]
+    assert checks["catalog_modules_count"] >= 42
+    assert checks["catalog_modules_parity"]
+    assert checks["rag_documents_ok"]
+    assert checks["focus_columns"] >= 5
+    assert checks["ai_deploy_manifests"] == 2
+    assert checks["ai_training_manifests"] == 3
+    assert checks["vmware_plan_vms"] == 1
+    assert checks["ws_query_ticket_refused"]
+    assert checks["oscal_has_ssp"]
+    assert checks["vanta_controls"] >= 27
+    assert checks["live_backends_healthy"] >= 1
+    assert checks["live_apps_360"] >= 1
+    assert checks["live_topology_nodes"] >= 1
+    assert checks["live_preflight_total"] >= 5
+    assert len(checks["live_audit_pack_sha"]) == 12
+    assert checks["live_drain_verdict"] != ""
+    assert checks["live_dora_tier"] in ("Elite", "High", "Medium", "Low")
+
+
 def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     base = base_url.rstrip("/")
     hdr = {
@@ -870,67 +966,13 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "vms": [{"name": "probe-vm", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096, "disks_gib": [40]}],
     })
 
-    ws_query_ticket_refused = False
-    try:
-        with urlopen(Request(base + "/v1/vms/res_probe/console/serial?ticket=leak", headers=hdr), timeout=10):
-            pass
-    except HTTPError as exc:
-        with exc:
-            ws_query_ticket_refused = (exc.code == 400)
-
-    ws_cross_origin_refused = False
-    try:
-        ws_evil_hdr = {
-            **hdr,
-            "Upgrade": "websocket",
-            "Connection": "Upgrade",
-            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
-            "Origin": "https://evil.example",
-        }
-        with urlopen(Request(base + "/v1/vms/res_probe/console/serial", headers=ws_evil_hdr), timeout=10):
-            pass
-    except HTTPError as exc:
-        with exc:
-            ws_cross_origin_refused = (exc.code == 403)
-    assert ws_cross_origin_refused, "Cross-origin WebSocket upgrade must be refused with HTTP 403"
-
+    ws_query_ticket_refused = _verify_ws_security(base, hdr)
     comp_live = get_json("/v1/compliance/live", auth=True)
     oscal_pack = get_json("/v1/compliance/oscal", auth=True)
     vanta = get_json("/v1/compliance/connector?target=vanta", auth=True)
     obs = get_json("/v1/observability/cluster", auth=True)
-
-    live_responses: dict[str, dict] = {}
-    live_checks: dict[str, object] = {}
-    for check_key, ep_path, cast_mode, field_path in _LIVE_ENDPOINT_SPECS:
-        assert check_key not in live_checks, f"Duplicate live check key: {check_key}"
-        if ep_path not in live_responses:
-            live_responses[ep_path] = get_json(ep_path, auth=True)
-        live_checks[check_key] = _extract_field(live_responses[ep_path], cast_mode, field_path)
-
-    live_cif = live_responses["/v1/live/gitlab/ci/failures"]
-    assert all(f.get("id") is not None for f in (live_cif.get("recentFailures") or [])), (
-        f"null pipeline id in live_cif: {live_cif.get('recentFailures')}"
-    )
-
-    with urlopen(Request(base + "/console/"), timeout=15) as resp:
-        csp = resp.headers.get("Content-Security-Policy", "")
-        raw = resp.read(8 * 1024 * 1024 + 1)
-        assert len(raw) <= 8 * 1024 * 1024, "console index.html exceeded 8 MiB"
-        html = raw.decode("utf-8")
-        assert "default-src 'self'" in csp, f"Missing strict CSP: {csp!r}"
-        assert "https://" not in html, "Unexpected external HTTPS URL in console index.html"
-
-    with urlopen(Request(base + "/console/console.css"), timeout=15) as resp:
-        raw = resp.read(8 * 1024 * 1024 + 1)
-        assert len(raw) <= 8 * 1024 * 1024, "console.css exceeded 8 MiB"
-        css = raw.decode("utf-8")
-        assert len(css) > 1000, "Unexpectedly empty console.css"
-
-    with urlopen(Request(base + "/console/console.js"), timeout=15) as resp:
-        raw = resp.read(8 * 1024 * 1024 + 1)
-        assert len(raw) <= 8 * 1024 * 1024, "console.js exceeded 8 MiB"
-        js = raw.decode("utf-8")
-        assert "innerHTML" not in js, "Forbidden innerHTML found in console.js"
+    live_checks = _collect_live_endpoint_checks(get_json)
+    css_bytes, js_bytes = _verify_console_assets(base)
 
     checks = {
         "health_ok": health.get("status") == "ok",
@@ -946,8 +988,8 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prometheus_observability": bool(obs.get("available")),
         "argocd_apps": len(obs.get("argocd_apps") or []),
         **live_checks,
-        "console_css_bytes": len(css),
-        "console_js_bytes": len(js),
+        "console_css_bytes": css_bytes,
+        "console_js_bytes": js_bytes,
         "price_promise_ok": bool(price_promise.get("promise")),
         "rate_card_currency": str(rate_card.get("currency") or ""),
         "driver_kinds": len(driver_caps.get("kinds") or {}),
@@ -967,35 +1009,7 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "vmware_plan_vms": len(vmware_preview.get("vms") or []),
         "ws_query_ticket_refused": ws_query_ticket_refused,
     }
-    assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 1050
-    assert checks["help_articles"] >= 30
-    assert checks["marketplace_apps"] >= 8
-    assert checks["price_promise_ok"]
-    assert checks["rate_card_currency"] != ""
-    assert checks["driver_kinds"] >= 19
-    assert checks["sync_driver"] in ("kubectl", "memory")
-    assert checks["golden_image_manifests"] >= 8
-    assert checks["ai_openai_models"] >= 4
-    assert checks["ai_usage_has_eur"]
-    assert checks["catalog_packages_ok"]
-    assert checks["catalog_modules_count"] >= 42
-    assert checks["catalog_modules_parity"]
-    assert checks["rag_documents_ok"]
-    assert checks["focus_columns"] >= 5
-    assert checks["ai_deploy_manifests"] == 2
-    assert checks["ai_training_manifests"] == 3
-    assert checks["vmware_plan_vms"] == 1
-    assert checks["ws_query_ticket_refused"]
-    assert checks["oscal_has_ssp"]
-    assert checks["vanta_controls"] >= 27
-    assert checks["live_backends_healthy"] >= 1
-    assert checks["live_apps_360"] >= 1
-    assert checks["live_topology_nodes"] >= 1
-    assert checks["live_preflight_total"] >= 5
-    assert len(checks["live_audit_pack_sha"]) == 12
-    assert checks["live_drain_verdict"] != ""
-    assert checks["live_dora_tier"] in ("Elite", "High", "Medium", "Low")
+    _assert_verify_checks(checks)
     return checks
 
 
