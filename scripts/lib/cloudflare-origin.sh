@@ -44,9 +44,21 @@ verify_ingress_proxy_trust() {
     info "Verified ingress forwarded-header trust against the current edge inventory."
 }
 
+_prune_stale_cloudflare_ufw_rules() {
+    local -a sudo_cmd=("$@")
+    local previous_cidr
+    "${sudo_cmd[@]}" test -f /etc/swirl-cloud/cloudflare-proxy-only || return 0
+    while IFS= read -r previous_cidr; do
+        [[ "$previous_cidr" =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]] || continue
+        if [[ ",${cloudflare_proxy_cidr_csv}," != *",${previous_cidr},"* ]]; then
+            "${sudo_cmd[@]}" ufw --force delete allow from "$previous_cidr" to any port 80 proto tcp >/dev/null 2>&1 || true
+            "${sudo_cmd[@]}" ufw --force delete allow from "$previous_cidr" to any port 443 proto tcp >/dev/null 2>&1 || true
+        fi
+    done < <("${sudo_cmd[@]}" cat /etc/swirl-cloud/cloudflare-proxy-only)
+}
+
 lock_origin_firewall() {
     local cidr
-    local previous_cidr
     local sudo_command=()
 
     if [[ "$INGRESS_MODE" == tunnel ]]; then
@@ -83,15 +95,7 @@ lock_origin_firewall() {
         "${sudo_command[@]}" ufw allow from "$cidr" to any port 80 proto tcp comment 'Cloudflare proxy' >/dev/null
         "${sudo_command[@]}" ufw allow from "$cidr" to any port 443 proto tcp comment 'Cloudflare proxy' >/dev/null
     done
-    if "${sudo_command[@]}" test -f /etc/swirl-cloud/cloudflare-proxy-only; then
-        while IFS= read -r previous_cidr; do
-            [[ "$previous_cidr" =~ ^[0-9A-Fa-f:.]+/[0-9]{1,3}$ ]] || continue
-            if [[ ",${cloudflare_proxy_cidr_csv}," != *",${previous_cidr},"* ]]; then
-                "${sudo_command[@]}" ufw --force delete allow from "$previous_cidr" to any port 80 proto tcp >/dev/null 2>&1 || true
-                "${sudo_command[@]}" ufw --force delete allow from "$previous_cidr" to any port 443 proto tcp >/dev/null 2>&1 || true
-            fi
-        done < <("${sudo_command[@]}" cat /etc/swirl-cloud/cloudflare-proxy-only)
-    fi
+    _prune_stale_cloudflare_ufw_rules "${sudo_command[@]}"
     "${sudo_command[@]}" ufw --force delete allow 80/tcp >/dev/null 2>&1 || true
     "${sudo_command[@]}" ufw --force delete allow 443/tcp >/dev/null 2>&1 || true
     "${sudo_command[@]}" ufw --force delete allow 'Nginx Full' >/dev/null 2>&1 || true
