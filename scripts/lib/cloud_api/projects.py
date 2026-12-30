@@ -2,6 +2,9 @@
 """Project-scoped IaaS/PaaS resource lifecycle and service endpoints (/v1/projects/*)."""
 
 from __future__ import annotations
+import base64
+import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -732,13 +735,10 @@ def _proj_vpn(ctx, self, method, parsed, parts, principal, org_id, project_id, s
     plane = ctx.plane
     plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
     body = self._read_json()
-    import base64 as _b64  # noqa: PLC0415
-    import hashlib as _hl  # noqa: PLC0415
-    import ipaddress as _ip  # noqa: PLC0415
     vpn_name = body.get("name") or "office-vpn"
     local_pk = (body.get("local_public_key") or "").strip()
     if not local_pk:
-        local_pk = _b64.b64encode(_hl.sha256(f"{org_id}/{project_id}/{vpn_name}/v1".encode("utf-8")).digest()).decode("ascii")
+        local_pk = base64.b64encode(hashlib.sha256(f"{org_id}/{project_id}/{vpn_name}/v1".encode("utf-8")).digest()).decode("ascii")
     remotes = body.get("remote_cidrs") or []
     if isinstance(remotes, str):
         remotes = [r.strip() for r in remotes.split(",") if r.strip()]
@@ -757,7 +757,7 @@ def _proj_vpn(ctx, self, method, parsed, parts, principal, org_id, project_id, s
         allow_default_route=_strict_bool(body, "allow_default_route", False),
     )
     cm_data = manifests[1]["data"]
-    tun_net = _ip.IPv4Network(tun_cidr, strict=True)
+    tun_net = ipaddress.IPv4Network(tun_cidr, strict=True)
     office_ip = f"{list(tun_net.hosts())[1]}/{tun_net.prefixlen}"
     office_snippet = "\n".join([
         "# Remote office WireGuard peer configuration (fill in your office PrivateKey)",
