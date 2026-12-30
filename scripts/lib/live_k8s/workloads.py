@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import cloud_validation
-from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _iter_active_readable_pods, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
+from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _iter_active_readable_pods, _require_mutable_ns, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
 
 
 _LOG_FATAL_RE = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
@@ -881,13 +881,8 @@ class WorkloadsMixin:
         }
 
     def restart_deployment(self, namespace: str, deployment: str, *, actor: str) -> dict[str, Any]:
-        ns = _valid_name(namespace, "namespace")
         dep = _valid_name(deployment, "deployment")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Rollout restart via Console is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Rollout restart via Console")
         ts = _utc_now_iso()
         patch = {
             "spec": {
@@ -915,13 +910,8 @@ class WorkloadsMixin:
         }
 
     def scale_deployment(self, namespace: str, deployment: str, replicas: int) -> dict[str, Any]:
-        ns = _valid_name(namespace, "namespace")
         dep = _valid_name(deployment, "deployment")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Scaling via Console is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Scaling via Console")
         rep = _strict_int(replicas, "replicas")
         if rep < 0 or rep > 10:
             raise LiveK8sError("replicas must be between 0 and 10", status_code=400)
@@ -1048,12 +1038,7 @@ class WorkloadsMixin:
         return validated_name, cm_manifest
 
     def apply_namespaced_resource(self, kind: str, namespace: str, manifest: dict[str, Any]) -> dict[str, Any]:
-        ns = _valid_name(namespace, "namespace")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Live apply is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Live apply")
         if not isinstance(manifest, dict):
             raise LiveK8sError("Applied manifest must be a JSON object", status_code=400)
         meta_in = manifest.get("metadata")
@@ -1122,12 +1107,7 @@ class WorkloadsMixin:
 
     def list_managed_resources(self, kind: str, namespace: str) -> dict[str, Any]:
         """List console-managed CronJobs or Traefik Middlewares in an application namespace."""
-        ns = _valid_name(namespace, "namespace")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Live listing is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Live listing")
         kind_key = (kind or "").strip().lower()
         selector = "swirl-cloud.io%2Fmanaged-by%3Dcloud-control-plane"
         if kind_key == "cronjob":
@@ -1162,13 +1142,8 @@ class WorkloadsMixin:
 
     def delete_managed_resource(self, kind: str, namespace: str, name: str) -> dict[str, Any]:
         """Delete a console-managed CronJob, Traefik Middleware, Alert Rule, or Log Drain."""
-        ns = _valid_name(namespace, "namespace")
         obj_name = _valid_name(name, "resource name")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Live delete is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Live delete")
         kind_key = (kind or "").strip().lower()
         if kind_key == "cronjob":
             path = f"/apis/batch/v1/namespaces/{ns}/cronjobs/{obj_name}"
@@ -1602,13 +1577,8 @@ class WorkloadsMixin:
     def _validate_exec_request(
         namespace: str, pod: str, command: list[str], container: str | None, timeout: int
     ) -> tuple[str, str, list[str], str | None, float]:
-        ns = _valid_name(namespace, "namespace")
         pod_name = _valid_name(pod, "pod")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Audited container exec is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Audited container exec")
         if not isinstance(command, list) or not command or len(command) > 16:
             raise LiveK8sError("command must be a non-empty list of 1-16 argument strings", status_code=400)
         if not all(isinstance(c, str) for c in command):
@@ -1824,13 +1794,8 @@ class WorkloadsMixin:
 
         Hard-refuses infra/system namespaces and standalone pods lacking ownerReferences.
         """
-        ns = _valid_name(namespace, "namespace")
         pod_name = _valid_name(pod, "pod")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Pod deletion is refused in protected namespace {ns!r} (only apps, apps-int, apps-uat, corp permitted)",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Pod deletion")
         raw = self._request("GET", f"/api/v1/namespaces/{quote(ns)}/pods/{quote(pod_name)}")
         owners = (raw.get("metadata") or {}).get("ownerReferences") or []
         if not owners:
