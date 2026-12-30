@@ -521,6 +521,44 @@ function resolveDocTarget(href, currentSection) {
   return { kind: "internal", articleId: targetId, anchor };
 }
 
+function _renderInlineMarkdownLink(p, currentSection) {
+  const mid = p.indexOf("](");
+  const label = p.slice(1, mid);
+  const href = p.slice(mid + 2, -1);
+  const resolved = resolveDocTarget(href, currentSection);
+  if (resolved && resolved.kind === "external") {
+    const a = el("a", { class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" });
+    a.appendChild(renderInlineMarkdown(label, currentSection, false));
+    return a;
+  }
+  if (resolved && resolved.kind === "anchor") {
+    const a = el("a", {
+      class: "doc-link",
+      href: `#doc-h-${resolved.anchor}`,
+      onclick: (ev) => {
+        ev.preventDefault();
+        const node = document.getElementById(`doc-h-${resolved.anchor}`);
+        if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
+      },
+    });
+    a.appendChild(renderInlineMarkdown(label, currentSection, false));
+    return a;
+  }
+  if (resolved && resolved.kind === "internal") {
+    const a = el("a", {
+      class: "doc-link",
+      href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
+      onclick: (ev) => {
+        ev.preventDefault();
+        openDocArticle(resolved.articleId, resolved.anchor);
+      },
+    });
+    a.appendChild(renderInlineMarkdown(label, currentSection, false));
+    return a;
+  }
+  return renderInlineMarkdown(label, currentSection, false);
+}
+
 function renderInlineMarkdown(text, currentSection = "", allowLinks = true) {
   const frag = document.createDocumentFragment();
   const re = allowLinks
@@ -540,44 +578,7 @@ function renderInlineMarkdown(text, currentSection = "", allowLinks = true) {
       return;
     }
     if (allowLinks && p.startsWith("[") && p.includes("](") && p.endsWith(")")) {
-      const mid = p.indexOf("](");
-      const label = p.slice(1, mid);
-      const href = p.slice(mid + 2, -1);
-      const resolved = resolveDocTarget(href, currentSection);
-      if (resolved && resolved.kind === "external") {
-        const a = el("a", { class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" });
-        a.appendChild(renderInlineMarkdown(label, currentSection, false));
-        frag.appendChild(a);
-        return;
-      }
-      if (resolved && resolved.kind === "anchor") {
-        const a = el("a", {
-          class: "doc-link",
-          href: `#doc-h-${resolved.anchor}`,
-          onclick: (ev) => {
-            ev.preventDefault();
-            const node = document.getElementById(`doc-h-${resolved.anchor}`);
-            if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
-          },
-        });
-        a.appendChild(renderInlineMarkdown(label, currentSection, false));
-        frag.appendChild(a);
-        return;
-      }
-      if (resolved && resolved.kind === "internal") {
-        const a = el("a", {
-          class: "doc-link",
-          href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
-          onclick: (ev) => {
-            ev.preventDefault();
-            openDocArticle(resolved.articleId, resolved.anchor);
-          },
-        });
-        a.appendChild(renderInlineMarkdown(label, currentSection, false));
-        frag.appendChild(a);
-        return;
-      }
-      frag.appendChild(renderInlineMarkdown(label, currentSection, false));
+      frag.appendChild(_renderInlineMarkdownLink(p, currentSection));
       return;
     }
     frag.appendChild(document.createTextNode(p));
