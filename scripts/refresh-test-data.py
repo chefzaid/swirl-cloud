@@ -174,7 +174,7 @@ def confirm(args, source, target):
         raise SystemExit(f"Not confirmed (type or pass --confirm {expected}); nothing was changed")
 
 
-def main(argv=None, run=subprocess.run):
+def _parse_refresh_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", "--inventory", dest="config", required=True)
     parser.add_argument("--application", required=True)
@@ -186,7 +186,22 @@ def main(argv=None, run=subprocess.run):
     parser.add_argument("--to", dest="target", default="uat", choices=("int", "uat"))
     parser.add_argument("--from-database", help="the production database, when it is not <app>_prod (an adopted one)")
     parser.add_argument("--confirm", help="<application>-<environment>, to confirm without a prompt")
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def _write_refresh_record(application, target_env, started, record):
+    if STATE.is_symlink():
+        raise SystemExit(f"Refusing to write refresh record through symlinked directory: {STATE}")
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = STATE / f"{application}-{target_env}-{started.replace(':', '')}.json"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, indent=2) + "\n")
+    return path
+
+
+def main(argv=None, run=subprocess.run):
+    args = _parse_refresh_args(argv)
     spec = importlib.util.spec_from_file_location("application_data", ROOT / "scripts/configure-application-data.py")
     data = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(data)
@@ -241,13 +256,7 @@ def main(argv=None, run=subprocess.run):
     if result.returncode:
         reason = next((line for line in reversed(result.stderr.splitlines()) if "ERROR" in line), "psql failed")
         record["error"] = reason[:500]
-    if STATE.is_symlink():
-        raise SystemExit(f"Refusing to write refresh record through symlinked directory: {STATE}")
-    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = STATE / f"{args.application}-{args.target}-{started.replace(':', '')}.json"
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, indent=2) + "\n")
+    path = _write_refresh_record(args.application, args.target, started, record)
     if result.returncode:
         raise SystemExit(f"Refresh rolled back, {target['database']} is unchanged: {record['error']}\nRecord: {path}")
     print(f"{target['database']} now holds a masked copy of {source['database']}. Record: {path}")
