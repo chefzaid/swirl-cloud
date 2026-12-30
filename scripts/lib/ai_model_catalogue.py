@@ -98,20 +98,19 @@ def load_and_validate_models(path=DEFAULT_AI_MODELS_PATH):
     return out
 
 
-def render_airgapped_model_deployment(
+def _validate_airgap_model_request(
     model_id,
     *,
     org_id,
     project_id,
-    quantization="q4_k_m",
-    commercial_project=True,
-    allowed_models=None,
-    available_vram_gib=None,
-    air_gapped=True,
-    local_mirror_s3_uri=None,
-    path=DEFAULT_AI_MODELS_PATH,
+    quantization,
+    commercial_project,
+    allowed_models,
+    available_vram_gib,
+    air_gapped,
+    local_mirror_s3_uri,
+    path,
 ):
-    """Validate licence, allowlist, VRAM and air-gap constraints, then render serving manifests."""
     for field, val in (("org_id", org_id), ("project_id", project_id)):
         if not isinstance(val, str) or not DNS_LABEL_RE.fullmatch(val):
             raise ModelPolicyError(f"Invalid {field} {val!r}: must be a DNS-1123 label")
@@ -154,6 +153,35 @@ def render_airgapped_model_deployment(
             raise ModelPolicyError("Air-gapped serving requires an internal s3://<bucket>/... mirror URI (no external download)")
         if any(seg == ".." for seg in mirror_uri[5:].split("/")):
             raise ModelPolicyError(f"Path traversal forbidden in local_mirror_s3_uri {mirror_uri!r}")
+    return model, qcfg, mirror_uri
+
+
+def render_airgapped_model_deployment(
+    model_id,
+    *,
+    org_id,
+    project_id,
+    quantization="q4_k_m",
+    commercial_project=True,
+    allowed_models=None,
+    available_vram_gib=None,
+    air_gapped=True,
+    local_mirror_s3_uri=None,
+    path=DEFAULT_AI_MODELS_PATH,
+):
+    """Validate licence, allowlist, VRAM and air-gap constraints, then render serving manifests."""
+    model, qcfg, mirror_uri = _validate_airgap_model_request(
+        model_id,
+        org_id=org_id,
+        project_id=project_id,
+        quantization=quantization,
+        commercial_project=commercial_project,
+        allowed_models=allowed_models,
+        available_vram_gib=available_vram_gib,
+        air_gapped=air_gapped,
+        local_mirror_s3_uri=local_mirror_s3_uri,
+        path=path,
+    )
 
     ns = f"tenant-{org_id}-{project_id}"
     safe_name = f"llm-{model_id}".replace(".", "-")[:52].rstrip("-")
