@@ -253,31 +253,14 @@ def decode_ws_frames(buf: bytearray) -> list[tuple[int, bytes]]:
     return frames
 
 
-def connect_serial_console(
+def _open_serial_ws_socket(
     api_url: str,
     websocket_path: str,
     *,
     ticket: str,
-    bearer_token: str | None = None,
-    stdin_stream=None,
-    stdout_stream=None,
-    connect_timeout: float = 10.0,
-    idle_timeout: float = 300.0,
-    eof_drain_seconds: float = 1.0,
-) -> dict:
-    """Connect an interactive/piped serial console over RFC 6455 WebSocket (zero external deps)."""
-    if not ticket or not str(ticket).startswith("swirl_con_") or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in str(ticket)):
-        raise cp.ControlPlaneError("Invalid console ticket format")
-    if (
-        not isinstance(websocket_path, str)
-        or not websocket_path.startswith("/")
-        or "?" in websocket_path
-        or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in websocket_path)
-    ):
-        raise cp.ControlPlaneError("Console WebSocket path must be a single clean path without query parameters or control characters")
-    if bearer_token is not None and any(ord(c) < 32 or ord(c) == 127 for c in str(bearer_token)):
-        raise cp.ControlPlaneError("Bearer token must not contain control characters")
-
+    bearer_token: str | None,
+    connect_timeout: float,
+) -> tuple[socket.socket, bytearray]:
     raw_api_url = str(api_url or "").strip()
     if not raw_api_url or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in raw_api_url):
         raise cp.ControlPlaneError("API URL must not contain whitespace or control characters")
@@ -287,9 +270,6 @@ def connect_serial_console(
         raise cp.ControlPlaneError(f"Unsupported API URL for serial console: {api_url!r}")
     if parsed.username is not None or parsed.password is not None:
         raise cp.ControlPlaneError("API URL for serial console must not contain embedded credentials")
-    connect_timeout = _positive_finite(connect_timeout, "connect_timeout", lo=0.5, hi=60.0)
-    idle_timeout = _positive_finite(idle_timeout, "idle_timeout", lo=1.0, hi=float(MAX_TTL_SECONDS))
-    eof_drain_seconds = _positive_finite(eof_drain_seconds, "eof_drain_seconds", lo=0.0, hi=60.0)
     use_tls = scheme in ("https", "wss")
     port = parsed.port or (443 if use_tls else 80)
     host_hdr = parsed.hostname if parsed.port is None else f"{parsed.hostname}:{port}"
@@ -303,17 +283,14 @@ def connect_serial_console(
         except OSError:
             pass
         raise
+
     try:
         ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
         req_lines = [
-            f"GET {websocket_path} HTTP/1.1",
-            f"Host: {host_hdr}",
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            f"Sec-WebSocket-Key: {ws_key}",
-            "Sec-WebSocket-Version: 13",
-            f"Sec-WebSocket-Protocol: {CONSOLE_SUBPROTOCOL}",
-            f"X-Swirl-Console-Ticket: {ticket}",
+            f"GET {websocket_path} HTTP/1.1", f"Host: {host_hdr}",
+            "Upgrade: websocket", "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {ws_key}", "Sec-WebSocket-Version: 13",
+            f"Sec-WebSocket-Protocol: {CONSOLE_SUBPROTOCOL}", f"X-Swirl-Console-Ticket: {ticket}",
         ]
         if bearer_token:
             req_lines.append(f"Authorization: Bearer {bearer_token}")
@@ -334,109 +311,161 @@ def connect_serial_console(
         status_line = header_text.splitlines()[0] if header_text else ""
         parts = status_line.split(" ", 2)
         status_code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
-        resp_hdrs: dict[str, str] = {}
-        for ln in header_text.splitlines()[1:]:
-            if ":" in ln:
-                k, v = ln.split(":", 1)
-                resp_hdrs[k.strip().lower()] = v.strip()
+        resp_hdrs = {
+            k.strip().lower(): v.strip()
+            for ln in header_text.splitlines()[1:]
+            if ":" in ln
+            for k, v in (ln.split(":", 1),)
+        }
         if status_code != 101:
             detail = bytes(buf).decode("utf-8", errors="replace").strip()
             raise cp.ControlPlaneError(f"Console WebSocket upgrade failed (HTTP {status_code}): {detail or status_line}")
         if resp_hdrs.get("sec-websocket-accept", "") != websocket_accept_key(ws_key):
             raise cp.ControlPlaneError("Console WebSocket server returned invalid Sec-WebSocket-Accept")
+        return sock, buf
+    except Exception:
+        try:
+            sock.close()
+        except OSError:
+            pass
+        raise
 
-        in_stream = stdin_stream if stdin_stream is not None else sys.stdin.buffer
-        out_stream = stdout_stream if stdout_stream is not None else sys.stdout.buffer
-        in_fd = in_stream.fileno() if hasattr(in_stream, "fileno") else None
-        is_tty = bool(in_fd is not None and hasattr(in_stream, "isatty") and in_stream.isatty())
-        saved_tty = None
-        if is_tty:
+
+def _run_serial_console_loop(
+    sock: socket.socket,
+    buf: bytearray,
+    *,
+    in_stream,
+    out_stream,
+    idle_timeout: float,
+    eof_drain_seconds: float,
+) -> dict:
+    in_fd = in_stream.fileno() if hasattr(in_stream, "fileno") else None
+    is_tty = bool(in_fd is not None and hasattr(in_stream, "isatty") and in_stream.isatty())
+    saved_tty = None
+    if is_tty:
+        try:
+            import termios
+            import tty
+            saved_tty = termios.tcgetattr(in_fd)
+            tty.setraw(in_fd)
+        except Exception:  # noqa: BLE001
+            saved_tty = None
+
+    bytes_in = bytes_out = 0
+    reason = "closed"
+    stdin_open = in_fd is not None
+    eof_at: float | None = None
+    last_activity = time.monotonic()
+
+    def _handle_frames() -> bool:
+        nonlocal bytes_out, reason, last_activity
+        for opcode, data in decode_ws_frames(buf):
+            last_activity = time.monotonic()
+            if opcode in (0x1, 0x2) and data:
+                out_stream.write(data)
+                out_stream.flush()
+                bytes_out += len(data)
+            elif opcode == 0x9:  # ping -> masked pong
+                sock.sendall(encode_ws_client_frame(data, opcode=0xA))
+            elif opcode == 0x8:  # close
+                reason = "server_closed"
+                return True
+        return False
+
+    try:
+        if buf and _handle_frames():
+            return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
+        while True:
+            now_mono = time.monotonic()
+            if now_mono - last_activity > idle_timeout:
+                reason = "idle_timeout"
+                break
+            if eof_at is not None and now_mono - eof_at >= eof_drain_seconds:
+                reason = "stdin_eof"
+                break
+            pending = getattr(sock, "pending", None)
+            if callable(pending) and pending() > 0:
+                ready = [sock]
+            else:
+                watch = [sock] + ([in_fd] if stdin_open else [])
+                wait_s = 0.1 if eof_at is not None else min(0.5, max(0.05, idle_timeout - (now_mono - last_activity)))
+                ready, _, _ = select.select(watch, [], [], wait_s)
+            if sock in ready:
+                try:
+                    chunk = sock.recv(16384)
+                except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+                    continue
+                if not chunk:
+                    reason = "server_closed"
+                    break
+                buf.extend(chunk)
+                if len(buf) > MAX_WS_FRAME_BYTES + 65536:
+                    raise cp.ControlPlaneError("Console WebSocket receive buffer exceeded frame size limit")
+                if _handle_frames():
+                    break
+            if stdin_open and in_fd in ready:
+                data = os.read(in_fd, 4096)
+                if not data:
+                    stdin_open = False
+                    eof_at = time.monotonic()
+                    continue
+                if is_tty and b"\x1d" in data:  # Ctrl+] local escape
+                    reason = "escape"
+                    break
+                sock.sendall(encode_ws_client_frame(data, opcode=0x2))
+                bytes_in += len(data)
+                last_activity = time.monotonic()
+        try:
+            sock.sendall(encode_ws_client_frame(b"", opcode=0x8))
+        except OSError:
+            pass
+    finally:
+        if saved_tty is not None and in_fd is not None:
             try:
                 import termios
-                import tty
-                saved_tty = termios.tcgetattr(in_fd)
-                tty.setraw(in_fd)
+                termios.tcsetattr(in_fd, termios.TCSADRAIN, saved_tty)
             except Exception:  # noqa: BLE001
-                saved_tty = None
-
-        bytes_in = 0
-        bytes_out = 0
-        reason = "closed"
-        stdin_open = in_fd is not None
-        eof_at: float | None = None
-        last_activity = time.monotonic()
-
-        def _handle_frames() -> bool:
-            nonlocal bytes_out, reason, last_activity
-            for opcode, data in decode_ws_frames(buf):
-                last_activity = time.monotonic()
-                if opcode in (0x1, 0x2):
-                    if data:
-                        out_stream.write(data)
-                        out_stream.flush()
-                        bytes_out += len(data)
-                elif opcode == 0x9:  # ping -> masked pong
-                    sock.sendall(encode_ws_client_frame(data, opcode=0xA))
-                elif opcode == 0x8:  # close
-                    reason = "server_closed"
-                    return True
-            return False
-
-        try:
-            if buf and _handle_frames():
-                return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
-            while True:
-                now_mono = time.monotonic()
-                if now_mono - last_activity > idle_timeout:
-                    reason = "idle_timeout"
-                    break
-                if eof_at is not None and now_mono - eof_at >= eof_drain_seconds:
-                    reason = "stdin_eof"
-                    break
-                pending = getattr(sock, "pending", None)
-                if callable(pending) and pending() > 0:
-                    ready = [sock]
-                else:
-                    watch = [sock] + ([in_fd] if stdin_open else [])
-                    wait_s = 0.1 if eof_at is not None else min(0.5, max(0.05, idle_timeout - (now_mono - last_activity)))
-                    ready, _, _ = select.select(watch, [], [], wait_s)
-                if sock in ready:
-                    try:
-                        chunk = sock.recv(16384)
-                    except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
-                        continue
-                    if not chunk:
-                        reason = "server_closed"
-                        break
-                    buf.extend(chunk)
-                    if len(buf) > MAX_WS_FRAME_BYTES + 65536:
-                        raise cp.ControlPlaneError("Console WebSocket receive buffer exceeded frame size limit")
-                    if _handle_frames():
-                        break
-                if stdin_open and in_fd in ready:
-                    data = os.read(in_fd, 4096)
-                    if not data:
-                        stdin_open = False
-                        eof_at = time.monotonic()
-                        continue
-                    if is_tty and b"\x1d" in data:  # Ctrl+] local escape
-                        reason = "escape"
-                        break
-                    sock.sendall(encode_ws_client_frame(data, opcode=0x2))
-                    bytes_in += len(data)
-                    last_activity = time.monotonic()
-            try:
-                sock.sendall(encode_ws_client_frame(b"", opcode=0x8))
-            except OSError:
                 pass
-        finally:
-            if saved_tty is not None and in_fd is not None:
-                try:
-                    import termios
-                    termios.tcsetattr(in_fd, termios.TCSADRAIN, saved_tty)
-                except Exception:  # noqa: BLE001
-                    pass
-        return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
+    return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
+
+
+def connect_serial_console(
+    api_url: str,
+    websocket_path: str,
+    *,
+    ticket: str,
+    bearer_token: str | None = None,
+    stdin_stream=None,
+    stdout_stream=None,
+    connect_timeout: float = 10.0,
+    idle_timeout: float = 300.0,
+    eof_drain_seconds: float = 1.0,
+) -> dict:
+    """Connect an interactive/piped serial console over RFC 6455 WebSocket (zero external deps)."""
+    if not ticket or not str(ticket).startswith("swirl_con_") or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in str(ticket)):
+        raise cp.ControlPlaneError("Invalid console ticket format")
+    if (
+        not isinstance(websocket_path, str) or not websocket_path.startswith("/")
+        or "?" in websocket_path or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in websocket_path)
+    ):
+        raise cp.ControlPlaneError("Console WebSocket path must be a single clean path without query parameters or control characters")
+    if bearer_token is not None and any(ord(c) < 32 or ord(c) == 127 for c in str(bearer_token)):
+        raise cp.ControlPlaneError("Bearer token must not contain control characters")
+
+    connect_timeout = _positive_finite(connect_timeout, "connect_timeout", lo=0.5, hi=60.0)
+    idle_timeout = _positive_finite(idle_timeout, "idle_timeout", lo=1.0, hi=float(MAX_TTL_SECONDS))
+    eof_drain_seconds = _positive_finite(eof_drain_seconds, "eof_drain_seconds", lo=0.0, hi=60.0)
+    sock, buf = _open_serial_ws_socket(
+        api_url, websocket_path, ticket=ticket, bearer_token=bearer_token, connect_timeout=connect_timeout,
+    )
+    try:
+        return _run_serial_console_loop(
+            sock, buf,
+            in_stream=stdin_stream if stdin_stream is not None else sys.stdin.buffer,
+            out_stream=stdout_stream if stdout_stream is not None else sys.stdout.buffer,
+            idle_timeout=idle_timeout, eof_drain_seconds=eof_drain_seconds,
+        )
     finally:
         try:
             sock.close()
