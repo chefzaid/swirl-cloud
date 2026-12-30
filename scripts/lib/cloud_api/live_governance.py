@@ -25,6 +25,25 @@ from cloud_api.common import (
 )
 
 
+def _drain_list_active_freezes(plane) -> list[dict]:
+    active_freezes = []
+    try:
+        rows = plane.conn.execute(
+            "SELECT org_id, project_id, env, reason FROM release_freezes ORDER BY set_at DESC"
+        ).fetchall()
+        for fr in rows:
+            active_freezes.append({
+                "id": f"{fr['org_id']}/{fr['project_id']}:{fr['env']}",
+                "org": fr["org_id"],
+                "project": fr["project_id"],
+                "environment": fr["env"],
+                "reason": fr["reason"],
+            })
+    except Exception:
+        pass
+    return active_freezes
+
+
 def _exec_drain_readiness(ctx, self):
     plane, k8s_client = ctx.plane, ctx.k8s_client
     cs_dr = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": [], "counts": {}}
@@ -48,21 +67,7 @@ def _exec_drain_readiness(ctx, self):
         }
         for p in pdbs_list if int(p.get("disruptionsAllowed") or 0) == 0
     ]
-    active_freezes = []
-    try:
-        rows = plane.conn.execute(
-            "SELECT org_id, project_id, env, reason FROM release_freezes ORDER BY set_at DESC"
-        ).fetchall()
-        for fr in rows:
-            active_freezes.append({
-                "id": f"{fr['org_id']}/{fr['project_id']}:{fr['env']}",
-                "org": fr["org_id"],
-                "project": fr["project_id"],
-                "environment": fr["env"],
-                "reason": fr["reason"],
-            })
-    except Exception:
-        pass
+    active_freezes = _drain_list_active_freezes(plane)
     single_node = len(nodes_list) <= 1
     verdict = "blocked-by-freeze" if active_freezes else ("maintenance-window-required" if single_node else ("caution-pdb-blockers" if pdb_blockers else "ready-for-rolling-drain"))
     checklist = [
