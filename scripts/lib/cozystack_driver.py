@@ -165,10 +165,7 @@ def _render_volume_manifests(resource, size_entry, ns, name, spec, labels):
     }]
 
 
-def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
-    image = spec.get("image", "ubuntu-24.04-lts")
-    ssh_key = spec.get("sshPublicKey", "")
-    network_id = spec.get("networkId", "")
+def _build_vm_disks_and_volumes(resource, name, spec):
     raw_vols = spec.get("volumeIds")
     if raw_vols is None:
         attached_volumes = []
@@ -185,6 +182,7 @@ def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
         disks.append({"name": vname, "disk": {"bus": "virtio"}})
         volumes.append({"name": vname, "persistentVolumeClaim": {"claimName": _k8s_name(vol_id)}})
     cloud_init = {"ssh_pwauth": False, "hostname": resource["name"], "packages": ["qemu-guest-agent"]}
+    ssh_key = spec.get("sshPublicKey", "")
     if ssh_key:
         key_str = str(ssh_key).strip()
         if any(ord(ch) < 32 or ord(ch) == 127 for ch in key_str) or "PRIVATE KEY" in key_str.upper():
@@ -195,10 +193,10 @@ def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
         "cloudInitNoCloud": {"userData": "#cloud-config\n" + _dump_doc(cloud_init)},
     })
     disks.append({"name": "cloudinitdisk", "disk": {"bus": "virtio"}})
+    return disks, volumes
 
-    annotations = {"swirl-cloud.io/image": image}
-    if network_id:
-        annotations["ovn.kubernetes.io/logical_switch"] = _k8s_name(network_id)
+
+def _build_vm_domain_and_selector(size_entry, spec, disks, annotations):
     raw_spec_gpus = spec.get("gpus")
     if isinstance(raw_spec_gpus, bool) or (raw_spec_gpus is not None and int(raw_spec_gpus) < 0):
         raise ValueError(f"Invalid VM gpus value {raw_spec_gpus!r}")
@@ -217,10 +215,7 @@ def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
                     else f"{max(100, int(round(size_entry['vcpu'] * 1000 / size_entry['overcommitRatio'])))}m"
                 ),
             },
-            "limits": {
-                "memory": f"{size_entry['memoryMiB']}Mi",
-                "cpu": str(size_entry["vcpu"]),
-            },
+            "limits": {"memory": f"{size_entry['memoryMiB']}Mi", "cpu": str(size_entry["vcpu"])},
         },
         "devices": devices,
     }
@@ -239,6 +234,16 @@ def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
         domain["firmware"] = {"bootloader": {"efi": {"secureBoot": False}}}
         node_selector["swirl-cloud.io/amd-sev-snp"] = "true"
         annotations["swirl-cloud.io/confidential-vm"] = "amd-sev-snp"
+    return domain, node_selector
+
+
+def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
+    image = spec.get("image", "ubuntu-24.04-lts")
+    disks, volumes = _build_vm_disks_and_volumes(resource, name, spec)
+    annotations = {"swirl-cloud.io/image": image}
+    if spec.get("networkId"):
+        annotations["ovn.kubernetes.io/logical_switch"] = _k8s_name(spec["networkId"])
+    domain, node_selector = _build_vm_domain_and_selector(size_entry, spec, disks, annotations)
     tpl_spec = {"domain": domain, "volumes": volumes}
     if node_selector:
         tpl_spec["nodeSelector"] = node_selector
@@ -247,36 +252,30 @@ def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
         raise ValueError(
             f"Disallowed imageNamespace {image_ns!r}; VMs may only clone from {GOLDEN_IMAGE_NAMESPACE!r} or project namespace {ns!r}"
         )
-    return [
-        {
-            "apiVersion": "kubevirt.io/v1",
-            "kind": "VirtualMachine",
-            "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
-            "spec": {
-                "runStrategy": "Always" if resource["desired_state"] == "running" else "Halted",
-                "dataVolumeTemplates": [{
-                    "metadata": {"name": f"{name}-root", "labels": labels},
-                    "spec": {
-                        "sourceRef": {
-                            "kind": "DataSource",
-                            "name": _k8s_name(image),
-                            "namespace": image_ns,
-                        },
-                        "storage": {
-                            "accessModes": ["ReadWriteOnce"],
-                            "volumeMode": "Filesystem",
-                            "storageClassName": spec.get("storageClass", "longhorn"),
-                            "resources": {"requests": {"storage": f"{size_entry['rootDiskGiB']}Gi"}},
-                        },
+    return [{
+        "apiVersion": "kubevirt.io/v1",
+        "kind": "VirtualMachine",
+        "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
+        "spec": {
+            "runStrategy": "Always" if resource["desired_state"] == "running" else "Halted",
+            "dataVolumeTemplates": [{
+                "metadata": {"name": f"{name}-root", "labels": labels},
+                "spec": {
+                    "sourceRef": {"kind": "DataSource", "name": _k8s_name(image), "namespace": image_ns},
+                    "storage": {
+                        "accessModes": ["ReadWriteOnce"],
+                        "volumeMode": "Filesystem",
+                        "storageClassName": spec.get("storageClass", "longhorn"),
+                        "resources": {"requests": {"storage": f"{size_entry['rootDiskGiB']}Gi"}},
                     },
-                }],
-                "template": {
-                    "metadata": {"labels": {**labels, "kubevirt.io/vm": name}},
-                    "spec": tpl_spec,
                 },
+            }],
+            "template": {
+                "metadata": {"labels": {**labels, "kubevirt.io/vm": name}},
+                "spec": tpl_spec,
             },
         },
-    ]
+    }]
 
 
 def _render_firewall_manifests(resource, size_entry, ns, name, spec, labels):
