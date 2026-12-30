@@ -1653,31 +1653,8 @@ def _prom_cluster_apiserver(ctx, parsed):
     }
 
 
-def _prom_telemetry_posture(ctx, parsed):
-    now_ts = time.time()
-
+def _collect_hardware_posture(ctx, now_ts: float) -> dict:
     _one = ctx.prom_scalar
-
-    # 1. SLO & Datastore SLIs
-    datastores = sorted(
-        [
-            {"service": (r.get("metric") or {}).get("service", ""), "up": prom_val(r) >= 1.0}
-            for r in (ctx.query_prom_instant("swirl_cloud_sli:datastore_up") or [])
-        ],
-        key=lambda x: x["service"],
-    )
-    probes = sorted(
-        [
-            {
-                "target": (r.get("metric") or {}).get("instance") or (r.get("metric") or {}).get("service") or "probe",
-                "ratio": round(prom_val(r), 5),
-            }
-            for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
-        ],
-        key=lambda x: x["target"],
-    )
-
-    # 2. Bare-metal hardware, NVMe SMART, TLS cert expiry, intrusion posture
     smart_map = {
         (r.get("metric") or {}).get("device", ""): prom_val(r) >= 1.0
         for r in (ctx.query_prom_instant("swirl_cloud_smart_healthy") or [])
@@ -1693,8 +1670,19 @@ def _prom_telemetry_posture(ctx, parsed):
     cert_rows = ctx.query_prom_instant("swirl_cloud_k3s_certificate_expiry_timestamp_seconds") or []
     earliest_cert_ts = min((prom_val(r) for r in cert_rows if prom_val(r) > 0), default=None)
     earliest_cert_days = round((earliest_cert_ts - now_ts) / 86400.0, 1) if earliest_cert_ts else None
+    return {
+        "lynisHardeningIndex": _one("swirl_cloud_lynis_hardening_index"),
+        "hostFirewallActive": (_one("swirl_cloud_host_firewall_active") or 0) >= 1.0,
+        "securityUpdatesPending": int(_one("swirl_cloud_security_updates_pending") or 0),
+        "rebootRequired": (_one("swirl_cloud_reboot_required") or 0) >= 1.0,
+        "crowdsecDecisions": int(_one("sum(swirl_cloud_crowdsec_decisions)") or 0),
+        "fail2banBanned": int(_one("sum(swirl_cloud_fail2ban_banned)") or 0),
+        "earliestCertDaysRemaining": earliest_cert_days,
+        "nvmeDevices": nvme_devices,
+    }
 
-    # 3. Periodic Governance Duties (14 duties)
+
+def _collect_governance_duties(ctx, now_ts: float) -> list[dict]:
     duty_done = {
         (r.get("metric") or {}).get("duty", ""): prom_val(r)
         for r in (ctx.query_prom_instant("swirl_cloud_duty_last_done_timestamp_seconds") or [])
@@ -1714,8 +1702,10 @@ def _prom_telemetry_posture(ctx, parsed):
             last_iso = datetime.fromtimestamp(last_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             status = "overdue" if (period_s > 0 and (now_ts - last_ts) > period_s) else "ok"
         duties.append({"duty": dname, "periodDays": period_days, "lastDoneIso": last_iso, "status": status})
+    return duties
 
-    # 4. Hyperscaler savings benchmark & grid carbon intensity
+
+def _collect_finops_comparison(ctx) -> dict:
     hs_rows = ctx.query_prom_instant('swirl_cloud_hyperscaler_equivalent_monthly{currency="EUR"}') or []
     hs_cap, hs_alloc, hs_fx, hs_date = None, None, "", ""
     for r in hs_rows:
@@ -1730,8 +1720,32 @@ def _prom_telemetry_posture(ctx, parsed):
     carbon_rows = ctx.query_prom_instant("swirl_cloud_grid_carbon_intensity_gco2_per_kwh") or []
     carbon_val = prom_val(carbon_rows[0]) if carbon_rows else None
     carbon_src = (carbon_rows[0].get("metric") or {}).get("source", "") if carbon_rows else ""
+    return {
+        "awsEuWest3CapacityEur": hs_cap,
+        "awsEuWest3AllocatedEur": hs_alloc,
+        "exchangeRate": hs_fx,
+        "priceDate": hs_date,
+        "gridCarbonGco2PerKwh": carbon_val,
+        "gridCarbonSource": carbon_src,
+    }
 
-    # 5. Vault credential age (metadata only, zero secret values)
+
+def _prom_telemetry_posture(ctx, parsed):
+    now_ts = time.time()
+    _one = ctx.prom_scalar
+
+    datastores = sorted(
+        [{"service": (r.get("metric") or {}).get("service", ""), "up": prom_val(r) >= 1.0}
+         for r in (ctx.query_prom_instant("swirl_cloud_sli:datastore_up") or [])],
+        key=lambda x: x["service"],
+    )
+    probes = sorted(
+        [{
+            "target": (r.get("metric") or {}).get("instance") or (r.get("metric") or {}).get("service") or "probe",
+            "ratio": round(prom_val(r), 5),
+        } for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])],
+        key=lambda x: x["target"],
+    )
     cred_rows = ctx.query_prom_instant("swirl_cloud_vault_secret_last_written_timestamp_seconds") or []
     cred_ts = [prom_val(r) for r in cred_rows if prom_val(r) > 0]
     oldest_cred_days = round((now_ts - min(cred_ts)) / 86400.0, 1) if cred_ts else None
@@ -1744,29 +1758,10 @@ def _prom_telemetry_posture(ctx, parsed):
             "ciQueueP90Seconds": _one("swirl_cloud_sli:ci_queue_seconds:p90_6h"),
             "argocdSyncFailureRatio": _one("swirl_cloud_sli:argocd_sync_failures:ratio_rate6h"),
         },
-        "hardware": {
-            "lynisHardeningIndex": _one("swirl_cloud_lynis_hardening_index"),
-            "hostFirewallActive": (_one("swirl_cloud_host_firewall_active") or 0) >= 1.0,
-            "securityUpdatesPending": int(_one("swirl_cloud_security_updates_pending") or 0),
-            "rebootRequired": (_one("swirl_cloud_reboot_required") or 0) >= 1.0,
-            "crowdsecDecisions": int(_one("sum(swirl_cloud_crowdsec_decisions)") or 0),
-            "fail2banBanned": int(_one("sum(swirl_cloud_fail2ban_banned)") or 0),
-            "earliestCertDaysRemaining": earliest_cert_days,
-            "nvmeDevices": nvme_devices,
-        },
-        "duties": duties,
-        "finopsComparison": {
-            "awsEuWest3CapacityEur": hs_cap,
-            "awsEuWest3AllocatedEur": hs_alloc,
-            "exchangeRate": hs_fx,
-            "priceDate": hs_date,
-            "gridCarbonGco2PerKwh": carbon_val,
-            "gridCarbonSource": carbon_src,
-        },
-        "credentialAge": {
-            "trackedSecrets": len(cred_rows),
-            "oldestDays": oldest_cred_days,
-        },
+        "hardware": _collect_hardware_posture(ctx, now_ts),
+        "duties": _collect_governance_duties(ctx, now_ts),
+        "finopsComparison": _collect_finops_comparison(ctx),
+        "credentialAge": {"trackedSecrets": len(cred_rows), "oldestDays": oldest_cred_days},
     }
 
 
