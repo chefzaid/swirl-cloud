@@ -633,9 +633,9 @@ class WorkloadAuditsMixin:
 
     def audit_image_pull_policy(self) -> dict[str, Any]:
         """Audit running Pod container imagePullPolicy vs @sha256 digest pinning and pod runtime freshness."""
-        if not self.available:
-            return {"available": False, "summary": {}, "findings": []}
-        raw = self._request("GET", "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, findings=[])
+        if err is not None:
+            return err
         now_dt = dt.datetime.now(dt.timezone.utc)
         findings = []
         tot_c = pinned_always = mutable_ifnot = stale_30d = 0
@@ -857,9 +857,9 @@ class WorkloadAuditsMixin:
 
     def audit_init_containers(self) -> dict[str, Any]:
         """Profile Pod initContainer execution durations (startedAt -> finishedAt) and exit codes across readable namespaces."""
-        if not self.available:
-            return {"available": False, "summary": {}, "initContainers": []}
-        raw = self._request("GET", "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, initContainers=[])
+        if err is not None:
+            return err
         rows = []
         failed_cnt = 0
         for ns, pod in _iter_readable_items(raw):
@@ -975,9 +975,9 @@ class WorkloadAuditsMixin:
 
     def audit_container_ports(self) -> dict[str, Any]:
         """Inventory exposed container ports and flag hostPort bindings across running Pods."""
-        if not self.available:
-            return {"available": False, "summary": {}, "hostPorts": [], "ports": []}
-        raw = self._request("GET", "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, hostPorts=[], ports=[])
+        if err is not None:
+            return err
         all_ports = []
         host_ports = []
         for ns, pod in _iter_active_readable_pods(raw):

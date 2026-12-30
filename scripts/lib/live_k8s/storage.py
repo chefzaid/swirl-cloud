@@ -1037,9 +1037,9 @@ class StorageMixin:
 
     def audit_emptydir_volumes(self) -> dict[str, Any]:
         """Audit every running Pod's emptyDir volumes for missing sizeLimit and RAM-backed (Memory) tmpfs risk."""
-        if not self.available:
-            return {"available": False, "summary": {}, "volumes": []}
-        raw = self._request("GET", "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, volumes=[])
+        if err is not None:
+            return err
         rows = []
         unbounded = mem_backed = 0
         for ns, pod in _iter_active_readable_pods(raw):

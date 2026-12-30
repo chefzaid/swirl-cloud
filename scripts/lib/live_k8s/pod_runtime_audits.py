@@ -251,9 +251,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_dns_policies(self) -> dict[str, Any]:
         """Audit running Pod dnsPolicy and dnsConfig ndots settings across readable namespaces."""
-        if not self.available:
-            return {"available": False, "summary": {}, "byPolicy": [], "customNdots": []}
-        raw = self._request("GET", "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, byPolicy=[], customNdots=[])
+        if err is not None:
+            return err
         pol_counts: dict[str, int] = {}
         custom_ndots = []
         tot = 0
