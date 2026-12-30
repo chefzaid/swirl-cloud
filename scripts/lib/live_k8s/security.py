@@ -281,6 +281,42 @@ class SecurityMixin:
             "accounts": accounts[:150],
         })
 
+    @staticmethod
+    def _evaluate_pod_runtime_privileges(spec: dict[str, Any]) -> tuple[list[str], str, int, int, int, int]:
+        risky_caps = {"SYS_ADMIN", "NET_ADMIN", "ALL", "SYS_PTRACE", "DAC_OVERRIDE"}
+        risks: list[str] = []
+        sev = "info"
+        priv_cnt = host_ns = host_path = root_cnt = 0
+        if spec.get("hostNetwork") or spec.get("hostPID") or spec.get("hostIPC"):
+            host_ns = 1
+            risks.append("hostNamespace")
+            sev = "warning"
+        hpaths = [v.get("name") for v in (spec.get("volumes") or []) if v.get("hostPath")]
+        if hpaths:
+            host_path = 1
+            risks.append(f"hostPath({len(hpaths)})")
+            if sev != "critical":
+                sev = "warning"
+        pod_sc = spec.get("securityContext") or {}
+        for c in (spec.get("containers") or []):
+            csc = c.get("securityContext") or {}
+            if csc.get("privileged"):
+                priv_cnt += 1
+                risks.append(f"{c.get('name')}:privileged")
+                sev = "critical"
+            uid = csc.get("runAsUser") if csc.get("runAsUser") is not None else pod_sc.get("runAsUser")
+            if uid == 0:
+                root_cnt += 1
+                risks.append(f"{c.get('name')}:uid0")
+                if sev != "critical":
+                    sev = "warning"
+            added_caps = {str(cap).upper() for cap in ((csc.get("capabilities") or {}).get("add") or [])}
+            bad_caps = sorted(added_caps & risky_caps)
+            if bad_caps:
+                risks.append(f"{c.get('name')}:caps({','.join(bad_caps)})")
+                sev = "critical"
+        return risks, sev, priv_cnt, host_ns, host_path, root_cnt
+
     def audit_runtime_privileges(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath volumes, and dangerous capabilities."""
         if not self.available:
@@ -294,53 +330,23 @@ class SecurityMixin:
             raw = self._request("GET", "/api/v1/pods")
         except LiveK8sError as exc:
             return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
-        risky_caps = {"SYS_ADMIN", "NET_ADMIN", "ALL", "SYS_PTRACE", "DAC_OVERRIDE"}
         pods_scanned = priv_cnt = host_ns_cnt = host_path_cnt = root_cnt = 0
         findings: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if ns_filter and ns != ns_filter:
+            if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
                 continue
             if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                 continue
             pods_scanned += 1
-            pname = str(meta.get("name") or "")
-            spec = p.get("spec") or {}
-            risks: list[str] = []
-            sev = "info"
-            if spec.get("hostNetwork") or spec.get("hostPID") or spec.get("hostIPC"):
-                host_ns_cnt += 1
-                risks.append("hostNamespace")
-                sev = "warning"
-            hpaths = [v.get("name") for v in (spec.get("volumes") or []) if v.get("hostPath")]
-            if hpaths:
-                host_path_cnt += 1
-                risks.append(f"hostPath({len(hpaths)})")
-                if sev != "critical":
-                    sev = "warning"
-            pod_sc = spec.get("securityContext") or {}
-            for c in (spec.get("containers") or []):
-                csc = c.get("securityContext") or {}
-                if csc.get("privileged"):
-                    priv_cnt += 1
-                    risks.append(f"{c.get('name')}:privileged")
-                    sev = "critical"
-                uid = csc.get("runAsUser") if csc.get("runAsUser") is not None else pod_sc.get("runAsUser")
-                if uid == 0:
-                    root_cnt += 1
-                    risks.append(f"{c.get('name')}:uid0")
-                    if sev != "critical":
-                        sev = "warning"
-                added_caps = {str(cap).upper() for cap in ((csc.get("capabilities") or {}).get("add") or [])}
-                bad_caps = sorted(added_caps & risky_caps)
-                if bad_caps:
-                    risks.append(f"{c.get('name')}:caps({','.join(bad_caps)})")
-                    sev = "critical"
+            risks, sev, p_c, h_ns, h_p, r_c = self._evaluate_pod_runtime_privileges(p.get("spec") or {})
+            priv_cnt += p_c
+            host_ns_cnt += h_ns
+            host_path_cnt += h_p
+            root_cnt += r_c
             if risks:
-                findings.append({"namespace": ns, "pod": pname, "severity": sev, "risks": risks})
+                findings.append({"namespace": ns, "pod": str(meta.get("name") or ""), "severity": sev, "risks": risks})
         sev_ord = {"critical": 0, "warning": 1, "info": 2}
         findings.sort(key=lambda x: (sev_ord.get(x["severity"], 9), x["namespace"], x["pod"]))
         clean = max(0, pods_scanned - len(findings))
