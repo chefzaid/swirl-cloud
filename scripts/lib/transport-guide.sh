@@ -77,8 +77,77 @@ transport_guide_vrack_token_url() {
     esac
 }
 
+_transport_guide_vrack_prompt() {
+    local token_url
+    cat >&2 <<EOF
+
+OVHcloud vRack prerequisite guide (OVHcloud Dedicated Servers only)
+  1. Confirm every planned node is an eligible OVHcloud Dedicated Server.
+  2. Order or activate a vRack in the Control Panel:
+     $TRANSPORT_GUIDE_OVH_MANAGER_URL
+  3. Before changing networking, verify KVM/IPMI or rescue access for every
+     server. This is the recovery path if a NIC name or MAC is wrong.
+  4. Record each Dedicated Server service name and choose one unused RFC1918
+     subnet plus one unique address per node.
+
+Official vRack host-network guide: $TRANSPORT_GUIDE_OVH_DOC_URL
+EOF
+    if [[ "$OVH_VRACK_AUTOMATE_ACCOUNT" == "true" ]]; then
+        transport_guide_continue "Return here after the vRack is active and recovery access is proven" || return 1
+        installer_prompt_value OVH_API_ENDPOINT "OVHcloud API region endpoint (ovh-eu, ovh-ca, or ovh-us)" "$OVH_API_ENDPOINT"
+        token_url="$(transport_guide_vrack_token_url "$OVH_API_ENDPOINT")" || return 1
+        cat >&2 <<EOF
+
+Create temporary OVHcloud API credentials at:
+  $token_url
+
+Grant these least-privilege paths (wildcards include interface/task reads):
+  GET  /vrack
+  GET  /vrack/*
+  POST /vrack/*/dedicatedServerInterface
+  GET  /dedicated/server/*/networking
+
+Official API credential guide: $TRANSPORT_GUIDE_OVH_API_DOC_URL
+EOF
+        transport_guide_continue "Return here after the API credentials are created" || return 1
+        installer_prompt_value OVH_VRACK_SERVICE_NAME "Existing OVHcloud vRack service name (pn-...)" "$OVH_VRACK_SERVICE_NAME"
+        [[ -n "$OVH_APPLICATION_KEY" ]] || installer_prompt_value OVH_APPLICATION_KEY "OVHcloud API application key"
+        [[ -n "$OVH_APPLICATION_SECRET" ]] || installer_prompt_secret OVH_APPLICATION_SECRET "OVHcloud API application secret"
+        [[ -n "$OVH_CONSUMER_KEY" ]] || installer_prompt_secret OVH_CONSUMER_KEY "OVHcloud API consumer key"
+    else
+        cat >&2 <<'EOF'
+  5. In the Control Panel, attach the control plane and every worker to that
+     vRack, then record the private NIC name or MAC shown for each server.
+EOF
+        transport_guide_continue "Return here after every server is attached and recovery access is proven" || return 1
+    fi
+}
+
+_transport_guide_vrack_verify() {
+    local non_interactive="$1" configurator="$2" answer=""
+    [[ -n "$OVH_APPLICATION_KEY" && -n "$OVH_APPLICATION_SECRET" && -n "$OVH_CONSUMER_KEY" && -n "$OVH_VRACK_SERVICE_NAME" ]] || return 1
+    while ! OVH_APPLICATION_KEY="$OVH_APPLICATION_KEY" \
+        OVH_APPLICATION_SECRET="$OVH_APPLICATION_SECRET" \
+        OVH_CONSUMER_KEY="$OVH_CONSUMER_KEY" \
+        "$configurator" --verify-account --vrack "$OVH_VRACK_SERVICE_NAME" \
+            --ovh-endpoint "$OVH_API_ENDPOINT" --non-interactive >/dev/null; do
+        [[ "$non_interactive" != "true" ]] || return 1
+        warn "OVHcloud could not verify those credentials and vRack. No NIC or firewall was changed."
+        read -rp "Press Enter to retry, r to replace all API credentials, or q to quit: " answer
+        case "${answer,,}" in
+            q) return 1 ;;
+            r)
+                installer_prompt_value OVH_APPLICATION_KEY "Replacement OVHcloud API application key"
+                installer_prompt_secret OVH_APPLICATION_SECRET "Replacement OVHcloud API application secret"
+                installer_prompt_secret OVH_CONSUMER_KEY "Replacement OVHcloud API consumer key"
+                ;;
+        esac
+    done
+    info "OVHcloud API access and vRack activation are verified; server attachment may continue."
+}
+
 transport_guide_vrack_account() {
-    local non_interactive="$1" configurator="$2" answer="" token_url
+    local non_interactive="$1" configurator="$2"
 
     if [[ -z "$OVH_VRACK_AUTOMATE_ACCOUNT" ]]; then
         if [[ "$non_interactive" == "true" ]]; then
@@ -96,70 +165,11 @@ transport_guide_vrack_account() {
     [[ "$OVH_VRACK_AUTOMATE_ACCOUNT" =~ ^(true|false)$ ]] || return 1
 
     if [[ "$non_interactive" != "true" ]]; then
-        cat >&2 <<EOF
-
-OVHcloud vRack prerequisite guide (OVHcloud Dedicated Servers only)
-  1. Confirm every planned node is an eligible OVHcloud Dedicated Server.
-  2. Order or activate a vRack in the Control Panel:
-     $TRANSPORT_GUIDE_OVH_MANAGER_URL
-  3. Before changing networking, verify KVM/IPMI or rescue access for every
-     server. This is the recovery path if a NIC name or MAC is wrong.
-  4. Record each Dedicated Server service name and choose one unused RFC1918
-     subnet plus one unique address per node.
-
-Official vRack host-network guide: $TRANSPORT_GUIDE_OVH_DOC_URL
-EOF
-        if [[ "$OVH_VRACK_AUTOMATE_ACCOUNT" == "true" ]]; then
-            transport_guide_continue "Return here after the vRack is active and recovery access is proven" || return 1
-            installer_prompt_value OVH_API_ENDPOINT "OVHcloud API region endpoint (ovh-eu, ovh-ca, or ovh-us)" "$OVH_API_ENDPOINT"
-            token_url="$(transport_guide_vrack_token_url "$OVH_API_ENDPOINT")" || return 1
-            cat >&2 <<EOF
-
-Create temporary OVHcloud API credentials at:
-  $token_url
-
-Grant these least-privilege paths (wildcards include interface/task reads):
-  GET  /vrack
-  GET  /vrack/*
-  POST /vrack/*/dedicatedServerInterface
-  GET  /dedicated/server/*/networking
-
-Official API credential guide: $TRANSPORT_GUIDE_OVH_API_DOC_URL
-EOF
-            transport_guide_continue "Return here after the API credentials are created" || return 1
-            installer_prompt_value OVH_VRACK_SERVICE_NAME "Existing OVHcloud vRack service name (pn-...)" "$OVH_VRACK_SERVICE_NAME"
-            [[ -n "$OVH_APPLICATION_KEY" ]] || installer_prompt_value OVH_APPLICATION_KEY "OVHcloud API application key"
-            [[ -n "$OVH_APPLICATION_SECRET" ]] || installer_prompt_secret OVH_APPLICATION_SECRET "OVHcloud API application secret"
-            [[ -n "$OVH_CONSUMER_KEY" ]] || installer_prompt_secret OVH_CONSUMER_KEY "OVHcloud API consumer key"
-        else
-            cat >&2 <<'EOF'
-  5. In the Control Panel, attach the control plane and every worker to that
-     vRack, then record the private NIC name or MAC shown for each server.
-EOF
-            transport_guide_continue "Return here after every server is attached and recovery access is proven" || return 1
-        fi
+        _transport_guide_vrack_prompt || return 1
     fi
 
     if [[ "$OVH_VRACK_AUTOMATE_ACCOUNT" == "true" ]]; then
-        [[ -n "$OVH_APPLICATION_KEY" && -n "$OVH_APPLICATION_SECRET" && -n "$OVH_CONSUMER_KEY" && -n "$OVH_VRACK_SERVICE_NAME" ]] || return 1
-        while ! OVH_APPLICATION_KEY="$OVH_APPLICATION_KEY" \
-            OVH_APPLICATION_SECRET="$OVH_APPLICATION_SECRET" \
-            OVH_CONSUMER_KEY="$OVH_CONSUMER_KEY" \
-            "$configurator" --verify-account --vrack "$OVH_VRACK_SERVICE_NAME" \
-                --ovh-endpoint "$OVH_API_ENDPOINT" --non-interactive >/dev/null; do
-            [[ "$non_interactive" != "true" ]] || return 1
-            warn "OVHcloud could not verify those credentials and vRack. No NIC or firewall was changed."
-            read -rp "Press Enter to retry, r to replace all API credentials, or q to quit: " answer
-            case "${answer,,}" in
-                q) return 1 ;;
-                r)
-                    installer_prompt_value OVH_APPLICATION_KEY "Replacement OVHcloud API application key"
-                    installer_prompt_secret OVH_APPLICATION_SECRET "Replacement OVHcloud API application secret"
-                    installer_prompt_secret OVH_CONSUMER_KEY "Replacement OVHcloud API consumer key"
-                    ;;
-            esac
-        done
-        info "OVHcloud API access and vRack activation are verified; server attachment may continue."
+        _transport_guide_vrack_verify "$non_interactive" "$configurator" || return 1
     else
         warn "Using manually confirmed OVHcloud vRack attachment; each entered private NIC will still be validated on the host."
     fi
