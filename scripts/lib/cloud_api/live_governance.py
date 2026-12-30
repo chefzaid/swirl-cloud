@@ -676,12 +676,9 @@ def _compute_dora_ci_metrics(gl_client):
     return pl_ok, pl_fail, pl_done, cfr_pct, cfr_tier, durs, avg_ci_s, p95_ci_s, lt_tier
 
 
-def _exec_dora_metrics(ctx, self):
-    k8s_client, gl_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.prom_base
-    now_dt = datetime.now(timezone.utc)
-    argo_d = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
+def _count_argo_deploys_windows(argo_apps: list[dict], now_dt: datetime) -> tuple[int, int]:
     dep_7d = dep_30d = 0
-    for a in (argo_d.get("applications") or []):
+    for a in argo_apps:
         for h in (a.get("history") or []):
             dts = str(h.get("deployedAt") or "")
             if dts:
@@ -693,6 +690,14 @@ def _exec_dora_metrics(ctx, self):
                         dep_30d += 1
                 except ValueError:
                     pass
+    return dep_7d, dep_30d
+
+
+def _exec_dora_metrics(ctx, self):
+    k8s_client, gl_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.prom_base
+    now_dt = datetime.now(timezone.utc)
+    argo_d = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
+    dep_7d, dep_30d = _count_argo_deploys_windows(argo_d.get("applications") or [], now_dt)
     deploys_per_day = round(dep_7d / 7.0, 2)
     df_tier = "Elite" if deploys_per_day >= 1.0 else ("High" if dep_7d >= 1 else ("Medium" if dep_30d >= 1 else "Low"))
     pl_ok, pl_fail, pl_done, cfr_pct, cfr_tier, durs, avg_ci_s, p95_ci_s, lt_tier = _compute_dora_ci_metrics(gl_client)
