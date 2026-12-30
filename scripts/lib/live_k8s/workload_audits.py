@@ -59,17 +59,8 @@ class WorkloadAuditsMixin:
             "hardened": len(gaps) == 0,
         }
 
-    def audit_workload_hardening(self, namespace: str | None = None) -> dict[str, Any]:
-        """Inspect live Deployments, StatefulSets, and DaemonSets against PSS-Restricted & resource-limit controls.
-
-        Pure read-only metadata/PodSpec inspection — never reads Secret objects or container env values.
-        """
-        if not self.available:
-            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "summary": {}, "workloads": []}
-        ns_clean = _require_readable_ns(namespace)
-        namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
-
-        workloads: list[dict[str, Any]] = []
+    def _iter_namespaced_apps_workloads(self, namespaces: list[str]):
+        """Yield (ns_name, kind, item) across Deployments, StatefulSets, and DaemonSets per namespace."""
         for ns_name in namespaces:
             for kind, path in (
                 ("Deployment", f"/apis/apps/v1/namespaces/{quote(ns_name)}/deployments"),
@@ -81,7 +72,22 @@ class WorkloadAuditsMixin:
                 except LiveK8sError:
                     continue
                 for item in (raw.get("items") or []):
-                    workloads.append(self._check_workload_hardening_spec(kind, ns_name, item))
+                    yield ns_name, kind, item
+
+    def audit_workload_hardening(self, namespace: str | None = None) -> dict[str, Any]:
+        """Inspect live Deployments, StatefulSets, and DaemonSets against PSS-Restricted & resource-limit controls.
+
+        Pure read-only metadata/PodSpec inspection — never reads Secret objects or container env values.
+        """
+        if not self.available:
+            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "summary": {}, "workloads": []}
+        ns_clean = _require_readable_ns(namespace)
+        namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
+
+        workloads = [
+            self._check_workload_hardening_spec(kind, ns_name, item)
+            for ns_name, kind, item in self._iter_namespaced_apps_workloads(namespaces)
+        ]
 
         workloads.sort(key=lambda w: (-w["gapCount"], w["namespace"], w["kind"], w["name"]))
         total_w = len(workloads)
@@ -160,21 +166,11 @@ class WorkloadAuditsMixin:
 
         workloads: list[dict[str, Any]] = []
         totals = {"live": 0, "ready": 0, "req": 0, "lim": 0, "img": 0}
-        for ns_name in namespaces:
-            for kind, path in (
-                ("Deployment", f"/apis/apps/v1/namespaces/{quote(ns_name)}/deployments"),
-                ("StatefulSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/statefulsets"),
-                ("DaemonSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/daemonsets"),
-            ):
-                try:
-                    raw = self._request("GET", path)
-                except LiveK8sError:
-                    continue
-                for item in (raw.get("items") or []):
-                    rec, counts = self._evaluate_workload_hygiene_record(ns_name, kind, item)
-                    workloads.append(rec)
-                    for k, v in counts.items():
-                        totals[k] += v
+        for ns_name, kind, item in self._iter_namespaced_apps_workloads(namespaces):
+            rec, counts = self._evaluate_workload_hygiene_record(ns_name, kind, item)
+            workloads.append(rec)
+            for k, v in counts.items():
+                totals[k] += v
         workloads.sort(key=lambda w: (-w["issueCount"], w["namespace"], w["name"]))
         total_w = len(workloads)
         clean_w = sum(1 for w in workloads if w["issueCount"] == 0)
