@@ -104,7 +104,7 @@ def _normalize_actions(raw) -> set[str]:
     return {str(a) for a in (raw or [])}
 
 
-def _audit_writer_iam_policy(writer_iam_policy: dict, failures: list[str]) -> None:
+def _collect_writer_policy_sets(writer_iam_policy: dict, failures: list[str]) -> tuple[set[str], set[str], bool]:
     allowed_actions: set[str] = set()
     denied_actions: set[str] = set()
     tls_denied = False
@@ -122,6 +122,11 @@ def _audit_writer_iam_policy(writer_iam_policy: dict, failures: list[str]) -> No
                 tls_denied = True
             elif not cond:
                 denied_actions.update(a.lower() for a in acts)
+    return allowed_actions, denied_actions, tls_denied
+
+
+def _audit_writer_iam_policy(writer_iam_policy: dict, failures: list[str]) -> None:
+    allowed_actions, denied_actions, tls_denied = _collect_writer_policy_sets(writer_iam_policy, failures)
 
     forbidden_lower = {a.lower(): a for a in FORBIDDEN_WRITER_ACTIONS}
     dangerous_allowed_set: set[str] = set()
