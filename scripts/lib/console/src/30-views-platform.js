@@ -1969,6 +1969,17 @@ function _openDevApiTryGetModal(pathTemplate) {
   if (!paramNames.length) execGet();
 }
 
+function _filterDevApiEntries(entries, mf, domFilter, q) {
+  return entries.filter((e) => {
+    if (mf && e.method !== mf) return false;
+    if (domFilter === "live" && !e.path.startsWith("/v1/live/")) return false;
+    if (domFilter === "security" && !/(iam|vault|security|cert|networkpolic|routing\/check)/i.test(e.path)) return false;
+    if (domFilter === "compliance" && !/(compliance|audit|oscal|transparency|dr\/|postmortem)/i.test(e.path)) return false;
+    if (domFilter === "mutations" && e.method === "GET") return false;
+    return !q || `${e.method} ${e.path} ${e.summary}`.toLowerCase().includes(q);
+  });
+}
+
 function _renderDevTabApiExplorer(container) {
   const expCard = el("div", { class: "card", text: t("loading") });
   container.appendChild(expCard);
@@ -1987,20 +1998,11 @@ function _renderDevTabApiExplorer(container) {
     const tblSlot = el("div");
     const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
     function paintApi() {
-      const mf = mSel.value;
-      const q = qIn.value.trim().toLowerCase();
       domPills.textContent = "";
       for (const [did, dlbl] of [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]]) {
         domPills.appendChild(el("button", { class: `filter-pill${domFilter === did ? " active" : ""}`, type: "button", text: dlbl, onclick: () => { domFilter = did; paintApi(); } }));
       }
-      const rows = entries.filter((e) => {
-        if (mf && e.method !== mf) return false;
-        if (domFilter === "live" && !e.path.startsWith("/v1/live/")) return false;
-        if (domFilter === "security" && !/(iam|vault|security|cert|networkpolic|routing\/check)/i.test(e.path)) return false;
-        if (domFilter === "compliance" && !/(compliance|audit|oscal|transparency|dr\/|postmortem)/i.test(e.path)) return false;
-        if (domFilter === "mutations" && e.method === "GET") return false;
-        return !q || `${e.method} ${e.path} ${e.summary}`.toLowerCase().includes(q);
-      });
+      const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase());
       tblSlot.textContent = "";
       tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 150).map((e) => {
         const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
