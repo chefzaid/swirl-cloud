@@ -22,7 +22,12 @@ import sys
 _LIB_DIR = str(Path(__file__).resolve().parent / "lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
-from cloud_validation import safe_write_text as _cv_safe_write_text, strict_bool as _cv_strict_bool  # noqa: E402
+from cloud_validation import (  # noqa: E402
+    DNS_LABEL_RE as NS_RE,
+    DOMAIN_RE,
+    safe_write_text as _cv_safe_write_text,
+    strict_bool as _cv_strict_bool,
+)
 
 try:
     import yaml
@@ -31,8 +36,6 @@ except ImportError:
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]\Z")
 ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?\Z")
-NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 GIT_URL_RE = re.compile(r"^(?:https?|ssh)://[^\s\x00-\x1f]+\Z")
 
 
@@ -175,37 +178,25 @@ def validate_tenant(spec):
     }
 
 
-def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
-    """Render all GitOps manifests for a tenant (Tier 1 logical, Tier 2 adds Kamaji TenantControlPlane)."""
-    if not NS_RE.fullmatch(str(argocd_namespace or "")):
-        raise TenantContractError(f"Invalid argocd_namespace {argocd_namespace!r}")
-    slug = str(cfg.get("slug") or "")
-    if not SLUG_RE.fullmatch(slug):
-        raise TenantContractError(f"Invalid tenant slug {slug!r}")
-    docs = []
-    namespaces = []
-
-    for env in cfg["environments"]:
-        ns_name = f"tenant-{slug}-{env}"
-        namespaces.append(ns_name)
-        labels = {
-            "swirl.cloud/tenant": slug,
-            "swirl.cloud/environment": env,
-            "swirl.cloud/isolation-tier": str(cfg["tier"]),
-            "pod-security.kubernetes.io/enforce": "restricted",
-            "pod-security.kubernetes.io/audit": "restricted",
-            "pod-security.kubernetes.io/warn": "restricted",
-        }
-        if cfg.get("untrustedWorkloads"):
-            labels["swirl.cloud/untrusted-workload"] = "true"
-
-        docs.append({
+def _render_tenant_env_manifests(slug, env, cfg):
+    ns_name = f"tenant-{slug}-{env}"
+    labels = {
+        "swirl.cloud/tenant": slug,
+        "swirl.cloud/environment": env,
+        "swirl.cloud/isolation-tier": str(cfg["tier"]),
+        "pod-security.kubernetes.io/enforce": "restricted",
+        "pod-security.kubernetes.io/audit": "restricted",
+        "pod-security.kubernetes.io/warn": "restricted",
+    }
+    if cfg.get("untrustedWorkloads"):
+        labels["swirl.cloud/untrusted-workload"] = "true"
+    return ns_name, [
+        {
             "apiVersion": "v1",
             "kind": "Namespace",
             "metadata": {"name": ns_name, "labels": labels},
-        })
-
-        docs.append({
+        },
+        {
             "apiVersion": "v1",
             "kind": "ResourceQuota",
             "metadata": {"name": f"{slug}-quota", "namespace": ns_name},
@@ -219,24 +210,20 @@ def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
                     "pods": str(cfg["quota"]["pods"]),
                 }
             },
-        })
-
-        docs.append({
+        },
+        {
             "apiVersion": "v1",
             "kind": "LimitRange",
             "metadata": {"name": f"{slug}-limits", "namespace": ns_name},
             "spec": {
-                "limits": [
-                    {
-                        "type": "Container",
-                        "default": {"cpu": "500m", "memory": "512Mi"},
-                        "defaultRequest": {"cpu": "100m", "memory": "128Mi"},
-                    }
-                ]
+                "limits": [{
+                    "type": "Container",
+                    "default": {"cpu": "500m", "memory": "512Mi"},
+                    "defaultRequest": {"cpu": "100m", "memory": "128Mi"},
+                }]
             },
-        })
-
-        docs.append({
+        },
+        {
             "apiVersion": "networking.k8s.io/v1",
             "kind": "NetworkPolicy",
             "metadata": {"name": "default-deny-cross-tenant", "namespace": ns_name},
@@ -263,7 +250,23 @@ def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
                     },
                 ],
             },
-        })
+        },
+    ]
+
+
+def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
+    """Render all GitOps manifests for a tenant (Tier 1 logical, Tier 2 adds Kamaji TenantControlPlane)."""
+    if not NS_RE.fullmatch(str(argocd_namespace or "")):
+        raise TenantContractError(f"Invalid argocd_namespace {argocd_namespace!r}")
+    slug = str(cfg.get("slug") or "")
+    if not SLUG_RE.fullmatch(slug):
+        raise TenantContractError(f"Invalid tenant slug {slug!r}")
+    docs = []
+    namespaces = []
+    for env in cfg["environments"]:
+        ns_name, env_docs = _render_tenant_env_manifests(slug, env, cfg)
+        namespaces.append(ns_name)
+        docs.extend(env_docs)
 
     # Argo CD AppProject strictly bound to tenant namespaces & tenant Git group.
     docs.append({
