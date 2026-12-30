@@ -129,6 +129,37 @@ DOCS_YAML_TO_JSON_CONFIGS = (
 )
 
 
+def _format_size_specs(row: dict) -> str:
+    specs = []
+    if row.get("vcpu"):
+        specs.append(f"{row['vcpu']} vCPU")
+    if row.get("memoryMiB"):
+        specs.append(f"{round(row['memoryMiB'] / 1024, 1)} GiB RAM")
+    if row.get("storageGiB"):
+        specs.append(f"{row['storageGiB']} GiB storage")
+    if row.get("sizeGiB"):
+        specs.append(f"{row['sizeGiB']} GiB")
+    if row.get("quotaGiB"):
+        specs.append(f"{row['quotaGiB']} GiB quota")
+    return ", ".join(specs) or "standard"
+
+
+def _render_runtime_reference_lines(rt_path: Path) -> list[str]:
+    if not rt_path.is_file():
+        return []
+    rt_doc = yaml.safe_load(rt_path.read_text(encoding="utf-8")) or {}
+    lines = ["## Supported PaaS Runtimes & EOL Policy", ""]
+    for rname, rmeta in (rt_doc.get("runtimes") or {}).items():
+        raw_vers = rmeta.get("versions") or {}
+        if isinstance(raw_vers, dict):
+            vers = ", ".join(f"`{vk}` (EOL {vv.get('eol', '?') if isinstance(vv, dict) else vv})" for vk, vv in raw_vers.items())
+        else:
+            vers = ", ".join(f"`{v.get('version', v)}`" if isinstance(v, dict) else f"`{v}`" for v in raw_vers)
+        lines.append(f"- **{rmeta.get('displayName', rname)}**: {vers}")
+    lines.append("")
+    return lines
+
+
 def _build_cloud_reference_article(root: Path) -> dict:
     ref_lines = [
         "This reference page is compiled directly from this installation's declarative catalogues (`config/cloud-sizes.yaml`, `config/runtime-support.yaml`, `config/addon-catalogue.yaml`, `config/ai-models.yaml`) with zero external dependencies.",
@@ -142,32 +173,9 @@ def _build_cloud_reference_article(root: Path) -> dict:
         for cat, rows in (sz_doc.get("catalog") or {}).items():
             ref_lines.append(f"### {cat.upper()}")
             for r in rows:
-                specs = []
-                if r.get("vcpu"):
-                    specs.append(f"{r['vcpu']} vCPU")
-                if r.get("memoryMiB"):
-                    specs.append(f"{round(r['memoryMiB'] / 1024, 1)} GiB RAM")
-                if r.get("storageGiB"):
-                    specs.append(f"{r['storageGiB']} GiB storage")
-                if r.get("sizeGiB"):
-                    specs.append(f"{r['sizeGiB']} GiB")
-                if r.get("quotaGiB"):
-                    specs.append(f"{r['quotaGiB']} GiB quota")
-                ref_lines.append(f"- `{r['name']}` — **{r.get('monthlyEur', 0)} EUR/mo** ({', '.join(specs) or 'standard'})")
+                ref_lines.append(f"- `{r['name']}` — **{r.get('monthlyEur', 0)} EUR/mo** ({_format_size_specs(r)})")
             ref_lines.append("")
-    rt_path = root / "config/runtime-support.yaml"
-    if rt_path.is_file():
-        rt_doc = yaml.safe_load(rt_path.read_text(encoding="utf-8")) or {}
-        ref_lines.append("## Supported PaaS Runtimes & EOL Policy")
-        ref_lines.append("")
-        for rname, rmeta in (rt_doc.get("runtimes") or {}).items():
-            raw_vers = rmeta.get("versions") or {}
-            if isinstance(raw_vers, dict):
-                vers = ", ".join(f"`{vk}` (EOL {vv.get('eol', '?') if isinstance(vv, dict) else vv})" for vk, vv in raw_vers.items())
-            else:
-                vers = ", ".join(f"`{v.get('version', v)}`" if isinstance(v, dict) else f"`{v}`" for v in raw_vers)
-            ref_lines.append(f"- **{rmeta.get('displayName', rname)}**: {vers}")
-        ref_lines.append("")
+    ref_lines.extend(_render_runtime_reference_lines(root / "config/runtime-support.yaml"))
     return {
         "id": "reference/cloud-catalogue-api",
         "section": "reference",
