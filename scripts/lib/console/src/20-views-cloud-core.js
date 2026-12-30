@@ -854,6 +854,30 @@ function _renderLiveWorkloadsCard(liveResSlot) {
   }).catch(() => {});
 }
 
+function _renderProjectResourcesBulkBar(selectedList) {
+  const bulkLifecycle = async (action) => {
+    let okCount = 0;
+    for (const r of selectedList) {
+      if (r.kind !== "vm") continue;
+      try { await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/${action}`, {}); okCount += 1; } catch (_) {}
+    }
+    if (okCount) await apiRequest("POST", `${scopeBase()}/reconcile`, {}).catch(() => {});
+    toast(`Bulk ${action}: applied to ${okCount} VM(s)`, "ok");
+    state.selectedIds.clear();
+    await refreshCoreData();
+    renderView();
+  };
+  return el("div", { class: "bulk-bar" },
+    cellStrong(`${selectedList.length} resource(s) selected`),
+    pageActions(
+      btnSm("Start Selected VMs", () => bulkLifecycle("start"), "btn btn-sm btn-ok"),
+      btnSm("Stop Selected VMs", () => bulkLifecycle("stop")),
+      btnSm("Export Selected JSON", () => downloadFile(`${state.org}-${state.project}-selected.json`, JSON.stringify(selectedList, null, 2), "application/json")),
+      btnSm("Clear", () => { state.selectedIds.clear(); renderView(); }, "btn btn-sm btn-ghost"),
+    ),
+  );
+}
+
 function _renderProjectResourcesCard(container) {
   const card = cardBox(cardHeader(`Project IaaS Resources & Blueprints (${state.resources.length})`, "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project."));
   const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
@@ -880,29 +904,7 @@ function _renderProjectResourcesCard(container) {
     return;
   }
   const selectedList = filtered.filter((r) => state.selectedIds.has(r.id));
-  if (selectedList.length) {
-    const bulkLifecycle = async (action) => {
-      let okCount = 0;
-      for (const r of selectedList) {
-        if (r.kind !== "vm") continue;
-        try { await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/${action}`, {}); okCount += 1; } catch (_) {}
-      }
-      if (okCount) await apiRequest("POST", `${scopeBase()}/reconcile`, {}).catch(() => {});
-      toast(`Bulk ${action}: applied to ${okCount} VM(s)`, "ok");
-      state.selectedIds.clear();
-      await refreshCoreData();
-      renderView();
-    };
-    card.appendChild(el("div", { class: "bulk-bar" },
-      cellStrong(`${selectedList.length} resource(s) selected`),
-      pageActions(
-        btnSm("Start Selected VMs", () => bulkLifecycle("start"), "btn btn-sm btn-ok"),
-        btnSm("Stop Selected VMs", () => bulkLifecycle("stop")),
-        btnSm("Export Selected JSON", () => downloadFile(`${state.org}-${state.project}-selected.json`, JSON.stringify(selectedList, null, 2), "application/json")),
-        btnSm("Clear", () => { state.selectedIds.clear(); renderView(); }, "btn btn-sm btn-ghost"),
-      ),
-    ));
-  }
+  if (selectedList.length) card.appendChild(_renderProjectResourcesBulkBar(selectedList));
   const selAllCb = el("input", { type: "checkbox", checked: filtered.every((r) => state.selectedIds.has(r.id)), "aria-label": "Select all visible resources" });
   selAllCb.addEventListener("change", () => {
     if (selAllCb.checked) filtered.forEach((r) => state.selectedIds.add(r.id));
