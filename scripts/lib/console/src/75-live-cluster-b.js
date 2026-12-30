@@ -1034,6 +1034,36 @@ function _renderBackupsPlatformPosture(slot) {
   }).catch((e) => { platBkSlot.textContent = ""; platBkSlot.appendChild(renderActionableError(e)); });
 }
 
+function _buildDbRestoreJobsTable(jobs, onChanged) {
+  if (!jobs.length) return cardSub("No Console-triggered database restore verification jobs running or completed.");
+  return buildTable(
+    ["Job", "Engine", "Database -> Sandbox", "Mode", "Status", "RTO", "Actions"],
+    jobs.map((j) => [
+      cellMono(j.name, true),
+      cellPill(j.engine),
+      cellMono(`${j.database} -> ${j.sandboxDatabase}`),
+      j.mode,
+      cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")),
+      j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
+      el("div", { style: "display:flex;gap:6px" },
+        j.podName ? btnSm("Logs", async () => {
+          try {
+            const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
+            openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [btn(t("close"), closeModal)]);
+          } catch (e) { toast(e.message, "err"); }
+        }) : null,
+        btn("Delete", async () => {
+          try {
+            await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`);
+            toast(`Deleted restore job ${j.name}`, "warn");
+            onChanged();
+          } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger"),
+      ),
+    ]),
+  );
+}
+
 function _renderBackupsDbRestoreCard(slot) {
   const dbJobsSlot = cardSub(t("loading"));
   const dbEngSel = el("select", null,
@@ -1060,34 +1090,8 @@ function _renderBackupsDbRestoreCard(slot) {
           onclick: () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; },
         }));
       }
-      const jobs = res.jobs || [];
       dbJobsSlot.textContent = "";
-      dbJobsSlot.appendChild(jobs.length ? buildTable(
-        ["Job", "Engine", "Database -> Sandbox", "Mode", "Status", "RTO", "Actions"],
-        jobs.map((j) => [
-          cellMono(j.name, true),
-          cellPill(j.engine),
-          cellMono(`${j.database} -> ${j.sandboxDatabase}`),
-          j.mode,
-          cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")),
-          j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
-          el("div", { style: "display:flex;gap:6px" },
-            j.podName ? btnSm("Logs", async () => {
-              try {
-                const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
-                openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [btn(t("close"), closeModal)]);
-              } catch (e) { toast(e.message, "err"); }
-            }) : null,
-            btn("Delete", async () => {
-              try {
-                await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`);
-                toast(`Deleted restore job ${j.name}`, "warn");
-                loadDbRestoreJobs();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-danger"),
-          ),
-        ]),
-      ) : cardSub("No Console-triggered database restore verification jobs running or completed."));
+      dbJobsSlot.appendChild(_buildDbRestoreJobsTable(res.jobs || [], loadDbRestoreJobs));
     } catch (e) { dbJobsSlot.textContent = ""; dbJobsSlot.appendChild(renderActionableError(e)); }
   }
 
