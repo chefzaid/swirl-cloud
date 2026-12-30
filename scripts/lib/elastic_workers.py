@@ -137,6 +137,43 @@ def _select_scale_out_actions(
     ], None
 
 
+def _collect_idle_drain_actions(
+    policy: ElasticPolicy, burst_nodes: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], set[str]]:
+    actions: list[dict[str, Any]] = []
+    drained_names: set[str] = set()
+    for node in burst_nodes:
+        if int(node.get("active_workloads", 0)) == 0 and int(node.get("idle_minutes", 0)) >= policy.idle_drain_minutes:
+            actions.append({
+                "action": "drain-and-destroy",
+                "node": node["name"],
+                "provider": policy.provider,
+                "region": policy.region,
+                "reason": f"idle for {node['idle_minutes']}m >= {policy.idle_drain_minutes}m",
+            })
+            drained_names.add(node["name"])
+    return actions, drained_names
+
+
+def _collect_pressure_reasons(
+    policy: ElasticPolicy,
+    cluster_cpu_utilization: float,
+    cluster_memory_utilization: float,
+    ci_queue_depth: int,
+    pending_preview_pods: int,
+) -> list[str]:
+    reasons: list[str] = []
+    if cluster_cpu_utilization >= policy.scale_out_cpu_threshold:
+        reasons.append(f"cpu={cluster_cpu_utilization:.2f}>={policy.scale_out_cpu_threshold:.2f}")
+    if cluster_memory_utilization >= policy.scale_out_memory_threshold:
+        reasons.append(f"mem={cluster_memory_utilization:.2f}>={policy.scale_out_memory_threshold:.2f}")
+    if ci_queue_depth >= policy.scale_out_ci_queue_depth:
+        reasons.append(f"ci_queue={ci_queue_depth}>={policy.scale_out_ci_queue_depth}")
+    if pending_preview_pods > 0:
+        reasons.append(f"pending_previews={pending_preview_pods}")
+    return reasons
+
+
 def plan_elastic_workers(
     *,
     policy: ElasticPolicy,
@@ -147,15 +184,7 @@ def plan_elastic_workers(
     nodes: list[dict[str, Any]],
     month_to_date_burst_eur: float = 0.0,
 ) -> dict[str, Any]:
-    """Compute scale-out / scale-in actions without ever touching fixed nodes.
-
-    Each entry in `nodes` has:
-      - name: str
-      - role: "fixed" | "burst"
-      - idle_minutes: int
-      - running_hours: float
-      - active_workloads: int
-    """
+    """Compute scale-out / scale-in actions without ever touching fixed nodes."""
     policy.validate()
     burst_nodes = [n for n in nodes if n.get("role") == "burst"]
     fixed_nodes = [n for n in nodes if n.get("role") != "burst"]
@@ -171,31 +200,10 @@ def plan_elastic_workers(
     total_month_burst_cost = round(month_to_date_burst_eur + active_session_cost, 4)
     budget_remaining = round(policy.max_monthly_burst_budget_eur - total_month_burst_cost, 4)
 
-    # 1. Scale-in idle burst nodes (never touch fixed nodes!)
-    actions: list[dict[str, Any]] = []
-    drained_names: set[str] = set()
-    for node in burst_nodes:
-        if int(node.get("active_workloads", 0)) == 0 and int(node.get("idle_minutes", 0)) >= policy.idle_drain_minutes:
-            actions.append({
-                "action": "drain-and-destroy",
-                "node": node["name"],
-                "provider": policy.provider,
-                "region": policy.region,
-                "reason": f"idle for {node['idle_minutes']}m >= {policy.idle_drain_minutes}m",
-            })
-            drained_names.add(node["name"])
-
-    # 2. Check headroom exhaustion for CI or preview environments
-    pressure_reasons: list[str] = []
-    if cluster_cpu_utilization >= policy.scale_out_cpu_threshold:
-        pressure_reasons.append(f"cpu={cluster_cpu_utilization:.2f}>={policy.scale_out_cpu_threshold:.2f}")
-    if cluster_memory_utilization >= policy.scale_out_memory_threshold:
-        pressure_reasons.append(f"mem={cluster_memory_utilization:.2f}>={policy.scale_out_memory_threshold:.2f}")
-    if ci_queue_depth >= policy.scale_out_ci_queue_depth:
-        pressure_reasons.append(f"ci_queue={ci_queue_depth}>={policy.scale_out_ci_queue_depth}")
-    if pending_preview_pods > 0:
-        pressure_reasons.append(f"pending_previews={pending_preview_pods}")
-
+    actions, drained_names = _collect_idle_drain_actions(policy, burst_nodes)
+    pressure_reasons = _collect_pressure_reasons(
+        policy, cluster_cpu_utilization, cluster_memory_utilization, ci_queue_depth, pending_preview_pods
+    )
     active_burst_count = len(burst_nodes) - len(drained_names)
     scale_blocked_reason: str | None = None
     if pressure_reasons and not drained_names:
@@ -204,7 +212,6 @@ def plan_elastic_workers(
         )
         actions.extend(add_actions)
 
-    # 3. Cost Showback attribution for burst spend
     return {
         "provider": policy.provider,
         "region": policy.region,
