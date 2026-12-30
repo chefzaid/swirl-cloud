@@ -51,15 +51,16 @@ def _kubectl_exec(pod: str, container: str | None, cmd: list[str]) -> str:
     return proc.stdout
 
 
+_KAFKA_TOPIC_CFG_RE = re.compile(r"(?:All|Dynamic) configs for topic\s+([^\s]+)\s+are:")
+
+
 def parse_kafka_configs_describe(output: str) -> dict[str, dict]:
     """Parse `kafka-configs --describe --entity-type topics --all` output."""
     result: dict[str, dict] = {}
     current = None
     for raw in output.splitlines():
         line = raw.strip()
-        m = re.match(r"All configs for topic\s+([^\s]+)\s+are:", line) or re.match(
-            r"Dynamic configs for topic\s+([^\s]+)\s+are:", line
-        )
+        m = _KAFKA_TOPIC_CFG_RE.match(line)
         if m:
             current = m.group(1)
             result.setdefault(current, {})
