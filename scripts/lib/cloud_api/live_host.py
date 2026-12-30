@@ -469,6 +469,18 @@ def _prom_host_storage(ctx, parsed):
     }
 
 
+def _opt_round(val, digits=2):
+    return round(val, digits) if val is not None else None
+
+
+def _opt_int(val):
+    return int(round(val)) if val is not None else None
+
+
+def _opt_ratio_pct(num, denom):
+    return round(100.0 * num / denom, 2) if (num is not None and denom and denom > 0) else None
+
+
 def _prom_host_kernel(ctx, parsed):
     _hk_q = ctx.prom_scalar
 
@@ -478,37 +490,40 @@ def _prom_host_kernel(ctx, parsed):
     l15 = _hk_q("avg(node_load15)")
     fd_alloc = _hk_q("sum(node_filefd_allocated)")
     fd_max = _hk_q("sum(node_filefd_maximum)")
-    fd_pct = round(100.0 * fd_alloc / fd_max, 2) if (fd_alloc is not None and fd_max and fd_max > 0) else None
+    fd_pct = _opt_ratio_pct(fd_alloc, fd_max)
     ct_cur = _hk_q("sum(node_nf_conntrack_entries)")
     ct_lim = _hk_q("sum(node_nf_conntrack_entries_limit)")
-    ct_pct = round(100.0 * ct_cur / ct_lim, 2) if (ct_cur is not None and ct_lim and ct_lim > 0) else None
+    ct_pct = _opt_ratio_pct(ct_cur, ct_lim)
     tcp_est = _hk_q("sum(node_netstat_Tcp_CurrEstab)")
     tcp_tw = _hk_q("sum(node_sockstat_TCP_tw)")
     psi_cpu = _hk_q("avg(rate(node_pressure_cpu_waiting_seconds_total[5m])) * 100")
     psi_mem = _hk_q("avg(rate(node_pressure_memory_waiting_seconds_total[5m])) * 100")
     psi_io = _hk_q("avg(rate(node_pressure_io_waiting_seconds_total[5m])) * 100")
-    status = "critical" if ((ct_pct is not None and ct_pct >= 80.0) or (fd_pct is not None and fd_pct >= 80.0)) else (
-        "watch" if ((ct_pct is not None and ct_pct >= 60.0) or (l5 is not None and cores > 0 and l5 > cores * 0.85)) else "healthy"
-    )
+    if (ct_pct is not None and ct_pct >= 80.0) or (fd_pct is not None and fd_pct >= 80.0):
+        status = "critical"
+    elif (ct_pct is not None and ct_pct >= 60.0) or (l5 is not None and cores > 0 and l5 > cores * 0.85):
+        status = "watch"
+    else:
+        status = "healthy"
     return {
         "status": status,
         "metrics": {
             "cpuCores": cores,
-            "load1": round(l1, 2) if l1 is not None else None,
-            "load5": round(l5, 2) if l5 is not None else None,
-            "load15": round(l15, 2) if l15 is not None else None,
+            "load1": _opt_round(l1),
+            "load5": _opt_round(l5),
+            "load15": _opt_round(l15),
             "loadPerCore": round(l5 / cores, 2) if (l5 is not None and cores > 0) else None,
-            "fileFdAllocated": int(round(fd_alloc)) if fd_alloc is not None else None,
-            "fileFdMax": int(round(fd_max)) if fd_max is not None else None,
+            "fileFdAllocated": _opt_int(fd_alloc),
+            "fileFdMax": _opt_int(fd_max),
             "fileFdPct": fd_pct,
-            "conntrackEntries": int(round(ct_cur)) if ct_cur is not None else None,
-            "conntrackLimit": int(round(ct_lim)) if ct_lim is not None else None,
+            "conntrackEntries": _opt_int(ct_cur),
+            "conntrackLimit": _opt_int(ct_lim),
             "conntrackPct": ct_pct,
-            "tcpEstablished": int(round(tcp_est)) if tcp_est is not None else None,
-            "tcpTimeWait": int(round(tcp_tw)) if tcp_tw is not None else None,
-            "psiCpuWaitPct": round(psi_cpu, 2) if psi_cpu is not None else None,
-            "psiMemWaitPct": round(psi_mem, 2) if psi_mem is not None else None,
-            "psiIoWaitPct": round(psi_io, 2) if psi_io is not None else None,
+            "tcpEstablished": _opt_int(tcp_est),
+            "tcpTimeWait": _opt_int(tcp_tw),
+            "psiCpuWaitPct": _opt_round(psi_cpu),
+            "psiMemWaitPct": _opt_round(psi_mem),
+            "psiIoWaitPct": _opt_round(psi_io),
         },
     }
 
