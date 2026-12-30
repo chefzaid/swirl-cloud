@@ -16,10 +16,37 @@ private_node_policy() {
   [[ "$NODE_ROLE" == "worker" || "$PRIVATE_CONTROL_PLANE" == "true" ]]
 }
 
+_inherit_control_plane_ssh_allowlist() {
+  local private_ip="$1" saved="" address
+  sudo test -f "$CONTROL_PLANE_SSH_STATE" || return 0
+  saved="$(sudo cat "$CONTROL_PLANE_SSH_STATE")"
+  [[ -n "$saved" ]] || err "Existing private control-plane SSH allowlist is empty"
+  while IFS= read -r address; do
+    if ! trusted_private_ipv4 "$address" || ! cidr_contains_ip "$K3S_NODE_NETWORK_CIDR" "$address"; then
+      err "Existing private control-plane SSH allowlist contains an invalid address"
+    fi
+  done <<< "$saved"
+  if [[ -z "$CONTROL_PLANE_SSH_IPS" ]]; then
+    CONTROL_PLANE_SSH_IPS="$(paste -sd, - <<< "$saved")"
+  fi
+  INHERITED_PRIVATE_CONTROL_PLANE=true
+  if [[ -n "${SSH_CONNECTION:-}" ]]; then
+    address="${SSH_CONNECTION%% *}"
+    grep -Fxq "$address" <<< "$saved" || \
+      err "Current SSH source is outside the persisted control-plane allowlist"
+    [[ -z "$CONTROL_PLANE_IP" || "$CONTROL_PLANE_IP" == "$address" ]] || \
+      err "CONTROL_PLANE_IP does not match the current private SSH source"
+    CONTROL_PLANE_IP="$address"
+  elif [[ -z "$CONTROL_PLANE_IP" ]]; then
+    CONTROL_PLANE_IP="$(awk -v local_ip="$private_ip" '$0 != local_ip {print; exit}' <<< "$saved")"
+    [[ -n "$CONTROL_PLANE_IP" ]] || err "Private console reconciliation needs a recorded control-plane peer"
+  fi
+}
+
 # Enrollment writes this marker before the private firewall, so a later local
 # run without --private-control-plane cannot make the host a public server.
 inherit_private_control_plane_policy() {
-  local configuration="" saved="" address private_ip private_interface
+  local configuration="" saved="" private_ip private_interface
   [[ "$NODE_ROLE" == control-plane ]] || return 0
   if sudo test -f "$PRIVATE_NETWORK_CONFIG"; then
     configuration="$(sudo cat "$PRIVATE_NETWORK_CONFIG")"
@@ -57,30 +84,7 @@ inherit_private_control_plane_policy() {
   fi
   PRIVATE_CONTROL_PLANE=true
   SERVER_EXPOSURE=local
-  if sudo test -f "$CONTROL_PLANE_SSH_STATE"; then
-    saved="$(sudo cat "$CONTROL_PLANE_SSH_STATE")"
-    [[ -n "$saved" ]] || err "Existing private control-plane SSH allowlist is empty"
-    while IFS= read -r address; do
-      if ! trusted_private_ipv4 "$address" || ! cidr_contains_ip "$K3S_NODE_NETWORK_CIDR" "$address"; then
-        err "Existing private control-plane SSH allowlist contains an invalid address"
-      fi
-    done <<< "$saved"
-    if [[ -z "$CONTROL_PLANE_SSH_IPS" ]]; then
-      CONTROL_PLANE_SSH_IPS="$(paste -sd, - <<< "$saved")"
-    fi
-    INHERITED_PRIVATE_CONTROL_PLANE=true
-    if [[ -n "${SSH_CONNECTION:-}" ]]; then
-      address="${SSH_CONNECTION%% *}"
-      grep -Fxq "$address" <<< "$saved" || \
-        err "Current SSH source is outside the persisted control-plane allowlist"
-      [[ -z "$CONTROL_PLANE_IP" || "$CONTROL_PLANE_IP" == "$address" ]] || \
-        err "CONTROL_PLANE_IP does not match the current private SSH source"
-      CONTROL_PLANE_IP="$address"
-    elif [[ -z "$CONTROL_PLANE_IP" ]]; then
-      CONTROL_PLANE_IP="$(awk -v local_ip="$private_ip" '$0 != local_ip {print; exit}' <<< "$saved")"
-      [[ -n "$CONTROL_PLANE_IP" ]] || err "Private console reconciliation needs a recorded control-plane peer"
-    fi
-  fi
+  _inherit_control_plane_ssh_allowlist "$private_ip"
   info "Preserving the enrolled control plane's private firewall policy"
 }
 
