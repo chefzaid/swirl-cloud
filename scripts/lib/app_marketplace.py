@@ -72,32 +72,8 @@ def sign_marketplace_package(
     return out
 
 
-def validate_marketplace_package(
-    pkg: dict,
-    *,
-    trusted_publishers: set[str],
-    allowed_signers_file: str | pathlib.Path,
-    namespace: str = "swirl-cloud-marketplace",
-) -> dict:
-    """Verify package schema, publisher trust, Ed25519 signature, PSS-restricted policy, and add-ons."""
-    for req in ("id", "version", "publisher", "supportEmail", "licence", "chartRef", "image"):
-        if not str(pkg.get(req, "")).strip():
-            raise MarketplaceError(f"Package missing required field {req!r}")
-    if not PUBLISHER_RE.fullmatch(str(pkg["id"])):
-        raise MarketplaceError(f"Invalid package id {pkg['id']!r}")
-    _parse_ver(pkg["version"])
-    if not EMAIL_RE.fullmatch(str(pkg["supportEmail"])):
-        raise MarketplaceError(f"Invalid supportEmail {pkg['supportEmail']!r}")
-
-    publisher = str(pkg["publisher"])
-    if not PUBLISHER_RE.fullmatch(publisher):
-        raise MarketplaceError(f"Invalid publisher identity {publisher!r}")
-    if publisher not in trusted_publishers:
-        raise MarketplaceError(f"Publisher {publisher!r} is not in this installation's trusted_publishers list")
-    if str(allowed_signers_file).startswith("-") or not NAMESPACE_RE.fullmatch(str(namespace or "")):
-        raise MarketplaceError("Invalid allowed_signers_file path or signature namespace")
-
-    # PSS-restricted admission policy checks for third-party packages
+def _validate_package_security_and_addons(pkg: dict) -> None:
+    """Enforce PSS-restricted policy and validate sovereign add-on claims for a marketplace package."""
     img = str(pkg["image"])
     if not DIGEST_IMAGE_RE.fullmatch(img):
         raise MarketplaceError(f"Package image {img!r} must be pinned by a valid 64-hex @sha256 digest without whitespace")
@@ -119,7 +95,6 @@ def validate_marketplace_package(
     ):
         raise MarketplaceError("Package violates Pod Security Standards (restricted): privileged/root/host access refused")
 
-    # Validate add-on claims against sovereign add-on catalogue
     addons_map = addon_contract.load_and_validate_addons()
     raw_addons = addons_map["addons"] if isinstance(addons_map, dict) and "addons" in addons_map else addons_map
     if isinstance(raw_addons, dict):
@@ -133,7 +108,14 @@ def validate_marketplace_package(
         if addon not in valid_addons:
             raise MarketplaceError(f"Unknown add-on claim {addon!r} in package {pkg['id']!r}")
 
-    # Verify publisher Ed25519 signature
+
+def _verify_publisher_signature(
+    pkg: dict,
+    publisher: str,
+    allowed_signers_file: str | pathlib.Path,
+    namespace: str,
+) -> None:
+    """Verify the Ed25519 publisher signature via ssh-keygen -Y verify."""
     sig_block = pkg.get("signature")
     if not isinstance(sig_block, dict) or not sig_block.get("sig"):
         raise MarketplaceError("Package missing Ed25519 publisher signature")
@@ -159,6 +141,34 @@ def validate_marketplace_package(
         if res.returncode != 0:
             raise MarketplaceError(f"Publisher signature verification failed: {res.stderr.strip()}")
 
+
+def validate_marketplace_package(
+    pkg: dict,
+    *,
+    trusted_publishers: set[str],
+    allowed_signers_file: str | pathlib.Path,
+    namespace: str = "swirl-cloud-marketplace",
+) -> dict:
+    """Verify package schema, publisher trust, Ed25519 signature, PSS-restricted policy, and add-ons."""
+    for req in ("id", "version", "publisher", "supportEmail", "licence", "chartRef", "image"):
+        if not str(pkg.get(req, "")).strip():
+            raise MarketplaceError(f"Package missing required field {req!r}")
+    if not PUBLISHER_RE.fullmatch(str(pkg["id"])):
+        raise MarketplaceError(f"Invalid package id {pkg['id']!r}")
+    _parse_ver(pkg["version"])
+    if not EMAIL_RE.fullmatch(str(pkg["supportEmail"])):
+        raise MarketplaceError(f"Invalid supportEmail {pkg['supportEmail']!r}")
+
+    publisher = str(pkg["publisher"])
+    if not PUBLISHER_RE.fullmatch(publisher):
+        raise MarketplaceError(f"Invalid publisher identity {publisher!r}")
+    if publisher not in trusted_publishers:
+        raise MarketplaceError(f"Publisher {publisher!r} is not in this installation's trusted_publishers list")
+    if str(allowed_signers_file).startswith("-") or not NAMESPACE_RE.fullmatch(str(namespace or "")):
+        raise MarketplaceError("Invalid allowed_signers_file path or signature namespace")
+
+    _validate_package_security_and_addons(pkg)
+    _verify_publisher_signature(pkg, publisher, allowed_signers_file, namespace)
     return {"valid": True, "id": pkg["id"], "version": pkg["version"], "publisher": publisher}
 
 
