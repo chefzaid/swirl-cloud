@@ -886,25 +886,67 @@ async function _runDiagnosticsAll7Sweep(sweepBanner) {
   }
 }
 
-function openDiagnosticsHubModal(initialCat = "All") {
-  const catalog = DIAGNOSTICS_HUB_CATALOG;
-  const PIN_KEY = "swirl_console_pinned_audits_v1";
-  const RECENT_KEY = "swirl_console_recent_audits_v1";
+const _DIAG_HUB_PIN_KEY = "swirl_console_pinned_audits_v1";
+const _DIAG_HUB_RECENT_KEY = "swirl_console_recent_audits_v1";
+
+function _loadDiagnosticsHubPrefs() {
   let pinnedSet = new Set();
   let recentList = [];
   try {
-    const saved = JSON.parse(localStorage.getItem(PIN_KEY) || "[]");
+    const saved = JSON.parse(localStorage.getItem(_DIAG_HUB_PIN_KEY) || "[]");
     if (Array.isArray(saved)) pinnedSet = new Set(saved.map(String));
-    const savedRec = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    const savedRec = JSON.parse(localStorage.getItem(_DIAG_HUB_RECENT_KEY) || "[]");
     if (Array.isArray(savedRec)) recentList = savedRec.map(String).slice(0, 15);
   } catch (_e) {}
-  const savePins = () => {
-    try { localStorage.setItem(PIN_KEY, JSON.stringify(Array.from(pinnedSet))); } catch (_e) {}
+  return {
+    pinnedSet,
+    getRecent: () => recentList,
+    clearRecent: () => {
+      recentList = [];
+      try { localStorage.removeItem(_DIAG_HUB_RECENT_KEY); } catch (_e) {}
+    },
+    savePins: () => {
+      try { localStorage.setItem(_DIAG_HUB_PIN_KEY, JSON.stringify(Array.from(pinnedSet))); } catch (_e) {}
+    },
+    recordRecent: (title) => {
+      recentList = [title, ...recentList.filter((x) => x !== title)].slice(0, 15);
+      try { localStorage.setItem(_DIAG_HUB_RECENT_KEY, JSON.stringify(recentList)); } catch (_e) {}
+    },
   };
-  const recordRecent = (title) => {
-    recentList = [title, ...recentList.filter((x) => x !== title)].slice(0, 15);
-    try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentList)); } catch (_e) {}
-  };
+}
+
+function _buildDiagnosticsHubCard(item, { isPinned, onTogglePin, onLaunch }) {
+  const pinBtn = el("button", {
+    type: "button",
+    class: "btn btn-sm",
+    title: isPinned ? "Unpin favorite" : "Pin to favorites",
+    style: "padding:1px 6px;font-size:11px;line-height:1.2",
+    text: isPinned ? "★" : "☆",
+    onclick: (ev) => {
+      ev.stopPropagation();
+      onTogglePin(item.title);
+    },
+  });
+  return el("div", {
+    role: "button",
+    tabindex: "0",
+    class: "card",
+    onclick: () => onLaunch(item),
+    onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onLaunch(item); } },
+  },
+    el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:6px" },
+      el("strong", { style: "font-size:12px;flex:1", text: item.title }),
+      el("span", { class: "pill pill-info", style: "font-size:10px", text: item.cat }),
+      pinBtn,
+    ),
+    el("div", { class: "card-sub", style: "font-size:11px;margin:0", text: item.desc }),
+  );
+}
+
+function openDiagnosticsHubModal(initialCat = "All") {
+  const catalog = DIAGNOSTICS_HUB_CATALOG;
+  const prefs = _loadDiagnosticsHubPrefs();
+  const { pinnedSet, savePins, recordRecent } = prefs;
   const cats = ["All", "Pinned", "Recent", ...Array.from(new Set(catalog.map((c) => c.cat)))];
   let activeCat = initialCat || "All";
   let query = "";
@@ -921,7 +963,16 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
   const listSlot = el("div", { class: "hub-grid" });
   let lastFiltered = [];
+  const launchItem = (item) => { recordRecent(item.title); closeModal(); item.run(); };
+  const togglePin = (title) => {
+    if (pinnedSet.has(title)) pinnedSet.delete(title);
+    else pinnedSet.add(title);
+    savePins();
+    renderChips();
+    renderList();
+  };
   const renderList = () => {
+    const recentList = prefs.getRecent();
     const q = query.trim().toLowerCase();
     let filtered = catalog.filter((item) => {
       if (activeCat === "Pinned" && !pinnedSet.has(item.title)) return false;
@@ -938,29 +989,13 @@ function openDiagnosticsHubModal(initialCat = "All") {
     const rightCtrl = el("span", { style: "display:flex;gap:8px;align-items:center" });
     if (activeCat === "Recent" && recentList.length) {
       rightCtrl.appendChild(el("button", {
-        type: "button",
-        class: "btn btn-sm",
-        style: "padding:1px 6px;font-size:10px",
-        text: "Clear Recent",
-        onclick: () => {
-          recentList = [];
-          try { localStorage.removeItem(RECENT_KEY); } catch (_e) {}
-          renderChips();
-          renderList();
-        },
+        type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Recent",
+        onclick: () => { prefs.clearRecent(); renderChips(); renderList(); },
       }));
     } else if (activeCat === "Pinned" && pinnedSet.size) {
       rightCtrl.appendChild(el("button", {
-        type: "button",
-        class: "btn btn-sm",
-        style: "padding:1px 6px;font-size:10px",
-        text: "Clear Pins",
-        onclick: () => {
-          pinnedSet.clear();
-          savePins();
-          renderChips();
-          renderList();
-        },
+        type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Pins",
+        onclick: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
       }));
     } else if (filtered.length) {
       rightCtrl.appendChild(el("span", { text: "Enter: launch · Esc: clear" }));
@@ -975,42 +1010,18 @@ function openDiagnosticsHubModal(initialCat = "All") {
       return;
     }
     filtered.forEach((item) => {
-      const isPinned = pinnedSet.has(item.title);
-      const pinBtn = el("button", {
-        type: "button",
-        class: "btn btn-sm",
-        title: isPinned ? "Unpin favorite" : "Pin to favorites",
-        style: "padding:1px 6px;font-size:11px;line-height:1.2",
-        text: isPinned ? "★" : "☆",
-        onclick: (ev) => {
-          ev.stopPropagation();
-          if (pinnedSet.has(item.title)) pinnedSet.delete(item.title);
-          else pinnedSet.add(item.title);
-          savePins();
-          renderChips();
-          renderList();
-        },
-      });
-      listSlot.appendChild(el("div", {
-        role: "button",
-        tabindex: "0",
-        class: "card",
-        onclick: () => { recordRecent(item.title); closeModal(); item.run(); },
-        onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); recordRecent(item.title); closeModal(); item.run(); } },
-      },
-        el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:6px" },
-          el("strong", { style: "font-size:12px;flex:1", text: item.title }),
-          el("span", { class: "pill pill-info", style: "font-size:10px", text: item.cat }),
-          pinBtn,
-        ),
-        el("div", { class: "card-sub", style: "font-size:11px;margin:0", text: item.desc }),
-      ));
+      listSlot.appendChild(_buildDiagnosticsHubCard(item, {
+        isPinned: pinnedSet.has(item.title),
+        onTogglePin: togglePin,
+        onLaunch: launchItem,
+      }));
     });
   };
   const renderChips = () => {
+    const recentLen = prefs.getRecent().length;
     chipBar.textContent = "";
     cats.forEach((c, idx) => {
-      const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : (c === "Recent" ? recentList.length : catalog.filter((x) => x.cat === c).length));
+      const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : (c === "Recent" ? recentLen : catalog.filter((x) => x.cat === c).length));
       const label = c === "Pinned" ? `★ Pinned (${cnt})` : (c === "Recent" ? `⏱ Recent (${cnt})` : `${c} (${cnt})`);
       chipBar.appendChild(el("button", {
         type: "button",
@@ -1024,41 +1035,30 @@ function openDiagnosticsHubModal(initialCat = "All") {
   searchInp.addEventListener("input", () => { query = searchInp.value; renderList(); });
   searchInp.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && searchInp.value) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      searchInp.value = "";
-      query = "";
-      renderList();
+      ev.preventDefault(); ev.stopPropagation();
+      searchInp.value = ""; query = ""; renderList();
       return;
     }
     if (ev.key === "ArrowDown") {
       const firstCard = listSlot.querySelector('[role="button"]');
-      if (firstCard) {
-        ev.preventDefault();
-        firstCard.focus();
-      }
+      if (firstCard) { ev.preventDefault(); firstCard.focus(); }
       return;
     }
     if (ev.key === "Enter" && lastFiltered.length) {
       ev.preventDefault();
-      recordRecent(lastFiltered[0].title);
-      closeModal();
-      lastFiltered[0].run();
+      launchItem(lastFiltered[0]);
     }
   });
   const wrap = el("div", {}, sweepBanner, topRow, chipBar, statusLine, listSlot);
   if (typeof window !== "undefined") {
     window._swirlHubSelectCatByIndex = (idx) => {
       if (!wrap.isConnected || idx < 0 || idx >= cats.length) return false;
-      activeCat = cats[idx];
-      renderChips();
-      renderList();
+      activeCat = cats[idx]; renderChips(); renderList();
       return true;
     };
     window._swirlHubFocusSearch = () => {
       if (!wrap.isConnected) return false;
-      searchInp.focus();
-      searchInp.select();
+      searchInp.focus(); searchInp.select();
       return true;
     };
   }
@@ -1066,16 +1066,14 @@ function openDiagnosticsHubModal(initialCat = "All") {
   renderList();
   openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, [
     el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "⌨ Keys",
+      class: "btn btn-sm", type: "button", text: "⌨ Keys",
       title: "Keyboard Shortcuts Cheat Sheet (Shift+K)",
       onclick: () => openKeyboardShortcutsModal(),
     }),
     btnSm("Export Catalog CSV", () => {
-        downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc]));
-        toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok");
-      }),
+      downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc]));
+      toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok");
+    }),
     btnSm(t("close"), closeModal, "btn btn-sm btn-primary"),
   ]);
   setTimeout(() => searchInp.focus(), 20);
