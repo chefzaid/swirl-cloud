@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _require_readable_ns, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class PodRuntimeAuditsMixin:
@@ -126,15 +126,10 @@ class PodRuntimeAuditsMixin:
         """Compute container cold-start / boot durations (PodScheduled -> Ready seconds) across running pods."""
         if not self.available:
             return {"available": False, "summary": {}, "slowestPods": []}
-        ns_filter = None
-        if namespace:
-            ns_filter = _valid_name(namespace, "namespace")
-            if ns_filter not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "slowestPods": []}
+        ns_filter = _require_readable_ns(namespace)
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, slowestPods=[])
+        if err is not None:
+            return err
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
             meta = p.get("metadata") or {}
@@ -236,9 +231,7 @@ class PodRuntimeAuditsMixin:
         """Audit every live Pod volume and container volumeMount across readable namespaces."""
         if not self.available:
             return {"available": False, "summary": {}, "mounts": [], "riskFindings": []}
-        ns_filter = _valid_name(namespace, "namespace") if namespace else None
-        if ns_filter and ns_filter not in READABLE_NAMESPACES:
-            raise LiveK8sError(f"Namespace {ns_filter!r} is not readable by Console", status_code=403)
+        ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         mounts = []
         risks = []
