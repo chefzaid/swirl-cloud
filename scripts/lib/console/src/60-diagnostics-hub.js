@@ -943,6 +943,41 @@ function _buildDiagnosticsHubCard(item, { isPinned, onTogglePin, onLaunch }) {
   );
 }
 
+function _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList }) {
+  const q = query.trim().toLowerCase();
+  let filtered = catalog.filter((item) => {
+    if (activeCat === "Pinned" && !pinnedSet.has(item.title)) return false;
+    if (activeCat === "Recent" && !recentList.includes(item.title)) return false;
+    if (activeCat !== "All" && activeCat !== "Pinned" && activeCat !== "Recent" && item.cat !== activeCat) return false;
+    return !q || `${item.cat} ${item.title} ${item.desc}`.toLowerCase().includes(q);
+  });
+  if (activeCat === "Recent") {
+    filtered = filtered.sort((a, b) => recentList.indexOf(a.title) - recentList.indexOf(b.title));
+  }
+  return filtered;
+}
+
+function _renderDiagnosticsHubStatusLine(statusLine, { filteredCount, totalCount, activeCat, query, pinnedSet, recentList, onClearRecent, onClearPins }) {
+  statusLine.textContent = "";
+  const trimmedQ = query.trim();
+  statusLine.appendChild(el("span", { text: `Showing ${filteredCount} of ${totalCount} live diagnostics${trimmedQ ? ` matching "${trimmedQ}"` : ""}` }));
+  const rightCtrl = el("span", { style: "display:flex;gap:8px;align-items:center" });
+  if (activeCat === "Recent" && recentList.length) {
+    rightCtrl.appendChild(el("button", {
+      type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Recent",
+      onclick: onClearRecent,
+    }));
+  } else if (activeCat === "Pinned" && pinnedSet.size) {
+    rightCtrl.appendChild(el("button", {
+      type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Pins",
+      onclick: onClearPins,
+    }));
+  } else if (filteredCount) {
+    rightCtrl.appendChild(el("span", { text: "Enter: launch · Esc: clear" }));
+  }
+  statusLine.appendChild(rightCtrl);
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = DIAGNOSTICS_HUB_CATALOG;
   const prefs = _loadDiagnosticsHubPrefs();
@@ -973,34 +1008,13 @@ function openDiagnosticsHubModal(initialCat = "All") {
   };
   const renderList = () => {
     const recentList = prefs.getRecent();
-    const q = query.trim().toLowerCase();
-    let filtered = catalog.filter((item) => {
-      if (activeCat === "Pinned" && !pinnedSet.has(item.title)) return false;
-      if (activeCat === "Recent" && !recentList.includes(item.title)) return false;
-      if (activeCat !== "All" && activeCat !== "Pinned" && activeCat !== "Recent" && item.cat !== activeCat) return false;
-      return !q || `${item.cat} ${item.title} ${item.desc}`.toLowerCase().includes(q);
-    });
-    if (activeCat === "Recent") {
-      filtered = filtered.sort((a, b) => recentList.indexOf(a.title) - recentList.indexOf(b.title));
-    }
+    const filtered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
     lastFiltered = filtered;
-    statusLine.textContent = "";
-    statusLine.appendChild(el("span", { text: `Showing ${filtered.length} of ${catalog.length} live diagnostics${q ? ` matching "${query.trim()}"` : ""}` }));
-    const rightCtrl = el("span", { style: "display:flex;gap:8px;align-items:center" });
-    if (activeCat === "Recent" && recentList.length) {
-      rightCtrl.appendChild(el("button", {
-        type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Recent",
-        onclick: () => { prefs.clearRecent(); renderChips(); renderList(); },
-      }));
-    } else if (activeCat === "Pinned" && pinnedSet.size) {
-      rightCtrl.appendChild(el("button", {
-        type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Pins",
-        onclick: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
-      }));
-    } else if (filtered.length) {
-      rightCtrl.appendChild(el("span", { text: "Enter: launch · Esc: clear" }));
-    }
-    statusLine.appendChild(rightCtrl);
+    _renderDiagnosticsHubStatusLine(statusLine, {
+      filteredCount: filtered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList,
+      onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); },
+      onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
+    });
     listSlot.textContent = "";
     if (!filtered.length) {
       const emptyMsg = activeCat === "Pinned"
