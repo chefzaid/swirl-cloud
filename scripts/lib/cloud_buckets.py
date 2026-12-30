@@ -337,19 +337,25 @@ def _sign_presign(
     return hmac.new(k_signing, canonical_request.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def generate_presigned_url(
-    *,
+def _validate_sigv4_token(value: str, label: str) -> None:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or "/" in value
+        or any(ch.isspace() or ord(ch) < 32 for ch in value)
+    ):
+        raise CloudBucketError(f"Invalid S3 {label} {value!r}")
+
+
+def _validate_presign_inputs(
     endpoint: str,
     bucket_name: str,
     object_key: str,
     access_key_id: str,
-    secret_access_key: str,
-    region: str = "eu-west-1",
-    method: str = "GET",
-    expires_seconds: int = 900,
-    now: datetime | None = None,
-) -> str:
-    """Generate an AWS SigV4-style HMAC-SHA256 presigned S3 URL (max 7 days)."""
+    region: str,
+    method: str,
+    expires_seconds: int,
+) -> tuple[str, urllib.parse.ParseResult, str]:
     validate_bucket_name(bucket_name)
     if method not in ("GET", "PUT"):
         raise CloudBucketError(f"Presigned URL method must be GET or PUT, got {method!r}")
@@ -365,7 +371,8 @@ def generate_presigned_url(
         or any(ch.isspace() or ord(ch) < 32 for ch in endpoint)
     ):
         raise CloudBucketError("Presigned URLs require a clean https:// endpoint without whitespace or control chars")
-    parsed_ep = urllib.parse.urlparse(endpoint.rstrip("/"))
+    clean_ep = endpoint.rstrip("/")
+    parsed_ep = urllib.parse.urlparse(clean_ep)
     if (
         parsed_ep.scheme != "https"
         or not parsed_ep.hostname
@@ -375,24 +382,8 @@ def generate_presigned_url(
         or parsed_ep.fragment
     ):
         raise CloudBucketError(f"Invalid presigned URL endpoint {endpoint!r}")
-    if (
-        not isinstance(access_key_id, str)
-        or not access_key_id.strip()
-        or "/" in access_key_id
-        or any(ch.isspace() or ord(ch) < 32 for ch in access_key_id)
-    ):
-        raise CloudBucketError(f"Invalid S3 access_key_id {access_key_id!r}")
-    if (
-        not isinstance(region, str)
-        or not region.strip()
-        or "/" in region
-        or any(ch.isspace() or ord(ch) < 32 for ch in region)
-    ):
-        raise CloudBucketError(f"Invalid S3 region {region!r}")
-
-    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    amz_date = ts.strftime("%Y%m%dT%H%M%SZ")
-    date_stamp = ts.strftime("%Y%m%d")
+    _validate_sigv4_token(access_key_id, "access_key_id")
+    _validate_sigv4_token(region, "region")
     clean_key = str(object_key or "").lstrip("/")
     if (
         not clean_key
@@ -400,6 +391,28 @@ def generate_presigned_url(
         or any(ord(ch) < 32 for ch in clean_key)
     ):
         raise CloudBucketError(f"Invalid S3 object_key {object_key!r}: must be non-empty without '..' segments or control chars")
+    return clean_ep, parsed_ep, clean_key
+
+
+def generate_presigned_url(
+    *,
+    endpoint: str,
+    bucket_name: str,
+    object_key: str,
+    access_key_id: str,
+    secret_access_key: str,
+    region: str = "eu-west-1",
+    method: str = "GET",
+    expires_seconds: int = 900,
+    now: datetime | None = None,
+) -> str:
+    """Generate an AWS SigV4-style HMAC-SHA256 presigned S3 URL (max 7 days)."""
+    clean_ep, parsed_ep, clean_key = _validate_presign_inputs(
+        endpoint, bucket_name, object_key, access_key_id, region, method, expires_seconds
+    )
+    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    amz_date = ts.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = ts.strftime("%Y%m%d")
     credential = f"{access_key_id}/{date_stamp}/{region}/s3/aws4_request"
     params = {
         "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
@@ -408,17 +421,16 @@ def generate_presigned_url(
         "X-Amz-Expires": str(int(expires_seconds)),
         "X-Amz-SignedHeaders": "host",
     }
-    parsed = urllib.parse.urlparse(endpoint.rstrip("/"))
     canonical_qs = urllib.parse.urlencode(sorted(params.items()))
     canonical_uri = f"/{bucket_name}/{urllib.parse.quote(clean_key, safe='/')}"
-    canonical_req = f"{method}\n{canonical_uri}\n{canonical_qs}\nhost:{parsed.netloc}\n\nhost\nUNSIGNED-PAYLOAD"
+    canonical_req = f"{method}\n{canonical_uri}\n{canonical_qs}\nhost:{parsed_ep.netloc}\n\nhost\nUNSIGNED-PAYLOAD"
     sig = _sign_presign(
         secret_access_key=secret_access_key,
         date_stamp=date_stamp,
         region=region,
         canonical_request=canonical_req,
     )
-    return f"{endpoint.rstrip('/')}{canonical_uri}?{canonical_qs}&X-Amz-Signature={sig}"
+    return f"{clean_ep}{canonical_uri}?{canonical_qs}&X-Amz-Signature={sig}"
 
 
 def verify_presigned_url(
