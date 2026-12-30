@@ -27,18 +27,8 @@ from cloud_cp.common import (
 class ResourcesMixin:
     """Cloud resource lifecycle, VM/Postgres ops, snapshots, peerings, and manifests."""
 
-    def create_resource(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
-                        spec=None, tags=None, idempotency_key=None, actor="system", role="developer",
-                        tag_scope=None, allowed_actions=None, approval_id=None, now=None):
-        if kind not in PREFIXES:
-            raise ControlPlaneError(f"Unknown resource kind {kind!r}")
-        if tags is not None and not isinstance(tags, dict):
-            raise ControlPlaneError("Resource tags must be a JSON object")
-        if spec is not None and not isinstance(spec, dict):
-            raise ControlPlaneError("Resource spec must be a JSON object")
-        tags = dict(tags or {})
-        spec = dict(spec or {})
-        self._check_not_suspended(org_id)
+    @staticmethod
+    def _validate_resource_create_spec(kind, spec, role):
         # Abuse limit (TODO §54): port 25 is closed by default unless explicitly granted by an admin.
         allow_smtp = spec.get("allowSmtpPort25") is True and role in ("owner", "admin")
         if kind == "loadbalancer":
@@ -53,7 +43,7 @@ class ResourcesMixin:
                     raise ControlPlaneError("Loadbalancer port must be an integer, not boolean")
                 if int(raw_p) == 25 and not allow_smtp:
                     raise AuthorizationError("Abuse policy blocks port 25 unless explicitly granted by an administrator")
-        if kind == "firewall":
+        elif kind == "firewall":
             raw_egress = spec.get("egress")
             if raw_egress is not None and not isinstance(raw_egress, list):
                 raise ControlPlaneError("Firewall egress rules must be a list of rule objects")
@@ -68,13 +58,87 @@ class ResourcesMixin:
                 end_p = int(raw_end) if raw_end is not None else start_p
                 if start_p <= 25 <= end_p and not allow_smtp:
                     raise AuthorizationError("Abuse policy blocks outbound port 25 unless explicitly granted by an administrator")
-        if kind == "postgres":
+        elif kind == "postgres":
             raw_exts = spec.get("extensions")
             if raw_exts is not None and not isinstance(raw_exts, list):
                 raise ControlPlaneError("PostgreSQL extensions must be a list of extension names")
             disallowed = [e for e in (raw_exts or []) if e not in cozystack_driver.ALLOWED_PG_EXTENSIONS]
             if disallowed:
                 raise ControlPlaneError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
+
+    def _enforce_order_quotas_and_approvals(self, org_id, project_id, footprint, monthly_eur, actor, approval_id):
+        quota = self.get_quota(org_id, project_id)
+        for key in QUOTA_KEYS:
+            if quota["used"][key] + footprint[key] > quota["limits"][key]:
+                raise QuotaExceededError(
+                    f"Quota exceeded for {key}: used={quota['used'][key]} + requested={footprint[key]} "
+                    f"> limit={quota['limits'][key]}"
+                )
+        if quota["used"]["monthly_eur"] + monthly_eur > quota["limits"]["monthly_ceiling_eur"]:
+            raise QuotaExceededError(
+                f"Monthly spending ceiling exceeded: used={quota['used']['monthly_eur']:.2f} + "
+                f"requested={monthly_eur:.2f} > ceiling={quota['limits']['monthly_ceiling_eur']:.2f} EUR"
+            )
+        org_pol = self.get_org_order_policy(org_id)
+        if org_pol["monthly_ceiling_eur"] is not None:
+            if org_pol["org_monthly_eur_used"] + monthly_eur > org_pol["monthly_ceiling_eur"]:
+                raise QuotaExceededError(
+                    f"Organization monthly spending ceiling exceeded: org_used={org_pol['org_monthly_eur_used']:.2f} + "
+                    f"requested={monthly_eur:.2f} > org_ceiling={org_pol['monthly_ceiling_eur']:.2f} EUR"
+                )
+        if org_pol["dual_approval_threshold_eur"] is not None and monthly_eur > org_pol["dual_approval_threshold_eur"]:
+            if not approval_id:
+                raise ApprovalRequiredError(
+                    f"Order of {monthly_eur:.2f} EUR/mo exceeds dual-approval threshold "
+                    f"({org_pol['dual_approval_threshold_eur']:.2f} EUR/mo); submit via order approvals"
+                )
+            appr = self.conn.execute(
+                "SELECT * FROM order_approvals WHERE id=? AND org_id=? AND project_id=? AND status='approving' AND approved_by=?",
+                (approval_id, org_id, project_id, actor),
+            ).fetchone()
+            if appr is None:
+                raise ApprovalRequiredError(f"Invalid or unapproved approval_id {approval_id!r}")
+
+    def _select_resource_host(self, org_id, project_id, kind, region, size_entry, spec, tags):
+        demand = cloud_placement.effective_demand(kind, size_entry, spec)
+        region_hosts = [dict(h) for h in self.conn.execute(
+            "SELECT * FROM hosts WHERE region=? ORDER BY name ASC", (region,)
+        ).fetchall()]
+        if not (region_hosts and (demand["vcpu"] > 0 or demand["memory_mib"] > 0 or demand["disk_gib"] > 0)):
+            return None
+        usage = self._host_usage_map()
+        group = tags.get("anti_affinity_group")
+        if group:
+            peers = self.conn.execute(
+                "SELECT host_id, tags_json FROM resources WHERE org_id=? AND project_id=? AND host_id IS NOT NULL AND deleted_at IS NULL",
+                (org_id, project_id),
+            ).fetchall()
+            avoid = {p["host_id"] for p in peers if json.loads(p["tags_json"]).get("anti_affinity_group") == group}
+        else:
+            peers = self.conn.execute(
+                "SELECT host_id FROM resources WHERE org_id=? AND project_id=? AND kind=? AND host_id IS NOT NULL AND deleted_at IS NULL",
+                (org_id, project_id, kind),
+            ).fetchall()
+            avoid = {p["host_id"] for p in peers}
+        chosen = cloud_placement.select_host(
+            region_hosts, usage, region=region, arch=spec.get("arch", "x86_64"),
+            demand=demand, avoid_host_ids=avoid,
+        )
+        return chosen["id"]
+
+    def create_resource(self, *, org_id, project_id, kind, name, size="standard", region="eu-west-1",
+                        spec=None, tags=None, idempotency_key=None, actor="system", role="developer",
+                        tag_scope=None, allowed_actions=None, approval_id=None, now=None):
+        if kind not in PREFIXES:
+            raise ControlPlaneError(f"Unknown resource kind {kind!r}")
+        if tags is not None and not isinstance(tags, dict):
+            raise ControlPlaneError("Resource tags must be a JSON object")
+        if spec is not None and not isinstance(spec, dict):
+            raise ControlPlaneError("Resource spec must be a JSON object")
+        tags = dict(tags or {})
+        spec = dict(spec or {})
+        self._check_not_suspended(org_id)
+        self._validate_resource_create_spec(kind, spec, role)
         self._enforce(actor, role, "resource.create", org_id, project_id,
                       tags=tags, tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
         self._require_driver_capability(kind)
@@ -98,64 +162,8 @@ class ResourcesMixin:
                     self.conn.execute("COMMIT")
                     return self._row_to_resource(existing), (dict(job) if job else None)
 
-            quota = self.get_quota(org_id, project_id)
-            for key in QUOTA_KEYS:
-                if quota["used"][key] + footprint[key] > quota["limits"][key]:
-                    raise QuotaExceededError(
-                        f"Quota exceeded for {key}: used={quota['used'][key]} + requested={footprint[key]} "
-                        f"> limit={quota['limits'][key]}"
-                    )
-            if quota["used"]["monthly_eur"] + monthly_eur > quota["limits"]["monthly_ceiling_eur"]:
-                raise QuotaExceededError(
-                    f"Monthly spending ceiling exceeded: used={quota['used']['monthly_eur']:.2f} + "
-                    f"requested={monthly_eur:.2f} > ceiling={quota['limits']['monthly_ceiling_eur']:.2f} EUR"
-                )
-            org_pol = self.get_org_order_policy(org_id)
-            if org_pol["monthly_ceiling_eur"] is not None:
-                if org_pol["org_monthly_eur_used"] + monthly_eur > org_pol["monthly_ceiling_eur"]:
-                    raise QuotaExceededError(
-                        f"Organization monthly spending ceiling exceeded: org_used={org_pol['org_monthly_eur_used']:.2f} + "
-                        f"requested={monthly_eur:.2f} > org_ceiling={org_pol['monthly_ceiling_eur']:.2f} EUR"
-                    )
-            if org_pol["dual_approval_threshold_eur"] is not None and monthly_eur > org_pol["dual_approval_threshold_eur"]:
-                if not approval_id:
-                    raise ApprovalRequiredError(
-                        f"Order of {monthly_eur:.2f} EUR/mo exceeds dual-approval threshold "
-                        f"({org_pol['dual_approval_threshold_eur']:.2f} EUR/mo); submit via order approvals"
-                    )
-                appr = self.conn.execute(
-                    "SELECT * FROM order_approvals WHERE id=? AND org_id=? AND project_id=? AND status='approving' AND approved_by=?",
-                    (approval_id, org_id, project_id, actor),
-                ).fetchone()
-                if appr is None:
-                    raise ApprovalRequiredError(f"Invalid or unapproved approval_id {approval_id!r}")
-
-            host_id = None
-            demand = cloud_placement.effective_demand(kind, size_entry, spec)
-            region_hosts = [dict(h) for h in self.conn.execute(
-                "SELECT * FROM hosts WHERE region=? ORDER BY name ASC", (region,)
-            ).fetchall()]
-            if region_hosts and (demand["vcpu"] > 0 or demand["memory_mib"] > 0 or demand["disk_gib"] > 0):
-                usage = self._host_usage_map()
-                group = tags.get("anti_affinity_group")
-                avoid = set()
-                if group:
-                    peers = self.conn.execute(
-                        "SELECT host_id, tags_json FROM resources WHERE org_id=? AND project_id=? AND host_id IS NOT NULL AND deleted_at IS NULL",
-                        (org_id, project_id),
-                    ).fetchall()
-                    avoid = {p["host_id"] for p in peers if json.loads(p["tags_json"]).get("anti_affinity_group") == group}
-                else:
-                    peers = self.conn.execute(
-                        "SELECT host_id FROM resources WHERE org_id=? AND project_id=? AND kind=? AND host_id IS NOT NULL AND deleted_at IS NULL",
-                        (org_id, project_id, kind),
-                    ).fetchall()
-                    avoid = {p["host_id"] for p in peers}
-                chosen = cloud_placement.select_host(
-                    region_hosts, usage, region=region, arch=spec.get("arch", "x86_64"),
-                    demand=demand, avoid_host_ids=avoid,
-                )
-                host_id = chosen["id"]
+            self._enforce_order_quotas_and_approvals(org_id, project_id, footprint, monthly_eur, actor, approval_id)
+            host_id = self._select_resource_host(org_id, project_id, kind, region, size_entry, spec, tags)
 
             res_id = new_id(PREFIXES[kind])
             conditions = [{"type": "Accepted", "status": "True", "timestamp": ts}]
