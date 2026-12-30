@@ -349,6 +349,38 @@ function _renderOverviewLiveTrendsAndTop(container) {
   }).catch(() => {});
 }
 
+function _renderOverviewResourceAndActivityRow(container) {
+  const twoCol = el("div", { class: "grid-2" });
+  const resCard = cardBox(cardHeader("Project Resources", null, btnSm("View All", () => navigate("resources"))));
+  if (!state.resources.length) {
+    resCard.appendChild(el("div", { class: "empty-state" },
+      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
+      el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
+      btnSm(t("newResource"), () => openCreateView("vm"), "btn btn-primary btn-sm"),
+    ));
+  } else {
+    resCard.appendChild(buildTable(["Name", "Kind", "Size", "State", perMonthLabel()],
+      state.resources.slice(0, 6).map((r) => ({
+        raw: r,
+        cells: [cellStrong(r.name), r.kind, cellMono(r.size), statusPill(r.actual_state), formatEur(r.monthly_eur)],
+      })),
+      { onRowClick: (r) => openResourceDrawer(r) },
+    ));
+  }
+  const actBody = el("div", { text: t("loading") });
+  twoCol.appendChild(resCard);
+  twoCol.appendChild(cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))), actBody));
+  container.appendChild(twoCol);
+
+  apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
+    actBody.textContent = "";
+    const items = ev.items || [];
+    actBody.appendChild(items.length
+      ? buildTable(["Time", "Actor", "Action", "Result"], items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)]))
+      : el("div", { class: "empty-state", text: "No project events yet." }));
+  }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
+}
+
 function _renderOverviewQuotasAndLaunchers(container) {
   const u = (state.quota && state.quota.used) || {};
   const l = (state.quota && state.quota.limits) || {};
@@ -395,35 +427,7 @@ function _renderOverviewQuotasAndLaunchers(container) {
     )),
   ));
 
-  const twoCol = el("div", { class: "grid-2" });
-  const resCard = cardBox(cardHeader("Project Resources", null, btnSm("View All", () => navigate("resources"))));
-  if (!state.resources.length) {
-    resCard.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
-      el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
-      btnSm(t("newResource"), () => openCreateView("vm"), "btn btn-primary btn-sm"),
-    ));
-  } else {
-    resCard.appendChild(buildTable(["Name", "Kind", "Size", "State", perMonthLabel()],
-      state.resources.slice(0, 6).map((r) => ({
-        raw: r,
-        cells: [cellStrong(r.name), r.kind, cellMono(r.size), statusPill(r.actual_state), formatEur(r.monthly_eur)],
-      })),
-      { onRowClick: (r) => openResourceDrawer(r) },
-    ));
-  }
-  const actBody = el("div", { text: t("loading") });
-  twoCol.appendChild(resCard);
-  twoCol.appendChild(cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))), actBody));
-  container.appendChild(twoCol);
-
-  apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
-    actBody.textContent = "";
-    const items = ev.items || [];
-    actBody.appendChild(items.length
-      ? buildTable(["Time", "Actor", "Action", "Result"], items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)]))
-      : el("div", { class: "empty-state", text: "No project events yet." }));
-  }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
+  _renderOverviewResourceAndActivityRow(container);
 }
 
 function _renderOverviewChecklistAndObs(container) {
