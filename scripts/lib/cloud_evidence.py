@@ -145,6 +145,37 @@ def seal_control_plane_day(plane, output_dir, *, day=None, org_id=None):
     }
 
 
+def _verify_single_sealed_file(day_dir: Path, day_root: Path, fname: str, meta: dict, errors: list[str]) -> None:
+    raw_path = day_dir / fname
+    if raw_path.is_symlink():
+        errors.append(f"{day_dir.name}: symlinked sealed file {fname!r}")
+        return
+    fpath = raw_path.resolve()
+    if fpath.parent != day_root:
+        errors.append(f"{day_dir.name}: path traversal in sealed file {fname!r}")
+        return
+    if not fpath.exists():
+        errors.append(f"{day_dir.name}: missing sealed file {fname}")
+        return
+    actual_sha = sha256_file(fpath)
+    claimed_sha = meta.get("sha256")
+    if not isinstance(claimed_sha, str) or not SHA256_RE.fullmatch(claimed_sha) or not hmac.compare_digest(actual_sha, claimed_sha):
+        errors.append(f"{day_dir.name}: {fname} sha256 mismatch")
+        return
+    claimed_count = meta.get("count")
+    if isinstance(claimed_count, bool) or not isinstance(claimed_count, int) or claimed_count < 0:
+        errors.append(f"{day_dir.name}: {fname} invalid record count {claimed_count!r}")
+        return
+    try:
+        with gzip.open(fpath, "rt", encoding="utf-8") as handle:
+            lines = [ln for ln in handle if ln.strip()]
+    except (OSError, UnicodeDecodeError) as exc:
+        errors.append(f"{day_dir.name}: {fname} corrupted gzip stream: {exc}")
+        return
+    if len(lines) != claimed_count:
+        errors.append(f"{day_dir.name}: {fname} record count {len(lines)} != {claimed_count}")
+
+
 def _verify_day_sealed_files(day_dir: Path, files_map: dict, errors: list[str]) -> None:
     day_root = day_dir.resolve()
     listed_names = set()
@@ -156,34 +187,7 @@ def _verify_day_sealed_files(day_dir: Path, files_map: dict, errors: list[str]) 
             errors.append(f"{day_dir.name}: malformed metadata for {fname!r}")
             continue
         listed_names.add(fname)
-        raw_path = day_dir / fname
-        if raw_path.is_symlink():
-            errors.append(f"{day_dir.name}: symlinked sealed file {fname!r}")
-            continue
-        fpath = raw_path.resolve()
-        if fpath.parent != day_root:
-            errors.append(f"{day_dir.name}: path traversal in sealed file {fname!r}")
-            continue
-        if not fpath.exists():
-            errors.append(f"{day_dir.name}: missing sealed file {fname}")
-            continue
-        actual_sha = sha256_file(fpath)
-        claimed_sha = meta.get("sha256")
-        if not isinstance(claimed_sha, str) or not SHA256_RE.fullmatch(claimed_sha) or not hmac.compare_digest(actual_sha, claimed_sha):
-            errors.append(f"{day_dir.name}: {fname} sha256 mismatch")
-            continue
-        claimed_count = meta.get("count")
-        if isinstance(claimed_count, bool) or not isinstance(claimed_count, int) or claimed_count < 0:
-            errors.append(f"{day_dir.name}: {fname} invalid record count {claimed_count!r}")
-            continue
-        try:
-            with gzip.open(fpath, "rt", encoding="utf-8") as handle:
-                lines = [ln for ln in handle if ln.strip()]
-        except (OSError, UnicodeDecodeError) as exc:
-            errors.append(f"{day_dir.name}: {fname} corrupted gzip stream: {exc}")
-            continue
-        if len(lines) != claimed_count:
-            errors.append(f"{day_dir.name}: {fname} record count {len(lines)} != {claimed_count}")
+        _verify_single_sealed_file(day_dir, day_root, fname, meta, errors)
 
     for entry in day_dir.iterdir():
         if entry.name != MANIFEST_NAME and entry.name not in listed_names:
