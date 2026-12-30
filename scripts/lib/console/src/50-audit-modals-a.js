@@ -335,36 +335,27 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
 }
 
 function openPriorityAuditModal() {
-  openLiveAuditModal("Pod PriorityClasses & Preemption Protection", "Auditing PriorityClasses and running Pod priority protection…", "/v1/live/workloads/priority-audit", "priority-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const byNs = res.byNamespace || [];
-    slot.appendChild(kpiRow(kpiCard("PriorityClasses", String(sm.priorityClassesCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`),
-      kpiCard("Prioritized Pods", `${sm.prioritizedPct ?? 0}%`, `${sm.prioritizedPodsCount || 0} pods protected`),
-    ));
-    slot.appendChild(byNs.length ? buildTable(["Namespace", "Pods", "Prioritized", "Max Priority"], byNs.map((n) => [
-      cellMono(n.namespace, true),
-      String(n.pods),
-      `${n.prioritizedPods}/${n.pods}`,
-      cellMono(n.maxPriority),
-    ])) : callout("No running pods scanned."));
-  });
+  openTableAuditModal("Pod PriorityClasses & Preemption Protection", "Auditing PriorityClasses and running Pod priority protection…", "/v1/live/workloads/priority-audit", "priority-audit", "byNamespace", ["Namespace", "Pods", "Prioritized", "Max Priority"], (sm) => [
+    kpiCard("PriorityClasses", String(sm.priorityClassesCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`),
+    kpiCard("Prioritized Pods", `${sm.prioritizedPct ?? 0}%`, `${sm.prioritizedPodsCount || 0} pods protected`),
+  ], (n) => [
+    cellMono(n.namespace, true),
+    String(n.pods),
+    `${n.prioritizedPods}/${n.pods}`,
+    cellMono(n.maxPriority),
+  ], "No running pods scanned.");
 }
 
 function openLimitRangesAuditModal() {
-  openLiveAuditModal("Namespace LimitRange Default Guardrails", "Auditing LimitRange default CPU/RAM guardrails across namespaces…", "/v1/live/cluster/limitranges-audit", "limitranges-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const lrs = res.limitRanges || [];
-    const uncov = res.uncoveredNamespaces || [];
-    slot.appendChild(kpiRow(kpiCard("LimitRanges / Covered NS", `${sm.limitRangesTotal || 0} / ${sm.coveredNamespacesCount || 0}`, "Namespaces with default limits"),
-      kpiCard("Uncovered Workload NS", String(sm.uncoveredWorkloadNamespacesCount || 0), uncov.slice(0, 4).join(", ") || "All covered"),
-    ));
-    slot.appendChild(lrs.length ? buildTable(["Namespace / LimitRange", "Types", "Default Limits", "Default Requests"], lrs.map((r) => [
-      cellMonoSm(`${r.namespace}/${r.name}`, true),
-      (r.types || []).join(", "),
-      r.hasDefaultLimits ? "Yes" : "No",
-      r.hasDefaultRequests ? "Yes" : "No",
-    ])) : callout("No LimitRanges configured."));
-  });
+  openTableAuditModal("Namespace LimitRange Default Guardrails", "Auditing LimitRange default CPU/RAM guardrails across namespaces…", "/v1/live/cluster/limitranges-audit", "limitranges-audit", "limitRanges", ["Namespace / LimitRange", "Types", "Default Limits", "Default Requests"], (sm, _rows, res) => [
+    kpiCard("LimitRanges / Covered NS", `${sm.limitRangesTotal || 0} / ${sm.coveredNamespacesCount || 0}`, "Namespaces with default limits"),
+    kpiCard("Uncovered Workload NS", String(sm.uncoveredWorkloadNamespacesCount || 0), (res.uncoveredNamespaces || []).slice(0, 4).join(", ") || "All covered"),
+  ], (r) => [
+    cellMonoSm(`${r.namespace}/${r.name}`, true),
+    (r.types || []).join(", "),
+    r.hasDefaultLimits ? "Yes" : "No",
+    r.hasDefaultRequests ? "Yes" : "No",
+  ], "No LimitRanges configured.");
 }
 
 function openEsFreshnessModal() {
@@ -409,19 +400,15 @@ function openImageSkewModal() {
 }
 
 function openPvcHealthModal() {
-  openLiveAuditModal("PersistentVolumeClaim Health & Claimed Capacity", "Auditing Bound/Pending/Lost PVCs and claimed GiB across namespaces…", "/v1/live/storage/pvc-health", "pvc-health", (slot, res) => {
-    const sm = res.summary || {};
-    const byNs = res.byNamespace || [];
-    slot.appendChild(kpiRow(kpiCard("Bound / Pending / Lost", `${sm.boundCount || 0} / ${sm.pendingCount || 0} / ${sm.lostCount || 0}`, `${sm.pvcsTotal || 0} PVCs · ${sm.rwxCount || 0} RWX`),
-      kpiCard("Total Claimed Capacity", `${sm.totalClaimedGiB ?? 0} GiB`, sm.allBound ? "100% PVCs Bound" : "Investigate Pending/Lost PVCs"),
-    ));
-    slot.appendChild(byNs.length ? buildTable(["Namespace", "PVCs", "Bound", "Claimed GiB"], byNs.map((n) => [
-      cellMono(n.namespace, true),
-      String(n.pvcs),
-      `${n.bound}/${n.pvcs}`,
-      `${n.claimedGiB} GiB`,
-    ])) : callout("No PVCs found."));
-  });
+  openTableAuditModal("PersistentVolumeClaim Health & Claimed Capacity", "Auditing Bound/Pending/Lost PVCs and claimed GiB across namespaces…", "/v1/live/storage/pvc-health", "pvc-health", "byNamespace", ["Namespace", "PVCs", "Bound", "Claimed GiB"], (sm) => [
+    kpiCard("Bound / Pending / Lost", `${sm.boundCount || 0} / ${sm.pendingCount || 0} / ${sm.lostCount || 0}`, `${sm.pvcsTotal || 0} PVCs · ${sm.rwxCount || 0} RWX`),
+    kpiCard("Total Claimed Capacity", `${sm.totalClaimedGiB ?? 0} GiB`, sm.allBound ? "100% PVCs Bound" : "Investigate Pending/Lost PVCs"),
+  ], (n) => [
+    cellMono(n.namespace, true),
+    String(n.pvcs),
+    `${n.bound}/${n.pvcs}`,
+    `${n.claimedGiB} GiB`,
+  ], "No PVCs found.");
 }
 
 function openEdgeLatencyModal() {
@@ -432,33 +419,25 @@ function openEdgeLatencyModal() {
 }
 
 function openPromRulesHealthModal() {
-  openLiveAuditModal("Prometheus Alerting & Recording Rules Health", "Inspecting every loaded Prometheus rule group for evaluation errors and states…", "/v1/live/prometheus/rules-health", "prom-rules-health", (slot, res) => {
-    const sm = res.summary || {};
-    const bad = res.unhealthyRules || [];
-    slot.appendChild(kpiRow(kpiCard("Rules Loaded", String(sm.rulesTotal || 0), `${sm.alertingRules || 0} alerting · ${sm.recordingRules || 0} recording (${sm.groupsCount || 0} groups)`),
-      kpiCard("Unhealthy / Firing / Pending", `${sm.unhealthyRulesCount || 0} / ${sm.firingRules || 0} / ${sm.pendingRules || 0}`, sm.allHealthy ? "100% rules evaluating cleanly" : "Fix rule PromQL errors"),
-    ));
-    slot.appendChild(bad.length ? buildTable(["Group / Rule", "Health", "Last Error"], bad.map((r) => [
-      cellMonoSm(`${r.group} / ${r.name}`, true),
-      cellPill(r.health, "err"),
-      cellMonoSm(r.lastError),
-    ])) : callout(`All ${sm.rulesTotal || 0} Prometheus alerting & recording rules evaluated with health=ok.`, "ok"));
-  });
+  openTableAuditModal("Prometheus Alerting & Recording Rules Health", "Inspecting every loaded Prometheus rule group for evaluation errors and states…", "/v1/live/prometheus/rules-health", "prom-rules-health", "unhealthyRules", ["Group / Rule", "Health", "Last Error"], (sm) => [
+    kpiCard("Rules Loaded", String(sm.rulesTotal || 0), `${sm.alertingRules || 0} alerting · ${sm.recordingRules || 0} recording (${sm.groupsCount || 0} groups)`),
+    kpiCard("Unhealthy / Firing / Pending", `${sm.unhealthyRulesCount || 0} / ${sm.firingRules || 0} / ${sm.pendingRules || 0}`, sm.allHealthy ? "100% rules evaluating cleanly" : "Fix rule PromQL errors"),
+  ], (r) => [
+    cellMonoSm(`${r.group} / ${r.name}`, true),
+    cellPill(r.health, "err"),
+    cellMonoSm(r.lastError),
+  ], (sm) => `All ${sm.rulesTotal || 0} Prometheus alerting & recording rules evaluated with health=ok.`, "ok");
 }
 
 function openHostThermalsFdsModal() {
-  openLiveAuditModal("Bare-Metal Thermal Sensors & FD Headroom", "Querying hardware temperature sensors (C) and kernel file-descriptor headroom…", "/v1/live/host/thermals-fds", "thermals-fds", (slot, res) => {
-    const sm = res.summary || {};
-    const sensors = res.sensors || [];
-    slot.appendChild(kpiRow(kpiCard("Peak Temp / Sensors", sm.peakTempCelsius != null ? `${sm.peakTempCelsius} °C` : "—", `${sm.sensorsCount || 0} hwmon sensors`),
-      kpiCard("Kernel FD Used", `${sm.fdUsedPct ?? 0}%`, `${sm.fdAllocated || 0} / ${sm.fdMaximum || 0} FDs`),
-    ));
-    slot.appendChild(sensors.length ? buildTable(["Chip", "Sensor", "Temperature"], sensors.map((s) => [
-      cellMono(s.chip, true),
-      cellMono(s.sensor),
-      el("span", { class: `pill ${s.tempCelsius >= 80 ? "pill-err" : s.tempCelsius >= 65 ? "pill-warn" : "pill-ok"} mono`, text: `${s.tempCelsius} °C` }),
-    ])) : callout("No hwmon thermal sensors exposed on this host; FD metrics healthy."));
-  });
+  openTableAuditModal("Bare-Metal Thermal Sensors & FD Headroom", "Querying hardware temperature sensors (C) and kernel file-descriptor headroom…", "/v1/live/host/thermals-fds", "thermals-fds", "sensors", ["Chip", "Sensor", "Temperature"], (sm) => [
+    kpiCard("Peak Temp / Sensors", sm.peakTempCelsius != null ? `${sm.peakTempCelsius} °C` : "—", `${sm.sensorsCount || 0} hwmon sensors`),
+    kpiCard("Kernel FD Used", `${sm.fdUsedPct ?? 0}%`, `${sm.fdAllocated || 0} / ${sm.fdMaximum || 0} FDs`),
+  ], (s) => [
+    cellMono(s.chip, true),
+    cellMono(s.sensor),
+    el("span", { class: `pill ${s.tempCelsius >= 80 ? "pill-err" : s.tempCelsius >= 65 ? "pill-warn" : "pill-ok"} mono`, text: `${s.tempCelsius} °C` }),
+  ], "No hwmon thermal sensors exposed on this host; FD metrics healthy.");
 }
 
 function openNodeShareModal() {
