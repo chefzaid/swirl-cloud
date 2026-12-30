@@ -94,8 +94,30 @@ def _exec_drain_readiness(ctx, self):
     })
 
 
+def _preflight_prom_gates(ctx, gate_fn) -> None:
+    if not ctx.prom_base:
+        return
+    try:
+        crit_alerts = []
+        with urlopen(Request(f"{ctx.prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as r_pa:
+            for a_it in ((_read_http_json(r_pa).get("data") or {}).get("alerts") or []):
+                if a_it.get("state") == "firing" and str((a_it.get("labels") or {}).get("severity") or "").lower() == "critical":
+                    crit_alerts.append(str((a_it.get("labels") or {}).get("alertname") or "alert"))
+        gate_fn("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, "0 critical alerts firing" if not crit_alerts else f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")
+
+        cert_r = ctx.query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
+        min_cd = round(prom_val(cert_r[0]), 1) if cert_r else None
+        gate_fn("tls-expiry", "HTTPS TLS Certificates > 14d", min_cd is None or min_cd > 14.0, f"Earliest cert expires in {min_cd}d" if min_cd is not None else "No cert probe")
+
+        rw_r = ctx.query_prom_instant("min(swirl_cloud_capacity:volume_days_until_full)") or []
+        min_rw = round(prom_val(rw_r[0]), 1) if rw_r else None
+        gate_fn("storage-runway", "PVC Storage Fill Runway > 3d", min_rw is None or min_rw > 3.0, f"Shortest PVC runway: {min_rw}d" if min_rw is not None else "No imminent PVC fill", blocking=False)
+    except Exception:
+        pass
+
+
 def _exec_deploy_preflight(ctx, self):
-    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
+    plane, k8s_client = ctx.plane, ctx.k8s_client
     checks = []
 
     def _gate(gid, label, passed, detail, *, blocking=True):
@@ -121,24 +143,7 @@ def _exec_deploy_preflight(ctx, self):
     es_r, es_t = int(cnts_pf.get("externalSecretsReady") or 0), int(cnts_pf.get("externalSecretsTotal") or 0)
     _gate("vault-eso", "Vault ExternalSecrets 100% Synced", es_t == 0 or es_r == es_t, f"{es_r}/{es_t} ExternalSecrets Ready")
 
-    if prom_base:
-        try:
-            crit_alerts = []
-            with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as r_pa:
-                for a_it in ((_read_http_json(r_pa).get("data") or {}).get("alerts") or []):
-                    if a_it.get("state") == "firing" and str((a_it.get("labels") or {}).get("severity") or "").lower() == "critical":
-                        crit_alerts.append(str((a_it.get("labels") or {}).get("alertname") or "alert"))
-            _gate("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, "0 critical alerts firing" if not crit_alerts else f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")
-
-            cert_r = ctx.query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
-            min_cd = round(prom_val(cert_r[0]), 1) if cert_r else None
-            _gate("tls-expiry", "HTTPS TLS Certificates > 14d", min_cd is None or min_cd > 14.0, f"Earliest cert expires in {min_cd}d" if min_cd is not None else "No cert probe")
-
-            rw_r = ctx.query_prom_instant("min(swirl_cloud_capacity:volume_days_until_full)") or []
-            min_rw = round(prom_val(rw_r[0]), 1) if rw_r else None
-            _gate("storage-runway", "PVC Storage Fill Runway > 3d", min_rw is None or min_rw > 3.0, f"Shortest PVC runway: {min_rw}d" if min_rw is not None else "No imminent PVC fill", blocking=False)
-        except Exception:
-            pass
+    _preflight_prom_gates(ctx, _gate)
 
     passed_cnt = sum(1 for c in checks if c["status"] == "pass")
     blocking_fail = sum(1 for c in checks if c["status"] == "fail" and c["blocking"])
