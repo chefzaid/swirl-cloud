@@ -18,80 +18,95 @@ from cloud_api.common import (
 )
 
 
-def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
+def _vault_status_payload(ctx) -> dict[str, Any]:
     k8s_client = ctx.k8s_client
     vault_client = ctx.vault_client
     prom_base = ctx.prom_base
-    actor = principal["actor"]
-    role = principal["role"]
+    v_info: dict[str, Any] = {
+        "configured": vault_client.available, "initialized": None, "sealed": None,
+        "active": None, "version": "", "clusterName": "", "runtimeAllocMiB": None,
+    }
+    if vault_client.available:
+        try:
+            v_code, v_data = vault_client._raw_request("GET", "/v1/sys/health")
+            v_info["initialized"] = bool(v_data.get("initialized"))
+            v_info["sealed"] = bool(v_data.get("sealed"))
+            v_info["active"] = (v_code == 200) and not v_info["sealed"]
+            v_info["version"] = str(v_data.get("version") or "")
+            v_info["clusterName"] = str(v_data.get("cluster_name") or "")
+        except Exception as exc:
+            v_info["error"] = str(exc)[:180]
+    sync_24h, err_24h = None, None
+    if prom_base:
+        try:
+            _pv = ctx.prom_scalar
+            alloc_b = _pv("vault_runtime_alloc_bytes")
+            if alloc_b is not None:
+                v_info["runtimeAllocMiB"] = round(alloc_b / (1024 * 1024), 1)
+            if v_info["sealed"] is None:
+                un_v = _pv("vault_core_unsealed")
+                if un_v is not None:
+                    v_info["sealed"] = un_v < 1.0
+            if v_info["active"] is None:
+                ac_v = _pv("vault_core_active")
+                if ac_v is not None:
+                    v_info["active"] = (ac_v >= 1.0)
+            sync_24h = _pv("sum(increase(externalsecret_sync_calls_total[24h]))")
+            err_24h = _pv("sum(increase(externalsecret_sync_calls_error[24h]))")
+        except Exception:
+            pass
+    es_list = []
+    if k8s_client.available:
+        try:
+            for es in (k8s_client.get_cluster_summary().get("externalSecrets") or []):
+                ens = str(es.get("namespace") or "")
+                es_list.append({
+                    "namespace": ens,
+                    "name": str(es.get("name") or ""),
+                    "ready": bool(es.get("ready")),
+                    "reason": str(es.get("reason") or ""),
+                    "canSync": ens in live_k8s_ops.MUTABLE_WORKLOAD_NAMESPACES,
+                })
+            es_list.sort(key=lambda x: (x["ready"], x["namespace"], x["name"]))
+        except Exception:
+            pass
+    s_tot = int(round(sync_24h)) if sync_24h is not None else None
+    s_err = int(round(err_24h)) if err_24h is not None else None
+    s_pct = round(((s_tot - (s_err or 0)) / s_tot) * 100.0, 2) if (s_tot and s_tot > 0) else (100.0 if s_tot == 0 else None)
+    return {
+        "available": bool(vault_client.available or k8s_client.available or prom_base),
+        "checkedAt": utc_now_iso(),
+        "vault": v_info,
+        "eso": {
+            "syncCalls24h": s_tot, "syncErrors24h": s_err, "syncSuccessPct": s_pct,
+            "readyTotal": sum(1 for x in es_list if x["ready"]), "total": len(es_list),
+        },
+        "externalSecrets": es_list,
+    }
+
+
+def _parse_vault_secrets_body(body: dict[str, Any]) -> dict[str, Any]:
+    secrets_map = dict(body.get("secrets") or {})
+    dotenv_raw = str(body.get("dotenv_text") or "").strip()
+    if dotenv_raw:
+        for raw_line in dotenv_raw.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            secrets_map[k.strip()] = v.strip().strip('"').strip("'")
+    return secrets_map
+
+
+def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client, vault_client = ctx.plane, ctx.k8s_client, ctx.vault_client
+    actor, role = principal["actor"], principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/vault/status" and method == "GET":
-        v_info = {"configured": vault_client.available, "initialized": None, "sealed": None, "active": None, "version": "", "clusterName": "", "runtimeAllocMiB": None}
-        if vault_client.available:
-            try:
-                v_code, v_data = vault_client._raw_request("GET", "/v1/sys/health")
-                v_info["initialized"] = bool(v_data.get("initialized"))
-                v_info["sealed"] = bool(v_data.get("sealed"))
-                v_info["active"] = (v_code == 200) and not v_info["sealed"]
-                v_info["version"] = str(v_data.get("version") or "")
-                v_info["clusterName"] = str(v_data.get("cluster_name") or "")
-            except Exception as exc:
-                v_info["error"] = str(exc)[:180]
-        sync_24h, err_24h = None, None
-        if prom_base:
-            try:
-                _pv = ctx.prom_scalar
 
-                alloc_b = _pv("vault_runtime_alloc_bytes")
-                if alloc_b is not None:
-                    v_info["runtimeAllocMiB"] = round(alloc_b / (1024 * 1024), 1)
-                if v_info["sealed"] is None:
-                    un_v = _pv("vault_core_unsealed")
-                    if un_v is not None:
-                        v_info["sealed"] = un_v < 1.0
-                if v_info["active"] is None:
-                    ac_v = _pv("vault_core_active")
-                    if ac_v is not None:
-                        v_info["active"] = (ac_v >= 1.0)
-                sync_24h = _pv("sum(increase(externalsecret_sync_calls_total[24h]))")
-                err_24h = _pv("sum(increase(externalsecret_sync_calls_error[24h]))")
-            except Exception:
-                pass
-        es_list = []
-        if k8s_client.available:
-            try:
-                cs_es = k8s_client.get_cluster_summary()
-                for es in (cs_es.get("externalSecrets") or []):
-                    ens = str(es.get("namespace") or "")
-                    es_list.append({
-                        "namespace": ens,
-                        "name": str(es.get("name") or ""),
-                        "ready": bool(es.get("ready")),
-                        "reason": str(es.get("reason") or ""),
-                        "canSync": ens in live_k8s_ops.MUTABLE_WORKLOAD_NAMESPACES,
-                    })
-                es_list.sort(key=lambda x: (x["ready"], x["namespace"], x["name"]))
-            except Exception:
-                pass
-        s_tot = int(round(sync_24h)) if sync_24h is not None else None
-        s_err = int(round(err_24h)) if err_24h is not None else None
-        s_pct = round(((s_tot - (s_err or 0)) / s_tot) * 100.0, 2) if (s_tot and s_tot > 0) else (100.0 if s_tot == 0 else None)
-        return self._send(200, {
-            "available": bool(vault_client.available or k8s_client.available or prom_base),
-            "checkedAt": utc_now_iso(),
-            "vault": v_info,
-            "eso": {
-                "syncCalls24h": s_tot,
-                "syncErrors24h": s_err,
-                "syncSuccessPct": s_pct,
-                "readyTotal": sum(1 for x in es_list if x["ready"]),
-                "total": len(es_list),
-            },
-            "externalSecrets": es_list,
-        })
+    if parsed.path == "/v1/live/vault/status" and method == "GET":
+        return self._send(200, _vault_status_payload(ctx))
     if len(parts) == 6 and parts[2] == "externalsecrets" and parts[5] == "sync" and method == "POST":
         es_ns, es_name = parts[3], parts[4]
         if es_ns not in ("apps", "apps-int", "apps-uat", "corp"):
@@ -110,18 +125,13 @@ def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
         return self._send(200, res)
     if len(parts) == 6 and parts[2] == "vault" and parts[3] == "apps":
         app_slug, env_slug = parts[4], parts[5]
-        q = parse_qs(parsed.query)
-        subkey = (q.get("subkey", ["app"])[0] or "app").strip()
+        subkey = (parse_qs(parsed.query).get("subkey", ["app"])[0] or "app").strip()
         if method == "GET":
             paths_res = vault_client.list_app_secret_paths(app_slug, env_slug)
             meta_res = vault_client.get_secret_metadata(app_slug, env_slug, subkey=subkey)
             return self._send(200, {
-                "available": bool(paths_res.get("available")),
-                "app": app_slug,
-                "env": env_slug,
-                "subkey": subkey,
-                "paths": paths_res.get("paths") or [],
-                "metadata": meta_res,
+                "available": bool(paths_res.get("available")), "app": app_slug, "env": env_slug,
+                "subkey": subkey, "paths": paths_res.get("paths") or [], "metadata": meta_res,
             })
         if method == "POST":
             _require_live_dev_or_admin()
@@ -129,23 +139,10 @@ def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
                 _require_live_admin()
             _check_any_active_freeze("apps" if env_slug == "prod" else f"apps-{env_slug}")
             body = self._read_json()
-            target_subkey = str(body.get("subkey") or subkey or "app").strip()
-            secrets_map = dict(body.get("secrets") or {})
-            dotenv_raw = str(body.get("dotenv_text") or "").strip()
-            if dotenv_raw:
-                for raw_line in dotenv_raw.splitlines():
-                    line = raw_line.strip()
-                    if not line or line.startswith("#") or "=" not in line:
-                        continue
-                    k, v = line.split("=", 1)
-                    secrets_map[k.strip()] = v.strip().strip('"').strip("'")
             res = vault_client.write_app_secrets(
-                app_slug,
-                env_slug,
-                secrets_map,
-                subkey=target_subkey,
-                actor=actor,
-                patch=_strict_bool(body, "patch", True),
+                app_slug, env_slug, _parse_vault_secrets_body(body),
+                subkey=str(body.get("subkey") or subkey or "app").strip(),
+                actor=actor, patch=_strict_bool(body, "patch", True),
             )
             plane._record_audit(
                 actor, role, "live.vault.secret.write", "cluster", "live", res["path"], None,
@@ -637,127 +634,115 @@ def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _int_argocd(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
-    k8s_client = ctx.k8s_client
-    webhook_transport = ctx.webhook_transport
-    actor = principal["actor"]
-    role = principal["role"]
-    _require_live_admin = ctx.make_require_live_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/argocd/sync-policies" and method == "GET":
-        apps_sp = (k8s_client.list_argocd_applications() if k8s_client.available else {})
-        if not apps_sp.get("available"):
-            return self._send(200, {"available": False, "reason": apps_sp.get("reason", "unavailable"), "summary": {}, "applications": []})
-        rows_sp = []
-        synced_c = healthy_c = auto_c = 0
-        for a in (apps_sp.get("applications") or []):
-            ss = str(a.get("syncStatus") or "Unknown")
-            hs = str(a.get("healthStatus") or "Unknown")
-            is_auto = bool(a.get("autoSync", True))
-            if ss == "Synced":
-                synced_c += 1
-            if hs == "Healthy":
-                healthy_c += 1
-            if is_auto:
-                auto_c += 1
-            rows_sp.append({
-                "name": str(a.get("name") or ""),
-                "namespace": str(a.get("destinationNamespace") or a.get("namespace") or ""),
-                "syncStatus": ss,
-                "healthStatus": hs,
-                "autoSync": is_auto,
-                "revision": str(a.get("revision") or "")[:12],
-            })
-        tot_sp = len(rows_sp)
-        return ctx.ok(self, {
-            "summary": {
-                "applicationsTotal": tot_sp,
-                "syncedCount": synced_c,
-                "healthyCount": healthy_c,
-                "autoSyncCount": auto_c,
-                "allSyncedAndHealthy": (synced_c == tot_sp and healthy_c == tot_sp),
-            },
-            "applications": rows_sp,
+def _argocd_notify_deployment(ctx, actor: str, app: str, message: str) -> None:
+    live_webhook_worker.dispatch_matching_webhooks(
+        ctx.plane, event="deployment.started", env="prod", app=app,
+        actor=actor, message=message, transport=ctx.webhook_transport,
+    )
+
+
+def _argocd_sync_policies(ctx, self) -> bool:
+    apps_sp = (ctx.k8s_client.list_argocd_applications() if ctx.k8s_client.available else {})
+    if not apps_sp.get("available"):
+        return self._send(200, {"available": False, "reason": apps_sp.get("reason", "unavailable"), "summary": {}, "applications": []})
+    rows_sp = []
+    synced_c = healthy_c = auto_c = 0
+    for a in (apps_sp.get("applications") or []):
+        ss = str(a.get("syncStatus") or "Unknown")
+        hs = str(a.get("healthStatus") or "Unknown")
+        is_auto = bool(a.get("autoSync", True))
+        synced_c += int(ss == "Synced")
+        healthy_c += int(hs == "Healthy")
+        auto_c += int(is_auto)
+        rows_sp.append({
+            "name": str(a.get("name") or ""),
+            "namespace": str(a.get("destinationNamespace") or a.get("namespace") or ""),
+            "syncStatus": ss, "healthStatus": hs, "autoSync": is_auto,
+            "revision": str(a.get("revision") or "")[:12],
         })
+    tot_sp = len(rows_sp)
+    return ctx.ok(self, {
+        "summary": {
+            "applicationsTotal": tot_sp, "syncedCount": synced_c, "healthyCount": healthy_c,
+            "autoSyncCount": auto_c, "allSyncedAndHealthy": (synced_c == tot_sp and healthy_c == tot_sp),
+        },
+        "applications": rows_sp,
+    })
+
+
+def _argocd_sync_outofsync(ctx, self, principal) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    actor, role = principal["actor"], principal["role"]
+    ctx.make_require_live_admin(principal)()
+    body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+    dry_run = _strict_bool(body, "dryRun", False)
+    include_unknown = _strict_bool(body, "includeUnknown", False)
+    if not dry_run:
+        ctx.check_any_active_freeze("prod")
+    allowed_statuses = {"OutOfSync", "Unknown"} if include_unknown else {"OutOfSync"}
+    candidates = [
+        a for a in (k8s_client.list_argocd_applications().get("applications") or [])
+        if str(a.get("syncStatus") or "") in allowed_statuses
+    ]
+    if dry_run:
+        return self._send(200, {
+            "available": True, "dryRun": True, "candidateCount": len(candidates),
+            "candidates": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in candidates],
+        })
+    synced_apps, failed_apps = [], []
+    for a in candidates:
+        try:
+            r_sync = k8s_client.sync_argocd_application(a["name"], actor=actor, trigger_sync=True)
+            synced_apps.append({"name": a["name"], "revision": r_sync.get("revision") or a.get("revision")})
+        except Exception as exc:
+            failed_apps.append({"name": a["name"], "error": str(exc)})
+    out_res = {
+        "available": True, "dryRun": False,
+        "syncedCount": len(synced_apps), "failedCount": len(failed_apps),
+        "synced": synced_apps, "failed": failed_apps,
+    }
+    if synced_apps or failed_apps:
+        plane._record_audit(
+            actor, role, "live.argocd.sync_outofsync", "cluster", "live", "argocd", None, out_res,
+            "allowed", f"batch synced {len(synced_apps)} OutOfSync Argo CD app(s) ({len(failed_apps)} failed)", None,
+        )
+        plane.conn.commit()
+    if synced_apps:
+        _argocd_notify_deployment(
+            ctx, actor, ",".join(x["name"] for x in synced_apps),
+            f"Batch Argo CD sync triggered for {len(synced_apps)} OutOfSync app(s)",
+        )
+    return self._send(200, out_res)
+
+
+def _int_argocd(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    actor, role = principal["actor"], principal["role"]
+    if parsed.path == "/v1/live/argocd/sync-policies" and method == "GET":
+        return _argocd_sync_policies(ctx, self)
     if parsed.path == "/v1/live/argocd/sync-outofsync" and method == "POST":
-        _require_live_admin()
-        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-        dry_run = _strict_bool(body, "dryRun", False)
-        include_unknown = _strict_bool(body, "includeUnknown", False)
-        if not dry_run:
-            _check_any_active_freeze("prod")
-        argo_list = k8s_client.list_argocd_applications()
-        allowed_statuses = {"OutOfSync", "Unknown"} if include_unknown else {"OutOfSync"}
-        candidates = [
-            a for a in (argo_list.get("applications") or [])
-            if str(a.get("syncStatus") or "") in allowed_statuses
-        ]
-        if dry_run:
-            return self._send(200, {
-                "available": True,
-                "dryRun": True,
-                "candidateCount": len(candidates),
-                "candidates": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in candidates],
-            })
-        synced_apps, failed_apps = [], []
-        for a in candidates:
-            try:
-                r_sync = k8s_client.sync_argocd_application(a["name"], actor=actor, trigger_sync=True)
-                synced_apps.append({"name": a["name"], "revision": r_sync.get("revision") or a.get("revision")})
-            except Exception as exc:
-                failed_apps.append({"name": a["name"], "error": str(exc)})
-        out_res = {
-            "available": True,
-            "dryRun": False,
-            "syncedCount": len(synced_apps),
-            "failedCount": len(failed_apps),
-            "synced": synced_apps,
-            "failed": failed_apps,
-        }
-        if synced_apps or failed_apps:
-            plane._record_audit(
-                actor, role, "live.argocd.sync_outofsync", "cluster", "live", "argocd",
-                None, out_res, "allowed",
-                f"batch synced {len(synced_apps)} OutOfSync Argo CD app(s) ({len(failed_apps)} failed)", None,
-            )
+        return _argocd_sync_outofsync(ctx, self, principal)
+    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications":
+        app_name, action = parts[4], parts[5]
+        if action == "details" and method == "GET":
+            return self._send(200, k8s_client.get_argocd_application_details(app_name))
+        if action in ("sync", "rollback") and method == "POST":
+            ctx.make_require_live_admin(principal)()
+            ctx.check_any_active_freeze("prod")
+            if action == "sync":
+                body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+                res = k8s_client.sync_argocd_application(app_name, actor=actor, trigger_sync=_strict_bool(body, "sync", True))
+                audit_action, reason = "live.argocd.sync", "triggered live Argo CD hard refresh/sync"
+                msg = f"Argo CD sync triggered for {app_name}"
+            else:
+                body = self._read_json()
+                res = k8s_client.rollback_argocd_application(app_name, str(body.get("revision") or ""), actor=actor)
+                audit_action, reason = "live.argocd.rollback", f"rolled back Argo CD app to {res['rolledBackTo']}"
+                msg = f"Argo CD rollback to {res['rolledBackTo']} triggered for {app_name}"
+            plane._record_audit(actor, role, audit_action, "cluster", "live", app_name, None, res, "allowed", reason, None)
             plane.conn.commit()
-        if synced_apps:
-            live_webhook_worker.dispatch_matching_webhooks(
-                plane, event="deployment.started", env="prod",
-                app=",".join(x["name"] for x in synced_apps), actor=actor,
-                message=f"Batch Argo CD sync triggered for {len(synced_apps)} OutOfSync app(s)",
-                transport=webhook_transport,
-            )
-        return self._send(200, out_res)
-    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "details" and method == "GET":
-        return self._send(200, k8s_client.get_argocd_application_details(parts[4]))
-    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":
-        _require_live_admin()
-        _check_any_active_freeze("prod")
-        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-        res = k8s_client.sync_argocd_application(
-            parts[4], actor=actor, trigger_sync=_strict_bool(body, "sync", True),
-        )
-        plane._record_audit(actor, role, "live.argocd.sync", "cluster", "live", parts[4], None, res, "allowed", "triggered live Argo CD hard refresh/sync", None)
-        plane.conn.commit()
-        live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
-            message=f"Argo CD sync triggered for {parts[4]}", transport=webhook_transport,
-        )
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "rollback" and method == "POST":
-        _require_live_admin()
-        _check_any_active_freeze("prod")
-        body = self._read_json()
-        res = k8s_client.rollback_argocd_application(parts[4], str(body.get("revision") or ""), actor=actor)
-        plane._record_audit(actor, role, "live.argocd.rollback", "cluster", "live", parts[4], None, res, "allowed", f"rolled back Argo CD app to {res['rolledBackTo']}", None)
-        plane.conn.commit()
-        live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
-            message=f"Argo CD rollback to {res['rolledBackTo']} triggered for {parts[4]}", transport=webhook_transport,
-        )
-        return self._send(200, res)
+            _argocd_notify_deployment(ctx, actor, app_name, msg)
+            return self._send(200, res)
     return False
 
 
