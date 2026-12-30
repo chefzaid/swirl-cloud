@@ -35,6 +35,7 @@ import cloud_placement  # noqa: E402
 import cloud_rate_card  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
+import cloud_validation as cv  # noqa: E402
 import cozystack_driver  # noqa: E402
 
 KIND_MAP = {
@@ -965,6 +966,67 @@ def _run_remote_live(args, base):
     raise ValueError(f"Unsupported live action: {act!r}")
 
 
+def _run_remote_resource_io(args, base, proj_prefix, act):
+    if act == "ssh":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}")
+        ep = res.get("endpoints") or {}
+        host = ep.get("publicIpv6") or ep.get("privateIpv4") or ep.get("ip") or f"{res['name']}.tenant-{args.org}-{args.project}.svc"
+        return _print_json({"resource_id": res["id"], "host": host, "command": f"ssh {args.user}@{host}"})
+    if act == "psql":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics")
+        ep = res.get("endpoints") or {}
+        host = ep.get("poolerHost") or ep.get("rwHost") or f"{args.resource_id}-rw.tenant-{args.org}-{args.project}.svc"
+        return _print_json({"resource_id": args.resource_id, "host": host, "command": f"psql 'postgresql://{args.user}@{host}:5432/app?sslmode=require'"})
+    if act == "kubeconfig":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/kubeconfig")
+        kc_yaml = res.get("kubeconfig_yaml") or res.get("yaml") or ""
+        if args.output:
+            cv.safe_write_text(args.output, kc_yaml, mode=0o600, label="kubeconfig")
+            print(json.dumps({"written": args.output, "bytes": len(kc_yaml)}, indent=2))
+        else:
+            sys.stdout.write(kc_yaml)
+        return 0
+    if act == "addons":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/addons")
+        if getattr(args, "as_json", False):
+            return _print_json(res)
+        sys.stdout.write(res.get("yaml") or "")
+        return 0
+    if act == "node-pools":
+        if args.add_name:
+            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/node-pools", payload={
+                "name": args.add_name, "vm_size": args.vm_size, "replicas": args.replicas, "gpus": args.gpus,
+            })
+        elif args.delete_name:
+            res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}/node-pools/{quote(args.delete_name, safe='')}")
+        else:
+            res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/node-pools")
+        return _print_json(res)
+    if act == "presign":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
+            "bucket_name": args.bucket_name, "object_key": args.object_key, "method": args.method, "expires_seconds": args.expires,
+        }))
+    if act == "console":
+        res = _remote_request(
+            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/console-session",
+            payload={"protocol": args.protocol, "ttl_seconds": args.ttl},
+        )
+        if args.connect:
+            if args.protocol != "serial":
+                raise ValueError("--connect supports serial consoles only; open VNC via the Web Console")
+            import cloud_console_session
+
+            cloud_console_session.connect_serial_console(
+                base,
+                res["session"]["websocket_path"],
+                ticket=res["ticket"],
+                bearer_token=os.environ.get("SWIRL_CLOUD_API_KEY") or None,
+            )
+            return 0
+        return _print_json(res)
+    return None
+
+
 def _run_remote_resource(args, base, proj_prefix, kind):
     act = args.action
     if act == "list":
@@ -1008,64 +1070,9 @@ def _run_remote_resource(args, base, proj_prefix, kind):
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics"))
     if act == "imds":
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/imds", query={"path": args.path} if args.path else None))
-    if act == "ssh":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}")
-        ep = res.get("endpoints") or {}
-        host = ep.get("publicIpv6") or ep.get("privateIpv4") or ep.get("ip") or f"{res['name']}.tenant-{args.org}-{args.project}.svc"
-        return _print_json({"resource_id": res["id"], "host": host, "command": f"ssh {args.user}@{host}"})
-    if act == "psql":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics")
-        ep = res.get("endpoints") or {}
-        host = ep.get("poolerHost") or ep.get("rwHost") or f"{args.resource_id}-rw.tenant-{args.org}-{args.project}.svc"
-        return _print_json({"resource_id": args.resource_id, "host": host, "command": f"psql 'postgresql://{args.user}@{host}:5432/app?sslmode=require'"})
-    if act == "kubeconfig":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/kubeconfig")
-        kc_yaml = res.get("kubeconfig_yaml") or res.get("yaml") or ""
-        if args.output:
-            Path(args.output).write_text(kc_yaml, encoding="utf-8")
-            os.chmod(args.output, 0o600)
-            print(json.dumps({"written": args.output, "bytes": len(kc_yaml)}, indent=2))
-        else:
-            sys.stdout.write(kc_yaml)
-        return 0
-    if act == "addons":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/addons")
-        if getattr(args, "as_json", False):
-            return _print_json(res)
-        sys.stdout.write(res.get("yaml") or "")
-        return 0
-    if act == "node-pools":
-        if args.add_name:
-            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/node-pools", payload={
-                "name": args.add_name, "vm_size": args.vm_size, "replicas": args.replicas, "gpus": args.gpus,
-            })
-        elif args.delete_name:
-            res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}/node-pools/{quote(args.delete_name, safe='')}")
-        else:
-            res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/node-pools")
-        return _print_json(res)
-    if act == "presign":
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
-            "bucket_name": args.bucket_name, "object_key": args.object_key, "method": args.method, "expires_seconds": args.expires,
-        }))
-    if act == "console":
-        res = _remote_request(
-            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/console-session",
-            payload={"protocol": args.protocol, "ttl_seconds": args.ttl},
-        )
-        if args.connect:
-            if args.protocol != "serial":
-                raise ValueError("--connect supports serial consoles only; open VNC via the Web Console")
-            import cloud_console_session
-
-            cloud_console_session.connect_serial_console(
-                base,
-                res["session"]["websocket_path"],
-                ticket=res["ticket"],
-                bearer_token=os.environ.get("SWIRL_CLOUD_API_KEY") or None,
-            )
-            return 0
-        return _print_json(res)
+    io_res = _run_remote_resource_io(args, base, proj_prefix, act)
+    if io_res is not None:
+        return io_res
     return _print_json(_remote_request(
         base,
         "POST",
