@@ -124,14 +124,14 @@ async function boot() {
     applyUrlHash();
   }
   const [sz, rg, im, me, docsMeta, sshMeta, brandMeta, capsMeta] = await Promise.all([
-    apiGet("/sizes").catch(() => ({ sizes: {} })),
-    apiGet("/regions").catch(() => ({ regions: {} })),
-    apiGet("/images").catch(() => ({ images: {} })),
+    apiGetOr("/sizes", { sizes: {} }),
+    apiGetOr("/regions", { regions: {} }),
+    apiGetOr("/images", { images: {} }),
     apiGetOr("/me"),
     apiGetOr("/docs", { sections: [], articles: [] }),
     apiGetOr("/me/ssh-keys", { items: [] }),
     apiGetOr("/branding", { active: false }),
-    apiGet("/driver/capabilities").catch(() => ({ kinds: {} })),
+    apiGetOr("/driver/capabilities", { kinds: {} }),
   ]);
   applyRuntimeBrandingToDom(brandMeta);
   state.sizes = sz.sizes || {};
