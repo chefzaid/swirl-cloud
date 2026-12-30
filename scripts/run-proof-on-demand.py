@@ -245,6 +245,60 @@ def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=No
     return bundle
 
 
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _is_safe_bundle_filename(name):
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and "/" not in name
+        and "\\" not in name
+        and name not in (".", "..")
+    )
+
+
+def _verify_proof_signature(root, root_resolved, manifest, report_path, allowed_signers):
+    if not manifest.get("signed"):
+        return "proof bundle is unsigned while allowed_signers was required"
+    if str(allowed_signers).startswith("-"):
+        return "invalid allowed_signers path"
+    sig_name = manifest.get("signature_file")
+    if not _is_safe_bundle_filename(sig_name):
+        return "unsafe or missing signature_file"
+    sig_path = root / sig_name
+    if sig_path.is_symlink() or not sig_path.is_file() or not sig_path.resolve().is_relative_to(root_resolved):
+        return "invalid or symlinked signature file"
+    if manifest.get("signature_namespace") != SIGN_NAMESPACE:
+        return f"unexpected signature namespace {manifest.get('signature_namespace')!r}"
+    signer_lines = [
+        ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    identity = signer_lines[0].split()[0] if signer_lines else ""
+    if not identity or identity.startswith("-") or str(sig_path).startswith("-"):
+        return "invalid allowed_signers identity or signature path"
+    try:
+        proc = subprocess.run(
+            [
+                "ssh-keygen", "-Y", "verify",
+                "-f", str(allowed_signers),
+                "-I", identity,
+                "-n", SIGN_NAMESPACE,
+                "-s", str(sig_path),
+            ],
+            input=report_path.read_bytes(),
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return "signature verification timed out after 30s"
+    if proc.returncode != 0:
+        return f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"
+    return None
+
+
 def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
     root = Path(bundle_dir)
     if root.is_symlink() or not root.is_dir():
@@ -263,13 +317,9 @@ def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
     file_name = manifest.get("file")
     expected_sha = manifest.get("sha256")
     if (
-        not isinstance(file_name, str)
-        or not file_name
-        or "/" in file_name
-        or "\\" in file_name
-        or file_name in (".", "..")
+        not _is_safe_bundle_filename(file_name)
         or not isinstance(expected_sha, str)
-        or not re.fullmatch(r"[0-9a-f]{64}", expected_sha)
+        or not _SHA256_HEX_RE.fullmatch(expected_sha)
     ):
         return {"valid": False, "error": "unsafe or malformed manifest file/sha256"}
 
@@ -281,49 +331,9 @@ def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
         return {"valid": False, "error": "proof-report.json sha256 mismatch"}
 
     if allowed_signers:
-        if not manifest.get("signed"):
-            return {"valid": False, "error": "proof bundle is unsigned while allowed_signers was required"}
-        if str(allowed_signers).startswith("-"):
-            return {"valid": False, "error": "invalid allowed_signers path"}
-        sig_name = manifest.get("signature_file")
-        if (
-            not isinstance(sig_name, str)
-            or not sig_name
-            or "/" in sig_name
-            or "\\" in sig_name
-            or sig_name in (".", "..")
-        ):
-            return {"valid": False, "error": "unsafe or missing signature_file"}
-        sig_path = root / sig_name
-        if sig_path.is_symlink() or not sig_path.is_file() or not sig_path.resolve().is_relative_to(root_resolved):
-            return {"valid": False, "error": "invalid or symlinked signature file"}
-        if manifest.get("signature_namespace") != SIGN_NAMESPACE:
-            return {"valid": False, "error": f"unexpected signature namespace {manifest.get('signature_namespace')!r}"}
-        signer_lines = [
-            ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
-            if ln.strip() and not ln.strip().startswith("#")
-        ]
-        identity = signer_lines[0].split()[0] if signer_lines else ""
-        if not identity or identity.startswith("-") or str(sig_path).startswith("-"):
-            return {"valid": False, "error": "invalid allowed_signers identity or signature path"}
-        try:
-            proc = subprocess.run(
-                [
-                    "ssh-keygen", "-Y", "verify",
-                    "-f", str(allowed_signers),
-                    "-I", identity,
-                    "-n", SIGN_NAMESPACE,
-                    "-s", str(sig_path),
-                ],
-                input=report_path.read_bytes(),
-                capture_output=True,
-                check=False,
-                timeout=30,
-            )
-        except subprocess.TimeoutExpired:
-            return {"valid": False, "error": "signature verification timed out after 30s"}
-        if proc.returncode != 0:
-            return {"valid": False, "error": f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"}
+        sig_err = _verify_proof_signature(root, root_resolved, manifest, report_path, allowed_signers)
+        if sig_err is not None:
+            return {"valid": False, "error": sig_err}
 
     try:
         report = json.loads(report_path.read_text(encoding="utf-8"))
