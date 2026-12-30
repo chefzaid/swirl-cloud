@@ -610,292 +610,247 @@ def _proj_billing_stream(ctx, self, method, parsed, parts, principal, org_id, pr
     return False
 
 
-def _proj_net_storage(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+def _dump_yaml(docs: list[dict]) -> str:
+    return "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
+
+
+def _apply_live_tenant_manifests(
+    plane, self, org_id, project_id, principal, docs, *,
+    driver_error: str, audit_action: str, resource_id: str,
+    audit_meta: dict, audit_reason: str,
+    enforce_create: bool = True, required_apis: tuple[str, ...] | None = None,
+) -> bool | None:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if enforce_create:
+        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+    if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+        self._send(400, {"error": driver_error})
+        return None
+    quota_info = plane.get_quota(org_id, project_id)
+    apply_kw = {"quota": quota_info.get("limits")}
+    if required_apis is not None:
+        apply_kw["required_apis"] = required_apis
+    plane.driver.apply_tenant_manifests(org_id, project_id, docs, **apply_kw)
+    plane._record_audit(
+        actor, role, audit_action, org_id, project_id, resource_id,
+        None, audit_meta, "allowed", audit_reason, None,
+    )
+    plane.conn.commit()
+    return True
+
+
+def _proj_drains(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
-    actor = principal["actor"]
-    role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
-    if section == "drains" and len(parts) == 5:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5:
         if method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
             return self._send(200, {"items": project_drains.list_project_drains(plane, org_id, project_id)})
         if method == "POST":
             body = self._read_json()
             created = project_drains.create_project_drain(
-                plane,
-                org_id=org_id,
-                project_id=project_id,
-                name=body["name"],
-                drain_type=body["drain_type"],
-                endpoint_url=body["endpoint_url"],
+                plane, org_id=org_id, project_id=project_id,
+                name=body["name"], drain_type=body["drain_type"], endpoint_url=body["endpoint_url"],
                 allowed_egress_hosts=body.get("allowed_egress_hosts") or [],
                 signals=body.get("signals") or ["logs"],
-                actor=actor,
-                role=role,
-                allowed_actions=allowed_actions,
+                actor=actor, role=role, allowed_actions=allowed_actions,
             )
             docs = project_drains.render_project_drain_manifests(created)
-            yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
             applied_live = False
             if body.get("apply"):
-                if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
-                    return self._send(400, {"error": "Live telemetry drain apply requires --driver kubectl"})
-                quota_info = plane.get_quota(org_id, project_id)
-                plane.driver.apply_tenant_manifests(
-                    org_id, project_id, docs,
-                    required_apis=("external-secrets.io/v1",),
-                    quota=quota_info.get("limits"),
+                ok = _apply_live_tenant_manifests(
+                    plane, self, org_id, project_id, principal, docs,
+                    driver_error="Live telemetry drain apply requires --driver kubectl",
+                    audit_action="drain.apply", resource_id=created["id"],
+                    audit_meta={"drain": created["name"], "manifests": len(docs)},
+                    audit_reason="Project telemetry drain reconciled live",
+                    enforce_create=False, required_apis=("external-secrets.io/v1",),
                 )
-                plane._record_audit(
-                    actor, role, "drain.apply", org_id, project_id, created["id"],
-                    None, {"drain": created["name"], "manifests": len(docs)},
-                    "allowed", "Project telemetry drain reconciled live", None,
-                )
-                plane.conn.commit()
+                if ok is None:
+                    return True
                 applied_live = True
             return self._send(201, {
-                "drain": created,
-                "applied": applied_live,
+                "drain": created, "applied": applied_live,
                 "applied_count": len(docs) if applied_live else 0,
-                "manifests": docs,
-                "yaml": yaml_text,
+                "manifests": docs, "yaml": _dump_yaml(docs),
             })
-    if section == "drains" and len(parts) == 7 and parts[6] == "manifests" and method == "GET":
+    if len(parts) == 7 and parts[6] == "manifests" and method == "GET":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        drains = project_drains.list_project_drains(plane, org_id, project_id)
-        match = next((d for d in drains if d["id"] == parts[5]), None)
+        match = next((d for d in project_drains.list_project_drains(plane, org_id, project_id) if d["id"] == parts[5]), None)
         if not match:
             raise cp.NotFoundError("Telemetry drain not found in project")
         docs = project_drains.render_project_drain_manifests(match)
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-        return self._send(200, {"drain": match, "manifests": docs, "yaml": yaml_text})
-    if section == "firewalls" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        netpol = cloud_firewall.compile_security_group(
-            org=org_id,
-            project=project_id,
-            name=body.get("name") or "default-fw",
-            target_type=body.get("target_type", "network"),
-            target_value=body.get("target_value") or "default-vpc",
-            ingress_rules=body.get("ingress_rules") or [],
-            egress_rules=body.get("egress_rules") or [],
-            allow_world_admin=_strict_bool(body, "allow_world_admin", False),
-            justification=str(body.get("justification") or ""),
-            allow_smtp_port_25=_strict_bool(body, "allow_smtp_port_25", False),
+        return self._send(200, {"drain": match, "manifests": docs, "yaml": _dump_yaml(docs)})
+    return False
+
+
+def _proj_firewalls(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "compile" and method == "POST"):
+        return False
+    plane = ctx.plane
+    plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    body = self._read_json()
+    netpol = cloud_firewall.compile_security_group(
+        org=org_id, project=project_id, name=body.get("name") or "default-fw",
+        target_type=body.get("target_type", "network"), target_value=body.get("target_value") or "default-vpc",
+        ingress_rules=body.get("ingress_rules") or [], egress_rules=body.get("egress_rules") or [],
+        allow_world_admin=_strict_bool(body, "allow_world_admin", False),
+        justification=str(body.get("justification") or ""),
+        allow_smtp_port_25=_strict_bool(body, "allow_smtp_port_25", False),
+    )
+    applied_live = False
+    if body.get("apply"):
+        fw_name = netpol["metadata"]["name"]
+        ok = _apply_live_tenant_manifests(
+            plane, self, org_id, project_id, principal, [netpol],
+            driver_error="Live firewall apply requires --driver kubectl",
+            audit_action="firewall.apply", resource_id=fw_name,
+            audit_meta={"firewall": fw_name, "target_type": body.get("target_type", "network")},
+            audit_reason="Cloud firewall NetworkPolicy reconciled live",
         )
-        applied_live = False
-        if body.get("apply"):
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
-                return self._send(400, {"error": "Live firewall apply requires --driver kubectl"})
-            quota_info = plane.get_quota(org_id, project_id)
-            plane.driver.apply_tenant_manifests(
-                org_id, project_id, [netpol],
-                quota=quota_info.get("limits"),
-            )
-            fw_name = netpol["metadata"]["name"]
-            plane._record_audit(
-                actor, role, "firewall.apply", org_id, project_id, fw_name,
-                None, {"firewall": fw_name, "target_type": body.get("target_type", "network")},
-                "allowed", "Cloud firewall NetworkPolicy reconciled live", None,
-            )
-            plane.conn.commit()
-            applied_live = True
-        return self._send(200, {
-            "applied": applied_live,
-            "applied_count": 1 if applied_live else 0,
-            "manifest": netpol,
-            "yaml": cozystack_driver._dump_doc(netpol),
-        })
-    if section == "vpn" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        import base64 as _b64  # noqa: PLC0415
-        import hashlib as _hl  # noqa: PLC0415
-        import ipaddress as _ip  # noqa: PLC0415
-        vpn_name = body.get("name") or "office-vpn"
-        local_pk = (body.get("local_public_key") or "").strip()
-        if not local_pk:
-            seed = _hl.sha256(f"{org_id}/{project_id}/{vpn_name}/v1".encode("utf-8")).digest()
-            local_pk = _b64.b64encode(seed).decode("ascii")
-        remotes = body.get("remote_cidrs") or []
-        if isinstance(remotes, str):
-            remotes = [r.strip() for r in remotes.split(",") if r.strip()]
-        tun_cidr = body.get("tunnel_cidr") or "169.254.250.0/30"
-        listen_port = _strict_int(body, "listen_port", 51820)
-        mtu = _strict_int(body, "mtu", 1420)
-        keepalive = _strict_int(body, "persistent_keepalive", 25)
-        key_gen = _strict_int(body, "key_generation", 1)
-        manifests = cloud_vpn.render_site_to_site_vpn(
-            org=org_id,
-            project=project_id,
-            name=vpn_name,
-            project_cidr=body.get("project_cidr") or "10.42.0.0/24",
-            remote_cidrs=remotes,
-            peer_public_key=body.get("peer_public_key") or "",
-            peer_endpoint=body.get("peer_endpoint") or "",
-            local_public_key=local_pk,
-            tunnel_cidr=tun_cidr,
-            listen_port=listen_port,
-            mtu=mtu,
-            persistent_keepalive=keepalive,
-            key_generation=key_gen,
-            allow_default_route=_strict_bool(body, "allow_default_route", False),
+        if ok is None:
+            return True
+        applied_live = True
+    return self._send(200, {
+        "applied": applied_live, "applied_count": 1 if applied_live else 0,
+        "manifest": netpol, "yaml": cozystack_driver._dump_doc(netpol),
+    })
+
+
+def _proj_vpn(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "compile" and method == "POST"):
+        return False
+    plane = ctx.plane
+    plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    body = self._read_json()
+    import base64 as _b64  # noqa: PLC0415
+    import hashlib as _hl  # noqa: PLC0415
+    import ipaddress as _ip  # noqa: PLC0415
+    vpn_name = body.get("name") or "office-vpn"
+    local_pk = (body.get("local_public_key") or "").strip()
+    if not local_pk:
+        local_pk = _b64.b64encode(_hl.sha256(f"{org_id}/{project_id}/{vpn_name}/v1".encode("utf-8")).digest()).decode("ascii")
+    remotes = body.get("remote_cidrs") or []
+    if isinstance(remotes, str):
+        remotes = [r.strip() for r in remotes.split(",") if r.strip()]
+    tun_cidr = body.get("tunnel_cidr") or "169.254.250.0/30"
+    listen_port = _strict_int(body, "listen_port", 51820)
+    mtu = _strict_int(body, "mtu", 1420)
+    keepalive = _strict_int(body, "persistent_keepalive", 25)
+    key_gen = _strict_int(body, "key_generation", 1)
+    manifests = cloud_vpn.render_site_to_site_vpn(
+        org=org_id, project=project_id, name=vpn_name,
+        project_cidr=body.get("project_cidr") or "10.42.0.0/24",
+        remote_cidrs=remotes, peer_public_key=body.get("peer_public_key") or "",
+        peer_endpoint=body.get("peer_endpoint") or "", local_public_key=local_pk,
+        tunnel_cidr=tun_cidr, listen_port=listen_port, mtu=mtu,
+        persistent_keepalive=keepalive, key_generation=key_gen,
+        allow_default_route=_strict_bool(body, "allow_default_route", False),
+    )
+    cm_data = manifests[1]["data"]
+    tun_net = _ip.IPv4Network(tun_cidr, strict=True)
+    office_ip = f"{list(tun_net.hosts())[1]}/{tun_net.prefixlen}"
+    office_snippet = "\n".join([
+        "# Remote office WireGuard peer configuration (fill in your office PrivateKey)",
+        "[Interface]", f"Address = {office_ip}", f"MTU = {mtu}", "PrivateKey = <YOUR_OFFICE_PRIVATE_KEY>",
+        "", "[Peer]", f"PublicKey = {local_pk}", "PresharedKey = <VAULT_PRESHARED_KEY>",
+        f"Endpoint = vpn-{vpn_name}.{org_id}.cloud.example:{listen_port}",
+        f"AllowedIPs = {cm_data['project-cidr']}", f"PersistentKeepalive = {keepalive}",
+    ]) + "\n"
+    applied_live = False
+    if body.get("apply"):
+        ok = _apply_live_tenant_manifests(
+            plane, self, org_id, project_id, principal, manifests,
+            driver_error="Live WireGuard VPN apply requires --driver kubectl",
+            audit_action="vpn.apply", resource_id=f"vpn-{vpn_name}",
+            audit_meta={"name": vpn_name, "manifests": len(manifests), "key_generation": key_gen},
+            audit_reason="WireGuard VPN gateway reconciled live",
+            required_apis=("external-secrets.io/v1",),
         )
-        yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in manifests)
-        cm_data = manifests[1]["data"]
-        tun_net = _ip.IPv4Network(tun_cidr, strict=True)
-        tun_hosts = list(tun_net.hosts())
-        office_ip = f"{tun_hosts[1]}/{tun_net.prefixlen}"
-        office_snippet = "\n".join([
-            "# Remote office WireGuard peer configuration (fill in your office PrivateKey)",
-            "[Interface]",
-            f"Address = {office_ip}",
-            f"MTU = {mtu}",
-            "PrivateKey = <YOUR_OFFICE_PRIVATE_KEY>",
-            "",
-            "[Peer]",
-            f"PublicKey = {local_pk}",
-            "PresharedKey = <VAULT_PRESHARED_KEY>",
-            f"Endpoint = vpn-{vpn_name}.{org_id}.cloud.example:{listen_port}",
-            f"AllowedIPs = {cm_data['project-cidr']}",
-            f"PersistentKeepalive = {keepalive}",
-        ]) + "\n"
-        applied_live = False
-        if body.get("apply"):
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
-                return self._send(400, {"error": "Live WireGuard VPN apply requires --driver kubectl"})
-            quota_info = plane.get_quota(org_id, project_id)
-            plane.driver.apply_tenant_manifests(
-                org_id, project_id, manifests,
-                required_apis=("external-secrets.io/v1",),
-                quota=quota_info.get("limits"),
-            )
-            plane._record_audit(
-                actor, role, "vpn.apply", org_id, project_id, f"vpn-{vpn_name}",
-                None, {"name": vpn_name, "manifests": len(manifests), "key_generation": key_gen},
-                "allowed", "WireGuard VPN gateway reconciled live", None,
-            )
-            plane.conn.commit()
-            applied_live = True
-        return self._send(200, {
-            "applied": applied_live,
-            "applied_count": len(manifests) if applied_live else 0,
-            "local_public_key": local_pk,
-            "local_fingerprint": cm_data["local-key-fingerprint"],
-            "peer_fingerprint": cm_data["peer-key-fingerprint"],
-            "vault_secret_path": f"cloud/{org_id}/{project_id}/vpn/{vpn_name}/v{key_gen}",
-            "manifests": manifests,
-            "yaml": yaml_text,
-            "office_peer_conf": office_snippet,
-        })
-    if section == "buckets" and len(parts) == 6 and parts[5] == "keys":
+        if ok is None:
+            return True
+        applied_live = True
+    return self._send(200, {
+        "applied": applied_live, "applied_count": len(manifests) if applied_live else 0,
+        "local_public_key": local_pk, "local_fingerprint": cm_data["local-key-fingerprint"],
+        "peer_fingerprint": cm_data["peer-key-fingerprint"],
+        "vault_secret_path": f"cloud/{org_id}/{project_id}/vpn/{vpn_name}/v{key_gen}",
+        "manifests": manifests, "yaml": _dump_yaml(manifests), "office_peer_conf": office_snippet,
+    })
+
+
+def _proj_buckets(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 6 and parts[5] == "keys":
         if method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            return self._send(200, {
-                "items": cloud_buckets.list_bucket_access_keys(
-                    plane,
-                    org_id=org_id,
-                    project_id=project_id,
-                    actor=actor,
-                    role=role,
-                    allowed_actions=allowed_actions,
-                )
-            })
+            return self._send(200, {"items": cloud_buckets.list_bucket_access_keys(
+                plane, org_id=org_id, project_id=project_id, actor=actor, role=role, allowed_actions=allowed_actions,
+            )})
         if method == "POST":
             plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
             body = self._read_json()
-            issued = cloud_buckets.create_bucket_access_key(
-                plane,
-                org_id=org_id,
-                project_id=project_id,
-                bucket_name=body["bucket_name"],
-                permissions=body.get("permissions", "read-write"),
-                actor=actor,
-                role=role,
-                allowed_actions=allowed_actions,
-            )
-            return self._send(201, issued)
-    if section == "buckets" and len(parts) == 8 and parts[5] == "keys" and parts[7] == "revoke" and method == "POST":
+            return self._send(201, cloud_buckets.create_bucket_access_key(
+                plane, org_id=org_id, project_id=project_id, bucket_name=body["bucket_name"],
+                permissions=body.get("permissions", "read-write"), actor=actor, role=role, allowed_actions=allowed_actions,
+            ))
+    if len(parts) == 8 and parts[5] == "keys" and parts[7] == "revoke" and method == "POST":
         plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
-        revoked = cloud_buckets.revoke_bucket_access_key(
-            plane,
-            org_id=org_id,
-            project_id=project_id,
-            key_id=parts[6],
-            actor=actor,
-            role=role,
-            allowed_actions=allowed_actions,
-        )
-        return self._send(200, {"key": revoked})
-    if section == "buckets" and len(parts) == 6 and parts[5] == "policy" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        policy = cloud_buckets.compile_bucket_policy(
-            org_id=org_id,
-            project_id=project_id,
-            bucket_name=body["bucket_name"],
-            public_read=_strict_bool(body, "public_read", False),
-        )
-        lifecycle = None
-        if body.get("lifecycle_rules"):
-            lifecycle = cloud_buckets.compile_lifecycle_rules(body["lifecycle_rules"])
-        return self._send(200, {
-            "bucket_name": body["bucket_name"],
-            "policy": policy,
-            "lifecycle": lifecycle,
-        })
-    if section == "buckets" and len(parts) == 6 and parts[5] == "worm" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        lock_cfg = ransomware_backup_policy.render_object_lock_config(
-            retention_days=_strict_int(body, "retention_days", 35),
-            legal_archive=_strict_bool(body, "legal_archive", False),
-        )
-        writer_pol = ransomware_backup_policy.render_append_only_writer_policy(
-            body["bucket_name"], prefix=str(body.get("prefix") or ""),
-        )
-        return self._send(200, {
-            "bucket_name": body["bucket_name"],
-            "object_lock": lock_cfg,
-            "append_only_writer_policy": writer_pol,
-        })
-    if section == "buckets" and len(parts) == 6 and parts[5] == "presign" and method == "POST":
-        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        url = cloud_buckets.generate_presigned_url(
-            endpoint=body.get("endpoint") or f"https://s3.{org_id}.cloud.example",
-            bucket_name=body["bucket_name"],
-            object_key=body["object_key"],
-            access_key_id=body["access_key_id"],
-            secret_access_key=body["secret_access_key"],
-            region=body.get("region", "eu-west-1"),
-            method=str(body.get("method", "GET")).upper(),
-            expires_seconds=_strict_int(body, "expires_seconds", 900),
-        )
-        return self._send(200, {
-            "bucket_name": body["bucket_name"],
-            "object_key": body["object_key"],
-            "method": str(body.get("method", "GET")).upper(),
-            "expires_seconds": _strict_int(body, "expires_seconds", 900),
-            "url": url,
-        })
-    if section == "alerts" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        body = self._read_json()
-        rule_doc = tenant_observability.render_tenant_prometheus_rule(
-            org=org_id,
-            project=project_id,
-            thresholds=body.get("thresholds") or None,
-            custom_rules=body.get("custom_rules") or None,
-        )
-        return self._send(200, {
-            "manifest": rule_doc,
-            "yaml": cozystack_driver._dump_doc(rule_doc),
-        })
+        return self._send(200, {"key": cloud_buckets.revoke_bucket_access_key(
+            plane, org_id=org_id, project_id=project_id, key_id=parts[6], actor=actor, role=role, allowed_actions=allowed_actions,
+        )})
+    if len(parts) == 6 and method == "POST":
+        sub = parts[5]
+        if sub == "policy":
+            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+            body = self._read_json()
+            policy = cloud_buckets.compile_bucket_policy(
+                org_id=org_id, project_id=project_id, bucket_name=body["bucket_name"],
+                public_read=_strict_bool(body, "public_read", False),
+            )
+            lifecycle = cloud_buckets.compile_lifecycle_rules(body["lifecycle_rules"]) if body.get("lifecycle_rules") else None
+            return self._send(200, {"bucket_name": body["bucket_name"], "policy": policy, "lifecycle": lifecycle})
+        if sub == "worm":
+            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+            body = self._read_json()
+            return self._send(200, {
+                "bucket_name": body["bucket_name"],
+                "object_lock": ransomware_backup_policy.render_object_lock_config(
+                    retention_days=_strict_int(body, "retention_days", 35),
+                    legal_archive=_strict_bool(body, "legal_archive", False),
+                ),
+                "append_only_writer_policy": ransomware_backup_policy.render_append_only_writer_policy(
+                    body["bucket_name"], prefix=str(body.get("prefix") or ""),
+                ),
+            })
+        if sub == "presign":
+            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+            body = self._read_json()
+            http_method = str(body.get("method", "GET")).upper()
+            expires = _strict_int(body, "expires_seconds", 900)
+            url = cloud_buckets.generate_presigned_url(
+                endpoint=body.get("endpoint") or f"https://s3.{org_id}.cloud.example",
+                bucket_name=body["bucket_name"], object_key=body["object_key"],
+                access_key_id=body["access_key_id"], secret_access_key=body["secret_access_key"],
+                region=body.get("region", "eu-west-1"), method=http_method, expires_seconds=expires,
+            )
+            return self._send(200, {
+                "bucket_name": body["bucket_name"], "object_key": body["object_key"],
+                "method": http_method, "expires_seconds": expires, "url": url,
+            })
     return False
+
+
+def _proj_alerts(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    if not (len(parts) == 6 and parts[5] == "compile" and method == "POST"):
+        return False
+    ctx.plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
+    body = self._read_json()
+    rule_doc = tenant_observability.render_tenant_prometheus_rule(
+        org=org_id, project=project_id, thresholds=body.get("thresholds") or None, custom_rules=body.get("custom_rules") or None,
+    )
+    return self._send(200, {"manifest": rule_doc, "yaml": cozystack_driver._dump_doc(rule_doc)})
 
 
 def _proj_ai_config(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
@@ -1512,11 +1467,11 @@ _SECTION_HANDLERS = {
     "focus": _proj_billing_stream,
     "stream": _proj_billing_stream,
     "invoice": _proj_billing_stream,
-    "drains": _proj_net_storage,
-    "firewalls": _proj_net_storage,
-    "vpn": _proj_net_storage,
-    "buckets": _proj_net_storage,
-    "alerts": _proj_net_storage,
+    "drains": _proj_drains,
+    "firewalls": _proj_firewalls,
+    "vpn": _proj_vpn,
+    "buckets": _proj_buckets,
+    "alerts": _proj_alerts,
     "ai": _proj_ai_config,
     "config": _proj_ai_config,
     "webhooks": _proj_ai_config,
