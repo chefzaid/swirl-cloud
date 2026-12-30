@@ -287,6 +287,72 @@ function _openAuditEventDetailModal(ev) {
   ]);
 }
 
+function _renderAuditLogCardBody(slot, { data, mode }) {
+  const items = data.items || [];
+  slot.textContent = "";
+  const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:240px" });
+  const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
+  const catSel = el("select", { style: "max-width:180px" },
+    optEl("", `All actions (${actCategories.length})`),
+    ...actCategories.map((c) => optEl(c, c)),
+  );
+  let resFilter = "all";
+  const resPills = el("div", { class: "filter-pills" });
+  const tblSlot = el("div");
+  let visibleRows = items;
+  const allowedCnt = items.filter((e) => String(e.result || "").toLowerCase() === "allowed").length;
+  const deniedCnt = items.filter((e) => String(e.result || "").toLowerCase() !== "allowed").length;
+  const uniqActors = new Set(items.map((e) => e.actor).filter(Boolean)).size;
+
+  function paintAudit() {
+    const q = qIn.value.trim().toLowerCase();
+    const cf = catSel.value;
+    visibleRows = items.filter((e) => {
+      if (resFilter === "allowed" && String(e.result || "").toLowerCase() !== "allowed") return false;
+      if (resFilter === "denied" && String(e.result || "").toLowerCase() === "allowed") return false;
+      if (cf && !String(e.action || "").startsWith(cf)) return false;
+      if (q && !`${e.actor} ${e.role} ${e.action} ${e.org_id || ""} ${e.project_id || ""} ${e.resource_id || ""} ${e.reason || ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    resPills.textContent = "";
+    for (const [fid, flbl] of [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]]) {
+      resPills.appendChild(el("button", {
+        class: `filter-pill${resFilter === fid ? " active" : ""}`,
+        type: "button",
+        text: flbl,
+        onclick: () => { resFilter = fid; paintAudit(); },
+      }));
+    }
+    tblSlot.textContent = "";
+    if (!visibleRows.length) {
+      tblSlot.appendChild(el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
+      return;
+    }
+    tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"],
+      visibleRows.map((e) => [
+        formatDate(e.timestamp),
+        cellStrong(e.actor),
+        cellPill(e.role),
+        cellMono(e.action),
+        cellMono(e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—"),
+        statusPill(e.result),
+        e.reason || "—",
+        btnSm("JSON", () => _openAuditEventDetailModal(e)),
+      ])));
+  }
+  qIn.addEventListener("input", paintAudit);
+  catSel.addEventListener("change", paintAudit);
+  paintAudit();
+  slot.appendChild(cardHeader(`Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})`, "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded.", pageActions(btnSm("Export JSON", () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json")), btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))))));
+  slot.appendChild(kpiRow(kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`),
+    kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`),
+    kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"),
+    kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`),
+  ));
+  slot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, resPills, catSel, qIn));
+  slot.appendChild(tblSlot);
+}
+
 async function renderAudit(container) {
   const mode = state.auditMode || (state.auditOnlyAgents ? "agents" : "live");
   container.appendChild(pageHeader(t("navAudit"), t("auditDesc"), "transparency", [
@@ -319,69 +385,7 @@ async function renderAudit(container) {
         ? ((state.me && state.me.live_k8s) ? "/v1/live/audit?limit=150&role=agent" : `${scopeBase()}/events?role=agent`)
         : `${scopeBase()}/events?limit=100`);
     const data = await apiGet(url);
-    const items = data.items || [];
-    slot.textContent = "";
-    const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:240px" });
-    const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
-    const catSel = el("select", { style: "max-width:180px" },
-      optEl("", `All actions (${actCategories.length})`),
-      ...actCategories.map((c) => optEl(c, c)),
-    );
-    let resFilter = "all";
-    const resPills = el("div", { class: "filter-pills" });
-    const tblSlot = el("div");
-    let visibleRows = items;
-    const allowedCnt = items.filter((e) => String(e.result || "").toLowerCase() === "allowed").length;
-    const deniedCnt = items.filter((e) => String(e.result || "").toLowerCase() !== "allowed").length;
-    const uniqActors = new Set(items.map((e) => e.actor).filter(Boolean)).size;
-
-    function paintAudit() {
-      const q = qIn.value.trim().toLowerCase();
-      const cf = catSel.value;
-      visibleRows = items.filter((e) => {
-        if (resFilter === "allowed" && String(e.result || "").toLowerCase() !== "allowed") return false;
-        if (resFilter === "denied" && String(e.result || "").toLowerCase() === "allowed") return false;
-        if (cf && !String(e.action || "").startsWith(cf)) return false;
-        if (q && !`${e.actor} ${e.role} ${e.action} ${e.org_id || ""} ${e.project_id || ""} ${e.resource_id || ""} ${e.reason || ""}`.toLowerCase().includes(q)) return false;
-        return true;
-      });
-      resPills.textContent = "";
-      for (const [fid, flbl] of [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]]) {
-        resPills.appendChild(el("button", {
-          class: `filter-pill${resFilter === fid ? " active" : ""}`,
-          type: "button",
-          text: flbl,
-          onclick: () => { resFilter = fid; paintAudit(); },
-        }));
-      }
-      tblSlot.textContent = "";
-      if (!visibleRows.length) {
-        tblSlot.appendChild(el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
-        return;
-      }
-      tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"],
-        visibleRows.map((e) => [
-          formatDate(e.timestamp),
-          cellStrong(e.actor),
-          cellPill(e.role),
-          cellMono(e.action),
-          cellMono(e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—"),
-          statusPill(e.result),
-          e.reason || "—",
-          btnSm("JSON", () => _openAuditEventDetailModal(e)),
-        ])));
-    }
-    qIn.addEventListener("input", paintAudit);
-    catSel.addEventListener("change", paintAudit);
-    paintAudit();
-    slot.appendChild(cardHeader(`Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})`, "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded.", pageActions(btnSm("Export JSON", () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json")), btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))))));
-    slot.appendChild(kpiRow(kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`),
-      kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`),
-      kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"),
-      kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`),
-    ));
-    slot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, resPills, catSel, qIn));
-    slot.appendChild(tblSlot);
+    _renderAuditLogCardBody(slot, { data, mode });
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
