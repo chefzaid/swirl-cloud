@@ -203,19 +203,102 @@ def _wl_section_cronjobs_cm(ctx, self, method, parsed, parts, principal) -> bool
     return False
 
 
+def _wl_pod_metrics(prom_base, parsed, raw_ns: str, raw_pod: str) -> dict:
+    p_ns = live_k8s_ops._valid_name(raw_ns, "namespace")
+    p_name = live_k8s_ops._valid_name(raw_pod, "pod")
+    if p_ns not in live_k8s_ops.READABLE_NAMESPACES:
+        raise live_k8s_ops.LiveK8sError(f"Namespace {p_ns!r} is outside allowed readable namespaces", status_code=403)
+    if not prom_base:
+        return {"available": False, "namespace": p_ns, "pod": p_name, "window": "1h", "series": [], "reason": "prometheus_url not configured"}
+    win = (parse_qs(parsed.query).get("window", ["1h"])[0] or "1h").strip().lower()
+    win_cfg = {"1h": (3600, 120), "6h": (21600, 600), "24h": (86400, 2400)}
+    if win not in win_cfg:
+        win = "1h"
+    span_s, step_s = win_cfg[win]
+    now_ts = int(time.time())
+    start_ts = now_ts - span_s
+    pod_specs = [
+        ("cpu", "CPU Usage", "m", "#6a33a6", f'sum(rate(container_cpu_usage_seconds_total{{namespace="{p_ns}",pod="{p_name}",container!=""}}[5m])) * 1000'),
+        ("memory", "Memory Working Set", "MiB", "#e8650f", f'sum(container_memory_working_set_bytes{{namespace="{p_ns}",pod="{p_name}",container!=""}}) / 1048576'),
+        ("network", "Network I/O", "KiB/s", "#16a34a", f'sum(rate(container_network_receive_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m]) + rate(container_network_transmit_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m])) / 1024'),
+    ]
+    pod_series = []
+    for key, label, unit, color, expr in pod_specs:
+        pts = []
+        try:
+            u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
+            with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
+                res_p = (_read_http_json(resp_p).get("data") or {}).get("result") or []
+            if res_p:
+                for ts_v, val_v in res_p[0].get("values") or []:
+                    try:
+                        fv = float(val_v)
+                        if fv == fv and fv not in (float("inf"), float("-inf")):
+                            pts.append([int(float(ts_v)), round(fv, 2)])
+                    except (ValueError, TypeError):
+                        pass
+        except Exception:
+            pass
+        vals = [p[1] for p in pts]
+        pod_series.append({
+            "key": key, "label": label, "unit": unit, "color": color,
+            "current": vals[-1] if vals else None, "min": min(vals) if vals else None,
+            "max": max(vals) if vals else None, "avg": round(sum(vals) / len(vals), 2) if vals else None,
+            "points": pts,
+        })
+    return {"available": True, "namespace": p_ns, "pod": p_name, "window": win, "stepSeconds": step_s, "series": pod_series}
+
+
+def _wl_pod_exec(ctx, self, target_ns: str, target_pod: str, principal) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    actor, role = principal["actor"], principal["role"]
+    ctx.make_require_live_dev_or_admin(principal)()
+    ctx.check_any_active_freeze(target_ns)
+    body = self._read_json()
+    jit_grant_id = str(body.get("jit_grant_id") or "").strip()
+    if target_ns in ("apps", "corp"):
+        if not jit_grant_id:
+            raise cp.AuthorizationError(f"Production namespace {target_ns!r} requires an active dual-person JIT grant (jit_grant_id)")
+        row = plane.conn.execute(
+            "SELECT after_json FROM audit_events WHERE action = 'exec.jit_grant' AND resource_id = ? ORDER BY timestamp DESC LIMIT 1",
+            (jit_grant_id,),
+        ).fetchone()
+        if not row:
+            raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
+        gdata = json.loads(row[0] or "{}")
+        if (gdata.get("grantee") or "").lower() != actor.lower():
+            raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
+        if (gdata.get("approver") or "").lower() == actor.lower():
+            raise cp.AuthorizationError("Self-approved JIT grants are forbidden")
+        if str(gdata.get("expires_at") or "") < utc_now_iso():
+            raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} expired at {gdata.get('expires_at')}")
+    cmd = body.get("command")
+    if isinstance(cmd, str):
+        cmd = ["/bin/sh", "-c", cmd]
+    res = k8s_client.exec_in_pod(
+        target_ns, target_pod, cmd,
+        container=(str(body.get("container") or "").strip() or None),
+        timeout=_strict_int(body, "timeout", 15),
+    )
+    plane._record_audit(
+        actor, role, "live.pod.exec", "cluster", "live", f"{target_ns}/{target_pod}", None,
+        {"command": res["command"], "exitCode": res["exitCode"], "jit_grant_id": jit_grant_id or None, "outputSha256": res.get("outputSha256")},
+        "allowed", "executed audited command in live container", None,
+    )
+    plane.conn.commit()
+    return self._send(200, res)
+
+
 def _wl_section_pods(ctx, self, method, parsed, parts, principal) -> bool:
     plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
     actor, role = principal["actor"], principal["role"]
-    _require_live_admin = ctx.make_require_live_admin(principal)
-    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
     if len(parts) == 5 and method == "DELETE":
         target_ns, target_pod = parts[3], parts[4]
         if target_ns in ("apps", "corp"):
-            _require_live_admin()
-            _check_any_active_freeze("prod")
+            ctx.make_require_live_admin(principal)()
+            ctx.check_any_active_freeze("prod")
         else:
-            _require_live_dev_or_admin()
+            ctx.make_require_live_dev_or_admin(principal)()
         res = k8s_client.delete_pod(target_ns, target_pod, actor=actor)
         plane._record_audit(actor, role, "live.pod.delete", "cluster", target_ns, target_pod, None, res, "allowed", f"deleted controller-owned pod {target_ns}/{target_pod} for recreation", None)
         plane.conn.commit()
@@ -226,49 +309,7 @@ def _wl_section_pods(ctx, self, method, parsed, parts, principal) -> bool:
     if sub == "detail" and method == "GET":
         return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
     if sub == "metrics" and method == "GET":
-        p_ns = live_k8s_ops._valid_name(parts[3], "namespace")
-        p_name = live_k8s_ops._valid_name(parts[4], "pod")
-        if p_ns not in live_k8s_ops.READABLE_NAMESPACES:
-            raise live_k8s_ops.LiveK8sError(f"Namespace {p_ns!r} is outside allowed readable namespaces", status_code=403)
-        if not prom_base:
-            return self._send(200, {"available": False, "namespace": p_ns, "pod": p_name, "window": "1h", "series": [], "reason": "prometheus_url not configured"})
-        win = (parse_qs(parsed.query).get("window", ["1h"])[0] or "1h").strip().lower()
-        win_cfg = {"1h": (3600, 120), "6h": (21600, 600), "24h": (86400, 2400)}
-        if win not in win_cfg:
-            win = "1h"
-        span_s, step_s = win_cfg[win]
-        now_ts = int(time.time())
-        start_ts = now_ts - span_s
-        pod_specs = [
-            ("cpu", "CPU Usage", "m", "#6a33a6", f'sum(rate(container_cpu_usage_seconds_total{{namespace="{p_ns}",pod="{p_name}",container!=""}}[5m])) * 1000'),
-            ("memory", "Memory Working Set", "MiB", "#e8650f", f'sum(container_memory_working_set_bytes{{namespace="{p_ns}",pod="{p_name}",container!=""}}) / 1048576'),
-            ("network", "Network I/O", "KiB/s", "#16a34a", f'sum(rate(container_network_receive_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m]) + rate(container_network_transmit_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m])) / 1024'),
-        ]
-        pod_series = []
-        for key, label, unit, color, expr in pod_specs:
-            pts = []
-            try:
-                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
-                with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
-                    res_p = (_read_http_json(resp_p).get("data") or {}).get("result") or []
-                if res_p:
-                    for ts_v, val_v in res_p[0].get("values") or []:
-                        try:
-                            fv = float(val_v)
-                            if fv == fv and fv not in (float("inf"), float("-inf")):
-                                pts.append([int(float(ts_v)), round(fv, 2)])
-                        except (ValueError, TypeError):
-                            pass
-            except Exception:
-                pass
-            vals = [p[1] for p in pts]
-            pod_series.append({
-                "key": key, "label": label, "unit": unit, "color": color,
-                "current": vals[-1] if vals else None, "min": min(vals) if vals else None,
-                "max": max(vals) if vals else None, "avg": round(sum(vals) / len(vals), 2) if vals else None,
-                "points": pts,
-            })
-        return self._send(200, {"available": True, "namespace": p_ns, "pod": p_name, "window": win, "stepSeconds": step_s, "series": pod_series})
+        return self._send(200, _wl_pod_metrics(prom_base, parsed, parts[3], parts[4]))
     if sub == "logs" and method == "GET":
         q = parse_qs(parsed.query)
         tail = int(q.get("tail", ["200"])[0] or "200")
@@ -279,43 +320,7 @@ def _wl_section_pods(ctx, self, method, parsed, parts, principal) -> bool:
         plane.conn.commit()
         return self._send(200, res)
     if sub == "exec" and method == "POST":
-        _require_live_dev_or_admin()
-        target_ns, target_pod = parts[3], parts[4]
-        _check_any_active_freeze(target_ns)
-        body = self._read_json()
-        jit_grant_id = str(body.get("jit_grant_id") or "").strip()
-        if target_ns in ("apps", "corp"):
-            if not jit_grant_id:
-                raise cp.AuthorizationError(f"Production namespace {target_ns!r} requires an active dual-person JIT grant (jit_grant_id)")
-            row = plane.conn.execute(
-                "SELECT after_json FROM audit_events WHERE action = 'exec.jit_grant' AND resource_id = ? ORDER BY timestamp DESC LIMIT 1",
-                (jit_grant_id,),
-            ).fetchone()
-            if not row:
-                raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
-            gdata = json.loads(row[0] or "{}")
-            now_s = utc_now_iso()
-            if (gdata.get("grantee") or "").lower() != actor.lower():
-                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
-            if (gdata.get("approver") or "").lower() == actor.lower():
-                raise cp.AuthorizationError("Self-approved JIT grants are forbidden")
-            if str(gdata.get("expires_at") or "") < now_s:
-                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} expired at {gdata.get('expires_at')}")
-        cmd = body.get("command")
-        if isinstance(cmd, str):
-            cmd = ["/bin/sh", "-c", cmd]
-        res = k8s_client.exec_in_pod(
-            target_ns, target_pod, cmd,
-            container=(str(body.get("container") or "").strip() or None),
-            timeout=_strict_int(body, "timeout", 15),
-        )
-        plane._record_audit(
-            actor, role, "live.pod.exec", "cluster", "live", f"{target_ns}/{target_pod}", None,
-            {"command": res["command"], "exitCode": res["exitCode"], "jit_grant_id": jit_grant_id or None, "outputSha256": res.get("outputSha256")},
-            "allowed", "executed audited command in live container", None,
-        )
-        plane.conn.commit()
-        return self._send(200, res)
+        return _wl_pod_exec(ctx, self, parts[3], parts[4], principal)
     return False
 
 
