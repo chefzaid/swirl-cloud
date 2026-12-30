@@ -619,39 +619,52 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         except (cloud_fleet.FleetError, ValueError) as exc:
             return self._send(400, {"error": str(exc)})
 
-    def _handle_vm_console_ws(self, parsed, parts):
-        if not self._check_public_rate_limit("vm-console"):
-            return
-        plane = self._route_ctx.plane
-        k8s_client = self._route_ctx.k8s_client
-        resource_id, protocol = parts[2], parts[4]
+    def _validate_vm_console_ws_upgrade(self, parsed, protocol, k8s_client):
         qs_map = parse_qs(parsed.query)
         if "ticket" in qs_map or "token" in qs_map:
-            return self._send(
+            self._send(
                 400,
                 {"error": "Console tickets must never be passed in URL query parameters; use X-Swirl-Console-Ticket or Sec-WebSocket-Protocol"},
             )
+            return None
         if protocol not in cloud_console_session.ALLOWED_PROTOCOLS:
-            return self._send(400, {"error": f"Unsupported console protocol {protocol!r}; expected serial or vnc"})
+            self._send(400, {"error": f"Unsupported console protocol {protocol!r}; expected serial or vnc"})
+            return None
         upgrade_hdr = (self.headers.get("Upgrade") or "").lower()
         ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
         if "websocket" not in upgrade_hdr or not ws_key:
-            return self._send(426, {"error": "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"})
+            self._send(426, {"error": "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"})
+            return None
         origin_hdr = (self.headers.get("Origin") or "").strip()
         if origin_hdr and not _ws_origin_allowed(
             origin_hdr,
             self.headers.get("Host") or "",
             (self.headers.get("X-Forwarded-Host") or "") if self._trust_forward_auth else "",
         ):
-            return self._send(403, {"error": "Cross-origin WebSocket upgrade refused"})
+            self._send(403, {"error": "Cross-origin WebSocket upgrade refused"})
+            return None
         ticket, echo_proto = cloud_console_session.extract_console_ticket(self.headers)
         if not ticket:
-            return self._send(401, {"error": "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"})
+            self._send(401, {"error": "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"})
+            return None
         if k8s_client._ws_subresource_opener is None and not (k8s_client.api_base and k8s_client._token):
-            return self._send(
+            self._send(
                 503,
                 {"error": "Live KubeVirt console WebSocket proxy requires an in-cluster Kubernetes API connection and KubeVirt operator (--driver kubectl)"},
             )
+            return None
+        return ws_key, ticket, echo_proto
+
+    def _handle_vm_console_ws(self, parsed, parts):
+        if not self._check_public_rate_limit("vm-console"):
+            return
+        plane = self._route_ctx.plane
+        k8s_client = self._route_ctx.k8s_client
+        resource_id, protocol = parts[2], parts[4]
+        validated = self._validate_vm_console_ws_upgrade(parsed, protocol, k8s_client)
+        if validated is None:
+            return
+        ws_key, ticket, echo_proto = validated
         try:
             session = cloud_console_session.redeem_console_ticket(
                 plane,
