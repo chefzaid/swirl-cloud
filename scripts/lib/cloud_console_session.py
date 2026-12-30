@@ -335,15 +335,7 @@ def _open_serial_ws_socket(
         raise
 
 
-def _run_serial_console_loop(
-    sock: socket.socket,
-    buf: bytearray,
-    *,
-    in_stream,
-    out_stream,
-    idle_timeout: float,
-    eof_drain_seconds: float,
-) -> dict:
+def _enter_raw_tty(in_stream) -> tuple[int | None, bool, object]:
     in_fd = in_stream.fileno() if hasattr(in_stream, "fileno") else None
     is_tty = bool(in_fd is not None and hasattr(in_stream, "isatty") and in_stream.isatty())
     saved_tty = None
@@ -355,31 +347,58 @@ def _run_serial_console_loop(
             tty.setraw(in_fd)
         except Exception:  # noqa: BLE001
             saved_tty = None
+    return in_fd, is_tty, saved_tty
 
+
+def _restore_tty(in_fd: int | None, saved_tty) -> None:
+    if saved_tty is not None and in_fd is not None:
+        try:
+            import termios
+            termios.tcsetattr(in_fd, termios.TCSADRAIN, saved_tty)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _drain_serial_ws_frames(sock: socket.socket, buf: bytearray, out_stream) -> tuple[int, bool, bool]:
+    written = 0
+    saw_activity = False
+    for opcode, data in decode_ws_frames(buf):
+        saw_activity = True
+        if opcode in (0x1, 0x2) and data:
+            out_stream.write(data)
+            out_stream.flush()
+            written += len(data)
+        elif opcode == 0x9:  # ping -> masked pong
+            sock.sendall(encode_ws_client_frame(data, opcode=0xA))
+        elif opcode == 0x8:  # close
+            return written, saw_activity, True
+    return written, saw_activity, False
+
+
+def _run_serial_console_loop(
+    sock: socket.socket,
+    buf: bytearray,
+    *,
+    in_stream,
+    out_stream,
+    idle_timeout: float,
+    eof_drain_seconds: float,
+) -> dict:
+    in_fd, is_tty, saved_tty = _enter_raw_tty(in_stream)
     bytes_in = bytes_out = 0
     reason = "closed"
     stdin_open = in_fd is not None
     eof_at: float | None = None
     last_activity = time.monotonic()
 
-    def _handle_frames() -> bool:
-        nonlocal bytes_out, reason, last_activity
-        for opcode, data in decode_ws_frames(buf):
-            last_activity = time.monotonic()
-            if opcode in (0x1, 0x2) and data:
-                out_stream.write(data)
-                out_stream.flush()
-                bytes_out += len(data)
-            elif opcode == 0x9:  # ping -> masked pong
-                sock.sendall(encode_ws_client_frame(data, opcode=0xA))
-            elif opcode == 0x8:  # close
-                reason = "server_closed"
-                return True
-        return False
-
     try:
-        if buf and _handle_frames():
-            return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
+        if buf:
+            wrote, active, closed = _drain_serial_ws_frames(sock, buf, out_stream)
+            bytes_out += wrote
+            if active:
+                last_activity = time.monotonic()
+            if closed:
+                return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": "server_closed"}
         while True:
             now_mono = time.monotonic()
             if now_mono - last_activity > idle_timeout:
@@ -406,7 +425,12 @@ def _run_serial_console_loop(
                 buf.extend(chunk)
                 if len(buf) > MAX_WS_FRAME_BYTES + 65536:
                     raise cp.ControlPlaneError("Console WebSocket receive buffer exceeded frame size limit")
-                if _handle_frames():
+                wrote, active, closed = _drain_serial_ws_frames(sock, buf, out_stream)
+                bytes_out += wrote
+                if active:
+                    last_activity = time.monotonic()
+                if closed:
+                    reason = "server_closed"
                     break
             if stdin_open and in_fd in ready:
                 data = os.read(in_fd, 4096)
@@ -425,12 +449,7 @@ def _run_serial_console_loop(
         except OSError:
             pass
     finally:
-        if saved_tty is not None and in_fd is not None:
-            try:
-                import termios
-                termios.tcsetattr(in_fd, termios.TCSADRAIN, saved_tty)
-            except Exception:  # noqa: BLE001
-                pass
+        _restore_tty(in_fd, saved_tty)
     return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
 
 
