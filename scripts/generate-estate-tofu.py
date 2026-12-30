@@ -43,27 +43,15 @@ def load_spec(path):
     return data
 
 
-def validate_spec(spec):
-    name = str(spec.get("clusterName") or "").strip()
-    if not CLUSTER_NAME_RE.fullmatch(name):
-        raise EstateConfigError(f"Invalid clusterName {name!r}: lowercase alphanumeric + hyphen, 2..32 chars")
-
-    raw_cp = spec.get("controlPlaneCount", 1)
+def _parse_estate_int(spec, key, default, err_prefix):
+    raw = spec.get(key, default)
     try:
-        cp_count = -1 if isinstance(raw_cp, bool) else int(raw_cp)
+        return -1 if isinstance(raw, bool) else int(raw)
     except (TypeError, ValueError):
-        raise EstateConfigError(f"controlPlaneCount must be an integer (1, 3, or 5), got {raw_cp!r}") from None
-    if cp_count not in (1, 3, 5):
-        raise EstateConfigError(f"controlPlaneCount must be odd (1, 3, or 5) for etcd quorum, got {raw_cp!r}")
+        raise EstateConfigError(f"{err_prefix}, got {raw!r}") from None
 
-    raw_wk = spec.get("workerCount", 2)
-    try:
-        worker_count = -1 if isinstance(raw_wk, bool) else int(raw_wk)
-    except (TypeError, ValueError):
-        raise EstateConfigError(f"workerCount must be an integer between 0 and 100, got {raw_wk!r}") from None
-    if worker_count < 0 or worker_count > 100:
-        raise EstateConfigError(f"workerCount must be between 0 and 100, got {raw_wk!r}")
 
+def _validate_estate_cidrs(spec):
     cidr_str = str(spec.get("privateCidr") or "10.250.0.0/20")
     try:
         net = ipaddress.ip_network(cidr_str, strict=True)
@@ -83,12 +71,25 @@ def validate_spec(spec):
             raise EstateConfigError(f"Invalid SSH CIDR {c!r}: {exc}") from None
         if c_net.prefixlen <= 1:
             raise EstateConfigError("Refusing open/split-world SSH CIDR (/0 or /1); specify operator bastion/VPN CIDRs")
+    return str(net), [str(c) for c in ssh_cidrs]
 
-    raw_data = spec.get("dataVolumeGiB", 200)
-    try:
-        data_gib = -1 if isinstance(raw_data, bool) else int(raw_data)
-    except (TypeError, ValueError):
-        raise EstateConfigError(f"dataVolumeGiB must be an integer >= 40, got {raw_data!r}") from None
+
+def validate_spec(spec):
+    name = str(spec.get("clusterName") or "").strip()
+    if not CLUSTER_NAME_RE.fullmatch(name):
+        raise EstateConfigError(f"Invalid clusterName {name!r}: lowercase alphanumeric + hyphen, 2..32 chars")
+
+    cp_count = _parse_estate_int(spec, "controlPlaneCount", 1, "controlPlaneCount must be an integer (1, 3, or 5)")
+    if cp_count not in (1, 3, 5):
+        raise EstateConfigError(f"controlPlaneCount must be odd (1, 3, or 5) for etcd quorum, got {spec.get('controlPlaneCount', 1)!r}")
+
+    worker_count = _parse_estate_int(spec, "workerCount", 2, "workerCount must be an integer between 0 and 100")
+    if worker_count < 0 or worker_count > 100:
+        raise EstateConfigError(f"workerCount must be between 0 and 100, got {spec.get('workerCount', 2)!r}")
+
+    private_cidr, ssh_cidrs = _validate_estate_cidrs(spec)
+
+    data_gib = _parse_estate_int(spec, "dataVolumeGiB", 200, "dataVolumeGiB must be an integer >= 40")
     if data_gib < 40:
         raise EstateConfigError("dataVolumeGiB must be at least 40 GiB")
 
@@ -102,9 +103,9 @@ def validate_spec(spec):
         "workerFlavor": str(spec.get("workerFlavor") or "b3-64"),
         "imageName": str(spec.get("imageName") or "Ubuntu 24.04"),
         "dataVolumeGiB": data_gib,
-        "privateCidr": str(net),
+        "privateCidr": private_cidr,
         "externalNetwork": str(spec.get("externalNetwork") or "Ext-Net"),
-        "allowedSshCidrs": [str(c) for c in ssh_cidrs],
+        "allowedSshCidrs": ssh_cidrs,
         "storageBackend": str(spec.get("storageBackend") or "csi"),
     }
 
