@@ -1334,14 +1334,8 @@ class PlatformMixin:
             return err
         total_c = miss_cpu_req = miss_mem_req = miss_mem_lim = extreme_burst = 0
         findings: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
-                continue
-            if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, p in _iter_active_readable_pods(raw, ns_filter):
+            pname = str((p.get("metadata") or {}).get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 total_c += 1
                 finding, m_c, m_m, m_l, b_c = self._evaluate_container_resource_limits(ns, pname, c)
@@ -2252,13 +2246,8 @@ class PlatformMixin:
         tot_sidecars = 0
         tot_sidecar_cpu = 0.0
         tot_sidecar_mem = 0.0
-        for pod in (raw.get("items") or []):
+        for ns, pod in _iter_active_readable_pods(raw):
             meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
             containers = ((pod.get("spec") or {}).get("containers") or [])
             if len(containers) <= 1:
                 continue
@@ -2512,14 +2501,8 @@ class PlatformMixin:
         raw = self._request("GET", "/api/v1/pods")
         high = []
         scanned = 0
-        for pod in (raw.get("items") or []):
-            meta = pod.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, pod in _iter_active_readable_pods(raw):
+            pname = str((pod.get("metadata") or {}).get("name") or "")
             for c in ((pod.get("spec") or {}).get("containers") or []):
                 scanned += 1
                 res = c.get("resources") or {}
