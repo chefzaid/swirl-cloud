@@ -50,6 +50,79 @@ def _non_neg_int(val, field) -> int:
     return num
 
 
+_PILOT_SCORECARD_I18N: dict[str, dict[str, str]] = {
+    "fr": {
+        "title": "Bilan de pilote Swirl Cloud — {partner}",
+        "ready": "PRÊT POUR PRODUCTION",
+        "blocked": "BLOQUANTS À RÉSOUDRE",
+        "window": "**Période :** {start} → {end}",
+        "verdict": "**Verdict :** {verdict}",
+        "avail": "**Disponibilité :** {avail:.2f} %",
+        "deploys": "**Déploiements :** {deploys}",
+        "drill": "**Dernier test de restauration :** il y a {days} jours",
+        "proof": "**Preuve de conformité :** {proof:.1f} %",
+        "blockers": "**Bloquants :** {blockers}",
+        "none": "Aucun",
+    },
+    "de": {
+        "title": "Swirl Cloud Pilot-Scorecard — {partner}",
+        "ready": "PRODUKTIONSBEREIT",
+        "blocked": "OFFENE BLOCKER",
+        "window": "**Zeitraum:** {start} → {end}",
+        "verdict": "**Bewertung:** {verdict}",
+        "avail": "**Verfügbarkeit:** {avail:.2f} %",
+        "deploys": "**Bereitstellungen:** {deploys}",
+        "drill": "**Letzter Wiederherstellungstest:** vor {days} Tagen",
+        "proof": "**Compliance-Nachweisquote:** {proof:.1f} %",
+        "blockers": "**Blocker:** {blockers}",
+        "none": "Keine",
+    },
+    "en": {
+        "title": "Swirl Cloud Pilot Scorecard — {partner}",
+        "ready": "READY FOR PRODUCTION",
+        "blocked": "BLOCKERS REMAINING",
+        "window": "**Window:** {start} -> {end}",
+        "verdict": "**Verdict:** {verdict}",
+        "avail": "**Availability:** {avail:.2f}%",
+        "deploys": "**Deployments:** {deploys}",
+        "drill": "**Last restore drill:** {days} days ago",
+        "proof": "**Compliance proof ratio:** {proof:.1f}%",
+        "blockers": "**Blockers:** {blockers}",
+        "none": "None",
+    },
+}
+
+
+def _render_scorecard_markdown(
+    lang: str,
+    *,
+    partner_name: str,
+    window_start: str,
+    window_end: str,
+    ready: bool,
+    availability: float,
+    deploys: int,
+    drill_days: int,
+    proof_ratio: float,
+    blockers: list[str],
+) -> tuple[str, str]:
+    tr = _PILOT_SCORECARD_I18N[lang]
+    verdict = tr["ready"] if ready else tr["blocked"]
+    lines = [
+        f"# {tr['title'].format(partner=partner_name)}",
+        "",
+        f"- {tr['window'].format(start=window_start, end=window_end)}",
+        f"- {tr['verdict'].format(verdict=verdict)}",
+        f"- {tr['avail'].format(avail=availability)}",
+        f"- {tr['deploys'].format(deploys=deploys)}",
+        f"- {tr['drill'].format(days=drill_days)}",
+        f"- {tr['proof'].format(proof=proof_ratio * 100)}",
+        f"- {tr['blockers'].format(blockers=', '.join(blockers) if blockers else tr['none'])}",
+        "",
+    ]
+    return verdict, "\n".join(lines)
+
+
 def evaluate_pilot_scorecard(
     *,
     partner_name: str,
@@ -60,7 +133,7 @@ def evaluate_pilot_scorecard(
     lang: str = "en",
 ) -> dict:
     """Evaluate pilot activation milestones and operational SLOs into a Go/No-Go scorecard."""
-    if lang not in ("en", "fr", "de"):
+    if lang not in _PILOT_SCORECARD_I18N:
         raise ValueError(f"Unsupported language {lang!r}; expected 'en', 'fr', or 'de'")
 
     missing_milestones = [m for m in REQUIRED_MILESTONES if milestones.get(m) is not True]
@@ -83,45 +156,18 @@ def evaluate_pilot_scorecard(
         blockers.append(f"compliance_proof_below_85pct ({proof_ratio * 100:.1f}%)")
 
     ready = len(blockers) == 0
-    if lang == "fr":
-        title = f"Bilan de pilote Swirl Cloud — {partner_name}"
-        verdict = "PRÊT POUR PRODUCTION" if ready else "BLOQUANTS À RÉSOUDRE"
-        md = (
-            f"# {title}\n\n"
-            f"- **Période :** {window_start} → {window_end}\n"
-            f"- **Verdict :** {verdict}\n"
-            f"- **Disponibilité :** {availability:.2f} %\n"
-            f"- **Déploiements :** {deploys}\n"
-            f"- **Dernier test de restauration :** il y a {drill_days} jours\n"
-            f"- **Preuve de conformité :** {proof_ratio * 100:.1f} %\n"
-            f"- **Bloquants :** {', '.join(blockers) if blockers else 'Aucun'}\n"
-        )
-    elif lang == "de":
-        title = f"Swirl Cloud Pilot-Scorecard — {partner_name}"
-        verdict = "PRODUKTIONSBEREIT" if ready else "OFFENE BLOCKER"
-        md = (
-            f"# {title}\n\n"
-            f"- **Zeitraum:** {window_start} → {window_end}\n"
-            f"- **Bewertung:** {verdict}\n"
-            f"- **Verfügbarkeit:** {availability:.2f} %\n"
-            f"- **Bereitstellungen:** {deploys}\n"
-            f"- **Letzter Wiederherstellungstest:** vor {drill_days} Tagen\n"
-            f"- **Compliance-Nachweisquote:** {proof_ratio * 100:.1f} %\n"
-            f"- **Blocker:** {', '.join(blockers) if blockers else 'Keine'}\n"
-        )
-    else:
-        title = f"Swirl Cloud Pilot Scorecard — {partner_name}"
-        verdict = "READY FOR PRODUCTION" if ready else "BLOCKERS REMAINING"
-        md = (
-            f"# {title}\n\n"
-            f"- **Window:** {window_start} -> {window_end}\n"
-            f"- **Verdict:** {verdict}\n"
-            f"- **Availability:** {availability:.2f}%\n"
-            f"- **Deployments:** {deploys}\n"
-            f"- **Last restore drill:** {drill_days} days ago\n"
-            f"- **Compliance proof ratio:** {proof_ratio * 100:.1f}%\n"
-            f"- **Blockers:** {', '.join(blockers) if blockers else 'None'}\n"
-        )
+    verdict, md = _render_scorecard_markdown(
+        lang,
+        partner_name=partner_name,
+        window_start=window_start,
+        window_end=window_end,
+        ready=ready,
+        availability=availability,
+        deploys=deploys,
+        drill_days=drill_days,
+        proof_ratio=proof_ratio,
+        blockers=blockers,
+    )
 
     doc = {
         "schemaVersion": 1,
