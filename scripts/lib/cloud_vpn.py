@@ -47,6 +47,29 @@ def key_fingerprint(public_key: str) -> str:
     return f"wg-sha256:{digest}"
 
 
+def _validate_remote_cidr(
+    raw: str,
+    proj_net: ipaddress.IPv4Network,
+    tun_net: ipaddress.IPv4Network,
+    parsed_remotes: list[ipaddress.IPv4Network],
+    allow_default: bool,
+) -> ipaddress.IPv4Network:
+    try:
+        net = ipaddress.IPv4Network(raw, strict=True)
+    except ValueError as exc:
+        raise CloudVpnError(f"Invalid remote_cidr {raw!r}: {exc}") from exc
+    if net.prefixlen <= 1 and not allow_default:
+        raise CloudVpnError("Refusing 0.0.0.0/0 or /1 split-world remote_cidr without explicit allow_default_route=True")
+    if net.overlaps(proj_net):
+        raise CloudVpnError(f"remote_cidr {net} overlaps project_cidr {proj_net}")
+    if net.overlaps(tun_net):
+        raise CloudVpnError(f"remote_cidr {net} overlaps tunnel_cidr {tun_net}")
+    for prev in parsed_remotes:
+        if net.overlaps(prev):
+            raise CloudVpnError(f"remote_cidr {net} overlaps existing remote_cidr {prev}")
+    return net
+
+
 def validate_cidrs(
     *,
     project_cidr: str,
@@ -74,20 +97,7 @@ def validate_cidrs(
     allow_default = allow_default_route is True
     parsed_remotes: list[ipaddress.IPv4Network] = []
     for raw in remote_cidrs:
-        try:
-            net = ipaddress.IPv4Network(raw, strict=True)
-        except ValueError as exc:
-            raise CloudVpnError(f"Invalid remote_cidr {raw!r}: {exc}") from exc
-        if net.prefixlen <= 1 and not allow_default:
-            raise CloudVpnError("Refusing 0.0.0.0/0 or /1 split-world remote_cidr without explicit allow_default_route=True")
-        if net.overlaps(proj_net):
-            raise CloudVpnError(f"remote_cidr {net} overlaps project_cidr {proj_net}")
-        if net.overlaps(tun_net):
-            raise CloudVpnError(f"remote_cidr {net} overlaps tunnel_cidr {tun_net}")
-        for prev in parsed_remotes:
-            if net.overlaps(prev):
-                raise CloudVpnError(f"remote_cidr {net} overlaps existing remote_cidr {prev}")
-        parsed_remotes.append(net)
+        parsed_remotes.append(_validate_remote_cidr(raw, proj_net, tun_net, parsed_remotes, allow_default))
 
     if proj_net.overlaps(tun_net):
         raise CloudVpnError(f"project_cidr {proj_net} overlaps tunnel_cidr {tun_net}")
