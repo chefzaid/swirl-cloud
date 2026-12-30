@@ -735,6 +735,59 @@ def _render_managed_datastore_manifests(resource, size_entry, ns, name, spec, la
     ]
 
 
+def _build_ferretdb_statefulset(resource, size_entry, ns, name, pg_name, img, eng_labels):
+    return {
+        "apiVersion": "apps/v1",
+        "kind": "StatefulSet",
+        "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+        "spec": {
+            "serviceName": name,
+            "replicas": size_entry["instances"],
+            "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"}},
+            "template": {
+                "metadata": {"labels": eng_labels},
+                "spec": {
+                    "hostUsers": False,
+                    "automountServiceAccountToken": False,
+                    "securityContext": {
+                        "runAsNonRoot": True,
+                        "runAsUser": 1000,
+                        "runAsGroup": 1000,
+                        "fsGroup": 1000,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "containers": [{
+                        "name": "ferretdb",
+                        "image": img,
+                        "ports": [{"name": "mongodb", "containerPort": 27017}],
+                        "env": [
+                            {"name": "FERRETDB_LISTEN_ADDR", "value": ":27017"},
+                            {"name": "FERRETDB_TELEMETRY", "value": "disable"},
+                            {
+                                "name": "FERRETDB_POSTGRESQL_URL",
+                                "valueFrom": {"secretKeyRef": {"name": f"{pg_name}-app", "key": "uri"}},
+                            },
+                        ],
+                        "readinessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 5, "periodSeconds": 10, "timeoutSeconds": 3},
+                        "livenessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 15, "periodSeconds": 15, "timeoutSeconds": 5, "failureThreshold": 4},
+                        "resources": {
+                            "requests": {"cpu": "250m", "memory": "256Mi"},
+                            "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{min(1024, size_entry['memoryMiB'])}Mi"},
+                        },
+                        "securityContext": {
+                            "allowPrivilegeEscalation": False,
+                            "readOnlyRootFilesystem": True,
+                            "capabilities": {"drop": ["ALL"]},
+                        },
+                        "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+                    }],
+                    "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
+                },
+            },
+        },
+    }
+
+
 def _render_ferretdb_manifests(resource, size_entry, ns, name, spec, labels):
     img = str(spec.get("image") or DEFAULT_FERRETDB_IMAGE).strip()
     if not DIGEST_IMAGE_RE.fullmatch(img):
@@ -763,56 +816,7 @@ def _render_ferretdb_manifests(resource, size_entry, ns, name, spec, labels):
                 },
             },
         },
-        {
-            "apiVersion": "apps/v1",
-            "kind": "StatefulSet",
-            "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
-            "spec": {
-                "serviceName": name,
-                "replicas": size_entry["instances"],
-                "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"}},
-                "template": {
-                    "metadata": {"labels": eng_labels},
-                    "spec": {
-                        "hostUsers": False,
-                        "automountServiceAccountToken": False,
-                        "securityContext": {
-                            "runAsNonRoot": True,
-                            "runAsUser": 1000,
-                            "runAsGroup": 1000,
-                            "fsGroup": 1000,
-                            "seccompProfile": {"type": "RuntimeDefault"},
-                        },
-                        "containers": [{
-                            "name": "ferretdb",
-                            "image": img,
-                            "ports": [{"name": "mongodb", "containerPort": 27017}],
-                            "env": [
-                                {"name": "FERRETDB_LISTEN_ADDR", "value": ":27017"},
-                                {"name": "FERRETDB_TELEMETRY", "value": "disable"},
-                                {
-                                    "name": "FERRETDB_POSTGRESQL_URL",
-                                    "valueFrom": {"secretKeyRef": {"name": f"{pg_name}-app", "key": "uri"}},
-                                },
-                            ],
-                            "readinessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 5, "periodSeconds": 10, "timeoutSeconds": 3},
-                            "livenessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 15, "periodSeconds": 15, "timeoutSeconds": 5, "failureThreshold": 4},
-                            "resources": {
-                                "requests": {"cpu": "250m", "memory": "256Mi"},
-                                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{min(1024, size_entry['memoryMiB'])}Mi"},
-                            },
-                            "securityContext": {
-                                "allowPrivilegeEscalation": False,
-                                "readOnlyRootFilesystem": True,
-                                "capabilities": {"drop": ["ALL"]},
-                            },
-                            "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
-                        }],
-                        "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
-                    },
-                },
-            },
-        },
+        _build_ferretdb_statefulset(resource, size_entry, ns, name, pg_name, img, eng_labels),
         {
             "apiVersion": "v1",
             "kind": "Service",
