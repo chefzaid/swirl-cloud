@@ -249,6 +249,41 @@ def _render_auditor_room_html(
 """
 
 
+def _validate_qa_portal_url(qa_portal_url: str) -> str:
+    qa_clean = str(qa_portal_url or "").strip()
+    qa_parsed = urlparse(qa_clean)
+    if (
+        not qa_clean.startswith("https://")
+        or not qa_parsed.hostname
+        or qa_parsed.username is not None
+        or qa_parsed.password is not None
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in qa_clean)
+    ):
+        raise AuditorRoomError("qa_portal_url must be a credential-free https:// URL without whitespace or control characters")
+    return qa_clean
+
+
+def _write_auditor_room_bundle(output_dir: str | Path, bundle: dict, html_doc: str, framework: str, as_of: str) -> tuple[Path, dict]:
+    out = Path(output_dir)
+    if out.is_symlink():
+        raise AuditorRoomError(f"Refusing to write Auditor's Room bundle through symlinked directory: {out}")
+    out.mkdir(parents=True, exist_ok=True)
+    html_bytes = html_doc.encode("utf-8")
+    _safe_write_bytes(out / "index.html", html_bytes)
+    json_bytes = (json.dumps(bundle, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    _safe_write_bytes(out / "auditor-room.json", json_bytes)
+    manifest = {
+        "as_of": as_of,
+        "framework": framework,
+        "files": {
+            "index.html": hashlib.sha256(html_bytes).hexdigest(),
+            "auditor-room.json": hashlib.sha256(json_bytes).hexdigest(),
+        },
+    }
+    _safe_write_bytes(out / "MANIFEST.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    return out, manifest
+
+
 def render_auditor_room(
     *,
     output_dir: str | Path,
@@ -263,18 +298,7 @@ def render_auditor_room(
     catalog_path: str | Path = DEFAULT_CATALOG_PATH,
 ) -> dict:
     """Build a zero-CDN read-only Auditor's Room HTML + JSON bundle with SHA-256 manifest."""
-    qa_clean = str(qa_portal_url or "").strip()
-    qa_parsed = urlparse(qa_clean)
-    if (
-        not qa_clean.startswith("https://")
-        or not qa_parsed.hostname
-        or qa_parsed.username is not None
-        or qa_parsed.password is not None
-        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in qa_clean)
-    ):
-        raise AuditorRoomError("qa_portal_url must be a credential-free https:// URL without whitespace or control characters")
-    qa_portal_url = qa_clean
-
+    qa_portal_url = _validate_qa_portal_url(qa_portal_url)
     catalog = load_control_catalog(catalog_path)
     frameworks = catalog.get("frameworks") or {}
     if framework not in frameworks:
@@ -283,7 +307,6 @@ def render_auditor_room(
     gov = evaluate_governance_registers(
         as_of=as_of, policies=policies, people=people, suppliers=suppliers, risks=risks
     )
-
     mapped_controls = [
         {
             "id": ctrl["id"],
@@ -313,25 +336,7 @@ def render_auditor_room(
         gov=gov,
         mapped_controls=mapped_controls,
     )
-
-    out = Path(output_dir)
-    if out.is_symlink():
-        raise AuditorRoomError(f"Refusing to write Auditor's Room bundle through symlinked directory: {out}")
-    out.mkdir(parents=True, exist_ok=True)
-    html_bytes = html_doc.encode("utf-8")
-    _safe_write_bytes(out / "index.html", html_bytes)
-    json_bytes = (json.dumps(bundle, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    _safe_write_bytes(out / "auditor-room.json", json_bytes)
-
-    manifest = {
-        "as_of": gov["as_of"],
-        "framework": framework,
-        "files": {
-            "index.html": hashlib.sha256(html_bytes).hexdigest(),
-            "auditor-room.json": hashlib.sha256(json_bytes).hexdigest(),
-        },
-    }
-    _safe_write_bytes(out / "MANIFEST.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    out, manifest = _write_auditor_room_bundle(output_dir, bundle, html_doc, framework, gov["as_of"])
     return {"bundle": bundle, "manifest": manifest, "output_dir": str(out)}
 
 
