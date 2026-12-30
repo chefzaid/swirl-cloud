@@ -631,6 +631,40 @@ function _openPipelineTriggerModal(projMap) {
   ]);
 }
 
+function _pipelineStatusBadge(st) {
+  return st === "success" ? cellPill("success", "ok") : (["running", "pending", "created"].includes(st) ? cellPill(st) : (st === "failed" ? cellPill("failed", "err") : cellPill(st || "—", "muted")));
+}
+
+function _openPipelineJobsModal(p) {
+  openAsyncAuditModal(`Pipeline #${p.pipelineId} Jobs — ${p.projectPath}`, t("loading"), `/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/jobs`, (jSlot, jr) => {
+    const jlist = jr.jobs || [];
+    jSlot.appendChild(jlist.length ? buildTable(["Stage", "Job", "Status", "Duration", "Log"], jlist.map((j) => [
+      j.stage, cellMono(j.name, true), _pipelineStatusBadge(j.status), `${j.durationSeconds || 0}s`,
+      pageActions(
+        btnSm("Trace", async () => {
+          const tPre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+          openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [btnSm("Copy", () => copyText(tPre.textContent || "", `${j.name} trace`)), btn(t("close"), closeModal)]);
+          try {
+            const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`);
+            tPre.textContent = tr.trace || "(empty job trace)";
+            tPre.scrollTop = tPre.scrollHeight;
+          } catch (err) { tPre.textContent = `Error: ${err.message}`; }
+        }, "btn btn-sm btn-primary"),
+        j.webUrl && /^https:\/\//.test(j.webUrl) ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab" }) : null,
+      ),
+    ])) : cardSub("No jobs reported for this pipeline."));
+  });
+}
+
+function _renderPipelinesMergeRequestsCard(slot, mrRes) {
+  if (!mrRes || !mrRes.available) return;
+  const mrs = mrRes.mergeRequests || [];
+  slot.appendChild(cardMb(cardHeader(`Open GitLab Merge Requests (${mrs.length})`, "Active GitOps & application change proposals across the platform group.", mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "SourceBranch", "TargetBranch", "Author", "URL"], mrs.map((m) => [m.iid, m.title, m.sourceBranch, m.targetBranch, m.author, m.webUrl]))) : null), mrs.length ? buildTable(["MR", "Title", "Branches", "Author", "Action"], mrs.map((m) => [
+    cellMono(`!${m.iid}`), cellStrong(m.title), cellMonoMd(`${m.sourceBranch} → ${m.targetBranch}`), m.author || "—",
+    m.webUrl && /^https:\/\//.test(m.webUrl) ? el("a", { class: "btn btn-sm", href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: "Open MR ↗" }) : "—",
+  ])) : cardSub("Zero open Merge Requests in the group.")));
+}
+
 async function renderLiveTabPipelines(slot, ctx) {
   const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
     apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
@@ -655,30 +689,12 @@ async function renderLiveTabPipelines(slot, ctx) {
   const pls = plRes.pipelines || [];
   const pSel = el("select", { style: "max-width:220px" }, optEl("", "All repositories"), ...Array.from(new Set(pls.map((p) => p.projectPath))).sort().map((n) => optEl(n, n)));
   const pSlot = el("div");
-  const statusBadge = (st) => st === "success" ? cellPill("success", "ok") : (["running", "pending", "created"].includes(st) ? cellPill(st) : (st === "failed" ? cellPill("failed", "err") : cellPill(st || "—", "muted")));
   function paintPipelines() {
     const pf = pSel.value;
     const rows = pls.filter((p) => !pf || p.projectPath === pf);
     pSlot.textContent = "";
     pSlot.appendChild(rows.length ? buildTable(["Repository", "Pipeline", "Status", "Branch / SHA", "Updated", "Actions"], rows.map((p) => {
-      const acts = pageActions(btnSm("Jobs", () => openAsyncAuditModal(`Pipeline #${p.pipelineId} Jobs — ${p.projectPath}`, t("loading"), `/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/jobs`, (jSlot, jr) => {
-        const jlist = jr.jobs || [];
-        jSlot.appendChild(jlist.length ? buildTable(["Stage", "Job", "Status", "Duration", "Log"], jlist.map((j) => [
-          j.stage, cellMono(j.name, true), statusBadge(j.status), `${j.durationSeconds || 0}s`,
-          pageActions(
-            btnSm("Trace", async () => {
-              const tPre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
-              openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [btnSm("Copy", () => copyText(tPre.textContent || "", `${j.name} trace`)), btn(t("close"), closeModal)]);
-              try {
-                const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`);
-                tPre.textContent = tr.trace || "(empty job trace)";
-                tPre.scrollTop = tPre.scrollHeight;
-              } catch (err) { tPre.textContent = `Error: ${err.message}`; }
-            }, "btn btn-sm btn-primary"),
-            j.webUrl && /^https:\/\//.test(j.webUrl) ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab" }) : null,
-          ),
-        ])) : cardSub("No jobs reported for this pipeline."));
-      })));
+      const acts = pageActions(btnSm("Jobs", () => _openPipelineJobsModal(p)));
       if (p.webUrl && /^https:\/\//.test(p.webUrl)) acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
       if (["running", "pending", "created"].includes(p.status)) {
         acts.appendChild(btn("Cancel", async () => {
@@ -690,7 +706,7 @@ async function renderLiveTabPipelines(slot, ctx) {
           try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/retry`, {}); toast(`Retried pipeline #${r.pipelineId} (${r.status})`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
         }, "btn btn-sm btn-primary"));
       }
-      return [cellStrong(p.projectPath), cellMono(`#${p.pipelineId}`), statusBadge(p.status), cellMono(`${p.ref} · ${p.sha}`), formatDate(p.updatedAt || p.createdAt), acts];
+      return [cellStrong(p.projectPath), cellMono(`#${p.pipelineId}`), _pipelineStatusBadge(p.status), cellMono(`${p.ref} · ${p.sha}`), formatDate(p.updatedAt || p.createdAt), acts];
     })) : cardSub("No matching pipelines."));
   }
   pSel.addEventListener("change", paintPipelines);
@@ -707,13 +723,7 @@ async function renderLiveTabPipelines(slot, ctx) {
   const runPipeBtn = btnSm("+ Run Pipeline", () => _openPipelineTriggerModal(projMap), "btn btn-sm btn-primary");
   slot.appendChild(cardMb(cardHeader(`Live GitLab CI/CD Pipelines (${pls.length})`, "Real-time CI pipeline runs across all platform & application repositories in GitLab.", pageActions(pSel, projMap.size ? runPipeBtn : null)), pSlot));
 
-  if (mrRes && mrRes.available) {
-    const mrs = mrRes.mergeRequests || [];
-    slot.appendChild(cardMb(cardHeader(`Open GitLab Merge Requests (${mrs.length})`, "Active GitOps & application change proposals across the platform group.", mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "SourceBranch", "TargetBranch", "Author", "URL"], mrs.map((m) => [m.iid, m.title, m.sourceBranch, m.targetBranch, m.author, m.webUrl]))) : null), mrs.length ? buildTable(["MR", "Title", "Branches", "Author", "Action"], mrs.map((m) => [
-      cellMono(`!${m.iid}`), cellStrong(m.title), cellMonoMd(`${m.sourceBranch} → ${m.targetBranch}`), m.author || "—",
-      m.webUrl && /^https:\/\//.test(m.webUrl) ? el("a", { class: "btn btn-sm", href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: "Open MR ↗" }) : "—",
-    ])) : cardSub("Zero open Merge Requests in the group.")));
-  }
+  _renderPipelinesMergeRequestsCard(slot, mrRes);
   _renderPipelinesRegistryCard(slot, regRes);
 }
 
