@@ -73,17 +73,8 @@ def _kubectl_json(kubectl_cmd, *args):
     return json.loads(result.stdout or "{}")
 
 
-def assess_cluster(crds, storage_classes, nodes, *, default_region="eu-west-1"):
-    """Pure assessment function over Kubernetes API lists (easy to unit-test offline)."""
-    crd_names = {item["metadata"]["name"] for item in crds}
-    sc_names = sorted({item["metadata"]["name"] for item in storage_classes})
-    sc_set = set(sc_names)
-
-    kvm_nodes = []
-    dedicated_workers = []
-    enroll_plan = []
-    warnings = []
-
+def _assess_cluster_nodes(nodes, default_region):
+    kvm_nodes, dedicated_workers, enroll_plan = [], [], []
     for node in nodes:
         meta = node.get("metadata", {})
         name = meta.get("name", "")
@@ -116,6 +107,17 @@ def assess_cluster(crds, storage_classes, nodes, *, default_region="eu-west-1"):
                 "kvm_capable": kvm_count > 0,
                 "control_plane": is_cp,
             })
+    return kvm_nodes, dedicated_workers, enroll_plan
+
+
+def assess_cluster(crds, storage_classes, nodes, *, default_region="eu-west-1"):
+    """Pure assessment function over Kubernetes API lists (easy to unit-test offline)."""
+    crd_names = {item["metadata"]["name"] for item in crds}
+    sc_names = sorted({item["metadata"]["name"] for item in storage_classes})
+    sc_set = set(sc_names)
+
+    kvm_nodes, dedicated_workers, enroll_plan = _assess_cluster_nodes(nodes, default_region)
+    warnings = []
 
     if enroll_plan and not dedicated_workers:
         warnings.append(
