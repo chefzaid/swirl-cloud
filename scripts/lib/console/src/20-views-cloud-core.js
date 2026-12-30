@@ -273,7 +273,7 @@ function _renderOverviewLiveHero(container, me) {
   });
 }
 
-function _renderOverviewLiveTrendsAndTop(container) {
+function _renderOverviewLiveTrendsCard(container) {
   const trendsCard = el("div", { class: "card", style: "margin-bottom:16px" });
   const trendsGrid = el("div", { class: "grid-3" }, cardSub("Loading live Prometheus time-series…"));
   state.trendWindow = state.trendWindow || "6h";
@@ -294,7 +294,9 @@ function _renderOverviewLiveTrendsAndTop(container) {
   trendsCard.appendChild(trendsGrid);
   container.appendChild(trendsCard);
   loadTrends(state.trendWindow);
+}
 
+function _renderOverviewTopConsumersCard(container) {
   const topCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   container.appendChild(topCard);
   apiGet("/v1/live/metrics/top?limit=8").then((topData) => {
@@ -347,6 +349,11 @@ function _renderOverviewLiveTrendsAndTop(container) {
     }))));
     topCard.appendChild(bodyEl);
   }).catch(() => {});
+}
+
+function _renderOverviewLiveTrendsAndTop(container) {
+  _renderOverviewLiveTrendsCard(container);
+  _renderOverviewTopConsumersCard(container);
 }
 
 function _renderOverviewResourceAndActivityRow(container) {
