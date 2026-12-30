@@ -146,6 +146,15 @@ install -d -m 0700 "$staging_dir/k3s-db" "$staging_dir/k3s-server" \
   "$staging_dir/k3s-config" "$staging_dir/vault" "$staging_dir/application-data" \
   "$staging_dir/kubernetes" "$staging_dir/gitlab" "$staging_dir/elasticsearch"
 
+snapshot_sqlite_db() {
+  local source_db="$1" dest_db="$2"
+  rm -f -- "$dest_db"
+  # VACUUM INTO reads a single MVCC WAL snapshot in one pass without restarting
+  # on concurrent K3s writes (unlike sqlite3 .backup, which can livelock on a
+  # busy cluster and fail on ReadOnlyPaths during WAL checkpoints).
+  sqlite3 -readonly "$source_db" ".timeout 60000" "VACUUM INTO '$dest_db'"
+}
+
 if [[ "$DATASTORE" == "etcd" ]]; then
   # Snapshot into staging so it follows the archive's retention and off-node
   # policy, and no on-demand snapshots pile up.
@@ -159,9 +168,9 @@ if [[ "$DATASTORE" == "etcd" ]]; then
   }
   snapshot_name="$(basename "${etcd_snapshots[0]}")"
 else
-  # The online backup API gives a consistent copy while K3s keeps writing.
+  # Read a single consistent MVCC snapshot while K3s keeps writing.
   backup_db="$staging_dir/k3s-db/state.db"
-  sqlite3 "$K3S_DB" ".timeout 60000" ".backup '$backup_db'"
+  snapshot_sqlite_db "$K3S_DB" "$backup_db"
 
   # Compact the staging copy to current state: old revisions and free pages are
   # not needed to restore and can keep deleted secrets. Never run on the live DB.
@@ -671,9 +680,9 @@ backup_host_files() {
   local -a paths=()
   rm -rf -- "$HOST_BACKUP_STAGING"
   install -d -m 0700 "$HOST_BACKUP_STAGING"
-  # The live database changes under a file copy; SQLite's online backup gives a
-  # consistent one. An etcd server keeps its own snapshots under server/db.
-  [[ "$DATASTORE" != sqlite ]] || sqlite3 "$K3S_DB" ".timeout 60000" ".backup '$HOST_BACKUP_STAGING/state.db'"
+  # The live database changes under a file copy; VACUUM INTO reads a single
+  # consistent MVCC snapshot without restarting on concurrent K3s writes.
+  [[ "$DATASTORE" != sqlite ]] || snapshot_sqlite_db "$K3S_DB" "$HOST_BACKUP_STAGING/state.db"
   # What a reinstallation has to match: packages, disks, addresses and K3s.
   dpkg-query -W -f '${Package}\t${Version}\n' > "$HOST_BACKUP_STAGING/packages.tsv" 2>/dev/null || true
   apt-mark showmanual > "$HOST_BACKUP_STAGING/packages-manual.txt" 2>/dev/null || true

@@ -161,6 +161,8 @@ run_backup() (
 
 # SQLite servers can have an empty etcd directory from initial installation.
 mkdir "$TEST_DIR/data/server/db/etcd"
+# Exercise WAL mode (matching production K3s kine) to ensure VACUUM INTO snapshots cleanly.
+sqlite3 "$TEST_DIR/data/server/db/state.db" 'PRAGMA journal_mode=WAL;' >/dev/null
 run_backup sqlite >/dev/null
 mapfile -t sqlite_archives < <(find "$TEST_DIR/sqlite" -name 'k3s-*.tar.gz')
 [[ ${#sqlite_archives[@]} -eq 1 ]]
