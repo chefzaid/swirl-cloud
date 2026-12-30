@@ -1599,23 +1599,11 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
     return bool(handler_fn(ctx, self, method, parsed, parts, principal))
 
 
-def _prom_probes(ctx, parsed):
+def _collect_availability_probes(ctx) -> list[dict]:
     av_up_r = ctx.query_prom_instant("probe_success") or []
-    av_code_r = ctx.query_prom_instant("probe_http_status_code") or []
-    av_dur_r = ctx.query_prom_instant("probe_duration_seconds") or []
-    av_slo_r = ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []
-    pg_up_r = ctx.query_prom_instant("swirl_page_probe_success") or []
-    pg_code_r = ctx.query_prom_instant("swirl_page_probe_status_code") or []
-    pg_dur_r = ctx.query_prom_instant("swirl_page_probe_duration_seconds") or []
-    pg_bytes_r = ctx.query_prom_instant("swirl_page_probe_body_bytes") or []
-    si_up_r = ctx.query_prom_instant("swirl_signin_probe_success") or []
-    si_dur_r = ctx.query_prom_instant("swirl_signin_probe_duration_seconds") or []
-    si_unexp_r = ctx.query_prom_instant("swirl_signin_probe_unexpected_access") or []
-    ci_q_r = ctx.query_prom_instant("swirl_cloud_sli:ci_queue_seconds:p90_6h") or []
-
-    code_map = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in av_code_r}
-    dur_map = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 1000.0, 1) for r in av_dur_r}
-    slo_map = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 100.0, 2) for r in av_slo_r}
+    code_map = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in (ctx.query_prom_instant("probe_http_status_code") or [])}
+    dur_map = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 1000.0, 1) for r in (ctx.query_prom_instant("probe_duration_seconds") or [])}
+    slo_map = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 100.0, 2) for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])}
     av_list = []
     for r in av_up_r:
         m = r.get("metric") or {}
@@ -1632,10 +1620,14 @@ def _prom_probes(ctx, parsed):
             "slo6hPct": slo_map.get(inst),
         })
     av_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["url"]))
+    return av_list
 
-    pg_code_m = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in pg_code_r}
-    pg_dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 1000.0, 1) for r in pg_dur_r}
-    pg_bytes_m = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in pg_bytes_r}
+
+def _collect_page_probes(ctx) -> list[dict]:
+    pg_up_r = ctx.query_prom_instant("swirl_page_probe_success") or []
+    pg_code_m = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in (ctx.query_prom_instant("swirl_page_probe_status_code") or [])}
+    pg_dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 1000.0, 1) for r in (ctx.query_prom_instant("swirl_page_probe_duration_seconds") or [])}
+    pg_bytes_m = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in (ctx.query_prom_instant("swirl_page_probe_body_bytes") or [])}
     pg_list = []
     for r in pg_up_r:
         m = r.get("metric") or {}
@@ -1651,9 +1643,17 @@ def _prom_probes(ctx, parsed):
             "bodyBytes": pg_bytes_m.get(inst, 0),
         })
     pg_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["host"], x["path"]))
+    return pg_list
 
-    si_dur_m = {str((r.get("metric") or {}).get("target") or ""): round(prom_val(r), 2) for r in si_dur_r}
-    si_un_m = {str((r.get("metric") or {}).get("target") or ""): int(prom_val(r)) for r in si_unexp_r}
+
+def _prom_probes(ctx, parsed):
+    av_list = _collect_availability_probes(ctx)
+    pg_list = _collect_page_probes(ctx)
+    si_up_r = ctx.query_prom_instant("swirl_signin_probe_success") or []
+    si_dur_m = {str((r.get("metric") or {}).get("target") or ""): round(prom_val(r), 2) for r in (ctx.query_prom_instant("swirl_signin_probe_duration_seconds") or [])}
+    si_un_m = {str((r.get("metric") or {}).get("target") or ""): int(prom_val(r)) for r in (ctx.query_prom_instant("swirl_signin_probe_unexpected_access") or [])}
+    ci_q_r = ctx.query_prom_instant("swirl_cloud_sli:ci_queue_seconds:p90_6h") or []
+
     si_list = sorted(
         [
             {
