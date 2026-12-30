@@ -1,135 +1,202 @@
+function _openEnvParityAuditModal() {
+  openAsyncAuditModal(
+    "Live Multi-Environment Deployment Parity Audit",
+    "Comparing Deployments across apps-int, apps-uat, and apps (prod)…",
+    "/v1/live/apps/parity",
+    (eSlot, res) => {
+      const sm = res.summary || {};
+      const fams = res.families || [];
+      eSlot.appendChild(kpiRow(
+        kpiCard("App Families", String(sm.familiesTotal || 0), `${sm.fullThreeTierParity || 0} full 3-tier parity`),
+        kpiCard("Tag Drift / Unstaged Prod", `${sm.tagDriftCount || 0} / ${sm.prodWithoutStaging || 0}`, "Across int / uat / prod"),
+      ));
+      const fmtTier = (tObj) => (tObj ? `${tObj.ready}/${tObj.replicas} (${tObj.tag})` : "—");
+      eSlot.appendChild(buildTable(["Deployment", "int", "uat", "prod", "Parity"], fams.map((f) => [
+        cellMono(f.name, true),
+        el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.int) }),
+        el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.uat) }),
+        el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.prod) }),
+        cellPill(f.prodWithoutStaging ? "No Staging" : (f.tagDrift ? "Tag Drift" : "Aligned"), f.prodWithoutStaging ? "err" : (f.tagDrift ? "warn" : "ok")),
+      ])));
+    },
+  );
+}
+
+function _openNonProdSleepWakeModal() {
+  const nsSel = el("select", null, optEl("apps-int", "apps-int (Integration)"), optEl("apps-uat", "apps-uat (UAT)"));
+  const actSel = el("select", null,
+    optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"),
+    optEl("wake", "Wake Environment (scale all Deployments -> 1)"),
+  );
+  const errEl = el("div");
+  openModal("Non-Production Environment Sleep / Wake", el("div", null,
+    errEl,
+    el("div", { class: "callout info", style: "margin-bottom:10px", text: "Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected." }),
+    formRow(formField("Target Non-Prod Namespace", nsSel), formField("Power Action", actSel)),
+  ), [
+    btn(t("cancel"), closeModal),
+    btn("Apply Power Action", async () => {
+      errEl.textContent = "";
+      try {
+        const r = await apiRequest("POST", "/v1/live/apps/sleep-env", { namespace: nsSel.value, action: actSel.value });
+        closeModal();
+        toast(`${r.action.toUpperCase()} applied to ${r.scaledCount} Deployment(s) in ${r.namespace}`, "ok");
+        renderView();
+      } catch (e) { errEl.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+function _renderApps360EnvMatrix(slot, envMat) {
+  if (!envMat || !envMat.available || !(envMat.families || []).length) return;
+  const ms = envMat.summary || {};
+  const renderEnvCell = (cell) => {
+    if (!cell) return el("span", { style: "color:var(--muted)", text: "—" });
+    const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
+    const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
+    return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
+      el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
+        el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}` }),
+        el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
+      ),
+      tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: tagsTxt }) : null,
+      el("div", { style: "display:flex;gap:4px;margin-top:2px" },
+        btnSm("Timeline", () => openLiveAppTimelineModal(cell.appName)),
+        btnSm("Sync", async () => {
+          try {
+            await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(cell.appName)}/sync`, { sync: true });
+            toast(`Triggered live Argo CD sync on ${cell.appName}`, "ok");
+            renderView();
+          } catch (e) { toast(e.message, "err"); }
+        }),
+      ),
+    );
+  };
+  slot.appendChild(cardMb(
+    cardHeader(
+      `Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`,
+      `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod`,
+      pageActions(
+        btnSm("Env Parity Audit", _openEnvParityAuditModal),
+        btnSm("Non-Prod Sleep/Wake…", _openNonProdSleepWakeModal),
+        btnSm("Export Matrix CSV", () => downloadCsv(
+          "swirl-env-promotion-matrix.csv",
+          ["Family", "Parity", "INT_Rev", "INT_Tags", "UAT_Rev", "UAT_Tags", "PROD_Rev", "PROD_Tags", "CORP_Rev", "DriftReasons"],
+          (envMat.families || []).map((f) => {
+            const e = f.environments || {};
+            return [
+              f.family, f.parity,
+              e.int ? e.int.revision : "", e.int ? (e.int.imageTags || []).join(";") : "",
+              e.uat ? e.uat.revision : "", e.uat ? (e.uat.imageTags || []).join(";") : "",
+              e.prod ? e.prod.revision : "", e.prod ? (e.prod.imageTags || []).join(";") : "",
+              e.corp ? e.corp.revision : "", (f.driftReasons || []).join(" | "),
+            ];
+          }),
+        )),
+      ),
+    ),
+    buildTable(["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"], (envMat.families || []).map((f) => {
+      const e = f.environments || {};
+      const pillCls = f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted");
+      const parityLbl = f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env");
+      return [
+        cellMono(f.family, true), renderEnvCell(e.int), renderEnvCell(e.uat), renderEnvCell(e.prod), renderEnvCell(e.corp),
+        el("div", { style: "display:flex;flex-direction:column;gap:4px" },
+          el("span", { class: `pill ${pillCls}`, text: parityLbl }),
+          ...(f.driftReasons || []).slice(0, 2).map((r) => el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r })),
+        ),
+      ];
+    })),
+  ));
+}
+
+function _buildAppTrafficBadge(a, appTrf) {
+  let rpsSum = 0; let err5 = 0; let p95Max = null; let matched = false;
+  const depNames = new Set((a.deployments || []).map((d) => d.name));
+  const baseSlug = String(a.name || "").replace(/-(int|uat|prod)$/, "");
+  for (const sv of ((appTrf && appTrf.services) || [])) {
+    if (sv.namespace === a.namespace && (depNames.has(sv.serviceName) || String(sv.serviceName || "").includes(baseSlug))) {
+      matched = true;
+      rpsSum += Number(sv.rps5m || 0);
+      err5 += Number(sv.count5xx || 0);
+      if (sv.p95LatencyMs != null) p95Max = p95Max == null ? sv.p95LatencyMs : Math.max(p95Max, sv.p95LatencyMs);
+    }
+  }
+  if (!matched) return null;
+  return el("span", {
+    class: `pill ${err5 > 0 ? "pill-err" : "pill-muted"} mono`,
+    text: `${rpsSum.toFixed(2)}/s${p95Max != null ? ` · P95 ${Math.round(p95Max)}ms` : ""}${err5 > 0 ? ` · ${err5}×5xx` : ""}`,
+  });
+}
+
+function _buildApp360Card(a, appTrf) {
+  const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
+  const primaryUrl = (a.urls && a.urls[0]) || "";
+  const firstPod = (a.pods && a.pods[0]) || null;
+  const firstDep = (a.deployments && a.deployments[0]) || null;
+  const cardActions = el("div", { class: "page-actions", style: "margin-top:10px;flex-wrap:wrap" });
+  if (primaryUrl && /^https:\/\//.test(primaryUrl)) {
+    cardActions.appendChild(el("a", { class: "btn btn-sm btn-primary", href: primaryUrl, target: "_blank", rel: "noopener noreferrer", text: "Open App ↗" }));
+  }
+  if (firstPod) cardActions.appendChild(btnSm("Live Logs", () => openLivePodLogsModal(firstPod)));
+  if (firstDep) {
+    cardActions.appendChild(btnSm("Rollout", () => openLiveRolloutWatchModal(firstDep.namespace, firstDep.name)));
+    cardActions.appendChild(btnSm("All Pods Logs", () => openLiveDeploymentLogsModal(firstDep.namespace, firstDep.name)));
+    cardActions.appendChild(btnSm("Error Patterns", () => openLiveDeploymentErrorsModal(firstDep.namespace, firstDep.name)));
+    cardActions.appendChild(btnSm("Inspect Spec", () => openLiveWorkloadDetailModal(firstDep.namespace, "deployment", firstDep.name)));
+  }
+  cardActions.appendChild(btnSm("Timeline", () => openLiveAppTimelineModal(a.name)));
+  cardActions.appendChild(btnSm("Argo CD Tree", () => openLiveArgocdDetailsModal(a.name)));
+  cardActions.appendChild(btnSm("Sync GitOps", async () => {
+    try {
+      await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
+      toast(`Triggered live Argo CD sync on ${a.name}`, "ok");
+      renderView();
+    } catch (e) { toast(e.message, "err"); }
+  }));
+  return el("div", { class: "card", style: "margin-bottom:0" },
+    el("div", { class: "card-header" },
+      el("div", null,
+        el("h3", { class: "card-title", text: a.name }),
+        el("div", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: `${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources` }),
+      ),
+      el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
+        cellPill(a.environment.toUpperCase(), a.environment === "prod" ? "info" : "muted"),
+        _buildAppTrafficBadge(a, appTrf),
+        el("span", { class: `pill ${isSynced ? "pill-ok" : "pill-warn"}`, text: `${a.syncStatus} / ${a.healthStatus}` }),
+        a.slo6hPct != null ? el("span", { class: `pill ${a.slo6hPct >= 99.5 ? "pill-ok" : "pill-warn"}`, text: `${a.slo6hPct}% SLO` }) : null,
+      ),
+    ),
+    el("div", { class: "mono", style: "font-size:12px;margin-bottom:8px;color:var(--muted)" },
+      `Pods: ${a.podsReady}/${a.podsTotal} Ready (${a.restartsTotal || 0} restarts) · CPU: ${a.cpuMillicores != null ? `${a.cpuMillicores}m` : "—"} · RAM: ${a.memoryMiB != null ? `${a.memoryMiB} MiB` : "—"} · Vault ES: ${a.externalSecretsReady}/${a.externalSecretsTotal}`,
+    ),
+    (a.urls && a.urls.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
+      ...a.urls.map((u) => (/^https:\/\//.test(String(u || ""))
+        ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer", class: "pill pill-muted mono", text: u.replace("https://", "") })
+        : cellPillMono(String(u || "")))),
+    ) : null,
+    (a.deployments && a.deployments.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+      ...a.deployments.map((d) => el("span", { class: `pill ${d.readyReplicas >= d.replicas && d.replicas > 0 ? "pill-ok" : "pill-warn"} mono`, text: `${d.name} (${d.readyReplicas}/${d.replicas})` })),
+    ) : null,
+    cardActions,
+  );
+}
+
 async function renderLiveTabApps360(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
   const [a360, envMat, appTrf] = await Promise.all([
     apiGet("/v1/live/apps").catch(() => ({ available: false, summary: {}, applications: [] })),
     apiGet("/v1/live/apps/environments").catch(() => ({ available: false, summary: {}, families: [] })),
     apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, services: [] })),
   ]);
-  const trfByNs = new Map();
-  for (const sv of ((appTrf && appTrf.services) || [])) {
-    const k = `${sv.namespace || ""}/${sv.serviceName || ""}`;
-    trfByNs.set(k, sv);
-  }
   if (!a360.available) {
     slot.appendChild(cardBox(callout("Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access.")));
     return;
   }
-  if (envMat && envMat.available && (envMat.families || []).length) {
-    const ms = envMat.summary || {};
-    const renderEnvCell = (cell) => {
-      if (!cell) return el("span", { style: "color:var(--muted)", text: "—" });
-      const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
-      const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
-      return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
-        el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
-          el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}` }),
-          el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
-        ),
-        tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: tagsTxt }) : null,
-        el("div", { style: "display:flex;gap:4px;margin-top:2px" },
-          btnSm("Timeline", () => openLiveAppTimelineModal(cell.appName)),
-          btnSm("Sync", async () => {
-              try {
-                await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(cell.appName)}/sync`, { sync: true });
-                toast(`Triggered live Argo CD sync on ${cell.appName}`, "ok");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            }),
-        ),
-      );
-    };
-    slot.appendChild(cardMb(cardHeader(`Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`, `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod`, pageActions(btnSm("Env Parity Audit", async () => {
-            const eSlot = cardSub("Comparing Deployments across apps-int, apps-uat, and apps (prod)…");
-            openModal("Live Multi-Environment Deployment Parity Audit", eSlot, [
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const res = await apiGet("/v1/live/apps/parity");
-              const sm = res.summary || {};
-              const fams = res.families || [];
-              eSlot.textContent = "";
-              eSlot.appendChild(kpiRow(kpiCard("App Families", String(sm.familiesTotal || 0), `${sm.fullThreeTierParity || 0} full 3-tier parity`),
-                kpiCard("Tag Drift / Unstaged Prod", `${sm.tagDriftCount || 0} / ${sm.prodWithoutStaging || 0}`, "Across int / uat / prod"),
-              ));
-              const fmtTier = (tObj) => tObj ? `${tObj.ready}/${tObj.replicas} (${tObj.tag})` : "—";
-              eSlot.appendChild(buildTable(["Deployment", "int", "uat", "prod", "Parity"], fams.map((f) => [
-                cellMono(f.name, true),
-                el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.int) }),
-                el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.uat) }),
-                el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.prod) }),
-                cellPill(f.prodWithoutStaging ? "No Staging" : (f.tagDrift ? "Tag Drift" : "Aligned"), f.prodWithoutStaging ? "err" : (f.tagDrift ? "warn" : "ok")),
-              ])));
-            } catch (e) {
-              eSlot.textContent = "";
-              eSlot.appendChild(renderActionableError(e));
-            }
-          }), btnSm("Non-Prod Sleep/Wake…", () => {
-            const nsSel = el("select", null,
-              optEl("apps-int", "apps-int (Integration)"),
-              optEl("apps-uat", "apps-uat (UAT)"),
-            );
-            const actSel = el("select", null,
-              optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"),
-              optEl("wake", "Wake Environment (scale all Deployments -> 1)"),
-            );
-            const errEl = el("div");
-            openModal("Non-Production Environment Sleep / Wake", el("div", null,
-              errEl,
-              el("div", { class: "callout info", style: "margin-bottom:10px", text: "Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected." }),
-              formRow(formField("Target Non-Prod Namespace", nsSel), formField("Power Action", actSel)),
-            ), [
-              btn(t("cancel"), closeModal),
-              btn("Apply Power Action", async () => {
-                  errEl.textContent = "";
-                  try {
-                    const r = await apiRequest("POST", "/v1/live/apps/sleep-env", { namespace: nsSel.value, action: actSel.value });
-                    closeModal();
-                    toast(`${r.action.toUpperCase()} applied to ${r.scaledCount} Deployment(s) in ${r.namespace}`, "ok");
-                    renderView();
-                  } catch (e) { errEl.appendChild(renderActionableError(e)); }
-                }, "btn btn-primary"),
-            ]);
-          }), btnSm("Export Matrix CSV", () => downloadCsv(
-            "swirl-env-promotion-matrix.csv",
-            ["Family", "Parity", "INT_Rev", "INT_Tags", "UAT_Rev", "UAT_Tags", "PROD_Rev", "PROD_Tags", "CORP_Rev", "DriftReasons"],
-            (envMat.families || []).map((f) => {
-              const e = f.environments || {};
-              return [
-                f.family, f.parity,
-                e.int ? e.int.revision : "", e.int ? (e.int.imageTags || []).join(";") : "",
-                e.uat ? e.uat.revision : "", e.uat ? (e.uat.imageTags || []).join(";") : "",
-                e.prod ? e.prod.revision : "", e.prod ? (e.prod.imageTags || []).join(";") : "",
-                e.corp ? e.corp.revision : "", (f.driftReasons || []).join(" | "),
-              ];
-            }),
-          )))), buildTable(
-        ["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"],
-        (envMat.families || []).map((f) => {
-          const e = f.environments || {};
-          const pillCls = f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted");
-          const parityLbl = f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env");
-          return [
-            cellMono(f.family, true),
-            renderEnvCell(e.int),
-            renderEnvCell(e.uat),
-            renderEnvCell(e.prod),
-            renderEnvCell(e.corp),
-            el("div", { style: "display:flex;flex-direction:column;gap:4px" },
-              el("span", { class: `pill ${pillCls}`, text: parityLbl }),
-              ...(f.driftReasons || []).slice(0, 2).map((r) => el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r })),
-            ),
-          ];
-        }),
-      )));
-  }
+  _renderApps360EnvMatrix(slot, envMat);
   const sm = a360.summary || {};
   const list = a360.applications || [];
   const envSel = el("select", { style: "max-width:160px" },
-    optEl("", `All envs (${list.length})`),
-    optEl("prod", "Production"),
-    optEl("uat", "UAT"),
-    optEl("int", "Integration"),
-    optEl("corp", "Corp"),
+    optEl("", `All envs (${list.length})`), optEl("prod", "Production"), optEl("uat", "UAT"), optEl("int", "Integration"), optEl("corp", "Corp"),
   );
   const qIn = el("input", { type: "search", placeholder: "Search applications or URLs…", style: "max-width:240px" });
   const cardsGrid = el("div", { class: "grid-2" });
@@ -138,86 +205,17 @@ async function renderLiveTabApps360(slot, ctx) {
     const q = qIn.value.trim().toLowerCase();
     const rows = list.filter((a) => (!ef || a.environment === ef) && (!q || `${a.name} ${a.namespace} ${(a.urls || []).join(" ")}`.toLowerCase().includes(q)));
     cardsGrid.textContent = "";
-    if (!rows.length) {
-      cardsGrid.appendChild(cardSub("No deployed applications match the current filter."));
-      return;
-    }
-    for (const a of rows) {
-      const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
-      const primaryUrl = (a.urls && a.urls[0]) || "";
-      const firstPod = (a.pods && a.pods[0]) || null;
-      const firstDep = (a.deployments && a.deployments[0]) || null;
-      const cardActions = el("div", { class: "page-actions", style: "margin-top:10px;flex-wrap:wrap" });
-      if (primaryUrl && /^https:\/\//.test(primaryUrl)) {
-        cardActions.appendChild(el("a", { class: "btn btn-sm btn-primary", href: primaryUrl, target: "_blank", rel: "noopener noreferrer", text: "Open App ↗" }));
-      }
-      if (firstPod) {
-        cardActions.appendChild(btnSm("Live Logs", () => openLivePodLogsModal(firstPod)));
-      }
-      if (firstDep) {
-        cardActions.appendChild(btnSm("Rollout", () => openLiveRolloutWatchModal(firstDep.namespace, firstDep.name)));
-        cardActions.appendChild(btnSm("All Pods Logs", () => openLiveDeploymentLogsModal(firstDep.namespace, firstDep.name)));
-        cardActions.appendChild(btnSm("Error Patterns", () => openLiveDeploymentErrorsModal(firstDep.namespace, firstDep.name)));
-        cardActions.appendChild(btnSm("Inspect Spec", () => openLiveWorkloadDetailModal(firstDep.namespace, "deployment", firstDep.name)));
-      }
-      cardActions.appendChild(btnSm("Timeline", () => openLiveAppTimelineModal(a.name)));
-      cardActions.appendChild(btnSm("Argo CD Tree", () => openLiveArgocdDetailsModal(a.name)));
-      cardActions.appendChild(btnSm("Sync GitOps", async () => {
-          try {
-            await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
-            toast(`Triggered live Argo CD sync on ${a.name}`, "ok");
-            renderView();
-          } catch (e) { toast(e.message, "err"); }
-        }));
-      cardsGrid.appendChild(el("div", { class: "card", style: "margin-bottom:0" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: a.name }),
-            el("div", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: `${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources` }),
-          ),
-          el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
-            cellPill(a.environment.toUpperCase(), a.environment === "prod" ? "info" : "muted"),
-            (() => {
-              let rpsSum = 0; let err5 = 0; let p95Max = null; let matched = false;
-              const depNames = new Set((a.deployments || []).map((d) => d.name));
-              for (const sv of ((appTrf && appTrf.services) || [])) {
-                if (sv.namespace === a.namespace && (depNames.has(sv.serviceName) || String(sv.serviceName || "").includes(String(a.name || "").replace(/-(int|uat|prod)$/, "")))) {
-                  matched = true;
-                  rpsSum += Number(sv.rps5m || 0);
-                  err5 += Number(sv.count5xx || 0);
-                  if (sv.p95LatencyMs != null) p95Max = p95Max == null ? sv.p95LatencyMs : Math.max(p95Max, sv.p95LatencyMs);
-                }
-              }
-              if (!matched) return null;
-              return el("span", {
-                class: `pill ${err5 > 0 ? "pill-err" : "pill-muted"} mono`,
-                text: `${rpsSum.toFixed(2)}/s${p95Max != null ? ` · P95 ${Math.round(p95Max)}ms` : ""}${err5 > 0 ? ` · ${err5}×5xx` : ""}`,
-              });
-            })(),
-            el("span", { class: `pill ${isSynced ? "pill-ok" : "pill-warn"}`, text: `${a.syncStatus} / ${a.healthStatus}` }),
-            a.slo6hPct != null ? el("span", { class: `pill ${a.slo6hPct >= 99.5 ? "pill-ok" : "pill-warn"}`, text: `${a.slo6hPct}% SLO` }) : null,
-          ),
-        ),
-        el("div", { class: "mono", style: "font-size:12px;margin-bottom:8px;color:var(--muted)" },
-          `Pods: ${a.podsReady}/${a.podsTotal} Ready (${a.restartsTotal || 0} restarts) · CPU: ${a.cpuMillicores != null ? `${a.cpuMillicores}m` : "—"} · RAM: ${a.memoryMiB != null ? `${a.memoryMiB} MiB` : "—"} · Vault ES: ${a.externalSecretsReady}/${a.externalSecretsTotal}`,
-        ),
-        (a.urls && a.urls.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
-          ...a.urls.map((u) => /^https:\/\//.test(String(u || ""))
-            ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer", class: "pill pill-muted mono", text: u.replace("https://", "") })
-            : cellPillMono(String(u || ""))),
-        ) : null,
-        (a.deployments && a.deployments.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-          ...a.deployments.map((d) => el("span", { class: `pill ${d.readyReplicas >= d.replicas && d.replicas > 0 ? "pill-ok" : "pill-warn"} mono`, text: `${d.name} (${d.readyReplicas}/${d.replicas})` })),
-        ) : null,
-        cardActions,
-      ));
-    }
+    if (!rows.length) { cardsGrid.appendChild(cardSub("No deployed applications match the current filter.")); return; }
+    for (const a of rows) cardsGrid.appendChild(_buildApp360Card(a, appTrf));
   }
   envSel.addEventListener("change", paintApps360);
   qIn.addEventListener("input", paintApps360);
   paintApps360();
-  slot.appendChild(cardMb(cardHeader(`Live Deployed Applications 360° (${sm.totalApps || 0} apps)`, `${sm.healthyApps || 0}/${sm.totalApps || 0} Synced & Healthy · ${sm.totalPodsReady || 0}/${sm.totalPods || 0} pods ready · ${sm.totalCpuMillicores != null ? `${sm.totalCpuMillicores}m CPU · ${sm.totalMemoryMiB} MiB RAM` : "Live Argo CD + K8s + Prometheus join"}`, pageActions(envSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-live-apps-360.csv", ["Application", "Environment", "Namespace", "Sync", "Health", "Revision", "PodsReady", "PodsTotal", "CpuMillicores", "MemoryMiB", "Slo6hPct", "URLs"], list.map((a) => [a.name, a.environment, a.namespace, a.syncStatus, a.healthStatus, a.revision, a.podsReady, a.podsTotal, a.cpuMillicores ?? "", a.memoryMiB ?? "", a.slo6hPct ?? "", (a.urls || []).join(";")]))))), cardsGrid));
-  return;
+  slot.appendChild(cardMb(cardHeader(
+    `Live Deployed Applications 360° (${sm.totalApps || 0} apps)`,
+    `${sm.healthyApps || 0}/${sm.totalApps || 0} Synced & Healthy · ${sm.totalPodsReady || 0}/${sm.totalPods || 0} pods ready · ${sm.totalCpuMillicores != null ? `${sm.totalCpuMillicores}m CPU · ${sm.totalMemoryMiB} MiB RAM` : "Live Argo CD + K8s + Prometheus join"}`,
+    pageActions(envSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-live-apps-360.csv", ["Application", "Environment", "Namespace", "Sync", "Health", "Revision", "PodsReady", "PodsTotal", "CpuMillicores", "MemoryMiB", "Slo6hPct", "URLs"], list.map((a) => [a.name, a.environment, a.namespace, a.syncStatus, a.healthStatus, a.revision, a.podsReady, a.podsTotal, a.cpuMillicores ?? "", a.memoryMiB ?? "", a.slo6hPct ?? "", (a.urls || []).join(";")]))))
+  ), cardsGrid));
 }
 
 function _openWorkloadsCrashRateModal() {
