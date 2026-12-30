@@ -39,16 +39,30 @@ _KIND_ORDER = {
 }
 
 
-def _render_tofu_resource_lines(res, ident, id_to_ref):
-    kind = res["kind"]
-    spec = res.get("spec") or {}
-    lines = [
-        f'resource "swirlcloud_{kind}" "{ident}" {{',
-        f"  name   = {_hcl_string(res['name'])}",
-        f"  region = {_hcl_string(res['region'])}",
-    ]
-    if kind not in ("network", "firewall"):
-        lines.append(f"  size   = {_hcl_string(res['size'])}")
+def _hcl_ref(val, id_to_ref):
+    ref = id_to_ref.get(val)
+    return f"{ref}.id" if ref else _hcl_string(val)
+
+
+def _render_vm_tofu_lines(spec, id_to_ref):
+    lines = [f"  image  = {_hcl_string(spec.get('image', 'ubuntu-24.04-lts'))}"]
+    if spec.get("networkId"):
+        lines.append(f"  network_id = {_hcl_ref(spec['networkId'], id_to_ref)}")
+    if isinstance(spec.get("volumeIds"), list) and spec["volumeIds"]:
+        refs = [_hcl_ref(v, id_to_ref) for v in spec["volumeIds"]]
+        lines.append(f"  volume_ids = [{', '.join(refs)}]")
+    if spec.get("confidential") is True or spec.get("sevSnp") is True:
+        lines.append("  confidential_vm = true")
+    raw_gpus = spec.get("gpus")
+    if raw_gpus and not isinstance(raw_gpus, bool):
+        lines.append(f"  gpus = {int(raw_gpus)}")
+    if spec.get("gpuDeviceName"):
+        lines.append(f"  gpu_device_name = {_hcl_string(spec['gpuDeviceName'])}")
+    return lines
+
+
+def _render_kind_tofu_lines(kind, spec, id_to_ref):
+    lines = []
     if kind == "network":
         lines.append(f"  cidr   = {_hcl_string(spec.get('cidr', '10.240.0.0/24'))}")
     elif kind == "volume":
@@ -57,24 +71,10 @@ def _render_tofu_resource_lines(res, ident, id_to_ref):
         if spec.get("storageClass"):
             lines.append(f"  storage_class = {_hcl_string(spec['storageClass'])}")
     elif kind == "vm":
-        lines.append(f"  image  = {_hcl_string(spec.get('image', 'ubuntu-24.04-lts'))}")
-        if spec.get("networkId"):
-            ref = id_to_ref.get(spec["networkId"])
-            lines.append(f"  network_id = {ref + '.id' if ref else _hcl_string(spec['networkId'])}")
-        if isinstance(spec.get("volumeIds"), list) and spec["volumeIds"]:
-            refs = [f"{id_to_ref[v]}.id" if v in id_to_ref else _hcl_string(v) for v in spec["volumeIds"]]
-            lines.append(f"  volume_ids = [{', '.join(refs)}]")
-        if spec.get("confidential") is True or spec.get("sevSnp") is True:
-            lines.append("  confidential_vm = true")
-        raw_gpus = spec.get("gpus")
-        if raw_gpus and not isinstance(raw_gpus, bool):
-            lines.append(f"  gpus = {int(raw_gpus)}")
-        if spec.get("gpuDeviceName"):
-            lines.append(f"  gpu_device_name = {_hcl_string(spec['gpuDeviceName'])}")
+        return _render_vm_tofu_lines(spec, id_to_ref)
     elif kind == "firewall":
         if spec.get("targetResourceId"):
-            ref = id_to_ref.get(spec["targetResourceId"])
-            lines.append(f"  target_resource_id = {ref + '.id' if ref else _hcl_string(spec['targetResourceId'])}")
+            lines.append(f"  target_resource_id = {_hcl_ref(spec['targetResourceId'], id_to_ref)}")
         if spec.get("ingress"):
             lines.append(f"  ingress_rules_json = {_hcl_string(json.dumps(spec['ingress'], sort_keys=True))}")
         if spec.get("egress"):
@@ -97,13 +97,26 @@ def _render_tofu_resource_lines(res, ident, id_to_ref):
         if spec.get("visibility"):
             lines.append(f"  visibility = {_hcl_string(spec['visibility'])}")
         if spec.get("floatingIpId"):
-            ref = id_to_ref.get(spec["floatingIpId"])
-            lines.append(f"  floating_ip_id = {ref + '.id' if ref else _hcl_string(spec['floatingIpId'])}")
+            lines.append(f"  floating_ip_id = {_hcl_ref(spec['floatingIpId'], id_to_ref)}")
     elif kind == "public_ip":
         if spec.get("reverseDns"):
             lines.append(f"  reverse_dns = {_hcl_string(spec['reverseDns'])}")
         if spec.get("allowSmtpPort25") is True:
             lines.append("  allow_smtp_port_25 = true")
+    return lines
+
+
+def _render_tofu_resource_lines(res, ident, id_to_ref):
+    kind = res["kind"]
+    spec = res.get("spec") or {}
+    lines = [
+        f'resource "swirlcloud_{kind}" "{ident}" {{',
+        f"  name   = {_hcl_string(res['name'])}",
+        f"  region = {_hcl_string(res['region'])}",
+    ]
+    if kind not in ("network", "firewall"):
+        lines.append(f"  size   = {_hcl_string(res['size'])}")
+    lines.extend(_render_kind_tofu_lines(kind, spec, id_to_ref))
     if res.get("tags"):
         lines.append(f"  tags = {_hcl_map(res['tags'], indent=2)}")
     lines.extend(["}", ""])
