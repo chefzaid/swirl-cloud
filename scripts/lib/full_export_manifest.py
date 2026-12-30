@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 import re
 
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+from cloud_validation import SHA256_RE as _SHA256_RE
 
 REQUIRED_DOMAINS = frozenset(
     {

@@ -39,6 +39,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from k8s_cli import kubectl_json as _k8s_kubectl_json  # noqa: E402
+from cloud_validation import DNS_LABEL_RE as NS_RE  # noqa: E402
 from elastic_shell import ES_CURL  # noqa: E402
 
 
@@ -75,7 +76,6 @@ RESERVED_NAMESPACES = frozenset({
     "cnpg-system",
     "host-agents",
 })
-NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 

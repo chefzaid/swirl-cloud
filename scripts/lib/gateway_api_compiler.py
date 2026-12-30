@@ -14,7 +14,7 @@ import re
 
 import cloud_validation as cv
 
-HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
+HOST_RE = cv.DOMAIN_RE
 EXPOSURE_TIERS = frozenset({"public", "staff-only", "private"})
 RESERVED_HTTP_PORTS = frozenset({80, 443})
 

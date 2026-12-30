@@ -19,6 +19,7 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 import cloud_hyok as hyok  # noqa: E402
+import cloud_validation as cv  # noqa: E402
 
 ALLOWED_TOPOLOGIES = frozenset({
     ("self-hosted", "hosted-cloud"),
@@ -73,7 +74,7 @@ def create_dr_pairing(
     }
 
 
-_SANDBOX_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_SANDBOX_NS_RE = cv.DNS_LABEL_RE
 _PROTECTED_NAMESPACES = frozenset({
     "prod", "infra", "apps", "corp", "default",
     "kube-system", "kube-public", "kube-node-lease",

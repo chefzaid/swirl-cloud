@@ -36,9 +36,9 @@ import subprocess
 import sys
 
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from cloud_validation import SHA256_RE  # noqa: E402
 from elastic_shell import ES_CURL  # noqa: E402
 import timestamp  # noqa: E402
 

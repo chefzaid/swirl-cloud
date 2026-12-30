@@ -12,7 +12,9 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
-_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+import cloud_validation as cv
+
+_DNS_LABEL_RE = cv.DNS_LABEL_RE
 
 DEFAULT_MIN_TCB = {
     "bootloader": 3,

@@ -18,9 +18,10 @@ if str(LIB_DIR) not in sys.path:
 
 import ai_model_catalogue as amc  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+import cloud_validation as cv  # noqa: E402
 
-_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+_DNS_LABEL_RE = cv.DNS_LABEL_RE
+_SHA256_RE = cv.SHA256_RE
 
 TRAINING_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS ai_training_jobs (

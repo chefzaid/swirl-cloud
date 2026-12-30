@@ -17,9 +17,7 @@ import sys
 _LIB_DIR = str(Path(__file__).resolve().parent)
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
-from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
-
-TEAM_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+from cloud_validation import DNS_LABEL_RE as TEAM_LABEL_RE, md_cell as _cv_md_cell  # noqa: E402
 CENT = Decimal("0.01")
 
 

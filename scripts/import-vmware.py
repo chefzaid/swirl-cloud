@@ -27,12 +27,11 @@ except ImportError:
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_sizes  # noqa: E402
-from cloud_validation import md_cell as _cv_md_cell, safe_write_text as _cv_safe_write_text  # noqa: E402
+from cloud_validation import DNS_LABEL_RE as NS_RE, md_cell as _cv_md_cell, safe_write_text as _cv_safe_write_text  # noqa: E402
 
 MIGRATION_FEE_LINUX_EUR = 150.0
 MIGRATION_FEE_WINDOWS_EUR = 250.0
 SLUG_RE = re.compile(r"[^a-z0-9-]+")
-NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 MAX_OVF_BYTES = 10 * 1024 * 1024
 
 

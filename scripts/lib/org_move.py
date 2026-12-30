@@ -20,14 +20,13 @@ import re
 import sys
 import time
 
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
-
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 import cloud_control_plane as cp  # noqa: E402
 import cloud_tofu  # noqa: E402
+from cloud_validation import SHA256_RE as _SHA256_RE  # noqa: E402
 
 KIND_ORDER = {
     "network": 0, "volume": 1, "public_ip": 2, "vm": 3, "firewall": 4,
