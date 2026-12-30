@@ -408,6 +408,21 @@ def _select_serial_ready(sock: socket.socket, in_fd, stdin_open: bool, eof_at: f
     return ready
 
 
+def _handle_serial_stdin_read(
+    sock: socket.socket,
+    in_fd: int,
+    is_tty: bool,
+) -> tuple[int, bool, bool]:
+    """Read local stdin and forward as a binary WS frame. Returns (bytes_sent, hit_eof, escaped)."""
+    data = os.read(in_fd, 4096)
+    if not data:
+        return 0, True, False
+    if is_tty and b"\x1d" in data:  # Ctrl+] local escape
+        return 0, False, True
+    sock.sendall(encode_ws_client_frame(data, opcode=0x2))
+    return len(data), False, False
+
+
 def _run_serial_console_loop(
     sock: socket.socket,
     buf: bytearray,
@@ -452,16 +467,15 @@ def _run_serial_console_loop(
                     reason = "server_closed"
                     break
             if stdin_open and in_fd in ready:
-                data = os.read(in_fd, 4096)
-                if not data:
+                sent, hit_eof, escaped = _handle_serial_stdin_read(sock, in_fd, is_tty)
+                if hit_eof:
                     stdin_open = False
                     eof_at = time.monotonic()
                     continue
-                if is_tty and b"\x1d" in data:  # Ctrl+] local escape
+                if escaped:
                     reason = "escape"
                     break
-                sock.sendall(encode_ws_client_frame(data, opcode=0x2))
-                bytes_in += len(data)
+                bytes_in += sent
                 last_activity = time.monotonic()
         try:
             sock.sendall(encode_ws_client_frame(b"", opcode=0x8))
