@@ -33,27 +33,7 @@ def _is_routable_private_v4(net: ipaddress.IPv4Network) -> bool:
     return bool(net.is_private or net.subnet_of(ipaddress.ip_network("100.64.0.0/10")))
 
 
-def compile_wireguard_node_mesh(
-    nodes: list[dict],
-    *,
-    mesh_cidr: str = "100.64.200.0/24",
-    listen_port: int = 51820,
-) -> dict:
-    """Compile full-mesh kernel WireGuard configs for K3s nodes with zero embedded private keys.
-
-    Each node dict: {name, endpoint_ip, public_key, mesh_ip}.
-    """
-    if len(nodes) < 2:
-        raise SovereignMeshError("WireGuard node mesh requires at least 2 nodes")
-    try:
-        net = ipaddress.ip_network(mesh_cidr, strict=True)
-    except ValueError as exc:
-        raise SovereignMeshError(f"Invalid mesh_cidr {mesh_cidr!r}: {exc}") from None
-    if not _is_routable_private_v4(net):
-        raise SovereignMeshError(f"mesh_cidr must be RFC1918 or RFC6598 IPv4, got {mesh_cidr!r}")
-    if isinstance(listen_port, bool) or int(listen_port) < 1024 or int(listen_port) > 65535:
-        raise SovereignMeshError(f"listen_port must be 1024..65535, got {listen_port}")
-
+def _normalize_mesh_nodes(nodes: list[dict], net: ipaddress.IPv4Network) -> list[dict]:
     seen_names: set[str] = set()
     seen_ips: set[str] = set()
     seen_keys: set[str] = set()
@@ -85,32 +65,61 @@ def compile_wireguard_node_mesh(
         seen_ips.add(str(mip))
         seen_keys.add(pub)
         normalized.append({"name": name, "endpoint_ip": str(ep), "mesh_ip": str(mip), "public_key": pub})
+    return normalized
 
-    configs: dict[str, str] = {}
-    for cur in normalized:
-        lines = [
-            f"# Swirl Cloud sovereign WireGuard mesh for {cur['name']} (ADR 0073)",
-            "[Interface]",
-            f"Address = {cur['mesh_ip']}/{net.prefixlen}",
-            f"ListenPort = {int(listen_port)}",
-            "# Private key is read from root-only host file, never stored in Git:",
-            "PostUp = wg set %i private-key /etc/wireguard/private.key",
+
+def _render_wg_node_config(cur: dict, normalized: list[dict], net: ipaddress.IPv4Network, listen_port: int) -> str:
+    lines = [
+        f"# Swirl Cloud sovereign WireGuard mesh for {cur['name']} (ADR 0073)",
+        "[Interface]",
+        f"Address = {cur['mesh_ip']}/{net.prefixlen}",
+        f"ListenPort = {int(listen_port)}",
+        "# Private key is read from root-only host file, never stored in Git:",
+        "PostUp = wg set %i private-key /etc/wireguard/private.key",
+        "",
+    ]
+    for peer in normalized:
+        if peer["name"] == cur["name"]:
+            continue
+        ep_host = f"[{peer['endpoint_ip']}]" if ":" in peer["endpoint_ip"] else peer["endpoint_ip"]
+        lines += [
+            f"# Peer: {peer['name']}",
+            "[Peer]",
+            f"PublicKey = {peer['public_key']}",
+            f"Endpoint = {ep_host}:{int(listen_port)}",
+            f"AllowedIPs = {peer['mesh_ip']}/32",
+            "PersistentKeepalive = 25",
             "",
         ]
-        for peer in normalized:
-            if peer["name"] == cur["name"]:
-                continue
-            ep_host = f"[{peer['endpoint_ip']}]" if ":" in peer["endpoint_ip"] else peer["endpoint_ip"]
-            lines += [
-                f"# Peer: {peer['name']}",
-                "[Peer]",
-                f"PublicKey = {peer['public_key']}",
-                f"Endpoint = {ep_host}:{int(listen_port)}",
-                f"AllowedIPs = {peer['mesh_ip']}/32",
-                "PersistentKeepalive = 25",
-                "",
-            ]
-        configs[cur["name"]] = "\n".join(lines)
+    return "\n".join(lines)
+
+
+def compile_wireguard_node_mesh(
+    nodes: list[dict],
+    *,
+    mesh_cidr: str = "100.64.200.0/24",
+    listen_port: int = 51820,
+) -> dict:
+    """Compile full-mesh kernel WireGuard configs for K3s nodes with zero embedded private keys.
+
+    Each node dict: {name, endpoint_ip, public_key, mesh_ip}.
+    """
+    if len(nodes) < 2:
+        raise SovereignMeshError("WireGuard node mesh requires at least 2 nodes")
+    try:
+        net = ipaddress.ip_network(mesh_cidr, strict=True)
+    except ValueError as exc:
+        raise SovereignMeshError(f"Invalid mesh_cidr {mesh_cidr!r}: {exc}") from None
+    if not _is_routable_private_v4(net):
+        raise SovereignMeshError(f"mesh_cidr must be RFC1918 or RFC6598 IPv4, got {mesh_cidr!r}")
+    if isinstance(listen_port, bool) or int(listen_port) < 1024 or int(listen_port) > 65535:
+        raise SovereignMeshError(f"listen_port must be 1024..65535, got {listen_port}")
+
+    normalized = _normalize_mesh_nodes(nodes, net)
+    configs = {
+        cur["name"]: _render_wg_node_config(cur, normalized, net, listen_port)
+        for cur in normalized
+    }
 
     return {
         "transport": "wireguard",
