@@ -1707,6 +1707,23 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
   ));
 }
 
+function _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw) {
+  slot.appendChild(kpiGrid(Object.keys(frameworks).map((fk) => {
+    const m = liveFw[fk] || {};
+    const passPct = m.passing_ratio !== undefined ? Math.round(m.passing_ratio * 100) : null;
+    const proofPct = m.proof_ratio !== undefined ? Math.round(m.proof_ratio * 100) : null;
+    return el("button", {
+      class: `choice-card${state.complianceFw === fk ? " selected" : ""}`, type: "button",
+      onclick: () => { state.complianceFw = state.complianceFw === fk ? "all" : fk; renderView(); },
+    },
+      el("div", { class: "choice-title" }, el("span", { text: frameworks[fk] }), cellPill(fk.toUpperCase())),
+      el("div", { class: "kpi-value", style: "font-size:20px;margin:2px 0", text: passPct !== null ? `${passPct}% passing` : `${counts[fk] || 0} controls` }),
+      passPct !== null ? meter(passPct, 100) : null,
+      el("div", { class: "choice-desc", text: proofPct !== null ? `${counts[fk] || 0} controls · ${proofPct}% control-proved` : `${counts[fk] || 0} mapped controls` }),
+    );
+  })));
+}
+
 async function renderCompliance(container) {
   const exportConnector = async (tgt) => {
     try {
@@ -1755,21 +1772,7 @@ async function renderCompliance(container) {
       ),
     ));
 
-    slot.appendChild(kpiGrid(Object.keys(frameworks).map((fk) => {
-      const m = liveFw[fk] || {};
-      const passPct = m.passing_ratio !== undefined ? Math.round(m.passing_ratio * 100) : null;
-      const proofPct = m.proof_ratio !== undefined ? Math.round(m.proof_ratio * 100) : null;
-      return el("button", {
-        class: `choice-card${state.complianceFw === fk ? " selected" : ""}`, type: "button",
-        onclick: () => { state.complianceFw = state.complianceFw === fk ? "all" : fk; renderView(); },
-      },
-        el("div", { class: "choice-title" }, el("span", { text: frameworks[fk] }), cellPill(fk.toUpperCase())),
-        el("div", { class: "kpi-value", style: "font-size:20px;margin:2px 0", text: passPct !== null ? `${passPct}% passing` : `${counts[fk] || 0} controls` }),
-        passPct !== null ? meter(passPct, 100) : null,
-        el("div", { class: "choice-desc", text: proofPct !== null ? `${counts[fk] || 0} controls · ${proofPct}% control-proved` : `${counts[fk] || 0} mapped controls` }),
-      );
-    })));
-
+    _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw);
     _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture);
     _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk, liveCtrls, liveChks });
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
