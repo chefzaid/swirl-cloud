@@ -750,6 +750,30 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": str(exc)})
         return self._send(404, {"error": "Not found"})
 
+    def _handle_rate_card_route(self, method, principal) -> bool:
+        plane = self._route_ctx.plane
+        actor, role = principal["actor"], principal["role"]
+        if method == "GET":
+            return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
+        if principal.get("org_id"):
+            raise cp.AuthorizationError("Project-scoped API keys cannot modify the platform rate card")
+        if role not in ("owner", "admin"):
+            raise cp.AuthorizationError(f"Role {role!r} cannot change the rate card; owner or admin required")
+        plane._enforce(actor, role, "org_policy.set", "platform", "pricing", allowed_actions=principal.get("allowed_actions"))
+        if method == "PUT":
+            before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, self._read_json(), actor=actor)
+            action, reason = "pricing.rate_card.update", "rate card updated"
+        else:
+            before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=actor)
+            action, reason = "pricing.rate_card.reset", "rate card reset to the published catalogue"
+        plane._record_audit(
+            actor, role, action, principal.get("org_id") or "platform", "pricing", "rate-card",
+            cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after),
+            "allowed", reason, None,
+        )
+        plane.conn.commit()
+        return self._send(200, after)
+
     def _handle_core_authenticated_route(self, method, parsed, principal) -> bool:
         ctx = self._route_ctx
         plane = ctx.plane
@@ -757,6 +781,8 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         role = principal["role"]
         allowed_actions = principal.get("allowed_actions")
         path = parsed.path
+        live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+        drv_name = "kubectl" if live_driver else "memory"
         if path == "/v1/catalog/modules/plan-install" and method == "POST":
             body = self._read_json()
             plan = _plan_module_install(
@@ -778,14 +804,13 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             )
             return self._send(200, {"plan": plan})
         if path == "/v1/me" and method == "GET":
-            driver_name = "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
             return self._send(200, {
                 "actor": actor,
                 "role": role,
                 "org_id": principal.get("org_id"),
                 "project_id": principal.get("project_id"),
                 "auth_mode": principal.get("auth_mode", "token"),
-                "driver": driver_name,
+                "driver": drv_name,
                 "db_backend": getattr(plane, "db_backend", "sqlite"),
                 "live_k8s": ctx.k8s_client.available,
                 "live_vault": ctx.vault_client.available,
@@ -801,8 +826,6 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
                 ],
             })
         if path == "/v1/driver/capabilities" and method == "GET":
-            live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-            drv_name = "kubectl" if live_driver else "memory"
             try:
                 kinds = plane.driver.capabilities()
             # Discovery failure is reported, not fatal.
@@ -813,7 +836,6 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             if principal.get("org_id"):
                 raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
             plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
-            drv_name = "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
             snap = plane.last_drift_status()
             if snap is None:
                 try:
@@ -826,8 +848,7 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             if principal.get("org_id"):
                 raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide sync status")
             plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
-            live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-            return self._send(200, {"driver": "kubectl" if live_driver else "memory", "supported": live_driver, **(self._sync_state or {})})
+            return self._send(200, {"driver": drv_name, "supported": live_driver, **(self._sync_state or {})})
         if path == "/v1/sync/run" and method == "POST":
             if principal.get("org_id"):
                 raise cp.AuthorizationError("Project-scoped API keys cannot trigger cluster-wide sync")
@@ -837,29 +858,9 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             if self._sync_state is not None:
                 self._sync_state["resources"] = res_s
                 self._sync_state["nodes"] = node_s
-            drv_name = "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
             return self._send(200, {"driver": drv_name, "resources": res_s, "nodes": node_s})
         if path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
-            if method == "GET":
-                return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
-            if principal.get("org_id"):
-                raise cp.AuthorizationError("Project-scoped API keys cannot modify the platform rate card")
-            if role not in ("owner", "admin"):
-                raise cp.AuthorizationError(f"Role {role!r} cannot change the rate card; owner or admin required")
-            plane._enforce(actor, role, "org_policy.set", "platform", "pricing", allowed_actions=allowed_actions)
-            if method == "PUT":
-                before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, self._read_json(), actor=actor)
-                action, reason = "pricing.rate_card.update", "rate card updated"
-            else:
-                before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=actor)
-                action, reason = "pricing.rate_card.reset", "rate card reset to the published catalogue"
-            plane._record_audit(
-                actor, role, action, principal.get("org_id") or "platform", "pricing", "rate-card",
-                cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after),
-                "allowed", reason, None,
-            )
-            plane.conn.commit()
-            return self._send(200, after)
+            return self._handle_rate_card_route(method, principal)
         return False
 
     def _dispatch(self, method):
