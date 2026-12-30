@@ -262,13 +262,7 @@ async function renderTopology(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
-/* ---------- Stateful Cloud Firewall Rule Builder ---------- */
-function renderFirewalls(container) {
-  container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [
-    btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
-  ]));
-  const liveFwSlot = el("div");
-  container.appendChild(liveFwSlot);
+function _renderLiveFirewallSummaryCard(liveFwSlot) {
   Promise.all([
     apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
     apiGet("/v1/live/telemetry/posture").catch(() => ({ available: false, hardware: {} })),
@@ -278,16 +272,46 @@ function renderFirewalls(container) {
     const nps = (npRes && npRes.policies) || [];
     const hw = (postRes && postRes.hardware) || {};
     liveFwSlot.appendChild(cardMb(cardHeader(`Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})`, "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry.", pageActions(nps.length ? btnSm("Export Policies CSV", () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")]))) : null, cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"))), kpiRow(kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
-        kpiCard("Default-Deny Ingress", `${npSum.filter((s) => s.defaultDenyIngress).length} / ${npSum.length}`, "Namespaces zero-trust"),
-        kpiCard("CrowdSec Decisions", String(hw.crowdsecDecisions || 0), "Live IPS blocks"),
-        kpiCard("Fail2ban Banned IPs", String(hw.fail2banBanned || 0), hw.hostFirewallActive ? "Host nftables/ufw active" : "Host telemetry"),
-      ), npSum.length ? buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
-        cellMono(s.namespace, true),
-        String(s.policyCount),
-        cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
-        cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
-      ])) : null));
+      kpiCard("Default-Deny Ingress", `${npSum.filter((s) => s.defaultDenyIngress).length} / ${npSum.length}`, "Namespaces zero-trust"),
+      kpiCard("CrowdSec Decisions", String(hw.crowdsecDecisions || 0), "Live IPS blocks"),
+      kpiCard("Fail2ban Banned IPs", String(hw.fail2banBanned || 0), hw.hostFirewallActive ? "Host nftables/ufw active" : "Host telemetry"),
+    ), npSum.length ? buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
+      cellMono(s.namespace, true),
+      String(s.policyCount),
+      cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
+      cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
+    ])) : null));
   }).catch(() => {});
+}
+
+function _renderFirewallRuleList(targetEl, arr) {
+  targetEl.textContent = "";
+  arr.forEach((rule, idx) => {
+    const protoSel = el("select", null,
+      ...["TCP", "UDP", "SCTP"].map((p) => el("option", { value: p, text: p, selected: rule.protocol === p ? "selected" : null })),
+    );
+    protoSel.addEventListener("change", () => { rule.protocol = protoSel.value; });
+    const pStart = el("input", { type: "number", value: String(rule.port), min: "1", max: "65535", placeholder: "Port" });
+    pStart.addEventListener("input", () => { rule.port = Number(pStart.value) || 1; });
+    const pEnd = el("input", { type: "number", value: String(rule.end_port || rule.port), min: "1", max: "65535", placeholder: "End port" });
+    pEnd.addEventListener("input", () => { rule.end_port = Number(pEnd.value) || rule.port; });
+    const cidrIn = el("input", { type: "text", value: rule.cidr, placeholder: "CIDR (e.g. 10.0.0.0/8)" });
+    cidrIn.addEventListener("input", () => { rule.cidr = cidrIn.value.trim(); });
+    targetEl.appendChild(el("div", { class: "rule-row" },
+      protoSel, pStart, pEnd, cidrIn,
+      btn("Remove", () => { arr.splice(idx, 1); _renderFirewallRuleList(targetEl, arr); }, "btn btn-sm btn-danger"),
+    ));
+  });
+}
+
+/* ---------- Stateful Cloud Firewall Rule Builder ---------- */
+function renderFirewalls(container) {
+  container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [
+    btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
+  ]));
+  const liveFwSlot = el("div");
+  container.appendChild(liveFwSlot);
+  _renderLiveFirewallSummaryCard(liveFwSlot);
   const vpcs = state.resources.filter((r) => r.kind === "network");
   const vms = state.resources.filter((r) => r.kind === "vm");
 
@@ -314,28 +338,8 @@ function renderFirewalls(container) {
   const egList = el("div");
   const errSlot = el("div");
   const outSlot = el("div");
-
-  function renderRuleList(targetEl, arr) {
-    targetEl.textContent = "";
-    arr.forEach((rule, idx) => {
-      const protoSel = el("select", null,
-        ...["TCP", "UDP", "SCTP"].map((p) => el("option", { value: p, text: p, selected: rule.protocol === p ? "selected" : null })),
-      );
-      protoSel.addEventListener("change", () => { rule.protocol = protoSel.value; });
-      const pStart = el("input", { type: "number", value: String(rule.port), min: "1", max: "65535", placeholder: "Port" });
-      pStart.addEventListener("input", () => { rule.port = Number(pStart.value) || 1; });
-      const pEnd = el("input", { type: "number", value: String(rule.end_port || rule.port), min: "1", max: "65535", placeholder: "End port" });
-      pEnd.addEventListener("input", () => { rule.end_port = Number(pEnd.value) || rule.port; });
-      const cidrIn = el("input", { type: "text", value: rule.cidr, placeholder: "CIDR (e.g. 10.0.0.0/8)" });
-      cidrIn.addEventListener("input", () => { rule.cidr = cidrIn.value.trim(); });
-      targetEl.appendChild(el("div", { class: "rule-row" },
-        protoSel, pStart, pEnd, cidrIn,
-        btn("Remove", () => { arr.splice(idx, 1); renderRuleList(targetEl, arr); }, "btn btn-sm btn-danger"),
-      ));
-    });
-  }
-  renderRuleList(ingList, ingressRules);
-  renderRuleList(egList, egressRules);
+  _renderFirewallRuleList(ingList, ingressRules);
+  _renderFirewallRuleList(egList, egressRules);
 
   function buildPayload() {
     let targetVal = targetValIn.value.trim() || "default-vpc";
@@ -369,21 +373,21 @@ function renderFirewalls(container) {
   }
 
   container.appendChild(cardBox(cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot, formRow(formField("Security Group Name", nameIn), formField("Target Scope", targetTypeSel), formField("Target ID or key=value", targetValIn)), el("div", { class: "card-header", style: "margin-top:10px" },
-      cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"),
-      btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); renderRuleList(ingList, ingressRules); }),
-    ), ingList, el("div", { class: "card-header", style: "margin-top:14px" },
-      cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"),
-      btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); renderRuleList(egList, egressRules); }),
-    ), egList, el("div", { class: "form-row", style: "margin-top:12px" },
-      el("label", { class: "check-row" }, allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
-      el("label", { class: "check-row" }, allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
-    ), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), justIn), pageActions(btn("Validate & Compile NetworkPolicy", () => compileRules(false), "btn btn-primary"), el("button", {
-        class: "btn",
-        type: "button",
-        text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
-        disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
-        onclick: () => compileRules(true),
-      }))));
+    cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"),
+    btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); _renderFirewallRuleList(ingList, ingressRules); }),
+  ), ingList, el("div", { class: "card-header", style: "margin-top:14px" },
+    cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"),
+    btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); }),
+  ), egList, el("div", { class: "form-row", style: "margin-top:12px" },
+    el("label", { class: "check-row" }, allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
+    el("label", { class: "check-row" }, allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
+  ), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), justIn), pageActions(btn("Validate & Compile NetworkPolicy", () => compileRules(false), "btn btn-primary"), el("button", {
+    class: "btn",
+    type: "button",
+    text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
+    disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
+    onclick: () => compileRules(true),
+  }))));
   container.appendChild(outSlot);
 }
 
