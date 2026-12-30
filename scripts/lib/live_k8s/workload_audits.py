@@ -185,6 +185,57 @@ class WorkloadAuditsMixin:
             "workloads": workloads,
         })
 
+    @staticmethod
+    def _classify_stuck_pod(pod: dict[str, Any], ns: str, now_dt: dt.datetime) -> dict[str, Any] | None:
+        meta = pod.get("metadata") or {}
+        name = str(meta.get("name") or "")
+        st = pod.get("status") or {}
+        phase = str(st.get("phase") or "Unknown")
+        reason = str(st.get("reason") or "")
+        msg = str(st.get("message") or "")
+        del_ts = str(meta.get("deletionTimestamp") or "")
+        parsed_c = _parse_iso_dt(str(meta.get("creationTimestamp") or ""))
+        age_min = max(0.0, (now_dt - parsed_c).total_seconds() / 60.0) if parsed_c is not None else 0.0
+        owners = meta.get("ownerReferences") or []
+        owner_kind = str(owners[0].get("kind") or "") if owners else ""
+        wait_reasons = [
+            str(((cs.get("state") or {}).get("waiting") or {}).get("reason") or "")
+            for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or [])
+        ]
+        wait_reasons = [wr for wr in wait_reasons if wr]
+        image_errs = ("ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError")
+        category, severity, hint = "", "warning", ""
+        if del_ts:
+            category, severity, hint = "Terminating", "warning", "Check stuck finalizers or CSI volume detach on node"
+        elif reason == "Evicted":
+            category, severity, hint = "Evicted", "warning", "Free node ephemeral storage / disk pressure and clean evicted pod"
+        elif any(r in image_errs for r in wait_reasons):
+            category = next(r for r in wait_reasons if r in image_errs)
+            severity, hint = "critical", "Verify OCI registry pull secret, image tag/digest, and referenced ConfigMap/Secret"
+        elif "CrashLoopBackOff" in wait_reasons:
+            category, severity, hint = "CrashLoopBackOff", "critical", "Inspect --previous logs and OOMKill exit codes"
+        elif phase == "Failed":
+            category, severity, hint = "Failed", "warning", "Inspect failed Job/Pod logs before cleanup"
+        elif phase == "Pending" and age_min >= 2.0:
+            category, severity, hint = "Pending", "critical", "Check ResourceQuota, PVC binding, or node CPU/RAM headroom"
+        elif phase == "Succeeded" and age_min >= 60.0:
+            category, severity, hint = "StaleCompleted", "info", "Review CronJob successfulJobsHistoryLimit / ttlSecondsAfterFinished"
+        if not category:
+            return None
+        return {
+            "namespace": ns,
+            "pod": name,
+            "phase": phase,
+            "category": category,
+            "severity": severity,
+            "reason": reason or (", ".join(wait_reasons) if wait_reasons else phase),
+            "message": msg[:180],
+            "ownerKind": owner_kind or "Standalone",
+            "ageMinutes": round(age_min, 1),
+            "canRecreate": (ns != "infra") and bool(owner_kind),
+            "hint": hint,
+        }
+
     def audit_stuck_pods(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods."""
         if not self.available:
@@ -203,77 +254,14 @@ class WorkloadAuditsMixin:
         cats: dict[str, int] = {}
         scanned = 0
         for p in (raw.get("items") or []):
-            meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES:
-                continue
-            if ns_filter and ns != ns_filter:
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
                 continue
             scanned += 1
-            name = str(meta.get("name") or "")
-            st = p.get("status") or {}
-            phase = str(st.get("phase") or "Unknown")
-            reason = str(st.get("reason") or "")
-            msg = str(st.get("message") or "")
-            del_ts = str(meta.get("deletionTimestamp") or "")
-            created = str(meta.get("creationTimestamp") or "")
-            parsed_c = _parse_iso_dt(created)
-            age_min = max(0.0, (now_dt - parsed_c).total_seconds() / 60.0) if parsed_c is not None else 0.0
-            owners = meta.get("ownerReferences") or []
-            owner_kind = str(owners[0].get("kind") or "") if owners else ""
-            wait_reasons = []
-            for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or []):
-                w = (cs.get("state") or {}).get("waiting") or {}
-                wr = str(w.get("reason") or "")
-                if wr:
-                    wait_reasons.append(wr)
-            category = ""
-            severity = "warning"
-            hint = ""
-            if del_ts:
-                category = "Terminating"
-                severity = "warning"
-                hint = "Check stuck finalizers or CSI volume detach on node"
-            elif reason == "Evicted":
-                category = "Evicted"
-                severity = "warning"
-                hint = "Free node ephemeral storage / disk pressure and clean evicted pod"
-            elif any(r in ("ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError") for r in wait_reasons):
-                category = next(r for r in wait_reasons if r in ("ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError"))
-                severity = "critical"
-                hint = "Verify OCI registry pull secret, image tag/digest, and referenced ConfigMap/Secret"
-            elif "CrashLoopBackOff" in wait_reasons:
-                category = "CrashLoopBackOff"
-                severity = "critical"
-                hint = "Inspect --previous logs and OOMKill exit codes"
-            elif phase == "Failed":
-                category = "Failed"
-                severity = "warning"
-                hint = "Inspect failed Job/Pod logs before cleanup"
-            elif phase == "Pending" and age_min >= 2.0:
-                category = "Pending"
-                severity = "critical"
-                hint = "Check ResourceQuota, PVC binding, or node CPU/RAM headroom"
-            elif phase == "Succeeded" and age_min >= 60.0:
-                category = "StaleCompleted"
-                severity = "info"
-                hint = "Review CronJob successfulJobsHistoryLimit / ttlSecondsAfterFinished"
-            if category:
-                cats[category] = cats.get(category, 0) + 1
-                can_recreate = (ns != "infra") and bool(owner_kind)
-                issues.append({
-                    "namespace": ns,
-                    "pod": name,
-                    "phase": phase,
-                    "category": category,
-                    "severity": severity,
-                    "reason": reason or (", ".join(wait_reasons) if wait_reasons else phase),
-                    "message": msg[:180],
-                    "ownerKind": owner_kind or "Standalone",
-                    "ageMinutes": round(age_min, 1),
-                    "canRecreate": can_recreate,
-                    "hint": hint,
-                })
+            rec = self._classify_stuck_pod(p, ns, now_dt)
+            if rec is not None:
+                cats[rec["category"]] = cats.get(rec["category"], 0) + 1
+                issues.append(rec)
         sev_ord = {"critical": 0, "warning": 1, "info": 2}
         issues.sort(key=lambda x: (sev_ord.get(x["severity"], 9), -x["ageMinutes"], x["namespace"], x["pod"]))
         return _ok_resp({
