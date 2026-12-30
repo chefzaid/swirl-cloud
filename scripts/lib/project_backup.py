@@ -75,6 +75,53 @@ def build_project_backup_manifest(
     }
 
 
+def _remap_sandbox_manifest(
+    raw: Any,
+    *,
+    target_ns: str,
+    sandbox_suffix: str,
+    clean_domain: str,
+    remapped_hosts: list[str],
+) -> dict[str, Any]:
+    if isinstance(raw, dict) and str(raw.get("kind") or "").strip().lower() == "secret":
+        raise ValueError("Refusing to restore raw Kubernetes Secret manifest into sandbox")
+    doc = json.loads(json.dumps(raw))
+    doc.setdefault("metadata", {})["namespace"] = target_ns
+    new_host = f"{target_ns}.{clean_domain}"
+    kind = doc.get("kind")
+    if kind == "Ingress":
+        for rule in doc.get("spec", {}).get("rules", []):
+            if rule.get("host", ""):
+                rule["host"] = new_host
+                if new_host not in remapped_hosts:
+                    remapped_hosts.append(new_host)
+        for tls in doc.get("spec", {}).get("tls", []):
+            if tls.get("hosts"):
+                tls["hosts"] = [new_host]
+                if new_host not in remapped_hosts:
+                    remapped_hosts.append(new_host)
+            if tls.get("secretName"):
+                tls["secretName"] = f"{target_ns}-tls"
+    elif kind == "HTTPRoute":
+        if doc.get("spec", {}).get("hostnames"):
+            doc["spec"]["hostnames"] = [new_host]
+            if new_host not in remapped_hosts:
+                remapped_hosts.append(new_host)
+    elif kind == "ExternalSecret":
+        for item in doc.get("spec", {}).get("data", []):
+            ref = item.get("remoteRef") or {}
+            if ref.get("key"):
+                ref["key"] = f"sandbox/{sandbox_suffix}/{ref['key']}"
+        for item in doc.get("spec", {}).get("dataFrom", []):
+            ext = item.get("extract") or {}
+            if ext.get("key"):
+                ext["key"] = f"sandbox/{sandbox_suffix}/{ext['key']}"
+            find = item.get("find") or {}
+            if find.get("path"):
+                find["path"] = f"sandbox/{sandbox_suffix}/{find['path']}"
+    return doc
+
+
 def plan_sandbox_restore(
     backup: dict[str, Any],
     *,
@@ -99,47 +146,17 @@ def plan_sandbox_restore(
     if target_ns == backup["sourceNamespace"]:
         raise ValueError("Sandbox namespace must differ from sourceNamespace")
 
-    remapped_manifests: list[dict[str, Any]] = []
     remapped_hosts: list[str] = []
-    for raw in backup["manifests"]:
-        if isinstance(raw, dict) and str(raw.get("kind") or "").strip().lower() == "secret":
-            raise ValueError("Refusing to restore raw Kubernetes Secret manifest into sandbox")
-        doc = json.loads(json.dumps(raw))
-        doc.setdefault("metadata", {})["namespace"] = target_ns
-        if doc.get("kind") == "Ingress":
-            new_host = f"{target_ns}.{clean_domain}"
-            for rule in doc.get("spec", {}).get("rules", []):
-                old_host = rule.get("host", "")
-                if old_host:
-                    rule["host"] = new_host
-                    if new_host not in remapped_hosts:
-                        remapped_hosts.append(new_host)
-            for tls in doc.get("spec", {}).get("tls", []):
-                if tls.get("hosts"):
-                    tls["hosts"] = [new_host]
-                    if new_host not in remapped_hosts:
-                        remapped_hosts.append(new_host)
-                if tls.get("secretName"):
-                    tls["secretName"] = f"{target_ns}-tls"
-        if doc.get("kind") == "HTTPRoute":
-            new_host = f"{target_ns}.{clean_domain}"
-            if doc.get("spec", {}).get("hostnames"):
-                doc["spec"]["hostnames"] = [new_host]
-                if new_host not in remapped_hosts:
-                    remapped_hosts.append(new_host)
-        if doc.get("kind") == "ExternalSecret":
-            for item in doc.get("spec", {}).get("data", []):
-                ref = item.get("remoteRef") or {}
-                if ref.get("key"):
-                    ref["key"] = f"sandbox/{sandbox_suffix}/{ref['key']}"
-            for item in doc.get("spec", {}).get("dataFrom", []):
-                ext = item.get("extract") or {}
-                if ext.get("key"):
-                    ext["key"] = f"sandbox/{sandbox_suffix}/{ext['key']}"
-                find = item.get("find") or {}
-                if find.get("path"):
-                    find["path"] = f"sandbox/{sandbox_suffix}/{find['path']}"
-        remapped_manifests.append(doc)
+    remapped_manifests = [
+        _remap_sandbox_manifest(
+            raw,
+            target_ns=target_ns,
+            sandbox_suffix=sandbox_suffix,
+            clean_domain=clean_domain,
+            remapped_hosts=remapped_hosts,
+        )
+        for raw in backup["manifests"]
+    ]
 
     db_restores = [
         {
