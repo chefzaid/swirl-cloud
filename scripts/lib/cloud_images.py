@@ -161,6 +161,36 @@ def resolve_image(plane, *, org_id, project_id, image_id, arch="x86_64",
     }
 
 
+def _build_cloud_init_network_config(ipv4_cidr, gateway, nameservers):
+    network_cfg = {"version": 2, "ethernets": {"eth0": {"dhcp4": True}}}
+    if not ipv4_cidr:
+        return network_cfg
+    try:
+        iface = ipaddress.IPv4Interface(str(ipv4_cidr).strip())
+    except ValueError as exc:
+        raise VmImageError(f"Invalid ipv4_cidr {ipv4_cidr!r}: {exc}") from None
+    eth = {"dhcp4": False, "addresses": [str(iface)]}
+    if gateway:
+        try:
+            gw_ip = ipaddress.IPv4Address(str(gateway).strip())
+        except ValueError as exc:
+            raise VmImageError(f"Invalid gateway IP {gateway!r}: {exc}") from None
+        eth["routes"] = [{"to": "default", "via": str(gw_ip)}]
+    if nameservers is not None:
+        if not isinstance(nameservers, (list, tuple)):
+            raise VmImageError("nameservers must be a list of IP addresses")
+        ns_addrs = []
+        for ns_raw in nameservers:
+            try:
+                ns_addrs.append(str(ipaddress.ip_address(str(ns_raw).strip())))
+            except ValueError as exc:
+                raise VmImageError(f"Invalid nameserver IP {ns_raw!r}: {exc}") from None
+        if ns_addrs:
+            eth["nameservers"] = {"addresses": ns_addrs}
+    network_cfg["ethernets"]["eth0"] = eth
+    return network_cfg
+
+
 def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
                       user_data_commands=None, ipv4_cidr=None, gateway=None, nameservers=None):
     """Render hardened #cloud-config with key-only SSH (no password login by default)."""
@@ -204,32 +234,7 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
     if cmds:
         cloud_cfg["runcmd"] = cmds
 
-    network_cfg = {"version": 2, "ethernets": {"eth0": {"dhcp4": True}}}
-    if ipv4_cidr:
-        try:
-            iface = ipaddress.IPv4Interface(str(ipv4_cidr).strip())
-        except ValueError as exc:
-            raise VmImageError(f"Invalid ipv4_cidr {ipv4_cidr!r}: {exc}") from None
-        eth = {"dhcp4": False, "addresses": [str(iface)]}
-        if gateway:
-            try:
-                gw_ip = ipaddress.IPv4Address(str(gateway).strip())
-            except ValueError as exc:
-                raise VmImageError(f"Invalid gateway IP {gateway!r}: {exc}") from None
-            eth["routes"] = [{"to": "default", "via": str(gw_ip)}]
-        if nameservers is not None:
-            if not isinstance(nameservers, (list, tuple)):
-                raise VmImageError("nameservers must be a list of IP addresses")
-            ns_addrs = []
-            for ns_raw in nameservers:
-                try:
-                    ns_addrs.append(str(ipaddress.ip_address(str(ns_raw).strip())))
-                except ValueError as exc:
-                    raise VmImageError(f"Invalid nameserver IP {ns_raw!r}: {exc}") from None
-            if ns_addrs:
-                eth["nameservers"] = {"addresses": ns_addrs}
-        network_cfg["ethernets"]["eth0"] = eth
-
+    network_cfg = _build_cloud_init_network_config(ipv4_cidr, gateway, nameservers)
     body = yaml.safe_dump(cloud_cfg, sort_keys=False) if yaml is not None else json.dumps(cloud_cfg, indent=2)
     return {"user_data": "#cloud-config\n" + body, "network_config": network_cfg}
 
