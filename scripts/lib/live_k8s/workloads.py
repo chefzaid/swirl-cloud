@@ -26,6 +26,7 @@ _LOG_UUID_RE = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 _LOG_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
 _LOG_HEX_RE = re.compile(r"\b[0-9a-f]{12,}\b", re.I)
 _LOG_NUM_RE = re.compile(r"\b\d{3,}\b")
+_LOG_DRAIN_URL_RE = re.compile(r"""(?:https?|tls)://[^\s'"`<>]+""")
 
 
 def _classify_and_normalize_log_line(raw: str) -> tuple[str, str, str, str, str] | None:
@@ -977,31 +978,7 @@ class WorkloadsMixin:
         }
 
     @staticmethod
-    def _validate_cronjob_pss_restricted(manifest: dict[str, Any]) -> None:
-        if "kind" in manifest and manifest["kind"] != "CronJob":
-            raise LiveK8sError(f"Expected CronJob manifest kind, got {manifest['kind']!r}", status_code=400)
-        spec_obj = manifest.get("spec")
-        jt_obj = spec_obj.get("jobTemplate") if isinstance(spec_obj, dict) else None
-        jt_spec = jt_obj.get("spec") if isinstance(jt_obj, dict) else None
-        tpl_obj = jt_spec.get("template") if isinstance(jt_spec, dict) else None
-        pod_spec = tpl_obj.get("spec") if isinstance(tpl_obj, dict) else None
-        if not isinstance(pod_spec, dict):
-            raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
-        if pod_spec.get("hostUsers") is not False:
-            raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
-        if pod_spec.get("hostNetwork") or pod_spec.get("hostPID") or pod_spec.get("hostIPC"):
-            raise LiveK8sError("Applied CronJob must not enable hostNetwork, hostPID, or hostIPC", status_code=400)
-        sec = pod_spec.get("securityContext")
-        if not isinstance(sec, dict) or sec.get("runAsNonRoot") is not True:
-            raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
-        if sec.get("runAsUser") == 0 and not isinstance(sec.get("runAsUser"), bool):
-            raise LiveK8sError("Applied CronJob must not set runAsUser: 0", status_code=400)
-        vols = pod_spec.get("volumes")
-        if vols is not None and not isinstance(vols, list):
-            raise LiveK8sError("Applied CronJob volumes must be a list", status_code=400)
-        for vol in list(vols or []):
-            if isinstance(vol, dict) and vol.get("hostPath") is not None:
-                raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
+    def _validate_cronjob_containers_pss(pod_spec: dict[str, Any]) -> None:
         for ctr_list_name in ("containers", "initContainers", "ephemeralContainers"):
             val = pod_spec.get(ctr_list_name)
             if val is not None and not isinstance(val, list):
@@ -1030,6 +1007,34 @@ class WorkloadsMixin:
                         status_code=400,
                     )
 
+    @classmethod
+    def _validate_cronjob_pss_restricted(cls, manifest: dict[str, Any]) -> None:
+        if "kind" in manifest and manifest["kind"] != "CronJob":
+            raise LiveK8sError(f"Expected CronJob manifest kind, got {manifest['kind']!r}", status_code=400)
+        spec_obj = manifest.get("spec")
+        jt_obj = spec_obj.get("jobTemplate") if isinstance(spec_obj, dict) else None
+        jt_spec = jt_obj.get("spec") if isinstance(jt_obj, dict) else None
+        tpl_obj = jt_spec.get("template") if isinstance(jt_spec, dict) else None
+        pod_spec = tpl_obj.get("spec") if isinstance(tpl_obj, dict) else None
+        if not isinstance(pod_spec, dict):
+            raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
+        if pod_spec.get("hostUsers") is not False:
+            raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
+        if pod_spec.get("hostNetwork") or pod_spec.get("hostPID") or pod_spec.get("hostIPC"):
+            raise LiveK8sError("Applied CronJob must not enable hostNetwork, hostPID, or hostIPC", status_code=400)
+        sec = pod_spec.get("securityContext")
+        if not isinstance(sec, dict) or sec.get("runAsNonRoot") is not True:
+            raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
+        if sec.get("runAsUser") == 0 and not isinstance(sec.get("runAsUser"), bool):
+            raise LiveK8sError("Applied CronJob must not set runAsUser: 0", status_code=400)
+        vols = pod_spec.get("volumes")
+        if vols is not None and not isinstance(vols, list):
+            raise LiveK8sError("Applied CronJob volumes must be a list", status_code=400)
+        for vol in list(vols or []):
+            if isinstance(vol, dict) and vol.get("hostPath") is not None:
+                raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
+        cls._validate_cronjob_containers_pss(pod_spec)
+
     @staticmethod
     def _build_managed_configmap_manifest(kind_key: str, ns: str, name: str, manifest: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         raw_spec = manifest.get("yaml") or manifest.get("spec")
@@ -1044,7 +1049,7 @@ class WorkloadsMixin:
             ep = str(spec_map.get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
             if ep:
                 urls_to_check.append(ep)
-            for found_url in re.findall(r"""(?:https?|tls)://[^\s'"`<>]+""", spec_text):
+            for found_url in _LOG_DRAIN_URL_RE.findall(spec_text):
                 if found_url not in urls_to_check:
                     urls_to_check.append(found_url)
             for u in urls_to_check:
