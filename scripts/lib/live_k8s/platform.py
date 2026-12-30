@@ -320,9 +320,9 @@ class PlatformMixin:
         }
 
     def list_argocd_applications(self) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "applications": []}
-        raw = self._request("GET", "/apis/argoproj.io/v1alpha1/namespaces/infra/applications")
+        raw, err = self._fetch_k8s_raw("/apis/argoproj.io/v1alpha1/namespaces/infra/applications", reason="", applications=[])
+        if err is not None:
+            return err
         apps = []
         for a in raw.get("items") or []:
             meta = a.get("metadata") or {}
@@ -1830,7 +1830,9 @@ class PlatformMixin:
         if not self.available:
             return {"available": False, "summary": {}, "byExitCode": [], "findings": []}
         ns_filter = _require_readable_ns(namespace)
-        raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods", reason="", summary={}, byExitCode=[], findings=[])
+        if err is not None:
+            return err
         findings = []
         code_buckets: dict[int, int] = {}
         oom_cnt = waiting_cnt = 0
@@ -1974,7 +1976,9 @@ class PlatformMixin:
         if not self.available:
             return {"available": False, "summary": {}, "containers": []}
         ns_filter = _require_readable_ns(namespace)
-        raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods", reason="", summary={}, containers=[])
+        if err is not None:
+            return err
         rows = []
         for ns, pod in _iter_active_readable_pods(raw):
             pname = str((pod.get("metadata") or {}).get("name") or "")
@@ -2186,9 +2190,9 @@ class PlatformMixin:
 
     def audit_sidecar_overhead(self) -> dict[str, Any]:
         """Analyze multi-container Pods to quantify sidecar CPU/RAM request overhead across readable namespaces."""
-        if not self.available:
-            return {"available": False, "summary": {}, "multiContainerPods": []}
-        raw = self._request("GET", "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, multiContainerPods=[])
+        if err is not None:
+            return err
         rows = []
         tot_sidecars = 0
         tot_sidecar_cpu = 0.0
@@ -2347,9 +2351,9 @@ class PlatformMixin:
 
     def get_nodes_detail(self) -> dict[str, Any]:
         """Deep-inspect Kubernetes Nodes: conditions, taints, kernel/runtime/kubelet versions, and capacity vs allocatable."""
-        if not self.available:
-            return {"available": False, "summary": {}, "nodes": []}
-        raw = self._request("GET", "/api/v1/nodes")
+        raw, err = self._fetch_k8s_raw("/api/v1/nodes", reason="", summary={}, nodes=[])
+        if err is not None:
+            return err
         rows = []
         pressure_cnt = tainted_cnt = 0
         for n in (raw.get("items") or []):
@@ -2440,9 +2444,9 @@ class PlatformMixin:
 
     def audit_burst_ratios(self) -> dict[str, Any]:
         """Detect containers with extreme CPU or Memory limit-to-request burst ratios (>=4x)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "highBurst": []}
-        raw = self._request("GET", "/api/v1/pods")
+        raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, highBurst=[])
+        if err is not None:
+            return err
         high = []
         scanned = 0
         for ns, pod in _iter_active_readable_pods(raw):
