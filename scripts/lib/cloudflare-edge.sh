@@ -3,13 +3,36 @@
 # Cloudflare WAF, rate-limit, cache and registry-client rules for
 # configure-cloudflare.sh. Callers also source lib/cloudflare-api.sh.
 
+_reconcile_registry_sbfm_skip() {
+    local registry_host="$1"
+    local skip_rule_file="$WORK_DIR/rule-registry-sbfm-skip.json"
+    local skip_expression="(http.host eq \"$registry_host\")"
+    # Super Bot Fight Mode allows a per-hostname skip rule, so browser
+    # services stay protected.
+    jq -n \
+        --arg expression "$skip_expression" \
+        '{
+            action:"skip",
+            action_parameters:{phases:["http_request_sbfm"]},
+            description:"swirl-cloud: allow non-browser Registry clients",
+            enabled:true,
+            expression:$expression,
+            logging:{enabled:true}
+        }' > "$skip_rule_file"
+    reconcile_ruleset_rule \
+        http_request_firewall_custom \
+        "Swirl Cloud custom firewall rules" \
+        "swirl-cloud: allow non-browser Registry clients" \
+        "$skip_rule_file"
+    REGISTRY_BOT_STATUS="Super Bot Fight Mode skipped for $registry_host"
+}
+
 configure_registry_bot_compatibility() {
     local registry_host="${DEFAULT_K3S_REGISTRY_HOST:-registry.$ZONE_NAME}"
     local registry_is_published=false
     local bot_response bot_setting_file update_response
     local fight_mode=false
     local sbfm_active=false
-    local skip_rule_file skip_expression
     local fqdn
 
     if [[ "$ENABLE_REGISTRY_API_COMPATIBILITY" != "true" ]]; then
@@ -58,26 +81,7 @@ configure_registry_bot_compatibility() {
     fi
 
     if [[ "$sbfm_active" == "true" ]]; then
-        # Super Bot Fight Mode allows a per-hostname skip rule, so browser
-        # services stay protected.
-        skip_rule_file="$WORK_DIR/rule-registry-sbfm-skip.json"
-        skip_expression="(http.host eq \"$registry_host\")"
-        jq -n \
-            --arg expression "$skip_expression" \
-            '{
-                action:"skip",
-                action_parameters:{phases:["http_request_sbfm"]},
-                description:"swirl-cloud: allow non-browser Registry clients",
-                enabled:true,
-                expression:$expression,
-                logging:{enabled:true}
-            }' > "$skip_rule_file"
-        reconcile_ruleset_rule \
-            http_request_firewall_custom \
-            "Swirl Cloud custom firewall rules" \
-            "swirl-cloud: allow non-browser Registry clients" \
-            "$skip_rule_file"
-        REGISTRY_BOT_STATUS="Super Bot Fight Mode skipped for $registry_host"
+        _reconcile_registry_sbfm_skip "$registry_host"
     elif [[ "$fight_mode" == "true" ]]; then
         REGISTRY_BOT_STATUS="basic Bot Fight Mode disabled"
     else
