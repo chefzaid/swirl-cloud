@@ -980,6 +980,38 @@ def _run_remote_live(args, base):
     return _run_remote_live_raw_or_export(act, args, base)
 
 
+def _run_remote_node_pools(args, base, proj_prefix):
+    if args.add_name:
+        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/node-pools", payload={
+            "name": args.add_name, "vm_size": args.vm_size, "replicas": args.replicas, "gpus": args.gpus,
+        })
+    elif args.delete_name:
+        res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}/node-pools/{quote(args.delete_name, safe='')}")
+    else:
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/node-pools")
+    return _print_json(res)
+
+
+def _run_remote_console(args, base, proj_prefix):
+    res = _remote_request(
+        base, "POST", f"{proj_prefix}/resources/{args.resource_id}/console-session",
+        payload={"protocol": args.protocol, "ttl_seconds": args.ttl},
+    )
+    if args.connect:
+        if args.protocol != "serial":
+            raise ValueError("--connect supports serial consoles only; open VNC via the Web Console")
+        import cloud_console_session
+
+        cloud_console_session.connect_serial_console(
+            base,
+            res["session"]["websocket_path"],
+            ticket=res["ticket"],
+            bearer_token=os.environ.get("SWIRL_CLOUD_API_KEY") or None,
+        )
+        return 0
+    return _print_json(res)
+
+
 def _run_remote_resource_io(args, base, proj_prefix, act):
     if act == "ssh":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}")
@@ -1007,37 +1039,13 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
         sys.stdout.write(res.get("yaml") or "")
         return 0
     if act == "node-pools":
-        if args.add_name:
-            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/node-pools", payload={
-                "name": args.add_name, "vm_size": args.vm_size, "replicas": args.replicas, "gpus": args.gpus,
-            })
-        elif args.delete_name:
-            res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}/node-pools/{quote(args.delete_name, safe='')}")
-        else:
-            res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/node-pools")
-        return _print_json(res)
+        return _run_remote_node_pools(args, base, proj_prefix)
     if act == "presign":
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
             "bucket_name": args.bucket_name, "object_key": args.object_key, "method": args.method, "expires_seconds": args.expires,
         }))
     if act == "console":
-        res = _remote_request(
-            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/console-session",
-            payload={"protocol": args.protocol, "ttl_seconds": args.ttl},
-        )
-        if args.connect:
-            if args.protocol != "serial":
-                raise ValueError("--connect supports serial consoles only; open VNC via the Web Console")
-            import cloud_console_session
-
-            cloud_console_session.connect_serial_console(
-                base,
-                res["session"]["websocket_path"],
-                ticket=res["ticket"],
-                bearer_token=os.environ.get("SWIRL_CLOUD_API_KEY") or None,
-            )
-            return 0
-        return _print_json(res)
+        return _run_remote_console(args, base, proj_prefix)
     return None
 
 
