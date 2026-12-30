@@ -369,6 +369,30 @@ def principal_from_oidc_claims(claims, org_id, project_id):
     raise AuthorizationError(f"OIDC user {actor!r} has no access group for {org_id}/{project_id}")
 
 
+def _authorize_write(role, action, tags, tag_scope, allowed_actions, release_frozen, freeze_reason):
+    if role == "agent":
+        # Agent tokens are read-only by default unless explicitly scoped and non-prod.
+        if allowed_actions is None or action not in allowed_actions:
+            return False, "Agent tokens are read-only by default"
+        if (tags or {}).get("env") == "prod":
+            return False, "Agent tokens cannot mutate prod-tagged resources"
+        if release_frozen:
+            env_name = (tags or {}).get("env", "prod")
+            return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
+        return True, "allowed"
+    if role not in MUTATING_ROLES:
+        return False, f"Role {role!r} is not permitted to mutate resources"
+    if tag_scope:
+        resource_tags = tags or {}
+        for key, expected in tag_scope.items():
+            if resource_tags.get(key) != expected:
+                return False, f"Tag policy requires {key}={expected}"
+    if release_frozen:
+        env_name = (tags or {}).get("env", "prod")
+        return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
+    return True, "allowed"
+
+
 def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None,
               release_frozen=False, freeze_reason=None):
     """Single policy decision point shared by HTTP API, CLI, OpenTofu and MCP."""
@@ -384,27 +408,7 @@ def authorize(role, action, tags=None, tag_scope=None, allowed_actions=None,
             return True, "allowed"
         return False, f"Role {role!r} cannot perform administrative action {action!r}"
     if action in WRITE_ACTIONS:
-        if role == "agent":
-            # Agent tokens are read-only by default unless explicitly scoped and non-prod.
-            if allowed_actions is None or action not in allowed_actions:
-                return False, "Agent tokens are read-only by default"
-            if (tags or {}).get("env") == "prod":
-                return False, "Agent tokens cannot mutate prod-tagged resources"
-            if release_frozen:
-                env_name = (tags or {}).get("env", "prod")
-                return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
-            return True, "allowed"
-        if role not in MUTATING_ROLES:
-            return False, f"Role {role!r} is not permitted to mutate resources"
-        if tag_scope:
-            resource_tags = tags or {}
-            for key, expected in tag_scope.items():
-                if resource_tags.get(key) != expected:
-                    return False, f"Tag policy requires {key}={expected}"
-        if release_frozen:
-            env_name = (tags or {}).get("env", "prod")
-            return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
-        return True, "allowed"
+        return _authorize_write(role, action, tags, tag_scope, allowed_actions, release_frozen, freeze_reason)
     return False, f"Unknown action {action!r}"
 
 
