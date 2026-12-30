@@ -29,17 +29,16 @@ def _validate_https_webhook(url: str, label: str) -> str:
     return cv.validate_https_url_no_ssrf(clean, label=label, error_cls=OnCallRoutingError)
 
 
-def compile_alertmanager_oncall(
+def _validate_oncall_inputs(
     *,
     primary_name: str,
     primary_webhook_url: str,
     secondary_name: str,
     secondary_webhook_url: str,
     warning_email: str,
-    escalation_delay_minutes: int = 15,
-    timezone_name: str = "Europe/Paris",
-) -> dict:
-    """Compile a validated multi-tier Alertmanager routing configuration."""
+    escalation_delay_minutes: int,
+    timezone_name: str,
+) -> tuple[str, str, str, str, str, int, str]:
     p_name = str(primary_name or "").strip()
     s_name = str(secondary_name or "").strip()
     if not p_name or not s_name:
@@ -66,7 +65,42 @@ def compile_alertmanager_oncall(
         ZoneInfo(clean_tz)
     except Exception as exc:
         raise OnCallRoutingError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from None
+    return p_name, s_name, p_url, s_url, clean_email, delay, clean_tz
 
+
+def _webhook_receiver(name: str, url: str, token_file: str) -> dict:
+    return {
+        "name": name,
+        "webhook_configs": [
+            {
+                "url": url,
+                "send_resolved": True,
+                "http_config": {"bearer_token_file": f"/etc/alertmanager/secrets/{token_file}"},
+            }
+        ],
+    }
+
+
+def compile_alertmanager_oncall(
+    *,
+    primary_name: str,
+    primary_webhook_url: str,
+    secondary_name: str,
+    secondary_webhook_url: str,
+    warning_email: str,
+    escalation_delay_minutes: int = 15,
+    timezone_name: str = "Europe/Paris",
+) -> dict:
+    """Compile a validated multi-tier Alertmanager routing configuration."""
+    p_name, s_name, p_url, s_url, clean_email, delay, clean_tz = _validate_oncall_inputs(
+        primary_name=primary_name,
+        primary_webhook_url=primary_webhook_url,
+        secondary_name=secondary_name,
+        secondary_webhook_url=secondary_webhook_url,
+        warning_email=warning_email,
+        escalation_delay_minutes=escalation_delay_minutes,
+        timezone_name=timezone_name,
+    )
     return {
         "global": {"resolve_timeout": "5m"},
         "time_intervals": [
@@ -113,26 +147,8 @@ def compile_alertmanager_oncall(
             }
         ],
         "receivers": [
-            {
-                "name": "oncall-primary",
-                "webhook_configs": [
-                    {
-                        "url": p_url,
-                        "send_resolved": True,
-                        "http_config": {"bearer_token_file": "/etc/alertmanager/secrets/oncall-primary-token"},
-                    }
-                ],
-            },
-            {
-                "name": "oncall-secondary-escalation",
-                "webhook_configs": [
-                    {
-                        "url": s_url,
-                        "send_resolved": True,
-                        "http_config": {"bearer_token_file": "/etc/alertmanager/secrets/oncall-secondary-token"},
-                    }
-                ],
-            },
+            _webhook_receiver("oncall-primary", p_url, "oncall-primary-token"),
+            _webhook_receiver("oncall-secondary-escalation", s_url, "oncall-secondary-token"),
             {
                 "name": "platform-email-digest",
                 "email_configs": [{"to": clean_email, "send_resolved": True}],
