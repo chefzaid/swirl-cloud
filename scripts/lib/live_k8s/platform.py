@@ -1932,11 +1932,8 @@ class PlatformMixin:
             "findings": findings[:80],
         })
 
-    def audit_quota_headroom(self) -> dict[str, Any]:
-        """Compute remaining CPU/RAM/Pod capacity inside every ResourceQuota & estimate schedulable medium pods (500m / 512Mi)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "quotas": [], "limitRanges": []}
-        quotas = []
+    def _collect_quota_headroom(self) -> list[dict[str, Any]]:
+        quotas: list[dict[str, Any]] = []
         try:
             rq_raw = self._request("GET", "/api/v1/resourcequotas")
             for item in (rq_raw.get("items") or []):
@@ -1963,7 +1960,6 @@ class PlatformMixin:
                     est_slots.append(int(rem_mem / 0.5))
                 if h_pods > 0:
                     est_slots.append(rem_pods)
-                sched_med = min(est_slots) if est_slots else None
                 quotas.append({
                     "namespace": ns,
                     "quota": str(meta.get("name") or ""),
@@ -1976,12 +1972,15 @@ class PlatformMixin:
                     "podsUsed": u_pods,
                     "podsHard": h_pods,
                     "podsRemaining": rem_pods,
-                    "estMediumPodsFit": sched_med,
+                    "estMediumPodsFit": min(est_slots) if est_slots else None,
                 })
         except LiveK8sError:
             pass
+        quotas.sort(key=lambda x: (x["estMediumPodsFit"] if x["estMediumPodsFit"] is not None else 9999, x["namespace"]))
+        return quotas
 
-        limit_ranges = []
+    def _collect_limit_ranges(self) -> list[dict[str, Any]]:
+        limit_ranges: list[dict[str, Any]] = []
         try:
             lr_raw = self._request("GET", "/api/v1/limitranges")
             for item in (lr_raw.get("items") or []):
@@ -1998,8 +1997,14 @@ class PlatformMixin:
                 })
         except LiveK8sError:
             pass
+        return limit_ranges
 
-        quotas.sort(key=lambda x: (x["estMediumPodsFit"] if x["estMediumPodsFit"] is not None else 9999, x["namespace"]))
+    def audit_quota_headroom(self) -> dict[str, Any]:
+        """Compute remaining CPU/RAM/Pod capacity inside every ResourceQuota & estimate schedulable medium pods (500m / 512Mi)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "quotas": [], "limitRanges": []}
+        quotas = self._collect_quota_headroom()
+        limit_ranges = self._collect_limit_ranges()
         return _ok_resp({
             "summary": {
                 "quotasCount": len(quotas),
