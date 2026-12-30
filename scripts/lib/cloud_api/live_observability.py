@@ -792,13 +792,9 @@ def _prom_prometheus_targets(ctx, parsed):
 
 
 def _prom_observability_scrape_duration_p95_watch(ctx, parsed):
-    def _sv_ms(expr):
-        res = ctx.query_prom_instant(expr) or []
-        return round(prom_val(res[0]) * 1000.0, 2) if res else 0.0
-
-    p95 = _sv_ms("quantile(0.95, scrape_duration_seconds)")
-    mx = _sv_ms("max(scrape_duration_seconds)")
-    av = _sv_ms("avg(scrape_duration_seconds)")
+    p95 = ctx.prom_num("quantile(0.95, scrape_duration_seconds) * 1000", 2)
+    mx = ctx.prom_num("max(scrape_duration_seconds) * 1000", 2)
+    av = ctx.prom_num("avg(scrape_duration_seconds) * 1000", 2)
     return {
         "summary": {"p95ScrapeMs": p95, "maxScrapeMs": mx, "avgScrapeMs": av, "healthy": p95 < 1000.0},
         "metrics": [
@@ -1424,19 +1420,7 @@ def _triage_collect_firing_alerts(ctx, add_finding):
         add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
 
 
-def _triage_collect_prometheus(ctx, k8s_client, add_finding):
-    try:
-        _triage_collect_firing_alerts(ctx, add_finding)
-    except Exception:
-        pass
-    try:
-        for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
-            if prom_val(r) < 1.0:
-                m = r.get("metric") or {}
-                unit = str(m.get("unit") or "systemd-unit")
-                add_finding("warning", "host-maintenance", f"{m.get('node') or 'node'}/{unit}", f"Host systemd maintenance unit failed: {unit}", "Last execution returned non-zero exit code", action_kind="nodes")
-    except Exception:
-        pass
+def _triage_collect_capacity_and_oom(ctx, k8s_client, add_finding):
     try:
         for r in (ctx.query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
             days = round(prom_val(r), 1)
@@ -1464,6 +1448,22 @@ def _triage_collect_prometheus(ctx, k8s_client, add_finding):
                     add_finding("warning", "oom-risk", f"{c['namespace']}/{c['pod']} ({c['container']})", f"Container near OOM limit ({c['memLimitPct']}%)", c["advice"], action_kind="rightsizing", namespace=c["namespace"], name=c["pod"])
     except Exception:
         pass
+
+
+def _triage_collect_prometheus(ctx, k8s_client, add_finding):
+    try:
+        _triage_collect_firing_alerts(ctx, add_finding)
+    except Exception:
+        pass
+    try:
+        for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
+            if prom_val(r) < 1.0:
+                m = r.get("metric") or {}
+                unit = str(m.get("unit") or "systemd-unit")
+                add_finding("warning", "host-maintenance", f"{m.get('node') or 'node'}/{unit}", f"Host systemd maintenance unit failed: {unit}", "Last execution returned non-zero exit code", action_kind="nodes")
+    except Exception:
+        pass
+    _triage_collect_capacity_and_oom(ctx, k8s_client, add_finding)
 
 
 def _inc_triage(ctx, self, parsed):
