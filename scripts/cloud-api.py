@@ -7,6 +7,7 @@ supports Idempotency-Key headers, and publishes its OpenAPI 3.1 document at /v1/
 """
 
 import argparse
+import functools
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -222,6 +223,160 @@ def _normalize_route_key(method_s: str, path_s: str) -> str:
     return f"{method_s} /{'/'.join(out)}"
 
 
+def _query_prom_instant(prom_base: str, expr: str):
+    if not prom_base:
+        return None
+    url = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
+    with urlopen(url, timeout=3) as resp:
+        payload = _read_http_json(resp)
+        if payload.get("status") != "success":
+            return None
+        return (payload.get("data") or {}).get("result") or []
+
+
+def _query_prom_range(prom_base: str, expr: str, minutes=60, step=300):
+    if not prom_base:
+        return []
+    end_ts = int(time.time())
+    start_ts = end_ts - int(minutes) * 60
+    url = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
+    with urlopen(url, timeout=3) as resp:
+        payload = _read_http_json(resp)
+        if payload.get("status") != "success":
+            return []
+        res = (payload.get("data") or {}).get("result") or []
+        if not res:
+            return []
+        out = []
+        for v in (res[0].get("values") or []):
+            try:
+                fv = float(v[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.isfinite(fv):
+                out.append(round(fv, 2))
+        return out
+
+
+def _fetch_cluster_observability(prom_base: str):
+    if not prom_base:
+        return {"available": False, "reason": "prometheus_url not configured"}
+    try:
+        def _scalar(expr):
+            rows = _query_prom_instant(prom_base, expr) or []
+            if not rows:
+                return None
+            try:
+                fv = prom_val(rows[0])
+            except (TypeError, ValueError, KeyError, IndexError):
+                return None
+            return round(fv, 2) if math.isfinite(fv) else None
+
+        cpu_q = '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
+        mem_q = '(1 - (avg(node_memory_MemAvailable_bytes) / avg(node_memory_MemTotal_bytes))) * 100'
+        firing = [
+            {"name": (r.get("metric") or {}).get("alertname", "unknown"), "severity": (r.get("metric") or {}).get("severity", "info")}
+            for r in (_query_prom_instant(prom_base, 'ALERTS{alertstate="firing"}') or [])
+        ]
+        argocd_apps = sorted(
+            [
+                {
+                    "name": (r.get("metric") or {}).get("name", "unknown"),
+                    "sync_status": (r.get("metric") or {}).get("sync_status", "Unknown"),
+                    "health_status": (r.get("metric") or {}).get("health_status", "Unknown"),
+                    "dest_namespace": (r.get("metric") or {}).get("dest_namespace", ""),
+                }
+                for r in (_query_prom_instant(prom_base, "argocd_app_info") or [])
+            ],
+            key=lambda x: x["name"],
+        )
+        return {
+            "available": True, "checked_at": cp.iso(None),
+            "cpu_pct": _scalar(cpu_q), "memory_pct": _scalar(mem_q),
+            "targets_up": int(_scalar("count(up == 1)") or 0),
+            "targets_down": int(_scalar("count(up == 0) or vector(0)") or 0),
+            "firing_alerts": firing, "argocd_apps": argocd_apps,
+            "cpu_series": _query_prom_range(prom_base, cpu_q, minutes=60, step=300),
+            "memory_series": _query_prom_range(prom_base, mem_q, minutes=60, step=300),
+        }
+    except Exception as exc:
+        return {"available": False, "reason": str(exc)}
+
+
+def _fetch_live_compliance(prom_base: str):
+    if not prom_base:
+        return {"available": False, "reason": "prometheus_url not configured", "frameworks": {}, "controls": {}, "checks": {}}
+    try:
+        frameworks = {}
+        for r in _query_prom_instant(prom_base, "swirl_cloud_compliance_framework_passing_ratio") or []:
+            fw = (r.get("metric") or {}).get("framework")
+            if fw:
+                frameworks.setdefault(fw, {})["passing_ratio"] = round(prom_val(r), 4)
+        for r in _query_prom_instant(prom_base, "swirl_cloud_compliance_framework_proof_ratio") or []:
+            fw = (r.get("metric") or {}).get("framework")
+            if fw:
+                frameworks.setdefault(fw, {})["proof_ratio"] = round(prom_val(r), 4)
+        controls = {
+            cid: int(prom_val(r))
+            for r in (_query_prom_instant(prom_base, "swirl_cloud_compliance_control_status") or [])
+            if (cid := (r.get("metric") or {}).get("control"))
+        }
+        checks = {}
+        for r in _query_prom_instant(prom_base, "swirl_cloud_compliance_check_status") or []:
+            m = r.get("metric") or {}
+            if m.get("control") and m.get("check"):
+                checks[f"{m['control']}:{m['check']}"] = int(prom_val(r))
+        return {"available": True, "checked_at": cp.iso(None), "frameworks": frameworks, "controls": controls, "checks": checks}
+    except Exception as exc:
+        return {"available": False, "reason": str(exc), "frameworks": {}, "controls": {}, "checks": {}}
+
+
+def _load_sync_bundle_module():
+    spec = importlib.util.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_bundle_json(search_dirs, json_name, fallback_yaml_rel=None):
+    loaded = _load_compressed_json(json_name, search_dirs, exts=(".gz", ""))
+    if loaded is not None:
+        return loaded
+    if fallback_yaml_rel:
+        fb = ROOT / fallback_yaml_rel
+        if fb.is_file():
+            try:
+                import yaml as _yaml  # noqa: PLC0415
+                return _yaml.safe_load(fb.read_text(encoding="utf-8"))
+            except ImportError:
+                pass
+    return {}
+
+
+def _load_help_docs(search_dirs):
+    loaded = _load_compressed_json("help-docs.json", search_dirs, exts=(".xz", ".gz", ""))
+    if loaded is not None:
+        return loaded
+    if (ROOT / "help/sections.yaml").is_file():
+        try:
+            return _load_sync_bundle_module().compile_help_docs(ROOT)
+        except Exception:
+            return {"sections": [], "articles": []}
+    return {"sections": [], "articles": []}
+
+
+def _load_module_catalog(search_dirs):
+    loaded = _load_compressed_json("module-catalog.json", search_dirs, exts=(".gz", ""))
+    if loaded is not None:
+        return loaded
+    if (ROOT / "scripts/lib/module_catalog.py").is_file():
+        try:
+            return _load_sync_bundle_module().compile_module_catalog(ROOT)
+        except Exception:
+            return {"modules": [], "summary": {}}
+    return {"modules": [], "summary": {}}
+
+
 def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None, sync_state=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
@@ -247,174 +402,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         "console.js": "application/javascript; charset=utf-8",
     }
     console_asset_cache = {}
-
-    def _query_prom_instant(expr):
-        if not prom_base:
-            return None
-        url = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
-        with urlopen(url, timeout=3) as resp:
-            payload = _read_http_json(resp)
-            if payload.get("status") != "success":
-                return None
-            return (payload.get("data") or {}).get("result") or []
-
-    def _query_prom_range(expr, minutes=60, step=300):
-        if not prom_base:
-            return []
-        end_ts = int(time.time())
-        start_ts = end_ts - int(minutes) * 60
-        url = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
-        with urlopen(url, timeout=3) as resp:
-            payload = _read_http_json(resp)
-            if payload.get("status") != "success":
-                return []
-            res = (payload.get("data") or {}).get("result") or []
-            if not res:
-                return []
-            out = []
-            for v in (res[0].get("values") or []):
-                try:
-                    fv = float(v[1])
-                except (TypeError, ValueError, IndexError):
-                    continue
-                if math.isfinite(fv):
-                    out.append(round(fv, 2))
-            return out
-
-    def _fetch_cluster_observability():
-        if not prom_base:
-            return {"available": False, "reason": "prometheus_url not configured"}
-        try:
-            def _scalar(expr):
-                rows = _query_prom_instant(expr) or []
-                if not rows:
-                    return None
-                try:
-                    fv = prom_val(rows[0])
-                except (TypeError, ValueError, KeyError, IndexError):
-                    return None
-                return round(fv, 2) if math.isfinite(fv) else None
-
-            cpu_q = '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
-            mem_q = '(1 - (avg(node_memory_MemAvailable_bytes) / avg(node_memory_MemTotal_bytes))) * 100'
-            alert_rows = _query_prom_instant('ALERTS{alertstate="firing"}') or []
-            firing = [
-                {
-                    "name": (r.get("metric") or {}).get("alertname", "unknown"),
-                    "severity": (r.get("metric") or {}).get("severity", "info"),
-                }
-                for r in alert_rows
-            ]
-            argo_rows = _query_prom_instant("argocd_app_info") or []
-            argocd_apps = sorted(
-                [
-                    {
-                        "name": (r.get("metric") or {}).get("name", "unknown"),
-                        "sync_status": (r.get("metric") or {}).get("sync_status", "Unknown"),
-                        "health_status": (r.get("metric") or {}).get("health_status", "Unknown"),
-                        "dest_namespace": (r.get("metric") or {}).get("dest_namespace", ""),
-                    }
-                    for r in argo_rows
-                ],
-                key=lambda x: x["name"],
-            )
-            return {
-                "available": True,
-                "checked_at": cp.iso(None),
-                "cpu_pct": _scalar(cpu_q),
-                "memory_pct": _scalar(mem_q),
-                "targets_up": int(_scalar("count(up == 1)") or 0),
-                "targets_down": int(_scalar("count(up == 0) or vector(0)") or 0),
-                "firing_alerts": firing,
-                "argocd_apps": argocd_apps,
-                "cpu_series": _query_prom_range(cpu_q, minutes=60, step=300),
-                "memory_series": _query_prom_range(mem_q, minutes=60, step=300),
-            }
-        except Exception as exc:
-            return {"available": False, "reason": str(exc)}
-
-    def _fetch_live_compliance():
-        if not prom_base:
-            return {"available": False, "reason": "prometheus_url not configured", "frameworks": {}, "controls": {}, "checks": {}}
-        try:
-            pass_rows = _query_prom_instant("swirl_cloud_compliance_framework_passing_ratio")
-            proof_rows = _query_prom_instant("swirl_cloud_compliance_framework_proof_ratio")
-            ctrl_rows = _query_prom_instant("swirl_cloud_compliance_control_status")
-            chk_rows = _query_prom_instant("swirl_cloud_compliance_check_status")
-            frameworks = {}
-            for r in pass_rows or []:
-                fw = (r.get("metric") or {}).get("framework")
-                if fw:
-                    frameworks.setdefault(fw, {})["passing_ratio"] = round(prom_val(r), 4)
-            for r in proof_rows or []:
-                fw = (r.get("metric") or {}).get("framework")
-                if fw:
-                    frameworks.setdefault(fw, {})["proof_ratio"] = round(prom_val(r), 4)
-            controls = {}
-            for r in ctrl_rows or []:
-                cid = (r.get("metric") or {}).get("control")
-                if cid:
-                    controls[cid] = int(prom_val(r))
-            checks = {}
-            for r in chk_rows or []:
-                m = r.get("metric") or {}
-                cid, chk = m.get("control"), m.get("check")
-                if cid and chk:
-                    checks[f"{cid}:{chk}"] = int(prom_val(r))
-            return {
-                "available": True,
-                "checked_at": cp.iso(None),
-                "frameworks": frameworks,
-                "controls": controls,
-                "checks": checks,
-            }
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "frameworks": {}, "controls": {}, "checks": {}}
-
-    def _bundle_search_dirs():
-        return (docs_root, Path(plane.catalog_path).parent)
-
-    def _load_bundle_json(json_name, fallback_yaml_rel=None):
-        loaded = _load_compressed_json(json_name, _bundle_search_dirs(), exts=(".gz", ""))
-        if loaded is not None:
-            return loaded
-        if fallback_yaml_rel:
-            fb = ROOT / fallback_yaml_rel
-            if fb.is_file():
-                try:
-                    import yaml as _yaml  # noqa: PLC0415
-                    return _yaml.safe_load(fb.read_text(encoding="utf-8"))
-                except ImportError:
-                    pass
-        return {}
-
-    def _load_help_docs():
-        loaded = _load_compressed_json("help-docs.json", _bundle_search_dirs(), exts=(".xz", ".gz", ""))
-        if loaded is not None:
-            return loaded
-        if (ROOT / "help/sections.yaml").is_file():
-            try:
-                s = importlib.util.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
-                m = importlib.util.module_from_spec(s)
-                s.loader.exec_module(m)
-                return m.compile_help_docs(ROOT)
-            except Exception:
-                return {"sections": [], "articles": []}
-        return {"sections": [], "articles": []}
-
-    def _load_module_catalog():
-        loaded = _load_compressed_json("module-catalog.json", _bundle_search_dirs(), exts=(".gz", ""))
-        if loaded is not None:
-            return loaded
-        if (ROOT / "scripts/lib/module_catalog.py").is_file():
-            try:
-                s = importlib.util.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
-                m = importlib.util.module_from_spec(s)
-                s.loader.exec_module(m)
-                return m.compile_module_catalog(ROOT)
-            except Exception:
-                return {"modules": [], "summary": {}}
-        return {"modules": [], "summary": {}}
+    bundle_dirs = (docs_root, Path(plane.catalog_path).parent)
+    query_prom_instant = functools.partial(_query_prom_instant, prom_base)
+    fetch_cluster_observability = functools.partial(_fetch_cluster_observability, prom_base)
+    fetch_live_compliance = functools.partial(_fetch_live_compliance, prom_base)
+    load_bundle_json = functools.partial(_load_bundle_json, bundle_dirs)
+    load_help_docs = functools.partial(_load_help_docs, bundle_dirs)
+    load_module_catalog = functools.partial(_load_module_catalog, bundle_dirs)
 
     api_started_at = time.time()
     api_stats_lock = threading.Lock()
@@ -441,15 +435,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         api_started_at=api_started_at,
         api_stats=api_stats,
         api_stats_lock=api_stats_lock,
-        query_prom_instant=_query_prom_instant,
-        fetch_live_compliance=_fetch_live_compliance,
-        load_bundle_json=_load_bundle_json,
-        load_module_catalog=_load_module_catalog,
+        query_prom_instant=query_prom_instant,
+        fetch_live_compliance=fetch_live_compliance,
+        load_bundle_json=load_bundle_json,
+        load_module_catalog=load_module_catalog,
         root_dir=ROOT,
         cloud_bill_quote=cloud_bill_quote,
         import_vmware=import_vmware,
-        fetch_cluster_observability=_fetch_cluster_observability,
-        load_help_docs=_load_help_docs,
+        fetch_cluster_observability=fetch_cluster_observability,
+        load_help_docs=load_help_docs,
         price_history_path=price_history_path,
     )
 
@@ -777,7 +771,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if not tok_meta:
                 return self._send(401, {"error": "Invalid, expired, or revoked Auditor's Room token"})
             if len(parts) == 3 and method == "GET":
-                raw_ctrl = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+                raw_ctrl = load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
                 return self._send(200, {
                     "read_only": True,
                     "org_id": tok_meta["org_id"],
@@ -786,7 +780,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     "expires_at": tok_meta["expires_at"],
                     "frameworks": raw_ctrl.get("frameworks") or {},
                     "controls_count": len(raw_ctrl.get("controls") or []),
-                    "live_compliance": _fetch_live_compliance(),
+                    "live_compliance": fetch_live_compliance(),
                     "qa": auditor_room.list_qa(plane, org_id=tok_meta["org_id"]),
                 })
             if len(parts) == 4 and parts[3] == "questions" and method == "POST":
@@ -812,7 +806,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if path == "/v1/catalog/modules/plan-install" and method == "POST":
                 body = self._read_json()
                 plan = _plan_module_install(
-                    _load_module_catalog(),
+                    load_module_catalog(),
                     str(body.get("module") or "").strip(),
                     installed=_strict_str_set(body, "installed", []),
                     available_ram_mib=_strict_int(body, "available_ram_mib", 8192),
@@ -822,7 +816,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if path == "/v1/catalog/modules/plan-uninstall" and method == "POST":
                 body = self._read_json()
                 plan = _plan_module_uninstall(
-                    _load_module_catalog(),
+                    load_module_catalog(),
                     str(body.get("module") or "").strip(),
                     installed=_strict_str_set(body, "installed", []),
                     data_retention=str(body.get("data_retention") or "").strip(),
