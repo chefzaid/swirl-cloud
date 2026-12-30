@@ -297,6 +297,36 @@ def _validate_contract_custom_domains(raw_custom, environments, env_meta):
     return custom_domains
 
 
+_ENV_VAR_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]*")
+
+
+def _validate_contract_replicas(raw_replicas, environments):
+    if isinstance(raw_replicas, bool):
+        raise AppContractError("replicas must be an integer or {env: count} mapping, not boolean")
+    if isinstance(raw_replicas, int):
+        replicas = {env: raw_replicas for env in environments}
+    elif isinstance(raw_replicas, dict):
+        replicas = {env: _strict_int(raw_replicas.get(env, 1), f"replicas.{env}") for env in environments}
+    else:
+        raise AppContractError("replicas must be an integer or {env: count} mapping")
+    for env, count in replicas.items():
+        if count < 1 or count > 50:
+            raise AppContractError(f"Replica count for {env} must be between 1 and 50")
+    return replicas
+
+
+def _validate_contract_env_vars(raw_env):
+    env_vars = {}
+    for k, v in (raw_env or {}).items():
+        ks = str(k)
+        if not _ENV_VAR_NAME_RE.fullmatch(ks):
+            raise AppContractError(f"Invalid environment variable name {ks!r}")
+        if any(tok in ks for tok in ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY")):
+            raise AppContractError(f"Plaintext secret-like env var {ks!r} is forbidden in swirl-app contract; store in Vault")
+        env_vars[ks] = str(v)
+    return env_vars
+
+
 def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
     """Validate and normalize a single-file app contract."""
     if contract.get("schemaVersion", 1) != 1:
@@ -320,19 +350,7 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
         raise AppContractError(f"Invalid healthPath {health_path!r}")
 
     environments, env_meta = _validate_contract_environments(contract, topology)
-
-    raw_replicas = contract.get("replicas", 1)
-    if isinstance(raw_replicas, bool):
-        raise AppContractError("replicas must be an integer or {env: count} mapping, not boolean")
-    if isinstance(raw_replicas, int):
-        replicas = {env: raw_replicas for env in environments}
-    elif isinstance(raw_replicas, dict):
-        replicas = {env: _strict_int(raw_replicas.get(env, 1), f"replicas.{env}") for env in environments}
-    else:
-        raise AppContractError("replicas must be an integer or {env: count} mapping")
-    for env, count in replicas.items():
-        if count < 1 or count > 50:
-            raise AppContractError(f"Replica count for {env} must be between 1 and 50")
+    replicas = _validate_contract_replicas(contract.get("replicas", 1), environments)
 
     data_services = list(contract.get("data") or [])
     for svc in data_services:
@@ -353,14 +371,7 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
             if not K8S_QUANTITY_RE.fullmatch(rv):
                 raise AppContractError(f"Invalid Kubernetes quantity {rv!r} for resources.{scope}.{rk}")
 
-    env_vars = {}
-    for k, v in (contract.get("env") or {}).items():
-        ks = str(k)
-        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", ks):
-            raise AppContractError(f"Invalid environment variable name {ks!r}")
-        if any(tok in ks for tok in ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY")):
-            raise AppContractError(f"Plaintext secret-like env var {ks!r} is forbidden in swirl-app contract; store in Vault")
-        env_vars[ks] = str(v)
+    env_vars = _validate_contract_env_vars(contract.get("env"))
 
     return {
         "schemaVersion": 1, "name": name, "image": image, "digestPinned": bool(DIGEST_RE.search(image)),
