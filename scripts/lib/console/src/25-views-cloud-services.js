@@ -816,10 +816,7 @@ async function renderDocs(container) {
   container.appendChild(el("div", { class: "docs-layout" }, listCard, readerCard));
 }
 
-async function renderAppsMarketplace(container) {
-  container.appendChild(pageHeader(t("navApps"), t("appsDesc"), "resources", []));
-
-  // Extensible SwirlCatalogPackage Registry & Project Installs (Cozystack cozypkg parity)
+function _renderMarketplacePackagesCard(container) {
   const pkgSlot = cardMb(cardHeader("Extensible Service Packages (SwirlCatalogPackage)", null, cellPill("Digest-Pinned · SPDX Validated", "ok")));
   const pkgBody = cardSub("Loading catalog packages & project releases…");
   pkgSlot.appendChild(pkgBody);
@@ -837,40 +834,35 @@ async function renderAppsMarketplace(container) {
         cellPill(`${pkgs.length} Registered Package(s)`),
         cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
         btnSm("+ Register Package", () => {
-            const slugIn = el("input", { type: "text", placeholder: "qdrant-vector" });
-            const nameIn = el("input", { type: "text", placeholder: "Qdrant Vector Engine" });
-            const verIn = el("input", { type: "text", value: "1.13.0" });
-            const srcIn = el("input", { type: "text", placeholder: "oci://ghcr.io/qdrant/charts/qdrant" });
-            const imgIn = el("input", { type: "text", placeholder: "docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>" });
-            const licIn = el("input", { type: "text", value: "Apache-2.0" });
-            const pErr = el("div");
-            openModal("Register SwirlCatalogPackage", el("div", null,
-              pErr,
-              formRow(formField("Slug", slugIn), formField("Display Name", nameIn)),
-              formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
-              formField("Helm/OCI Source Reference", srcIn),
-              formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
-            ), [
-              btn(t("cancel"), closeModal),
-              btn("Register", async () => {
-                  pErr.textContent = "";
-                  try {
-                    await apiRequest("POST", "/catalog/packages", {
-                      slug: slugIn.value.trim(),
-                      displayName: nameIn.value.trim(),
-                      version: verIn.value.trim(),
-                      spdxLicence: licIn.value.trim(),
-                      sourceType: "helm",
-                      sourceRef: srcIn.value.trim(),
-                      images: [imgIn.value.trim()],
-                    });
-                    closeModal();
-                    toast(`Registered package ${slugIn.value.trim()}`, "ok");
-                    await loadCatalogPackages();
-                  } catch (err) { pErr.appendChild(renderActionableError(err)); }
-                }, "btn btn-primary"),
-            ]);
-          }, "btn btn-sm btn-primary"),
+          const slugIn = el("input", { type: "text", placeholder: "qdrant-vector" });
+          const nameIn = el("input", { type: "text", placeholder: "Qdrant Vector Engine" });
+          const verIn = el("input", { type: "text", value: "1.13.0" });
+          const srcIn = el("input", { type: "text", placeholder: "oci://ghcr.io/qdrant/charts/qdrant" });
+          const imgIn = el("input", { type: "text", placeholder: "docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>" });
+          const licIn = el("input", { type: "text", value: "Apache-2.0" });
+          const pErr = el("div");
+          openModal("Register SwirlCatalogPackage", el("div", null,
+            pErr,
+            formRow(formField("Slug", slugIn), formField("Display Name", nameIn)),
+            formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
+            formField("Helm/OCI Source Reference", srcIn),
+            formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
+          ), [
+            btn(t("cancel"), closeModal),
+            btn("Register", async () => {
+              pErr.textContent = "";
+              try {
+                await apiRequest("POST", "/catalog/packages", {
+                  slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(),
+                  spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()],
+                });
+                closeModal();
+                toast(`Registered package ${slugIn.value.trim()}`, "ok");
+                await loadCatalogPackages();
+              } catch (err) { pErr.appendChild(renderActionableError(err)); }
+            }, "btn btn-primary"),
+          ]);
+        }, "btn btn-sm btn-primary"),
       ));
       if (pkgs.length) {
         pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
@@ -878,12 +870,12 @@ async function renderAppsMarketplace(container) {
           cellPill(p.spdx_licence || p.spdxLicence || "OSI", "ok"),
           el("span", { class: "mono", style: "font-size:11.5px", text: `${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}` }),
           btnSm("Install", async () => {
-              try {
-                await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug });
-                toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok");
-                await loadCatalogPackages();
-              } catch (err) { toast(String(err.message || err), "err"); }
-            }, "btn btn-sm btn-primary"),
+            try {
+              await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug });
+              toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok");
+              await loadCatalogPackages();
+            } catch (err) { toast(String(err.message || err), "err"); }
+          }, "btn btn-sm btn-primary"),
         ])));
       }
       if (installs.length) {
@@ -893,51 +885,344 @@ async function renderAppsMarketplace(container) {
             cellMono(ins.package_slug || ins.slug || ""),
             statusPill(ins.status || "installed"),
             btn("Uninstall", async () => {
-                try {
-                  await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`);
-                  toast(`Uninstalled ${ins.release_name}`, "ok");
-                  await loadCatalogPackages();
-                } catch (err) { toast(String(err.message || err), "err"); }
-              }, "btn btn-sm btn-danger"),
+              try {
+                await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`);
+                toast(`Uninstalled ${ins.release_name}`, "ok");
+                await loadCatalogPackages();
+              } catch (err) { toast(String(err.message || err), "err"); }
+            }, "btn btn-sm btn-danger"),
           ])),
         ));
       }
-    } catch (_e) {
-      pkgBody.textContent = "Catalog package API unavailable.";
-    }
+    } catch (_e) { pkgBody.textContent = "Catalog package API unavailable."; }
   }
   loadCatalogPackages();
-  container.appendChild(cardBox(cardHeader("Import Existing App (Docker Compose / Heroku Procfile / app.json -> swirl-app.yaml)", null, cellPill("Auto-Maps Add-Ons & Vault Secrets")), (() => {
-      const wrap = el("div");
-      const fmtSel = el("select", null,
-        optEl("compose", "docker-compose.yml"),
-        optEl("procfile", "Heroku / Scalingo Procfile"),
-        optEl("app-json", "Heroku app.json"),
-      );
-      const nameIn = el("input", { type: "text", value: "migrated-shop" });
-      const srcIn = el("textarea", { rows: "5" });
-      srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
-      const out = el("div");
-      wrap.appendChild(formRow(formField("Source Format", fmtSel), formField("Target App Name", nameIn)));
-      wrap.appendChild(el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Paste Source Manifest" }), srcIn));
-      wrap.appendChild(btnSm("Convert to swirl-app.yaml & Vault Secret Checklist", async () => {
-          out.textContent = "";
-          try {
-            const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
-            out.appendChild(el("div", { style: "margin-top:10px" },
-              el("div", { class: "page-actions", style: "margin-bottom:8px" },
-                cellPill(`Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}`, "ok"),
-                cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy swirl-app.yaml", onclick: () => copyText(r.swirl_app_yaml, "swirl-app.yaml") }),
-              ),
-              codeBox(r.swirl_app_yaml),
-            ));
-            toast("Converted manifest to swirl-app.yaml", "ok");
-          } catch (e) { out.appendChild(renderActionableError(e)); }
-        }, "btn btn-sm btn-primary"));
-      wrap.appendChild(out);
-      return wrap;
-    })()));
+}
+
+function _renderMarketplaceImportCard(container) {
+  const wrap = el("div");
+  const fmtSel = el("select", null, optEl("compose", "docker-compose.yml"), optEl("procfile", "Heroku / Scalingo Procfile"), optEl("app-json", "Heroku app.json"));
+  const nameIn = el("input", { type: "text", value: "migrated-shop" });
+  const srcIn = el("textarea", { rows: "5" });
+  srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
+  const out = el("div");
+  wrap.appendChild(formRow(formField("Source Format", fmtSel), formField("Target App Name", nameIn)));
+  wrap.appendChild(el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Paste Source Manifest" }), srcIn));
+  wrap.appendChild(btnSm("Convert to swirl-app.yaml & Vault Secret Checklist", async () => {
+    out.textContent = "";
+    try {
+      const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
+      out.appendChild(el("div", { style: "margin-top:10px" },
+        el("div", { class: "page-actions", style: "margin-bottom:8px" },
+          cellPill(`Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}`, "ok"),
+          cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"),
+          btnSm("Copy swirl-app.yaml", () => copyText(r.swirl_app_yaml, "swirl-app.yaml")),
+        ),
+        codeBox(r.swirl_app_yaml),
+      ));
+      toast("Converted manifest to swirl-app.yaml", "ok");
+    } catch (e) { out.appendChild(renderActionableError(e)); }
+  }, "btn btn-sm btn-primary"));
+  wrap.appendChild(out);
+  container.appendChild(cardBox(cardHeader("Import Existing App (Docker Compose / Heroku Procfile / app.json -> swirl-app.yaml)", null, cellPill("Auto-Maps Add-Ons & Vault Secrets")), wrap));
+}
+
+function _renderMarketplaceContractStudio(slot, rtData) {
+  const runtimes = rtData.runtimes || {};
+  const rtKeys = Object.keys(runtimes);
+  const appNameIn = el("input", { type: "text", value: "orders-api", placeholder: "my-service" });
+  const repoIn = el("input", { type: "text", value: "https://gitlab.example.com/team/orders-api.git" });
+  const rtSel = el("select", null, ...rtKeys.map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
+  const verSel = el("select");
+  const portIn = el("input", { type: "number", value: "8080" });
+  const healthIn = el("input", { type: "text", value: "/healthz" });
+  const addonChecks = {};
+  ["postgres", "valkey", "s3", "keycloak-sso"].forEach((a) => {
+    addonChecks[a] = el("input", { type: "checkbox", checked: a === "postgres" || a === "keycloak-sso" });
+  });
+  function syncRuntimeVersions() {
+    const rt = runtimes[rtSel.value] || {};
+    verSel.textContent = "";
+    Object.entries(rt.versions || {}).forEach(([v, meta]) => {
+      const opt = optEl(v, `${v} (EOL ${meta.eolDate || "n/a"})`);
+      if (v === String(rt.defaultVersion)) opt.selected = true;
+      verSel.appendChild(opt);
+    });
+    if (rt.defaultPort) portIn.value = String(rt.defaultPort);
+    if (rt.defaultHealthPath) healthIn.value = String(rt.defaultHealthPath);
+  }
+  rtSel.addEventListener("change", syncRuntimeVersions);
+  syncRuntimeVersions();
+
+  const previewSlot = el("div");
+  slot.appendChild(cardBox(
+    cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."),
+    formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)),
+    formRow(formField("Runtime", rtSel), formField("Version (EOL checked)", verSel), formField("HTTP Port", portIn), formField("Health Path", healthIn)),
+    el("div", { class: "check-row", style: "margin-bottom:12px" },
+      el("span", { style: "font-size:12px;font-weight:600;color:var(--text-soft)", text: "Attach Add-Ons:" }),
+      ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
+    ),
+    pageActions(btn("Generate swirl-app.yaml & CI Include", async () => {
+      previewSlot.textContent = "";
+      try {
+        const selectedAddons = Object.entries(addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k);
+        const res = await apiRequest("POST", "/apps/preview-contract", {
+          name: appNameIn.value.trim(), repository: repoIn.value.trim(), runtime: rtSel.value,
+          version: verSel.value, port: Number(portIn.value), health_path: healthIn.value.trim(), addons: selectedAddons,
+        });
+        previewSlot.appendChild(el("div", { class: `callout ${res.eol_status === "eol" ? "err" : "ok"}`, style: "margin-top:12px" },
+          el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
+        ));
+        if (state.me && state.me.live_gitlab) {
+          const glProjSel = el("select", { style: "max-width:300px" }, optEl("", "Loading GitLab projects…"));
+          apiGet("/v1/live/gitlab/projects").then((gp) => {
+            glProjSel.textContent = "";
+            (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
+          }).catch(() => {});
+          previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
+            el("div", null, cellStrong("Live GitLab Onboarding MR"), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
+            el("div", { class: "check-row" }, glProjSel, btnSm("Open GitLab MR", async () => {
+              try {
+                const mr = await apiRequest("POST", "/v1/live/gitlab/onboard-mr", {
+                  project: glProjSel.value, app_name: appNameIn.value.trim(), swirl_app_yaml: res.swirl_app_yaml, gitlab_ci_yaml: res.gitlab_ci_yaml,
+                });
+                toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+                openModal(`GitLab Onboarding MR !${mr.iid} Opened`, el("div", null,
+                  callout(`Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.`, "ok"),
+                  codeBox(mr.webUrl),
+                ), [btnSm("Copy MR URL", () => copyText(mr.webUrl, "MR URL")), btn(t("close"), closeModal)]);
+              } catch (e) { toast(e.message, "err"); }
+            }, "btn btn-sm btn-primary")),
+          ));
+        }
+        previewSlot.appendChild(el("div", { class: "grid-2" },
+          el("div", null, el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
+          el("div", null, el("div", { class: "code-header" }, cellStrong(".gitlab-ci.yml"), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))), codeBox(res.gitlab_ci_yaml)),
+        ));
+      } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary")),
+    previewSlot,
+  ));
+}
+
+function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addonData) {
+  const mktApps = mktData.apps || [];
+  const mktSearchIn = el("input", { type: "search", placeholder: "Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", style: "max-width:340px" });
+  const mktGridSlot = el("div");
+  function paintMarketplaceGrid() {
+    mktGridSlot.textContent = "";
+    const q = mktSearchIn.value.trim().toLowerCase();
+    const visible = mktApps.filter((a) => !q || `${a.name} ${a.category} ${a.licence} ${a.desc}`.toLowerCase().includes(q));
+    mktGridSlot.appendChild(el("div", { class: "grid-3" }, visible.map((a) =>
+      el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
+        el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(a.name), cellPill(a.licence, "ok")),
+        el("div", { class: "page-actions", style: "margin-bottom:6px" }, cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
+        el("div", { class: "choice-desc", text: a.desc }),
+        el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
+        el("button", {
+          class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: "1-Click Signed Install Plan",
+          onclick: async () => {
+            try {
+              const plan = await apiRequest("POST", `${scopeBase()}/marketplace/install-plan`, { app_id: a.id, release_name: `${a.id}-${state.project}`.slice(0, 48) });
+              openModal(`Signed Marketplace Install — ${a.name}`, el("div", null,
+                el("div", { class: "page-actions", style: "margin-bottom:10px" }, cellPill(`Namespace: ${plan.namespace}`, "ok"), cellPill(`${plan.resources.length} PSS-restricted resources`)),
+                el("div", { class: "callout info", style: "margin-bottom:10px" }, el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }), el("div", { text: `${plan.upgrade_policy} ${plan.uninstall_policy}` })),
+                renderCodeBox(plan.yaml, "yaml"),
+              ), [
+                btnSm("Copy Install YAML", () => copyText(plan.yaml, `${a.name} install YAML`), "btn btn-sm btn-primary"),
+                btnSm("Download YAML", () => downloadFile(`${plan.release_name}-install.yaml`, plan.yaml, "text/yaml")),
+                btn(t("close"), closeModal),
+              ]);
+            } catch (e) { toast(e.message, "err"); }
+          },
+        }),
+      )
+    )));
+  }
+  mktSearchIn.addEventListener("input", paintMarketplaceGrid);
+  paintMarketplaceGrid();
+  slot.appendChild(cardBox(cardHeader(`One-Click Sovereign Application & Module Marketplace (${mktApps.length})`, "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades.", mktSearchIn), mktGridSlot));
+
+  const platMods = modData.modules || [];
+  const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
+  const modCatSel = el("select", { style: "max-width:170px" }, optEl("", `All Categories (${platMods.length})`), ...modCategories.map((c) => optEl(c, c)));
+  const modSearchIn = el("input", { type: "search", placeholder: "Filter modules, SPDX, toggle…", style: "max-width:240px" });
+  const modGridSlot = el("div");
+  function paintPlatformModules() {
+    modGridSlot.textContent = "";
+    const cat = modCatSel.value;
+    const q = modSearchIn.value.trim().toLowerCase();
+    const filtered = platMods.filter((m) => (!cat || m.category === cat) && (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)));
+    if (!filtered.length) { modGridSlot.appendChild(cardSub("No platform modules match your filter.")); return; }
+    modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) =>
+      el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
+        el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
+        el("div", { class: "page-actions", style: "margin-bottom:6px" },
+          (() => {
+            const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
+            return (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted");
+          })(),
+          cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
+        ),
+        el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),
+        el("div", { class: "choice-desc", style: "margin-top:3px", text: `Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}` }),
+        el("div", { class: "page-actions", style: "margin-top:10px" },
+          btnSm("Plan Install", async () => {
+            try {
+              const res = await apiRequest("POST", "/catalog/modules/plan-install", { module: m.slug, installed: ["postgresql"], available_ram_mib: 8192 });
+              const p = res.plan;
+              const modalBtns = [btnSm("Copy Helm Command", () => copyText(p.helmCommand, `${m.slug} Helm command`))];
+              if (state.me && state.me.live_gitlab && m.valuesToggle) {
+                modalBtns.push(btnSm("Open Live GitOps MR", async () => {
+                  try {
+                    const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", { module: m.slug, values_toggle: m.valuesToggle, enabled: true });
+                    closeModal();
+                    toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
+                    openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, el("div", null, callout(`Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.`, "ok"), codeBox(mr.webUrl)), [
+                      btnSm("Copy MR URL", () => copyText(mr.webUrl, "GitOps MR URL")), btn(t("close"), closeModal),
+                    ]);
+                  } catch (e) { toast(e.message, "err"); }
+                }, "btn btn-sm btn-primary"));
+              }
+              modalBtns.push(btn(t("close"), closeModal));
+              openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
+                el("div", { class: "page-actions", style: "margin-bottom:10px" },
+                  cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"),
+                  cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`),
+                ),
+                renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
+              ), modalBtns);
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-primary btn-sm"),
+          btnSm("Plan Uninstall", () => {
+            const retSel = el("select", null, optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"), optEl("retain-pvc", "retain-pvc (Keep data volumes)"), optEl("purge-immediately", "purge-immediately (Type slug to confirm)"));
+            const confIn = el("input", { type: "text", placeholder: `Confirm ${m.slug} for purge-immediately` });
+            const outSlot = el("div", { style: "margin-top:10px" });
+            openModal(`Safe Module Uninstall — ${m.name}`, el("div", null, formField("Data Retention Policy", retSel), formField("Confirmation Slug (purge-immediately only)", confIn), outSlot), [
+              btnSm("Validate Uninstall Plan", async () => {
+                outSlot.textContent = "";
+                try {
+                  const r = await apiRequest("POST", "/catalog/modules/plan-uninstall", { module: m.slug, installed: [m.slug], data_retention: retSel.value, confirm_slug: confIn.value.trim() });
+                  outSlot.appendChild(renderCodeBox(JSON.stringify(r.plan, null, 2), "json"));
+                } catch (e) { outSlot.appendChild(renderActionableError(e)); }
+              }, "btn btn-danger btn-sm"),
+              btn(t("close"), closeModal),
+            ]);
+          }),
+        ),
+      )
+    )));
+  }
+  modCatSel.addEventListener("change", paintPlatformModules);
+  modSearchIn.addEventListener("input", paintPlatformModules);
+  paintPlatformModules();
+  slot.appendChild(cardBox(cardHeader(`Platform Capability Catalog (${platMods.length} Sovereign Modules)`, `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).`, pageActions(modCatSel, modSearchIn)), modGridSlot));
+
+  const addons = addonData.addons || [];
+  slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
+    el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
+      el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(a.displayName || a.name), cellPill(a.licence || "OSS")),
+      el("div", { class: "page-actions", style: "margin-bottom:8px" }, statusPill(a.status || "active"), cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted")),
+      el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
+      el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
+      a.catalogCategory ? el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: `Provision ${a.name} in ${state.project}`, onclick: () => openCreateView(a.catalogCategory) }) : null,
+    )
+  ))));
+}
+
+function _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData) {
+  const depAppIn = el("input", { type: "text", value: "orders-api", placeholder: "app-name" });
+  const depEnvSel = el("select", null, optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
+  const depShaIn = el("input", { type: "text", value: "a91f4c2", placeholder: "git SHA" });
+  const depTblSlot = el("div");
+  const depErr = el("div");
+  function paintDeployments(rows) {
+    depTblSlot.textContent = "";
+    if (!rows.length) { depTblSlot.appendChild(cardSub("No signed deployment revisions recorded in this project yet.")); return; }
+    depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => [
+      cellMono(`${d.app_name} (${d.env})`), `#${d.revision}`, cellMono(d.git_sha),
+      statusPill(d.trivy_status), statusPill(d.argocd_sync), statusPill(d.state),
+      pageActions(
+        btnSm("Rollback", async () => { try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/rollback`, {}); toast(`Rolled back ${d.app_name} to rev #${d.revision}`, "ok"); paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []); } catch (e) { toast(e.message, "err"); } }),
+        btnSm("Restart", async () => { try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: "restart" }); toast(`Restarted ${d.app_name}`, "ok"); paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []); } catch (e) { toast(e.message, "err"); } }),
+        d.env !== "prod" ? btnSm(d.state === "sleeping" ? "Wake" : "Sleep", async () => { try { const act = d.state === "sleeping" ? "wake" : "sleep"; await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: act }); toast(`${act}: ${d.app_name}`, "ok"); paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []); } catch (e) { toast(e.message, "err"); } }) : null,
+      ),
+    ])));
+  }
+  paintDeployments(depData.items || []);
+  const waveOut = el("div");
+  slot.appendChild(cardBox(cardHeader("Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG", "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves.", btnSm("Plan Staged Sync-Wave DAG", async () => {
+    waveOut.textContent = "";
+    try {
+      const w = await apiRequest("POST", `${scopeBase()}/deployments/plan-waves`, {
+        services: [{ name: "postgres", stage: "data" }, { name: "db-migrate", stage: "jobs", depends_on: ["postgres"] }, { name: "orders-api", stage: "backends", depends_on: ["db-migrate"] }, { name: "web-ui", stage: "frontends", depends_on: ["orders-api"] }],
+      });
+      waveOut.appendChild(renderCodeBox(JSON.stringify(w.plan, null, 2), "json"));
+    } catch (e) { waveOut.appendChild(renderActionableError(e)); }
+  })), depErr, formRow(formField("App", depAppIn), formField("Environment", depEnvSel), formField("Git SHA", depShaIn), el("div", { class: "field", style: "justify-content:flex-end" }, btnSm("Record Signed Release", async () => {
+    depErr.textContent = "";
+    try {
+      await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() });
+      toast("Signed deployment revision recorded", "ok");
+      paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []);
+    } catch (e) { depErr.appendChild(renderActionableError(e)); }
+  }, "btn btn-primary btn-sm"))), depTblSlot, waveOut));
+
+  const prvAppIn = el("input", { type: "text", value: "web-ui" });
+  const prvMrIn = el("input", { type: "number", value: "42", min: "1" });
+  const prvBrIn = el("input", { type: "text", value: "feat/checkout-v2" });
+  const prvTtlIn = el("input", { type: "number", value: "48", min: "1", max: "168" });
+  const prvTblSlot = el("div");
+  function paintPreviews(rows) {
+    prvTblSlot.textContent = "";
+    if (!rows.length) { prvTblSlot.appendChild(cardSub("No active ephemeral MR previews.")); return; }
+    prvTblSlot.appendChild(buildTable(["MR", "App / Branch", "Preview URL (Staff OIDC)", "Expires", "Action"], rows.map((p) => [
+      cellPill(`!${p.mr_number}`), `${p.app_name} · ${p.branch}`, cellMono(p.preview_url), formatDate(p.expires_at),
+      btn("Destroy", async () => {
+        try { await apiRequest("DELETE", `${scopeBase()}/previews/${encodeURIComponent(p.id)}`); toast(`Destroyed MR !${p.mr_number} preview`, "warn"); paintPreviews((await apiGet(`${scopeBase()}/previews`)).items || []); } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ])));
+  }
+  paintPreviews(prvData.items || []);
+  slot.appendChild(cardBox(cardHeader("Ephemeral MR Previews (Auto-Expiring)", null, cellPill("Max 168h TTL · Auto-Cleanup", "ok")), formRow(formField("App", prvAppIn), formField("MR #", prvMrIn), formField("Branch", prvBrIn), formField("TTL (hours)", prvTtlIn), el("div", { class: "field", style: "justify-content:flex-end" }, btnSm("+ Launch MR Preview", async () => {
+    try {
+      await apiRequest("POST", `${scopeBase()}/previews`, { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value), branch: prvBrIn.value.trim(), ttl_hours: Number(prvTtlIn.value) || 48 });
+      toast(`Launched MR !${prvMrIn.value} preview`, "ok");
+      paintPreviews((await apiGet(`${scopeBase()}/previews`)).items || []);
+    } catch (e) { toast(e.message, "err"); }
+  }, "btn btn-primary btn-sm"))), prvTblSlot));
+
+  if (state.me && state.me.live_k8s) {
+    const livePrvSlot = cardSub(t("loading"));
+    const loadLivePreviews = async () => {
+      try {
+        const rows = (await apiGet("/v1/live/previews")).previews || [];
+        livePrvSlot.textContent = "";
+        livePrvSlot.appendChild(rows.length ? buildTable(["Namespace", "App", "MR", "Phase", "Expires", "Action"], rows.map((p) => [
+          cellMono(p.namespace), p.app || "—", p.mrNumber ? `!${p.mrNumber}` : "—",
+          cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"), formatDate(p.expiresAt),
+          btn("Delete Live Namespace", async () => {
+            try { await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`); toast(`Deleted live preview namespace ${p.namespace}`, "warn"); loadLivePreviews(); } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-danger"),
+        ])) : cardSub("No live K3s preview-* namespaces active."));
+      } catch (e) { livePrvSlot.textContent = ""; livePrvSlot.appendChild(renderActionableError(e)); }
+    };
+    slot.appendChild(cardBox(cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
+      try {
+        const res = await apiRequest("POST", "/v1/live/previews", { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value) || 1, ttl_hours: Number(prvTtlIn.value) || 48 });
+        toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
+        loadLivePreviews();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"))), livePrvSlot));
+    loadLivePreviews();
+  }
+}
+
+async function renderAppsMarketplace(container) {
+  container.appendChild(pageHeader(t("navApps"), t("appsDesc"), "resources", []));
+  _renderMarketplacePackagesCard(container);
+  _renderMarketplaceImportCard(container);
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
@@ -951,440 +1236,9 @@ async function renderAppsMarketplace(container) {
       apiGet(`${scopeBase()}/previews`).catch(() => ({ items: [] })),
     ]);
     slot.textContent = "";
-    const runtimes = rtData.runtimes || {};
-    const rtKeys = Object.keys(runtimes);
-
-    // Part 1: One-click <30-line swirl-app.yaml Contract Studio
-    const appNameIn = el("input", { type: "text", value: "orders-api", placeholder: "my-service" });
-    const repoIn = el("input", { type: "text", value: "https://gitlab.example.com/team/orders-api.git" });
-    const rtSel = el("select", null, ...rtKeys.map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
-    const verSel = el("select");
-    const portIn = el("input", { type: "number", value: "8080" });
-    const healthIn = el("input", { type: "text", value: "/healthz" });
-    const addonChecks = {};
-    ["postgres", "valkey", "s3", "keycloak-sso"].forEach((a) => {
-      addonChecks[a] = el("input", { type: "checkbox", checked: a === "postgres" || a === "keycloak-sso" });
-    });
-
-    function syncRuntimeVersions() {
-      const rt = runtimes[rtSel.value] || {};
-      verSel.textContent = "";
-      Object.entries(rt.versions || {}).forEach(([v, meta]) => {
-        const opt = optEl(v, `${v} (EOL ${meta.eolDate || "n/a"})`);
-        if (v === String(rt.defaultVersion)) opt.selected = true;
-        verSel.appendChild(opt);
-      });
-      if (rt.defaultPort) portIn.value = String(rt.defaultPort);
-      if (rt.defaultHealthPath) healthIn.value = String(rt.defaultHealthPath);
-    }
-    rtSel.addEventListener("change", syncRuntimeVersions);
-    syncRuntimeVersions();
-
-    const previewSlot = el("div");
-    const studioCard = cardBox(cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."), formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)), formRow(formField("Runtime", rtSel), formField("Version (EOL checked)", verSel), formField("HTTP Port", portIn), formField("Health Path", healthIn)), el("div", { class: "check-row", style: "margin-bottom:12px" },
-        el("span", { style: "font-size:12px;font-weight:600;color:var(--text-soft)", text: "Attach Add-Ons:" }),
-        ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
-      ), pageActions(btn("Generate swirl-app.yaml & CI Include", async () => {
-            previewSlot.textContent = "";
-            try {
-              const selectedAddons = Object.entries(addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k);
-              const res = await apiRequest("POST", "/apps/preview-contract", {
-                name: appNameIn.value.trim(),
-                repository: repoIn.value.trim(),
-                runtime: rtSel.value,
-                version: verSel.value,
-                port: Number(portIn.value),
-                health_path: healthIn.value.trim(),
-                addons: selectedAddons,
-              });
-              previewSlot.appendChild(el("div", { class: `callout ${res.eol_status === "eol" ? "err" : "ok"}`, style: "margin-top:12px" },
-                el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
-              ));
-              if (state.me && state.me.live_gitlab) {
-                const glProjSel = el("select", { style: "max-width:300px" }, optEl("", "Loading GitLab projects…"));
-                apiGet("/v1/live/gitlab/projects").then((gp) => {
-                  glProjSel.textContent = "";
-                  (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
-                }).catch(() => {});
-                previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
-                  el("div", null, cellStrong("Live GitLab Onboarding MR"), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
-                  el("div", { class: "check-row" },
-                    glProjSel,
-                    btnSm("Open GitLab MR", async () => {
-                        try {
-                          const mr = await apiRequest("POST", "/v1/live/gitlab/onboard-mr", {
-                            project: glProjSel.value,
-                            app_name: appNameIn.value.trim(),
-                            swirl_app_yaml: res.swirl_app_yaml,
-                            gitlab_ci_yaml: res.gitlab_ci_yaml,
-                          });
-                          toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-                          openModal(`GitLab Onboarding MR !${mr.iid} Opened`, el("div", null,
-                            callout(`Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.`, "ok"),
-                            codeBox(mr.webUrl),
-                          ), [
-                            el("button", { class: "btn btn-sm", type: "button", text: "Copy MR URL", onclick: () => copyText(mr.webUrl, "MR URL") }),
-                            el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-                          ]);
-                        } catch (e) { toast(e.message, "err"); }
-                      }, "btn btn-sm btn-primary"),
-                  ),
-                ));
-              }
-              previewSlot.appendChild(el("div", { class: "grid-2" },
-                el("div", null,
-                  el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))),
-                  codeBox(res.swirl_app_yaml),
-                ),
-                el("div", null,
-                  el("div", { class: "code-header" }, cellStrong(".gitlab-ci.yml"), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))),
-                  codeBox(res.gitlab_ci_yaml),
-                ),
-              ));
-            } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
-          }, "btn btn-primary")), previewSlot);
-    slot.appendChild(studioCard);
-
-    // Part 2: 1-Click Sovereign Application & Module Marketplace
-    const mktApps = mktData.apps || [];
-    const mktSearchIn = el("input", { type: "search", placeholder: "Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", style: "max-width:340px" });
-    const mktGridSlot = el("div");
-    function paintMarketplaceGrid() {
-      mktGridSlot.textContent = "";
-      const q = mktSearchIn.value.trim().toLowerCase();
-      const visible = mktApps.filter((a) => !q || `${a.name} ${a.category} ${a.licence} ${a.desc}`.toLowerCase().includes(q));
-      mktGridSlot.appendChild(el("div", { class: "grid-3" }, visible.map((a) =>
-        el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-          el("div", { class: "card-header", style: "margin-bottom:6px" },
-            cellStrong(a.name),
-            cellPill(a.licence, "ok"),
-          ),
-          el("div", { class: "page-actions", style: "margin-bottom:6px" },
-            cellPill(a.category),
-            cellPill(`${a.memoryMiB} MiB RAM`, "muted"),
-            cellPill(a.sso, "ok"),
-          ),
-          el("div", { class: "choice-desc", text: a.desc }),
-          el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
-          el("button", {
-            class: "btn btn-primary btn-sm",
-            type: "button",
-            style: "margin-top:10px",
-            text: `1-Click Signed Install Plan`,
-            onclick: async () => {
-              try {
-                const plan = await apiRequest("POST", `${scopeBase()}/marketplace/install-plan`, {
-                  app_id: a.id,
-                  release_name: `${a.id}-${state.project}`.slice(0, 48),
-                });
-                openModal(`Signed Marketplace Install — ${a.name}`, el("div", null,
-                  el("div", { class: "page-actions", style: "margin-bottom:10px" },
-                    cellPill(`Namespace: ${plan.namespace}`, "ok"),
-                    cellPill(`${plan.resources.length} PSS-restricted resources`),
-                  ),
-                  el("div", { class: "callout info", style: "margin-bottom:10px" },
-                    el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }),
-                    el("div", { text: `${plan.upgrade_policy} ${plan.uninstall_policy}` }),
-                  ),
-                  renderCodeBox(plan.yaml, "yaml"),
-                ), [
-                  btnSm("Copy Install YAML", () => copyText(plan.yaml, `${a.name} install YAML`), "btn btn-sm btn-primary"),
-                  btnSm("Download YAML", () => downloadFile(`${plan.release_name}-install.yaml`, plan.yaml, "text/yaml")),
-                  btn(t("close"), closeModal),
-                ]);
-              } catch (e) { toast(e.message, "err"); }
-            },
-          }),
-        )
-      )));
-    }
-    mktSearchIn.addEventListener("input", paintMarketplaceGrid);
-    paintMarketplaceGrid();
-    slot.appendChild(cardBox(cardHeader(`One-Click Sovereign Application & Module Marketplace (${mktApps.length})`, "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades.", mktSearchIn), mktGridSlot));
-
-    // Part 2b: Unified Platform Capability Catalog (All Opt-In Helm Modules + Dependency & Safe-Uninstall Planner)
-    const platMods = modData.modules || [];
-    const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
-    const modCatSel = el("select", { style: "max-width:170px" },
-      optEl("", `All Categories (${platMods.length})`),
-      ...modCategories.map((c) => optEl(c, c)),
-    );
-    const modSearchIn = el("input", { type: "search", placeholder: "Filter modules, SPDX, toggle…", style: "max-width:240px" });
-    const modGridSlot = el("div");
-    function paintPlatformModules() {
-      modGridSlot.textContent = "";
-      const cat = modCatSel.value;
-      const q = modSearchIn.value.trim().toLowerCase();
-      const filtered = platMods.filter((m) =>
-        (!cat || m.category === cat) &&
-        (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)),
-      );
-      if (!filtered.length) {
-        modGridSlot.appendChild(cardSub("No platform modules match your filter."));
-        return;
-      }
-      modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) =>
-        el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-          el("div", { class: "card-header", style: "margin-bottom:6px" },
-            cellStrong(m.name),
-            cellPill(m.spdxLicence || "OSS"),
-          ),
-          el("div", { class: "page-actions", style: "margin-bottom:6px" },
-            (() => {
-              const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
-              if (st && st.installed) {
-                return cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn");
-              }
-              return cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted");
-            })(),
-            cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
-          ),
-          el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),
-          el("div", { class: "choice-desc", style: "margin-top:3px", text: `Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}` }),
-          el("div", { class: "page-actions", style: "margin-top:10px" },
-            el("button", {
-              class: "btn btn-primary btn-sm",
-              type: "button",
-              text: "Plan Install",
-              onclick: async () => {
-                try {
-                  const res = await apiRequest("POST", "/catalog/modules/plan-install", {
-                    module: m.slug,
-                    installed: ["postgresql"],
-                    available_ram_mib: 8192,
-                  });
-                  const p = res.plan;
-                  const modalBtns = [
-                    btnSm("Copy Helm Command", () => copyText(p.helmCommand, `${m.slug} Helm command`)),
-                  ];
-                  if (state.me && state.me.live_gitlab && m.valuesToggle) {
-                    modalBtns.push(btnSm("Open Live GitOps MR", async () => {
-                        try {
-                          const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", {
-                            module: m.slug,
-                            values_toggle: m.valuesToggle,
-                            enabled: true,
-                          });
-                          closeModal();
-                          toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
-                          openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, el("div", null,
-                            callout(`Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.`, "ok"),
-                            codeBox(mr.webUrl),
-                          ), [
-                            el("button", { class: "btn btn-sm", type: "button", text: "Copy MR URL", onclick: () => copyText(mr.webUrl, "GitOps MR URL") }),
-                            btn(t("close"), closeModal),
-                          ]);
-                        } catch (e) { toast(e.message, "err"); }
-                      }, "btn btn-sm btn-primary"));
-                  }
-                  modalBtns.push(btn(t("close"), closeModal));
-                  openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
-                    el("div", { class: "page-actions", style: "margin-bottom:10px" },
-                      cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"),
-                      cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`),
-                    ),
-                    renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
-                  ), modalBtns);
-                } catch (e) { toast(e.message, "err"); }
-              },
-            }),
-            btnSm("Plan Uninstall", () => {
-                const retSel = el("select", null,
-                  optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"),
-                  optEl("retain-pvc", "retain-pvc (Keep data volumes)"),
-                  optEl("purge-immediately", "purge-immediately (Type slug to confirm)"),
-                );
-                const confIn = el("input", { type: "text", placeholder: `Confirm ${m.slug} for purge-immediately` });
-                const outSlot = el("div", { style: "margin-top:10px" });
-                openModal(`Safe Module Uninstall — ${m.name}`, el("div", null,
-                  formField("Data Retention Policy", retSel),
-                  formField("Confirmation Slug (purge-immediately only)", confIn),
-                  outSlot,
-                ), [
-                  el("button", {
-                    class: "btn btn-danger btn-sm",
-                    type: "button",
-                    text: "Validate Uninstall Plan",
-                    onclick: async () => {
-                      outSlot.textContent = "";
-                      try {
-                        const r = await apiRequest("POST", "/catalog/modules/plan-uninstall", {
-                          module: m.slug,
-                          installed: [m.slug],
-                          data_retention: retSel.value,
-                          confirm_slug: confIn.value.trim(),
-                        });
-                        outSlot.appendChild(renderCodeBox(JSON.stringify(r.plan, null, 2), "json"));
-                      } catch (e) { outSlot.appendChild(renderActionableError(e)); }
-                    },
-                  }),
-                  btn(t("close"), closeModal),
-                ]);
-              }),
-          ),
-        )
-      )));
-    }
-    modCatSel.addEventListener("change", paintPlatformModules);
-    modSearchIn.addEventListener("input", paintPlatformModules);
-    paintPlatformModules();
-    slot.appendChild(cardBox(cardHeader(`Platform Capability Catalog (${platMods.length} Sovereign Modules)`, `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).`, pageActions(modCatSel, modSearchIn)), modGridSlot));
-
-    // Part 3: Sovereign Add-On Marketplace
-    const addons = addonData.addons || [];
-    slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
-        el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-          el("div", { class: "card-header", style: "margin-bottom:6px" },
-            cellStrong(a.displayName || a.name),
-            cellPill(a.licence || "OSS"),
-          ),
-          el("div", { class: "page-actions", style: "margin-bottom:8px" },
-            statusPill(a.status || "active"),
-            cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted"),
-          ),
-          el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
-          el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
-          a.catalogCategory ? el("button", {
-            class: "btn btn-primary btn-sm",
-            type: "button",
-            style: "margin-top:10px",
-            text: `Provision ${a.name} in ${state.project}`,
-            onclick: () => openCreateView(a.catalogCategory),
-          }) : null,
-        )
-      ))));
-
-    // Part 4: Live Deployment Timeline, Rollback, Restart/Sleep & Sync-Wave DAG
-    const depAppIn = el("input", { type: "text", value: "orders-api", placeholder: "app-name" });
-    const depEnvSel = el("select", null, optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
-    const depShaIn = el("input", { type: "text", value: "a91f4c2", placeholder: "git SHA" });
-    const depTblSlot = el("div");
-    const depErr = el("div");
-    function paintDeployments(rows) {
-      depTblSlot.textContent = "";
-      if (!rows.length) {
-        depTblSlot.appendChild(cardSub("No signed deployment revisions recorded in this project yet."));
-        return;
-      }
-      depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => [
-        cellMono(`${d.app_name} (${d.env})`),
-        `#${d.revision}`,
-        cellMono(d.git_sha),
-        statusPill(d.trivy_status),
-        statusPill(d.argocd_sync),
-        statusPill(d.state),
-        pageActions(btnSm("Rollback", async () => {
-            try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/rollback`, {}); toast(`Rolled back ${d.app_name} to rev #${d.revision}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
-          }), btnSm("Restart", async () => {
-            try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: "restart" }); toast(`Restarted ${d.app_name}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
-          }), d.env !== "prod" ? btnSm(d.state === "sleeping" ? "Wake" : "Sleep", async () => {
-            try { const act = d.state === "sleeping" ? "wake" : "sleep"; await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: act }); toast(`${act}: ${d.app_name}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
-          }) : null),
-      ])));
-    }
-    paintDeployments(depData.items || []);
-    const waveOut = el("div");
-    slot.appendChild(cardBox(cardHeader("Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG", "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves.", btnSm("Plan Staged Sync-Wave DAG", async () => {
-            waveOut.textContent = "";
-            try {
-              const w = await apiRequest("POST", `${scopeBase()}/deployments/plan-waves`, {
-                services: [
-                  { name: "postgres", stage: "data" },
-                  { name: "db-migrate", stage: "jobs", depends_on: ["postgres"] },
-                  { name: "orders-api", stage: "backends", depends_on: ["db-migrate"] },
-                  { name: "web-ui", stage: "frontends", depends_on: ["orders-api"] },
-                ],
-              });
-              waveOut.appendChild(renderCodeBox(JSON.stringify(w.plan, null, 2), "json"));
-            } catch (e) { waveOut.appendChild(renderActionableError(e)); }
-          })), depErr, formRow(formField("App", depAppIn), formField("Environment", depEnvSel), formField("Git SHA", depShaIn), el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
-          class: "btn btn-primary btn-sm",
-          type: "button",
-          text: "Record Signed Release",
-          onclick: async () => {
-            depErr.textContent = "";
-            try {
-              await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() });
-              toast("Signed deployment revision recorded", "ok");
-              const r = await apiGet(`${scopeBase()}/deployments`);
-              paintDeployments(r.items || []);
-            } catch (e) { depErr.appendChild(renderActionableError(e)); }
-          },
-        }))), depTblSlot, waveOut));
-
-    // Part 5: Ephemeral MR Previews with Expiry Countdowns
-    const prvAppIn = el("input", { type: "text", value: "web-ui" });
-    const prvMrIn = el("input", { type: "number", value: "42", min: "1" });
-    const prvBrIn = el("input", { type: "text", value: "feat/checkout-v2" });
-    const prvTtlIn = el("input", { type: "number", value: "48", min: "1", max: "168" });
-    const prvTblSlot = el("div");
-    function paintPreviews(rows) {
-      prvTblSlot.textContent = "";
-      if (!rows.length) {
-        prvTblSlot.appendChild(cardSub("No active ephemeral MR previews."));
-        return;
-      }
-      prvTblSlot.appendChild(buildTable(["MR", "App / Branch", "Preview URL (Staff OIDC)", "Expires", "Action"], rows.map((p) => [
-        cellPill(`!${p.mr_number}`),
-        `${p.app_name} · ${p.branch}`,
-        cellMono(p.preview_url),
-        formatDate(p.expires_at),
-        btn("Destroy", async () => {
-          try { await apiRequest("DELETE", `${scopeBase()}/previews/${encodeURIComponent(p.id)}`); toast(`Destroyed MR !${p.mr_number} preview`, "warn"); const r = await apiGet(`${scopeBase()}/previews`); paintPreviews(r.items || []); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger"),
-      ])));
-    }
-    paintPreviews(prvData.items || []);
-    slot.appendChild(cardBox(cardHeader("Ephemeral MR Previews (Auto-Expiring)", null, cellPill("Max 168h TTL · Auto-Cleanup", "ok")), formRow(formField("App", prvAppIn), formField("MR #", prvMrIn), formField("Branch", prvBrIn), formField("TTL (hours)", prvTtlIn), el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
-          class: "btn btn-primary btn-sm",
-          type: "button",
-          text: "+ Launch MR Preview",
-          onclick: async () => {
-            try {
-              await apiRequest("POST", `${scopeBase()}/previews`, { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value), branch: prvBrIn.value.trim(), ttl_hours: Number(prvTtlIn.value) || 48 });
-              toast(`Launched MR !${prvMrIn.value} preview`, "ok");
-              const r = await apiGet(`${scopeBase()}/previews`);
-              paintPreviews(r.items || []);
-            } catch (e) { toast(e.message, "err"); }
-          },
-        }))), prvTblSlot));
-
-    if (state.me && state.me.live_k8s) {
-      const livePrvSlot = cardSub(t("loading"));
-      const loadLivePreviews = async () => {
-        try {
-          const lr = await apiGet("/v1/live/previews");
-          const rows = lr.previews || [];
-          livePrvSlot.textContent = "";
-          livePrvSlot.appendChild(rows.length ? buildTable(["Namespace", "App", "MR", "Phase", "Expires", "Action"], rows.map((p) => [
-            cellMono(p.namespace),
-            p.app || "—",
-            p.mrNumber ? `!${p.mrNumber}` : "—",
-            cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"),
-            formatDate(p.expiresAt),
-            btn("Delete Live Namespace", async () => {
-                try {
-                  await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`);
-                  toast(`Deleted live preview namespace ${p.namespace}`, "warn");
-                  loadLivePreviews();
-                } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-danger"),
-          ])) : cardSub("No live K3s preview-* namespaces active."));
-        } catch (e) { livePrvSlot.textContent = ""; livePrvSlot.appendChild(renderActionableError(e)); }
-      };
-      slot.appendChild(cardBox(cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
-                try {
-                  const res = await apiRequest("POST", "/v1/live/previews", {
-                    app_name: prvAppIn.value.trim(),
-                    mr_number: Number(prvMrIn.value) || 1,
-                    ttl_hours: Number(prvTtlIn.value) || 48,
-                  });
-                  toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
-                  loadLivePreviews();
-                } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-primary"))), livePrvSlot));
-      loadLivePreviews();
-    }
+    _renderMarketplaceContractStudio(slot, rtData);
+    _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addonData);
+    _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
