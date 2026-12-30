@@ -890,6 +890,33 @@ def _build_live_json_request(act, args):
     return builder() if builder is not None else None
 
 
+def _run_remote_live_exports(act, args, base):
+    if act == "audit-pack":
+        res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
+        out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
+        if args.output:
+            _safe_write_output(args.output, out_txt)
+            print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
+        else:
+            sys.stdout.write(out_txt)
+        return 0
+    if act == "postmortem":
+        res_pm = _remote_request(base, "GET", f"/v1/live/incidents/postmortem?hours={args.hours}")
+        if args.markdown:
+            sys.stdout.write(res_pm.get("markdown") or "")
+            return 0
+        return _print_json(res_pm)
+    if act == "diagnostics":
+        res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
+        payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
+        if args.output:
+            _safe_write_output(args.output, payload)
+            return _print_json({"written": args.output, "sha256": res.get("sha256", "")})
+        print(payload, end="")
+        return 0
+    return None
+
+
 def _run_remote_live_raw_or_export(act, args, base):
     if act == "deployment-logs":
         res = _remote_request(
@@ -929,29 +956,9 @@ def _run_remote_live_raw_or_export(act, args, base):
             ]))
             return 0
         return _print_json(res)
-    if act == "audit-pack":
-        res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
-        out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
-        if args.output:
-            _safe_write_output(args.output, out_txt)
-            print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
-        else:
-            sys.stdout.write(out_txt)
-        return 0
-    if act == "postmortem":
-        res_pm = _remote_request(base, "GET", f"/v1/live/incidents/postmortem?hours={args.hours}")
-        if args.markdown:
-            sys.stdout.write(res_pm.get("markdown") or "")
-            return 0
-        return _print_json(res_pm)
-    if act == "diagnostics":
-        res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
-        payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
-        if args.output:
-            _safe_write_output(args.output, payload)
-            return _print_json({"written": args.output, "sha256": res.get("sha256", "")})
-        print(payload, end="")
-        return 0
+    exp_rc = _run_remote_live_exports(act, args, base)
+    if exp_rc is not None:
+        return exp_rc
     raise ValueError(f"Unsupported live action: {act!r}")
 
 
