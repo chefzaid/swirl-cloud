@@ -106,30 +106,10 @@ def load_vsphere_inventory(path: str | pathlib.Path) -> list[dict]:
     raise VmwareImportError(f"Unsupported inventory format {suffix!r}; use .csv, .json, or .ovf")
 
 
-def _parse_ovf(path: pathlib.Path) -> dict:
-    raw_bytes = path.read_bytes()
-    if len(raw_bytes) > MAX_OVF_BYTES:
-        raise VmwareImportError(f"OVF file exceeds maximum size ({MAX_OVF_BYTES} bytes)")
-    raw_text = raw_bytes.decode("utf-8", errors="strict")
-    if re.search(r"<!(?:DOCTYPE|ENTITY)\b", raw_text, re.IGNORECASE):
-        raise VmwareImportError("OVF XML must not contain DOCTYPE or ENTITY declarations")
-    try:
-        root = ET.fromstring(raw_text)
-    except ET.ParseError as exc:
-        raise VmwareImportError(f"Malformed OVF XML: {exc}") from exc
-    vs = None
-    for el in root.iter():
-        if el.tag.endswith("VirtualSystem"):
-            vs = el
-            break
-    if vs is None:
-        raise VmwareImportError("OVF file missing VirtualSystem element")
-    name = vs.attrib.get("{http://schemas.dmtf.org/ovf/envelope/1}id") or vs.attrib.get("id") or path.stem
+def _extract_ovf_hardware(vs) -> tuple[str, int, int]:
     guest_os = "linux"
     vcpus = 2
     memory_mib = 4096
-    disks_gib: list[int] = []
-
     for el in vs.iter():
         tag = el.tag.split("}")[-1]
         if tag == "OperatingSystemSection":
@@ -152,20 +132,37 @@ def _parse_ovf(path: pathlib.Path) -> dict:
                 vcpus = qty
             elif rtype == "4" and qty:
                 memory_mib = qty
+    return guest_os, vcpus, memory_mib
 
+
+def _parse_ovf(path: pathlib.Path) -> dict:
+    raw_bytes = path.read_bytes()
+    if len(raw_bytes) > MAX_OVF_BYTES:
+        raise VmwareImportError(f"OVF file exceeds maximum size ({MAX_OVF_BYTES} bytes)")
+    raw_text = raw_bytes.decode("utf-8", errors="strict")
+    if re.search(r"<!(?:DOCTYPE|ENTITY)\b", raw_text, re.IGNORECASE):
+        raise VmwareImportError("OVF XML must not contain DOCTYPE or ENTITY declarations")
+    try:
+        root = ET.fromstring(raw_text)
+    except ET.ParseError as exc:
+        raise VmwareImportError(f"Malformed OVF XML: {exc}") from exc
+    vs = next((el for el in root.iter() if el.tag.endswith("VirtualSystem")), None)
+    if vs is None:
+        raise VmwareImportError("OVF file missing VirtualSystem element")
+    name = vs.attrib.get("{http://schemas.dmtf.org/ovf/envelope/1}id") or vs.attrib.get("id") or path.stem
+    guest_os, vcpus, memory_mib = _extract_ovf_hardware(vs)
+    disks_gib: list[int] = []
     for el in root.iter():
         if el.tag.split("}")[-1] == "Disk":
             cap = el.attrib.get("{http://schemas.dmtf.org/ovf/envelope/1}capacity") or el.attrib.get("capacity")
             if cap and cap.isdigit():
                 disks_gib.append(max(10, int(cap)))
-    if not disks_gib:
-        disks_gib = [40]
     return _normalize_vm({
         "name": name,
         "guest_os": guest_os,
         "vcpus": vcpus,
         "memory_mib": memory_mib,
-        "disks_gib": disks_gib,
+        "disks_gib": disks_gib or [40],
         "firmware": "efi",
         "network": "default",
     })
