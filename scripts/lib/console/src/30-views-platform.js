@@ -308,6 +308,37 @@ function _renderFirewallRuleList(targetEl, arr) {
   });
 }
 
+function _buildFirewallRulePayload(fields, ingressRules, egressRules) {
+  let targetVal = fields.targetValIn.value.trim() || "default-vpc";
+  if (fields.targetTypeSel.value === "tag") {
+    const parts = targetVal.split("=");
+    targetVal = { [(parts[0] || "tier").trim()]: (parts[1] || "web").trim() };
+  }
+  return {
+    name: fields.nameIn.value.trim() || "web-ingress-sg",
+    target_type: fields.targetTypeSel.value,
+    target_value: targetVal,
+    ingress_rules: ingressRules.map((r) => ({ protocol: r.protocol, port: r.port, end_port: r.end_port, cidr: r.cidr })),
+    egress_rules: egressRules.map((r) => ({ protocol: r.protocol, port: r.port, end_port: r.end_port, cidr: r.cidr })),
+    allow_world_admin: fields.allowWorldCb.checked,
+    justification: fields.justIn.value.trim(),
+    allow_smtp_port_25: fields.allowSmtpCb.checked,
+  };
+}
+
+async function _compileFirewallRules(payload, applyLive, errSlot, outSlot) {
+  errSlot.textContent = "";
+  outSlot.textContent = "";
+  try {
+    const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, { ...payload, apply: Boolean(applyLive) });
+    outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+      cardHeader(`Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml, "NetworkPolicy YAML")))),
+      codeBox(res.yaml),
+    ));
+    toast(res.applied ? `Firewall NetworkPolicy ${res.manifest.metadata.name} applied live` : "Firewall rules validated & compiled", "ok");
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
 /* ---------- Stateful Cloud Firewall Rule Builder ---------- */
 function renderFirewalls(container) {
   container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [
@@ -327,16 +358,18 @@ function renderFirewalls(container) {
     { protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" },
   ];
 
-  const nameIn = el("input", { type: "text", value: "web-ingress-sg" });
-  const targetTypeSel = el("select", null,
-    optEl("network", "Private VPC (network)"),
-    optEl("vm", "Single Virtual Machine (vm)"),
-    optEl("tag", "Label Tag (key=value)"),
-  );
-  const targetValIn = el("input", { type: "text", value: (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core", placeholder: "Resource ID or env=prod" });
-  const allowWorldCb = el("input", { type: "checkbox" });
-  const justIn = el("input", { type: "text", placeholder: "Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)" });
-  const allowSmtpCb = el("input", { type: "checkbox" });
+  const fields = {
+    nameIn: el("input", { type: "text", value: "web-ingress-sg" }),
+    targetTypeSel: el("select", null,
+      optEl("network", "Private VPC (network)"),
+      optEl("vm", "Single Virtual Machine (vm)"),
+      optEl("tag", "Label Tag (key=value)"),
+    ),
+    targetValIn: el("input", { type: "text", value: (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core", placeholder: "Resource ID or env=prod" }),
+    allowWorldCb: el("input", { type: "checkbox" }),
+    justIn: el("input", { type: "text", placeholder: "Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)" }),
+    allowSmtpCb: el("input", { type: "checkbox" }),
+  };
 
   const ingList = el("div");
   const egList = el("div");
@@ -344,53 +377,23 @@ function renderFirewalls(container) {
   const outSlot = el("div");
   _renderFirewallRuleList(ingList, ingressRules);
   _renderFirewallRuleList(egList, egressRules);
+  const runCompile = (applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot);
 
-  function buildPayload() {
-    let targetVal = targetValIn.value.trim() || "default-vpc";
-    if (targetTypeSel.value === "tag") {
-      const parts = targetVal.split("=");
-      targetVal = { [(parts[0] || "tier").trim()]: (parts[1] || "web").trim() };
-    }
-    return {
-      name: nameIn.value.trim() || "web-ingress-sg",
-      target_type: targetTypeSel.value,
-      target_value: targetVal,
-      ingress_rules: ingressRules.map((r) => ({ protocol: r.protocol, port: r.port, end_port: r.end_port, cidr: r.cidr })),
-      egress_rules: egressRules.map((r) => ({ protocol: r.protocol, port: r.port, end_port: r.end_port, cidr: r.cidr })),
-      allow_world_admin: allowWorldCb.checked,
-      justification: justIn.value.trim(),
-      allow_smtp_port_25: allowSmtpCb.checked,
-    };
-  }
-
-  async function compileRules(applyLive = false) {
-    errSlot.textContent = "";
-    outSlot.textContent = "";
-    try {
-      const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, { ...buildPayload(), apply: Boolean(applyLive) });
-      outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-        cardHeader(`Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml, "NetworkPolicy YAML")))),
-        codeBox(res.yaml),
-      ));
-      toast(res.applied ? `Firewall NetworkPolicy ${res.manifest.metadata.name} applied live` : "Firewall rules validated & compiled", "ok");
-    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-  }
-
-  container.appendChild(cardBox(cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot, formRow(formField("Security Group Name", nameIn), formField("Target Scope", targetTypeSel), formField("Target ID or key=value", targetValIn)), el("div", { class: "card-header", style: "margin-top:10px" },
+  container.appendChild(cardBox(cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot, formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)), el("div", { class: "card-header", style: "margin-top:10px" },
     cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"),
     btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); _renderFirewallRuleList(ingList, ingressRules); }),
   ), ingList, el("div", { class: "card-header", style: "margin-top:14px" },
     cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"),
     btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); }),
   ), egList, el("div", { class: "form-row", style: "margin-top:12px" },
-    el("label", { class: "check-row" }, allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
-    el("label", { class: "check-row" }, allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
-  ), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), justIn), pageActions(btn("Validate & Compile NetworkPolicy", () => compileRules(false), "btn btn-primary"), el("button", {
+    el("label", { class: "check-row" }, fields.allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
+    el("label", { class: "check-row" }, fields.allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
+  ), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), fields.justIn), pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", {
     class: "btn",
     type: "button",
     text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
     disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
-    onclick: () => compileRules(true),
+    onclick: () => runCompile(true),
   }))));
   container.appendChild(outSlot);
 }
