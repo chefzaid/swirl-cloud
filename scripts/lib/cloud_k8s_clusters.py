@@ -100,6 +100,36 @@ def list_node_pools(plane: cp.CloudControlPlane, cluster_id: str) -> list[dict]:
     return list(res["spec"].get("nodePools") or [])
 
 
+def _build_validated_node_pool_spec(
+    plane: cp.CloudControlPlane,
+    *,
+    name: str,
+    vm_size: str,
+    replicas: int,
+    gpus: int,
+    labels: dict | None,
+    taints: list[dict] | None,
+) -> dict:
+    pname = str(name or "").strip().lower()
+    if not POOL_NAME_RE.fullmatch(pname):
+        raise cp.ControlPlaneError(f"Invalid node pool name {pname!r}")
+    if isinstance(replicas, bool) or not isinstance(replicas, int) or not (0 <= replicas <= 100):
+        raise cp.ControlPlaneError(f"Node pool replicas must be an integer 0..100, got {replicas!r}")
+    if isinstance(gpus, bool) or not isinstance(gpus, int) or not (0 <= gpus <= 8):
+        raise cp.ControlPlaneError(f"Node pool gpus must be an integer 0..8, got {gpus!r}")
+    vm_entry = cloud_sizes.get_size("vm", vm_size, path=plane.catalog_path)
+    return {
+        "name": pname,
+        "vmSize": vm_entry["name"],
+        "vcpu": vm_entry["vcpu"],
+        "memoryMiB": vm_entry["memoryMiB"],
+        "replicas": replicas,
+        "gpus": gpus,
+        "labels": dict(labels or {}),
+        "taints": list(taints or []),
+    }
+
+
 def upsert_node_pool(
     plane: cp.CloudControlPlane,
     cluster_id: str,
@@ -129,25 +159,10 @@ def upsert_node_pool(
         resource_id=cluster_id, tags=before["tags"], tag_scope=tag_scope,
         allowed_actions=allowed_actions, now=now,
     )
-    pname = str(name or "").strip().lower()
-    if not POOL_NAME_RE.fullmatch(pname):
-        raise cp.ControlPlaneError(f"Invalid node pool name {pname!r}")
-    if isinstance(replicas, bool) or not isinstance(replicas, int) or not (0 <= replicas <= 100):
-        raise cp.ControlPlaneError(f"Node pool replicas must be an integer 0..100, got {replicas!r}")
-    if isinstance(gpus, bool) or not isinstance(gpus, int) or not (0 <= gpus <= 8):
-        raise cp.ControlPlaneError(f"Node pool gpus must be an integer 0..8, got {gpus!r}")
-    vm_entry = cloud_sizes.get_size("vm", vm_size, path=plane.catalog_path)
-
-    pool_spec = {
-        "name": pname,
-        "vmSize": vm_entry["name"],
-        "vcpu": vm_entry["vcpu"],
-        "memoryMiB": vm_entry["memoryMiB"],
-        "replicas": replicas,
-        "gpus": gpus,
-        "labels": dict(labels or {}),
-        "taints": list(taints or []),
-    }
+    pool_spec = _build_validated_node_pool_spec(
+        plane, name=name, vm_size=vm_size, replicas=replicas, gpus=gpus, labels=labels, taints=taints,
+    )
+    pname = pool_spec["name"]
     new_spec = dict(before["spec"])
     pools = [p for p in (new_spec.get("nodePools") or []) if p.get("name") != pname]
     pools.append(pool_spec)
