@@ -89,6 +89,47 @@ def _parse_rule_spec(rule: dict, direction: str) -> tuple[str, int, int, list, d
     return proto, port, end_port, cidrs, port_spec
 
 
+def _compile_ingress_rules(
+    ingress_rules: list[dict] | None, *, allow_world_admin: bool, justification: str
+) -> list[dict]:
+    compiled = []
+    for rule in ingress_rules or []:
+        _proto, port, end_port, cidrs, port_spec = _parse_rule_spec(rule, "Ingress")
+        peers = []
+        for raw_cidr in cidrs:
+            net = _validate_cidr(raw_cidr)
+            if net.prefixlen <= 1 and any(port <= sp <= end_port for sp in SENSITIVE_PORTS):
+                if not (allow_world_admin and str(justification or "").strip()):
+                    raise CloudFirewallError(
+                        f"Refusing world-open ({net}) ingress on sensitive port range {port}-{end_port} "
+                        "without allow_world_admin=True and justification"
+                    )
+            peers.append({"ipBlock": {"cidr": str(net)}})
+        compiled.append({"from": peers, "ports": [port_spec]})
+    return compiled
+
+
+def _compile_egress_rules(egress_rules: list[dict] | None, *, allow_smtp_25: bool) -> list[dict]:
+    compiled = [
+        {
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+            }],
+            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+        }
+    ]
+    for rule in egress_rules or []:
+        proto, port, end_port, cidrs, port_spec = _parse_rule_spec(rule, "Egress")
+        if proto == "TCP" and (port <= 25 <= end_port) and not allow_smtp_25:
+            raise CloudFirewallError(
+                "Outbound SMTP port 25 is blocked by abuse policy unless allow_smtp_port_25=True"
+            )
+        peers = [{"ipBlock": {"cidr": str(_validate_cidr(c))}} for c in cidrs]
+        compiled.append({"to": peers, "ports": [port_spec]})
+    return compiled
+
+
 def compile_security_group(
     *,
     org: str,
@@ -111,39 +152,10 @@ def compile_security_group(
 
     allow_world_admin_flag = allow_world_admin is True
     allow_smtp_25_flag = allow_smtp_port_25 is True
-
-    compiled_ingress = []
-    for rule in ingress_rules or []:
-        _proto, port, end_port, cidrs, port_spec = _parse_rule_spec(rule, "Ingress")
-        peers = []
-        for raw_cidr in cidrs:
-            net = _validate_cidr(raw_cidr)
-            if net.prefixlen <= 1 and any(port <= sp <= end_port for sp in SENSITIVE_PORTS):
-                if not (allow_world_admin_flag and str(justification or "").strip()):
-                    raise CloudFirewallError(
-                        f"Refusing world-open ({net}) ingress on sensitive port range {port}-{end_port} "
-                        "without allow_world_admin=True and justification"
-                    )
-            peers.append({"ipBlock": {"cidr": str(net)}})
-        compiled_ingress.append({"from": peers, "ports": [port_spec]})
-
-    compiled_egress = [
-        {
-            "to": [{
-                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-            }],
-            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-        }
-    ]
-    for rule in egress_rules or []:
-        proto, port, end_port, cidrs, port_spec = _parse_rule_spec(rule, "Egress")
-        if proto == "TCP" and (port <= 25 <= end_port) and not allow_smtp_25_flag:
-            raise CloudFirewallError(
-                "Outbound SMTP port 25 is blocked by abuse policy unless allow_smtp_port_25=True"
-            )
-        peers = [{"ipBlock": {"cidr": str(_validate_cidr(c))}} for c in cidrs]
-        compiled_egress.append({"to": peers, "ports": [port_spec]})
+    compiled_ingress = _compile_ingress_rules(
+        ingress_rules, allow_world_admin=allow_world_admin_flag, justification=justification
+    )
+    compiled_egress = _compile_egress_rules(egress_rules, allow_smtp_25=allow_smtp_25_flag)
 
     annotations = {
         "swirl-cloud.io/firewall-stateful": "true",
