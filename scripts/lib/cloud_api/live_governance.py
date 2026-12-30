@@ -260,15 +260,19 @@ def _render_executive_report_markdown(ts_iso: str, sections: dict) -> str:
     return "\n".join(md_lines) + "\n"
 
 
+def _safe_prom_scalar(ctx, expr: str):
+    if not ctx.prom_base:
+        return None
+    try:
+        rows = ctx.query_prom_instant(expr) or []
+        return prom_val(rows[0]) if rows else None
+    except Exception:
+        return None
+
+
 def _collect_executive_prom_metrics(ctx) -> dict:
     def _ex(expr):
-        if not ctx.prom_base:
-            return None
-        try:
-            rows = ctx.query_prom_instant(expr) or []
-            return prom_val(rows[0]) if rows else None
-        except Exception:
-            return None
+        return _safe_prom_scalar(ctx, expr)
 
     slo_all = ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") if ctx.prom_base else []
     return {
@@ -1090,24 +1094,12 @@ def _stat_readiness_summary(ctx, self, parsed, principal):
     })
 
 
-def _stat_health_matrix(ctx, self, parsed, principal):
-    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
-    cnt_hm = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
-    argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-    argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
-    lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
-
-    def _hm_prom(expr):
-        if not prom_base:
-            return None
-        try:
-            r = ctx.query_prom_instant(expr) or []
-            return prom_val(r[0]) if r else None
-        except Exception:
-            return None
-
-    vault_un, es_col, pg_up, prom_down = _hm_prom("vault_core_unsealed"), _hm_prom("elasticsearch_cluster_health_status{color='green'}"), _hm_prom("pg_up"), _hm_prom("count(up == 0)")
-    components = [
+def _build_health_matrix_components(ctx, cnt_hm: dict, argo_hm: list, argo_bad: int, lh_hm: dict) -> list[dict]:
+    vault_un = _safe_prom_scalar(ctx, "vault_core_unsealed")
+    es_col = _safe_prom_scalar(ctx, "elasticsearch_cluster_health_status{color='green'}")
+    pg_up = _safe_prom_scalar(ctx, "pg_up")
+    prom_down = _safe_prom_scalar(ctx, "count(up == 0)")
+    return [
         {"id": "k3s", "name": "K3s Control Plane & Nodes", "status": "operational" if (cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")) else "degraded", "detail": f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"},
         {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown"), "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
         {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets", "status": "operational" if (ctx.vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")) else "degraded", "detail": f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"},
@@ -1116,9 +1108,18 @@ def _stat_health_matrix(ctx, self, parsed, principal):
         {"id": "storage", "name": "Longhorn Distributed Storage", "status": "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded"), "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
         {"id": "datastores", "name": "PostgreSQL & Redis", "status": "operational" if (pg_up is None or pg_up >= 1.0) else "outage", "detail": "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active"},
         {"id": "logging", "name": "Elasticsearch & Fluent Bit", "status": "operational" if (es_col is None or es_col >= 1.0) else "degraded", "detail": "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"},
-        {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
-        {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
+        {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(ctx.prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
+        {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if ctx.k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
     ]
+
+
+def _stat_health_matrix(ctx, self, parsed, principal):
+    k8s_client = ctx.k8s_client
+    cnt_hm = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
+    argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
+    lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+    components = _build_health_matrix_components(ctx, cnt_hm, argo_hm, argo_bad, lh_hm)
     overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
     return ctx.ok(self, {"overallStatus": overall_st, "operationalCount": sum(1 for c in components if c["status"] == "operational"), "totalComponents": len(components), "components": components})
 
