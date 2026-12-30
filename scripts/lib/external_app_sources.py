@@ -118,7 +118,7 @@ def compile_prebuilt_image_source(
     }
 
 
-def compile_helm_chart_source(
+def _validate_helm_chart_source(
     *,
     app_name: str,
     namespace: str,
@@ -128,12 +128,8 @@ def compile_helm_chart_source(
     values_file: str,
     project_repo_url: str,
     allowed_chart_repos: set[str],
-    internal_registry: str,
-    internal_group: str,
     images: list[dict[str, str]],
-    allowed_registries: set[str],
-) -> dict[str, Any]:
-    """Validate an allowlisted Helm chart source and mirror all chart images internally."""
+) -> tuple[str, str]:
     if not isinstance(app_name, str) or not _APP_RE.fullmatch(app_name):
         raise ValueError(f"Invalid app_name: {app_name!r}")
     ns_clean = str(namespace or "").strip().lower()
@@ -167,7 +163,30 @@ def compile_helm_chart_source(
         raise ValueError(f"values_file must be a clean repository-relative path, got {values_file!r}")
     if not images:
         raise ValueError("Helm chart source must declare all container images to mirror by digest")
+    return ns_clean, normalized_repo
 
+
+def compile_helm_chart_source(
+    *,
+    app_name: str,
+    namespace: str,
+    chart_repo_url: str,
+    chart_name: str,
+    chart_version: str,
+    values_file: str,
+    project_repo_url: str,
+    allowed_chart_repos: set[str],
+    internal_registry: str,
+    internal_group: str,
+    images: list[dict[str, str]],
+    allowed_registries: set[str],
+) -> dict[str, Any]:
+    """Validate an allowlisted Helm chart source and mirror all chart images internally."""
+    ns_clean, normalized_repo = _validate_helm_chart_source(
+        app_name=app_name, namespace=namespace, chart_repo_url=chart_repo_url,
+        chart_name=chart_name, chart_version=chart_version, values_file=values_file,
+        project_repo_url=project_repo_url, allowed_chart_repos=allowed_chart_repos, images=images,
+    )
     mirrored_images = [
         compile_prebuilt_image_source(
             app_name=app_name,
@@ -179,7 +198,6 @@ def compile_helm_chart_source(
         )
         for img in images
     ]
-
     argocd_app = {
         "apiVersion": "argoproj.io/v1alpha1",
         "kind": "Application",
@@ -193,27 +211,14 @@ def compile_helm_chart_source(
                     "targetRevision": chart_version,
                     "helm": {
                         "valueFiles": [f"$values/{values_file}"],
-                        "parameters": [
-                            {
-                                "name": "global.imageRegistry",
-                                "value": internal_registry.rstrip("/"),
-                            }
-                        ],
+                        "parameters": [{"name": "global.imageRegistry", "value": internal_registry.rstrip("/")}],
                     },
                 },
-                {
-                    "repoURL": project_repo_url,
-                    "targetRevision": "HEAD",
-                    "ref": "values",
-                },
+                {"repoURL": project_repo_url, "targetRevision": "HEAD", "ref": "values"},
             ],
-            "destination": {
-                "server": "https://kubernetes.default.svc",
-                "namespace": ns_clean,
-            },
+            "destination": {"server": "https://kubernetes.default.svc", "namespace": ns_clean},
         },
     }
-
     return {
         "sourceType": "helm-chart",
         "appName": app_name,
