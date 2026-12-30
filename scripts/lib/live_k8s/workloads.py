@@ -983,6 +983,106 @@ class WorkloadsMixin:
             "updatedAt": _utc_now_iso(),
         }
 
+    @staticmethod
+    def _validate_cronjob_pss_restricted(manifest: dict[str, Any]) -> None:
+        if "kind" in manifest and manifest["kind"] != "CronJob":
+            raise LiveK8sError(f"Expected CronJob manifest kind, got {manifest['kind']!r}", status_code=400)
+        spec_obj = manifest.get("spec")
+        jt_obj = spec_obj.get("jobTemplate") if isinstance(spec_obj, dict) else None
+        jt_spec = jt_obj.get("spec") if isinstance(jt_obj, dict) else None
+        tpl_obj = jt_spec.get("template") if isinstance(jt_spec, dict) else None
+        pod_spec = tpl_obj.get("spec") if isinstance(tpl_obj, dict) else None
+        if not isinstance(pod_spec, dict):
+            raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
+        if pod_spec.get("hostUsers") is not False:
+            raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
+        if pod_spec.get("hostNetwork") or pod_spec.get("hostPID") or pod_spec.get("hostIPC"):
+            raise LiveK8sError("Applied CronJob must not enable hostNetwork, hostPID, or hostIPC", status_code=400)
+        sec = pod_spec.get("securityContext")
+        if not isinstance(sec, dict) or sec.get("runAsNonRoot") is not True:
+            raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
+        if sec.get("runAsUser") == 0 and not isinstance(sec.get("runAsUser"), bool):
+            raise LiveK8sError("Applied CronJob must not set runAsUser: 0", status_code=400)
+        vols = pod_spec.get("volumes")
+        if vols is not None and not isinstance(vols, list):
+            raise LiveK8sError("Applied CronJob volumes must be a list", status_code=400)
+        for vol in list(vols or []):
+            if isinstance(vol, dict) and vol.get("hostPath") is not None:
+                raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
+        for ctr_list_name in ("containers", "initContainers", "ephemeralContainers"):
+            val = pod_spec.get(ctr_list_name)
+            if val is not None and not isinstance(val, list):
+                raise LiveK8sError(f"Applied CronJob {ctr_list_name} must be a list", status_code=400)
+        for ctr in (
+            list(pod_spec.get("containers") or [])
+            + list(pod_spec.get("initContainers") or [])
+            + list(pod_spec.get("ephemeralContainers") or [])
+        ):
+            if not isinstance(ctr, dict):
+                raise LiveK8sError("Applied CronJob container entry must be an object", status_code=400)
+            csec = ctr.get("securityContext")
+            if not isinstance(csec, dict) or bool(csec.get("privileged")) or csec.get("allowPrivilegeEscalation") is not False:
+                raise LiveK8sError(
+                    "Applied CronJob containers must set allowPrivilegeEscalation: false and must not be privileged",
+                    status_code=400,
+                )
+            if csec.get("runAsUser") == 0 and not isinstance(csec.get("runAsUser"), bool):
+                raise LiveK8sError("Applied CronJob containers must not set runAsUser: 0", status_code=400)
+            caps = csec.get("capabilities")
+            if isinstance(caps, dict):
+                added = caps.get("add") or []
+                if not isinstance(added, list) or any(str(c).upper() != "NET_BIND_SERVICE" for c in added):
+                    raise LiveK8sError(
+                        "Applied CronJob containers may only add NET_BIND_SERVICE capability (PSS restricted)",
+                        status_code=400,
+                    )
+
+    @staticmethod
+    def _build_managed_configmap_manifest(kind_key: str, ns: str, name: str, manifest: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        raw_spec = manifest.get("yaml") or manifest.get("spec")
+        if not raw_spec:
+            raise LiveK8sError(f"Applied {kind_key} requires non-empty 'spec' or 'yaml' payload", status_code=400)
+        spec_text = raw_spec if isinstance(raw_spec, str) else json.dumps(raw_spec, indent=2, sort_keys=True)
+        if len(spec_text.encode("utf-8")) > 65536:
+            raise LiveK8sError(f"Applied {kind_key} payload exceeds 64 KiB limit", status_code=400)
+        if kind_key == "log-drain":
+            spec_map = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
+            urls_to_check: list[str] = []
+            ep = str(spec_map.get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
+            if ep:
+                urls_to_check.append(ep)
+            for found_url in re.findall(r"""(?:https?|tls)://[^\s'"`<>]+""", spec_text):
+                if found_url not in urls_to_check:
+                    urls_to_check.append(found_url)
+            for u in urls_to_check:
+                if any(ch.isspace() or ord(ch) < 32 for ch in u) or not u.startswith(("https://", "tls://")):
+                    raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
+                parsed_ep = urlparse(u)
+                if parsed_ep.username is not None or parsed_ep.password is not None:
+                    raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
+                try:
+                    cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
+                except ValueError as exc:
+                    raise LiveK8sError(str(exc), status_code=400) from exc
+        prefix = "swirl-alert-" if kind_key == "alert-rule" else "swirl-drain-"
+        cm_name = name if name.startswith(prefix) else f"{prefix}{name}"[:63].rstrip("-")
+        validated_name = _valid_name(cm_name, "configmap name")
+        data_key = "alerts.yml" if kind_key == "alert-rule" else "drain.yaml"
+        cm_manifest = {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": validated_name,
+                "namespace": ns,
+                "labels": {
+                    "swirl-cloud.io/managed-by": "cloud-control-plane",
+                    "swirl-cloud.io/apply-kind": kind_key,
+                },
+            },
+            "data": {data_key: spec_text},
+        }
+        return validated_name, cm_manifest
+
     def apply_namespaced_resource(self, kind: str, namespace: str, manifest: dict[str, Any]) -> dict[str, Any]:
         ns = _valid_name(namespace, "namespace")
         if ns not in MUTABLE_WORKLOAD_NAMESPACES:
@@ -998,60 +1098,7 @@ class WorkloadsMixin:
         name = _valid_name(meta_in.get("name", ""), "resource name")
         kind_key = (kind or "").strip().lower()
         if kind_key == "cronjob":
-            if "kind" in manifest and manifest["kind"] != "CronJob":
-                raise LiveK8sError(f"Expected CronJob manifest kind, got {manifest['kind']!r}", status_code=400)
-            spec_obj = manifest.get("spec")
-            jt_obj = spec_obj.get("jobTemplate") if isinstance(spec_obj, dict) else None
-            jt_spec = jt_obj.get("spec") if isinstance(jt_obj, dict) else None
-            tpl_obj = jt_spec.get("template") if isinstance(jt_spec, dict) else None
-            pod_spec = tpl_obj.get("spec") if isinstance(tpl_obj, dict) else None
-            if not isinstance(pod_spec, dict):
-                raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
-            if pod_spec.get("hostUsers") is not False:
-                raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
-            if pod_spec.get("hostNetwork") or pod_spec.get("hostPID") or pod_spec.get("hostIPC"):
-                raise LiveK8sError("Applied CronJob must not enable hostNetwork, hostPID, or hostIPC", status_code=400)
-            sec = pod_spec.get("securityContext")
-            if not isinstance(sec, dict) or sec.get("runAsNonRoot") is not True:
-                raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
-            if sec.get("runAsUser") == 0 and not isinstance(sec.get("runAsUser"), bool):
-                raise LiveK8sError("Applied CronJob must not set runAsUser: 0", status_code=400)
-            vols = pod_spec.get("volumes")
-            if vols is not None and not isinstance(vols, list):
-                raise LiveK8sError("Applied CronJob volumes must be a list", status_code=400)
-            for vol in list(vols or []):
-                if isinstance(vol, dict) and vol.get("hostPath") is not None:
-                    raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
-            raw_ctrs = pod_spec.get("containers")
-            if raw_ctrs is not None and not isinstance(raw_ctrs, list):
-                raise LiveK8sError("Applied CronJob containers must be a list", status_code=400)
-            for ctr_list_name in ("initContainers", "ephemeralContainers"):
-                val = pod_spec.get(ctr_list_name)
-                if val is not None and not isinstance(val, list):
-                    raise LiveK8sError(f"Applied CronJob {ctr_list_name} must be a list", status_code=400)
-            for ctr in (
-                list(raw_ctrs or [])
-                + list(pod_spec.get("initContainers") or [])
-                + list(pod_spec.get("ephemeralContainers") or [])
-            ):
-                if not isinstance(ctr, dict):
-                    raise LiveK8sError("Applied CronJob container entry must be an object", status_code=400)
-                csec = ctr.get("securityContext")
-                if not isinstance(csec, dict) or bool(csec.get("privileged")) or csec.get("allowPrivilegeEscalation") is not False:
-                    raise LiveK8sError(
-                        "Applied CronJob containers must set allowPrivilegeEscalation: false and must not be privileged",
-                        status_code=400,
-                    )
-                if csec.get("runAsUser") == 0 and not isinstance(csec.get("runAsUser"), bool):
-                    raise LiveK8sError("Applied CronJob containers must not set runAsUser: 0", status_code=400)
-                caps = csec.get("capabilities")
-                if isinstance(caps, dict):
-                    added = caps.get("add") or []
-                    if not isinstance(added, list) or any(str(c).upper() != "NET_BIND_SERVICE" for c in added):
-                        raise LiveK8sError(
-                            "Applied CronJob containers may only add NET_BIND_SERVICE capability (PSS restricted)",
-                            status_code=400,
-                        )
+            self._validate_cronjob_pss_restricted(manifest)
             base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
         elif kind_key == "middleware":
             if "kind" in manifest and manifest["kind"] != "Middleware":
@@ -1061,48 +1108,7 @@ class WorkloadsMixin:
             base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
         elif kind_key in ("alert-rule", "log-drain"):
             base = f"/api/v1/namespaces/{ns}/configmaps"
-            raw_spec = manifest.get("yaml") or manifest.get("spec")
-            if not raw_spec:
-                raise LiveK8sError(f"Applied {kind_key} requires non-empty 'spec' or 'yaml' payload", status_code=400)
-            spec_text = raw_spec if isinstance(raw_spec, str) else json.dumps(raw_spec, indent=2, sort_keys=True)
-            if len(spec_text.encode("utf-8")) > 65536:
-                raise LiveK8sError(f"Applied {kind_key} payload exceeds 64 KiB limit", status_code=400)
-            if kind_key == "log-drain":
-                spec_map = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
-                urls_to_check: list[str] = []
-                ep = str(spec_map.get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
-                if ep:
-                    urls_to_check.append(ep)
-                for found_url in re.findall(r"""(?:https?|tls)://[^\s'"`<>]+""", spec_text):
-                    if found_url not in urls_to_check:
-                        urls_to_check.append(found_url)
-                for u in urls_to_check:
-                    if any(ch.isspace() or ord(ch) < 32 for ch in u) or not u.startswith(("https://", "tls://")):
-                        raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
-                    parsed_ep = urlparse(u)
-                    if parsed_ep.username is not None or parsed_ep.password is not None:
-                        raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
-                    try:
-                        cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
-                    except ValueError as exc:
-                        raise LiveK8sError(str(exc), status_code=400) from exc
-            prefix = "swirl-alert-" if kind_key == "alert-rule" else "swirl-drain-"
-            cm_name = name if name.startswith(prefix) else f"{prefix}{name}"[:63].rstrip("-")
-            name = _valid_name(cm_name, "configmap name")
-            data_key = "alerts.yml" if kind_key == "alert-rule" else "drain.yaml"
-            manifest = {
-                "apiVersion": "v1",
-                "kind": "ConfigMap",
-                "metadata": {
-                    "name": name,
-                    "namespace": ns,
-                    "labels": {
-                        "swirl-cloud.io/managed-by": "cloud-control-plane",
-                        "swirl-cloud.io/apply-kind": kind_key,
-                    },
-                },
-                "data": {data_key: spec_text},
-            }
+            name, manifest = self._build_managed_configmap_manifest(kind_key, ns, name, manifest)
         else:
             raise LiveK8sError(
                 f"Unsupported live-apply kind {kind!r} (allowed: cronjob, middleware, alert-rule, log-drain)",
@@ -1416,6 +1422,184 @@ class WorkloadsMixin:
         self._request("DELETE", path)
         return {"deleted": True, "namespace": ns, "name": obj_name}
 
+    def _open_k8s_websocket(
+        self,
+        path: str,
+        *,
+        subprotocols: tuple[str, ...],
+        conn_timeout: float,
+        label: str,
+        map_404: bool = False,
+        wrap_connect_error: bool = False,
+    ) -> tuple[socket.socket, bytes, str]:
+        """Open and authenticate an RFC 6455 WebSocket upgrade to the Kubernetes API server."""
+        parsed = urlparse(self.api_base)
+        host = parsed.hostname or "kubernetes.default.svc"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        use_tls = parsed.scheme == "https"
+
+        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        expected_accept = base64.b64encode(
+            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+        ).decode("ascii")
+        req_lines = [
+            f"GET {path} HTTP/1.1",
+            f"Host: {host}:{port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {ws_key}",
+            "Sec-WebSocket-Version: 13",
+            f"Authorization: Bearer {self._token}",
+        ]
+        if subprotocols:
+            for sp in subprotocols:
+                if not isinstance(sp, str) or not WS_SUBPROTOCOL_RE.fullmatch(sp):
+                    raise LiveK8sError(f"Invalid WebSocket subprotocol: {sp!r}", status_code=400)
+            req_lines.append(f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}")
+        req_lines.extend(["", ""])
+
+        try:
+            raw_sock = socket.create_connection((host, port), timeout=conn_timeout)
+        except OSError as exc:
+            if wrap_connect_error:
+                raise LiveK8sError(f"Kubernetes API WebSocket unreachable: {exc}", status_code=503) from exc
+            raise
+
+        try:
+            sock: socket.socket = (
+                self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
+                if (use_tls and self._ssl_ctx)
+                else (ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock)
+            )
+        except Exception:
+            try:
+                raw_sock.close()
+            except Exception:
+                pass
+            raise
+        sock.settimeout(conn_timeout)
+        buf = bytearray()
+        try:
+            sock.sendall("\r\n".join(req_lines).encode("utf-8"))
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise LiveK8sError(f"{label} handshake closed unexpectedly", status_code=502)
+                buf.extend(chunk)
+                if len(buf) > 32768:
+                    raise LiveK8sError(f"{label} handshake headers too large", status_code=502)
+            sep_idx = buf.index(b"\r\n\r\n")
+            hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
+            leftover = bytes(buf[sep_idx + 4:])
+            hdr_lines = hdr_text.splitlines()
+            status_line = hdr_lines[0] if hdr_lines else ""
+            if " 101 " not in status_line:
+                body_hint = leftover[:240].decode("utf-8", errors="replace")
+                code = 403 if " 403 " in status_line else (404 if (map_404 and " 404 " in status_line) else 502)
+                raise LiveK8sError(f"{label} rejected ({status_line}): {body_hint}", status_code=code)
+            resp_hdrs: dict[str, str] = {}
+            for line in hdr_lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    resp_hdrs[k.strip().lower()] = v.strip()
+            if resp_hdrs.get("sec-websocket-accept") != expected_accept:
+                raise LiveK8sError(f"{label} handshake failed Sec-WebSocket-Accept verification", status_code=502)
+            return sock, leftover, resp_hdrs.get("sec-websocket-protocol", "")
+        except Exception:
+            try:
+                sock.close()
+            except Exception:
+                pass
+            raise
+
+    @staticmethod
+    def _drain_exec_ws_channels(
+        sock: socket.socket,
+        initial_bytes: bytes,
+        *,
+        max_bytes: int = 32768,
+    ) -> tuple[list[bytes], list[bytes], list[bytes]]:
+        buf = bytearray(initial_bytes)
+        stdout_chunks: list[bytes] = []
+        stderr_chunks: list[bytes] = []
+        status_chunks: list[bytes] = []
+
+        def _read_exact(n: int) -> bytes:
+            while len(buf) < n:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise EOFError("WebSocket closed")
+                buf.extend(chunk)
+            out = bytes(buf[:n])
+            del buf[:n]
+            return out
+
+        def _send_frame(opcode: int, payload: bytes = b"") -> None:
+            mask = os.urandom(4)
+            hdr = bytearray([0x80 | (opcode & 0x0F)])
+            plen = len(payload)
+            if plen < 126:
+                hdr.append(0x80 | plen)
+            elif plen < 65536:
+                hdr.append(0x80 | 126)
+                hdr.extend(struct.pack("!H", plen))
+            else:
+                hdr.append(0x80 | 127)
+                hdr.extend(struct.pack("!Q", plen))
+            hdr.extend(mask)
+            masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            sock.sendall(bytes(hdr) + masked)
+
+        while True:
+            try:
+                b1, b2 = _read_exact(2)
+            except (EOFError, socket.timeout):
+                break
+            opcode = b1 & 0x0F
+            masked = bool(b2 & 0x80)
+            plen = b2 & 0x7F
+            if plen == 126:
+                plen = struct.unpack("!H", _read_exact(2))[0]
+            elif plen == 127:
+                plen = struct.unpack("!Q", _read_exact(8))[0]
+            if plen > MAX_EXEC_WS_FRAME_BYTES:
+                raise LiveK8sError("Kubernetes exec WebSocket frame exceeds 1 MiB limit", status_code=502)
+            mask_key = _read_exact(4) if masked else b""
+            payload = _read_exact(plen) if plen else b""
+            if masked:
+                payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                break
+            if opcode == 0x9:
+                _send_frame(0xA, payload)
+                continue
+            if opcode in (0x1, 0x2) and payload:
+                chan = payload[0]
+                data = payload[1:]
+                if chan == 1 and sum(len(x) for x in stdout_chunks) < max_bytes:
+                    stdout_chunks.append(data)
+                elif chan == 2 and sum(len(x) for x in stderr_chunks) < max_bytes:
+                    stderr_chunks.append(data)
+                elif chan == 3 and sum(len(x) for x in status_chunks) < max_bytes:
+                    status_chunks.append(data)
+        return stdout_chunks, stderr_chunks, status_chunks
+
+    @staticmethod
+    def _parse_exec_exit_code(status_chunks: list[bytes]) -> int:
+        exit_code = 0
+        status_raw = b"".join(status_chunks).decode("utf-8", errors="replace").strip()
+        if status_raw:
+            try:
+                st_obj = json.loads(status_raw)
+                if st_obj.get("status") != "Success":
+                    exit_code = 1
+                    for cause in ((st_obj.get("details") or {}).get("causes") or []):
+                        if cause.get("reason") == "ExitCode":
+                            exit_code = int(cause.get("message") or 1)
+            except Exception:
+                pass
+        return exit_code
+
     def exec_in_pod(
         self,
         namespace: str,
@@ -1470,145 +1654,20 @@ class WorkloadsMixin:
         for arg in argv:
             qs_parts.append(("command", arg))
         path = f"/api/v1/namespaces/{ns}/pods/{pod_name}/exec?{urlencode(qs_parts)}"
-        parsed = urlparse(self.api_base)
-        host = parsed.hostname or "kubernetes.default.svc"
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        use_tls = parsed.scheme == "https"
-
-        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
-        expected_accept = base64.b64encode(
-            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-        ).decode("ascii")
-        req_lines = [
-            f"GET {path} HTTP/1.1",
-            f"Host: {host}:{port}",
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            f"Sec-WebSocket-Key: {ws_key}",
-            "Sec-WebSocket-Version: 13",
-            "Sec-WebSocket-Protocol: v5.channel.k8s.io",
-            f"Authorization: Bearer {self._token}",
-            "",
-            "",
-        ]
-        raw_sock = socket.create_connection((host, port), timeout=exec_timeout)
-        try:
-            sock: socket.socket = self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host) if (use_tls and self._ssl_ctx) else (
-                ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock
-            )
-        except Exception:
-            try:
-                raw_sock.close()
-            except Exception:
-                pass
-            raise
-        sock.settimeout(exec_timeout)
-
-        stdout_chunks: list[bytes] = []
-        stderr_chunks: list[bytes] = []
-        status_chunks: list[bytes] = []
         max_bytes = 32768
-        buf = bytearray()
-
-        def _read_exact(n: int) -> bytes:
-            while len(buf) < n:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    raise EOFError("WebSocket closed")
-                buf.extend(chunk)
-            out = bytes(buf[:n])
-            del buf[:n]
-            return out
-
-        def _send_frame(opcode: int, payload: bytes = b"") -> None:
-            mask = os.urandom(4)
-            hdr = bytearray([0x80 | (opcode & 0x0F)])
-            plen = len(payload)
-            if plen < 126:
-                hdr.append(0x80 | plen)
-            elif plen < 65536:
-                hdr.append(0x80 | 126)
-                hdr.extend(struct.pack("!H", plen))
-            else:
-                hdr.append(0x80 | 127)
-                hdr.extend(struct.pack("!Q", plen))
-            hdr.extend(mask)
-            masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-            sock.sendall(bytes(hdr) + masked)
-
+        sock, leftover, _ = self._open_k8s_websocket(
+            path,
+            subprotocols=("v5.channel.k8s.io",),
+            conn_timeout=exec_timeout,
+            label="Kubernetes exec",
+        )
         try:
-            sock.sendall("\r\n".join(req_lines).encode("utf-8"))
-            while b"\r\n\r\n" not in buf:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    raise LiveK8sError("Kubernetes exec handshake closed unexpectedly", status_code=502)
-                buf.extend(chunk)
-                if len(buf) > 32768:
-                    raise LiveK8sError("Kubernetes exec handshake headers too large", status_code=502)
-            sep_idx = buf.index(b"\r\n\r\n")
-            hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
-            del buf[:sep_idx + 4]
-            hdr_lines = hdr_text.splitlines()
-            status_line = hdr_lines[0] if hdr_lines else ""
-            if " 101 " not in status_line:
-                body_hint = bytes(buf[:240]).decode("utf-8", errors="replace")
-                raise LiveK8sError(f"Kubernetes exec rejected ({status_line}): {body_hint}", status_code=403 if " 403 " in status_line else 502)
-            resp_hdrs: dict[str, str] = {}
-            for line in hdr_lines[1:]:
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    resp_hdrs[k.strip().lower()] = v.strip()
-            if resp_hdrs.get("sec-websocket-accept") != expected_accept:
-                raise LiveK8sError("Kubernetes exec handshake failed Sec-WebSocket-Accept verification", status_code=502)
-
-            while True:
-                try:
-                    b1, b2 = _read_exact(2)
-                except (EOFError, socket.timeout):
-                    break
-                opcode = b1 & 0x0F
-                masked = bool(b2 & 0x80)
-                plen = b2 & 0x7F
-                if plen == 126:
-                    plen = struct.unpack("!H", _read_exact(2))[0]
-                elif plen == 127:
-                    plen = struct.unpack("!Q", _read_exact(8))[0]
-                if plen > MAX_EXEC_WS_FRAME_BYTES:
-                    raise LiveK8sError("Kubernetes exec WebSocket frame exceeds 1 MiB limit", status_code=502)
-                mask_key = _read_exact(4) if masked else b""
-                payload = _read_exact(plen) if plen else b""
-                if masked:
-                    payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
-                if opcode == 0x8:
-                    break
-                if opcode == 0x9:
-                    _send_frame(0xA, payload)
-                    continue
-                if opcode in (0x1, 0x2) and payload:
-                    chan = payload[0]
-                    data = payload[1:]
-                    if chan == 1 and sum(len(x) for x in stdout_chunks) < max_bytes:
-                        stdout_chunks.append(data)
-                    elif chan == 2 and sum(len(x) for x in stderr_chunks) < max_bytes:
-                        stderr_chunks.append(data)
-                    elif chan == 3 and sum(len(x) for x in status_chunks) < max_bytes:
-                        status_chunks.append(data)
+            stdout_chunks, stderr_chunks, status_chunks = self._drain_exec_ws_channels(
+                sock, leftover, max_bytes=max_bytes
+            )
         finally:
             try:
                 sock.close()
-            except Exception:
-                pass
-
-        exit_code = 0
-        status_raw = b"".join(status_chunks).decode("utf-8", errors="replace").strip()
-        if status_raw:
-            try:
-                st_obj = json.loads(status_raw)
-                if st_obj.get("status") != "Success":
-                    exit_code = 1
-                    for cause in ((st_obj.get("details") or {}).get("causes") or []):
-                        if cause.get("reason") == "ExitCode":
-                            exit_code = int(cause.get("message") or 1)
             except Exception:
                 pass
 
@@ -1621,7 +1680,7 @@ class WorkloadsMixin:
             "command": argv,
             "stdout": stdout_text,
             "stderr": stderr_text,
-            "exitCode": exit_code,
+            "exitCode": self._parse_exec_exit_code(status_chunks),
             "outputSha256": hashlib.sha256((stdout_text + stderr_text).encode("utf-8")).hexdigest()[:16],
             "executedAt": _utc_now_iso(),
         }
@@ -1649,87 +1708,14 @@ class WorkloadsMixin:
         if not self.api_base or not self._token:
             raise LiveK8sError("In-cluster Kubernetes API credentials are not mounted", status_code=503)
 
-        parsed = urlparse(self.api_base)
-        host = parsed.hostname or "kubernetes.default.svc"
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        use_tls = parsed.scheme == "https"
-
-        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
-        expected_accept = base64.b64encode(
-            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-        ).decode("ascii")
-        req_lines = [
-            f"GET {path} HTTP/1.1",
-            f"Host: {host}:{port}",
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            f"Sec-WebSocket-Key: {ws_key}",
-            "Sec-WebSocket-Version: 13",
-            f"Authorization: Bearer {self._token}",
-        ]
-        if subprotocols:
-            for sp in subprotocols:
-                if not isinstance(sp, str) or not WS_SUBPROTOCOL_RE.fullmatch(sp):
-                    raise LiveK8sError(f"Invalid WebSocket subprotocol: {sp!r}", status_code=400)
-            req_lines.append(f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}")
-        req_lines.extend(["", ""])
-
-        conn_timeout = _strict_timeout(timeout, lo=3.0, hi=30.0)
-        try:
-            raw_sock = socket.create_connection((host, port), timeout=conn_timeout)
-        except OSError as exc:
-            raise LiveK8sError(f"Kubernetes API WebSocket unreachable: {exc}", status_code=503) from exc
-
-        try:
-            sock: socket.socket = (
-                self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
-                if (use_tls and self._ssl_ctx)
-                else (ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock)
-            )
-        except Exception:
-            try:
-                raw_sock.close()
-            except Exception:
-                pass
-            raise
-        sock.settimeout(conn_timeout)
-        buf = bytearray()
-        try:
-            sock.sendall("\r\n".join(req_lines).encode("utf-8"))
-            while b"\r\n\r\n" not in buf:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    raise LiveK8sError("KubeVirt console WebSocket handshake closed unexpectedly", status_code=502)
-                buf.extend(chunk)
-                if len(buf) > 32768:
-                    raise LiveK8sError("KubeVirt console WebSocket handshake headers too large", status_code=502)
-            sep_idx = buf.index(b"\r\n\r\n")
-            hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
-            leftover = bytes(buf[sep_idx + 4:])
-            lines = hdr_text.splitlines()
-            status_line = lines[0] if lines else ""
-            if " 101 " not in status_line:
-                body_hint = leftover[:240].decode("utf-8", errors="replace")
-                code = 403 if " 403 " in status_line else (404 if " 404 " in status_line else 502)
-                raise LiveK8sError(
-                    f"KubeVirt console WebSocket rejected ({status_line}): {body_hint}",
-                    status_code=code,
-                )
-            resp_headers: dict[str, str] = {}
-            for line in lines[1:]:
-                if ":" in line:
-                    k, v = line.split(":", 1)
-                    resp_headers[k.strip().lower()] = v.strip()
-            if resp_headers.get("sec-websocket-accept") != expected_accept:
-                raise LiveK8sError("KubeVirt console WebSocket handshake failed Sec-WebSocket-Accept verification", status_code=502)
-            selected = resp_headers.get("sec-websocket-protocol", "")
-            return sock, leftover, selected
-        except Exception:
-            try:
-                sock.close()
-            except Exception:
-                pass
-            raise
+        return self._open_k8s_websocket(
+            path,
+            subprotocols=tuple(subprotocols),
+            conn_timeout=_strict_timeout(timeout, lo=3.0, hi=30.0),
+            label="KubeVirt console WebSocket",
+            map_404=True,
+            wrap_connect_error=True,
+        )
 
     def analyze_pod_rightsizing(
         self,
