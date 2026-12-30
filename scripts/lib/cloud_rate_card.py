@@ -227,6 +227,32 @@ def _apply_price_overrides(prices, items, catalogue, known_sizes):
             prices[key] = price
 
 
+def _persist_rate_card(conn, prices, new_currency, new_metering, *, actor, ts):
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("DELETE FROM rate_card_prices")
+        for (cat, name), price in sorted(prices.items()):
+            conn.execute(
+                "INSERT INTO rate_card_prices (category, size_name, monthly_eur, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)",
+                (cat, name, price, actor, ts),
+            )
+        conn.execute("DELETE FROM rate_card_settings")
+        if new_currency:
+            conn.execute(
+                "INSERT INTO rate_card_settings (key, value_json, updated_by, updated_at) VALUES ('currency', ?, ?, ?)",
+                (json.dumps(new_currency), actor, ts),
+            )
+        if new_metering:
+            conn.execute(
+                "INSERT INTO rate_card_settings (key, value_json, updated_by, updated_at) VALUES ('metering', ?, ?, ?)",
+                (json.dumps(new_metering, sort_keys=True), actor, ts),
+            )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+
+
 def apply_changes(conn, catalogue_path, body, *, actor):
     """Validate and persist a rate-card change atomically; return (before, after) snapshots.
 
@@ -266,30 +292,7 @@ def apply_changes(conn, catalogue_path, body, *, actor):
     _validate_effective_catalogue(catalogue_path, prices)
 
     before = snapshot(conn, catalogue_path)
-    ts = _now_iso()
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        conn.execute("DELETE FROM rate_card_prices")
-        for (cat, name), price in sorted(prices.items()):
-            conn.execute(
-                "INSERT INTO rate_card_prices (category, size_name, monthly_eur, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)",
-                (cat, name, price, actor, ts),
-            )
-        conn.execute("DELETE FROM rate_card_settings")
-        if new_currency:
-            conn.execute(
-                "INSERT INTO rate_card_settings (key, value_json, updated_by, updated_at) VALUES ('currency', ?, ?, ?)",
-                (json.dumps(new_currency), actor, ts),
-            )
-        if new_metering:
-            conn.execute(
-                "INSERT INTO rate_card_settings (key, value_json, updated_by, updated_at) VALUES ('metering', ?, ?, ?)",
-                (json.dumps(new_metering, sort_keys=True), actor, ts),
-            )
-        conn.execute("COMMIT")
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
+    _persist_rate_card(conn, prices, new_currency, new_metering, actor=actor, ts=_now_iso())
     return before, snapshot(conn, catalogue_path)
 
 
