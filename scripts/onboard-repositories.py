@@ -21,6 +21,12 @@ from repository_onboarding import Onboarding, OnboardingError
 from onboarding_services import ServiceError, forward
 WORKFLOW = ".github/workflows/sync-gitlab.yml"
 NAME = re.compile(r"\w[\w.-]*\Z", re.ASCII)
+_COREDNS_ZONE_RE = re.compile(
+    r"(?m)^\s*rewrite\s+stop\s+name\s+suffix\s+\.([^\s]+)\.\s+\.infra\.svc\.cluster\.local\.\s+answer\s+auto\s*$"
+)
+_REALM_PATH_RE = re.compile(r"/auth/realms/([A-Za-z0-9_.-]+)")
+_DNS_ZONE_RE = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}")
+_REALM_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 class ReplicationError(Exception):
@@ -105,9 +111,7 @@ def _internal_zone_from_coredns(context):
     config = _resource("configmap", "coredns-custom", "kube-system")
     zones = set()
     for value in config.get("data", {}).values():
-        zones.update(re.findall(
-            r"(?m)^\s*rewrite\s+stop\s+name\s+suffix\s+\.([^\s]+)\.\s+\.infra\.svc\.cluster\.local\.\s+answer\s+auto\s*$",
-            value))
+        zones.update(_COREDNS_ZONE_RE.findall(value))
     if len(zones) == 1:
         context["INTERNAL_DNS_ZONE"] = zones.pop()
 
@@ -121,7 +125,7 @@ def _realm_from_oauth2_proxy(context):
                 issuers.add(argument.split("=", 1)[1])
     if len(issuers) == 1:
         issuer = urlparse(issuers.pop())
-        match = re.fullmatch(r"/auth/realms/([A-Za-z0-9_.-]+)", issuer.path)
+        match = _REALM_PATH_RE.fullmatch(issuer.path)
         if issuer.scheme == "https" and issuer.hostname and not issuer.username and not issuer.password and match:
             context.setdefault("KEYCLOAK_REALM", match[1])
             if issuer.hostname.startswith("keycloak."):
@@ -145,13 +149,12 @@ def _gitlab_url_and_domain(context, namespace):
 
 def _check_context(context):
     for key in ("PLATFORM_DOMAIN", "INTERNAL_DNS_ZONE"):
-        if key in context and (not isinstance(context[key], str) or not re.fullmatch(
-                r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", context[key])):
+        if key in context and (not isinstance(context[key], str) or not _DNS_ZONE_RE.fullmatch(context[key])):
             raise ReplicationError(f"{key} must be a DNS zone; set its explicit environment override.")
     if context.get("PLATFORM_DOMAIN") and context.get("INTERNAL_DNS_ZONE") == context["PLATFORM_DOMAIN"]:
         raise ReplicationError("INTERNAL_DNS_ZONE must differ from PLATFORM_DOMAIN.")
     if "KEYCLOAK_REALM" in context and (not isinstance(context["KEYCLOAK_REALM"], str) or
-            not re.fullmatch(r"[A-Za-z0-9_.-]+", context["KEYCLOAK_REALM"]) or context["KEYCLOAK_REALM"] == "master"):
+            not _REALM_NAME_RE.fullmatch(context["KEYCLOAK_REALM"]) or context["KEYCLOAK_REALM"] == "master"):
         raise ReplicationError("KEYCLOAK_REALM must name the existing application realm.")
     security_path = context.get("PLATFORM_SECURITY_PROJECT_PATH")
     if security_path is not None and (not isinstance(security_path, str) or len(security_path.split("/")) < 2
