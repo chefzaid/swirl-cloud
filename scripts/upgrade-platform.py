@@ -261,6 +261,40 @@ def collect_live_preflight(*, backup_metrics_path: Path = BACKUP_METRICS, runner
     }
 
 
+def _build_upgrade_stages(
+    path: dict, checkpoint_name: str, pin_patch: dict, cps: list[str], wrks: list[str],
+) -> list[dict]:
+    stages: list[dict] = [
+        {
+            "stage": "checkpoint",
+            "description": "Take consistent volume, database, and manifest checkpoint",
+            "command": f"./install.sh --checkpoint create --name {checkpoint_name}",
+        },
+        {
+            "stage": "helm-releases",
+            "description": "Upgrade platform Helm charts in dependency order",
+            "components": ["longhorn", "traefik", "vault", "external-secrets", "cert-manager", "argocd"],
+        },
+        {
+            "stage": "platform-manifests",
+            "description": "Pin root Argo CD Application/swirl-cloud to signed release tag and wait for datastores + platform pods",
+            "targetTag": path["target"],
+            "argocdPinPatch": pin_patch,
+        },
+    ]
+    node_steps = ["cordon", "drain", "upgrade-k3s-pinned-checksum", "uncordon", "wait-ready"]
+    for node in cps:
+        stages.append({"stage": "k3s-control-plane-node", "node": node, "steps": list(node_steps)})
+    for node in wrks:
+        stages.append({"stage": "k3s-worker-node", "node": node, "steps": list(node_steps)})
+    stages.append({
+        "stage": "post-upgrade-verify",
+        "description": "Verify platform health, compliance checks, and SLO probes",
+        "command": "./install.sh --status --strict",
+    })
+    return stages
+
+
 def build_upgrade_plan(
     *,
     current_version: str,
@@ -282,42 +316,7 @@ def build_upgrade_plan(
     checkpoint_name = f"pre-upgrade-{path['target']}"
     pin_patch = build_argocd_release_pin_patch(path["target"], mirror_repo_url=mirror_repo_url)
     rollback_patch = build_argocd_release_pin_patch(path["current"], mirror_repo_url=mirror_repo_url)
-
-    stages = [
-        {
-            "stage": "checkpoint",
-            "description": "Take consistent volume, database, and manifest checkpoint",
-            "command": f"./install.sh --checkpoint create --name {checkpoint_name}",
-        },
-        {
-            "stage": "helm-releases",
-            "description": "Upgrade platform Helm charts in dependency order",
-            "components": ["longhorn", "traefik", "vault", "external-secrets", "cert-manager", "argocd"],
-        },
-        {
-            "stage": "platform-manifests",
-            "description": "Pin root Argo CD Application/swirl-cloud to signed release tag and wait for datastores + platform pods",
-            "targetTag": path["target"],
-            "argocdPinPatch": pin_patch,
-        },
-    ]
-    for node in cps:
-        stages.append({
-            "stage": "k3s-control-plane-node",
-            "node": node,
-            "steps": ["cordon", "drain", "upgrade-k3s-pinned-checksum", "uncordon", "wait-ready"],
-        })
-    for node in wrks:
-        stages.append({
-            "stage": "k3s-worker-node",
-            "node": node,
-            "steps": ["cordon", "drain", "upgrade-k3s-pinned-checksum", "uncordon", "wait-ready"],
-        })
-    stages.append({
-        "stage": "post-upgrade-verify",
-        "description": "Verify platform health, compliance checks, and SLO probes",
-        "command": "./install.sh --status --strict",
-    })
+    stages = _build_upgrade_stages(path, checkpoint_name, pin_patch, cps, wrks)
 
     plan = {
         "schemaVersion": 2,
