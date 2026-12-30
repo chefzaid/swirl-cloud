@@ -420,7 +420,8 @@ function renderFirewalls(container) {
         text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
         disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
         onclick: () => compileRules(true),
-      }))), outSlot);
+      }))));
+  container.appendChild(outSlot);
 }
 
 /* ---------- WireGuard Site-to-Site VPN Wizard ---------- */
@@ -472,7 +473,8 @@ function renderVpn(container) {
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
 
-  container.appendChild(cardBox(cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", generateDemoPeerKey)), errSlot, formRow(formField("Tunnel Name", nameIn), formField("Project VPC CIDR", projCidrIn), formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn)), formRow(formField("Peer Endpoint (host:port)", endpointIn), formField("Tunnel /30 CIDR", tunnelCidrIn), formField("Listen UDP Port", listenPortIn), formField("MTU (1280-1420)", mtuIn)), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn), pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true)))), outSlot);
+  container.appendChild(cardBox(cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", generateDemoPeerKey)), errSlot, formRow(formField("Tunnel Name", nameIn), formField("Project VPC CIDR", projCidrIn), formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn)), formRow(formField("Peer Endpoint (host:port)", endpointIn), formField("Tunnel /30 CIDR", tunnelCidrIn), formField("Listen UDP Port", listenPortIn), formField("MTU (1280-1420)", mtuIn)), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn), pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true)))));
+  container.appendChild(outSlot);
 }
 
 /* ---------- S3 Object Storage, Bucket Policies & Telemetry Drains ---------- */
@@ -809,7 +811,8 @@ function renderVmwareMigration(container) {
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
 
-  container.appendChild(cardBox(cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")), errSlot, formRow(formField("Target Kubernetes Namespace", nsIn), formField("vCenter HTTPS URL (optional)", vcUrlIn)), formRow(formField("vCenter Credentials Secret Ref", vcSecIn), formField("vCenter TLS Thumbprint", vcThumbIn)), el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn), pageActions(btn("Analyze Estate & Generate KubeVirt Manifests", () => runPlan(false), "btn btn-primary"), btn("Apply CDI/KubeVirt Live (kubectl)", () => runPlan(true)))), outSlot);
+  container.appendChild(cardBox(cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")), errSlot, formRow(formField("Target Kubernetes Namespace", nsIn), formField("vCenter HTTPS URL (optional)", vcUrlIn)), formRow(formField("vCenter Credentials Secret Ref", vcSecIn), formField("vCenter TLS Thumbprint", vcThumbIn)), el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn), pageActions(btn("Analyze Estate & Generate KubeVirt Manifests", () => runPlan(false), "btn btn-primary"), btn("Apply CDI/KubeVirt Live (kubectl)", () => runPlan(true)))));
+  container.appendChild(outSlot);
 }
 
 /* ---------- Organization Governance & EU Data Act Zero-Fee Exit Hub ---------- */

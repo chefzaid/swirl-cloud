@@ -1891,7 +1891,8 @@ function _renderFinopsBillQuote(container) {
 
   container.appendChild(cardBox(cardHeader("Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote", null, cellPill("100% Local · Zero External Calls", "ok")), qErr, el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Bill CSV (ServiceName, ResourceId, vCPU, MemoryGiB, StorageGiB, HA, BilledCost, BillingCurrency)" }), csvIn), formRow(formField("USD -> EUR Exchange Rate", fxIn), el("div", { class: "field", style: "justify-content:flex-end" },
     btn("Calculate Fixed-Price Quote", runQuote, "btn btn-primary"),
-  ))), qOut);
+  ))));
+  container.appendChild(qOut);
 }
 
 function _renderFinopsOfficeHours(container) {
@@ -1984,7 +1985,9 @@ function _renderFinopsOfficeHours(container) {
     }, "btn btn-primary"),
   )), ohLiveTableSlot));
 
-  container.appendChild(cardBox(cardHeader("Office-Hours Non-Prod Auto-Stop Simulator", null, cellPill("Prod Always Protected", "ok")), ohErr, formRow(formField("IANA Timezone", tzIn), formField("Start Hour (0-23)", startIn), formField("End Hour (1-24)", endIn), formField("Simulate At (UTC ISO)", atIn)), btn("Simulate Reclaimed Capacity", runSim, "btn btn-primary")), ohOut, liveOhSlot);
+  container.appendChild(cardBox(cardHeader("Office-Hours Non-Prod Auto-Stop Simulator", null, cellPill("Prod Always Protected", "ok")), ohErr, formRow(formField("IANA Timezone", tzIn), formField("Start Hour (0-23)", startIn), formField("End Hour (1-24)", endIn), formField("Simulate At (UTC ISO)", atIn)), btn("Simulate Reclaimed Capacity", runSim, "btn btn-primary")));
+  container.appendChild(ohOut);
+  container.appendChild(liveOhSlot);
   runSim();
   loadLiveOfficeHours();
 }

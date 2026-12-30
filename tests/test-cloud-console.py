@@ -272,6 +272,30 @@ class CloudConsoleTests(unittest.TestCase):
             undef_calls = sorted(c for c in bare_calls if c not in decls and c not in js_builtins)
             self.assertEqual([], undef_calls, f"Undefined function calls detected in console.js: {undef_calls}")
 
+            # Guard against multi-argument .appendChild(a, b) (silently drops b+) and .append() (unsupported in Node DOM shim)
+            multi_append = []
+            search_pos = 0
+            while True:
+                idx = clean_js.find(".appendChild(", search_pos)
+                if idx == -1:
+                    break
+                p = idx + len(".appendChild(")
+                depth, commas = 1, 0
+                while p < len(clean_js) and depth > 0:
+                    ch = clean_js[p]
+                    if ch in "([{":
+                        depth += 1
+                    elif ch in ")]}":
+                        depth -= 1
+                    elif ch == "," and depth == 1:
+                        commas += 1
+                    p += 1
+                if commas > 0:
+                    multi_append.append(clean_js[idx:min(p, idx + 80)].replace("\n", " "))
+                search_pos = idx + 1
+            self.assertEqual([], multi_append, f"Multi-argument .appendChild() calls silently drop extra nodes: {multi_append}")
+            self.assertNotIn(".append(", clean_js, "Use .appendChild() instead of .append() for Node DOM compatibility")
+
             # Verify every CSS custom property var(--...) used in console.css & console.js is defined in console.css
             defined_css_vars = set(re.findall(r"(--[a-z0-9-]+)\s*:", css_txt))
             used_css_vars = set(re.findall(r"var\(\s*(--[a-z0-9-]+)", css_txt + "\n" + js_txt))
