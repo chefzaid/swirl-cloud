@@ -2097,6 +2097,26 @@ function _buildCompiledCronJobActions(res, { isLive, namespace, appName, jobName
   return actions;
 }
 
+async function _loadLiveManagedCronJobs(nsVal, liveJobsSlot, onRefresh) {
+  liveJobsSlot.textContent = "";
+  try {
+    const items = (await apiRequest("GET", `/v1/live/apply/cronjob?namespace=${encodeURIComponent(nsVal)}`)).items || [];
+    liveJobsSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+      cardHeader(`Live Console-Managed CronJobs in ${nsVal} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
+      items.length ? buildTable(["CronJob", "Schedule", "Last Schedule", "Actions"], items.map((j) => [
+        cellMono(j.name), cellMono(j.schedule), j.lastScheduleTime ? formatDate(j.lastScheduleTime) : "Not yet run",
+        btn("Delete Live", async () => {
+          try {
+            await apiRequest("DELETE", `/v1/live/apply/cronjob/${encodeURIComponent(j.namespace)}/${encodeURIComponent(j.name)}`);
+            toast(`Deleted live CronJob ${j.namespace}/${j.name}`, "ok");
+            onRefresh();
+          } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-danger"),
+      ])) : cardSub(`No console-managed CronJobs in ${nsVal} yet.`),
+    ));
+  } catch (e) { liveJobsSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderDevTabJobs(container, errSlot, outSlot) {
   const jAppIn = el("input", { type: "text", value: `${state.project}-web` });
   const jNsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
@@ -2107,25 +2127,8 @@ function _renderDevTabJobs(container, errSlot, outSlot) {
   const jCmdIn = el("input", { type: "text", value: "/bin/sh -c 'echo nightly maintenance'" });
   const isLive = Boolean(state.me && state.me.live_k8s);
   const liveJobsSlot = el("div");
-  const loadManagedCronJobs = async () => {
-    if (!isLive) return;
-    liveJobsSlot.textContent = "";
-    try {
-      const items = (await apiRequest("GET", `/v1/live/apply/cronjob?namespace=${encodeURIComponent(jNsSel.value)}`)).items || [];
-      liveJobsSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-        cardHeader(`Live Console-Managed CronJobs in ${jNsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
-        items.length ? buildTable(["CronJob", "Schedule", "Last Schedule", "Actions"], items.map((j) => [
-          cellMono(j.name), cellMono(j.schedule), j.lastScheduleTime ? formatDate(j.lastScheduleTime) : "Not yet run",
-          btn("Delete Live", async () => {
-            try {
-              await apiRequest("DELETE", `/v1/live/apply/cronjob/${encodeURIComponent(j.namespace)}/${encodeURIComponent(j.name)}`);
-              toast(`Deleted live CronJob ${j.namespace}/${j.name}`, "ok");
-              loadManagedCronJobs();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-danger"),
-        ])) : cardSub(`No console-managed CronJobs in ${jNsSel.value} yet.`),
-      ));
-    } catch (e) { liveJobsSlot.appendChild(renderActionableError(e)); }
+  const loadManagedCronJobs = () => {
+    if (isLive) _loadLiveManagedCronJobs(jNsSel.value, liveJobsSlot, loadManagedCronJobs);
   };
   jNsSel.onchange = loadManagedCronJobs;
   container.appendChild(cardBox(
