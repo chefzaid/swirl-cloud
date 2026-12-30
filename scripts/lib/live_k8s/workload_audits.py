@@ -14,6 +14,49 @@ _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)
 class WorkloadAuditsMixin:
     """Read-only Kubernetes workload, CronJob, ConfigMap, and controller audits."""
 
+    @staticmethod
+    def _check_workload_hardening_spec(kind: str, ns_name: str, item: dict[str, Any]) -> dict[str, Any]:
+        name = (item.get("metadata") or {}).get("name", "")
+        pod_spec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+        pod_sc = pod_spec.get("securityContext") or {}
+        pod_seccomp = (pod_sc.get("seccompProfile") or {}).get("type", "")
+        pod_nonroot = pod_sc.get("runAsNonRoot")
+        containers = pod_spec.get("containers") or []
+        gaps: list[str] = []
+        c_names: list[str] = []
+        for c in containers:
+            cname = c.get("name", "")
+            c_names.append(cname)
+            csc = c.get("securityContext") or {}
+            if csc.get("privileged") is True:
+                gaps.append(f"{cname}:privileged")
+            nonroot = csc.get("runAsNonRoot") if "runAsNonRoot" in csc else pod_nonroot
+            if nonroot is not True:
+                gaps.append(f"{cname}:runAsNonRoot")
+            if csc.get("allowPrivilegeEscalation") is not False:
+                gaps.append(f"{cname}:allowPrivilegeEscalation")
+            if csc.get("readOnlyRootFilesystem") is not True:
+                gaps.append(f"{cname}:readOnlyRootFilesystem")
+            dropped = [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]
+            if "ALL" not in dropped:
+                gaps.append(f"{cname}:dropAllCapabilities")
+            c_seccomp = (csc.get("seccompProfile") or {}).get("type", "") or pod_seccomp
+            if c_seccomp not in ("RuntimeDefault", "Localhost"):
+                gaps.append(f"{cname}:seccompProfile")
+            limits = (c.get("resources") or {}).get("limits") or {}
+            if not limits.get("cpu") or not limits.get("memory"):
+                gaps.append(f"{cname}:resourceLimits")
+        return {
+            "namespace": ns_name,
+            "kind": kind,
+            "name": name,
+            "containers": c_names,
+            "containerCount": len(c_names),
+            "gapCount": len(gaps),
+            "gaps": gaps,
+            "hardened": len(gaps) == 0,
+        }
+
     def audit_workload_hardening(self, namespace: str | None = None) -> dict[str, Any]:
         """Inspect live Deployments, StatefulSets, and DaemonSets against PSS-Restricted & resource-limit controls.
 
@@ -28,48 +71,6 @@ class WorkloadAuditsMixin:
                 raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
             namespaces = [ns_clean]
 
-        def _check_spec(kind: str, ns_name: str, item: dict[str, Any]) -> dict[str, Any]:
-            name = (item.get("metadata") or {}).get("name", "")
-            pod_spec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
-            pod_sc = pod_spec.get("securityContext") or {}
-            pod_seccomp = (pod_sc.get("seccompProfile") or {}).get("type", "")
-            pod_nonroot = pod_sc.get("runAsNonRoot")
-            containers = pod_spec.get("containers") or []
-            gaps: list[str] = []
-            c_names: list[str] = []
-            for c in containers:
-                cname = c.get("name", "")
-                c_names.append(cname)
-                csc = c.get("securityContext") or {}
-                if csc.get("privileged") is True:
-                    gaps.append(f"{cname}:privileged")
-                nonroot = csc.get("runAsNonRoot") if "runAsNonRoot" in csc else pod_nonroot
-                if nonroot is not True:
-                    gaps.append(f"{cname}:runAsNonRoot")
-                if csc.get("allowPrivilegeEscalation") is not False:
-                    gaps.append(f"{cname}:allowPrivilegeEscalation")
-                if csc.get("readOnlyRootFilesystem") is not True:
-                    gaps.append(f"{cname}:readOnlyRootFilesystem")
-                dropped = [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]
-                if "ALL" not in dropped:
-                    gaps.append(f"{cname}:dropAllCapabilities")
-                c_seccomp = (csc.get("seccompProfile") or {}).get("type", "") or pod_seccomp
-                if c_seccomp not in ("RuntimeDefault", "Localhost"):
-                    gaps.append(f"{cname}:seccompProfile")
-                limits = (c.get("resources") or {}).get("limits") or {}
-                if not limits.get("cpu") or not limits.get("memory"):
-                    gaps.append(f"{cname}:resourceLimits")
-            return {
-                "namespace": ns_name,
-                "kind": kind,
-                "name": name,
-                "containers": c_names,
-                "containerCount": len(c_names),
-                "gapCount": len(gaps),
-                "gaps": gaps,
-                "hardened": len(gaps) == 0,
-            }
-
         workloads: list[dict[str, Any]] = []
         for ns_name in namespaces:
             for kind, path in (
@@ -82,7 +83,7 @@ class WorkloadAuditsMixin:
                 except LiveK8sError:
                     continue
                 for item in (raw.get("items") or []):
-                    workloads.append(_check_spec(kind, ns_name, item))
+                    workloads.append(self._check_workload_hardening_spec(kind, ns_name, item))
 
         workloads.sort(key=lambda w: (-w["gapCount"], w["namespace"], w["kind"], w["name"]))
         total_w = len(workloads)
