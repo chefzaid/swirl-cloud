@@ -291,6 +291,19 @@ function _openAuditEventDetailModal(ev) {
   ]);
 }
 
+function _renderAuditEventRow(e) {
+  return [
+    formatDate(e.timestamp),
+    cellStrong(e.actor),
+    cellPill(e.role),
+    cellMono(e.action),
+    cellMono(e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—"),
+    statusPill(e.result),
+    e.reason || "—",
+    btnSm("JSON", () => _openAuditEventDetailModal(e)),
+  ];
+}
+
 function _renderAuditLogCardBody(slot, { data, mode }) {
   const items = data.items || [];
   slot.textContent = "";
@@ -332,17 +345,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
       tblSlot.appendChild(el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
       return;
     }
-    tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"],
-      visibleRows.map((e) => [
-        formatDate(e.timestamp),
-        cellStrong(e.actor),
-        cellPill(e.role),
-        cellMono(e.action),
-        cellMono(e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—"),
-        statusPill(e.result),
-        e.reason || "—",
-        btnSm("JSON", () => _openAuditEventDetailModal(e)),
-      ])));
+    tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow)));
   }
   qIn.addEventListener("input", paintAudit);
   catSel.addEventListener("change", paintAudit);
@@ -1309,6 +1312,27 @@ function _renderAiModelsGrid(models) {
   }));
 }
 
+function _renderAiUsageMeteringCard(slot) {
+  const aiUsageSlot = cardSub("Loading metered AI inference usage…");
+  async function loadAiUsage() {
+    try {
+      const u = await apiGet(`/ai/usage?org_id=${encodeURIComponent(state.org)}`);
+      aiUsageSlot.textContent = "";
+      aiUsageSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+        kpiCard("Requests", String(u.total_requests || 0)),
+        kpiCard("Total Tokens", String(u.total_tokens || 0)),
+        kpiCard("Metered Spend", `${Number(u.total_cost_eur || 0).toFixed(6)} EUR`),
+      ));
+      if ((u.by_model || []).length) {
+        aiUsageSlot.appendChild(buildTable(["Model", "Requests", "Prompt Tokens", "Completion Tokens", "Cost (EUR)"],
+          u.by_model.map((m) => [cellMono(m.model), String(m.requests), String(m.prompt_tokens), String(m.completion_tokens), Number(m.cost_eur || 0).toFixed(6)])));
+      }
+    } catch (_e) { aiUsageSlot.textContent = "No AI inference usage metered yet for this organization."; }
+  }
+  slot.appendChild(cardMt(cardHeader("Sovereign AI Usage & EUR Cost Metering", null, btnSm("Refresh", loadAiUsage)), aiUsageSlot));
+  loadAiUsage();
+}
+
 function _renderAiPlaygroundAndUsage(slot, models) {
   const pgModelSel = el("select", null, ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
   const pgTempIn = el("input", { type: "number", value: "0.2", min: "0", max: "2", step: "0.1" });
@@ -1354,24 +1378,7 @@ function _renderAiPlaygroundAndUsage(slot, models) {
     pgReplyBox,
   ));
 
-  const aiUsageSlot = cardSub("Loading metered AI inference usage…");
-  async function loadAiUsage() {
-    try {
-      const u = await apiGet(`/ai/usage?org_id=${encodeURIComponent(state.org)}`);
-      aiUsageSlot.textContent = "";
-      aiUsageSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
-        kpiCard("Requests", String(u.total_requests || 0)),
-        kpiCard("Total Tokens", String(u.total_tokens || 0)),
-        kpiCard("Metered Spend", `${Number(u.total_cost_eur || 0).toFixed(6)} EUR`),
-      ));
-      if ((u.by_model || []).length) {
-        aiUsageSlot.appendChild(buildTable(["Model", "Requests", "Prompt Tokens", "Completion Tokens", "Cost (EUR)"],
-          u.by_model.map((m) => [cellMono(m.model), String(m.requests), String(m.prompt_tokens), String(m.completion_tokens), Number(m.cost_eur || 0).toFixed(6)])));
-      }
-    } catch (_e) { aiUsageSlot.textContent = "No AI inference usage metered yet for this organization."; }
-  }
-  slot.appendChild(cardMt(cardHeader("Sovereign AI Usage & EUR Cost Metering", null, btnSm("Refresh", loadAiUsage)), aiUsageSlot));
-  loadAiUsage();
+  _renderAiUsageMeteringCard(slot);
   return pgModelSel;
 }
 
