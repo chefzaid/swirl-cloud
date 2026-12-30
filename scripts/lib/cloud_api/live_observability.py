@@ -14,6 +14,9 @@ from urllib.request import Request, urlopen
 from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_int, prom_val
 from cloud_api.openapi import openapi_spec
 
+_AM_MATCHER_NAME_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
+_AM_SILENCE_ID_RE = re.compile(r"[a-fA-F0-9-]{8,64}")
+
 
 def _prom_api_get(ctx, subpath: str, timeout: int = 8) -> dict:
     with urlopen(Request(f"{ctx.prom_base}{subpath}", headers={"Accept": "application/json"}), timeout=timeout) as resp:
@@ -276,6 +279,45 @@ _ALERT_NOTIF_GET_HANDLERS = {
 }
 
 
+def _am_create_silence(ctx, self, principal) -> bool:
+    plane, am_base = ctx.plane, ctx.am_base
+    actor, role = principal["actor"], principal["role"]
+    if not am_base:
+        return self._send(503, {"error": "ALERTMANAGER_URL is not configured"})
+    body = self._read_json()
+    matchers_in = body.get("matchers")
+    if not matchers_in and body.get("alertname"):
+        matchers_in = [{"name": "alertname", "value": str(body["alertname"]).strip(), "isRegex": False}]
+        if body.get("namespace"):
+            matchers_in.append({"name": "namespace", "value": str(body["namespace"]).strip(), "isRegex": False})
+    clean_matchers = []
+    for m in (matchers_in or []):
+        mn, mv = str(m.get("name") or "").strip(), str(m.get("value") or "").strip()
+        if not mn or not mv or not _AM_MATCHER_NAME_RE.fullmatch(mn):
+            raise ValueError(f"Invalid Alertmanager matcher: {m!r}")
+        clean_matchers.append({"name": mn, "value": mv, "isRegex": bool(m.get("isRegex", False)), "isEqual": True})
+    if not clean_matchers:
+        raise ValueError("At least one valid matcher (e.g. alertname) is required")
+    dur_min = _strict_int(body, "durationMinutes", 60)
+    if not (5 <= dur_min <= 10080):
+        raise ValueError("durationMinutes must be between 5 and 10080 (7 days)")
+    comment = str(body.get("comment") or "").strip()
+    if len(comment) < 3:
+        raise ValueError("A brief audit comment (>= 3 chars) is required when creating a silence")
+    now_utc = datetime.now(timezone.utc)
+    starts_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    ends_iso = (now_utc + timedelta(minutes=dur_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    am_payload = json.dumps({"matchers": clean_matchers, "startsAt": starts_iso, "endsAt": ends_iso, "createdBy": actor, "comment": comment[:300]}).encode("utf-8")
+    req_am = Request(f"{am_base}/api/v2/silences", data=am_payload, headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    with urlopen(req_am, timeout=8) as r_am:
+        created_s = _read_http_json(r_am)
+    sid = str(created_s.get("silenceID") or "")
+    out_s = {"silenceId": sid, "startsAt": starts_iso, "endsAt": ends_iso, "matchers": clean_matchers, "comment": comment[:300], "createdBy": actor}
+    plane._record_audit(actor, role, "live.alert.silence.create", "cluster", "live", sid or "silence", None, out_s, "allowed", f"created Alertmanager silence ({dur_min}m): {comment[:120]}", None)
+    plane.conn.commit()
+    return self._send(201, out_s)
+
+
 def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bool:
     if method == "GET":
         handler = _ALERT_NOTIF_GET_HANDLERS.get(parsed.path)
@@ -285,46 +327,13 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
     _require_live_admin = ctx.make_require_live_admin(principal)
     if parsed.path == "/v1/live/alerts/silences" and method == "POST":
         _require_live_admin()
-        if not am_base:
-            return self._send(503, {"error": "ALERTMANAGER_URL is not configured"})
-        body = self._read_json()
-        matchers_in = body.get("matchers")
-        if not matchers_in and body.get("alertname"):
-            matchers_in = [{"name": "alertname", "value": str(body["alertname"]).strip(), "isRegex": False}]
-            if body.get("namespace"):
-                matchers_in.append({"name": "namespace", "value": str(body["namespace"]).strip(), "isRegex": False})
-        clean_matchers = []
-        for m in (matchers_in or []):
-            mn, mv = str(m.get("name") or "").strip(), str(m.get("value") or "").strip()
-            if not mn or not mv or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", mn):
-                raise ValueError(f"Invalid Alertmanager matcher: {m!r}")
-            clean_matchers.append({"name": mn, "value": mv, "isRegex": bool(m.get("isRegex", False)), "isEqual": True})
-        if not clean_matchers:
-            raise ValueError("At least one valid matcher (e.g. alertname) is required")
-        dur_min = _strict_int(body, "durationMinutes", 60)
-        if not (5 <= dur_min <= 10080):
-            raise ValueError("durationMinutes must be between 5 and 10080 (7 days)")
-        comment = str(body.get("comment") or "").strip()
-        if len(comment) < 3:
-            raise ValueError("A brief audit comment (>= 3 chars) is required when creating a silence")
-        now_utc = datetime.now(timezone.utc)
-        starts_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-        ends_iso = (now_utc + timedelta(minutes=dur_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        am_payload = json.dumps({"matchers": clean_matchers, "startsAt": starts_iso, "endsAt": ends_iso, "createdBy": actor, "comment": comment[:300]}).encode("utf-8")
-        req_am = Request(f"{am_base}/api/v2/silences", data=am_payload, headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
-        with urlopen(req_am, timeout=8) as r_am:
-            created_s = _read_http_json(r_am)
-        sid = str(created_s.get("silenceID") or "")
-        out_s = {"silenceId": sid, "startsAt": starts_iso, "endsAt": ends_iso, "matchers": clean_matchers, "comment": comment[:300], "createdBy": actor}
-        plane._record_audit(actor, role, "live.alert.silence.create", "cluster", "live", sid or "silence", None, out_s, "allowed", f"created Alertmanager silence ({dur_min}m): {comment[:120]}", None)
-        plane.conn.commit()
-        return self._send(201, out_s)
+        return _am_create_silence(ctx, self, principal)
     if len(parts) == 5 and parts[2] == "alerts" and parts[3] == "silences" and method == "DELETE":
         _require_live_admin()
         if not am_base:
             return self._send(503, {"error": "ALERTMANAGER_URL is not configured"})
         sid = parts[4].strip()
-        if not re.fullmatch(r"[a-fA-F0-9-]{8,64}", sid):
+        if not _AM_SILENCE_ID_RE.fullmatch(sid):
             raise ValueError(f"Invalid silence ID: {sid!r}")
         req_am = Request(f"{am_base}/api/v2/silence/{quote(sid, safe='')}", headers={"Accept": "application/json"}, method="DELETE")
         with urlopen(req_am, timeout=8) as _r_am:
@@ -1386,23 +1395,27 @@ def _triage_collect_k8s(k8s_client, add_finding):
         pass
 
 
+def _triage_collect_firing_alerts(ctx, add_finding):
+    alert_groups = {}
+    for r in (ctx.query_prom_instant('ALERTS{alertstate="firing"}') or []):
+        m = r.get("metric") or {}
+        an = str(m.get("alertname") or "Alert")
+        raw_sev = str(m.get("severity") or "warning").lower()
+        sev = "info" if an == "ControlCalendarDutyOverdue" else ("critical" if raw_sev == "critical" else "warning")
+        grp = alert_groups.setdefault((an, sev), {"count": 0, "targets": set()})
+        grp["count"] += 1
+        lbl = str(m.get("duty") or m.get("namespace") or m.get("instance") or m.get("check") or "").strip()
+        if lbl:
+            grp["targets"].add(lbl)
+    for (an, sev), grp in sorted(alert_groups.items()):
+        t_sample, cnt = sorted(grp["targets"]), grp["count"]
+        det_str = f"severity={sev}" + (f" · {', '.join(t_sample[:5])}" + (f" +{len(t_sample) - 5} more" if len(t_sample) > 5 else "") if t_sample else "")
+        add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
+
+
 def _triage_collect_prometheus(ctx, k8s_client, add_finding):
     try:
-        alert_groups = {}
-        for r in (ctx.query_prom_instant('ALERTS{alertstate="firing"}') or []):
-            m = r.get("metric") or {}
-            an = str(m.get("alertname") or "Alert")
-            raw_sev = str(m.get("severity") or "warning").lower()
-            sev = "info" if an == "ControlCalendarDutyOverdue" else ("critical" if raw_sev == "critical" else "warning")
-            grp = alert_groups.setdefault((an, sev), {"count": 0, "targets": set()})
-            grp["count"] += 1
-            lbl = str(m.get("duty") or m.get("namespace") or m.get("instance") or m.get("check") or "").strip()
-            if lbl:
-                grp["targets"].add(lbl)
-        for (an, sev), grp in sorted(alert_groups.items()):
-            t_sample, cnt = sorted(grp["targets"]), grp["count"]
-            det_str = f"severity={sev}" + (f" · {', '.join(t_sample[:5])}" + (f" +{len(t_sample) - 5} more" if len(t_sample) > 5 else "") if t_sample else "")
-            add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
+        _triage_collect_firing_alerts(ctx, add_finding)
     except Exception:
         pass
     try:
