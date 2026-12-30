@@ -415,12 +415,9 @@ class NetworkMixin:
 
     def audit_routing_orphans(self) -> dict[str, Any]:
         """Cross-check every Ingress backend against live Services and Endpoints to detect broken routes and dead Services."""
-        if not self.available:
-            return {"available": False, "summary": {}, "brokenIngresses": [], "emptyServices": []}
-        try:
-            ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except LiveK8sError as exc:
-            return {"available": False, "error": str(exc), "summary": {}, "brokenIngresses": [], "emptyServices": []}
+        ing_raw, err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason="", error_key="error", summary={}, brokenIngresses=[], emptyServices=[])
+        if err is not None:
+            return err
 
         svc_res = self.list_services()
         svc_map: dict[tuple[str, str], dict[str, Any]] = {}
