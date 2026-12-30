@@ -43,6 +43,53 @@ class EuProviderError(ValueError):
     """Raised when provider module inputs violate EU sovereignty or security rules."""
 
 
+def _validate_common_provider_inputs(
+    prov: str,
+    spec: dict,
+    region: str,
+    ssh_public_key: str,
+    private_cidr: str,
+    node_count: int,
+) -> tuple[str, str, ipaddress.IPv4Network, Path]:
+    reg = str(region or "").strip()
+    if reg not in spec["regions"]:
+        raise EuProviderError(
+            f"Region {reg!r} is not an approved EU/EEA region for {prov}; allowed: {', '.join(spec['regions'])}"
+        )
+    raw_ssh_key = str(ssh_public_key or "").strip()
+    if "\n" in raw_ssh_key or "\r" in raw_ssh_key or not SSH_KEY_RE.fullmatch(raw_ssh_key):
+        raise EuProviderError("A valid single-line OpenSSH public key is required (password SSH is disabled)")
+    try:
+        net = ipaddress.ip_network(private_cidr, strict=True)
+    except ValueError as exc:
+        raise EuProviderError(f"Invalid private_cidr {private_cidr!r}: {exc}") from None
+    if not net.is_private or net.version != 4 or net.is_loopback or net.is_link_local or net.is_unspecified:
+        raise EuProviderError(f"private_cidr must be a private RFC1918 IPv4 CIDR, got {private_cidr!r}")
+    if prov == "ovhcloud" and net.prefixlen > 24:
+        raise EuProviderError(f"OVHcloud private_cidr must be /24 or larger to fit the DHCP pool (.10-.250), got {private_cidr!r}")
+    if isinstance(node_count, bool) or not isinstance(node_count, int) or node_count < 1 or node_count > 9:
+        raise EuProviderError(f"node_count must be an integer 1..9, got {node_count!r}")
+    module_path = PROVIDERS_DIR / spec["module_dir"]
+    if not (module_path / "main.tf").is_file():
+        raise EuProviderError(f"OpenTofu module missing at {module_path}")
+    return reg, raw_ssh_key, net, module_path
+
+
+def _validate_hetzner_ssh_cidrs(ssh_allowed_cidrs: list[str] | None) -> list[str]:
+    if not isinstance(ssh_allowed_cidrs, (list, tuple)) or not ssh_allowed_cidrs:
+        raise EuProviderError("Hetzner firewall requires explicit ssh_allowed_cidrs (no implicit 0.0.0.0/0 SSH)")
+    norm_cidrs = []
+    for c in ssh_allowed_cidrs:
+        try:
+            cnet = ipaddress.ip_network(str(c), strict=False)
+        except ValueError as exc:
+            raise EuProviderError(f"Invalid ssh_allowed_cidrs entry {c!r}: {exc}") from None
+        if cnet.prefixlen <= 1:
+            raise EuProviderError("Hetzner firewall refuses open/split-world (/0 or /1) CIDR in ssh_allowed_cidrs")
+        norm_cidrs.append(str(cnet))
+    return norm_cidrs
+
+
 def build_provider_tfvars(
     *,
     provider: str,
@@ -70,28 +117,9 @@ def build_provider_tfvars(
         }
 
     spec = EU_PROVIDER_CATALOG[prov]
-    reg = str(region or "").strip()
-    if reg not in spec["regions"]:
-        raise EuProviderError(
-            f"Region {reg!r} is not an approved EU/EEA region for {prov}; allowed: {', '.join(spec['regions'])}"
-        )
-    raw_ssh_key = str(ssh_public_key or "").strip()
-    if "\n" in raw_ssh_key or "\r" in raw_ssh_key or not SSH_KEY_RE.fullmatch(raw_ssh_key):
-        raise EuProviderError("A valid single-line OpenSSH public key is required (password SSH is disabled)")
-    try:
-        net = ipaddress.ip_network(private_cidr, strict=True)
-    except ValueError as exc:
-        raise EuProviderError(f"Invalid private_cidr {private_cidr!r}: {exc}") from None
-    if not net.is_private or net.version != 4 or net.is_loopback or net.is_link_local or net.is_unspecified:
-        raise EuProviderError(f"private_cidr must be a private RFC1918 IPv4 CIDR, got {private_cidr!r}")
-    if prov == "ovhcloud" and net.prefixlen > 24:
-        raise EuProviderError(f"OVHcloud private_cidr must be /24 or larger to fit the DHCP pool (.10-.250), got {private_cidr!r}")
-    if isinstance(node_count, bool) or not isinstance(node_count, int) or node_count < 1 or node_count > 9:
-        raise EuProviderError(f"node_count must be an integer 1..9, got {node_count!r}")
-
-    module_path = PROVIDERS_DIR / spec["module_dir"]
-    if not (module_path / "main.tf").is_file():
-        raise EuProviderError(f"OpenTofu module missing at {module_path}")
+    reg, raw_ssh_key, net, module_path = _validate_common_provider_inputs(
+        prov, spec, region, ssh_public_key, private_cidr, node_count
+    )
 
     if prov == "ovhcloud":
         if not service_name.strip():
@@ -101,28 +129,16 @@ def build_provider_tfvars(
             "cluster_name": cluster_name.strip(),
             "region": reg,
             "private_cidr": str(net),
-            "ssh_public_key": ssh_public_key.strip(),
+            "ssh_public_key": raw_ssh_key,
         }
     else:
-        if not isinstance(ssh_allowed_cidrs, (list, tuple)) or not ssh_allowed_cidrs:
-            raise EuProviderError("Hetzner firewall requires explicit ssh_allowed_cidrs (no implicit 0.0.0.0/0 SSH)")
-        cidrs = list(ssh_allowed_cidrs)
-        norm_cidrs = []
-        for c in cidrs:
-            try:
-                cnet = ipaddress.ip_network(str(c), strict=False)
-            except ValueError as exc:
-                raise EuProviderError(f"Invalid ssh_allowed_cidrs entry {c!r}: {exc}") from None
-            if cnet.prefixlen <= 1:
-                raise EuProviderError("Hetzner firewall refuses open/split-world (/0 or /1) CIDR in ssh_allowed_cidrs")
-            norm_cidrs.append(str(cnet))
         tfvars = {
             "cluster_name": cluster_name.strip(),
             "location": reg,
             "node_count": int(node_count),
             "private_cidr": str(net),
             "ssh_public_key": raw_ssh_key,
-            "ssh_allowed_cidrs": norm_cidrs,
+            "ssh_allowed_cidrs": _validate_hetzner_ssh_cidrs(ssh_allowed_cidrs),
         }
 
     return {
