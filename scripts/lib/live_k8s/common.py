@@ -89,8 +89,7 @@ def _strict_timeout(value: Any, *, lo: float = 3.0, hi: float = 30.0) -> float:
     return min(max(out, lo), hi)
 
 
-def _utc_now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+_utc_now_iso = cloud_validation.utc_now_iso
 
 
 def _parse_iso_dt(value: Any) -> dt.datetime | None:

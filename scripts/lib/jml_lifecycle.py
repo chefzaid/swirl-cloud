@@ -8,7 +8,7 @@ and Mail, with mandatory asset/project successor transfer and ISO 27001 A.5.18 a
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 import hashlib
 import json
 import re
@@ -66,9 +66,7 @@ class JmlError(ValueError):
     pass
 
 
-def _utc_now(now: datetime | None = None) -> str:
-    dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+_utc_now = cv.utc_now_iso
 
 
 def _validate_employee(employee: dict) -> tuple[str, str]:

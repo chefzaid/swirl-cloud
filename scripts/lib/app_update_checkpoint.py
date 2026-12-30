@@ -13,18 +13,15 @@ platform components:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import re
+
+from cloud_validation import utc_now_iso as _iso_now
 
 DIGEST_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}\Z")
 
 
 class UpdateCheckpointError(ValueError):
     """Raised when an update offer or checkpoint policy is invalid."""
-
-
-def _iso_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def validate_offer(offer: dict) -> dict:

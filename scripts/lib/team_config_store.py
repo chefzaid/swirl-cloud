@@ -9,10 +9,11 @@ events plus deterministic config-checksum annotations for Reloader restarts.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import re
+
+from cloud_validation import utc_now_iso as _now_iso
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}\Z")
 SECRET_NAME_RE = re.compile(r"(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|DSN)", re.I)
@@ -26,10 +27,6 @@ class TeamConfigError(ValueError):
 
 class TeamConfigAuthError(PermissionError):
     pass
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _validate_key(key: str) -> str:

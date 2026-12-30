@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -25,7 +24,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts/lib") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/lib"))
-from cloud_validation import strict_int as _cv_strict_int  # noqa: E402
+from cloud_validation import strict_int as _cv_strict_int, utc_now_iso  # noqa: E402
 DEFAULT_RUNBOOKS_PATH = ROOT / "docs/guides/alert-runbooks.md"
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -120,10 +119,6 @@ class OpsMcpError(Exception):
 
 class OpsAuthorizationError(OpsMcpError):
     pass
-
-
-def utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _validate_http_url(url: str) -> str:

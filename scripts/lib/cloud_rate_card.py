@@ -19,9 +19,9 @@ import copy
 import json
 import math
 import re
-from datetime import datetime, timezone
 
 import cloud_sizes
+from cloud_validation import utc_now_iso as _now_iso
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS rate_card_prices (
@@ -72,10 +72,6 @@ class RateCardError(ValueError):
 
 def ensure_schema(conn):
     conn.executescript(SCHEMA_SQL)
-
-
-def _now_iso():
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _number(value, label, *, minimum, maximum, allow_zero):
