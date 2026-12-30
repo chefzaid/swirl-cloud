@@ -1075,7 +1075,7 @@ def start_drift_sweep_worker(plane, *, interval_seconds=300):
     return stop_event
 
 
-def main():
+def _build_cloud_api_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, help="SQLite database path for durable state")
     parser.add_argument("--catalog", default=str(cloud_sizes.DEFAULT_CATALOG_PATH), help="Path to cloud-sizes.yaml or .json")
@@ -1100,7 +1100,11 @@ def main():
         action="store_true",
         help="Trust Traefik OAuth2-Proxy X-Auth-Request-* identity headers (enable ONLY behind in-cluster Traefik NetworkPolicy)",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = _build_cloud_api_parser().parse_args()
 
     tokens = json.loads(Path(args.token_file).read_text()) if args.token_file else {}
     oidc_verifier = None
