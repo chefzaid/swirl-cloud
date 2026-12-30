@@ -665,6 +665,22 @@ function _renderPipelinesMergeRequestsCard(slot, mrRes) {
   ])) : cardSub("Zero open Merge Requests in the group.")));
 }
 
+function _buildPipelineRow(p) {
+  const acts = pageActions(btnSm("Jobs", () => _openPipelineJobsModal(p)));
+  if (p.webUrl && /^https:\/\//.test(p.webUrl)) acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
+  if (["running", "pending", "created"].includes(p.status)) {
+    acts.appendChild(btn("Cancel", async () => {
+      try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/cancel`, {}); toast(`Canceled pipeline #${r.pipelineId} (${r.status})`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"));
+  }
+  if (p.status === "failed" || p.status === "canceled") {
+    acts.appendChild(btnSm("Retry", async () => {
+      try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/retry`, {}); toast(`Retried pipeline #${r.pipelineId} (${r.status})`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"));
+  }
+  return [cellStrong(p.projectPath), cellMono(`#${p.pipelineId}`), _pipelineStatusBadge(p.status), cellMono(`${p.ref} · ${p.sha}`), formatDate(p.updatedAt || p.createdAt), acts];
+}
+
 async function renderLiveTabPipelines(slot, ctx) {
   const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
     apiGet("/v1/live/gitlab/pipelines").catch(() => ({ available: false, pipelines: [], summary: {} })),
@@ -693,21 +709,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     const pf = pSel.value;
     const rows = pls.filter((p) => !pf || p.projectPath === pf);
     pSlot.textContent = "";
-    pSlot.appendChild(rows.length ? buildTable(["Repository", "Pipeline", "Status", "Branch / SHA", "Updated", "Actions"], rows.map((p) => {
-      const acts = pageActions(btnSm("Jobs", () => _openPipelineJobsModal(p)));
-      if (p.webUrl && /^https:\/\//.test(p.webUrl)) acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
-      if (["running", "pending", "created"].includes(p.status)) {
-        acts.appendChild(btn("Cancel", async () => {
-          try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/cancel`, {}); toast(`Canceled pipeline #${r.pipelineId} (${r.status})`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger"));
-      }
-      if (p.status === "failed" || p.status === "canceled") {
-        acts.appendChild(btnSm("Retry", async () => {
-          try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/retry`, {}); toast(`Retried pipeline #${r.pipelineId} (${r.status})`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-primary"));
-      }
-      return [cellStrong(p.projectPath), cellMono(`#${p.pipelineId}`), _pipelineStatusBadge(p.status), cellMono(`${p.ref} · ${p.sha}`), formatDate(p.updatedAt || p.createdAt), acts];
-    })) : cardSub("No matching pipelines."));
+    pSlot.appendChild(rows.length ? buildTable(["Repository", "Pipeline", "Status", "Branch / SHA", "Updated", "Actions"], rows.map(_buildPipelineRow)) : cardSub("No matching pipelines."));
   }
   pSel.addEventListener("change", paintPipelines);
   paintPipelines();
