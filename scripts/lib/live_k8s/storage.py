@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _parse_mem_gib, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _iter_active_readable_pods, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class StorageMixin:
@@ -280,14 +280,9 @@ class StorageMixin:
         actor: str = "admin",
     ) -> dict[str, Any]:
         """Restore a completed Longhorn backup into a new sandbox PVC beside the live PVC (never touches live data)."""
-        ns = _valid_name(namespace, "namespace")
         pvc = _valid_name(pvc_name, "pvc")
         bname = _valid_name(backup_name, "backup_name")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(
-                f"Sandboxed backup restore via Console is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
-                status_code=403,
-            )
+        ns = _require_mutable_ns(namespace, "Sandboxed backup restore via Console")
         src_pvc = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}")
         vol = ((src_pvc.get("spec") or {}).get("volumeName") or "").strip()
         if not vol:
@@ -320,10 +315,8 @@ class StorageMixin:
 
     def delete_sandbox_pvc(self, namespace: str, pvc_name: str) -> dict[str, Any]:
         """Delete a Console-created restore sandbox PVC (strictly refuses live PVCs)."""
-        ns = _valid_name(namespace, "namespace")
         pvc = _valid_name(pvc_name, "pvc")
-        if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-            raise LiveK8sError(f"Sandbox PVC delete denied in namespace {ns!r}", status_code=403)
+        ns = _require_mutable_ns(namespace, "Sandbox PVC delete")
         existing = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}")
         labels = (existing.get("metadata") or {}).get("labels") or {}
         if labels.get("swirl-cloud.io/restore-sandbox") != "true":
