@@ -73,10 +73,8 @@ class StorageMixin:
             "volumes": vols,
         })
 
-    def list_backups_and_snapshots(self) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "volumes": [], "snapshots": [], "pvcs": []}
-        volumes = []
+    def _list_longhorn_backup_volumes(self) -> list[dict[str, Any]]:
+        volumes: list[dict[str, Any]] = []
         try:
             bv_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
             for bv in bv_raw.get("items") or []:
@@ -98,9 +96,12 @@ class StorageMixin:
                     "lastSyncedAt": st.get("lastSyncedAt", ""),
                 })
         except LiveK8sError:
-            volumes = []
+            return []
+        volumes.sort(key=lambda x: x["name"])
+        return volumes
 
-        snapshots = []
+    def _list_volume_snapshots(self) -> list[dict[str, Any]]:
+        snapshots: list[dict[str, Any]] = []
         try:
             vs_raw = self._request("GET", "/apis/snapshot.storage.k8s.io/v1/volumesnapshots")
             for vs in vs_raw.get("items") or []:
@@ -120,9 +121,12 @@ class StorageMixin:
                     "creationTime": st.get("creationTime") or meta.get("creationTimestamp", ""),
                 })
         except LiveK8sError:
-            snapshots = []
+            return []
+        snapshots.sort(key=lambda x: (x["namespace"], x["name"]))
+        return snapshots
 
-        pvcs = []
+    def _list_snapshot_pvcs(self) -> list[dict[str, Any]]:
+        pvcs: list[dict[str, Any]] = []
         try:
             pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
             for p in pvc_raw.get("items") or []:
@@ -143,15 +147,17 @@ class StorageMixin:
                     "isRestoreSandbox": (meta.get("labels") or {}).get("swirl-cloud.io/restore-sandbox") == "true",
                 })
         except LiveK8sError:
-            pvcs = []
-
-        volumes.sort(key=lambda x: x["name"])
-        snapshots.sort(key=lambda x: (x["namespace"], x["name"]))
+            return []
         pvcs.sort(key=lambda x: (x["namespace"], x["name"]))
+        return pvcs
+
+    def list_backups_and_snapshots(self) -> dict[str, Any]:
+        if not self.available:
+            return {"available": False, "volumes": [], "snapshots": [], "pvcs": []}
         return _ok_resp({
-            "backupVolumes": volumes,
-            "snapshots": snapshots,
-            "pvcs": pvcs,
+            "backupVolumes": self._list_longhorn_backup_volumes(),
+            "snapshots": self._list_volume_snapshots(),
+            "pvcs": self._list_snapshot_pvcs(),
         })
 
     def create_volume_snapshot(
