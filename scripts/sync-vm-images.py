@@ -155,16 +155,8 @@ def fetch_text(url: str, *, timeout: float = 20.0, max_bytes: int = MAX_CHECKSUM
         return raw.decode("utf-8", errors="replace")
 
 
-def render_cdi_manifests(
-    catalog: dict,
-    *,
-    arch: str = "x86_64",
-    storage_class: str = "longhorn",
-    only_ids: set[str] | None = None,
-    mirror_base_url: str | None = None,
-) -> list[dict]:
-    """Render CDI DataVolume + DataSource manifests in swirl-vm-images."""
-    docs: list[dict] = [
+def _cdi_namespace_and_rbac_docs() -> list[dict]:
+    return [
         {
             "apiVersion": "v1",
             "kind": "Namespace",
@@ -194,32 +186,39 @@ def render_cdi_manifests(
             "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": "system:serviceaccounts"}],
         },
     ]
-    for img in catalog.get("images") or []:
-        img_id = str(img.get("id") or "")
-        if not img_id or (only_ids and img_id not in only_ids):
-            continue
-        arch_info = (img.get("architectures") or {}).get(arch)
-        if not arch_info:
-            continue
-        src_url = arch_info.get("sourceUrl") or (UPSTREAM_SOURCES.get(img_id, {}).get(arch, {}).get("url"))
-        if mirror_base_url:
-            fname = UPSTREAM_SOURCES.get(img_id, {}).get(arch, {}).get("filename") or f"{img_id}-{arch}.img"
-            src_url = f"{mirror_base_url.rstrip('/')}/{img_id}/{fname}"
-        if not src_url:
-            continue
-        size_mib = int(arch_info.get("sizeMiB") or 1024)
-        # Allocate generous PVC headroom (RHEL/AlmaLinux/Rocky GenericCloud virtual disks are 10GiB -> 12Gi; Ubuntu/Debian -> >=5Gi).
-        min_gib = 12 if img.get("osFamily") in ("almalinux", "rocky") else 5
-        pvc_gib = max(min_gib, min(20, (size_mib * 6 + 1023) // 1024))
-        kname = re.sub(r"[^a-z0-9-]+", "-", img_id.lower()).strip("-")[:63]
-        labels = {
-            "app.kubernetes.io/part-of": "swirl-cloud",
-            "app.kubernetes.io/managed-by": "swirl-vm-image-sync",
-            "swirl-cloud.io/vm-image": img_id,
-            "swirl-cloud.io/arch": arch,
-            "swirl-cloud.io/volume-backup": "excluded",
-        }
-        docs.append({
+
+
+def _build_cdi_image_docs(
+    img: dict,
+    *,
+    arch: str,
+    storage_class: str,
+    mirror_base_url: str | None,
+) -> list[dict]:
+    img_id = str(img.get("id") or "")
+    arch_info = (img.get("architectures") or {}).get(arch)
+    if not arch_info:
+        return []
+    src_url = arch_info.get("sourceUrl") or (UPSTREAM_SOURCES.get(img_id, {}).get(arch, {}).get("url"))
+    if mirror_base_url:
+        fname = UPSTREAM_SOURCES.get(img_id, {}).get(arch, {}).get("filename") or f"{img_id}-{arch}.img"
+        src_url = f"{mirror_base_url.rstrip('/')}/{img_id}/{fname}"
+    if not src_url:
+        return []
+    size_mib = int(arch_info.get("sizeMiB") or 1024)
+    # Allocate generous PVC headroom (RHEL/AlmaLinux/Rocky GenericCloud virtual disks are 10GiB -> 12Gi; Ubuntu/Debian -> >=5Gi).
+    min_gib = 12 if img.get("osFamily") in ("almalinux", "rocky") else 5
+    pvc_gib = max(min_gib, min(20, (size_mib * 6 + 1023) // 1024))
+    kname = re.sub(r"[^a-z0-9-]+", "-", img_id.lower()).strip("-")[:63]
+    labels = {
+        "app.kubernetes.io/part-of": "swirl-cloud",
+        "app.kubernetes.io/managed-by": "swirl-vm-image-sync",
+        "swirl-cloud.io/vm-image": img_id,
+        "swirl-cloud.io/arch": arch,
+        "swirl-cloud.io/volume-backup": "excluded",
+    }
+    return [
+        {
             "apiVersion": "cdi.kubevirt.io/v1beta1",
             "kind": "DataVolume",
             "metadata": {
@@ -240,17 +239,31 @@ def render_cdi_manifests(
                     "resources": {"requests": {"storage": f"{pvc_gib}Gi"}},
                 },
             },
-        })
-        docs.append({
+        },
+        {
             "apiVersion": "cdi.kubevirt.io/v1beta1",
             "kind": "DataSource",
             "metadata": {"name": kname, "namespace": GOLDEN_NAMESPACE, "labels": labels},
-            "spec": {
-                "source": {
-                    "pvc": {"name": kname, "namespace": GOLDEN_NAMESPACE},
-                }
-            },
-        })
+            "spec": {"source": {"pvc": {"name": kname, "namespace": GOLDEN_NAMESPACE}}},
+        },
+    ]
+
+
+def render_cdi_manifests(
+    catalog: dict,
+    *,
+    arch: str = "x86_64",
+    storage_class: str = "longhorn",
+    only_ids: set[str] | None = None,
+    mirror_base_url: str | None = None,
+) -> list[dict]:
+    """Render CDI DataVolume + DataSource manifests in swirl-vm-images."""
+    docs = _cdi_namespace_and_rbac_docs()
+    for img in catalog.get("images") or []:
+        img_id = str(img.get("id") or "")
+        if not img_id or (only_ids and img_id not in only_ids):
+            continue
+        docs.extend(_build_cdi_image_docs(img, arch=arch, storage_class=storage_class, mirror_base_url=mirror_base_url))
     return docs
 
 
