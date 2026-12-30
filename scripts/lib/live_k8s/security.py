@@ -358,6 +358,43 @@ class SecurityMixin:
             "findings": findings[:120],
         })
 
+    @staticmethod
+    def _extract_externalsecret_record(ns: str, item: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        meta = item.get("metadata") or {}
+        name = str(meta.get("name") or "")
+        spec = item.get("spec") or {}
+        store_ref = spec.get("secretStoreRef") or {}
+        store_label = f"{store_ref.get('kind', 'ClusterSecretStore')}/{store_ref.get('name', '')}"
+        target_secret = str((spec.get("target") or {}).get("name") or name)
+        refresh = str(spec.get("refreshInterval") or "1h")
+        vpaths: set[str] = set()
+        for d in (spec.get("data") or []):
+            k = str((d.get("remoteRef") or {}).get("key") or "")
+            if k:
+                vpaths.add(k)
+        for df in (spec.get("dataFrom") or []):
+            ext = df.get("extract") or {}
+            if ext.get("key"):
+                vpaths.add(str(ext["key"]))
+            fnd = df.get("find") or {}
+            if fnd.get("path"):
+                vpaths.add(str(fnd["path"]))
+        conds = (item.get("status") or {}).get("conditions") or []
+        ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+        is_ready = str(ready_cond.get("status") or "") == "True"
+        record = {
+            "namespace": ns,
+            "externalSecret": name,
+            "targetSecret": target_secret,
+            "secretStore": store_label,
+            "refreshInterval": refresh,
+            "vaultPaths": sorted(vpaths),
+            "keyCount": len(spec.get("data") or []) + len(spec.get("dataFrom") or []),
+            "ready": is_ready,
+            "reason": str(ready_cond.get("reason") or ""),
+        }
+        return record, store_label
+
     def map_externalsecrets_to_vault(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Map every ExternalSecret across readable namespaces to its Vault KV remoteRef.key paths (ZERO secret values)."""
         if not self.available:
@@ -384,48 +421,16 @@ class SecurityMixin:
         stores: set[str] = set()
         ready_cnt = 0
         for item in (es_raw.get("items") or []):
-            meta = item.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
+            ns = str((item.get("metadata") or {}).get("namespace") or "")
             if ns not in READABLE_NAMESPACES:
                 continue
-            name = str(meta.get("name") or "")
-            spec = item.get("spec") or {}
-            store_ref = spec.get("secretStoreRef") or {}
-            store_label = f"{store_ref.get('kind', 'ClusterSecretStore')}/{store_ref.get('name', '')}"
+            rec, store_label = self._extract_externalsecret_record(ns, item)
             stores.add(store_label)
-            target_secret = str((spec.get("target") or {}).get("name") or name)
-            refresh = str(spec.get("refreshInterval") or "1h")
-            vpaths: set[str] = set()
-            for d in (spec.get("data") or []):
-                k = str((d.get("remoteRef") or {}).get("key") or "")
-                if k:
-                    vpaths.add(k)
-            for df in (spec.get("dataFrom") or []):
-                ext = df.get("extract") or {}
-                if ext.get("key"):
-                    vpaths.add(str(ext["key"]))
-                fnd = df.get("find") or {}
-                if fnd.get("path"):
-                    vpaths.add(str(fnd["path"]))
-            conds = (item.get("status") or {}).get("conditions") or []
-            ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
-            is_ready = str(ready_cond.get("status") or "") == "True"
-            if is_ready:
+            if rec["ready"]:
                 ready_cnt += 1
-            sorted_paths = sorted(vpaths)
-            for vp in sorted_paths:
-                by_path.setdefault(vp, []).append(f"{ns}/{name}")
-            mappings.append({
-                "namespace": ns,
-                "externalSecret": name,
-                "targetSecret": target_secret,
-                "secretStore": store_label,
-                "refreshInterval": refresh,
-                "vaultPaths": sorted_paths,
-                "keyCount": len(spec.get("data") or []) + len(spec.get("dataFrom") or []),
-                "ready": is_ready,
-                "reason": str(ready_cond.get("reason") or ""),
-            })
+            for vp in rec["vaultPaths"]:
+                by_path.setdefault(vp, []).append(f"{ns}/{rec['externalSecret']}")
+            mappings.append(rec)
         mappings.sort(key=lambda x: (x["ready"], x["namespace"], x["externalSecret"]))
         path_rows = [
             {"vaultPath": vp, "consumersCount": len(sorted(set(cs))), "consumers": sorted(set(cs))}
