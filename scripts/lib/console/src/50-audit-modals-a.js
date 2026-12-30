@@ -159,6 +159,37 @@ function _formatAuditSummaryDelta(prevSummary, nextSummary) {
     : "Δ Since last refresh: zero summary changes";
 }
 
+function _copyAuditSummaryMarkdown(title, apiPath, latestPayload) {
+  if (!latestPayload) return;
+  const sm = latestPayload.summary || {};
+  const lines = [
+    `### ${title}`,
+    `- **Endpoint:** \`GET ${apiPath}\``,
+    `- **Checked At:** ${latestPayload.checkedAt || new Date().toISOString()}`,
+  ];
+  Object.entries(sm).forEach(([k, v]) => {
+    lines.push(`- **${k}:** ${typeof v === "object" ? JSON.stringify(v) : v}`);
+  });
+  _copyAuditClipboard(lines.join("\n"), "Markdown summary copied to clipboard");
+}
+
+function _exportAuditPayloadCsv(latestPayload, exportSlug) {
+  if (!latestPayload || typeof latestPayload !== "object") return;
+  const arrEntry = Object.entries(latestPayload).find(([, v]) => Array.isArray(v) && v.length > 0 && v[0] && typeof v[0] === "object");
+  if (!arrEntry) {
+    toast("No tabular rows in this audit — use Export JSON", "info");
+    return;
+  }
+  const rowsArr = arrEntry[1];
+  const cols = Array.from(new Set(rowsArr.flatMap((r) => Object.keys(r || {}))));
+  const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  downloadCsv(`swirl-${exportSlug}-${ts}.csv`, cols, rowsArr.map((r) => cols.map((c) => {
+    const val = r[c];
+    return typeof val === "object" && val !== null ? JSON.stringify(val) : (val == null ? "" : String(val));
+  })));
+  toast(`Exported swirl-${exportSlug}.csv (${rowsArr.length} rows)`, "ok");
+}
+
 function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload, bodySlot, rawPre }) {
   let showRaw = false;
   const rawBtn = el("button", {
@@ -175,41 +206,12 @@ function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload,
   const copyMdBtn = el("button", {
     class: "btn btn-sm", type: "button", text: "Copy MD (C)",
     title: "Copy Markdown summary to clipboard (keyboard shortcut: C)",
-    onclick: () => {
-      const latestPayload = getPayload();
-      if (!latestPayload) return;
-      const sm = latestPayload.summary || {};
-      const lines = [
-        `### ${title}`,
-        `- **Endpoint:** \`GET ${apiPath}\``,
-        `- **Checked At:** ${latestPayload.checkedAt || new Date().toISOString()}`,
-      ];
-      Object.entries(sm).forEach(([k, v]) => {
-        lines.push(`- **${k}:** ${typeof v === "object" ? JSON.stringify(v) : v}`);
-      });
-      _copyAuditClipboard(lines.join("\n"), "Markdown summary copied to clipboard");
-    },
+    onclick: () => _copyAuditSummaryMarkdown(title, apiPath, getPayload()),
   });
   const exportCsvBtn = el("button", {
     class: "btn btn-sm", type: "button", text: "Export CSV (V)",
     title: "Download live audit CSV table (keyboard shortcut: V)",
-    onclick: () => {
-      const latestPayload = getPayload();
-      if (!latestPayload || typeof latestPayload !== "object") return;
-      const arrEntry = Object.entries(latestPayload).find(([, v]) => Array.isArray(v) && v.length > 0 && v[0] && typeof v[0] === "object");
-      if (!arrEntry) {
-        toast("No tabular rows in this audit — use Export JSON", "info");
-        return;
-      }
-      const rowsArr = arrEntry[1];
-      const cols = Array.from(new Set(rowsArr.flatMap((r) => Object.keys(r || {}))));
-      const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      downloadCsv(`swirl-${exportSlug}-${ts}.csv`, cols, rowsArr.map((r) => cols.map((c) => {
-        const val = r[c];
-        return typeof val === "object" && val !== null ? JSON.stringify(val) : (val == null ? "" : String(val));
-      })));
-      toast(`Exported swirl-${exportSlug}.csv (${rowsArr.length} rows)`, "ok");
-    },
+    onclick: () => _exportAuditPayloadCsv(getPayload(), exportSlug),
   });
   const exportJsonBtn = el("button", {
     class: "btn btn-sm", type: "button", text: "Export JSON (E)",
