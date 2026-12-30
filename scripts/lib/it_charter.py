@@ -27,6 +27,50 @@ def validate_charter_version(version: str) -> str:
     return version
 
 
+def _plan_user_charter_action(
+    user: dict[str, Any],
+    realm: str,
+    new_version: str,
+) -> tuple[str, Any]:
+    username = str(user.get("username") or user.get("id") or "")
+    if user.get("enabled", True) is False:
+        return "disabled", username
+    if username in SERVICE_ACCOUNTS:
+        return "service", username
+    attrs = user.get("attributes") or {}
+    accepted_ts = (attrs.get("terms_and_conditions") or [""])[0]
+    accepted_ver = (attrs.get("it_charter_version") or [""])[0]
+    raw_req_actions = user.get("requiredActions")
+    if raw_req_actions is not None and (
+        isinstance(raw_req_actions, (str, bytes)) or not isinstance(raw_req_actions, (list, tuple, set))
+    ):
+        raise ValueError(f"User {username!r} requiredActions must be a list of strings")
+    req_actions = [str(a) for a in (raw_req_actions or [])]
+
+    if accepted_ts and accepted_ver == new_version and "TERMS_AND_CONDITIONS" not in req_actions:
+        return "current", username
+
+    user_id = str(user.get("id") or "")
+    if not _USER_ID_RE.fullmatch(user_id):
+        raise ValueError(f"Invalid Keycloak user id {user_id!r} for user {username!r}")
+
+    updated_actions = sorted(set(req_actions) | {"TERMS_AND_CONDITIONS"})
+    return "reprompt", {
+        "id": user_id,
+        "username": username,
+        "previousVersion": accepted_ver or None,
+        "requiredActions": updated_actions,
+        "kcadmArgs": [
+            "update",
+            f"users/{user_id}",
+            "-r",
+            realm,
+            "-s",
+            f"requiredActions={json.dumps(updated_actions)}",
+        ],
+    }
+
+
 def plan_charter_version_bump(
     *,
     realm: str,
@@ -45,62 +89,20 @@ def plan_charter_version_bump(
     if not isinstance(realm, str) or not _REALM_RE.fullmatch(realm) or realm == "master":
         raise ValueError("IT charter version bump applies to a valid staff/platform realm, not master")
 
-    reprompt: list[dict[str, Any]] = []
-    already_current: list[str] = []
-    skipped_disabled: list[str] = []
-    skipped_service: list[str] = []
-
+    buckets: dict[str, list[Any]] = {"reprompt": [], "current": [], "disabled": [], "service": []}
     for user in users:
-        username = str(user.get("username") or user.get("id") or "")
-        if user.get("enabled", True) is False:
-            skipped_disabled.append(username)
-            continue
-        if username in SERVICE_ACCOUNTS:
-            skipped_service.append(username)
-            continue
-        attrs = user.get("attributes") or {}
-        accepted_ts = (attrs.get("terms_and_conditions") or [""])[0]
-        accepted_ver = (attrs.get("it_charter_version") or [""])[0]
-        raw_req_actions = user.get("requiredActions")
-        if raw_req_actions is not None and (
-            isinstance(raw_req_actions, (str, bytes)) or not isinstance(raw_req_actions, (list, tuple, set))
-        ):
-            raise ValueError(f"User {username!r} requiredActions must be a list of strings")
-        req_actions = [str(a) for a in (raw_req_actions or [])]
+        bucket, item = _plan_user_charter_action(user, realm, new_version)
+        buckets[bucket].append(item)
 
-        if accepted_ts and accepted_ver == new_version and "TERMS_AND_CONDITIONS" not in req_actions:
-            already_current.append(username)
-            continue
-
-        user_id = str(user.get("id") or "")
-        if not _USER_ID_RE.fullmatch(user_id):
-            raise ValueError(f"Invalid Keycloak user id {user_id!r} for user {username!r}")
-
-        updated_actions = sorted(set(req_actions) | {"TERMS_AND_CONDITIONS"})
-        reprompt.append(
-            {
-                "id": user_id,
-                "username": username,
-                "previousVersion": accepted_ver or None,
-                "requiredActions": updated_actions,
-                "kcadmArgs": [
-                    "update",
-                    f"users/{user_id}",
-                    "-r",
-                    realm,
-                    "-s",
-                    f"requiredActions={json.dumps(updated_actions)}",
-                ],
-            }
-        )
-
+    reprompt = buckets["reprompt"]
+    already_current = buckets["current"]
     return {
         "realm": realm,
         "targetVersion": new_version,
         "repromptUsers": reprompt,
         "alreadyCurrent": sorted(already_current),
-        "skippedDisabled": sorted(skipped_disabled),
-        "skippedServiceAccounts": sorted(skipped_service),
+        "skippedDisabled": sorted(buckets["disabled"]),
+        "skippedServiceAccounts": sorted(buckets["service"]),
         "complianceRatio": (
             round(len(already_current) / (len(already_current) + len(reprompt)), 4)
             if (already_current or reprompt)
