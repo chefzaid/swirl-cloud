@@ -799,9 +799,52 @@ const COMMAND_PALETTE_STATIC = [
   ["Toggle Dark / Light Theme", "theme", toggleTheme],
 ].map(([label, key, run]) => ({ label, key, run }));
 
-function openCommandPalette() {
-  const goLiveTab = (tabId) => { state.liveTab = tabId; navigate("live-cluster"); };
-  const commands = [
+function _mapLiveSearchItemsToCommands(rawItems, goLiveTab) {
+  const items = [];
+  for (const it of (rawItems || [])) {
+    if (it.kind === "ArgoCDApp") {
+      items.push({
+        label: `Argo CD Timeline: ${it.name} (${it.status})`,
+        key: `argo:${it.name}`,
+        run: () => openLiveAppTimelineModal(it.name),
+      });
+    } else if (it.kind === "Ingress") {
+      items.push({
+        label: `Trace HTTPS Route: ${it.name} (${it.namespace})`,
+        key: `route:${it.namespace}`,
+        run: () => openLiveRouteTraceModal(it.namespace, it.name, it.serviceName || ""),
+      });
+    } else if (it.kind === "Deployment" || it.kind === "StatefulSet" || it.kind === "DaemonSet") {
+      items.push({
+        label: `${it.kind} Spec: ${it.namespace}/${it.name} (${it.status})`,
+        key: `${it.kind.toLowerCase()}:${it.namespace}`,
+        run: () => openLiveWorkloadDetailModal(it.namespace, it.kind.toLowerCase(), it.name),
+      });
+    } else if (it.kind === "CronJob") {
+      items.push({
+        label: `CronJob: ${it.namespace}/${it.name} (${it.status})`,
+        key: `cron:${it.namespace}`,
+        run: () => goLiveTab("cronjobs"),
+      });
+    } else if (it.kind === "Pod") {
+      const pRef = { namespace: it.namespace, name: it.name, phase: it.status };
+      items.push({
+        label: `Pod Inspector + Charts: ${it.namespace}/${it.name} (${it.status})`,
+        key: `pod:${it.namespace}`,
+        run: () => openLivePodDetailModal(pRef),
+      });
+      items.push({
+        label: `Pod Logs: ${it.namespace}/${it.name}`,
+        key: `logs:${it.namespace}`,
+        run: () => openLivePodLogsModal(pRef),
+      });
+    }
+  }
+  return items;
+}
+
+function _buildCommandPaletteEntries(goLiveTab) {
+  return [
     ...[
       [`${t("navOverview")} — Sovereign Command Center`, "overview", () => navigate("overview")],
       [`${t("navLiveCluster")} — Workloads, StatefulSets & Pod Logs`, "live-workloads", () => goLiveTab("workloads")],
@@ -866,6 +909,11 @@ function openCommandPalette() {
     ...COMMAND_PALETTE_STATIC,
     ...state.docsArticles.map((a) => ({ label: `Docs: ${a.title}`, key: a.id, run: () => openDocArticle(a.id) })),
   ];
+}
+
+function openCommandPalette() {
+  const goLiveTab = (tabId) => { state.liveTab = tabId; navigate("live-cluster"); };
+  const commands = _buildCommandPaletteEntries(goLiveTab);
   const input = el("input", { type: "text", placeholder: (state.me && state.me.live_k8s) ? "Search views, docs, live pods, deployments, Argo CD apps…" : t("cmdPlaceholder"), autofocus: true });
   const listEl = el("div", { class: "cmd-list" });
   let liveCommands = [];
@@ -891,46 +939,7 @@ function openCommandPalette() {
     const loadLiveCmds = (cache && (nowMs - cache.at) < 30_000)
       ? Promise.resolve(cache.items)
       : apiGet("/v1/live/search?limit=220").catch(() => ({ items: [] })).then((res) => {
-        const items = [];
-        for (const it of (res.items || [])) {
-          if (it.kind === "ArgoCDApp") {
-            items.push({
-              label: `Argo CD Timeline: ${it.name} (${it.status})`,
-              key: `argo:${it.name}`,
-              run: () => openLiveAppTimelineModal(it.name),
-            });
-          } else if (it.kind === "Ingress") {
-            items.push({
-              label: `Trace HTTPS Route: ${it.name} (${it.namespace})`,
-              key: `route:${it.namespace}`,
-              run: () => openLiveRouteTraceModal(it.namespace, it.name, it.serviceName || ""),
-            });
-          } else if (it.kind === "Deployment" || it.kind === "StatefulSet" || it.kind === "DaemonSet") {
-            items.push({
-              label: `${it.kind} Spec: ${it.namespace}/${it.name} (${it.status})`,
-              key: `${it.kind.toLowerCase()}:${it.namespace}`,
-              run: () => openLiveWorkloadDetailModal(it.namespace, it.kind.toLowerCase(), it.name),
-            });
-          } else if (it.kind === "CronJob") {
-            items.push({
-              label: `CronJob: ${it.namespace}/${it.name} (${it.status})`,
-              key: `cron:${it.namespace}`,
-              run: () => goLiveTab("cronjobs"),
-            });
-          } else if (it.kind === "Pod") {
-            const pRef = { namespace: it.namespace, name: it.name, phase: it.status };
-            items.push({
-              label: `Pod Inspector + Charts: ${it.namespace}/${it.name} (${it.status})`,
-              key: `pod:${it.namespace}`,
-              run: () => openLivePodDetailModal(pRef),
-            });
-            items.push({
-              label: `Pod Logs: ${it.namespace}/${it.name}`,
-              key: `logs:${it.namespace}`,
-              run: () => openLivePodLogsModal(pRef),
-            });
-          }
-        }
+        const items = _mapLiveSearchItemsToCommands(res.items, goLiveTab);
         state._cmdLiveCache = { at: Date.now(), items };
         return items;
       });
