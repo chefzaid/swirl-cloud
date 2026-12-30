@@ -104,39 +104,7 @@ def _normalize_actions(raw) -> set[str]:
     return {str(a) for a in (raw or [])}
 
 
-def verify_backup_target_resilience(
-    bucket_config: dict,
-    writer_iam_policy: dict,
-    *,
-    legal_archive: bool = False,
-) -> dict:
-    """Audit Object Lock config and writer IAM policy for ransomware immutability."""
-    failures: list[str] = []
-
-    if bucket_config.get("ObjectLockEnabled") != "Enabled":
-        failures.append("S3 ObjectLockEnabled must be 'Enabled'")
-    if bucket_config.get("Versioning") != "Enabled":
-        failures.append("S3 bucket Versioning must be 'Enabled'")
-
-    retention = (bucket_config.get("Rule") or {}).get("DefaultRetention") or {}
-    mode = retention.get("Mode")
-    raw_days = retention.get("Days")
-    if isinstance(raw_days, bool):
-        days = 0
-    else:
-        try:
-            days = int(raw_days or 0)
-        except (TypeError, ValueError):
-            days = 0
-    if mode != "COMPLIANCE":
-        failures.append(f"Object Lock Mode must be 'COMPLIANCE' (cannot be bypassed), got {mode!r}")
-
-    if not isinstance(legal_archive, bool):
-        raise BackupResilienceError("legal_archive must be a boolean")
-    min_days = MIN_LEGAL_ARCHIVE_RETENTION_DAYS if legal_archive else MIN_OPERATIONAL_RETENTION_DAYS
-    if days < min_days:
-        failures.append(f"Retention {days}d is below required {min_days}d")
-
+def _audit_writer_iam_policy(writer_iam_policy: dict, failures: list[str]) -> None:
     allowed_actions: set[str] = set()
     denied_actions: set[str] = set()
     tls_denied = False
@@ -175,6 +143,42 @@ def verify_backup_target_resilience(
 
     if not tls_denied:
         failures.append("Writer policy must explicitly Deny insecure non-TLS transport")
+
+
+def verify_backup_target_resilience(
+    bucket_config: dict,
+    writer_iam_policy: dict,
+    *,
+    legal_archive: bool = False,
+) -> dict:
+    """Audit Object Lock config and writer IAM policy for ransomware immutability."""
+    failures: list[str] = []
+
+    if bucket_config.get("ObjectLockEnabled") != "Enabled":
+        failures.append("S3 ObjectLockEnabled must be 'Enabled'")
+    if bucket_config.get("Versioning") != "Enabled":
+        failures.append("S3 bucket Versioning must be 'Enabled'")
+
+    retention = (bucket_config.get("Rule") or {}).get("DefaultRetention") or {}
+    mode = retention.get("Mode")
+    raw_days = retention.get("Days")
+    if isinstance(raw_days, bool):
+        days = 0
+    else:
+        try:
+            days = int(raw_days or 0)
+        except (TypeError, ValueError):
+            days = 0
+    if mode != "COMPLIANCE":
+        failures.append(f"Object Lock Mode must be 'COMPLIANCE' (cannot be bypassed), got {mode!r}")
+
+    if not isinstance(legal_archive, bool):
+        raise BackupResilienceError("legal_archive must be a boolean")
+    min_days = MIN_LEGAL_ARCHIVE_RETENTION_DAYS if legal_archive else MIN_OPERATIONAL_RETENTION_DAYS
+    if days < min_days:
+        failures.append(f"Retention {days}d is below required {min_days}d")
+
+    _audit_writer_iam_policy(writer_iam_policy, failures)
 
     return {
         "passed": not failures,
