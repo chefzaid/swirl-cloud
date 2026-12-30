@@ -277,6 +277,32 @@ def _proj_resources_collection(plane, self, method, parsed, org_id, project_id, 
     return False
 
 
+def _proj_resource_subroute(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role = principal["actor"], principal["role"]
+    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+    res_id, sub = parts[5], parts[6]
+    if sub == "metrics" and method == "GET":
+        return _proj_resource_metrics(ctx, self, org_id, project_id, res_id, principal)
+    if section == "resources" and sub == "node-pools" and method == "POST":
+        _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Kubernetes cluster not in project")
+        body = self._read_json()
+        after, job = cloud_k8s_clusters.upsert_node_pool(
+            plane, res_id, name=body["name"], vm_size=body.get("vm_size", "vm-standard-2"),
+            replicas=_strict_int(body, "replicas", 2), gpus=_strict_int(body, "gpus", 0),
+            labels=body.get("labels"), taints=body.get("taints"),
+            actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions,
+        )
+        return self._send(202, {"resource": after, "operation": job})
+    if section == "resources" and method == "GET":
+        return _proj_resource_get_sub(ctx, self, parsed, org_id, project_id, res_id, sub, principal)
+    if method == "POST":
+        if sub == "console-session" and section != "resources":
+            return False
+        return _proj_resource_post_action(ctx, self, org_id, project_id, res_id, sub, principal)
+    return False
+
+
 def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor, role = principal["actor"], principal["role"]
@@ -315,25 +341,7 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
         after, job = cloud_k8s_clusters.delete_node_pool(plane, res_id, pool_name, actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions)
         return self._send(202, {"resource": after, "operation": job})
     if section in ("resources", "postgres") and len(parts) == 7:
-        res_id, sub = parts[5], parts[6]
-        if sub == "metrics" and method == "GET":
-            return _proj_resource_metrics(ctx, self, org_id, project_id, res_id, principal)
-        if section == "resources" and sub == "node-pools" and method == "POST":
-            _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Kubernetes cluster not in project")
-            body = self._read_json()
-            after, job = cloud_k8s_clusters.upsert_node_pool(
-                plane, res_id, name=body["name"], vm_size=body.get("vm_size", "vm-standard-2"),
-                replicas=_strict_int(body, "replicas", 2), gpus=_strict_int(body, "gpus", 0),
-                labels=body.get("labels"), taints=body.get("taints"),
-                actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions,
-            )
-            return self._send(202, {"resource": after, "operation": job})
-        if section == "resources" and method == "GET":
-            return _proj_resource_get_sub(ctx, self, parsed, org_id, project_id, res_id, sub, principal)
-        if method == "POST":
-            if sub == "console-session" and section != "resources":
-                return False
-            return _proj_resource_post_action(ctx, self, org_id, project_id, res_id, sub, principal)
+        return _proj_resource_subroute(ctx, self, method, parsed, parts, principal, org_id, project_id, section)
     return False
 
 
