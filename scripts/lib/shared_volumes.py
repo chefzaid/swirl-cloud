@@ -37,18 +37,10 @@ class SharedVolumeError(ValueError):
     """Raised when an RWX shared file volume claim violates storage or quota rules."""
 
 
-def render_shared_volume_claim(
-    plane: cp.CloudControlPlane,
-    *,
-    org_id: str,
-    project_id: str,
-    name: str,
-    size_gib: int,
-    storage_class: str = "longhorn-rwx",
-    backup_group: str = "default",
-    namespace: str | None = None,
-) -> dict:
-    """Validate project volume_gib quota and render a ReadWriteMany PVC with backup labels."""
+def _validate_shared_volume_inputs(
+    org_id: str, project_id: str, name: str, size_gib: int,
+    storage_class: str, backup_group: str, namespace: str | None,
+) -> tuple[dict, int, str]:
     if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(project_id or "")):
         raise SharedVolumeError(f"Invalid org_id or project_id ({org_id!r}, {project_id!r})")
     if not SLUG_RE.fullmatch(str(name or "")):
@@ -68,6 +60,28 @@ def render_shared_volume_claim(
         raise SharedVolumeError(
             f"Shared volume size {gib} GiB out of bounds [{sc['min_gib']}, {sc['max_gib']}] for {storage_class}"
         )
+    expected_ns = f"tenant-{org_id}-{project_id}"
+    ns = str(namespace).strip() if namespace else expected_ns
+    if ns != expected_ns:
+        raise SharedVolumeError(f"Shared volume namespace {ns!r} must match project namespace {expected_ns!r}")
+    return sc, gib, ns
+
+
+def render_shared_volume_claim(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    name: str,
+    size_gib: int,
+    storage_class: str = "longhorn-rwx",
+    backup_group: str = "default",
+    namespace: str | None = None,
+) -> dict:
+    """Validate project volume_gib quota and render a ReadWriteMany PVC with backup labels."""
+    sc, gib, ns = _validate_shared_volume_inputs(
+        org_id, project_id, name, size_gib, storage_class, backup_group, namespace
+    )
 
     quota = plane.get_quota(org_id, project_id)
     used_gib = int(quota["used"]["volume_gib"])
@@ -77,10 +91,6 @@ def render_shared_volume_claim(
             f"Shared volume {gib} GiB exceeds project volume_gib quota ({used_gib}+{gib} > {limit_gib})"
         )
 
-    expected_ns = f"tenant-{org_id}-{project_id}"
-    ns = str(namespace).strip() if namespace else expected_ns
-    if ns != expected_ns:
-        raise SharedVolumeError(f"Shared volume namespace {ns!r} must match project namespace {expected_ns!r}")
     labels = {
         "swirl.cloud/org": org_id,
         "swirl.cloud/project": project_id,
