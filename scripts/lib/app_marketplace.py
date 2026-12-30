@@ -17,10 +17,11 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 import addon_contract  # noqa: E402
+import cloud_validation as cv  # noqa: E402
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)\Z")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+\Z")
-DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
+DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 PUBLISHER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}\Z")
 NAMESPACE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}\Z")
 

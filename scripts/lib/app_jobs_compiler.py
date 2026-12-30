@@ -15,7 +15,7 @@ import cloud_validation as cv
 
 _CRON_FIELD_RE = re.compile(r"^[0-9*,/-]{1,32}\Z")
 _CRON_NAME_FIELD_RE = re.compile(r"^[0-9A-Za-z*,/-]{1,32}\Z")
-_DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}\Z")
+_DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 RESERVED_NAMESPACES = frozenset({"infra", "kube-system", "kube-public", "kube-node-lease", "default"})
 CONCURRENCY_POLICIES = frozenset({"Forbid", "Replace", "Allow"})
 HOOK_MAP = {

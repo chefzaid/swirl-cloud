@@ -13,6 +13,8 @@ import pathlib
 import re
 import subprocess
 
+import cloud_validation as cv
+
 REQUIRED_FEED_TYPES = frozenset({
     "platform-release",
     "oci-images",
@@ -44,7 +46,7 @@ FORBIDDEN_AIRGAP_DOMAINS_RE = re.compile(
 
 
 _SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}\Z")
-_DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}\Z")
+_DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 
 
 class AirgapError(ValueError):

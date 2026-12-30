@@ -16,6 +16,7 @@ import re
 import uuid
 
 import cloud_control_plane as cp
+import cloud_validation as cv
 
 PACKAGE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS catalog_packages (
@@ -51,7 +52,7 @@ CREATE TABLE IF NOT EXISTS package_installs (
 """
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]\Z")
-DIGEST_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}\Z")
+DIGEST_RE = cv.DIGEST_IMAGE_RE
 ALLOWED_SOURCE_TYPES = frozenset({"helm", "oci", "manifest"})
 ALLOWED_PSS_TIERS = frozenset({"restricted", "baseline"})
 

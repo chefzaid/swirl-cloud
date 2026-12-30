@@ -23,6 +23,8 @@ import subprocess
 import time
 from urllib.parse import quote
 
+import cloud_validation as cv
+
 try:
     import yaml
 except ImportError:
@@ -31,7 +33,7 @@ except ImportError:
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
 DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,63}\Z")
-DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}\Z")
+DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 # Namespace holding one CDI DataSource per catalogue image (config/vm-images.yaml).
 GOLDEN_IMAGE_NAMESPACE = "swirl-vm-images"
 # Digest-pinned Valkey 8.1 image aligned with k8s/templates/valkey.yaml and config/third-party-licences.yaml.

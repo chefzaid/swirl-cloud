@@ -17,7 +17,7 @@ import re
 import cloud_validation as cv
 
 ENDPOINT_RE = re.compile(r"^[a-zA-Z0-9._-]+:[0-9]{1,5}\Z")
-DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
+DIGEST_IMAGE_RE = cv.DIGEST_IMAGE_RE
 DEFAULT_IMAGE = "ghcr.io/swirl-cloud/wireguard-gateway:1.0.20250501@sha256:0000000000000000000000000000000000000000000000000000000000005182"
 
 
@@ -218,8 +218,7 @@ def render_site_to_site_vpn(
         tunnel_cidr=tunnel_cidr, allow_default_route=allow_default_route,
     )
     secret_store_name = validate_slug(secret_store_name, "secret_store_name")
-    if not isinstance(image, str) or not DIGEST_IMAGE_RE.fullmatch(image):
-        raise CloudVpnError("VPN gateway image must be pinned by a valid 64-hex @sha256 digest without whitespace")
+    cv.validate_digest_image(image, label="VPN gateway image", error_cls=CloudVpnError)
     if isinstance(listen_port, bool) or not (1024 <= int(listen_port) <= 65535):
         raise CloudVpnError(f"listen_port must be in 1024..65535, got {listen_port}")
     if isinstance(mtu, bool) or not (1280 <= int(mtu) <= 1420):
