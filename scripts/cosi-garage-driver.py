@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -66,7 +66,10 @@ class GarageAdminClient:
         req = Request(f"{self.base_url}{path}", data=data, method=method, headers=headers)
         try:
             with urlopen(req, timeout=self.timeout) as resp:
-                raw = resp.read().decode("utf-8")
+                raw_bytes = resp.read(4 * 1024 * 1024 + 1)
+                if len(raw_bytes) > 4 * 1024 * 1024:
+                    raise RuntimeError(f"Garage API {method} {path} response exceeded 4 MiB")
+                raw = raw_bytes.decode("utf-8")
                 return json.loads(raw) if raw.strip() else {}
         except HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace")
@@ -315,45 +318,46 @@ class CosiGarageReconciler:
         return {"total": len(items), "ready": ready, "errors": errors}
 
 
+class _CosiHealthHandler(http.server.BaseHTTPRequestHandler):
+    _reconciler: CosiGarageReconciler = None  # type: ignore[assignment]
+
+    def log_message(self, _fmt, *_args):
+        return
+
+    def _send_raw(self, code: int, content_type: str, body: bytes):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):  # noqa: N802
+        path = urlparse(self.path).path
+        if path == "/healthz":
+            body = json.dumps({"status": "ok", **self._reconciler.metrics}).encode("utf-8")
+            return self._send_raw(200, "application/json", body)
+        if path == "/metrics":
+            m = self._reconciler.metrics
+            lines = [
+                "# HELP swirl_cosi_buckets_ready Ready COSI buckets backed by Garage S3",
+                "# TYPE swirl_cosi_buckets_ready gauge",
+                f"swirl_cosi_buckets_ready {m['buckets_ready']}",
+                "# HELP swirl_cosi_reconcile_runs_total Total COSI reconcile sweeps",
+                "# TYPE swirl_cosi_reconcile_runs_total counter",
+                f"swirl_cosi_reconcile_runs_total {m['reconcile_runs']}",
+                "# HELP swirl_cosi_reconcile_errors_total Total COSI reconcile errors",
+                "# TYPE swirl_cosi_reconcile_errors_total counter",
+                f"swirl_cosi_reconcile_errors_total {m['reconcile_errors']}",
+                "",
+            ]
+            return self._send_raw(200, "text/plain; version=0.0.4", "\n".join(lines).encode("utf-8"))
+        self._send_raw(404, "application/json", b'{"error":"Not found"}')
+
+
 def make_health_handler(reconciler: CosiGarageReconciler):
-    class _Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, _fmt, *_args):
-            return
-
-        def do_GET(self):  # noqa: N802
-            if self.path == "/healthz":
-                body = json.dumps({"status": "ok", **reconciler.metrics}).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            if self.path == "/metrics":
-                m = reconciler.metrics
-                lines = [
-                    "# HELP swirl_cosi_buckets_ready Ready COSI buckets backed by Garage S3",
-                    "# TYPE swirl_cosi_buckets_ready gauge",
-                    f"swirl_cosi_buckets_ready {m['buckets_ready']}",
-                    "# HELP swirl_cosi_reconcile_runs_total Total COSI reconcile sweeps",
-                    "# TYPE swirl_cosi_reconcile_runs_total counter",
-                    f"swirl_cosi_reconcile_runs_total {m['reconcile_runs']}",
-                    "# HELP swirl_cosi_reconcile_errors_total Total COSI reconcile errors",
-                    "# TYPE swirl_cosi_reconcile_errors_total counter",
-                    f"swirl_cosi_reconcile_errors_total {m['reconcile_errors']}",
-                    "",
-                ]
-                body = "\n".join(lines).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain; version=0.0.4")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            self.send_response(404)
-            self.end_headers()
-
-    return _Handler
+    return type("_Handler", (_CosiHealthHandler,), {"_reconciler": reconciler})
 
 
 def main():
