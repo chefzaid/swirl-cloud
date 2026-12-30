@@ -1052,6 +1052,36 @@ function renderScopeSelectors() {
   });
 }
 
+function _paintTopbarPulseStatus(pulseBtn, rttBtn, al, a3, lat) {
+  const firing = (al && al.available && al.summary && al.summary.firing) || 0;
+  const crit = (al && al.available && al.summary && al.summary.critical) || 0;
+  const hApps = (a3 && a3.available && a3.summary && a3.summary.healthyApps) || 0;
+  const tApps = (a3 && a3.available && a3.summary && a3.summary.totalApps) || 0;
+  state._pulseFiring = firing > 0;
+  if (crit > 0) {
+    pulseBtn.className = "pill pill-err";
+    pulseBtn.textContent = `${crit} Critical · ${firing} Firing`;
+  } else if (firing > 0) {
+    pulseBtn.className = "pill pill-warn";
+    pulseBtn.textContent = `${firing} Firing Alert${firing === 1 ? "" : "s"}`;
+  } else {
+    pulseBtn.className = "pill pill-ok";
+    pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
+  }
+  if (lat && lat.available && lat.summary) {
+    const okB = lat.summary.backendsHealthy ?? lat.summary.healthyCount ?? 0;
+    const totB = lat.summary.backendsConfigured ?? lat.summary.probedCount ?? 0;
+    const avgMs = lat.summary.avgRttMs ?? 0;
+    rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
+    rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
+    const tip = (lat.backends || []).map((b) => `${b.backend}: ${b.healthy ? "OK" : "ERR"} (${b.rttMs ?? "—"}ms)`).join(" · ");
+    if (tip) rttBtn.title = `6-Backend Live RTT — ${tip}`;
+  } else {
+    rttBtn.className = "pill pill-muted";
+    rttBtn.textContent = "Backends";
+  }
+}
+
 function _mountTopbarPulsePills(pill, badge) {
   if (!pill || !pill.parentNode || document.getElementById("live-pulse-pill")) return;
   const pulseBtn = el("button", {
@@ -1080,33 +1110,7 @@ function _mountTopbarPulsePills(pill, badge) {
         apiGet("/v1/live/apps").catch(() => null),
         apiGet("/v1/live/status/latency").catch(() => null),
       ]);
-      const firing = (al && al.available && al.summary && al.summary.firing) || 0;
-      const crit = (al && al.available && al.summary && al.summary.critical) || 0;
-      const hApps = (a3 && a3.available && a3.summary && a3.summary.healthyApps) || 0;
-      const tApps = (a3 && a3.available && a3.summary && a3.summary.totalApps) || 0;
-      state._pulseFiring = firing > 0;
-      if (crit > 0) {
-        pulseBtn.className = "pill pill-err";
-        pulseBtn.textContent = `${crit} Critical · ${firing} Firing`;
-      } else if (firing > 0) {
-        pulseBtn.className = "pill pill-warn";
-        pulseBtn.textContent = `${firing} Firing Alert${firing === 1 ? "" : "s"}`;
-      } else {
-        pulseBtn.className = "pill pill-ok";
-        pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
-      }
-      if (lat && lat.available && lat.summary) {
-        const okB = lat.summary.backendsHealthy ?? lat.summary.healthyCount ?? 0;
-        const totB = lat.summary.backendsConfigured ?? lat.summary.probedCount ?? 0;
-        const avgMs = lat.summary.avgRttMs ?? 0;
-        rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
-        rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
-        const tip = (lat.backends || []).map((b) => `${b.backend}: ${b.healthy ? "OK" : "ERR"} (${b.rttMs ?? "—"}ms)`).join(" · ");
-        if (tip) rttBtn.title = `6-Backend Live RTT — ${tip}`;
-      } else {
-        rttBtn.className = "pill pill-muted";
-        rttBtn.textContent = "Backends";
-      }
+      _paintTopbarPulseStatus(pulseBtn, rttBtn, al, a3, lat);
     } catch (_) {
       pulseBtn.textContent = "Live K8s";
     }
