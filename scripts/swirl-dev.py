@@ -40,6 +40,89 @@ def _safe_write_text(path: Path, text: str, mode: int = 0o600) -> None:
     _cv_safe_write_text(path, text, mode=mode, label="sandbox file")
 
 
+def _seed_sandbox_hosts_and_resources(plane, org: str, project: str) -> None:
+    if not plane.list_hosts():
+        for name, zone in (("eu-par-hv-01", "a"), ("eu-par-hv-02", "b")):
+            plane.enroll_host(
+                name=name, region="eu-west-1", zone=zone, arch="x86_64",
+                total_vcpu=32, total_memory_mib=131072, total_disk_gib=2000, role="admin",
+            )
+        plane.set_quota(
+            org, project,
+            {"vcpu": 32, "memory_mib": 65536, "volume_gib": 1000, "bucket_gib": 2000,
+             "resources": 50, "monthly_ceiling_eur": 500.0},
+            actor="swirl-dev", role="admin",
+        )
+
+    if plane.list_resources(org, project):
+        return
+    net, _ = plane.create_resource(
+        org_id=org, project_id=project, kind="network", name="starter-vpc",
+        spec={"cidr": "10.240.10.0/24"}, tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
+    )
+    vol, _ = plane.create_resource(
+        org_id=org, project_id=project, kind="volume", name="app-data",
+        size="vol-replicated-20", tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
+    )
+    vm, _ = plane.create_resource(
+        org_id=org, project_id=project, kind="vm", name="web-vm-1",
+        size="vm-standard-2",
+        spec={"networkId": net["id"], "volumeIds": [vol["id"]], "image": "ubuntu-24.04-lts"},
+        tags={"env": "sandbox", "anti_affinity_group": "web"}, actor="swirl-dev", role="developer",
+    )
+    for kind, name, size, spec in (
+        ("firewall", "allow-https", "standard", {"targetResourceId": vm["id"], "ingress": [{"protocol": "TCP", "port": 443, "cidr": "0.0.0.0/0"}]}),
+        ("postgres", "starter-pg", "pg-standard-2", {"backupDestinationPath": "s3://demo-backups/starter-pg"}),
+        ("kubernetes", "starter-k8s", "k8s-starter", None),
+        ("bucket", "starter-assets", "bkt-standard-100", None),
+        ("runner", "starter-ci", "swirl-2x8", None),
+    ):
+        plane.create_resource(
+            org_id=org, project_id=project, kind=kind, name=name, size=size,
+            spec=spec, tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
+        )
+    plane.reconcile_all(worker_id="swirl-dev-worker")
+
+
+def _write_sandbox_artifacts(plane, base: Path, org: str, project: str):
+    keys_path = base / "sandbox-keys.json"
+    if not keys_path.exists():
+        keys = {
+            f"{slot}_token": plane.create_api_key(
+                org_id=org, project_id=project, name=kname, role=krole,
+                expires_days=30, actor="swirl-dev", actor_role="admin",
+            )["token"]
+            for slot, kname, krole in (
+                ("admin", "sandbox-admin", "admin"),
+                ("developer", "sandbox-developer", "developer"),
+                ("mcp_readonly", "sandbox-mcp-readonly", "agent"),
+            )
+        }
+        _safe_write_text(keys_path, json.dumps(keys, indent=2, sort_keys=True) + "\n", mode=0o600)
+
+    exports = base / "exports"
+    if exports.is_symlink():
+        raise ValueError(f"Refusing symlinked exports directory: {exports}")
+    exports.mkdir(parents=True, exist_ok=True)
+    resources = plane.list_resources(org, project)
+    all_docs = [doc for res in resources for doc in plane.render_resource_manifests(res["id"])]
+    _safe_write_text(
+        exports / "cozystack-manifests.yaml",
+        "---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in all_docs),
+        mode=0o644,
+    )
+    _safe_write_text(exports / "main.tf", cloud_tofu.render_opentofu(org, project, resources), mode=0o644)
+
+    console_dir = base / "console"
+    if console_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked console directory: {console_dir}")
+    spec_c = importlib.util.spec_from_file_location("render_cloud_console", ROOT / "scripts/render-cloud-console.py")
+    mod_c = importlib.util.module_from_spec(spec_c)
+    spec_c.loader.exec_module(mod_c)
+    mod_c.render_console_bundle(console_dir, api_base="/v1", default_org=org, default_project=project)
+    return keys_path, exports, console_dir, resources
+
+
 def seed_sandbox(state_dir, *, org="demo", project="starter"):
     """Create and reconcile a full local sandbox inside state_dir; return summary dict."""
     raw_base = Path(state_dir)
@@ -50,118 +133,8 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
     db_path = base / "cloud.db"
     plane = cp.CloudControlPlane(db_path)
     try:
-        hosts = plane.list_hosts()
-        if not hosts:
-            plane.enroll_host(
-                name="eu-par-hv-01", region="eu-west-1", zone="a", arch="x86_64",
-                total_vcpu=32, total_memory_mib=131072, total_disk_gib=2000, role="admin",
-            )
-            plane.enroll_host(
-                name="eu-par-hv-02", region="eu-west-1", zone="b", arch="x86_64",
-                total_vcpu=32, total_memory_mib=131072, total_disk_gib=2000, role="admin",
-            )
-            plane.set_quota(
-                org, project,
-                {"vcpu": 32, "memory_mib": 65536, "volume_gib": 1000, "bucket_gib": 2000,
-                 "resources": 50, "monthly_ceiling_eur": 500.0},
-                actor="swirl-dev", role="admin",
-            )
-
-        existing = plane.list_resources(org, project)
-        if not existing:
-            net, _ = plane.create_resource(
-                org_id=org, project_id=project, kind="network", name="starter-vpc",
-                spec={"cidr": "10.240.10.0/24"}, tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
-            )
-            vol, _ = plane.create_resource(
-                org_id=org, project_id=project, kind="volume", name="app-data",
-                size="vol-replicated-20", tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
-            )
-            vm, _ = plane.create_resource(
-                org_id=org, project_id=project, kind="vm", name="web-vm-1",
-                size="vm-standard-2",
-                spec={"networkId": net["id"], "volumeIds": [vol["id"]], "image": "ubuntu-24.04-lts"},
-                tags={"env": "sandbox", "anti_affinity_group": "web"}, actor="swirl-dev", role="developer",
-            )
-            plane.create_resource(
-                org_id=org, project_id=project, kind="firewall", name="allow-https",
-                spec={"targetResourceId": vm["id"], "ingress": [{"protocol": "TCP", "port": 443, "cidr": "0.0.0.0/0"}]},
-                tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
-            )
-            plane.create_resource(
-                org_id=org, project_id=project, kind="postgres", name="starter-pg",
-                size="pg-standard-2", spec={"backupDestinationPath": "s3://demo-backups/starter-pg"},
-                tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
-            )
-            plane.create_resource(
-                org_id=org, project_id=project, kind="kubernetes", name="starter-k8s",
-                size="k8s-starter", tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
-            )
-            plane.create_resource(
-                org_id=org, project_id=project, kind="bucket", name="starter-assets",
-                size="bkt-standard-100", tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
-            )
-            plane.create_resource(
-                org_id=org, project_id=project, kind="runner", name="starter-ci",
-                size="swirl-2x8", tags={"env": "sandbox"}, actor="swirl-dev", role="developer",
-            )
-            plane.reconcile_all(worker_id="swirl-dev-worker")
-
-        keys_path = base / "sandbox-keys.json"
-        if not keys_path.exists():
-            admin_key = plane.create_api_key(
-                org_id=org, project_id=project, name="sandbox-admin", role="admin",
-                expires_days=30, actor="swirl-dev", actor_role="admin",
-            )
-            dev_key = plane.create_api_key(
-                org_id=org, project_id=project, name="sandbox-developer", role="developer",
-                expires_days=30, actor="swirl-dev", actor_role="admin",
-            )
-            mcp_key = plane.create_api_key(
-                org_id=org, project_id=project, name="sandbox-mcp-readonly", role="agent",
-                expires_days=30, actor="swirl-dev", actor_role="admin",
-            )
-            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(keys_path, flags, 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump({
-                    "admin_token": admin_key["token"],
-                    "developer_token": dev_key["token"],
-                    "mcp_readonly_token": mcp_key["token"],
-                }, handle, indent=2, sort_keys=True)
-                handle.write("\n")
-
-        exports = base / "exports"
-        if exports.is_symlink():
-            raise ValueError(f"Refusing symlinked exports directory: {exports}")
-        exports.mkdir(parents=True, exist_ok=True)
-        resources = plane.list_resources(org, project)
-        all_docs = []
-        for res in resources:
-            all_docs.extend(plane.render_resource_manifests(res["id"]))
-        _safe_write_text(
-            exports / "cozystack-manifests.yaml",
-            "---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in all_docs),
-            mode=0o644,
-        )
-        _safe_write_text(
-            exports / "main.tf",
-            cloud_tofu.render_opentofu(org, project, resources),
-            mode=0o644,
-        )
-        console_dir = base / "console"
-        if console_dir.is_symlink():
-            raise ValueError(f"Refusing symlinked console directory: {console_dir}")
-        spec_c = importlib.util.spec_from_file_location("render_cloud_console", ROOT / "scripts/render-cloud-console.py")
-        mod_c = importlib.util.module_from_spec(spec_c)
-        spec_c.loader.exec_module(mod_c)
-        mod_c.render_console_bundle(
-            console_dir,
-            api_base="/v1",
-            default_org=org,
-            default_project=project,
-        )
-
+        _seed_sandbox_hosts_and_resources(plane, org, project)
+        keys_path, exports, console_dir, resources = _write_sandbox_artifacts(plane, base, org, project)
         quota = plane.get_quota(org, project)
         drift = plane.reconcile_drift(role="admin")
         return {
