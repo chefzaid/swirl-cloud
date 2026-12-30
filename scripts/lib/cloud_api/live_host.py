@@ -366,7 +366,7 @@ def _prom_host_security(ctx, parsed):
     }
 
 
-def _prom_host_filesystems(ctx) -> list[dict]:
+def _prom_host_storage_filesystems(ctx) -> list[dict]:
     fs_filter = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs|proc|sysfs|devtmpfs|autofs|fuse.*"'
     sz_rows = ctx.query_prom_instant(f"node_filesystem_size_bytes{{{fs_filter}}}") or []
     av_map = {}
@@ -430,7 +430,7 @@ def _prom_host_nvme_drives(ctx) -> list[dict]:
 
 
 def _prom_host_storage(ctx, parsed):
-    fs_out = _prom_host_filesystems(ctx)
+    fs_out = _prom_host_storage_filesystems(ctx)
     nvmes = _prom_host_nvme_drives(ctx)
     temps = [t for r in (ctx.query_prom_instant("node_hwmon_temp_celsius") or []) if 0.0 < (t := prom_val(r)) < 130.0]
     thermals = {
