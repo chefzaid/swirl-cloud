@@ -952,13 +952,50 @@ function _openConfigMapAuditModal() {
   );
 }
 
+function _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta) {
+  const sub = vSubIn.value.trim() || "app";
+  const pathLabel = `apps/${vAppIn.value.trim()}/${vEnvSel.value}/${sub}`;
+  openModal(`Delete Vault Secret Path — ${pathLabel}`, el("div", null, callout(`This permanently deletes Vault KV v2 metadata and all versions at secret/${pathLabel}.`, "warn")), [
+    btn(t("cancel"), closeModal),
+    btn("Confirm Delete in Live Vault", async () => {
+      closeModal();
+      try {
+        await apiRequest("DELETE", `${vaultUrl()}/${encodeURIComponent(sub)}`);
+        toast(`Deleted Vault path secret/${pathLabel}`, "warn");
+        loadVaultMeta();
+      } catch (e) { vErr.appendChild(renderActionableError(e)); }
+    }, "btn btn-danger"),
+  ]);
+}
+
+function _renderVaultBulkDotenvSection(vaultUrl, vSubIn, vErr, loadVaultMeta) {
+  const vDotenvIn = el("textarea", { rows: "2", placeholder: "KEY_A=value1\nKEY_B=value2" });
+  return el("details", { style: "margin-top:8px" },
+    el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk write .env secrets directly into Live Vault" }),
+    el("div", { style: "margin-top:8px" },
+      vDotenvIn,
+      el("button", {
+        class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Write .env Lines to Vault",
+        onclick: async () => {
+          vErr.textContent = "";
+          try {
+            const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", dotenv_text: vDotenvIn.value, patch: true });
+            vDotenvIn.value = "";
+            toast(`Wrote ${r.writtenKeys.length} secret(s) to Vault ${r.path} (v${r.version})`, "ok");
+            loadVaultMeta();
+          } catch (e) { vErr.appendChild(renderActionableError(e)); }
+        },
+      }),
+    ),
+  );
+}
+
 function _renderLiveVaultKvCard(slot, envVal, appVal) {
   const vAppIn = el("input", { type: "text", value: appVal || state.project || "shop", placeholder: "app slug (e.g. shop)" });
   const vEnvSel = el("select", null, ...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null })));
   const vSubIn = el("input", { type: "text", value: "app", placeholder: "subpath (default: app)" });
   const vKeyIn = el("input", { type: "text", placeholder: "SECRET_KEY_NAME" });
   const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
-  const vDotenvIn = el("textarea", { rows: "2", placeholder: "KEY_A=value1\nKEY_B=value2" });
   const vErr = el("div");
   const vMetaSlot = el("div", { class: "card-sub", style: "margin:8px 0", text: "Click Load Vault Metadata to inspect current version & managed key names (values are never readable)." });
   const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
@@ -1002,40 +1039,9 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
           loadVaultMeta();
         } catch (e) { vErr.appendChild(renderActionableError(e)); }
       }, "btn btn-primary btn-sm"),
-      btn("Delete Vault Subpath", () => {
-        const sub = vSubIn.value.trim() || "app";
-        const pathLabel = `apps/${vAppIn.value.trim()}/${vEnvSel.value}/${sub}`;
-        openModal(`Delete Vault Secret Path — ${pathLabel}`, el("div", null, callout(`This permanently deletes Vault KV v2 metadata and all versions at secret/${pathLabel}.`, "warn")), [
-          btn(t("cancel"), closeModal),
-          btn("Confirm Delete in Live Vault", async () => {
-            closeModal();
-            try {
-              await apiRequest("DELETE", `${vaultUrl()}/${encodeURIComponent(sub)}`);
-              toast(`Deleted Vault path secret/${pathLabel}`, "warn");
-              loadVaultMeta();
-            } catch (e) { vErr.appendChild(renderActionableError(e)); }
-          }, "btn btn-danger"),
-        ]);
-      }, "btn btn-sm btn-danger"),
+      btn("Delete Vault Subpath", () => _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta), "btn btn-sm btn-danger"),
     ),
-    el("details", { style: "margin-top:8px" },
-      el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk write .env secrets directly into Live Vault" }),
-      el("div", { style: "margin-top:8px" },
-        vDotenvIn,
-        el("button", {
-          class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Write .env Lines to Vault",
-          onclick: async () => {
-            vErr.textContent = "";
-            try {
-              const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", dotenv_text: vDotenvIn.value, patch: true });
-              vDotenvIn.value = "";
-              toast(`Wrote ${r.writtenKeys.length} secret(s) to Vault ${r.path} (v${r.version})`, "ok");
-              loadVaultMeta();
-            } catch (e) { vErr.appendChild(renderActionableError(e)); }
-          },
-        }),
-      ),
-    ),
+    _renderVaultBulkDotenvSection(vaultUrl, vSubIn, vErr, loadVaultMeta),
   ));
 }
 
