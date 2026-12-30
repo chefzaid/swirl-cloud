@@ -1594,6 +1594,59 @@ async function _loadFinopsSealedInvoicesCard(invSlot) {
   } catch (e) { invSlot.appendChild(renderActionableError(e)); }
 }
 
+function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
+  const tot = m.totals || {};
+  const rows = m.namespaces || [];
+  const fc = (posture && posture.available && posture.finopsComparison) || {};
+  const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
+  mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+    kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
+    kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
+    kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
+    kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
+  ));
+  if (fc.awsEuWest3AllocatedEur || fc.gridCarbonGco2PerKwh) {
+    const bareMetalEur = Number(tot.estimatedMonthlyEur || 0);
+    const awsAlloc = Number(fc.awsEuWest3AllocatedEur || 0);
+    const savePct = awsAlloc > 0 ? Math.max(0, Math.round((1 - bareMetalEur / awsAlloc) * 100)) : 0;
+    mSlot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:14px" },
+      cellStrong("Live Hyperscaler Savings & Carbon Benchmark (Prometheus): "),
+      el("span", {
+        text: `AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`,
+      }),
+    ));
+  }
+  mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+    periodIn,
+    btnSm("Seal & Issue Monthly Invoice", async () => {
+      try {
+        const res = await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() });
+        const inv = res.invoice || {};
+        toast(`Issued ${inv.invoice_id} (${formatEur(inv.total_eur)}) · SHA-256 ${String(inv.sha256 || "").slice(0, 10)}…`, "ok");
+        await _loadFinopsSealedInvoicesCard(invSlot);
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-primary btn-sm"),
+    btnSm("Export Metering CSV", () => {
+      downloadCsv(
+        "swirl-live-namespace-metering.csv",
+        ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"],
+        rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur]),
+      );
+      toast("Downloaded live namespace metering CSV", "ok");
+    }),
+  )), buildTable(
+    ["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"],
+    rows.map((r) => [
+      cellMono(r.namespace, true),
+      String(r.pods),
+      `${r.cpuCores} vCPU`,
+      `${r.memoryGiB} GiB`,
+      `${r.storageGiB} GiB`,
+      cellPill(formatEur(r.estimatedMonthlyEur)),
+    ]),
+  )));
+}
+
 async function _renderFinopsLiveMetering(container) {
   const mSlot = el("div", { text: t("loading") });
   const cbSlot = el("div");
@@ -1614,59 +1667,9 @@ async function _renderFinopsLiveMetering(container) {
     mSlot.textContent = "";
     if (!m.available) {
       mSlot.appendChild(cardBox(callout(`Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}`)));
-      await _loadFinopsSealedInvoicesCard(invSlot);
-      return;
+    } else {
+      _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture);
     }
-    const tot = m.totals || {};
-    const rows = m.namespaces || [];
-    const fc = (posture && posture.available && posture.finopsComparison) || {};
-    const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
-    mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
-      kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
-      kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
-      kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
-      kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
-    ));
-    if (fc.awsEuWest3AllocatedEur || fc.gridCarbonGco2PerKwh) {
-      const bareMetalEur = Number(tot.estimatedMonthlyEur || 0);
-      const awsAlloc = Number(fc.awsEuWest3AllocatedEur || 0);
-      const savePct = awsAlloc > 0 ? Math.max(0, Math.round((1 - bareMetalEur / awsAlloc) * 100)) : 0;
-      mSlot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:14px" },
-        cellStrong("Live Hyperscaler Savings & Carbon Benchmark (Prometheus): "),
-        el("span", {
-          text: `AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`,
-        }),
-      ));
-    }
-    mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
-      periodIn,
-      btnSm("Seal & Issue Monthly Invoice", async () => {
-        try {
-          const res = await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() });
-          const inv = res.invoice || {};
-          toast(`Issued ${inv.invoice_id} (${formatEur(inv.total_eur)}) · SHA-256 ${String(inv.sha256 || "").slice(0, 10)}…`, "ok");
-          await _loadFinopsSealedInvoicesCard(invSlot);
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-primary btn-sm"),
-      btnSm("Export Metering CSV", () => {
-        downloadCsv(
-          "swirl-live-namespace-metering.csv",
-          ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"],
-          rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur]),
-        );
-        toast("Downloaded live namespace metering CSV", "ok");
-      }),
-    )), buildTable(
-      ["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"],
-      rows.map((r) => [
-        cellMono(r.namespace, true),
-        String(r.pods),
-        `${r.cpuCores} vCPU`,
-        `${r.memoryGiB} GiB`,
-        `${r.storageGiB} GiB`,
-        cellPill(formatEur(r.estimatedMonthlyEur)),
-      ]),
-    )));
     await _loadFinopsSealedInvoicesCard(invSlot);
   } catch (e) { mSlot.textContent = ""; mSlot.appendChild(renderActionableError(e)); }
 }
