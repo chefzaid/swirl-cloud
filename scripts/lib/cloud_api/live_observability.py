@@ -11,7 +11,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlencode
 from urllib.request import Request, urlopen
-from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_int, prom_val
+from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_int, opt_int, opt_round, prom_val
 from cloud_api.openapi import openapi_spec
 
 _AM_MATCHER_NAME_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
@@ -37,8 +37,7 @@ def _am_guard(ctx, self, fn, *, missing_reason: str = "alertmanager_url not conf
         return ctx.prom_unavailable(self, str(exc), **empty)
 
 
-def _am_get_notifications_health(ctx, self):
-    channels = []
+def _am_probe_alertmanager_channel(ctx) -> tuple[dict, int]:
     am_ok, am_ver, am_silences = False, "", 0
     if ctx.am_base:
         try:
@@ -50,15 +49,26 @@ def _am_get_notifications_health(ctx, self):
             am_silences = sum(1 for s in (_am_api_get(ctx, "/api/v2/silences") or []) if (s.get("status") or {}).get("state") == "active")
         except Exception:
             am_silences = 0
-    channels.append({"channel": "Alertmanager", "status": "operational" if am_ok else ("unconfigured" if not ctx.am_base else "degraded"), "detail": f"v{am_ver} · {am_silences} active silence(s)" if am_ok else "Not reachable"})
+    status = "operational" if am_ok else ("unconfigured" if not ctx.am_base else "degraded")
+    detail = f"v{am_ver} · {am_silences} active silence(s)" if am_ok else "Not reachable"
+    return {"channel": "Alertmanager", "status": status, "detail": detail}, am_silences
+
+
+def _am_get_notifications_health(ctx, self):
+    am_chan, am_silences = _am_probe_alertmanager_channel(ctx)
+    channels = [am_chan]
     mail_up = None
     if ctx.prom_base:
         try:
-            r_m = ctx.query_prom_instant("swirl_cloud_mail_relay_up") or []
-            mail_up = prom_val(r_m[0]) if r_m else None
+            mail_up = ctx.prom_scalar("swirl_cloud_mail_relay_up")
         except Exception:
             mail_up = None
-    channels.append({"channel": "Postfix SMTP Relay", "status": "operational" if (mail_up is not None and mail_up >= 1.0) else ("unknown" if mail_up is None else "degraded"), "detail": "swirl_cloud_mail_relay_up=1" if (mail_up is not None and mail_up >= 1.0) else "Check host postfix timer"})
+    mail_ok = mail_up is not None and mail_up >= 1.0
+    channels.append({
+        "channel": "Postfix SMTP Relay",
+        "status": "operational" if mail_ok else ("unknown" if mail_up is None else "degraded"),
+        "detail": "swirl_cloud_mail_relay_up=1" if mail_ok else "Check host postfix timer",
+    })
     try:
         wh_cnt = int(ctx.plane.conn.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0])
     except Exception:
@@ -603,6 +613,34 @@ def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -
         return ctx.prom_unavailable(self, str(exc), results=[])
 
 
+def _score_capacity_dimension(did, label, unit, cur, p30, p90):
+    days_to_85 = None
+    if unit == "%":
+        cur = round(max(0.0, min(100.0, cur)), 1) if cur is not None else None
+        p30 = round(max(0.0, min(100.0, p30)), 1) if p30 is not None else None
+        p90 = round(max(0.0, min(100.0, p90)), 1) if p90 is not None else None
+        if cur is not None and p30 is not None and p30 > cur + 0.1 and cur < 85.0:
+            days_to_85 = round((85.0 - cur) / ((p30 - cur) / 30.0), 1)
+        status = "critical" if (cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0) else (
+            "warning" if (p90 is not None and p90 >= 85.0) else "healthy"
+        )
+    else:
+        cur = opt_int(cur)
+        p30 = int(round(max(0.0, p30))) if p30 is not None else None
+        p90 = int(round(max(0.0, p90))) if p90 is not None else None
+        status = "warning" if (p90 is not None and p90 > 500000) else "healthy"
+    return {
+        "id": did,
+        "label": label,
+        "unit": unit,
+        "current": cur,
+        "forecast30d": p30,
+        "forecast90d": p90,
+        "daysTo85Pct": days_to_85,
+        "status": status,
+    }
+
+
 def _prom_observability_capacity_forecast(ctx, parsed):
     _pf = ctx.prom_scalar
     specs = [
@@ -638,38 +676,12 @@ def _prom_observability_capacity_forecast(ctx, parsed):
         ),
     ]
     dims = []
-    at_risk = 0
     for did, label, unit, cur_e, p30_e, p90_e in specs:
         cur = _pf(cur_e)
         p30 = _pf(p30_e) if (did != "host-cpu" and p30_e) else cur
         p90 = _pf(p90_e) if p90_e else p30
-        if unit == "%":
-            cur = round(max(0.0, min(100.0, cur)), 1) if cur is not None else None
-            p30 = round(max(0.0, min(100.0, p30)), 1) if p30 is not None else None
-            p90 = round(max(0.0, min(100.0, p90)), 1) if p90 is not None else None
-            days_to_85 = None
-            if cur is not None and p30 is not None and p30 > cur + 0.1 and cur < 85.0:
-                daily_rate = (p30 - cur) / 30.0
-                days_to_85 = round((85.0 - cur) / daily_rate, 1)
-            status = "critical" if (cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0) else ("warning" if (p90 is not None and p90 >= 85.0) else "healthy")
-        else:
-            cur = int(round(cur)) if cur is not None else None
-            p30 = int(round(max(0.0, p30))) if p30 is not None else None
-            p90 = int(round(max(0.0, p90))) if p90 is not None else None
-            days_to_85 = None
-            status = "warning" if (p90 is not None and p90 > 500000) else "healthy"
-        if status != "healthy":
-            at_risk += 1
-        dims.append({
-            "id": did,
-            "label": label,
-            "unit": unit,
-            "current": cur,
-            "forecast30d": p30,
-            "forecast90d": p90,
-            "daysTo85Pct": days_to_85,
-            "status": status,
-        })
+        dims.append(_score_capacity_dimension(did, label, unit, cur, p30, p90))
+    at_risk = sum(1 for d in dims if d["status"] != "healthy")
     return {
         "summary": {"dimensionsTotal": len(dims), "atRiskCount": at_risk, "status": "at-risk" if at_risk else "healthy"},
         "dimensions": dims,
@@ -1602,10 +1614,10 @@ def _prom_slo_budgets(ctx, parsed):
         status = "fast-burn" if (burn1h >= 6.0 or burn6h >= 6.0) else ("slow-burn" if (burn1h >= 2.0 or burn6h >= 2.0) else "healthy")
         svcs.append({
             "url": u_key,
-            "rate5mPct": round(r5 * 100.0, 2) if r5 is not None else None,
-            "rate30mPct": round(r30 * 100.0, 2) if r30 is not None else None,
-            "rate1hPct": round(r1 * 100.0, 2) if r1 is not None else None,
-            "rate6hPct": round(r6 * 100.0, 2) if r6 is not None else None,
+            "rate5mPct": opt_round(r5, 2, scale=100.0),
+            "rate30mPct": opt_round(r30, 2, scale=100.0),
+            "rate1hPct": opt_round(r1, 2, scale=100.0),
+            "rate6hPct": opt_round(r6, 2, scale=100.0),
             "burnRate1h": burn1h, "burnRate6h": burn6h, "status": status,
         })
     svcs.sort(key=lambda x: (-max(x["burnRate1h"], x["burnRate6h"]), x["url"]))
@@ -1750,9 +1762,9 @@ def _prom_observability_golden_signals(ctx, parsed):
     return {
         "signals": {
             "latency": {
-                "traefikP50Ms": round(p50, 1) if p50 is not None else None,
-                "traefikP95Ms": round(p95, 1) if p95 is not None else None,
-                "traefikP99Ms": round(p99, 1) if p99 is not None else None,
+                "traefikP50Ms": opt_round(p50, 1),
+                "traefikP95Ms": opt_round(p95, 1),
+                "traefikP99Ms": opt_round(p99, 1),
                 "status": "watch" if (p95 is not None and p95 >= 500.0) else "healthy",
             },
             "traffic": {
@@ -1766,10 +1778,10 @@ def _prom_observability_golden_signals(ctx, parsed):
                 "status": "critical" if err5_pct >= 1.0 else ("watch" if firing_g > 0 else "healthy"),
             },
             "saturation": {
-                "hostCpuPct": round(cpu_pct, 1) if cpu_pct is not None else None,
-                "hostRamPct": round(ram_pct, 1) if ram_pct is not None else None,
-                "rootDiskPct": round(disk_pct, 1) if disk_pct is not None else None,
-                "postgresPoolPct": round(pg_pool, 1) if pg_pool is not None else None,
+                "hostCpuPct": opt_round(cpu_pct, 1),
+                "hostRamPct": opt_round(ram_pct, 1),
+                "rootDiskPct": opt_round(disk_pct, 1),
+                "postgresPoolPct": opt_round(pg_pool, 1),
                 "status": "critical" if any((x is not None and x >= 85.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else ("watch" if any((x is not None and x >= 75.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else "healthy"),
             },
         },
@@ -3938,7 +3950,7 @@ def _prom_prometheus_churn(ctx, parsed):
             "seriesCreated1h": int(round(created_h)) if created_h is not None else 0,
             "seriesRemoved1h": int(round(removed_h)) if removed_h is not None else 0,
             "netDelta1h": int(round((created_h or 0) - (removed_h or 0))),
-            "symbolTableMiB": round(sym_mib, 2) if sym_mib is not None else None,
+            "symbolTableMiB": opt_round(sym_mib, 2),
             "headGcRuns24h": int(round(gc_cnt)) if gc_cnt is not None else 0,
         },
     }
@@ -3982,8 +3994,8 @@ def _prom_prometheus_ingestion(ctx, parsed):
     return {
         "status": "watch" if ((lim_1h or 0) > 0) else "healthy",
         "metrics": {
-            "samplesPerSec": round(samp_s, 1) if samp_s is not None else None,
-            "queriesPerSec": round(q_rps, 2) if q_rps is not None else None,
+            "samplesPerSec": opt_round(samp_s, 1),
+            "queriesPerSec": opt_round(q_rps, 2),
             "concurrentQueries": int(round(q_cur)) if q_cur is not None else 0,
             "activeAppenders": int(round(app_act)) if app_act is not None else 0,
             "outOfOrderSamples1h": int(round(ooo_1h)) if ooo_1h is not None else 0,
