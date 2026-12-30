@@ -925,6 +925,26 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
                 return
         return self._send(404, {"error": "Not found"})
 
+    def _handle_dispatch_error(self, exc):
+        if isinstance(exc, (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError, live_gitlab_ops.LiveGitLabError)):
+            return self._send(exc.status_code, {"error": str(exc)})
+        if isinstance(exc, cozystack_driver.DriverCapabilityError):
+            return self._send(503, {"error": str(exc)})
+        if isinstance(exc, cozystack_driver._ApiError):
+            return self._send(getattr(exc, "status_code", None) or 502, {"error": str(exc)})
+        if isinstance(exc, (cp.AuthorizationError, PermissionError)):
+            return self._send(403, {"error": str(exc)})
+        if isinstance(exc, (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError, cloud_billing.PricePromiseViolationError)):
+            return self._send(409, {"error": str(exc)})
+        if isinstance(exc, cp.NotFoundError):
+            return self._send(404, {"error": str(exc)})
+        if isinstance(exc, (cp.ControlPlaneError, cloud_sizes.SizeCatalogueError, KeyError, ValueError)):
+            return self._send(400, {"error": str(exc)})
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return None
+        traceback.print_exc(file=sys.stderr)
+        return self._send(500, {"error": "Internal control-plane error"})
+
     def _dispatch(self, method):
         ctx = self._route_ctx
         parsed = urlparse(self.path)
@@ -946,25 +966,8 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
 
         try:
             return self._dispatch_authenticated_route(ctx, method, parsed, parts, principal)
-        except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError, live_gitlab_ops.LiveGitLabError) as exc:
-            return self._send(exc.status_code, {"error": str(exc)})
-        except cozystack_driver.DriverCapabilityError as exc:
-            return self._send(503, {"error": str(exc)})
-        except cozystack_driver._ApiError as exc:
-            return self._send(getattr(exc, "status_code", None) or 502, {"error": str(exc)})
-        except (cp.AuthorizationError, PermissionError) as exc:
-            return self._send(403, {"error": str(exc)})
-        except (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError, cloud_billing.PricePromiseViolationError) as exc:
-            return self._send(409, {"error": str(exc)})
-        except cp.NotFoundError as exc:
-            return self._send(404, {"error": str(exc)})
-        except (cp.ControlPlaneError, cloud_sizes.SizeCatalogueError, KeyError, ValueError) as exc:
-            return self._send(400, {"error": str(exc)})
-        except (BrokenPipeError, ConnectionResetError):
-            return
-        except Exception:
-            traceback.print_exc(file=sys.stderr)
-            return self._send(500, {"error": "Internal control-plane error"})
+        except Exception as exc:
+            return self._handle_dispatch_error(exc)
 
     def do_GET(self):
         self._dispatch("GET")
