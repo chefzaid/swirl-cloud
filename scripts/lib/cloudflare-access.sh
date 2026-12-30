@@ -18,24 +18,8 @@ access_app_name() {
     esac
 }
 
-configure_access() {
+_reconcile_access_organization() {
     local organization_response organization_file organization_auth_domain callback_url
-    local idp_response idp_count oidc_idp_id oidc_client_secret idp_auth_url idp_matches
-    local idp_file policy_response policy_count policy_id policy_file update_response
-    local access_emails_json app_response app_count app_id app_file app_name fqdn label
-    local current_fingerprint desired_fingerprint
-    local configured_labels=" ${HOST_LABELS[*]} "
-
-    [[ "$ENABLE_ACCESS" == "true" ]] || return 0
-    step "Reconciling Zero Trust Access for Swirl Cloud admin interfaces"
-
-    oidc_client_secret="$ACCESS_OIDC_CLIENT_SECRET"
-    if [[ -z "$oidc_client_secret" ]]; then
-        oidc_client_secret="$(kubectl get secret keycloak-sso-credentials -n "$INGRESS_NAMESPACE" \
-            -o jsonpath='{.data.CLOUDFLARE_ACCESS_CLIENT_SECRET}' 2>/dev/null | base64 -d)"
-    fi
-    [[ -n "$oidc_client_secret" ]] || \
-        error "Keycloak SSO credentials are not ready; apply platform/keycloak-sso.yaml before enabling Cloudflare Access."
 
     organization_response="$(cf_request GET "/accounts/$ACCOUNT_ID/access/organizations")"
     if ! jq -e '.success == true' <<< "$organization_response" >/dev/null 2>&1; then
@@ -76,6 +60,12 @@ configure_access() {
     fi
     callback_url="https://$organization_auth_domain/cdn-cgi/access/callback"
     info "Using the Keycloak callback registered for $callback_url."
+}
+
+_reconcile_access_oidc_idp() {
+    local out_var="$1"
+    local oidc_client_secret="$2"
+    local idp_response idp_count resolved_idp_id="" idp_auth_url idp_matches idp_file update_response
 
     idp_response="$(cf_request GET "/accounts/$ACCOUNT_ID/access/identity_providers")"
     require_success "$idp_response" "Reading Access identity providers"
@@ -93,7 +83,7 @@ configure_access() {
             '.[0].type == "oidc" and .[0].config.client_id == "cloudflare-access" and .[0].config.auth_url == $auth_url' \
             <<< "$idp_matches" >/dev/null || \
             error "An unrelated Access identity provider already uses the requested display name."
-        oidc_idp_id="$(jq -er '.[0].id' <<< "$idp_matches")"
+        resolved_idp_id="$(jq -er '.[0].id' <<< "$idp_matches")"
     fi
     idp_file="$WORK_DIR/access-keycloak-idp.json"
     client_secret="$oidc_client_secret" jq -n \
@@ -118,14 +108,22 @@ configure_access() {
     if ((idp_count == 0)); then
         update_response="$(cf_request POST "/accounts/$ACCOUNT_ID/access/identity_providers" "$idp_file")"
         require_success "$update_response" "Creating the Access Keycloak identity provider"
-        oidc_idp_id="$(jq -r '.result.id' <<< "$update_response")"
+        resolved_idp_id="$(jq -r '.result.id' <<< "$update_response")"
         info "Created the Keycloak OIDC identity provider for Cloudflare Access."
     else
-        update_response="$(cf_request PUT "/accounts/$ACCOUNT_ID/access/identity_providers/$oidc_idp_id" "$idp_file")"
+        update_response="$(cf_request PUT "/accounts/$ACCOUNT_ID/access/identity_providers/$resolved_idp_id" "$idp_file")"
         require_success "$update_response" "Updating the Access Keycloak identity provider"
         info "Reconciled the Keycloak OIDC identity provider for Cloudflare Access."
     fi
     unset oidc_client_secret
+    printf -v "$out_var" '%s' "$resolved_idp_id"
+}
+
+_reconcile_access_policy() {
+    local out_var="$1"
+    local oidc_idp_id="$2"
+    local access_emails_json policy_file policy_response policy_count resolved_policy_id update_response
+    local current_fingerprint desired_fingerprint
 
     access_emails_json="$(printf '%s\n' "${ACCESS_EMAILS[@]}" | jq -R . | jq -s .)"
     policy_file="$WORK_DIR/access-policy.json"
@@ -150,10 +148,10 @@ configure_access() {
     if ((policy_count == 0)); then
         update_response="$(cf_request POST "/accounts/$ACCOUNT_ID/access/policies" "$policy_file")"
         require_success "$update_response" "Creating the Swirl Cloud Access policy"
-        policy_id="$(jq -r '.result.id' <<< "$update_response")"
+        resolved_policy_id="$(jq -r '.result.id' <<< "$update_response")"
         info "Created the Swirl Cloud email allowlist policy."
     else
-        policy_id="$(jq -r '.result[] | select(.name == "Swirl Cloud administrators" and .reusable == true) | .id' <<< "$policy_response")"
+        resolved_policy_id="$(jq -r '.result[] | select(.name == "Swirl Cloud administrators" and .reusable == true) | .id' <<< "$policy_response")"
         current_fingerprint="$(jq -Sc \
             '.result[] | select(.name == "Swirl Cloud administrators" and .reusable == true) |
              {name,decision,session_duration,include,exclude,require}' <<< "$policy_response")"
@@ -162,11 +160,89 @@ configure_access() {
         if [[ "$current_fingerprint" == "$desired_fingerprint" ]]; then
             info "The Swirl Cloud email allowlist policy is already correct."
         else
-            update_response="$(cf_request PUT "/accounts/$ACCOUNT_ID/access/policies/$policy_id" "$policy_file")"
+            update_response="$(cf_request PUT "/accounts/$ACCOUNT_ID/access/policies/$resolved_policy_id" "$policy_file")"
             require_success "$update_response" "Updating the Swirl Cloud Access policy"
             info "Reconciled the Swirl Cloud email allowlist policy."
         fi
     fi
+    printf -v "$out_var" '%s' "$resolved_policy_id"
+}
+
+_reconcile_access_app() {
+    local label="$1"
+    local oidc_idp_id="$2"
+    local policy_id="$3"
+    local fqdn app_name app_file app_response app_count app_id update_response
+    local current_fingerprint desired_fingerprint
+
+    fqdn="$label.$ZONE_NAME"
+    app_name="Swirl Cloud - $(access_app_name "$label")"
+    app_file="$WORK_DIR/access-app-$label.json"
+    jq -n \
+        --arg name "$app_name" \
+        --arg domain "$fqdn" \
+        --arg duration "$ACCESS_SESSION_DURATION" \
+        --arg idp_id "$oidc_idp_id" \
+        --arg policy_id "$policy_id" \
+        '{
+            name:$name,
+            domain:$domain,
+            type:"self_hosted",
+            session_duration:$duration,
+            app_launcher_visible:true,
+            allowed_idps:[$idp_id],
+            auto_redirect_to_identity:true,
+            http_only_cookie_attribute:true,
+            policies:[{id:$policy_id,precedence:1}]
+        }' > "$app_file"
+
+    app_response="$(cf_request GET "/accounts/$ACCOUNT_ID/access/apps?per_page=100")"
+    require_success "$app_response" "Reading Access applications"
+    app_count="$(jq --arg domain "$fqdn" '[.result[] | select(.domain == $domain and .type == "self_hosted")] | length' <<< "$app_response")"
+    ((app_count <= 1)) || error "More than one Access application targets $fqdn."
+    if ((app_count == 0)); then
+        update_response="$(cf_request POST "/accounts/$ACCOUNT_ID/access/apps" "$app_file")"
+        require_success "$update_response" "Creating the Access application for $fqdn"
+        info "Protected $fqdn with Keycloak-backed Access."
+    else
+        app_id="$(jq -r --arg domain "$fqdn" '.result[] | select(.domain == $domain and .type == "self_hosted") | .id' <<< "$app_response")"
+        current_fingerprint="$(jq -Sc --arg domain "$fqdn" \
+            '.result[] | select(.domain == $domain and .type == "self_hosted") |
+             {name,domain,type,session_duration,app_launcher_visible,allowed_idps,
+              auto_redirect_to_identity,http_only_cookie_attribute,
+              policies:(.policies | map({id,precedence}))}' <<< "$app_response")"
+        desired_fingerprint="$(jq -Sc \
+            '{name,domain,type,session_duration,app_launcher_visible,allowed_idps,
+             auto_redirect_to_identity,http_only_cookie_attribute,policies}' "$app_file")"
+        if [[ "$current_fingerprint" == "$desired_fingerprint" ]]; then
+            info "Access protection is already correct for $fqdn."
+        else
+            update_response="$(cf_request PUT "/accounts/$ACCOUNT_ID/access/apps/$app_id" "$app_file")"
+            require_success "$update_response" "Updating the Access application for $fqdn"
+            info "Reconciled Access protection for $fqdn."
+        fi
+    fi
+}
+
+configure_access() {
+    local oidc_client_secret oidc_idp_id="" policy_id="" label
+    local configured_labels=" ${HOST_LABELS[*]} "
+
+    [[ "$ENABLE_ACCESS" == "true" ]] || return 0
+    step "Reconciling Zero Trust Access for Swirl Cloud admin interfaces"
+
+    oidc_client_secret="$ACCESS_OIDC_CLIENT_SECRET"
+    if [[ -z "$oidc_client_secret" ]]; then
+        oidc_client_secret="$(kubectl get secret keycloak-sso-credentials -n "$INGRESS_NAMESPACE" \
+            -o jsonpath='{.data.CLOUDFLARE_ACCESS_CLIENT_SECRET}' 2>/dev/null | base64 -d)"
+    fi
+    [[ -n "$oidc_client_secret" ]] || \
+        error "Keycloak SSO credentials are not ready; apply platform/keycloak-sso.yaml before enabling Cloudflare Access."
+
+    _reconcile_access_organization
+    _reconcile_access_oidc_idp oidc_idp_id "$oidc_client_secret"
+    unset oidc_client_secret
+    _reconcile_access_policy policy_id "$oidc_idp_id"
 
     if [[ -n "${CLOUDFLARE_ACCESS_HOST_LABELS:-}" ]]; then
         read -r -a ACCESS_HOST_LABELS <<< "$CLOUDFLARE_ACCESS_HOST_LABELS"
@@ -178,52 +254,6 @@ configure_access() {
     for label in "${ACCESS_HOST_LABELS[@]}"; do
         [[ "$label" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || error "Invalid Access hostname label: $label"
         [[ "$configured_labels" == *" $label "* ]] || error "Access hostname $label is not present in CLOUDFLARE_HOST_LABELS."
-        fqdn="$label.$ZONE_NAME"
-        app_name="Swirl Cloud - $(access_app_name "$label")"
-        app_file="$WORK_DIR/access-app-$label.json"
-        jq -n \
-            --arg name "$app_name" \
-            --arg domain "$fqdn" \
-            --arg duration "$ACCESS_SESSION_DURATION" \
-            --arg idp_id "$oidc_idp_id" \
-            --arg policy_id "$policy_id" \
-            '{
-                name:$name,
-                domain:$domain,
-                type:"self_hosted",
-                session_duration:$duration,
-                app_launcher_visible:true,
-                allowed_idps:[$idp_id],
-                auto_redirect_to_identity:true,
-                http_only_cookie_attribute:true,
-                policies:[{id:$policy_id,precedence:1}]
-            }' > "$app_file"
-
-        app_response="$(cf_request GET "/accounts/$ACCOUNT_ID/access/apps?per_page=100")"
-        require_success "$app_response" "Reading Access applications"
-        app_count="$(jq --arg domain "$fqdn" '[.result[] | select(.domain == $domain and .type == "self_hosted")] | length' <<< "$app_response")"
-        ((app_count <= 1)) || error "More than one Access application targets $fqdn."
-        if ((app_count == 0)); then
-            update_response="$(cf_request POST "/accounts/$ACCOUNT_ID/access/apps" "$app_file")"
-            require_success "$update_response" "Creating the Access application for $fqdn"
-            info "Protected $fqdn with Keycloak-backed Access."
-        else
-            app_id="$(jq -r --arg domain "$fqdn" '.result[] | select(.domain == $domain and .type == "self_hosted") | .id' <<< "$app_response")"
-            current_fingerprint="$(jq -Sc --arg domain "$fqdn" \
-                '.result[] | select(.domain == $domain and .type == "self_hosted") |
-                 {name,domain,type,session_duration,app_launcher_visible,allowed_idps,
-                  auto_redirect_to_identity,http_only_cookie_attribute,
-                  policies:(.policies | map({id,precedence}))}' <<< "$app_response")"
-            desired_fingerprint="$(jq -Sc \
-                '{name,domain,type,session_duration,app_launcher_visible,allowed_idps,
-                 auto_redirect_to_identity,http_only_cookie_attribute,policies}' "$app_file")"
-            if [[ "$current_fingerprint" == "$desired_fingerprint" ]]; then
-                info "Access protection is already correct for $fqdn."
-            else
-                update_response="$(cf_request PUT "/accounts/$ACCOUNT_ID/access/apps/$app_id" "$app_file")"
-                require_success "$update_response" "Updating the Access application for $fqdn"
-                info "Reconciled Access protection for $fqdn."
-            fi
-        fi
+        _reconcile_access_app "$label" "$oidc_idp_id" "$policy_id"
     done
 }
