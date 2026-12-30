@@ -713,17 +713,14 @@ def _build_workload_manifests(cfg, name, ns, env, meta, labels, secret_refs):
     return sa, deployment, service
 
 
-def _build_network_and_routing(cfg, name, ns, env, host, labels, *, use_gateway_api=False):
-    """Build NetworkPolicy, Ingress/HTTPRoute, and optional custom-domain Certificates and Probe."""
-    egress_rules = [
-        {
-            "to": [{
-                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-            }],
-            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-        }
-    ]
+def _build_app_netpol(cfg, name, ns, labels):
+    egress_rules = [{
+        "to": [{
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+        }],
+        "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+    }]
     for svc in cfg["data"]:
         egress_rules.append({
             "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
@@ -734,29 +731,28 @@ def _build_network_and_routing(cfg, name, ns, env, host, labels, *, use_gateway_
             "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
             "ports": [{"protocol": "TCP", "port": 4318}],
         })
-    netpol = {
+    return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
         "metadata": {"name": f"{name}-isolation", "namespace": ns, "labels": labels},
         "spec": {
             "podSelector": {"matchLabels": {"app.kubernetes.io/name": name}},
             "policyTypes": ["Ingress", "Egress"],
-            "ingress": [
-                {
-                    "from": [{
-                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
-                        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
-                    }],
-                    "ports": [{"protocol": "TCP", "port": cfg["port"]}],
-                }
-            ],
+            "ingress": [{
+                "from": [{
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+                }],
+                "ports": [{"protocol": "TCP", "port": cfg["port"]}],
+            }],
             "egress": egress_rules,
         },
     }
-    env_custom_domains = list(cfg.get("customDomains", {}).get(env, []))
-    all_hosts = [host, *env_custom_domains]
+
+
+def _build_app_route(name, ns, env, all_hosts, env_custom_domains, labels, *, use_gateway_api):
     if use_gateway_api:
-        route = {
+        return {
             "apiVersion": "gateway.networking.k8s.io/v1",
             "kind": "HTTPRoute",
             "metadata": {"name": name, "namespace": ns, "labels": labels},
@@ -769,65 +765,77 @@ def _build_network_and_routing(cfg, name, ns, env, host, labels, *, use_gateway_
                 }],
             },
         }
-    else:
-        ingress_spec = {
-            "ingressClassName": "traefik",
-            "rules": [
-                {
-                    "host": h,
-                    "http": {
-                        "paths": [{
-                            "path": "/",
-                            "pathType": "Prefix",
-                            "backend": {"service": {"name": name, "port": {"number": 80}}},
-                        }]
-                    },
-                }
-                for h in all_hosts
-            ],
-        }
-        if env_custom_domains:
-            ingress_spec["tls"] = [
-                {"hosts": [dom], "secretName": f"{name}-{env}-custom-{idx}-tls"}
-                for idx, dom in enumerate(env_custom_domains, 1)
-            ]
-        route = {
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "Ingress",
-            "metadata": {
-                "name": name,
-                "namespace": ns,
-                "labels": labels,
-                "annotations": {"traefik.ingress.kubernetes.io/router.entrypoints": "websecure"},
-            },
-            "spec": ingress_spec,
-        }
-    custom_docs = []
-    if env_custom_domains:
-        for idx, dom in enumerate(env_custom_domains, 1):
-            sec = f"{name}-{env}-custom-{idx}-tls"
-            custom_docs.append({
-                "apiVersion": "cert-manager.io/v1",
-                "kind": "Certificate",
-                "metadata": {"name": sec, "namespace": ns, "labels": labels},
-                "spec": {
-                    "secretName": sec,
-                    "dnsNames": [dom],
-                    "issuerRef": {"kind": "ClusterIssuer", "name": "swirl-acme-http01"},
+    ingress_spec = {
+        "ingressClassName": "traefik",
+        "rules": [
+            {
+                "host": h,
+                "http": {
+                    "paths": [{
+                        "path": "/",
+                        "pathType": "Prefix",
+                        "backend": {"service": {"name": name, "port": {"number": 80}}},
+                    }]
                 },
-            })
-        custom_docs.append({
-            "apiVersion": "monitoring.coreos.com/v1",
-            "kind": "Probe",
-            "metadata": {"name": f"{name}-{env}-custom-domains-slo", "namespace": ns, "labels": labels},
+            }
+            for h in all_hosts
+        ],
+    }
+    if env_custom_domains:
+        ingress_spec["tls"] = [
+            {"hosts": [dom], "secretName": f"{name}-{env}-custom-{idx}-tls"}
+            for idx, dom in enumerate(env_custom_domains, 1)
+        ]
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "Ingress",
+        "metadata": {
+            "name": name,
+            "namespace": ns,
+            "labels": labels,
+            "annotations": {"traefik.ingress.kubernetes.io/router.entrypoints": "websecure"},
+        },
+        "spec": ingress_spec,
+    }
+
+
+def _build_custom_domain_docs(cfg, name, ns, env, env_custom_domains, labels):
+    if not env_custom_domains:
+        return []
+    docs = [
+        {
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {"name": f"{name}-{env}-custom-{idx}-tls", "namespace": ns, "labels": labels},
             "spec": {
-                "jobName": "availability-probes",
-                "interval": "30s",
-                "module": "http_2xx",
-                "prober": {"url": "blackbox-exporter.infra.svc.cluster.local:9115"},
-                "targets": {"staticConfig": {"static": [f"https://{dom}{cfg['healthPath']}" for dom in env_custom_domains]}},
+                "secretName": f"{name}-{env}-custom-{idx}-tls",
+                "dnsNames": [dom],
+                "issuerRef": {"kind": "ClusterIssuer", "name": "swirl-acme-http01"},
             },
-        })
+        }
+        for idx, dom in enumerate(env_custom_domains, 1)
+    ]
+    docs.append({
+        "apiVersion": "monitoring.coreos.com/v1",
+        "kind": "Probe",
+        "metadata": {"name": f"{name}-{env}-custom-domains-slo", "namespace": ns, "labels": labels},
+        "spec": {
+            "jobName": "availability-probes",
+            "interval": "30s",
+            "module": "http_2xx",
+            "prober": {"url": "blackbox-exporter.infra.svc.cluster.local:9115"},
+            "targets": {"staticConfig": {"static": [f"https://{dom}{cfg['healthPath']}" for dom in env_custom_domains]}},
+        },
+    })
+    return docs
+
+
+def _build_network_and_routing(cfg, name, ns, env, host, labels, *, use_gateway_api=False):
+    """Build NetworkPolicy, Ingress/HTTPRoute, and optional custom-domain Certificates and Probe."""
+    env_custom_domains = list(cfg.get("customDomains", {}).get(env, []))
+    netpol = _build_app_netpol(cfg, name, ns, labels)
+    route = _build_app_route(name, ns, env, [host, *env_custom_domains], env_custom_domains, labels, use_gateway_api=use_gateway_api)
+    custom_docs = _build_custom_domain_docs(cfg, name, ns, env, env_custom_domains, labels)
     return netpol, route, custom_docs
 
 
