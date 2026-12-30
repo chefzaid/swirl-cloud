@@ -1490,14 +1490,7 @@ async function renderRateCard(container) {
   updateStatus();
 }
 
-async function _renderFinopsLiveMetering(container) {
-  const mSlot = el("div", { text: t("loading") });
-  const cbSlot = el("div");
-  const invSlot = el("div");
-  container.appendChild(mSlot);
-  container.appendChild(cbSlot);
-  const effSlot = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
-  container.appendChild(effSlot);
+function _renderFinopsEfficiencyCard(effSlot) {
   apiGet("/v1/live/workloads/efficiency").then((ef) => {
     if (!ef || !ef.available || !(ef.namespaces || []).length) return;
     const es = ef.summary || {};
@@ -1513,60 +1506,71 @@ async function _renderFinopsLiveMetering(container) {
       cellMono(`${r.slackMemGiB} GiB`),
     ])));
   }).catch(() => {});
-  container.appendChild(invSlot);
+}
 
-  async function loadChargeback(eurVal = 149) {
-    const cb = await apiGet(`/v1/live/finops/chargeback?monthlyEur=${encodeURIComponent(eurVal)}`).catch(() => ({ available: false, summary: {}, namespaces: [] }));
-    cbSlot.textContent = "";
-    if (!cb || !cb.available || !(cb.namespaces || []).length) return;
-    const cs = cb.summary || {};
-    const cur = cb.currency || state.currency || "EUR";
-    const fmtCur = (n) => `${Number(n || 0).toFixed(2)} ${cur}/mo`;
-    const rows = cb.namespaces || [];
-    const eurIn = el("input", { type: "number", value: String(cs.monthlyBaselineEur || eurVal), min: "10", max: "50000", style: "max-width:110px" });
-    cbSlot.appendChild(cardMt(cardHeader(`Live Namespace Showback & Cost Attribution (${rows.length} namespaces)`, `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).`, pageActions(el("span", { class: "card-sub", text: `Monthly ${cur}:` }), eurIn, btnSm("Recalculate", () => loadChargeback(Number(eurIn.value) || 149)), btnSm("Export CSV", () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur]))))), buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
-      cellMono(r.namespace, true),
-      String(r.pods),
-      cellMonoMd(`${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB`),
-      el("div", { style: "min-width:120px" },
-        el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${r.sharePct}%` }),
-        el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
-          el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)` }),
-        ),
+async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
+  const cb = await apiGet(`/v1/live/finops/chargeback?monthlyEur=${encodeURIComponent(eurVal)}`).catch(() => ({ available: false, summary: {}, namespaces: [] }));
+  cbSlot.textContent = "";
+  if (!cb || !cb.available || !(cb.namespaces || []).length) return;
+  const cs = cb.summary || {};
+  const cur = cb.currency || state.currency || "EUR";
+  const fmtCur = (n) => `${Number(n || 0).toFixed(2)} ${cur}/mo`;
+  const rows = cb.namespaces || [];
+  const eurIn = el("input", { type: "number", value: String(cs.monthlyBaselineEur || eurVal), min: "10", max: "50000", style: "max-width:110px" });
+  cbSlot.appendChild(cardMt(cardHeader(`Live Namespace Showback & Cost Attribution (${rows.length} namespaces)`, `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).`, pageActions(el("span", { class: "card-sub", text: `Monthly ${cur}:` }), eurIn, btnSm("Recalculate", () => _loadFinopsChargebackCard(cbSlot, Number(eurIn.value) || 149)), btnSm("Export CSV", () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur]))))), buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
+    cellMono(r.namespace, true),
+    String(r.pods),
+    cellMonoMd(`${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB`),
+    el("div", { style: "min-width:120px" },
+      el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${r.sharePct}%` }),
+      el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
+        el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)` }),
       ),
-      cellMono(fmtCur(r.monthlyEur), true),
-      el("span", { class: "mono card-sub", text: `${fmtCur(r.hyperscalerEquivalentEur)} (-${fmtCur(r.monthlySavingsEur)})` }),
-    ]))));
-  }
-  loadChargeback(149);
+    ),
+    cellMono(fmtCur(r.monthlyEur), true),
+    el("span", { class: "mono card-sub", text: `${fmtCur(r.hyperscalerEquivalentEur)} (-${fmtCur(r.monthlySavingsEur)})` }),
+  ]))));
+}
 
-  async function loadSealedInvoices() {
-    invSlot.textContent = "";
-    try {
-      const res = await apiGet("/v1/live/finops/invoices");
-      const invs = res.invoices || [];
-      invSlot.appendChild(cardMt(cardHeader(`Sealed Monthly Metered Invoices (${invs.length})`, "SHA-256 sealed monthly EUR invoice snapshots persisted in the control-plane database from live Prometheus cluster usage."), invs.length ? buildTable(
-        ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total", "SHA-256 Seal", "Issued", "Export"],
-        invs.map((inv) => [
-          cellMono(inv.invoice_id, true),
-          cellMono(inv.billing_period),
-          cellPill(inv.source, inv.source === "live-prometheus" ? "ok" : "info"),
-          `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
-          cellPill(`${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}`),
-          el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
-          `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
-          el("div", { style: "display:flex;gap:6px" },
-            btnSm("CSV", () => downloadCsv(
-              `${inv.invoice_id}.csv`,
-              ["InvoiceId", "BillingPeriod", "Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "MonthlyEur", "Sha256Seal"],
-              (inv.namespaces || []).map((r) => [inv.invoice_id, inv.billing_period, r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur, inv.sha256]),
-            )),
-            btnSm("JSON", () => downloadFile(`${inv.invoice_id}.json`, JSON.stringify(inv, null, 2), "application/json")),
-          ),
-        ]),
-      ) : callout("No sealed monthly metered invoices yet. Click 'Seal & Issue Monthly Invoice' above to snapshot live Prometheus usage.")));
-    } catch (e) { invSlot.appendChild(renderActionableError(e)); }
-  }
+async function _loadFinopsSealedInvoicesCard(invSlot) {
+  invSlot.textContent = "";
+  try {
+    const res = await apiGet("/v1/live/finops/invoices");
+    const invs = res.invoices || [];
+    invSlot.appendChild(cardMt(cardHeader(`Sealed Monthly Metered Invoices (${invs.length})`, "SHA-256 sealed monthly EUR invoice snapshots persisted in the control-plane database from live Prometheus cluster usage."), invs.length ? buildTable(
+      ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total", "SHA-256 Seal", "Issued", "Export"],
+      invs.map((inv) => [
+        cellMono(inv.invoice_id, true),
+        cellMono(inv.billing_period),
+        cellPill(inv.source, inv.source === "live-prometheus" ? "ok" : "info"),
+        `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
+        cellPill(`${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}`),
+        el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
+        `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
+        el("div", { style: "display:flex;gap:6px" },
+          btnSm("CSV", () => downloadCsv(
+            `${inv.invoice_id}.csv`,
+            ["InvoiceId", "BillingPeriod", "Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "MonthlyEur", "Sha256Seal"],
+            (inv.namespaces || []).map((r) => [inv.invoice_id, inv.billing_period, r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur, inv.sha256]),
+          )),
+          btnSm("JSON", () => downloadFile(`${inv.invoice_id}.json`, JSON.stringify(inv, null, 2), "application/json")),
+        ),
+      ]),
+    ) : callout("No sealed monthly metered invoices yet. Click 'Seal & Issue Monthly Invoice' above to snapshot live Prometheus usage.")));
+  } catch (e) { invSlot.appendChild(renderActionableError(e)); }
+}
+
+async function _renderFinopsLiveMetering(container) {
+  const mSlot = el("div", { text: t("loading") });
+  const cbSlot = el("div");
+  const invSlot = el("div");
+  const effSlot = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  container.appendChild(mSlot);
+  container.appendChild(cbSlot);
+  container.appendChild(effSlot);
+  container.appendChild(invSlot);
+  _renderFinopsEfficiencyCard(effSlot);
+  _loadFinopsChargebackCard(cbSlot, 149);
 
   try {
     const [m, posture] = await Promise.all([
@@ -1576,7 +1580,7 @@ async function _renderFinopsLiveMetering(container) {
     mSlot.textContent = "";
     if (!m.available) {
       mSlot.appendChild(cardBox(callout(`Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}`)));
-      await loadSealedInvoices();
+      await _loadFinopsSealedInvoicesCard(invSlot);
       return;
     }
     const tot = m.totals || {};
@@ -1607,7 +1611,7 @@ async function _renderFinopsLiveMetering(container) {
           const res = await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() });
           const inv = res.invoice || {};
           toast(`Issued ${inv.invoice_id} (${formatEur(inv.total_eur)}) · SHA-256 ${String(inv.sha256 || "").slice(0, 10)}…`, "ok");
-          await loadSealedInvoices();
+          await _loadFinopsSealedInvoicesCard(invSlot);
         } catch (e) { toast(e.message, "err"); }
       }, "btn btn-primary btn-sm"),
       btnSm("Export Metering CSV", () => {
@@ -1629,8 +1633,100 @@ async function _renderFinopsLiveMetering(container) {
         cellPill(formatEur(r.estimatedMonthlyEur)),
       ]),
     )));
-    await loadSealedInvoices();
+    await _loadFinopsSealedInvoicesCard(invSlot);
   } catch (e) { mSlot.textContent = ""; mSlot.appendChild(renderActionableError(e)); }
+}
+
+function _buildFinopsRightsizingAuditButtons() {
+  return [
+    btnSm("Sovereign ROI", () => openAsyncAuditModal(
+      "Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings",
+      "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…",
+      "/v1/live/finops/savings-summary?monthlyEur=180",
+      (sSlot, res) => {
+        const smS = res.summary || {};
+        const cur = res.currency || state.currency || "EUR";
+        sSlot.appendChild(kpiRow(
+          kpiCard("Sovereign Cost", `${smS.bareMetalMonthlyEur} ${cur}/mo`, "Bare-metal K3s cluster"),
+          kpiCard("Hyperscaler Equiv.", `${smS.hyperscalerMonthlyEur} ${cur}/mo`, `${smS.savingsPct}% lower cost`),
+          kpiCard("Annual Savings", `${Number(smS.annualSavingsEur || 0).toLocaleString()} ${cur}/yr`, `${smS.monthlySavingsEur} ${cur}/mo saved`),
+        ));
+        sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], (res.breakdown || []).map((r) => [r.service, cellMono(`${r.hyperscalerEur} ${cur}`, true)])));
+      },
+    )),
+    btnSm("Limit Headroom", () => openAsyncAuditModal(
+      "Live Container Memory Limit Headroom Heatmap",
+      "Classifying container memory limit headroom across all running pods…",
+      "/v1/live/workloads/headroom",
+      (hSlot, res) => {
+        const smH = res.summary || {};
+        hSlot.appendChild(kpiRow(
+          kpiCard("Tight (>=80% limit)", String(smH.tightOver80Pct || 0), `${smH.containersEvaluated || 0} containers evaluated`),
+          kpiCard("Healthy / Under (<15%)", `${smH.healthyBand || 0} / ${smH.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
+        ));
+        hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], (res.containers || []).slice(0, 50).map((c) => [
+          cellMonoMd(`${c.namespace}/${c.pod}`, true),
+          cellMono(c.container),
+          `${c.usedMiB} / ${c.limitMiB}`,
+          el("span", { class: `pill ${c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok")} mono`, text: `${c.memLimitPct}%` }),
+          c.band,
+        ])));
+      },
+    )),
+    btnSm("Waste & Reclaim Report", () => openAsyncAuditModal(
+      "Live FinOps Idle Capacity & Waste Report",
+      "Scanning namespace CPU/RAM slack and detached Longhorn volumes…",
+      "/v1/live/finops/waste",
+      (wSlot, res) => {
+        const smW = res.summary || {};
+        const opps = res.opportunities || [];
+        wSlot.appendChild(kpiRow(
+          kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
+          kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
+          kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
+          kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
+        ));
+        if (opps.length) {
+          wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+            btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
+          ));
+          wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
+            cellPill(o.category, "warn"),
+            cellMonoMd(o.target, true),
+            cellMonoMd(o.reclaimable),
+            cellStrong(`€${o.estMonthlySavingsEur}/mo`),
+            el("span", { style: "font-size:12px;color:var(--muted)", text: o.action }),
+          ])));
+        } else {
+          wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
+        }
+      },
+    )),
+    btnSm("Generate YAML Patches", async () => {
+      const holder = cardSub("Computing Kubernetes resources YAML patches with safe 35% headroom…");
+      let cachedY = "";
+      openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
+        btnSm("Copy All YAML", () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); }, "btn btn-sm btn-primary"),
+        btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }),
+        btn(t("close"), closeModal),
+      ]);
+      try {
+        const pr = await apiGet("/v1/live/finops/rightsizing/patches");
+        const ps = pr.summary || {};
+        cachedY = (pr.patches || []).map((p) => p.yaml).join("\n\n");
+        holder.textContent = "";
+        holder.appendChild(kpiRow(
+          kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
+          kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
+          kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
+        ));
+        holder.appendChild(el("pre", { class: "code-box", style: "max-height:52vh;overflow:auto;font-size:11.5px", text: cachedY || "# All containers are already right-sized!" }));
+      } catch (e) {
+        holder.textContent = "";
+        holder.appendChild(callout(e.message || "Failed to generate patches", "err"));
+      }
+    }, "btn btn-sm btn-primary"),
+  ];
 }
 
 async function _renderFinopsRightsizing(container) {
@@ -1675,93 +1771,7 @@ async function _renderFinopsRightsizing(container) {
     nsSel.addEventListener("change", paintRs);
     paintRs();
     rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(
-      btnSm("Sovereign ROI", () => openAsyncAuditModal(
-        "Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings",
-        "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…",
-        "/v1/live/finops/savings-summary?monthlyEur=180",
-        (sSlot, res) => {
-          const smS = res.summary || {};
-          const cur = res.currency || state.currency || "EUR";
-          sSlot.appendChild(kpiRow(
-            kpiCard("Sovereign Cost", `${smS.bareMetalMonthlyEur} ${cur}/mo`, "Bare-metal K3s cluster"),
-            kpiCard("Hyperscaler Equiv.", `${smS.hyperscalerMonthlyEur} ${cur}/mo`, `${smS.savingsPct}% lower cost`),
-            kpiCard("Annual Savings", `${Number(smS.annualSavingsEur || 0).toLocaleString()} ${cur}/yr`, `${smS.monthlySavingsEur} ${cur}/mo saved`),
-          ));
-          sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], (res.breakdown || []).map((r) => [r.service, cellMono(`${r.hyperscalerEur} ${cur}`, true)])));
-        },
-      )),
-      btnSm("Limit Headroom", () => openAsyncAuditModal(
-        "Live Container Memory Limit Headroom Heatmap",
-        "Classifying container memory limit headroom across all running pods…",
-        "/v1/live/workloads/headroom",
-        (hSlot, res) => {
-          const smH = res.summary || {};
-          hSlot.appendChild(kpiRow(
-            kpiCard("Tight (>=80% limit)", String(smH.tightOver80Pct || 0), `${smH.containersEvaluated || 0} containers evaluated`),
-            kpiCard("Healthy / Under (<15%)", `${smH.healthyBand || 0} / ${smH.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
-          ));
-          hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], (res.containers || []).slice(0, 50).map((c) => [
-            cellMonoMd(`${c.namespace}/${c.pod}`, true),
-            cellMono(c.container),
-            `${c.usedMiB} / ${c.limitMiB}`,
-            el("span", { class: `pill ${c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok")} mono`, text: `${c.memLimitPct}%` }),
-            c.band,
-          ])));
-        },
-      )),
-      btnSm("Waste & Reclaim Report", () => openAsyncAuditModal(
-        "Live FinOps Idle Capacity & Waste Report",
-        "Scanning namespace CPU/RAM slack and detached Longhorn volumes…",
-        "/v1/live/finops/waste",
-        (wSlot, res) => {
-          const smW = res.summary || {};
-          const opps = res.opportunities || [];
-          wSlot.appendChild(kpiRow(
-            kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
-            kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
-            kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
-            kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
-          ));
-          if (opps.length) {
-            wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-              btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
-            ));
-            wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
-              cellPill(o.category, "warn"),
-              cellMonoMd(o.target, true),
-              cellMonoMd(o.reclaimable),
-              cellStrong(`€${o.estMonthlySavingsEur}/mo`),
-              el("span", { style: "font-size:12px;color:var(--muted)", text: o.action }),
-            ])));
-          } else {
-            wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
-          }
-        },
-      )),
-      btnSm("Generate YAML Patches", async () => {
-        const holder = cardSub("Computing Kubernetes resources YAML patches with safe 35% headroom…");
-        let cachedY = "";
-        openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
-          btnSm("Copy All YAML", () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); }, "btn btn-sm btn-primary"),
-          btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }),
-          btn(t("close"), closeModal),
-        ]);
-        try {
-          const pr = await apiGet("/v1/live/finops/rightsizing/patches");
-          const ps = pr.summary || {};
-          cachedY = (pr.patches || []).map((p) => p.yaml).join("\n\n");
-          holder.textContent = "";
-          holder.appendChild(kpiRow(
-            kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
-            kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
-            kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
-          ));
-          holder.appendChild(el("pre", { class: "code-box", style: "max-height:52vh;overflow:auto;font-size:11.5px", text: cachedY || "# All containers are already right-sized!" }));
-        } catch (e) {
-          holder.textContent = "";
-          holder.appendChild(callout(e.message || "Failed to generate patches", "err"));
-        }
-      }, "btn btn-sm btn-primary"),
+      ..._buildFinopsRightsizingAuditButtons(),
       stSel, nsSel,
       btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))),
     )));
