@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1165,12 +1165,239 @@ def _live_api_get(api_url, path, *, token="", query=None):
         raise cp.ControlPlaneError(f"Live API connection error: {err.reason}") from None
 
 
+_NS_QUERY_TOOLS = frozenset((
+    "swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies",
+    "swirl_live_hardening", "swirl_live_services", "swirl_live_hygiene",
+    "swirl_live_externalsecrets_audit", "swirl_live_scheduling", "swirl_live_pod_age",
+))
+
+
+def _req_str(args, key, err_msg):
+    val = str(args.get(key) or "").strip()
+    if not val:
+        raise ValueError(err_msg)
+    return val
+
+
+def _req_pair_q(args, k1, k2, err_msg):
+    v1, v2 = quote(str(args.get(k1) or ""), safe=""), quote(str(args.get(k2) or ""), safe="")
+    if not v1 or not v2:
+        raise ValueError(err_msg)
+    return v1, v2
+
+
+def _req_pos_ints(args, k1, k2):
+    v1, v2 = _strict_int(args.get(k1), 0, k1), _strict_int(args.get(k2), 0, k2)
+    if v1 <= 0 or v2 <= 0:
+        raise ValueError(f"{k1} and {k2} must be positive integers")
+    return v1, v2
+
+
 class McpServer:
     def __init__(self, plane, principal, *, api_url=None, api_token=""):
         self.plane = plane
         self.principal = principal
         self.api_url = (api_url or "").strip() or None
         self.api_token = (api_token or "").strip()
+
+    def _p(self):
+        p = self.principal
+        return p["org_id"], p["project_id"], p["actor"], p["role"], p.get("allowed_actions"), p.get("tag_scope")
+
+    def _enforce(self, action="resource.list"):
+        if self.plane is not None:
+            org, proj, actor, role, allowed_actions, _ = self._p()
+            self.plane._enforce(actor, role, action, org, proj, allowed_actions=allowed_actions)
+
+    def _live_get(self, path, query=None):
+        self._enforce("resource.list")
+        return _live_api_get(self.api_url, path, token=self.api_token, query=query)
+
+    def _mcp_live_route_trace(self, args):
+        ns = _req_str(args, "namespace", "namespace is required")
+        return self._live_get("/v1/live/routing/trace", query={
+            "namespace": ns, "host": str(args.get("host") or ""), "service": str(args.get("service") or ""),
+        })
+
+    def _mcp_live_app_timeline(self, args):
+        app = _req_str(args, "application", "application is required")
+        return self._live_get(f"/v1/live/apps/{quote(app, safe='')}/timeline")
+
+    def _mcp_live_promql(self, args):
+        q_expr = _req_str(args, "query", "query is required")
+        return self._live_get("/v1/live/prometheus/query", query={
+            "query": q_expr, "mode": str(args.get("mode") or "instant"), "window": str(args.get("window") or "6h"),
+        })
+
+    def _mcp_live_workload_inspect(self, args):
+        ns = str(args.get("namespace") or "").strip()
+        kd = str(args.get("kind") or "").strip().lower()
+        nm = str(args.get("name") or "").strip()
+        if not ns or not kd or not nm:
+            raise ValueError("namespace, kind, and name are required")
+        return self._live_get(f"/v1/live/workloads/{quote(ns, safe='')}/{quote(kd, safe='')}/{quote(nm, safe='')}")
+
+    def _mcp_live_deployment_env_keys(self, args):
+        ns = str(args.get("namespace") or "").strip()
+        dep = str(args.get("deployment") or "").strip()
+        if not ns or not dep:
+            raise ValueError("namespace and deployment are required")
+        return self._live_get(
+            f"/v1/live/workloads/{quote(ns, safe='')}/{quote(dep, safe='')}/env-keys",
+            query={"compareNamespace": str(args.get("compareNamespace") or "").strip() or None},
+        )
+
+    def _mcp_live_argocd_details(self, args):
+        app = _req_str(args, "application", "application is required")
+        return self._live_get(f"/v1/live/argocd/applications/{quote(app, safe='')}/details")
+
+    def _mcp_live_job_trace(self, args):
+        pid, jid = _req_pos_ints(args, "project_id", "job_id")
+        return self._live_get(f"/v1/live/gitlab/projects/{pid}/jobs/{jid}/trace")
+
+    def _mcp_live_registry_tags(self, args):
+        pid, rid = _req_pos_ints(args, "project_id", "repository_id")
+        return self._live_get(f"/v1/live/gitlab/registry/{pid}/{rid}/tags")
+
+    def _mcp_live_pipeline_jobs(self, args):
+        pid, plid = _req_pos_ints(args, "project_id", "pipeline_id")
+        return self._live_get(f"/v1/live/gitlab/pipelines/{pid}/{plid}/jobs")
+
+    def _mcp_live_pod_detail(self, args):
+        ns_q, pod_q = _req_pair_q(args, "namespace", "pod", "namespace and pod are required")
+        return self._live_get(f"/v1/live/pods/{ns_q}/{pod_q}/detail")
+
+    def _mcp_live_deployment_errors(self, args):
+        ns_q, dep_q = _req_pair_q(args, "namespace", "deployment", "namespace and deployment are required")
+        q_map = {"tail": _strict_int(args.get("tail"), 250, "tail")}
+        raw_prev = args.get("previous")
+        if raw_prev is not None:
+            if not isinstance(raw_prev, bool):
+                raise ValueError("previous must be a boolean")
+            if raw_prev:
+                q_map["previous"] = "true"
+        return self._live_get(f"/v1/live/workloads/{ns_q}/{dep_q}/errors", query=q_map)
+
+    def _mcp_live_deployment_history(self, args):
+        ns_q, dep_q = _req_pair_q(args, "namespace", "deployment", "namespace and deployment are required")
+        return self._live_get(f"/v1/live/workloads/{ns_q}/{dep_q}/history")
+
+    def _mcp_driver_capabilities(self, args):
+        caps_fn = getattr(self.plane.driver, "capabilities", None)
+        return {
+            "driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory",
+            "kinds": caps_fn() if callable(caps_fn) else {},
+        }
+
+    def _mcp_drift_status(self, args):
+        org, proj, _, role, _, _ = self._p()
+        self._enforce("resource.list")
+        snap = self.plane.last_drift_status()
+        if snap is None:
+            self.plane.reconcile_drift(actor="system:mcp-drift", role="owner")
+            snap = self.plane.last_drift_status()
+        out_snap = dict(snap or {})
+        if role not in ("admin", "owner") and org != "*" and proj != "*":
+            own_ids = {
+                row["id"] for row in self.plane.conn.execute(
+                    "SELECT id FROM resources WHERE org_id=? AND project_id=? AND deleted_at IS NULL",
+                    (org, proj),
+                ).fetchall()
+            }
+            scoped_missing = [rid for rid in out_snap.get("missing_in_driver", []) if rid in own_ids]
+            out_snap.update(missing_in_driver=scoped_missing, orphaned_in_driver=[], in_sync=len(scoped_missing) == 0, scoped_to_project=f"{org}/{proj}")
+        return {"driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory", **out_snap}
+
+    def _mcp_render_manifests(self, args):
+        org, proj, actor, role, allowed_actions, _ = self._p()
+        res = self.plane.get_resource(args["resource_id"], actor=actor, role=role, allowed_actions=allowed_actions)
+        if res["org_id"] != org or res["project_id"] != proj:
+            raise cp.AuthorizationError("Resource belongs to another project")
+        return self.plane.render_resource_manifests(args["resource_id"])
+
+    def _mcp_create_sandbox_resource(self, args):
+        org, proj, actor, role, allowed_actions, tag_scope = self._p()
+        resource, job = self.plane.create_resource(
+            org_id=org, project_id=proj, kind=args["kind"], name=args["name"],
+            size=args.get("size", "standard"), region=args.get("region", "eu-west-1"),
+            spec=args.get("spec"), tags={"env": str(args.get("env") or "sandbox").strip().lower(), "managed_by": "mcp"},
+            idempotency_key=args.get("idempotency_key"), actor=actor, role=role,
+            tag_scope=tag_scope, allowed_actions=allowed_actions,
+        )
+        return {"resource": resource, "operation": job}
+
+    def _mcp_plan_deployment_waves(self, args):
+        self._enforce("resource.list")
+        raw_fail = args.get("failing_services")
+        if raw_fail is not None and (isinstance(raw_fail, (str, bytes)) or not isinstance(raw_fail, (list, tuple, set))):
+            raise ValueError("failing_services must be a list of service names, not a string")
+        plan = app_deployment_order.plan_deployment_waves(args.get("services") or [])
+        return {"plan": plan, "simulation": app_deployment_order.simulate_staged_deploy(plan, failing_services=set(raw_fail or []))}
+
+    def _mcp_manage_ephemeral_preview(self, args):
+        org, proj, actor, role, allowed_actions, _ = self._p()
+        act = str(args.get("action") or "list").lower()
+        if act == "list":
+            self._enforce("resource.list")
+            return {"items": console_governance.list_ephemeral_previews(self.plane, org_id=org, project_id=proj, actor=actor, role=role)}
+        if act == "create":
+            self._enforce("resource.create")
+            return {"preview": console_governance.create_ephemeral_preview(
+                self.plane, org_id=org, project_id=proj, app_name=str(args.get("app_name") or ""),
+                mr_number=_strict_int(args.get("mr_number"), 0, "mr_number"),
+                branch=str(args.get("branch") or ""), ttl_hours=_strict_int(args.get("ttl_hours"), 48, "ttl_hours"),
+                actor=actor, role=role, allowed_actions=allowed_actions,
+            )}
+        raise ValueError(f"Unsupported preview action {act!r}")
+
+    def _mcp_list_compliance_controls(self, args):
+        self._enforce("resource.list")
+        import yaml as _yaml  # noqa: PLC0415
+        raw = _yaml.safe_load((ROOT / "k8s/files/compliance-controls.yaml").read_text(encoding="utf-8")) or {}
+        fw_filter = str(args.get("framework") or "").strip().lower()
+        ctrls = [
+            {"id": c["id"], "title": c.get("title", ""), "frameworks": c.get("frameworks") or {}, "checks": len(c.get("checks") or [])}
+            for c in (raw.get("controls") or [])
+            if not fw_filter or fw_filter in (c.get("frameworks") or {})
+        ]
+        return {"frameworks": raw.get("frameworks") or {}, "controls": ctrls, "count": len(ctrls)}
+
+    _LIVE_HANDLERS = {
+        "swirl_live_route_trace": _mcp_live_route_trace,
+        "swirl_live_app_timeline": _mcp_live_app_timeline,
+        "swirl_live_promql": _mcp_live_promql,
+        "swirl_live_workload_inspect": _mcp_live_workload_inspect,
+        "swirl_live_deployment_env_keys": _mcp_live_deployment_env_keys,
+        "swirl_live_argocd_details": _mcp_live_argocd_details,
+        "swirl_live_job_trace": _mcp_live_job_trace,
+        "swirl_live_registry_tags": _mcp_live_registry_tags,
+        "swirl_live_pipeline_jobs": _mcp_live_pipeline_jobs,
+        "swirl_live_pod_detail": _mcp_live_pod_detail,
+        "swirl_live_deployment_errors": _mcp_live_deployment_errors,
+        "swirl_live_deployment_history": _mcp_live_deployment_history,
+    }
+
+    _LOCAL_HANDLERS = {
+        "swirl_list_sizes": lambda self, a: cloud_rate_card.effective_sizes(self.plane.conn, self.plane.catalog_path, a.get("category")),
+        "swirl_get_rate_card": lambda self, a: cloud_rate_card.snapshot(self.plane.conn, self.plane.catalog_path),
+        "swirl_driver_capabilities": _mcp_driver_capabilities,
+        "swirl_drift_status": _mcp_drift_status,
+        "swirl_render_golden_image_manifests": lambda self, a: cloud_images.render_golden_image_manifests(
+            arch=str(a.get("arch") or "x86_64"), namespace=str(a.get("namespace") or "swirl-vm-images"),
+            storage_class=str(a.get("storage_class") or "longhorn"),
+        ),
+        "swirl_list_resources": lambda self, a: self.plane.list_resources(self.principal["org_id"], self.principal["project_id"], kind=a.get("kind"), actor=self.principal["actor"], role=self.principal["role"], allowed_actions=self.principal.get("allowed_actions")),
+        "swirl_get_quota": lambda self, a: (self._enforce("quota.read"), self.plane.get_quota(self.principal["org_id"], self.principal["project_id"]))[1],
+        "swirl_get_metering": lambda self, a: self.plane.metering_report(self.principal["org_id"], self.principal["project_id"], actor=self.principal["actor"], role=self.principal["role"], allowed_actions=self.principal.get("allowed_actions")),
+        "swirl_list_events": lambda self, a: self.plane.list_audit_events(self.principal["org_id"], self.principal["project_id"], limit=_strict_int(a.get("limit"), 50, "limit"), actor=self.principal["actor"], role=self.principal["role"], allowed_actions=self.principal.get("allowed_actions")),
+        "swirl_render_manifests": _mcp_render_manifests,
+        "swirl_list_hosts": lambda self, a: self.plane.list_hosts(region=a.get("region"), actor=self.principal["actor"], role=self.principal["role"], allowed_actions=self.principal.get("allowed_actions")),
+        "swirl_create_sandbox_resource": _mcp_create_sandbox_resource,
+        "swirl_plan_deployment_waves": _mcp_plan_deployment_waves,
+        "swirl_list_deployments": lambda self, a: (self._enforce("resource.list"), {"items": console_governance.list_deployments(self.plane, org_id=self.principal["org_id"], project_id=self.principal["project_id"], actor=self.principal["actor"], role=self.principal["role"])})[1],
+        "swirl_manage_ephemeral_preview": _mcp_manage_ephemeral_preview,
+        "swirl_list_compliance_controls": _mcp_list_compliance_controls,
+    }
 
     def _call_tool(self, name, arguments):
         if arguments is None:
@@ -1179,261 +1406,24 @@ class McpServer:
             args = arguments
         else:
             raise ValueError("Tool arguments must be a JSON object")
-        org = self.principal["org_id"]
-        proj = self.principal["project_id"]
-        actor = self.principal["actor"]
-        role = self.principal["role"]
-        allowed_actions = self.principal.get("allowed_actions")
-        tag_scope = self.principal.get("tag_scope")
 
-        if name == "swirl_live_route_trace":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            ns = str(args.get("namespace") or "").strip()
-            if not ns:
-                raise ValueError("namespace is required")
-            return _live_api_get(
-                self.api_url,
-                "/v1/live/routing/trace",
-                token=self.api_token,
-                query={"namespace": ns, "host": str(args.get("host") or ""), "service": str(args.get("service") or "")},
-            )
-        if name == "swirl_live_app_timeline":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            from urllib.parse import quote as _quote
-            app = str(args.get("application") or "").strip()
-            if not app:
-                raise ValueError("application is required")
-            return _live_api_get(self.api_url, f"/v1/live/apps/{_quote(app, safe='')}/timeline", token=self.api_token)
-        if name == "swirl_live_promql":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            q_expr = str(args.get("query") or "").strip()
-            if not q_expr:
-                raise ValueError("query is required")
-            return _live_api_get(
-                self.api_url,
-                "/v1/live/prometheus/query",
-                token=self.api_token,
-                query={"query": q_expr, "mode": str(args.get("mode") or "instant"), "window": str(args.get("window") or "6h")},
-            )
-        if name == "swirl_live_workload_inspect":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            from urllib.parse import quote as _quote
-            ns = str(args.get("namespace") or "").strip()
-            kd = str(args.get("kind") or "").strip().lower()
-            nm = str(args.get("name") or "").strip()
-            if not ns or not kd or not nm:
-                raise ValueError("namespace, kind, and name are required")
-            return _live_api_get(self.api_url, f"/v1/live/workloads/{_quote(ns, safe='')}/{_quote(kd, safe='')}/{_quote(nm, safe='')}", token=self.api_token)
-        if name == "swirl_live_deployment_env_keys":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            from urllib.parse import quote as _quote
-            ns = str(args.get("namespace") or "").strip()
-            dep = str(args.get("deployment") or "").strip()
-            if not ns or not dep:
-                raise ValueError("namespace and deployment are required")
-            return _live_api_get(
-                self.api_url,
-                f"/v1/live/workloads/{_quote(ns, safe='')}/{_quote(dep, safe='')}/env-keys",
-                token=self.api_token,
-                query={"compareNamespace": str(args.get("compareNamespace") or "").strip() or None},
-            )
-        if name == "swirl_live_argocd_details":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            app = str(args.get("application") or "").strip()
-            if not app:
-                raise ValueError("application is required")
-            from urllib.parse import quote as _quote
-            return _live_api_get(self.api_url, f"/v1/live/argocd/applications/{_quote(app, safe='')}/details", token=self.api_token)
-        if name == "swirl_live_job_trace":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            pid = _strict_int(args.get("project_id"), 0, "project_id")
-            jid = _strict_int(args.get("job_id"), 0, "job_id")
-            if pid <= 0 or jid <= 0:
-                raise ValueError("project_id and job_id must be positive integers")
-            return _live_api_get(self.api_url, f"/v1/live/gitlab/projects/{pid}/jobs/{jid}/trace", token=self.api_token)
-        if name == "swirl_live_registry_tags":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            pid = _strict_int(args.get("project_id"), 0, "project_id")
-            rid = _strict_int(args.get("repository_id"), 0, "repository_id")
-            if pid <= 0 or rid <= 0:
-                raise ValueError("project_id and repository_id must be positive integers")
-            return _live_api_get(self.api_url, f"/v1/live/gitlab/registry/{pid}/{rid}/tags", token=self.api_token)
-        if name == "swirl_live_pipeline_jobs":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            pid = _strict_int(args.get("project_id"), 0, "project_id")
-            plid = _strict_int(args.get("pipeline_id"), 0, "pipeline_id")
-            if pid <= 0 or plid <= 0:
-                raise ValueError("project_id and pipeline_id must be positive integers")
-            return _live_api_get(self.api_url, f"/v1/live/gitlab/pipelines/{pid}/{plid}/jobs", token=self.api_token)
-        if name == "swirl_live_pod_detail":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            from urllib.parse import quote as _quote  # noqa: PLC0415
-            ns_q = _quote(str(args.get("namespace") or ""), safe="")
-            pod_q = _quote(str(args.get("pod") or ""), safe="")
-            if not ns_q or not pod_q:
-                raise ValueError("namespace and pod are required")
-            return _live_api_get(self.api_url, f"/v1/live/pods/{ns_q}/{pod_q}/detail", token=self.api_token)
-        if name == "swirl_live_deployment_errors":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            from urllib.parse import quote as _quote  # noqa: PLC0415
-            ns_q = _quote(str(args.get("namespace") or ""), safe="")
-            dep_q = _quote(str(args.get("deployment") or ""), safe="")
-            if not ns_q or not dep_q:
-                raise ValueError("namespace and deployment are required")
-            q_map = {"tail": _strict_int(args.get("tail"), 250, "tail")}
-            raw_prev = args.get("previous")
-            if raw_prev is not None:
-                if not isinstance(raw_prev, bool):
-                    raise ValueError("previous must be a boolean")
-                if raw_prev:
-                    q_map["previous"] = "true"
-            return _live_api_get(self.api_url, f"/v1/live/workloads/{ns_q}/{dep_q}/errors", token=self.api_token, query=q_map)
-        if name == "swirl_live_deployment_history":
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            from urllib.parse import quote as _quote  # noqa: PLC0415
-            ns_q = _quote(str(args.get("namespace") or ""), safe="")
-            dep_q = _quote(str(args.get("deployment") or ""), safe="")
-            if not ns_q or not dep_q:
-                raise ValueError("namespace and deployment are required")
-            return _live_api_get(self.api_url, f"/v1/live/workloads/{ns_q}/{dep_q}/history", token=self.api_token)
+        live_fn = self._LIVE_HANDLERS.get(name)
+        if live_fn is not None:
+            return live_fn(self, args)
         if name in LIVE_READONLY_ROUTES:
-            if self.plane is not None:
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
             query = None
-            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services", "swirl_live_hygiene", "swirl_live_externalsecrets_audit", "swirl_live_scheduling", "swirl_live_pod_age"):
+            if name in _NS_QUERY_TOOLS:
                 query = {"namespace": args.get("namespace")}
             elif name == "swirl_live_events":
                 query = {"namespace": args.get("namespace"), "type": args.get("type")}
             elif name == "swirl_live_postmortem":
                 query = {"hours": args.get("hours")}
-            return _live_api_get(self.api_url, LIVE_READONLY_ROUTES[name], token=self.api_token, query=query)
+            return self._live_get(LIVE_READONLY_ROUTES[name], query=query)
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")
-        if name == "swirl_list_sizes":
-            return cloud_rate_card.effective_sizes(self.plane.conn, self.plane.catalog_path, args.get("category"))
-        if name == "swirl_get_rate_card":
-            return cloud_rate_card.snapshot(self.plane.conn, self.plane.catalog_path)
-        if name == "swirl_driver_capabilities":
-            caps_fn = getattr(self.plane.driver, "capabilities", None)
-            return {
-                "driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory",
-                "kinds": caps_fn() if callable(caps_fn) else {},
-            }
-        if name == "swirl_drift_status":
-            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            snap = self.plane.last_drift_status()
-            if snap is None:
-                self.plane.reconcile_drift(actor="system:mcp-drift", role="owner")
-                snap = self.plane.last_drift_status()
-            out_snap = dict(snap or {})
-            if role not in ("admin", "owner") and org != "*" and proj != "*":
-                own_ids = {
-                    row["id"] for row in self.plane.conn.execute(
-                        "SELECT id FROM resources WHERE org_id=? AND project_id=? AND deleted_at IS NULL",
-                        (org, proj),
-                    ).fetchall()
-                }
-                scoped_missing = [rid for rid in out_snap.get("missing_in_driver", []) if rid in own_ids]
-                out_snap["missing_in_driver"] = scoped_missing
-                out_snap["orphaned_in_driver"] = []
-                out_snap["in_sync"] = len(scoped_missing) == 0
-                out_snap["scoped_to_project"] = f"{org}/{proj}"
-            return {
-                "driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory",
-                **out_snap,
-            }
-        if name == "swirl_render_golden_image_manifests":
-            return cloud_images.render_golden_image_manifests(
-                arch=str(args.get("arch") or "x86_64"),
-                namespace=str(args.get("namespace") or "swirl-vm-images"),
-                storage_class=str(args.get("storage_class") or "longhorn"),
-            )
-        if name == "swirl_list_resources":
-            return self.plane.list_resources(org, proj, kind=args.get("kind"), actor=actor, role=role, allowed_actions=allowed_actions)
-        if name == "swirl_get_quota":
-            self.plane._enforce(actor, role, "quota.read", org, proj, allowed_actions=allowed_actions)
-            return self.plane.get_quota(org, proj)
-        if name == "swirl_get_metering":
-            return self.plane.metering_report(org, proj, actor=actor, role=role, allowed_actions=allowed_actions)
-        if name == "swirl_list_events":
-            return self.plane.list_audit_events(org, proj, limit=_strict_int(args.get("limit"), 50, "limit"), actor=actor, role=role, allowed_actions=allowed_actions)
-        if name == "swirl_render_manifests":
-            res = self.plane.get_resource(args["resource_id"], actor=actor, role=role, allowed_actions=allowed_actions)
-            if res["org_id"] != org or res["project_id"] != proj:
-                raise cp.AuthorizationError("Resource belongs to another project")
-            return self.plane.render_resource_manifests(args["resource_id"])
-        if name == "swirl_list_hosts":
-            return self.plane.list_hosts(region=args.get("region"), actor=actor, role=role, allowed_actions=allowed_actions)
-        if name == "swirl_create_sandbox_resource":
-            env_tag = str(args.get("env") or "sandbox").strip().lower()
-            resource, job = self.plane.create_resource(
-                org_id=org,
-                project_id=proj,
-                kind=args["kind"],
-                name=args["name"],
-                size=args.get("size", "standard"),
-                region=args.get("region", "eu-west-1"),
-                spec=args.get("spec"),
-                tags={"env": env_tag, "managed_by": "mcp"},
-                idempotency_key=args.get("idempotency_key"),
-                actor=actor,
-                role=role,
-                tag_scope=tag_scope,
-                allowed_actions=allowed_actions,
-            )
-            return {"resource": resource, "operation": job}
-        if name == "swirl_plan_deployment_waves":
-            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            raw_fail = args.get("failing_services")
-            if raw_fail is not None and (isinstance(raw_fail, (str, bytes)) or not isinstance(raw_fail, (list, tuple, set))):
-                raise ValueError("failing_services must be a list of service names, not a string")
-            plan = app_deployment_order.plan_deployment_waves(args.get("services") or [])
-            sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=set(raw_fail or []))
-            return {"plan": plan, "simulation": sim}
-        if name == "swirl_list_deployments":
-            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            return {"items": console_governance.list_deployments(self.plane, org_id=org, project_id=proj, actor=actor, role=role)}
-        if name == "swirl_manage_ephemeral_preview":
-            act = str(args.get("action") or "list").lower()
-            if act == "list":
-                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-                return {"items": console_governance.list_ephemeral_previews(self.plane, org_id=org, project_id=proj, actor=actor, role=role)}
-            if act == "create":
-                self.plane._enforce(actor, role, "resource.create", org, proj, allowed_actions=allowed_actions)
-                prv = console_governance.create_ephemeral_preview(
-                    self.plane, org_id=org, project_id=proj,
-                    app_name=str(args.get("app_name") or ""),
-                    mr_number=_strict_int(args.get("mr_number"), 0, "mr_number"),
-                    branch=str(args.get("branch") or ""),
-                    ttl_hours=_strict_int(args.get("ttl_hours"), 48, "ttl_hours"),
-                    actor=actor, role=role, allowed_actions=allowed_actions,
-                )
-                return {"preview": prv}
-            raise ValueError(f"Unsupported preview action {act!r}")
-        if name == "swirl_list_compliance_controls":
-            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            import yaml as _yaml  # noqa: PLC0415
-            raw = _yaml.safe_load((ROOT / "k8s/files/compliance-controls.yaml").read_text(encoding="utf-8")) or {}
-            fw_filter = str(args.get("framework") or "").strip().lower()
-            ctrls = []
-            for c in raw.get("controls") or []:
-                fws = c.get("frameworks") or {}
-                if fw_filter and fw_filter not in fws:
-                    continue
-                ctrls.append({"id": c["id"], "title": c.get("title", ""), "frameworks": fws, "checks": len(c.get("checks") or [])})
-            return {"frameworks": raw.get("frameworks") or {}, "controls": ctrls, "count": len(ctrls)}
+        local_fn = self._LOCAL_HANDLERS.get(name)
+        if local_fn is not None:
+            return local_fn(self, args)
         raise cp.ControlPlaneError(f"Unknown MCP tool {name!r}")
 
     def handle(self, request):
