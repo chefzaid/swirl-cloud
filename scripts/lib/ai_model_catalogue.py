@@ -41,6 +41,19 @@ def _load_file(path):
     return yaml.safe_load(raw)
 
 
+def _validate_model_quantizations(mid, quants):
+    if not isinstance(quants, dict) or not quants:
+        raise ModelPolicyError(f"Model {mid!r} must declare at least one quantization")
+    for qname, qcfg in quants.items():
+        if not isinstance(qcfg, dict):
+            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must be a mapping")
+        vram = qcfg.get("vramGiB", 0)
+        if isinstance(vram, bool) or not isinstance(vram, int) or vram <= 0:
+            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must have positive integer vramGiB")
+        if not SHA256_RE.fullmatch(str(qcfg.get("sha256") or "")):
+            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must declare a 64-hex sha256 digest")
+
+
 def validate_model_entry(entry):
     if not isinstance(entry, dict):
         raise ModelPolicyError("Model entry must be a mapping")
@@ -58,17 +71,7 @@ def validate_model_entry(entry):
             f"Model {mid!r} has non-commercial licence {entry['licence']!r} but sets commercialUseAllowed=true"
         )
 
-    quants = entry["quantizations"]
-    if not isinstance(quants, dict) or not quants:
-        raise ModelPolicyError(f"Model {mid!r} must declare at least one quantization")
-    for qname, qcfg in quants.items():
-        if not isinstance(qcfg, dict):
-            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must be a mapping")
-        vram = qcfg.get("vramGiB", 0)
-        if isinstance(vram, bool) or not isinstance(vram, int) or vram <= 0:
-            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must have positive integer vramGiB")
-        if not SHA256_RE.fullmatch(str(qcfg.get("sha256") or "")):
-            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must declare a 64-hex sha256 digest")
+    _validate_model_quantizations(mid, entry["quantizations"])
 
     ai_act = entry["aiAct"]
     if not isinstance(ai_act, dict):
