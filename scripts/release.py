@@ -53,6 +53,9 @@ LICENCE_FIELDS = {"name", "licence", "source", "customer_use", "obligations", "m
                   "end_of_life", "support_source"}
 # A date, or: supported with no end announced, only the latest release fixed, or not yet checked.
 END_OF_LIFE = re.compile(r"\d{4}-\d{2}-\d{2}\Z|no-date\Z|latest-only\Z|unverified\Z")
+_ISO_YEAR_RE = re.compile(r"\d{4}-")
+_VER_SPLIT_RE = re.compile(r"[.-]")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 CHANNEL = "stable"
 SUPPORT_MONTHS_AFTER_NEXT = 3
 # SPDX identifiers joined by AND, OR or WITH; the character class covers LicenseRef-<id> too.
@@ -201,7 +204,7 @@ def record_problem(name, record, records):
                 "source an https URL and obligations non-empty")
     eol = record["end_of_life"]
     eol_valid = isinstance(eol, str) and bool(END_OF_LIFE.match(eol))
-    if eol_valid and re.match(r"\d{4}-", eol):
+    if eol_valid and _ISO_YEAR_RE.match(eol):
         try:
             date.fromisoformat(eol)
         except ValueError:
@@ -234,11 +237,11 @@ def licence_register(items, text):
 
 def past_end_of_life(records, day):
     """Records whose release stopped receiving fixes before day (YYYY-MM-DD)."""
-    return [record for record in records if re.match(r"\d{4}-", record["end_of_life"]) and record["end_of_life"] < day]
+    return [record for record in records if _ISO_YEAR_RE.match(record["end_of_life"]) and record["end_of_life"] < day]
 
 
 def support(items, text, day):
-    records = sorted(licence_register(items, text), key=lambda record: (not re.match(r"\d{4}-", record["end_of_life"]),
+    records = sorted(licence_register(items, text), key=lambda record: (not _ISO_YEAR_RE.match(record["end_of_life"]),
                                                                          record["end_of_life"], record["name"]))
     lines = [f"{record['end_of_life']:<12} {record['name']} ({record['maintainer']}, {record['jurisdiction']})"
              for record in records]
@@ -315,7 +318,7 @@ def add_months(day, months):
 def support_periods(releases):
     """releases: [(version, release date)] in any order. Each release with its
     end of support: three months after the next release, None while it is the latest."""
-    ordered = sorted(releases, key=lambda r: (r[1], [int(p) if p.isdigit() else p for p in re.split(r"[.-]", r[0])]))
+    ordered = sorted(releases, key=lambda r: (r[1], [int(p) if p.isdigit() else p for p in _VER_SPLIT_RE.split(r[0])]))
     return [{"version": version, "released": released.isoformat(), "channel": CHANNEL,
              "end_of_support": add_months(ordered[i + 1][1], SUPPORT_MONTHS_AFTER_NEXT).isoformat()
              if i + 1 < len(ordered) else None}
@@ -502,6 +505,62 @@ def bundle(ref, output_dir, sign_key):
     return target, hashlib.sha256(manifest.encode()).hexdigest()
 
 
+def _parse_sha256sums(sums_path):
+    listed = {}
+    problems = []
+    for raw_line in sums_path.read_text(encoding="utf-8").splitlines():
+        if not raw_line.strip():
+            continue
+        if "  " not in raw_line:
+            problems.append(f"malformed SHA256SUMS line: {raw_line!r}")
+            continue
+        digest, name = raw_line.split("  ", 1)
+        if not _SHA256_RE.fullmatch(digest):
+            problems.append(f"invalid sha256 digest for {name!r}")
+            continue
+        if (
+            not name
+            or "/" in name
+            or "\\" in name
+            or name in (".", "..", "SHA256SUMS", "SHA256SUMS.sig")
+        ):
+            problems.append(f"unsafe filename in SHA256SUMS: {name!r}")
+            continue
+        if name in listed:
+            problems.append(f"duplicate entry in SHA256SUMS: {name}")
+            continue
+        listed[name] = digest
+    if not listed and not problems:
+        problems.append("SHA256SUMS is empty")
+    return listed, problems
+
+
+def _verify_bundle_signature(path, allowed_signers, signer):
+    signature = path / "SHA256SUMS.sig"
+    if signature.is_symlink():
+        print("FAIL: SHA256SUMS.sig must not be a symlink")
+        return 1
+    if not signature.exists():
+        print("UNSIGNED: no SHA256SUMS.sig")
+        return 1 if allowed_signers else 0
+    if not allowed_signers:
+        print("SIGNED: pass --allowed-signers FILE --signer ID to verify the signature")
+        return 0
+    if str(allowed_signers).startswith("-") or not str(signer or "").strip() or str(signer).startswith("-"):
+        print("FAIL: invalid --allowed-signers or --signer argument")
+        return 1
+    with (path / "SHA256SUMS").open("rb") as manifest:
+        try:
+            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer, "-n",
+                                     SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest, capture_output=True,
+                                    text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            print("FAIL: ssh-keygen signature verification timed out")
+            return 1
+    print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
+    return result.returncode
+
+
 def verify(path, allowed_signers, signer):
     with tempfile.TemporaryDirectory() as directory:
         if path.is_file():
@@ -516,32 +575,7 @@ def verify(path, allowed_signers, signer):
         if sums_path.is_symlink() or not sums_path.is_file():
             print("FAIL: missing or invalid SHA256SUMS")
             return 1
-        listed = {}
-        problems = []
-        for raw_line in sums_path.read_text(encoding="utf-8").splitlines():
-            if not raw_line.strip():
-                continue
-            if "  " not in raw_line:
-                problems.append(f"malformed SHA256SUMS line: {raw_line!r}")
-                continue
-            digest, name = raw_line.split("  ", 1)
-            if not re.fullmatch(r"[0-9a-f]{64}", digest):
-                problems.append(f"invalid sha256 digest for {name!r}")
-                continue
-            if (
-                not name
-                or "/" in name
-                or "\\" in name
-                or name in (".", "..", "SHA256SUMS", "SHA256SUMS.sig")
-            ):
-                problems.append(f"unsafe filename in SHA256SUMS: {name!r}")
-                continue
-            if name in listed:
-                problems.append(f"duplicate entry in SHA256SUMS: {name}")
-                continue
-            listed[name] = digest
-        if not listed and not problems:
-            problems.append("SHA256SUMS is empty")
+        listed, problems = _parse_sha256sums(sums_path)
         present = {p.name for p in path.iterdir() if p.is_file() and not p.is_symlink()} - {"SHA256SUMS", "SHA256SUMS.sig"}
         unexpected = sorted(p.name for p in path.iterdir() if p.is_symlink() or not p.is_file())
         problems += [f"unexpected: {p}" for p in unexpected]
@@ -552,29 +586,7 @@ def verify(path, allowed_signers, signer):
             print("FAIL: " + "; ".join(problems))
             return 1
         print(f"PASS: {len(listed)} files match SHA256SUMS ({path.name})")
-        signature = path / "SHA256SUMS.sig"
-        if signature.is_symlink():
-            print("FAIL: SHA256SUMS.sig must not be a symlink")
-            return 1
-        if not signature.exists():
-            print("UNSIGNED: no SHA256SUMS.sig")
-            return 1 if allowed_signers else 0
-        if not allowed_signers:
-            print("SIGNED: pass --allowed-signers FILE --signer ID to verify the signature")
-            return 0
-        if str(allowed_signers).startswith("-") or not str(signer or "").strip() or str(signer).startswith("-"):
-            print("FAIL: invalid --allowed-signers or --signer argument")
-            return 1
-        with (path / "SHA256SUMS").open("rb") as manifest:
-            try:
-                result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer, "-n",
-                                         SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest, capture_output=True,
-                                        text=True, timeout=30)
-            except subprocess.TimeoutExpired:
-                print("FAIL: ssh-keygen signature verification timed out")
-                return 1
-        print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
-        return result.returncode
+        return _verify_bundle_signature(path, allowed_signers, signer)
 
 
 def prepare(version):
