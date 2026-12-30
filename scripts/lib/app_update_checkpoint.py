@@ -81,6 +81,69 @@ def decide_update_action(
     return {"action": "await_admin_approval", "reason": "feature update requires administrator approval", "offer": norm}
 
 
+def _verify_upgrade_health(
+    norm: dict,
+    *,
+    health_check_fn,
+    max_health_attempts: int,
+    log,
+) -> tuple[bool, str | None]:
+    health_error = None
+    for attempt in range(1, max(1, int(max_health_attempts)) + 1):
+        try:
+            if bool(health_check_fn(norm["app"], norm["to_version"])):
+                log("healthcheck.passed", {"attempt": attempt, "version": norm["to_version"]})
+                return True, None
+            health_error = f"health check returned unhealthy on attempt {attempt}"
+        except Exception as exc:
+            health_error = str(exc)
+        log("healthcheck.failed", {"attempt": attempt, "error": health_error})
+    return False, health_error
+
+
+def _rollback_upgrade_checkpoint(
+    norm: dict,
+    *,
+    checkpoint: dict,
+    restore_snapshot_fn,
+    deploy_fn,
+    data_checksum_fn,
+    health_error: str | None,
+    log,
+    audit: list[dict],
+) -> dict:
+    snapshot_id = checkpoint["snapshot_id"]
+    pre_checksum = checkpoint["pre_data_checksum"]
+    restore_snapshot_fn(norm["app"], snapshot_id)
+    deploy_fn(norm["app"], norm["from_version"], norm["from_image"])
+    post_checksum = data_checksum_fn(norm["app"]) if data_checksum_fn else None
+    integrity_ok = (pre_checksum == post_checksum) if data_checksum_fn else True
+    log(
+        "rollback.completed",
+        {
+            "restored_snapshot_id": snapshot_id,
+            "reverted_to": norm["from_version"],
+            "data_integrity_verified": integrity_ok,
+            "trigger_error": health_error,
+        },
+    )
+    if not integrity_ok:
+        raise UpdateCheckpointError(
+            f"Rollback data checksum mismatch for {norm['app']}: expected {pre_checksum}, got {post_checksum}"
+        )
+    return {
+        "status": "rolled_back",
+        "app": norm["app"],
+        "active_version": norm["from_version"],
+        "active_image": norm["from_image"],
+        "failed_target_version": norm["to_version"],
+        "failure_reason": health_error,
+        "checkpoint": checkpoint,
+        "data_integrity_verified": integrity_ok,
+        "audit": audit,
+    }
+
+
 def apply_update_with_checkpoint(
     offer: dict,
     *,
@@ -147,7 +210,6 @@ def apply_update_with_checkpoint(
     }
     log("checkpoint.created", {"snapshot_id": snapshot_id, "pre_data_checksum": pre_checksum})
 
-    # Apply new version
     deploy_error = None
     try:
         deploy_fn(norm["app"], norm["to_version"], norm["to_image"])
@@ -156,21 +218,11 @@ def apply_update_with_checkpoint(
         deploy_error = str(exc)
         log("upgrade.deploy_failed", {"error": deploy_error})
 
-    # Verify health across retries
-    healthy = False
-    health_error = deploy_error
+    healthy, health_error = (False, deploy_error)
     if deploy_error is None:
-        for attempt in range(1, max(1, int(max_health_attempts)) + 1):
-            try:
-                ok = bool(health_check_fn(norm["app"], norm["to_version"]))
-                if ok:
-                    healthy = True
-                    log("healthcheck.passed", {"attempt": attempt, "version": norm["to_version"]})
-                    break
-                health_error = f"health check returned unhealthy on attempt {attempt}"
-            except Exception as exc:
-                health_error = str(exc)
-            log("healthcheck.failed", {"attempt": attempt, "error": health_error})
+        healthy, health_error = _verify_upgrade_health(
+            norm, health_check_fn=health_check_fn, max_health_attempts=max_health_attempts, log=log,
+        )
 
     if healthy:
         return {
@@ -184,33 +236,13 @@ def apply_update_with_checkpoint(
             "audit": audit,
         }
 
-    # Automatic rollback: restore data snapshot and revert workload image to previous pinned version
-    restore_snapshot_fn(norm["app"], snapshot_id)
-    deploy_fn(norm["app"], norm["from_version"], norm["from_image"])
-    post_checksum = data_checksum_fn(norm["app"]) if data_checksum_fn else None
-    integrity_ok = (pre_checksum == post_checksum) if data_checksum_fn else True
-    log(
-        "rollback.completed",
-        {
-            "restored_snapshot_id": snapshot_id,
-            "reverted_to": norm["from_version"],
-            "data_integrity_verified": integrity_ok,
-            "trigger_error": health_error,
-        },
+    return _rollback_upgrade_checkpoint(
+        norm,
+        checkpoint=checkpoint,
+        restore_snapshot_fn=restore_snapshot_fn,
+        deploy_fn=deploy_fn,
+        data_checksum_fn=data_checksum_fn,
+        health_error=health_error,
+        log=log,
+        audit=audit,
     )
-    if not integrity_ok:
-        raise UpdateCheckpointError(
-            f"Rollback data checksum mismatch for {norm['app']}: expected {pre_checksum}, got {post_checksum}"
-        )
-
-    return {
-        "status": "rolled_back",
-        "app": norm["app"],
-        "active_version": norm["from_version"],
-        "active_image": norm["from_image"],
-        "failed_target_version": norm["to_version"],
-        "failure_reason": health_error,
-        "checkpoint": checkpoint,
-        "data_integrity_verified": integrity_ok,
-        "audit": audit,
-    }
