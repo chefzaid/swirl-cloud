@@ -614,21 +614,43 @@ def _render_clickhouse_manifests(resource, size_entry, ns, name, spec, labels):
     }]
 
 
-def _render_managed_datastore_manifests(resource, size_entry, ns, name, spec, labels):
-    kind = resource["kind"]
-    engine_cfg = {
-        "mariadb": (DEFAULT_MARIADB_IMAGE, 3306, "mysql", "/var/lib/mysql", 999, []),
-        "kafka": (DEFAULT_KAFKA_IMAGE, 9092, "kafka", "/var/lib/kafka/data", 1000, []),
-        "rabbitmq": (DEFAULT_RABBITMQ_IMAGE, 5672, "amqp", "/var/lib/rabbitmq", 999, []),
-        "nats": (DEFAULT_NATS_IMAGE, 4222, "client", "/data", 1000, ["-js", "-sd", "/data"]),
-        "opensearch": (DEFAULT_OPENSEARCH_IMAGE, 9200, "http", "/usr/share/opensearch/data", 1000, []),
-        "qdrant": (DEFAULT_QDRANT_IMAGE, 6333, "http", "/qdrant/storage", 1000, []),
-    }
-    default_img, port, port_name, data_dir, run_uid, default_args = engine_cfg[kind]
+_DATASTORE_ENGINE_CONFIG = {
+    "mariadb": (DEFAULT_MARIADB_IMAGE, 3306, "mysql", "/var/lib/mysql", 999, ()),
+    "kafka": (DEFAULT_KAFKA_IMAGE, 9092, "kafka", "/var/lib/kafka/data", 1000, ()),
+    "rabbitmq": (DEFAULT_RABBITMQ_IMAGE, 5672, "amqp", "/var/lib/rabbitmq", 999, ()),
+    "nats": (DEFAULT_NATS_IMAGE, 4222, "client", "/data", 1000, ("-js", "-sd", "/data")),
+    "opensearch": (DEFAULT_OPENSEARCH_IMAGE, 9200, "http", "/usr/share/opensearch/data", 1000, ()),
+    "qdrant": (DEFAULT_QDRANT_IMAGE, 6333, "http", "/qdrant/storage", 1000, ()),
+}
+
+
+def _managed_datastore_env(kind, resource, size_entry):
+    if kind == "mariadb":
+        db_name = re.sub(r"[^a-z0-9_]+", "_", resource["name"].lower()).strip("_") or "app"
+        return [
+            {"name": "MARIADB_RANDOM_ROOT_PASSWORD", "value": "yes"},
+            {"name": "MARIADB_DATABASE", "value": db_name},
+        ]
+    if kind == "opensearch":
+        heap_mb = max(512, size_entry["memoryMiB"] // 2)
+        return [
+            {"name": "discovery.type", "value": "single-node" if size_entry["instances"] == 1 else "zen"},
+            {"name": "OPENSEARCH_JAVA_OPTS", "value": f"-Xms{heap_mb}m -Xmx{heap_mb}m"},
+        ]
+    if kind == "qdrant":
+        return [
+            {"name": "QDRANT__STORAGE__STORAGE_PATH", "value": "/qdrant/storage/data"},
+            {"name": "QDRANT__STORAGE__SNAPSHOTS_PATH", "value": "/qdrant/storage/snapshots"},
+            {"name": "QDRANT__TELEMETRY_DISABLED", "value": "true"},
+        ]
+    return None
+
+
+def _build_managed_datastore_container(kind, resource, size_entry, spec, engine_spec):
+    default_img, port, port_name, data_dir, _run_uid, default_args = engine_spec
     img = str(spec.get("image") or default_img).strip()
     if not DIGEST_IMAGE_RE.fullmatch(img):
         raise ValueError(f"{kind} image must be pinned to a 64-hex @sha256 digest: {img!r}")
-    eng_labels = {**labels, "swirl-cloud.io/engine": kind}
     ctr = {
         "name": kind,
         "image": img,
@@ -647,24 +669,19 @@ def _render_managed_datastore_manifests(resource, size_entry, ns, name, spec, la
         },
     }
     if default_args:
-        ctr["args"] = default_args
-    if kind == "mariadb":
-        db_name = re.sub(r"[^a-z0-9_]+", "_", resource["name"].lower()).strip("_") or "app"
-        ctr["env"] = [
-            {"name": "MARIADB_RANDOM_ROOT_PASSWORD", "value": "yes"},
-            {"name": "MARIADB_DATABASE", "value": db_name},
-        ]
-    if kind == "opensearch":
-        ctr["env"] = [
-            {"name": "discovery.type", "value": "single-node" if size_entry["instances"] == 1 else "zen"},
-            {"name": "OPENSEARCH_JAVA_OPTS", "value": f"-Xms{max(512, size_entry['memoryMiB'] // 2)}m -Xmx{max(512, size_entry['memoryMiB'] // 2)}m"},
-        ]
-    if kind == "qdrant":
-        ctr["env"] = [
-            {"name": "QDRANT__STORAGE__STORAGE_PATH", "value": "/qdrant/storage/data"},
-            {"name": "QDRANT__STORAGE__SNAPSHOTS_PATH", "value": "/qdrant/storage/snapshots"},
-            {"name": "QDRANT__TELEMETRY_DISABLED", "value": "true"},
-        ]
+        ctr["args"] = list(default_args)
+    env = _managed_datastore_env(kind, resource, size_entry)
+    if env:
+        ctr["env"] = env
+    return ctr
+
+
+def _render_managed_datastore_manifests(resource, size_entry, ns, name, spec, labels):
+    kind = resource["kind"]
+    engine_spec = _DATASTORE_ENGINE_CONFIG[kind]
+    _default_img, port, port_name, _data_dir, run_uid, _default_args = engine_spec
+    eng_labels = {**labels, "swirl-cloud.io/engine": kind}
+    ctr = _build_managed_datastore_container(kind, resource, size_entry, spec, engine_spec)
     return [
         {
             "apiVersion": "apps/v1",
