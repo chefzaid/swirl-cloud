@@ -337,6 +337,87 @@ def _render_firewall_manifests(resource, size_entry, ns, name, spec, labels):
     }]
 
 
+def _pg_pooler_doc(name, ns, labels, *, pooler_name, instances, pooler_type, max_connections):
+    return {
+        "apiVersion": "postgresql.cnpg.io/v1",
+        "kind": "Pooler",
+        "metadata": {"name": pooler_name, "namespace": ns, "labels": labels},
+        "spec": {
+            "cluster": {"name": name},
+            "instances": instances,
+            "type": pooler_type,
+            "pgbouncer": {
+                "poolMode": "transaction",
+                "parameters": {
+                    "max_client_conn": str(max_connections * 4),
+                    "default_pool_size": "25",
+                },
+            },
+        },
+    }
+
+
+def _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec):
+    if spec.get("forkFromSnapshot"):
+        snap_name = str(spec["forkFromSnapshot"]).strip()
+        if not DNS_NAME_RE.fullmatch(snap_name):
+            raise ValueError(f"Invalid forkFromSnapshot name {snap_name!r}")
+        pg_spec["bootstrap"] = {
+            "recovery": {
+                "volumeSnapshots": {
+                    "storage": {
+                        "name": snap_name,
+                        "kind": "VolumeSnapshot",
+                        "apiGroup": "snapshot.storage.k8s.io",
+                    }
+                }
+            }
+        }
+    elif spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
+        secret_name = spec.get("sourceBackupSecret", f"{name}-restore-s3")
+        barman_src = {
+            "destinationPath": spec["sourceBackupPath"],
+            "s3Credentials": {
+                "accessKeyId": {"name": secret_name, "key": "ACCESS_KEY_ID"},
+                "secretAccessKey": {"name": secret_name, "key": "ACCESS_SECRET_KEY"},
+            },
+        }
+        if spec.get("sourceBackupEndpointURL"):
+            barman_src["endpointURL"] = str(spec["sourceBackupEndpointURL"]).strip()
+        pg_spec["bootstrap"] = {
+            "recovery": {
+                "source": "origin-backup",
+                "recoveryTarget": {"targetTime": spec["pitrTargetTime"]},
+            }
+        }
+        pg_spec["externalClusters"] = [{"name": "origin-backup", "barmanObjectStore": barman_src}]
+    if spec.get("replicaOf"):
+        src_cluster = str(spec["replicaOf"]).strip()
+        if not DNS_NAME_RE.fullmatch(src_cluster):
+            raise ValueError(f"Invalid replicaOf cluster name {src_cluster!r}")
+        pg_spec["replica"] = {"enabled": True, "source": "primary-cluster"}
+        pg_spec["externalClusters"] = [{
+            "name": "primary-cluster",
+            "connectionParameters": {"host": f"{src_cluster}-rw.{ns}.svc", "user": "streaming_replica", "sslmode": "require"},
+        }]
+    if size_entry.get("pitr") and spec.get("backupDestinationPath"):
+        backup_secret = spec.get("backupSecret", f"{name}-backup-s3")
+        barman_dst = {
+            "destinationPath": spec["backupDestinationPath"],
+            "s3Credentials": {
+                "accessKeyId": {"name": backup_secret, "key": "ACCESS_KEY_ID"},
+                "secretAccessKey": {"name": backup_secret, "key": "ACCESS_SECRET_KEY"},
+            },
+            "wal": {"compression": "gzip"},
+        }
+        if spec.get("backupEndpointURL"):
+            barman_dst["endpointURL"] = str(spec["backupEndpointURL"]).strip()
+        pg_spec["backup"] = {
+            "retentionPolicy": spec.get("retentionPolicy", "30d"),
+            "barmanObjectStore": barman_dst,
+        }
+
+
 def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
     raw_exts = spec.get("extensions")
     if raw_exts is not None and (isinstance(raw_exts, (str, bytes)) or not isinstance(raw_exts, (list, tuple, set))):
@@ -380,62 +461,8 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
     }
     if size_entry["ha"]:
         pg_spec["postgresql"]["synchronous"] = {"method": "any", "number": 1, "dataDurability": "required"}
-    if spec.get("forkFromSnapshot"):
-        snap_name = str(spec["forkFromSnapshot"]).strip()
-        if not DNS_NAME_RE.fullmatch(snap_name):
-            raise ValueError(f"Invalid forkFromSnapshot name {snap_name!r}")
-        pg_spec["bootstrap"] = {
-            "recovery": {
-                "volumeSnapshots": {
-                    "storage": {
-                        "name": snap_name,
-                        "kind": "VolumeSnapshot",
-                        "apiGroup": "snapshot.storage.k8s.io",
-                    }
-                }
-            }
-        }
-    elif spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
-        barman_src = {
-            "destinationPath": spec["sourceBackupPath"],
-            "s3Credentials": {
-                "accessKeyId": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_KEY_ID"},
-                "secretAccessKey": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_SECRET_KEY"},
-            },
-        }
-        if spec.get("sourceBackupEndpointURL"):
-            barman_src["endpointURL"] = str(spec["sourceBackupEndpointURL"]).strip()
-        pg_spec["bootstrap"] = {
-            "recovery": {
-                "source": "origin-backup",
-                "recoveryTarget": {"targetTime": spec["pitrTargetTime"]},
-            }
-        }
-        pg_spec["externalClusters"] = [{"name": "origin-backup", "barmanObjectStore": barman_src}]
-    if spec.get("replicaOf"):
-        src_cluster = str(spec["replicaOf"]).strip()
-        if not DNS_NAME_RE.fullmatch(src_cluster):
-            raise ValueError(f"Invalid replicaOf cluster name {src_cluster!r}")
-        pg_spec["replica"] = {"enabled": True, "source": "primary-cluster"}
-        pg_spec["externalClusters"] = [{
-            "name": "primary-cluster",
-            "connectionParameters": {"host": f"{src_cluster}-rw.{ns}.svc", "user": "streaming_replica", "sslmode": "require"},
-        }]
-    if size_entry.get("pitr") and spec.get("backupDestinationPath"):
-        barman_dst = {
-            "destinationPath": spec["backupDestinationPath"],
-            "s3Credentials": {
-                "accessKeyId": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_KEY_ID"},
-                "secretAccessKey": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_SECRET_KEY"},
-            },
-            "wal": {"compression": "gzip"},
-        }
-        if spec.get("backupEndpointURL"):
-            barman_dst["endpointURL"] = str(spec["backupEndpointURL"]).strip()
-        pg_spec["backup"] = {
-            "retentionPolicy": spec.get("retentionPolicy", "30d"),
-            "barmanObjectStore": barman_dst,
-        }
+    _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec)
+
     pg_annotations = {}
     if extensions:
         pg_annotations["swirl-cloud.io/pg-extensions"] = ",".join(sorted(extensions))
@@ -449,41 +476,15 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
         "spec": pg_spec,
     }]
     if spec.get("pooler", size_entry["ha"]):
-        docs.append({
-            "apiVersion": "postgresql.cnpg.io/v1",
-            "kind": "Pooler",
-            "metadata": {"name": f"{name}-pooler", "namespace": ns, "labels": labels},
-            "spec": {
-                "cluster": {"name": name},
-                "instances": 2 if size_entry["ha"] else 1,
-                "type": "rw",
-                "pgbouncer": {
-                    "poolMode": "transaction",
-                    "parameters": {
-                        "max_client_conn": str(size_entry["maxConnections"] * 4),
-                        "default_pool_size": "25",
-                    },
-                },
-            },
-        })
+        docs.append(_pg_pooler_doc(
+            name, ns, labels, pooler_name=f"{name}-pooler",
+            instances=2 if size_entry["ha"] else 1, pooler_type="rw", max_connections=size_entry["maxConnections"],
+        ))
     if read_replicas > 0:
-        docs.append({
-            "apiVersion": "postgresql.cnpg.io/v1",
-            "kind": "Pooler",
-            "metadata": {"name": f"{name}-pooler-ro", "namespace": ns, "labels": labels},
-            "spec": {
-                "cluster": {"name": name},
-                "instances": min(2, read_replicas),
-                "type": "ro",
-                "pgbouncer": {
-                    "poolMode": "transaction",
-                    "parameters": {
-                        "max_client_conn": str(size_entry["maxConnections"] * 4),
-                        "default_pool_size": "25",
-                    },
-                },
-            },
-        })
+        docs.append(_pg_pooler_doc(
+            name, ns, labels, pooler_name=f"{name}-pooler-ro",
+            instances=min(2, read_replicas), pooler_type="ro", max_connections=size_entry["maxConnections"],
+        ))
     return docs
 
 
