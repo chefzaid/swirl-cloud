@@ -348,31 +348,20 @@ class WorkloadAuditsMixin:
             ns_filter = _valid_name(namespace, "namespace")
             if ns_filter not in READABLE_NAMESPACES:
                 raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
-        sources = [
-            ("Deployment", "/apis/apps/v1/deployments"),
-            ("StatefulSet", "/apis/apps/v1/statefulsets"),
-            ("DaemonSet", "/apis/apps/v1/daemonsets"),
-        ]
         rows: list[dict[str, Any]] = []
         miss_readiness = miss_liveness = miss_prestop = single_prod = 0
-        for kind, path in sources:
-            try:
-                raw = self._request("GET", path)
-            except LiveK8sError:
+        for kind, ns, item in self._iter_apps_workloads(include_daemonsets=True):
+            if ns_filter and ns != ns_filter:
                 continue
-            for item in (raw.get("items") or []):
-                ns = str((item.get("metadata") or {}).get("namespace") or "")
-                if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
-                    continue
-                evaluated = self._evaluate_workload_probe_record(ns, kind, item)
-                if evaluated is None:
-                    continue
-                rec, m_r, m_l, m_p, s_p = evaluated
-                miss_readiness += int(m_r)
-                miss_liveness += int(m_l)
-                miss_prestop += int(m_p)
-                single_prod += int(s_p)
-                rows.append(rec)
+            evaluated = self._evaluate_workload_probe_record(ns, kind, item)
+            if evaluated is None:
+                continue
+            rec, m_r, m_l, m_p, s_p = evaluated
+            miss_readiness += int(m_r)
+            miss_liveness += int(m_l)
+            miss_prestop += int(m_p)
+            single_prod += int(s_p)
+            rows.append(rec)
         rows.sort(key=lambda x: (x["reliabilityScore"], x["namespace"], x["name"]))
         avg_score = round(sum(r["reliabilityScore"] for r in rows) / len(rows), 1) if rows else 100.0
         return _ok_resp({
@@ -514,22 +503,12 @@ class WorkloadAuditsMixin:
                 raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
         rows: list[dict[str, Any]] = []
         counts = {"healthy": 0, "stalled": 0, "progressing": 0, "scaled-to-zero": 0}
-        for kind, path in (
-            ("Deployment", "/apis/apps/v1/deployments"),
-            ("StatefulSet", "/apis/apps/v1/statefulsets"),
-            ("DaemonSet", "/apis/apps/v1/daemonsets"),
-        ):
-            try:
-                raw = self._request("GET", path)
-            except LiveK8sError:
+        for kind, ns, item in self._iter_apps_workloads(include_daemonsets=True):
+            if ns_filter and ns != ns_filter:
                 continue
-            for item in (raw.get("items") or []):
-                ns = str((item.get("metadata") or {}).get("namespace") or "")
-                if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
-                    continue
-                rec = self._evaluate_rollout_health_record(ns, kind, item)
-                counts[rec["state"]] += 1
-                rows.append(rec)
+            rec = self._evaluate_rollout_health_record(ns, kind, item)
+            counts[rec["state"]] += 1
+            rows.append(rec)
         st_ord = {"stalled": 0, "progressing": 1, "scaled-to-zero": 2, "healthy": 3}
         rows.sort(key=lambda x: (st_ord.get(x["state"], 9), x["namespace"], x["name"]))
         healthy = counts["healthy"]
