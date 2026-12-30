@@ -278,6 +278,40 @@ class RuntimeMixin:
             self.conn.execute("ROLLBACK")
             raise
 
+    def _execute_job_step(self, step, job, resource, size_entry):
+        if step == "validate_dependencies":
+            self._validate_dependencies(resource)
+        elif step == "apply_driver":
+            proj_quota = self.get_quota(resource["org_id"], resource["project_id"])["limits"]
+            self.driver.apply(resource, size_entry, quota=proj_quota)
+            if job["operation"] == "migrate" and resource["kind"] == "vm" and hasattr(self.driver, "trigger_live_migration"):
+                self.driver.trigger_live_migration(resource, migration_id=job["id"])
+        elif step == "verify_driver":
+            if not self.driver.verify(resource):
+                raise ControlPlaneError(f"Driver did not confirm {resource['id']} ready")
+        elif step == "delete_driver":
+            self.driver.delete(resource["id"])
+        elif step == "finalize_delete":
+            pass
+        else:
+            raise ControlPlaneError(f"Unknown job step {step!r}")
+
+    def _fail_job_attempt(self, job, resource, exc, now):
+        ts = iso(now)
+        backoff = min(300, 2 ** min(job["attempts"], 8))
+        next_run = iso(utcnow(now) + timedelta(seconds=backoff))
+        failed_permanently = job["attempts"] >= job["max_attempts"]
+        self.conn.execute(
+            """UPDATE durable_jobs SET status=?, lease_owner=NULL, lease_expires_at=NULL,
+               next_run_at=?, last_error=?, updated_at=? WHERE id=?""",
+            ("failed" if failed_permanently else "queued", next_run, str(exc), ts, job["id"]),
+        )
+        if failed_permanently:
+            self.conn.execute(
+                "UPDATE resources SET actual_state='failed', updated_at=? WHERE id=?",
+                (ts, resource["id"]),
+            )
+
     def run_job_step(self, job, worker_id, *, now=None, fail_on_step=None):
         """Execute steps of a claimed durable job; supports simulated crash injection."""
         steps = json.loads(job["steps_json"])
@@ -293,37 +327,9 @@ class RuntimeMixin:
             if fail_on_step and step == fail_on_step:
                 raise RuntimeError(f"Simulated worker crash during step {step!r}")
             try:
-                if step == "validate_dependencies":
-                    self._validate_dependencies(resource)
-                elif step == "apply_driver":
-                    proj_quota = self.get_quota(resource["org_id"], resource["project_id"])["limits"]
-                    self.driver.apply(resource, size_entry, quota=proj_quota)
-                    if job["operation"] == "migrate" and resource["kind"] == "vm" and hasattr(self.driver, "trigger_live_migration"):
-                        self.driver.trigger_live_migration(resource, migration_id=job["id"])
-                elif step == "verify_driver":
-                    if not self.driver.verify(resource):
-                        raise ControlPlaneError(f"Driver did not confirm {resource['id']} ready")
-                elif step == "delete_driver":
-                    self.driver.delete(resource["id"])
-                elif step == "finalize_delete":
-                    pass
-                else:
-                    raise ControlPlaneError(f"Unknown job step {step!r}")
+                self._execute_job_step(step, job, resource, size_entry)
             except Exception as exc:
-                ts = iso(now)
-                backoff = min(300, 2 ** min(job["attempts"], 8))
-                next_run = iso(utcnow(now) + timedelta(seconds=backoff))
-                failed_permanently = job["attempts"] >= job["max_attempts"]
-                self.conn.execute(
-                    """UPDATE durable_jobs SET status=?, lease_owner=NULL, lease_expires_at=NULL,
-                       next_run_at=?, last_error=?, updated_at=? WHERE id=?""",
-                    ("failed" if failed_permanently else "queued", next_run, str(exc), ts, job["id"]),
-                )
-                if failed_permanently:
-                    self.conn.execute(
-                        "UPDATE resources SET actual_state='failed', updated_at=? WHERE id=?",
-                        (ts, resource["id"]),
-                    )
+                self._fail_job_attempt(job, resource, exc, now)
                 raise
 
             step_index += 1
