@@ -46,6 +46,15 @@ _INTEGRATION_SECTIONS = frozenset({
 })
 
 
+_SECTION_ROUTERS = {
+    "host": dispatch_live_host,
+    **{sec: dispatch_live_observability for sec in _OBS_SECTIONS},
+    **{sec: dispatch_live_workloads for sec in _WORKLOAD_SECTIONS},
+    **{sec: dispatch_live_finops for sec in _FINOPS_SECTIONS},
+    **{sec: dispatch_live_integrations for sec in _INTEGRATION_SECTIONS},
+}
+
+
 def dispatch_live(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     """Dispatch /v1/live/* requests using O(1) exact route lookup and domain routers."""
     if method == "GET":
@@ -57,21 +66,9 @@ def dispatch_live(ctx: RouteContext, handler, method: str, parsed, parts: list[s
             ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
             return bool(handler._send(200, getattr(ctx.k8s_client, ns_method)(namespace=ns)))
     sec = parts[2] if len(parts) >= 3 else ""
-    if sec == "host":
-        if dispatch_live_host(ctx, handler, method, parsed, parts, principal):
-            return True
-    elif sec in _OBS_SECTIONS:
-        if dispatch_live_observability(ctx, handler, method, parsed, parts, principal):
-            return True
-    elif sec in _WORKLOAD_SECTIONS:
-        if dispatch_live_workloads(ctx, handler, method, parsed, parts, principal):
-            return True
-    elif sec in _FINOPS_SECTIONS:
-        if dispatch_live_finops(ctx, handler, method, parsed, parts, principal):
-            return True
-    elif sec in _INTEGRATION_SECTIONS:
-        if dispatch_live_integrations(ctx, handler, method, parsed, parts, principal):
-            return True
+    primary = _SECTION_ROUTERS.get(sec)
+    if primary is not None and primary(ctx, handler, method, parsed, parts, principal):
+        return True
     # Fall through to governance/platform router (also covers cross-section routes)
     if dispatch_live_governance(ctx, handler, method, parsed, parts, principal):
         return True
