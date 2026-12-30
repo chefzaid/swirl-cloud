@@ -148,6 +148,59 @@ def compile_analysis_template(
     }
 
 
+def _build_rollout_strategy(
+    *,
+    strat: str,
+    app_name: str,
+    namespace: str,
+    labels: dict,
+    canary_weights: list[int] | None,
+    pause_duration: str,
+    auto_promote_blue_green: bool,
+) -> tuple[dict, list[dict]]:
+    if strat == "canary":
+        if canary_weights is not None and (
+            isinstance(canary_weights, (str, bytes)) or not isinstance(canary_weights, (list, tuple))
+        ):
+            raise ProgressiveDeliveryError("canary_weights must be a list of strictly increasing integers in 1..99")
+        weights = list(canary_weights if canary_weights is not None else [10, 25, 50])
+        if (
+            not weights
+            or any(isinstance(w, bool) or not isinstance(w, int) or w <= 0 or w >= 100 for w in weights)
+            or weights != sorted(set(weights))
+        ):
+            raise ProgressiveDeliveryError("canary_weights must be strictly increasing integers in 1..99")
+        steps = []
+        for w in weights:
+            steps.append({"setWeight": int(w)})
+            steps.append({"pause": {"duration": pause_duration}})
+            steps.append({"analysis": {"templates": [{"templateName": f"{app_name}-slo-analysis"}]}})
+        return {"canary": {"maxSurge": 1, "maxUnavailable": 0, "steps": steps}}, []
+
+    if not isinstance(auto_promote_blue_green, bool):
+        raise ProgressiveDeliveryError("auto_promote_blue_green must be a boolean")
+    preview_svc = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": f"{app_name}-preview", "namespace": namespace, "labels": labels},
+        "spec": {
+            "type": "ClusterIP",
+            "selector": {"app.kubernetes.io/name": app_name},
+            "ports": [{"name": "http", "port": 80, "targetPort": "http", "protocol": "TCP"}],
+        },
+    }
+    strategy_block = {
+        "blueGreen": {
+            "activeService": app_name,
+            "previewService": f"{app_name}-preview",
+            "autoPromotionEnabled": auto_promote_blue_green,
+            "scaleDownDelaySeconds": 300,
+            "prePromotionAnalysis": {"templates": [{"templateName": f"{app_name}-slo-analysis"}]},
+        }
+    }
+    return strategy_block, [preview_svc]
+
+
 def compile_rollout(
     *,
     app_name: str,
@@ -168,7 +221,7 @@ def compile_rollout(
     if namespace in RESERVED_PLATFORM_NAMESPACES:
         raise ProgressiveDeliveryError(f"Refusing progressive delivery target in reserved platform namespace {namespace!r}")
     img_str = str(image or "").strip()
-    if any(ch.isspace() for ch in img_str) or not DIGEST_RE.search(img_str):
+    if not cv.DIGEST_IMAGE_RE.fullmatch(img_str):
         raise ProgressiveDeliveryError(f"Progressive delivery requires a digest-pinned @sha256 image, got {image!r}")
     if not isinstance(pause_duration, str) or not DURATION_RE.fullmatch(pause_duration):
         raise ProgressiveDeliveryError(f"Invalid pause_duration {pause_duration!r}; expected e.g. '30s', '2m', '1h'")
@@ -190,61 +243,15 @@ def compile_rollout(
         "app.kubernetes.io/name": app_name,
         "app.kubernetes.io/managed-by": "swirl-progressive-delivery",
     }
-
-    extra_docs = []
-    if strat == "canary":
-        if canary_weights is not None and (
-            isinstance(canary_weights, (str, bytes)) or not isinstance(canary_weights, (list, tuple))
-        ):
-            raise ProgressiveDeliveryError("canary_weights must be a list of strictly increasing integers in 1..99")
-        weights = list(canary_weights if canary_weights is not None else [10, 25, 50])
-        if (
-            not weights
-            or any(isinstance(w, bool) or not isinstance(w, int) or w <= 0 or w >= 100 for w in weights)
-            or weights != sorted(set(weights))
-        ):
-            raise ProgressiveDeliveryError("canary_weights must be strictly increasing integers in 1..99")
-        steps = []
-        for w in weights:
-            steps.append({"setWeight": int(w)})
-            steps.append({"pause": {"duration": pause_duration}})
-            steps.append({
-                "analysis": {
-                    "templates": [{"templateName": f"{app_name}-slo-analysis"}],
-                }
-            })
-        strategy_block = {
-            "canary": {
-                "maxSurge": 1,
-                "maxUnavailable": 0,
-                "steps": steps,
-            }
-        }
-    else:
-        preview_svc = {
-            "apiVersion": "v1",
-            "kind": "Service",
-            "metadata": {"name": f"{app_name}-preview", "namespace": namespace, "labels": labels},
-            "spec": {
-                "type": "ClusterIP",
-                "selector": {"app.kubernetes.io/name": app_name},
-                "ports": [{"name": "http", "port": 80, "targetPort": "http", "protocol": "TCP"}],
-            },
-        }
-        extra_docs.append(preview_svc)
-        if not isinstance(auto_promote_blue_green, bool):
-            raise ProgressiveDeliveryError("auto_promote_blue_green must be a boolean")
-        strategy_block = {
-            "blueGreen": {
-                "activeService": app_name,
-                "previewService": f"{app_name}-preview",
-                "autoPromotionEnabled": auto_promote_blue_green,
-                "scaleDownDelaySeconds": 300,
-                "prePromotionAnalysis": {
-                    "templates": [{"templateName": f"{app_name}-slo-analysis"}],
-                },
-            }
-        }
+    strategy_block, extra_docs = _build_rollout_strategy(
+        strat=strat,
+        app_name=app_name,
+        namespace=namespace,
+        labels=labels,
+        canary_weights=canary_weights,
+        pause_duration=pause_duration,
+        auto_promote_blue_green=auto_promote_blue_green,
+    )
 
     rollout = {
         "apiVersion": "argoproj.io/v1alpha1",
