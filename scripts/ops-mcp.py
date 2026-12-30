@@ -371,6 +371,35 @@ class OpsMcpServer:
         self._record_audit(tool=name, allowed=False, arguments=args, reason=reason)
         raise OpsMcpError(message)
 
+    def _tool_kibana_log_search(self, name: str, args: dict) -> dict | list:
+        query = str(args.get("query", "")).strip()
+        if not query or len(query) > 500:
+            self._reject_tool_call(name, args, "invalid_query", "kibana_log_search requires a non-empty query <= 500 chars")
+        raw_ns = args.get("namespace")
+        namespace = (str(raw_ns).strip() if raw_ns is not None else "") or None
+        if (raw_ns is not None and isinstance(raw_ns, str) and ("\n" in raw_ns or "\r" in raw_ns)) or (
+            namespace and not self._DNS_LABEL_RE.fullmatch(namespace)
+        ):
+            self._reject_tool_call(name, args, "invalid_namespace", "kibana_log_search namespace must be a valid DNS label")
+        return self.backends.kibana_log_search(
+            query=query, namespace=namespace,
+            minutes=_strict_int(args.get("minutes"), 60, "minutes"),
+            limit=_strict_int(args.get("limit"), 20, "limit"),
+        )
+
+    def _tool_gitlab_issues(self, name: str, args: dict) -> dict | list:
+        project = str(args.get("project", "")).strip()
+        if not project or len(project) > 200 or ".." in project or any(c.isspace() or ord(c) < 32 for c in project):
+            self._reject_tool_call(name, args, "invalid_project", "gitlab_issues requires a valid project path")
+        kind = str(args.get("kind", "issues"))
+        state = str(args.get("state", "opened"))
+        limit = _strict_int(args.get("limit"), 20, "limit")
+        if kind not in ("issues", "merge_requests"):
+            self._reject_tool_call(name, args, "invalid_kind", f"Unsupported kind {kind!r}")
+        if state not in ("opened", "closed", "all"):
+            self._reject_tool_call(name, args, "invalid_state", f"Unsupported state {state!r}")
+        return self.backends.gitlab_issues(project=project, kind=kind, state=state, limit=limit)
+
     def _dispatch_tool_call(self, name: str, args: dict) -> dict | list:
         if name == "prom_query":
             query = str(args.get("query", "")).strip()
@@ -378,37 +407,14 @@ class OpsMcpServer:
                 self._reject_tool_call(name, args, "invalid_query", "prom_query requires a non-empty query <= 2000 chars")
             return self.backends.prom_query(query)
         if name == "kibana_log_search":
-            query = str(args.get("query", "")).strip()
-            if not query or len(query) > 500:
-                self._reject_tool_call(name, args, "invalid_query", "kibana_log_search requires a non-empty query <= 500 chars")
-            raw_ns = args.get("namespace")
-            namespace = (str(raw_ns).strip() if raw_ns is not None else "") or None
-            if (raw_ns is not None and isinstance(raw_ns, str) and ("\n" in raw_ns or "\r" in raw_ns)) or (
-                namespace and not self._DNS_LABEL_RE.fullmatch(namespace)
-            ):
-                self._reject_tool_call(name, args, "invalid_namespace", "kibana_log_search namespace must be a valid DNS label")
-            return self.backends.kibana_log_search(
-                query=query, namespace=namespace,
-                minutes=_strict_int(args.get("minutes"), 60, "minutes"),
-                limit=_strict_int(args.get("limit"), 20, "limit"),
-            )
+            return self._tool_kibana_log_search(name, args)
         if name == "argocd_app_status":
             app_name = str(args.get("app_name", "")).strip()
             if not app_name or not self._APP_NAME_RE.fullmatch(app_name) or ".." in app_name:
                 self._reject_tool_call(name, args, "invalid_app_name", "argocd_app_status requires a valid app_name")
             return self.backends.argocd_app_status(app_name)
         if name == "gitlab_issues":
-            project = str(args.get("project", "")).strip()
-            if not project or len(project) > 200 or ".." in project or any(c.isspace() or ord(c) < 32 for c in project):
-                self._reject_tool_call(name, args, "invalid_project", "gitlab_issues requires a valid project path")
-            kind = str(args.get("kind", "issues"))
-            state = str(args.get("state", "opened"))
-            limit = _strict_int(args.get("limit"), 20, "limit")
-            if kind not in ("issues", "merge_requests"):
-                self._reject_tool_call(name, args, "invalid_kind", f"Unsupported kind {kind!r}")
-            if state not in ("opened", "closed", "all"):
-                self._reject_tool_call(name, args, "invalid_state", f"Unsupported state {state!r}")
-            return self.backends.gitlab_issues(project=project, kind=kind, state=state, limit=limit)
+            return self._tool_gitlab_issues(name, args)
         if name == "alert_runbook_lookup":
             alert_name = str(args.get("alert_name", "")).strip()
             if not alert_name or len(alert_name) > 128:
