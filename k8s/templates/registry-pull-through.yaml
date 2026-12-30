@@ -79,9 +79,7 @@ spec:
             requests: { cpu: 25m, memory: 64Mi }
             limits: { cpu: 300m, memory: 256Mi }
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: { drop: [ALL] }
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           volumeMounts:
             - name: cache
               mountPath: /var/lib/registry

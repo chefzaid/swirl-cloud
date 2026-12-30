@@ -144,16 +144,7 @@ spec:
       release: swirl-cloud
   policyTypes: [Egress]
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
+    {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     - to:
         - podSelector:
             matchLabels:
@@ -180,16 +171,7 @@ spec:
       component: haproxy
   policyTypes: [Egress]
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
+    {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     - to:
         - podSelector:
             matchLabels:

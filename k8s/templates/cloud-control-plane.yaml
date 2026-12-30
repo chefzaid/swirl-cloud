@@ -617,11 +617,7 @@ spec:
               memory: 128Mi
               ephemeral-storage: 64Mi
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           volumeMounts:
 {{- if not $useOciImage }}
             - name: code
@@ -735,11 +731,7 @@ spec:
               memory: 512Mi
               ephemeral-storage: 256Mi
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop:
-                - ALL
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           volumeMounts:
 {{- if eq $dbUrlSecret "" }}
             - name: data
