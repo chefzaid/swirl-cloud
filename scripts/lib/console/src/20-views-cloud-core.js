@@ -1358,6 +1358,53 @@ async function refreshSizesAfterRateCard() {
   }
 }
 
+function _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn) {
+  const prices = [];
+  card.sizes.forEach((s) => {
+    const inp = priceInputs.get(`${s.category}/${s.name}`);
+    const raw = inp.value.trim();
+    const val = raw === "" ? null : Number(raw);
+    if (val === null && s.overridden) prices.push({ category: s.category, name: s.name, monthlyEur: null });
+    else if (val !== null && Math.abs(val - s.monthlyEur) > 1e-9) prices.push({ category: s.category, name: s.name, monthlyEur: val });
+  });
+  const metering = {};
+  card.metering.forEach((m) => {
+    const raw = meterInputs.get(m.key).value.trim();
+    const val = raw === "" ? null : Number(raw);
+    if (val === null && m.overridden) metering[m.key] = null;
+    else if (val !== null && Math.abs(val - m.value) > 1e-9) metering[m.key] = val;
+  });
+  const body = {};
+  if (prices.length) body.prices = prices;
+  if (Object.keys(metering).length) body.metering = metering;
+  const cur = currencyIn.value.trim().toUpperCase();
+  if (cur && cur !== card.currency) body.currency = cur;
+  return body;
+}
+
+function _buildRateCardTransferControls(card, canEdit, submit) {
+  const exportBtn = btnSm("Export JSON", () => downloadFile("swirl-rate-card.json", JSON.stringify({
+    currency: card.currency,
+    metering: Object.fromEntries(card.metering.map((m) => [m.key, m.value])),
+    prices: card.sizes.filter((s) => s.overridden).map((s) => ({ category: s.category, name: s.name, monthlyEur: s.monthlyEur })),
+  }, null, 2) + "\n", "application/json"));
+  const fileIn = el("input", { type: "file", accept: "application/json,.json", style: "display:none" });
+  fileIn.addEventListener("change", async () => {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
+      const body = { replace: true };
+      ["currency", "metering", "prices"].forEach((k) => { if (k in parsed) body[k] = parsed[k]; });
+      await submit(body, "Rate card imported and audited");
+    } catch (e) { toast(`Import failed: ${e.message}`, "err"); }
+    fileIn.value = "";
+  });
+  const importBtn = el("button", { class: "btn btn-sm", type: "button", text: "Import JSON", disabled: !canEdit, onclick: () => fileIn.click() });
+  return { exportBtn, importBtn, fileIn };
+}
+
 async function renderRateCard(container) {
   const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
   const slot = el("div", { text: t("loading") });
@@ -1378,30 +1425,7 @@ async function renderRateCard(container) {
   const filterIn = el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" });
   const status = el("div", { class: "card-sub", style: "margin-top:8px" });
 
-  const changedPayload = () => {
-    const prices = [];
-    card.sizes.forEach((s) => {
-      const inp = priceInputs.get(`${s.category}/${s.name}`);
-      const raw = inp.value.trim();
-      const val = raw === "" ? null : Number(raw);
-      if (val === null && s.overridden) prices.push({ category: s.category, name: s.name, monthlyEur: null });
-      else if (val !== null && Math.abs(val - s.monthlyEur) > 1e-9) prices.push({ category: s.category, name: s.name, monthlyEur: val });
-    });
-    const metering = {};
-    card.metering.forEach((m) => {
-      const raw = meterInputs.get(m.key).value.trim();
-      const val = raw === "" ? null : Number(raw);
-      if (val === null && m.overridden) metering[m.key] = null;
-      else if (val !== null && Math.abs(val - m.value) > 1e-9) metering[m.key] = val;
-    });
-    const body = {};
-    if (prices.length) body.prices = prices;
-    if (Object.keys(metering).length) body.metering = metering;
-    const cur = currencyIn.value.trim().toUpperCase();
-    if (cur && cur !== card.currency) body.currency = cur;
-    return body;
-  };
-
+  const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
   const updateStatus = () => {
     const body = changedPayload();
     const n = (body.prices || []).length + Object.keys(body.metering || {}).length + (body.currency ? 1 : 0);
@@ -1431,36 +1455,18 @@ async function renderRateCard(container) {
       renderView();
     }),
   });
-  const exportBtn = btnSm("Export JSON", () => downloadFile("swirl-rate-card.json", JSON.stringify({
-      currency: card.currency,
-      metering: Object.fromEntries(card.metering.map((m) => [m.key, m.value])),
-      prices: card.sizes.filter((s) => s.overridden).map((s) => ({ category: s.category, name: s.name, monthlyEur: s.monthlyEur })),
-    }, null, 2) + "\n", "application/json"));
-  const fileIn = el("input", { type: "file", accept: "application/json,.json", style: "display:none" });
-  fileIn.addEventListener("change", async () => {
-    const f = fileIn.files && fileIn.files[0];
-    if (!f) return;
-    try {
-      const parsed = JSON.parse(await f.text());
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
-      const body = { replace: true };
-      ["currency", "metering", "prices"].forEach((k) => { if (k in parsed) body[k] = parsed[k]; });
-      await submit(body, "Rate card imported and audited");
-    } catch (e) { toast(`Import failed: ${e.message}`, "err"); }
-    fileIn.value = "";
-  });
-  const importBtn = el("button", { class: "btn btn-sm", type: "button", text: "Import JSON", disabled: !canEdit, onclick: () => fileIn.click() });
+  const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, submit);
 
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : el("div", { class: "callout info", style: "margin-bottom:10px", text: "Read-only: only owners and administrators can change the rate card." }), el("div", { class: "check-row", style: "margin-bottom:12px" },
-      el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
-      el("span", { class: "card-sub", text: "Labels every price; amounts are not converted." }),
-    ), el("h4", { style: "margin:6px 0", text: "Live metering unit rates" }), buildTable(["Rate", "Default", "Effective", "Status"], card.metering.map((m) => {
-      const inp = el("input", { type: "number", min: "0", step: "0.01", value: String(m.value), style: "width:120px", disabled: !canEdit, "aria-label": m.label });
-      inp.addEventListener("input", updateStatus);
-      meterInputs.set(m.key, inp);
-      return [m.label, cellMono(m.default.toFixed(2)), inp,
-        cellPill(m.overridden ? "custom" : "default", m.overridden ? "warn" : "muted")];
-    })), status));
+    el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
+    el("span", { class: "card-sub", text: "Labels every price; amounts are not converted." }),
+  ), el("h4", { style: "margin:6px 0", text: "Live metering unit rates" }), buildTable(["Rate", "Default", "Effective", "Status"], card.metering.map((m) => {
+    const inp = el("input", { type: "number", min: "0", step: "0.01", value: String(m.value), style: "width:120px", disabled: !canEdit, "aria-label": m.label });
+    inp.addEventListener("input", updateStatus);
+    meterInputs.set(m.key, inp);
+    return [m.label, cellMono(m.default.toFixed(2)), inp,
+      cellPill(m.overridden ? "custom" : "default", m.overridden ? "warn" : "muted")];
+  })), status));
   currencyIn.addEventListener("input", updateStatus);
 
   const sizesCard = cardBox();
