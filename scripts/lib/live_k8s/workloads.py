@@ -20,49 +20,28 @@ from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKL
 class WorkloadsMixin:
     """Workloads, logs, exec, CronJobs, scaling, rollouts, and managed resource CRUD."""
 
-    def list_workloads(self, *, namespace: str | None = None) -> dict[str, Any]:
-        if namespace:
-            ns = _valid_name(namespace, "namespace")
-            if ns not in READABLE_NAMESPACES:
-                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
-            dep_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/deployments")
-            pod_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
-            try:
-                sts_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/statefulsets")
-            except LiveK8sError:
-                sts_raw = {"items": []}
-            try:
-                ds_raw = self._request("GET", f"/apis/apps/v1/namespaces/{ns}/daemonsets")
-            except LiveK8sError:
-                ds_raw = {"items": []}
-        else:
-            dep_raw = self._request("GET", "/apis/apps/v1/deployments")
-            pod_raw = self._request("GET", "/api/v1/pods")
-            try:
-                sts_raw = self._request("GET", "/apis/apps/v1/statefulsets")
-            except LiveK8sError:
-                sts_raw = {"items": []}
-            try:
-                ds_raw = self._request("GET", "/apis/apps/v1/daemonsets")
-            except LiveK8sError:
-                ds_raw = {"items": []}
+    def _safe_list_raw(self, path: str) -> dict[str, Any]:
+        try:
+            return self._request("GET", path)
+        except LiveK8sError:
+            return {"items": []}
 
+    @staticmethod
+    def _summarize_deployments(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         deployments = []
-        for d in dep_raw.get("items") or []:
+        for d in items:
             meta = d.get("metadata") or {}
             d_ns = meta.get("namespace", "")
             if d_ns not in READABLE_NAMESPACES:
                 continue
-            spec = d.get("spec") or {}
-            st = d.get("status") or {}
+            spec, st = d.get("spec") or {}, d.get("status") or {}
             tmpl = spec.get("template") or {}
             tmpl_ann = (tmpl.get("metadata") or {}).get("annotations") or {}
             containers = (tmpl.get("spec") or {}).get("containers") or []
-            replicas = int(spec.get("replicas") if spec.get("replicas") is not None else 1)
             deployments.append({
                 "namespace": d_ns,
                 "name": meta.get("name"),
-                "replicas": replicas,
+                "replicas": int(spec.get("replicas") if spec.get("replicas") is not None else 1),
                 "readyReplicas": int(st.get("readyReplicas") or 0),
                 "availableReplicas": int(st.get("availableReplicas") or 0),
                 "images": [c.get("image", "") for c in containers],
@@ -72,9 +51,12 @@ class WorkloadsMixin:
                 "createdAt": meta.get("creationTimestamp", ""),
             })
         deployments.sort(key=lambda x: (x["namespace"], x["name"]))
+        return deployments
 
+    @staticmethod
+    def _summarize_pods(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         pods = []
-        for p in pod_raw.get("items") or []:
+        for p in items:
             meta = p.get("metadata") or {}
             p_ns = meta.get("namespace", "")
             if p_ns not in READABLE_NAMESPACES:
@@ -82,28 +64,28 @@ class WorkloadsMixin:
             st = p.get("status") or {}
             cs = st.get("containerStatuses") or []
             spec_cs = (p.get("spec") or {}).get("containers") or []
-            restarts = sum(int(c.get("restartCount") or 0) for c in cs)
-            ready = bool(cs) and all(bool(c.get("ready")) for c in cs)
             pods.append({
                 "namespace": p_ns,
                 "name": meta.get("name"),
                 "phase": st.get("phase", "Unknown"),
-                "ready": ready,
-                "restarts": restarts,
+                "ready": bool(cs) and all(bool(c.get("ready")) for c in cs),
+                "restarts": sum(int(c.get("restartCount") or 0) for c in cs),
                 "nodeName": (p.get("spec") or {}).get("nodeName", ""),
                 "containers": [c.get("name", "") for c in spec_cs],
                 "startedAt": st.get("startTime", ""),
             })
         pods.sort(key=lambda x: (x["namespace"], x["name"]))
+        return pods
 
+    @staticmethod
+    def _summarize_sts_and_ds(sts_items: list[dict[str, Any]], ds_items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         statefulsets = []
-        for s in sts_raw.get("items") or []:
+        for s in sts_items:
             meta = s.get("metadata") or {}
             s_ns = meta.get("namespace", "")
             if s_ns not in READABLE_NAMESPACES:
                 continue
-            spec = s.get("spec") or {}
-            st = s.get("status") or {}
+            spec, st = s.get("spec") or {}, s.get("status") or {}
             containers = ((spec.get("template") or {}).get("spec") or {}).get("containers") or []
             statefulsets.append({
                 "namespace": s_ns,
@@ -116,7 +98,7 @@ class WorkloadsMixin:
         statefulsets.sort(key=lambda x: (x["namespace"], x["name"]))
 
         daemonsets = []
-        for ds in ds_raw.get("items") or []:
+        for ds in ds_items:
             meta = ds.get("metadata") or {}
             ds_ns = meta.get("namespace", "")
             if ds_ns not in READABLE_NAMESPACES:
@@ -131,6 +113,25 @@ class WorkloadsMixin:
                 "images": [c.get("image", "") for c in containers],
             })
         daemonsets.sort(key=lambda x: (x["namespace"], x["name"]))
+        return statefulsets, daemonsets
+
+    def list_workloads(self, *, namespace: str | None = None) -> dict[str, Any]:
+        if namespace:
+            ns = _valid_name(namespace, "namespace")
+            if ns not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+            apps_prefix, core_prefix = f"/apis/apps/v1/namespaces/{ns}", f"/api/v1/namespaces/{ns}"
+        else:
+            apps_prefix, core_prefix = "/apis/apps/v1", "/api/v1"
+
+        dep_raw = self._request("GET", f"{apps_prefix}/deployments")
+        pod_raw = self._request("GET", f"{core_prefix}/pods")
+        sts_raw = self._safe_list_raw(f"{apps_prefix}/statefulsets")
+        ds_raw = self._safe_list_raw(f"{apps_prefix}/daemonsets")
+
+        deployments = self._summarize_deployments(dep_raw.get("items") or [])
+        pods = self._summarize_pods(pod_raw.get("items") or [])
+        statefulsets, daemonsets = self._summarize_sts_and_ds(sts_raw.get("items") or [], ds_raw.get("items") or [])
         return {"available": True, "deployments": deployments, "statefulSets": statefulsets, "daemonSets": daemonsets, "pods": pods}
 
     def list_cronjobs(self, *, namespace: str | None = None) -> dict[str, Any]:
