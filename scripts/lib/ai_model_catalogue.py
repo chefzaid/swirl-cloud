@@ -97,6 +97,18 @@ def load_and_validate_models(path=DEFAULT_AI_MODELS_PATH):
     return out
 
 
+def _validate_airgap_mirror_uri(model_id, quantization, air_gapped, local_mirror_s3_uri):
+    mirror_uri = local_mirror_s3_uri or f"s3://platform-models/{model_id}/{quantization}"
+    if not isinstance(mirror_uri, str) or any(ch.isspace() or ord(ch) < 32 for ch in mirror_uri):
+        raise ModelPolicyError(f"Invalid local_mirror_s3_uri {mirror_uri!r}")
+    if air_gapped:
+        if not mirror_uri.startswith("s3://") or not mirror_uri[5:].split("/", 1)[0]:
+            raise ModelPolicyError("Air-gapped serving requires an internal s3://<bucket>/... mirror URI (no external download)")
+        if any(seg == ".." for seg in mirror_uri[5:].split("/")):
+            raise ModelPolicyError(f"Path traversal forbidden in local_mirror_s3_uri {mirror_uri!r}")
+    return mirror_uri
+
+
 def _validate_airgap_model_request(
     model_id,
     *,
@@ -144,14 +156,7 @@ def _validate_airgap_model_request(
                 f"but host offers {available_vram_gib} GiB"
             )
 
-    mirror_uri = local_mirror_s3_uri or f"s3://platform-models/{model_id}/{quantization}"
-    if not isinstance(mirror_uri, str) or any(ch.isspace() or ord(ch) < 32 for ch in mirror_uri):
-        raise ModelPolicyError(f"Invalid local_mirror_s3_uri {mirror_uri!r}")
-    if air_gapped:
-        if not mirror_uri.startswith("s3://") or not mirror_uri[5:].split("/", 1)[0]:
-            raise ModelPolicyError("Air-gapped serving requires an internal s3://<bucket>/... mirror URI (no external download)")
-        if any(seg == ".." for seg in mirror_uri[5:].split("/")):
-            raise ModelPolicyError(f"Path traversal forbidden in local_mirror_s3_uri {mirror_uri!r}")
+    mirror_uri = _validate_airgap_mirror_uri(model_id, quantization, air_gapped, local_mirror_s3_uri)
     return model, qcfg, mirror_uri
 
 
