@@ -39,30 +39,9 @@ cluster_plan_inventory() {
     fi
 }
 
-configure_cluster_topology_plan() {
-    local configured_workers configured_control_planes inventory existing_workers existing_control_planes
-    local default_control_planes default_node_count control_plane_default
-
-    [[ -z "${K3S_WORKER_HOSTS:-}" || -z "${K3S_WORKER_IPS:-}" ]] || \
-        error "Use only one of K3S_WORKER_HOSTS and K3S_WORKER_IPS."
-    [[ -z "${K3S_CONTROL_PLANE_HOSTS:-}" || -z "${K3S_CONTROL_PLANE_IPS:-}" ]] || \
-        error "Use only one of K3S_CONTROL_PLANE_HOSTS and K3S_CONTROL_PLANE_IPS."
-    configured_workers="$(cluster_plan_target_count "${K3S_WORKER_HOSTS:-${K3S_WORKER_IPS:-}}")" || \
-        error "Invalid worker target list."
-    configured_control_planes="$(cluster_plan_target_count "${K3S_CONTROL_PLANE_HOSTS:-${K3S_CONTROL_PLANE_IPS:-}}")" || \
-        error "Invalid control-plane target list."
-    if (( configured_workers > 0 && configured_control_planes > 0 )); then
-        cluster_plan_target_count "${K3S_CONTROL_PLANE_HOSTS:-${K3S_CONTROL_PLANE_IPS:-}},${K3S_WORKER_HOSTS:-${K3S_WORKER_IPS:-}}" >/dev/null || \
-            error "Control-plane and worker target lists must not overlap."
-    fi
-    inventory="$(cluster_plan_inventory)" || return 1
-    existing_control_planes="$(awk '$2 == "control-plane" {n++} END {print n+0}' <<< "$inventory")"
-    existing_workers="$(awk '$2 == "worker" {n++} END {print n+0}' <<< "$inventory")"
-    default_control_planes="$existing_control_planes"
-    (( default_control_planes > 0 )) || default_control_planes=1
-    (( configured_control_planes == 0 )) || default_control_planes=$((configured_control_planes + 1))
-    # A failed enrollment may temporarily leave two or four registered servers.
-    (( default_control_planes % 2 == 1 )) || default_control_planes=$((default_control_planes + 1))
+_prompt_topology_counts() {
+    local default_control_planes="$1" existing_control_planes="$2" existing_workers="$3" configured_workers="$4"
+    local default_node_count
 
     if [[ "$AUTO_APPROVE" != "true" ]]; then
         while true; do
@@ -103,23 +82,10 @@ configure_cluster_topology_plan() {
     if ! cluster_plan_positive_integer "$CLUSTER_NODE_COUNT" || (( CLUSTER_NODE_COUNT < CONTROL_PLANE_COUNT )); then
         error "CLUSTER_NODE_COUNT must be a positive integer at least CONTROL_PLANE_COUNT."
     fi
-    PLANNED_WORKER_COUNT=$((CLUSTER_NODE_COUNT - CONTROL_PLANE_COUNT))
-    (( existing_workers <= PLANNED_WORKER_COUNT )) || \
-        error "The cluster already has $existing_workers registered workers; this installer does not remove nodes."
-    WORKERS_TO_ADD=$((PLANNED_WORKER_COUNT - existing_workers))
-    (( existing_control_planes > 0 )) || existing_control_planes=1
-    CONTROL_PLANES_TO_ADD=$((CONTROL_PLANE_COUNT - existing_control_planes))
-    if (( configured_workers > 0 )); then
-        (( configured_workers >= WORKERS_TO_ADD && configured_workers <= PLANNED_WORKER_COUNT )) || \
-            error "The worker target list must cover $WORKERS_TO_ADD missing workers and cannot exceed $PLANNED_WORKER_COUNT planned workers."
-        WORKERS_TO_ADD="$configured_workers"
-    fi
-    if (( configured_control_planes > 0 )); then
-        (( configured_control_planes >= CONTROL_PLANES_TO_ADD && configured_control_planes < CONTROL_PLANE_COUNT )) || \
-            error "The control-plane target list must cover $CONTROL_PLANES_TO_ADD missing servers and exclude the bootstrap host."
-        CONTROL_PLANES_TO_ADD="$configured_control_planes"
-    fi
+}
 
+_resolve_control_plane_schedulable() {
+    local control_plane_default
     if [[ -z "$CONTROL_PLANE_SCHEDULABLE" ]]; then
         (( PLANNED_WORKER_COUNT == 0 )) && control_plane_default=Y || control_plane_default=N
         if ask_with_default \
@@ -139,6 +105,53 @@ configure_cluster_topology_plan() {
     if (( PLANNED_WORKER_COUNT == 0 )) && [[ "$CONTROL_PLANE_SCHEDULABLE" != "true" ]]; then
         error "A cluster without workers must allow workloads on its control planes."
     fi
+}
+
+configure_cluster_topology_plan() {
+    local configured_workers configured_control_planes inventory existing_workers existing_control_planes
+    local default_control_planes
+
+    [[ -z "${K3S_WORKER_HOSTS:-}" || -z "${K3S_WORKER_IPS:-}" ]] || \
+        error "Use only one of K3S_WORKER_HOSTS and K3S_WORKER_IPS."
+    [[ -z "${K3S_CONTROL_PLANE_HOSTS:-}" || -z "${K3S_CONTROL_PLANE_IPS:-}" ]] || \
+        error "Use only one of K3S_CONTROL_PLANE_HOSTS and K3S_CONTROL_PLANE_IPS."
+    configured_workers="$(cluster_plan_target_count "${K3S_WORKER_HOSTS:-${K3S_WORKER_IPS:-}}")" || \
+        error "Invalid worker target list."
+    configured_control_planes="$(cluster_plan_target_count "${K3S_CONTROL_PLANE_HOSTS:-${K3S_CONTROL_PLANE_IPS:-}}")" || \
+        error "Invalid control-plane target list."
+    if (( configured_workers > 0 && configured_control_planes > 0 )); then
+        cluster_plan_target_count "${K3S_CONTROL_PLANE_HOSTS:-${K3S_CONTROL_PLANE_IPS:-}},${K3S_WORKER_HOSTS:-${K3S_WORKER_IPS:-}}" >/dev/null || \
+            error "Control-plane and worker target lists must not overlap."
+    fi
+    inventory="$(cluster_plan_inventory)" || return 1
+    existing_control_planes="$(awk '$2 == "control-plane" {n++} END {print n+0}' <<< "$inventory")"
+    existing_workers="$(awk '$2 == "worker" {n++} END {print n+0}' <<< "$inventory")"
+    default_control_planes="$existing_control_planes"
+    (( default_control_planes > 0 )) || default_control_planes=1
+    (( configured_control_planes == 0 )) || default_control_planes=$((configured_control_planes + 1))
+    # A failed enrollment may temporarily leave two or four registered servers.
+    (( default_control_planes % 2 == 1 )) || default_control_planes=$((default_control_planes + 1))
+
+    _prompt_topology_counts "$default_control_planes" "$existing_control_planes" "$existing_workers" "$configured_workers"
+
+    PLANNED_WORKER_COUNT=$((CLUSTER_NODE_COUNT - CONTROL_PLANE_COUNT))
+    (( existing_workers <= PLANNED_WORKER_COUNT )) || \
+        error "The cluster already has $existing_workers registered workers; this installer does not remove nodes."
+    WORKERS_TO_ADD=$((PLANNED_WORKER_COUNT - existing_workers))
+    (( existing_control_planes > 0 )) || existing_control_planes=1
+    CONTROL_PLANES_TO_ADD=$((CONTROL_PLANE_COUNT - existing_control_planes))
+    if (( configured_workers > 0 )); then
+        (( configured_workers >= WORKERS_TO_ADD && configured_workers <= PLANNED_WORKER_COUNT )) || \
+            error "The worker target list must cover $WORKERS_TO_ADD missing workers and cannot exceed $PLANNED_WORKER_COUNT planned workers."
+        WORKERS_TO_ADD="$configured_workers"
+    fi
+    if (( configured_control_planes > 0 )); then
+        (( configured_control_planes >= CONTROL_PLANES_TO_ADD && configured_control_planes < CONTROL_PLANE_COUNT )) || \
+            error "The control-plane target list must cover $CONTROL_PLANES_TO_ADD missing servers and exclude the bootstrap host."
+        CONTROL_PLANES_TO_ADD="$configured_control_planes"
+    fi
+
+    _resolve_control_plane_schedulable
     export CLUSTER_NODE_COUNT CONTROL_PLANE_COUNT CONTROL_PLANE_SCHEDULABLE
     info "Topology plan: $CONTROL_PLANE_COUNT control plane(s), $PLANNED_WORKER_COUNT worker(s), $CLUSTER_NODE_COUNT total; control-plane schedulable=$CONTROL_PLANE_SCHEDULABLE."
     if (( CONTROL_PLANE_COUNT > 1 )); then
