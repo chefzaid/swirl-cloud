@@ -16,6 +16,7 @@ from typing import Any
 import cozystack_driver
 from cloud_api.openapi import openapi_spec
 from cloud_api.common import (
+    opt_round,
     prom_val,
     DIAGNOSTICS_HUB_AUDITS_COUNT,
     LIVE_MCP_TOOLS_COUNT,
@@ -315,7 +316,7 @@ def _exec_executive_report(ctx, self):
         return int(round(v)) if v is not None else default
 
     def _rf(v):
-        return round(v, 1) if v is not None else None
+        return opt_round(v, 1)
 
     sections = {
         "cluster": {
@@ -1516,16 +1517,16 @@ def _prom_cluster_controlplane(ctx, parsed):
     return {
         "coredns": {
             "queriesPerSec": round(dns_qps, 1) if dns_qps is not None else 0.0,
-            "cacheHitPct": round(dns_hit, 1) if dns_hit is not None else None,
+            "cacheHitPct": opt_round(dns_hit, 1),
             "cacheEntries": int(round(dns_entries)) if dns_entries is not None else 0,
-            "p95LatencyMs": round(dns_p95_ms, 2) if dns_p95_ms is not None else None,
+            "p95LatencyMs": opt_round(dns_p95_ms, 2),
             "rcodes1h": rcodes,
             "servfail1h": rcodes.get("SERVFAIL", 0),
         },
         "apiserver": {
             "requestsPerSec": round(api_rps, 2) if api_rps is not None else 0.0,
             "errors5xxPerSec": round(api_5xx, 3) if api_5xx is not None else 0.0,
-            "sliP95LatencyMs": round(api_p95_ms, 1) if api_p95_ms is not None else None,
+            "sliP95LatencyMs": opt_round(api_p95_ms, 1),
         },
     }
 
