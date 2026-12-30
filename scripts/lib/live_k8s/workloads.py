@@ -1617,16 +1617,10 @@ class WorkloadsMixin:
                 pass
         return exit_code
 
-    def exec_in_pod(
-        self,
-        namespace: str,
-        pod: str,
-        command: list[str],
-        *,
-        container: str | None = None,
-        timeout: int = 15,
-    ) -> dict[str, Any]:
-        """Run a bounded non-interactive diagnostic command inside an app container over K8s v5 WebSocket."""
+    @staticmethod
+    def _validate_exec_request(
+        namespace: str, pod: str, command: list[str], container: str | None, timeout: int
+    ) -> tuple[str, str, list[str], str | None, float]:
         ns = _valid_name(namespace, "namespace")
         pod_name = _valid_name(pod, "pod")
         if ns not in MUTABLE_WORKLOAD_NAMESPACES:
@@ -1645,22 +1639,46 @@ class WorkloadsMixin:
             raise LiveK8sError("command arguments must be non-empty and <= 512 total characters", status_code=400)
         cont = _valid_name(container, "container") if container else None
         exec_timeout = _strict_timeout(timeout, lo=3.0, hi=20.0)
+        return ns, pod_name, argv, cont, exec_timeout
 
+    @staticmethod
+    def _format_exec_result(
+        ns: str, pod_name: str, cont: str | None, argv: list[str], stdout: str, stderr: str, exit_code: int
+    ) -> dict[str, Any]:
+        return {
+            "namespace": ns,
+            "pod": pod_name,
+            "container": cont or "",
+            "command": argv,
+            "stdout": stdout,
+            "stderr": stderr,
+            "exitCode": exit_code,
+            "outputSha256": hashlib.sha256((stdout + stderr).encode("utf-8")).hexdigest()[:16],
+            "executedAt": _utc_now_iso(),
+        }
+
+    def exec_in_pod(
+        self,
+        namespace: str,
+        pod: str,
+        command: list[str],
+        *,
+        container: str | None = None,
+        timeout: int = 15,
+    ) -> dict[str, Any]:
+        """Run a bounded non-interactive diagnostic command inside an app container over K8s v5 WebSocket."""
+        ns, pod_name, argv, cont, exec_timeout = self._validate_exec_request(
+            namespace, pod, command, container, timeout
+        )
+        max_bytes = 32768
         if self._exec_transport is not None:
             res = self._exec_transport(ns, pod_name, argv, cont)
-            stdout_t = str(res.get("stdout", ""))[:32768]
-            stderr_t = str(res.get("stderr", ""))[:32768]
-            return {
-                "namespace": ns,
-                "pod": pod_name,
-                "container": cont or "",
-                "command": argv,
-                "stdout": stdout_t,
-                "stderr": stderr_t,
-                "exitCode": int(res.get("exitCode", 0)),
-                "outputSha256": hashlib.sha256((stdout_t + stderr_t).encode("utf-8")).hexdigest()[:16],
-                "executedAt": _utc_now_iso(),
-            }
+            return self._format_exec_result(
+                ns, pod_name, cont, argv,
+                str(res.get("stdout", ""))[:max_bytes],
+                str(res.get("stderr", ""))[:max_bytes],
+                int(res.get("exitCode", 0)),
+            )
 
         if not self.available or not self.api_base:
             raise LiveK8sError("In-cluster Kubernetes API credentials are not mounted", status_code=503)
@@ -1671,7 +1689,6 @@ class WorkloadsMixin:
         for arg in argv:
             qs_parts.append(("command", arg))
         path = f"/api/v1/namespaces/{ns}/pods/{pod_name}/exec?{urlencode(qs_parts)}"
-        max_bytes = 32768
         sock, leftover, _ = self._open_k8s_websocket(
             path,
             subprotocols=("v5.channel.k8s.io",),
@@ -1688,19 +1705,12 @@ class WorkloadsMixin:
             except Exception:
                 pass
 
-        stdout_text = b"".join(stdout_chunks).decode("utf-8", errors="replace")[:max_bytes]
-        stderr_text = b"".join(stderr_chunks).decode("utf-8", errors="replace")[:max_bytes]
-        return {
-            "namespace": ns,
-            "pod": pod_name,
-            "container": cont or "",
-            "command": argv,
-            "stdout": stdout_text,
-            "stderr": stderr_text,
-            "exitCode": self._parse_exec_exit_code(status_chunks),
-            "outputSha256": hashlib.sha256((stdout_text + stderr_text).encode("utf-8")).hexdigest()[:16],
-            "executedAt": _utc_now_iso(),
-        }
+        return self._format_exec_result(
+            ns, pod_name, cont, argv,
+            b"".join(stdout_chunks).decode("utf-8", errors="replace")[:max_bytes],
+            b"".join(stderr_chunks).decode("utf-8", errors="replace")[:max_bytes],
+            self._parse_exec_exit_code(status_chunks),
+        )
 
     def open_websocket_subresource(
         self,
