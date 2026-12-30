@@ -192,134 +192,117 @@ def _plat_compliance(ctx: RouteContext, handler, method: str, parsed, parts: lis
     return False
 
 
-def _plat_apps(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
-    if parsed.path == "/v1/apps/import" and method == "POST":
-        body = handler._read_json()
-        fmt = str(body.get("format") or "procfile").lower()
-        content = str(body.get("content") or "").strip()
-        if not content:
-            raise ValueError("Manifest 'content' is required")
-        app_name = re.sub(r"[^a-z0-9-]+", "-", str(body.get("name") or "imported-app").lower()).strip("-") or "imported-app"
-        addons, secret_keys, processes = [], [], {}
-        port = 8080
-        secret_toks = ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY", "API_KEY", "DATABASE_URL", "REDIS_URL")
-        addon_aliases = {"postgres": "postgres", "postgresql": "postgres", "redis": "valkey", "valkey": "valkey", "s3": "bucket", "minio": "bucket", "garage": "bucket", "kafka": "kafka", "clickhouse": "clickhouse"}
-        if fmt == "app-json":
-            doc = json.loads(content)
-            app_name = re.sub(r"[^a-z0-9-]+", "-", str(doc.get("name") or app_name).lower()).strip("-") or app_name
-            for a in (doc.get("addons") or []):
-                an = str(a.get("plan") if isinstance(a, dict) else a).lower()
-                for k, v in addon_aliases.items():
-                    if k in an and v not in addons:
+_IMPORT_SECRET_TOKS = ("SECRET", "PASSWORD", "TOKEN", "PRIVATE_KEY", "API_KEY", "DATABASE_URL", "REDIS_URL")
+_IMPORT_ADDON_ALIASES = {
+    "postgres": "postgres", "postgresql": "postgres", "redis": "valkey", "valkey": "valkey",
+    "s3": "bucket", "minio": "bucket", "garage": "bucket", "kafka": "kafka", "clickhouse": "clickhouse",
+}
+_IMPORT_COPY_HINTS = {
+    "postgres": 'pg_dump --format=custom "$SOURCE_DATABASE_URL" | pg_restore --no-owner --dbname "$TARGET_DATABASE_URL"',
+    "valkey": 'valkey-cli --rdb dump.rdb && valkey-cli -u "$TARGET_VALKEY_URL" --pipe < dump.rdb',
+    "bucket": "rclone sync source-s3:$SOURCE_BUCKET swirl-s3:$TARGET_BUCKET --checksum",
+    "kafka": "kafka-mirror-maker --consumer.config source.properties --producer.config target.properties",
+    "clickhouse": "clickhouse-client --query \"BACKUP DATABASE app TO S3('$TARGET_S3_URI')\"",
+}
+
+
+def _apps_import_manifest(body: dict) -> dict:
+    fmt = str(body.get("format") or "procfile").lower()
+    content = str(body.get("content") or "").strip()
+    if not content:
+        raise ValueError("Manifest 'content' is required")
+    app_name = re.sub(r"[^a-z0-9-]+", "-", str(body.get("name") or "imported-app").lower()).strip("-") or "imported-app"
+    addons, secret_keys, processes = [], [], {}
+    port = 8080
+    if fmt == "app-json":
+        doc = json.loads(content)
+        app_name = re.sub(r"[^a-z0-9-]+", "-", str(doc.get("name") or app_name).lower()).strip("-") or app_name
+        for a in (doc.get("addons") or []):
+            an = str(a.get("plan") if isinstance(a, dict) else a).lower()
+            for k, v in _IMPORT_ADDON_ALIASES.items():
+                if k in an and v not in addons:
+                    addons.append(v)
+        for ek in (doc.get("env") or {}).keys():
+            if any(tok in ek.upper() for tok in _IMPORT_SECRET_TOKS):
+                secret_keys.append(ek.upper())
+    elif fmt == "compose":
+        for line in content.splitlines():
+            low = line.strip().lower()
+            if low.startswith("image:"):
+                for k, v in _IMPORT_ADDON_ALIASES.items():
+                    if k in low and v not in addons:
                         addons.append(v)
-            for ek in (doc.get("env") or {}).keys():
-                if any(tok in ek.upper() for tok in secret_toks):
-                    secret_keys.append(ek.upper())
-        elif fmt == "compose":
-            for line in content.splitlines():
-                low = line.strip().lower()
-                if low.startswith("image:"):
-                    for k, v in addon_aliases.items():
-                        if k in low and v not in addons:
-                            addons.append(v)
-                m_port = re.search(r"(\d{2,5}):(\d{2,5})", low)
-                if m_port:
-                    port = int(m_port.group(2))
-                for tok in secret_toks:
-                    m_env = re.search(r"\b([A-Z][A-Z0-9_]*)\b", line)
-                    if m_env and tok in m_env.group(1) and m_env.group(1) not in secret_keys:
-                        secret_keys.append(m_env.group(1))
-        else:
-            for line in content.splitlines():
-                s = line.strip()
-                if not s or s.startswith("#") or ":" not in s:
-                    continue
-                pname, pcmd = s.split(":", 1)
-                processes[pname.strip()] = pcmd.strip()
-        contract_lines = [
-            "schemaVersion: 1",
-            f"name: {app_name}",
-            f"port: {port}",
-            "exposure: public",
-            "environments: [int, uat, prod]",
-        ]
-        if addons:
-            contract_lines.append(f"addons: [{', '.join(sorted(addons))}]")
-        if processes:
-            contract_lines.append("processes:")
-            for pk, pv in processes.items():
-                contract_lines.append(f"  {pk}: \"{pv}\"")
-        copy_hints = {
-            "postgres": 'pg_dump --format=custom "$SOURCE_DATABASE_URL" | pg_restore --no-owner --dbname "$TARGET_DATABASE_URL"',
-            "valkey": 'valkey-cli --rdb dump.rdb && valkey-cli -u "$TARGET_VALKEY_URL" --pipe < dump.rdb',
-            "bucket": "rclone sync source-s3:$SOURCE_BUCKET swirl-s3:$TARGET_BUCKET --checksum",
-            "kafka": "kafka-mirror-maker --consumer.config source.properties --producer.config target.properties",
-            "clickhouse": "clickhouse-client --query \"BACKUP DATABASE app TO S3('$TARGET_S3_URI')\"",
-        }
-        return bool(handler._send(200, {
-            "name": app_name,
-            "source_format": fmt,
-            "mapped_addons": sorted(addons),
-            "vault_secret_keys": sorted(set(secret_keys)),
-            "processes": processes,
-            "swirl_app_yaml": "\n".join(contract_lines) + "\n",
-            "data_migration_commands": {a: copy_hints[a] for a in sorted(addons) if a in copy_hints},
-        }))
-    if parsed.path == "/v1/apps/preview-contract" and method == "POST":
-        body = handler._read_json()
-        app_name = str(body.get("name") or "").strip().lower()
-        if not app_name or not all(ch.isalnum() or ch == "-" for ch in app_name):
-            raise ValueError("Application name must be a lowercase slug (letters, digits, hyphens)")
-        rt_cat = ctx.load_bundle_json("runtime-support.json", "config/runtime-support.yaml")
-        runtimes = rt_cat.get("runtimes") or {}
-        runtime_key = str(body.get("runtime") or "nodejs")
-        if runtime_key not in runtimes:
-            raise ValueError(f"Unsupported runtime {runtime_key!r}")
-        rt = runtimes[runtime_key]
-        version = str(body.get("version") or rt.get("defaultVersion") or "")
-        ver_meta = (rt.get("versions") or {}).get(version) or {}
-        eol_date = str(ver_meta.get("eolDate") or "")
-        eol_status = "eol" if (eol_date and eol_date < cp.utcnow().strftime("%Y-%m-%d")) else "supported"
-        port = _strict_int(body, "port", rt.get("defaultPort") or 8080)
-        health_path = str(body.get("health_path") or rt.get("defaultHealthPath") or "/healthz")
-        repo_url = str(body.get("repository") or f"https://gitlab.example.com/{app_name}/{app_name}.git")
-        addons = [str(a) for a in (body.get("addons") or []) if a in ("postgres", "valkey", "s3", "keycloak-sso")]
-        envs = [str(e) for e in (body.get("environments") or ["int", "uat", "prod"]) if e]
-        contract_lines = [
-            "# Declarative Swirl Cloud application contract (swirl-app.yaml)",
-            "schemaVersion: 2",
-            f"name: {app_name}",
-            f"repository: {repo_url}",
-            "runtime:",
-            f"  name: {runtime_key}",
-            f"  version: \"{version}\"",
-            f"  buildpack: {rt.get('buildpack', '')}",
-            "service:",
-            f"  port: {port}",
-            f"  healthPath: {health_path}",
-            f"environments: [{', '.join(envs)}]",
-        ]
-        if addons:
-            contract_lines.append(f"addons: [{', '.join(addons)}]")
-        ci_yaml = "\n".join([
-            "include:",
-            "  - project: platform/swirl-cloud",
-            "    file:",
-            "      - ci/swirl-app-v2.gitlab-ci.yml",
-            "      - ci/security.gitlab-ci.yml",
-            "variables:",
-            f"  SWIRL_APP_NAME: \"{app_name}\"",
-            f"  SWIRL_RUNTIME: \"{runtime_key}:{version}\"",
-        ])
-        return bool(handler._send(200, {
-            "name": app_name,
-            "runtime": runtime_key,
-            "version": version,
-            "eol_date": eol_date,
-            "eol_status": eol_status,
-            "swirl_app_yaml": "\n".join(contract_lines) + "\n",
-            "gitlab_ci_yaml": ci_yaml + "\n",
-        }))
+            m_port = re.search(r"(\d{2,5}):(\d{2,5})", low)
+            if m_port:
+                port = int(m_port.group(2))
+            for tok in _IMPORT_SECRET_TOKS:
+                m_env = re.search(r"\b([A-Z][A-Z0-9_]*)\b", line)
+                if m_env and tok in m_env.group(1) and m_env.group(1) not in secret_keys:
+                    secret_keys.append(m_env.group(1))
+    else:
+        for line in content.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or ":" not in s:
+                continue
+            pname, pcmd = s.split(":", 1)
+            processes[pname.strip()] = pcmd.strip()
+    contract_lines = ["schemaVersion: 1", f"name: {app_name}", f"port: {port}", "exposure: public", "environments: [int, uat, prod]"]
+    if addons:
+        contract_lines.append(f"addons: [{', '.join(sorted(addons))}]")
+    if processes:
+        contract_lines.append("processes:")
+        contract_lines.extend(f'  {pk}: "{pv}"' for pk, pv in processes.items())
+    return {
+        "name": app_name, "source_format": fmt, "mapped_addons": sorted(addons),
+        "vault_secret_keys": sorted(set(secret_keys)), "processes": processes,
+        "swirl_app_yaml": "\n".join(contract_lines) + "\n",
+        "data_migration_commands": {a: _IMPORT_COPY_HINTS[a] for a in sorted(addons) if a in _IMPORT_COPY_HINTS},
+    }
+
+
+def _apps_preview_contract(ctx: RouteContext, body: dict) -> dict:
+    app_name = str(body.get("name") or "").strip().lower()
+    if not app_name or not all(ch.isalnum() or ch == "-" for ch in app_name):
+        raise ValueError("Application name must be a lowercase slug (letters, digits, hyphens)")
+    runtimes = (ctx.load_bundle_json("runtime-support.json", "config/runtime-support.yaml").get("runtimes") or {})
+    runtime_key = str(body.get("runtime") or "nodejs")
+    if runtime_key not in runtimes:
+        raise ValueError(f"Unsupported runtime {runtime_key!r}")
+    rt = runtimes[runtime_key]
+    version = str(body.get("version") or rt.get("defaultVersion") or "")
+    eol_date = str(((rt.get("versions") or {}).get(version) or {}).get("eolDate") or "")
+    eol_status = "eol" if (eol_date and eol_date < cp.utcnow().strftime("%Y-%m-%d")) else "supported"
+    port = _strict_int(body, "port", rt.get("defaultPort") or 8080)
+    health_path = str(body.get("health_path") or rt.get("defaultHealthPath") or "/healthz")
+    repo_url = str(body.get("repository") or f"https://gitlab.example.com/{app_name}/{app_name}.git")
+    addons = [str(a) for a in (body.get("addons") or []) if a in ("postgres", "valkey", "s3", "keycloak-sso")]
+    envs = [str(e) for e in (body.get("environments") or ["int", "uat", "prod"]) if e]
+    contract_lines = [
+        "# Declarative Swirl Cloud application contract (swirl-app.yaml)", "schemaVersion: 2",
+        f"name: {app_name}", f"repository: {repo_url}", "runtime:", f"  name: {runtime_key}",
+        f'  version: "{version}"', f"  buildpack: {rt.get('buildpack', '')}", "service:",
+        f"  port: {port}", f"  healthPath: {health_path}", f"environments: [{', '.join(envs)}]",
+    ]
+    if addons:
+        contract_lines.append(f"addons: [{', '.join(addons)}]")
+    ci_yaml = "\n".join([
+        "include:", "  - project: platform/swirl-cloud", "    file:",
+        "      - ci/swirl-app-v2.gitlab-ci.yml", "      - ci/security.gitlab-ci.yml",
+        "variables:", f'  SWIRL_APP_NAME: "{app_name}"', f'  SWIRL_RUNTIME: "{runtime_key}:{version}"',
+    ])
+    return {
+        "name": app_name, "runtime": runtime_key, "version": version, "eol_date": eol_date,
+        "eol_status": eol_status, "swirl_app_yaml": "\n".join(contract_lines) + "\n", "gitlab_ci_yaml": ci_yaml + "\n",
+    }
+
+
+def _plat_apps(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
+    if method != "POST":
+        return False
+    if parsed.path == "/v1/apps/import":
+        return bool(handler._send(200, _apps_import_manifest(handler._read_json())))
+    if parsed.path == "/v1/apps/preview-contract":
+        return bool(handler._send(200, _apps_preview_contract(ctx, handler._read_json())))
     return False
 
 

@@ -455,145 +455,143 @@ def _prom_alerts_coverage(ctx, parsed):
     }
 
 
-def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -> bool:
-    prom_base = ctx.prom_base
-    am_base = ctx.am_base
-    _query_prom_instant = ctx.query_prom_instant
-    if parsed.path == "/v1/live/prometheus/query" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, resultType='vector', results=[])
-        q_params = parse_qs(parsed.query)
-        expr = (q_params.get("query") or [""])[0].strip()
-        if not expr or len(expr) > 600:
-            return self._send(400, {"error": "query parameter is required and must be <= 600 characters"})
-        mode = (q_params.get("mode") or ["instant"])[0].strip().lower()
-        if mode not in ("instant", "range"):
-            mode = "instant"
-        try:
-            if mode == "range":
-                win = (q_params.get("window") or ["6h"])[0].strip().lower()
-                win_cfg = {"1h": (60, 120), "6h": (360, 600), "24h": (1440, 1800), "7d": (10080, 10800)}
-                mins, step = win_cfg.get(win, (360, 600))
-                end_ts = int(time.time())
-                start_ts = end_ts - mins * 60
-                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
-                with urlopen(u, timeout=8) as r_pr:
-                    pl = _read_http_json(r_pr)
-                if pl.get("status") != "success":
-                    return self._send(400, {"error": pl.get("error") or "Prometheus query_range failed"})
-                rows_out = []
-                for item in ((pl.get("data") or {}).get("result") or [])[:12]:
-                    pts = []
-                    for ts_v, vs in (item.get("values") or []):
-                        try:
-                            fv = float(vs)
-                            if math.isfinite(fv):
-                                pts.append([int(float(ts_v)), round(fv, 4)])
-                        except (TypeError, ValueError):
-                            continue
-                    vals = [p[1] for p in pts]
-                    rows_out.append({
-                        "metric": item.get("metric") or {},
-                        "current": vals[-1] if vals else None,
-                        "min": min(vals) if vals else None,
-                        "max": max(vals) if vals else None,
-                        "avg": round(sum(vals) / len(vals), 4) if vals else None,
-                        "points": pts,
-                    })
-                return self._send(200, {
-                    "available": True,
-                    "mode": "range",
-                    "window": win,
-                    "query": expr,
-                    "resultType": "matrix",
-                    "count": len(rows_out),
-                    "results": rows_out,
-                })
-            u = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
-            with urlopen(u, timeout=8) as r_pr:
-                pl = _read_http_json(r_pr)
-            if pl.get("status") != "success":
-                return self._send(400, {"error": pl.get("error") or "Prometheus query failed"})
-            data_obj = pl.get("data") or {}
-            rtype = str(data_obj.get("resultType") or "vector")
-            raw_res = data_obj.get("result") or []
-            rows_out = []
-            if rtype == "scalar" and isinstance(raw_res, list) and len(raw_res) == 2:
-                try:
-                    sv = float(raw_res[1])
-                    fv = round(sv, 4) if math.isfinite(sv) else str(raw_res[1])
-                except (TypeError, ValueError):
-                    fv = str(raw_res[1])
-                rows_out.append({"metric": {}, "timestamp": int(float(raw_res[0])), "value": fv})
-            elif isinstance(raw_res, list):
-                for item in raw_res[:100]:
-                    v = item.get("value") or [0, "0"]
-                    try:
-                        sv = float(v[1])
-                        fv = round(sv, 4) if math.isfinite(sv) else str(v[1])
-                    except (TypeError, ValueError):
-                        fv = str(v[1])
-                    rows_out.append({
-                        "metric": item.get("metric") or {},
-                        "timestamp": int(float(v[0])) if v else 0,
-                        "value": fv,
-                    })
-            return self._send(200, {
-                "available": True,
-                "mode": "instant",
-                "query": expr,
-                "resultType": rtype,
-                "count": len(rows_out),
-                "results": rows_out,
-            })
-        except HTTPError as err:
-            with err:
-                try:
-                    detail = json.loads(err.read(MAX_UPSTREAM_ERR_BYTES).decode("utf-8", errors="replace")).get("error", str(err))
-                except Exception:
-                    detail = str(err)
-            return self._send(400, {"error": f"PromQL error: {detail}"})
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), results=[])
-    if parsed.path == "/v1/live/observability/coverage" and method == "GET":
-        checks_oc = []
-        if prom_base:
+def _prom_format_value(raw) -> float | str:
+    try:
+        sv = float(raw)
+        return round(sv, 4) if math.isfinite(sv) else str(raw)
+    except (TypeError, ValueError):
+        return str(raw)
+
+
+def _prom_query_range(prom_base: str, expr: str, win: str) -> tuple[int, dict]:
+    win_cfg = {"1h": (60, 120), "6h": (360, 600), "24h": (1440, 1800), "7d": (10080, 10800)}
+    mins, step = win_cfg.get(win, (360, 600))
+    end_ts = int(time.time())
+    u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': end_ts - mins * 60, 'end': end_ts, 'step': step})}"
+    with urlopen(u, timeout=8) as r_pr:
+        pl = _read_http_json(r_pr)
+    if pl.get("status") != "success":
+        return 400, {"error": pl.get("error") or "Prometheus query_range failed"}
+    rows_out = []
+    for item in ((pl.get("data") or {}).get("result") or [])[:12]:
+        pts = []
+        for ts_v, vs in (item.get("values") or []):
             try:
-                up_r = _query_prom_instant("count(up == 1)") or []
-                dn_r = _query_prom_instant("count(up == 0)") or []
-                up_n = int(round(prom_val(up_r[0]))) if up_r else 0
-                dn_n = int(round(prom_val(dn_r[0]))) if dn_r else 0
-                checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": up_n > 0 and dn_n == 0, "detail": f"{up_n} UP / {dn_n} DOWN"})
-                pr_r = _query_prom_instant("avg(probe_success) * 100") or []
-                pr_p = round(prom_val(pr_r[0]), 1) if pr_r else 0.0
-                checks_oc.append({"pillar": "Synthetic Blackbox Probes", "healthy": pr_p >= 99.0, "detail": f"{pr_p}% endpoints UP"})
-                fb_r = _query_prom_instant('sum(kube_pod_status_ready{condition="true",pod=~"fluent-bit.*"})') or []
-                fb_n = int(round(prom_val(fb_r[0]))) if fb_r else 0
-                checks_oc.append({"pillar": "Log Shipping (Fluent Bit)", "healthy": fb_n >= 1, "detail": f"{fb_n} Ready daemon pod(s)"})
-            except Exception:
-                checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Query error"})
-        else:
-            checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Unconfigured"})
-        am_ok = False
-        if am_base:
-            try:
-                with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _am_r:
-                    am_ok = _am_r.status == 200
-            except Exception:
-                am_ok = False
-        checks_oc.append({"pillar": "Alerting (Alertmanager v2)", "healthy": am_ok, "detail": "Operational" if am_ok else "Unavailable"})
-        checks_oc.append({"pillar": "Control Plane API & Audit DB", "healthy": True, "detail": f"{len(openapi_spec()['paths'])} OpenAPI · 325 Live MCP Tools"})
-        ok_n = sum(1 for c in checks_oc if c["healthy"])
-        return ctx.ok(self, {
-            "summary": {
-                "pillarsHealthy": ok_n,
-                "pillarsTotal": len(checks_oc),
-                "coveragePct": round(100.0 * ok_n / len(checks_oc), 1) if checks_oc else 0.0,
-                "status": "operational" if ok_n == len(checks_oc) else "degraded",
-            },
-            "pillars": checks_oc,
+                fv = float(vs)
+                if math.isfinite(fv):
+                    pts.append([int(float(ts_v)), round(fv, 4)])
+            except (TypeError, ValueError):
+                continue
+        vals = [p[1] for p in pts]
+        rows_out.append({
+            "metric": item.get("metric") or {},
+            "current": vals[-1] if vals else None,
+            "min": min(vals) if vals else None,
+            "max": max(vals) if vals else None,
+            "avg": round(sum(vals) / len(vals), 4) if vals else None,
+            "points": pts,
         })
-    return False
+    return 200, {
+        "available": True, "mode": "range", "window": win, "query": expr,
+        "resultType": "matrix", "count": len(rows_out), "results": rows_out,
+    }
+
+
+def _prom_query_instant(prom_base: str, expr: str) -> tuple[int, dict]:
+    u = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
+    with urlopen(u, timeout=8) as r_pr:
+        pl = _read_http_json(r_pr)
+    if pl.get("status") != "success":
+        return 400, {"error": pl.get("error") or "Prometheus query failed"}
+    data_obj = pl.get("data") or {}
+    rtype = str(data_obj.get("resultType") or "vector")
+    raw_res = data_obj.get("result") or []
+    rows_out = []
+    if rtype == "scalar" and isinstance(raw_res, list) and len(raw_res) == 2:
+        rows_out.append({"metric": {}, "timestamp": int(float(raw_res[0])), "value": _prom_format_value(raw_res[1])})
+    elif isinstance(raw_res, list):
+        for item in raw_res[:100]:
+            v = item.get("value") or [0, "0"]
+            rows_out.append({
+                "metric": item.get("metric") or {},
+                "timestamp": int(float(v[0])) if v else 0,
+                "value": _prom_format_value(v[1]),
+            })
+    return 200, {
+        "available": True, "mode": "instant", "query": expr,
+        "resultType": rtype, "count": len(rows_out), "results": rows_out,
+    }
+
+
+def _obs_coverage_payload(ctx) -> dict:
+    checks_oc = []
+    if ctx.prom_base:
+        try:
+            q = ctx.query_prom_instant
+            up_r, dn_r = q("count(up == 1)") or [], q("count(up == 0)") or []
+            up_n = int(round(prom_val(up_r[0]))) if up_r else 0
+            dn_n = int(round(prom_val(dn_r[0]))) if dn_r else 0
+            checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": up_n > 0 and dn_n == 0, "detail": f"{up_n} UP / {dn_n} DOWN"})
+            pr_r = q("avg(probe_success) * 100") or []
+            pr_p = round(prom_val(pr_r[0]), 1) if pr_r else 0.0
+            checks_oc.append({"pillar": "Synthetic Blackbox Probes", "healthy": pr_p >= 99.0, "detail": f"{pr_p}% endpoints UP"})
+            fb_r = q('sum(kube_pod_status_ready{condition="true",pod=~"fluent-bit.*"})') or []
+            fb_n = int(round(prom_val(fb_r[0]))) if fb_r else 0
+            checks_oc.append({"pillar": "Log Shipping (Fluent Bit)", "healthy": fb_n >= 1, "detail": f"{fb_n} Ready daemon pod(s)"})
+        except Exception:
+            checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Query error"})
+    else:
+        checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Unconfigured"})
+    am_ok = False
+    if ctx.am_base:
+        try:
+            with urlopen(Request(f"{ctx.am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _am_r:
+                am_ok = _am_r.status == 200
+        except Exception:
+            am_ok = False
+    checks_oc.append({"pillar": "Alerting (Alertmanager v2)", "healthy": am_ok, "detail": "Operational" if am_ok else "Unavailable"})
+    checks_oc.append({"pillar": "Control Plane API & Audit DB", "healthy": True, "detail": f"{len(openapi_spec()['paths'])} OpenAPI · 325 Live MCP Tools"})
+    ok_n = sum(1 for c in checks_oc if c["healthy"])
+    return {
+        "summary": {
+            "pillarsHealthy": ok_n, "pillarsTotal": len(checks_oc),
+            "coveragePct": round(100.0 * ok_n / len(checks_oc), 1) if checks_oc else 0.0,
+            "status": "operational" if ok_n == len(checks_oc) else "degraded",
+        },
+        "pillars": checks_oc,
+    }
+
+
+def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
+    if parsed.path == "/v1/live/observability/coverage":
+        return ctx.ok(self, _obs_coverage_payload(ctx))
+    if parsed.path != "/v1/live/prometheus/query":
+        return False
+    if not ctx.prom_base:
+        return ctx.prom_unavailable(self, resultType="vector", results=[])
+    q_params = parse_qs(parsed.query)
+    expr = (q_params.get("query") or [""])[0].strip()
+    if not expr or len(expr) > 600:
+        return self._send(400, {"error": "query parameter is required and must be <= 600 characters"})
+    mode = (q_params.get("mode") or ["instant"])[0].strip().lower()
+    try:
+        if mode == "range":
+            win = (q_params.get("window") or ["6h"])[0].strip().lower()
+            code, payload = _prom_query_range(ctx.prom_base, expr, win)
+        else:
+            code, payload = _prom_query_instant(ctx.prom_base, expr)
+        return self._send(code, payload)
+    except HTTPError as err:
+        with err:
+            try:
+                detail = json.loads(err.read(MAX_UPSTREAM_ERR_BYTES).decode("utf-8", errors="replace")).get("error", str(err))
+            except Exception:
+                detail = str(err)
+        return self._send(400, {"error": f"PromQL error: {detail}"})
+    except Exception as exc:
+        return ctx.prom_unavailable(self, str(exc), results=[])
 
 
 def _prom_observability_capacity_forecast(ctx, parsed):
