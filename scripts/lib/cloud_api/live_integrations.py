@@ -12,6 +12,8 @@ import live_k8s_ops
 import live_vault_ops
 import live_webhook_worker
 from cloud_api.common import (
+    opt_int,
+    opt_round,
     prom_val,
     _strict_bool,
     _strict_int,
@@ -73,8 +75,8 @@ def _vault_status_payload(ctx) -> dict[str, Any]:
             es_list.sort(key=lambda x: (x["ready"], x["namespace"], x["name"]))
         except Exception:
             pass
-    s_tot = int(round(sync_24h)) if sync_24h is not None else None
-    s_err = int(round(err_24h)) if err_24h is not None else None
+    s_tot = opt_int(sync_24h)
+    s_err = opt_int(err_24h)
     s_pct = round(((s_tot - (s_err or 0)) / s_tot) * 100.0, 2) if (s_tot and s_tot > 0) else (100.0 if s_tot == 0 else None)
     return {
         "available": bool(vault_client.available or k8s_client.available or prom_base),
@@ -483,7 +485,7 @@ def _gl_get_runners(ctx, self, parsed):
                 "runnerPools": len(runners_out), "totalSlots": sum(x["concurrentSlots"] for x in runners_out),
                 "activeJobs": sum(x["activeJobs"] for x in runners_out), "jobs24h": j_tot, "failedJobs24h": j_fail,
                 "passRate24hPct": round(((max(0, j_tot - j_fail)) / j_tot) * 100.0, 1) if j_tot > 0 else 100.0,
-                "queueP90Seconds": round(q_p90, 1) if q_p90 is not None else None,
+                "queueP90Seconds": opt_round(q_p90, 1),
             },
             "runners": runners_out,
         })
@@ -941,11 +943,11 @@ def _prom_vault_mounts(ctx, parsed):
         "telemetry": {
             "active": bool(act >= 1.0) if act is not None else None,
             "unsealed": bool(unsealed >= 1.0) if unsealed is not None else None,
-            "activeLeases": int(round(leases)) if leases is not None else None,
-            "tokenCount": int(round(tokens)) if tokens is not None else None,
-            "goroutines": int(round(gor)) if gor is not None else None,
+            "activeLeases": opt_int(leases),
+            "tokenCount": opt_int(tokens),
+            "goroutines": opt_int(gor),
             "auditFailures": int(round(aud_fail)) if aud_fail is not None else 0,
-            "barrierEncryptions": int(round(enc_est)) if enc_est is not None else None,
+            "barrierEncryptions": opt_int(enc_est),
         },
     }
 
@@ -969,9 +971,9 @@ def _prom_argocd_metrics(ctx, parsed):
     return {
         "summary": {
             "reconcilePerSec": round(rec_rate, 3) if rec_rate is not None else 0.0,
-            "reconcileP95Seconds": round(rec_p95, 2) if rec_p95 is not None else None,
-            "gitFetchP95Ms": round(git_p95 * 1000.0, 1) if git_p95 is not None else None,
-            "kubectlP95Ms": round(k8s_p95 * 1000.0, 1) if k8s_p95 is not None else None,
+            "reconcileP95Seconds": opt_round(rec_p95, 2),
+            "gitFetchP95Ms": opt_round(git_p95, 1, scale=1000.0),
+            "kubectlP95Ms": opt_round(k8s_p95, 1, scale=1000.0),
             "syncsSucceeded24h": syncs_ok,
             "syncsFailed24h": syncs_fail,
             "gitFailures24h": int(round(git_fail_24h)) if git_fail_24h is not None else 0,
