@@ -114,6 +114,77 @@ def validate_endpoint(endpoint: str) -> str:
     return endpoint
 
 
+def _build_vpn_deployment(
+    *, resource_name: str, namespace: str, labels: dict, key_generation: int,
+    local_pk: str, image: str, listen_port: int, secret_name: str,
+) -> dict:
+    return {
+        "apiVersion": "apps/v1", "kind": "Deployment",
+        "metadata": {"name": resource_name, "namespace": namespace, "labels": labels},
+        "spec": {
+            "replicas": 1, "strategy": {"type": "Recreate"},
+            "selector": {"matchLabels": {"app.kubernetes.io/instance": resource_name}},
+            "template": {
+                "metadata": {
+                    "labels": labels,
+                    "annotations": {
+                        "swirl.cloud/key-generation": f"v{key_generation}",
+                        "swirl.cloud/local-key-fingerprint": key_fingerprint(local_pk),
+                    },
+                },
+                "spec": {
+                    "automountServiceAccountToken": False,
+                    "securityContext": {"seccompProfile": {"type": "RuntimeDefault"}},
+                    "containers": [{
+                        "name": "wireguard", "image": image,
+                        "ports": [{"name": "wireguard", "containerPort": int(listen_port), "protocol": "UDP"}],
+                        "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"], "add": ["NET_ADMIN"]}},
+                        "volumeMounts": [
+                            {"name": "wg-config", "mountPath": "/etc/wireguard-tmpl", "readOnly": True},
+                            {"name": "wg-keys", "mountPath": "/run/secrets/wireguard", "readOnly": True},
+                            {"name": "wg-runtime", "mountPath": "/run/wireguard"},
+                        ],
+                        "resources": {"requests": {"cpu": "100m", "memory": "128Mi"}, "limits": {"cpu": "500m", "memory": "256Mi"}},
+                    }],
+                    "volumes": [
+                        {"name": "wg-config", "configMap": {"name": f"{resource_name}-config"}},
+                        {"name": "wg-keys", "secret": {"secretName": secret_name, "defaultMode": 0o400}},
+                        {"name": "wg-runtime", "emptyDir": {"medium": "Memory", "sizeLimit": "16Mi"}},
+                    ],
+                },
+            },
+        },
+    }
+
+
+def _build_vpn_service_and_netpol(resource_name: str, namespace: str, labels: dict, listen_port: int, endpoint: str) -> tuple[dict, dict]:
+    service = {
+        "apiVersion": "v1", "kind": "Service",
+        "metadata": {"name": resource_name, "namespace": namespace, "labels": labels},
+        "spec": {
+            "type": "LoadBalancer", "selector": {"app.kubernetes.io/instance": resource_name},
+            "ports": [{"name": "wireguard", "port": int(listen_port), "targetPort": int(listen_port), "protocol": "UDP"}],
+        },
+    }
+    network_policy = {
+        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+        "metadata": {"name": f"{resource_name}-netpol", "namespace": namespace, "labels": labels},
+        "spec": {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/instance": resource_name}},
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [
+                {"ports": [{"protocol": "UDP", "port": int(listen_port)}]},
+                {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}}}]},
+            ],
+            "egress": [
+                {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}}}]},
+                {"ports": [{"protocol": "UDP", "port": int(endpoint.rsplit(":", 1)[1])}]},
+            ],
+        },
+    }
+    return service, network_policy
+
+
 def render_site_to_site_vpn(
     *,
     org: str,
@@ -143,12 +214,9 @@ def render_site_to_site_vpn(
         raise CloudVpnError("peer_public_key and local_public_key must be distinct")
     endpoint = validate_endpoint(peer_endpoint)
     proj_net, remotes, tun_net = validate_cidrs(
-        project_cidr=project_cidr,
-        remote_cidrs=remote_cidrs,
-        tunnel_cidr=tunnel_cidr,
-        allow_default_route=allow_default_route,
+        project_cidr=project_cidr, remote_cidrs=remote_cidrs,
+        tunnel_cidr=tunnel_cidr, allow_default_route=allow_default_route,
     )
-
     secret_store_name = validate_slug(secret_store_name, "secret_store_name")
     if not isinstance(image, str) or not DIGEST_IMAGE_RE.fullmatch(image):
         raise CloudVpnError("VPN gateway image must be pinned by a valid 64-hex @sha256 digest without whitespace")
@@ -161,174 +229,49 @@ def render_site_to_site_vpn(
     if isinstance(key_generation, bool) or int(key_generation) < 1:
         raise CloudVpnError("key_generation must be >= 1")
 
-    namespace = f"tenant-{org}-{project}"
-    resource_name = f"vpn-{name}"
+    namespace, resource_name = f"tenant-{org}-{project}", f"vpn-{name}"
     secret_name = f"{resource_name}-keys"
     vault_path = f"cloud/{org}/{project}/vpn/{name}/v{key_generation}"
     hosts = list(tun_net.hosts())
-    local_tunnel_ip = f"{hosts[0]}/{tun_net.prefixlen}"
-    remote_tunnel_ip = f"{hosts[1]}/32"
-
-    allowed_ips = ", ".join([remote_tunnel_ip] + [str(n) for n in remotes])
-    wg_template = "\n".join(
-        [
-            "[Interface]",
-            f"Address = {local_tunnel_ip}",
-            f"ListenPort = {listen_port}",
-            f"MTU = {mtu}",
-            "PrivateKey = ${WG_PRIVATE_KEY}",
-            "",
-            "[Peer]",
-            f"PublicKey = {peer_pk}",
-            "PresharedKey = ${WG_PRESHARED_KEY}",
-            f"Endpoint = {endpoint}",
-            f"AllowedIPs = {allowed_ips}",
-            f"PersistentKeepalive = {persistent_keepalive}",
-            "",
-        ]
-    )
-
+    allowed_ips = ", ".join([f"{hosts[1]}/32"] + [str(n) for n in remotes])
+    wg_template = "\n".join([
+        "[Interface]", f"Address = {hosts[0]}/{tun_net.prefixlen}", f"ListenPort = {listen_port}",
+        f"MTU = {mtu}", "PrivateKey = ${WG_PRIVATE_KEY}", "",
+        "[Peer]", f"PublicKey = {peer_pk}", "PresharedKey = ${WG_PRESHARED_KEY}",
+        f"Endpoint = {endpoint}", f"AllowedIPs = {allowed_ips}", f"PersistentKeepalive = {persistent_keepalive}", "",
+    ])
     labels = {
-        "app.kubernetes.io/name": "swirl-vpn-gateway",
-        "app.kubernetes.io/instance": resource_name,
-        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-        "swirl.cloud/org": org,
-        "swirl.cloud/project": project,
-        "swirl.cloud/tunnel": name,
-        "swirl.cloud/key-generation": f"v{key_generation}",
+        "app.kubernetes.io/name": "swirl-vpn-gateway", "app.kubernetes.io/instance": resource_name,
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane", "swirl.cloud/org": org,
+        "swirl.cloud/project": project, "swirl.cloud/tunnel": name, "swirl.cloud/key-generation": f"v{key_generation}",
     }
-
     external_secret = {
-        "apiVersion": "external-secrets.io/v1",
-        "kind": "ExternalSecret",
+        "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
         "metadata": {"name": secret_name, "namespace": namespace, "labels": labels},
         "spec": {
-            "refreshInterval": "1h",
-            "secretStoreRef": {"name": secret_store_name, "kind": "ClusterSecretStore"},
+            "refreshInterval": "1h", "secretStoreRef": {"name": secret_store_name, "kind": "ClusterSecretStore"},
             "target": {"name": secret_name, "creationPolicy": "Owner"},
             "data": [
-                {
-                    "secretKey": "private-key",
-                    "remoteRef": {"key": vault_path, "property": "private_key"},
-                },
-                {
-                    "secretKey": "preshared-key",
-                    "remoteRef": {"key": vault_path, "property": "preshared_key"},
-                },
+                {"secretKey": "private-key", "remoteRef": {"key": vault_path, "property": "private_key"}},
+                {"secretKey": "preshared-key", "remoteRef": {"key": vault_path, "property": "preshared_key"}},
             ],
         },
     }
-
     config_map = {
-        "apiVersion": "v1",
-        "kind": "ConfigMap",
+        "apiVersion": "v1", "kind": "ConfigMap",
         "metadata": {"name": f"{resource_name}-config", "namespace": namespace, "labels": labels},
         "data": {
-            "wg0.conf.tmpl": wg_template,
-            "local-public-key": local_pk,
-            "local-key-fingerprint": key_fingerprint(local_pk),
-            "peer-key-fingerprint": key_fingerprint(peer_pk),
-            "project-cidr": str(proj_net),
-            "remote-cidrs": ",".join(str(n) for n in remotes),
+            "wg0.conf.tmpl": wg_template, "local-public-key": local_pk,
+            "local-key-fingerprint": key_fingerprint(local_pk), "peer-key-fingerprint": key_fingerprint(peer_pk),
+            "project-cidr": str(proj_net), "remote-cidrs": ",".join(str(n) for n in remotes),
         },
     }
-
-    deployment = {
-        "apiVersion": "apps/v1",
-        "kind": "Deployment",
-        "metadata": {"name": resource_name, "namespace": namespace, "labels": labels},
-        "spec": {
-            "replicas": 1,
-            "strategy": {"type": "Recreate"},
-            "selector": {"matchLabels": {"app.kubernetes.io/instance": resource_name}},
-            "template": {
-                "metadata": {
-                    "labels": labels,
-                    "annotations": {
-                        "swirl.cloud/key-generation": f"v{key_generation}",
-                        "swirl.cloud/local-key-fingerprint": key_fingerprint(local_pk),
-                    },
-                },
-                "spec": {
-                    "automountServiceAccountToken": False,
-                    "securityContext": {
-                        "seccompProfile": {"type": "RuntimeDefault"},
-                    },
-                    "containers": [
-                        {
-                            "name": "wireguard",
-                            "image": image,
-                            "ports": [{"name": "wireguard", "containerPort": int(listen_port), "protocol": "UDP"}],
-                            "securityContext": {
-                                "allowPrivilegeEscalation": False,
-                                "readOnlyRootFilesystem": True,
-                                "capabilities": {"drop": ["ALL"], "add": ["NET_ADMIN"]},
-                            },
-                            "volumeMounts": [
-                                {"name": "wg-config", "mountPath": "/etc/wireguard-tmpl", "readOnly": True},
-                                {"name": "wg-keys", "mountPath": "/run/secrets/wireguard", "readOnly": True},
-                                {"name": "wg-runtime", "mountPath": "/run/wireguard"},
-                            ],
-                            "resources": {
-                                "requests": {"cpu": "100m", "memory": "128Mi"},
-                                "limits": {"cpu": "500m", "memory": "256Mi"},
-                            },
-                        }
-                    ],
-                    "volumes": [
-                        {"name": "wg-config", "configMap": {"name": f"{resource_name}-config"}},
-                        {"name": "wg-keys", "secret": {"secretName": secret_name, "defaultMode": 0o400}},
-                        {"name": "wg-runtime", "emptyDir": {"medium": "Memory", "sizeLimit": "16Mi"}},
-                    ],
-                },
-            },
-        },
-    }
-
-    service = {
-        "apiVersion": "v1",
-        "kind": "Service",
-        "metadata": {"name": resource_name, "namespace": namespace, "labels": labels},
-        "spec": {
-            "type": "LoadBalancer",
-            "selector": {"app.kubernetes.io/instance": resource_name},
-            "ports": [
-                {
-                    "name": "wireguard",
-                    "port": int(listen_port),
-                    "targetPort": int(listen_port),
-                    "protocol": "UDP",
-                }
-            ],
-        },
-    }
-
-    network_policy = {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "metadata": {"name": f"{resource_name}-netpol", "namespace": namespace, "labels": labels},
-        "spec": {
-            "podSelector": {"matchLabels": {"app.kubernetes.io/instance": resource_name}},
-            "policyTypes": ["Ingress", "Egress"],
-            "ingress": [
-                {
-                    "ports": [{"protocol": "UDP", "port": int(listen_port)}],
-                },
-                {
-                    "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}}}],
-                },
-            ],
-            "egress": [
-                {
-                    "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}}}],
-                },
-                {
-                    "ports": [{"protocol": "UDP", "port": int(endpoint.rsplit(":", 1)[1])}],
-                },
-            ],
-        },
-    }
-
+    deployment = _build_vpn_deployment(
+        resource_name=resource_name, namespace=namespace, labels=labels,
+        key_generation=key_generation, local_pk=local_pk, image=image,
+        listen_port=listen_port, secret_name=secret_name,
+    )
+    service, network_policy = _build_vpn_service_and_netpol(resource_name, namespace, labels, listen_port, endpoint)
     return [external_secret, config_map, deployment, service, network_policy]
 
 
