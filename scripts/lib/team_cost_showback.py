@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-import re
 import sys
 
 _LIB_DIR = str(Path(__file__).resolve().parent)

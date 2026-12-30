@@ -9,7 +9,6 @@ import hashlib
 import json
 import math
 import pathlib
-import re
 import sys
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent

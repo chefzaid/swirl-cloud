@@ -16,7 +16,6 @@ import hashlib
 import hmac
 import json
 import pathlib
-import re
 import sys
 import time
 

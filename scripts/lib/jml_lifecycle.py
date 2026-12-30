@@ -11,7 +11,6 @@ from __future__ import annotations
 from datetime import datetime
 import hashlib
 import json
-import re
 
 import cloud_validation as cv
 

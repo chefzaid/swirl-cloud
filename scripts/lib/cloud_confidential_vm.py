@@ -6,7 +6,6 @@ from __future__ import annotations
 import base64
 import hmac
 import json
-import re
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes

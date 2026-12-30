@@ -10,7 +10,6 @@ validates declared non-HTTP TCP/UDP ports with explicit source CIDR allowlists.
 
 from __future__ import annotations
 
-import re
 
 import cloud_validation as cv
 

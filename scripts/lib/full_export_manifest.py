@@ -14,9 +14,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
-import os
 from pathlib import Path
-import re
 
 from cloud_validation import (
     SHA256_RE as _SHA256_RE,

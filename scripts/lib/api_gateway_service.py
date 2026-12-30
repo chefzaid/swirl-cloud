@@ -9,7 +9,6 @@ import hashlib
 import html
 import json
 import pathlib
-import re
 import secrets
 import sys
 import threading
