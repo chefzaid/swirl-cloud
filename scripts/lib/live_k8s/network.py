@@ -526,6 +526,42 @@ class NetworkMixin:
             "services": rows[:120],
         })
 
+    def _audit_certificate_issuers_fallback(self) -> dict[str, Any]:
+        rt = self.list_ingresses_and_certs()
+        sec_hosts: dict[tuple[str, str], set[str]] = {}
+        for ing in (rt.get("ingresses") or []):
+            ns = str(ing.get("namespace") or "")
+            hosts = [str(r.get("host") or "") for r in (ing.get("routes") or []) if r.get("host")]
+            secs = ing.get("tlsSecrets") or []
+            if not secs and any(r.get("tls") for r in (ing.get("routes") or [])):
+                secs = ["traefik-acme-default"]
+            for s in secs:
+                sec_hosts.setdefault((ns, str(s)), set()).update(hosts)
+        certs_fb = [
+            {
+                "namespace": ns, "certificate": sec, "issuer": "IngressTLS/Traefik-or-OriginCA",
+                "ready": True, "dnsNamesCount": len(hs), "notAfter": "", "daysRemaining": None, "renewalTime": "",
+            }
+            for (ns, sec), hs in sorted(sec_hosts.items())
+        ]
+        iss_fb = [{
+            "issuer": "IngressTLS/Traefik-or-OriginCA",
+            "certificatesCount": len(certs_fb),
+            "readyCount": len(certs_fb),
+            "minDaysRemaining": None,
+        }] if certs_fb else []
+        return {
+            "available": True,
+            "source": "ingress-tls-fallback",
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "issuersCount": len(iss_fb), "certificatesTotal": len(certs_fb),
+                "readyCount": len(certs_fb), "notReadyCount": 0, "minDaysRemaining": None,
+            },
+            "issuers": iss_fb,
+            "certificates": certs_fb[:80],
+        }
+
     def audit_certificate_issuers(self) -> dict[str, Any]:
         """Group cert-manager Certificates by ClusterIssuer/Issuer (with Ingress TLS Secret fallback when cert-manager CRDs are absent)."""
         if not self.available:
@@ -533,50 +569,7 @@ class NetworkMixin:
         try:
             raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
         except LiveK8sError:
-            # Fallback to Ingress TLS secret inventory when cert-manager CRDs are not installed (e.g. Cloudflare/Traefik TLS)
-            rt = self.list_ingresses_and_certs()
-            sec_hosts: dict[tuple[str, str], set[str]] = {}
-            for ing in (rt.get("ingresses") or []):
-                ns = str(ing.get("namespace") or "")
-                hosts = [str(r.get("host") or "") for r in (ing.get("routes") or []) if r.get("host")]
-                secs = ing.get("tlsSecrets") or []
-                if not secs and any(r.get("tls") for r in (ing.get("routes") or [])):
-                    secs = ["traefik-acme-default"]
-                for s in secs:
-                    sec_hosts.setdefault((ns, str(s)), set()).update(hosts)
-            certs_fb = [
-                {
-                    "namespace": ns,
-                    "certificate": sec,
-                    "issuer": "IngressTLS/Traefik-or-OriginCA",
-                    "ready": True,
-                    "dnsNamesCount": len(hs),
-                    "notAfter": "",
-                    "daysRemaining": None,
-                    "renewalTime": "",
-                }
-                for (ns, sec), hs in sorted(sec_hosts.items())
-            ]
-            iss_fb = [{
-                "issuer": "IngressTLS/Traefik-or-OriginCA",
-                "certificatesCount": len(certs_fb),
-                "readyCount": len(certs_fb),
-                "minDaysRemaining": None,
-            }] if certs_fb else []
-            return {
-                "available": True,
-                "source": "ingress-tls-fallback",
-                "checkedAt": _utc_now_iso(),
-                "summary": {
-                    "issuersCount": len(iss_fb),
-                    "certificatesTotal": len(certs_fb),
-                    "readyCount": len(certs_fb),
-                    "notReadyCount": 0,
-                    "minDaysRemaining": None,
-                },
-                "issuers": iss_fb,
-                "certificates": certs_fb[:80],
-            }
+            return self._audit_certificate_issuers_fallback()
         now_dt = dt.datetime.now(dt.timezone.utc)
         iss_map: dict[str, dict[str, Any]] = {}
         certs = []
@@ -586,12 +579,10 @@ class NetworkMixin:
             ns = str(meta.get("namespace") or "")
             if ns not in READABLE_NAMESPACES:
                 continue
-            spec = item.get("spec") or {}
-            st = item.get("status") or {}
+            spec, st = item.get("spec") or {}, item.get("status") or {}
             iref = spec.get("issuerRef") or {}
             issuer_label = f"{iref.get('kind', 'Issuer')}/{iref.get('name', 'unknown')}"
-            conds = st.get("conditions") or []
-            r_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+            r_cond = next((c for c in (st.get("conditions") or []) if c.get("type") == "Ready"), {})
             is_ready = str(r_cond.get("status") or "") == "True"
             if is_ready:
                 ready_cnt += 1
@@ -605,23 +596,16 @@ class NetworkMixin:
             if days_left is not None and (b["minDaysRemaining"] is None or days_left < b["minDaysRemaining"]):
                 b["minDaysRemaining"] = days_left
             certs.append({
-                "namespace": ns,
-                "certificate": str(meta.get("name") or ""),
-                "issuer": issuer_label,
-                "ready": is_ready,
-                "dnsNamesCount": len(spec.get("dnsNames") or []),
-                "notAfter": not_after,
-                "daysRemaining": days_left,
-                "renewalTime": str(st.get("renewalTime") or ""),
+                "namespace": ns, "certificate": str(meta.get("name") or ""), "issuer": issuer_label,
+                "ready": is_ready, "dnsNamesCount": len(spec.get("dnsNames") or []),
+                "notAfter": not_after, "daysRemaining": days_left, "renewalTime": str(st.get("renewalTime") or ""),
             })
         issuers = sorted(iss_map.values(), key=lambda x: (-x["certificatesCount"], x["issuer"]))
         certs.sort(key=lambda x: (x["ready"], x["daysRemaining"] if x["daysRemaining"] is not None else 9999.0, x["namespace"], x["certificate"]))
         return _ok_resp({
             "summary": {
-                "issuersCount": len(issuers),
-                "certificatesTotal": len(certs),
-                "readyCount": ready_cnt,
-                "notReadyCount": len(certs) - ready_cnt,
+                "issuersCount": len(issuers), "certificatesTotal": len(certs),
+                "readyCount": ready_cnt, "notReadyCount": len(certs) - ready_cnt,
                 "minDaysRemaining": min((c["daysRemaining"] for c in certs if c["daysRemaining"] is not None), default=None),
             },
             "issuers": issuers,
