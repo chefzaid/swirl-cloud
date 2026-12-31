@@ -1363,14 +1363,7 @@ function openCronJobDurationsModal() {
 }
 
 function openSloSummaryModal() {
-  openLiveAuditModal("Executive SLA & 99.9% Monthly Error-Budget Dashboard", "Computing live SLA attainment and 99.9% monthly error budget…", "/v1/live/slo/summary", "slo-summary", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("24h Edge Availability SLI", `${sm.edgeAvailability24hPct ?? 100}%`, `Target: ${res.sloTargetPct || 99.9}%`),
-      kpiCard("6h Synthetic Probes", `${sm.syntheticProbe6hPct ?? 100}%`, `K3s API SLI: ${sm.k3sApiErrorFreePct ?? 100}%`),
-      kpiCard("Remaining Monthly Budget", `${sm.remainingMonthlyBudgetMin ?? 43.2} min`, `of ${res.monthlyBudgetMinutes || 43.2} min/mo`),
-    ));
-    slot.appendChild(callout(sm.meetingSlo ? "All live SLIs are meeting or exceeding the 99.9% monthly SLO target." : "One or more SLIs are below target — inspect Traefik errors and synthetic probes.", sm.meetingSlo ? "ok" : "warn"));
-  });
+  openKpiAuditModal("Executive SLA & 99.9% Monthly Error-Budget Dashboard", "Computing live SLA attainment and 99.9% monthly error budget…", "/v1/live/slo/summary", "slo-summary", (sm, res) => [kpiCard("24h Edge Availability SLI", `${sm.edgeAvailability24hPct ?? 100}%`, `Target: ${res.sloTargetPct || 99.9}%`), kpiCard("6h Synthetic Probes", `${sm.syntheticProbe6hPct ?? 100}%`, `K3s API SLI: ${sm.k3sApiErrorFreePct ?? 100}%`), kpiCard("Remaining Monthly Budget", `${sm.remainingMonthlyBudgetMin ?? 43.2} min`, `of ${res.monthlyBudgetMinutes || 43.2} min/mo`)], (sm) => [sm.meetingSlo ? "All live SLIs are meeting or exceeding the 99.9% monthly SLO target." : "One or more SLIs are below target — inspect Traefik errors and synthetic probes.", sm.meetingSlo ? "ok" : "warn"]);
 }
 
 function openWorkloadStabilityModal() {
@@ -1652,12 +1645,7 @@ function openWorkloadLabelsModal() {
 }
 
 function openHostCpuBreakdownModal() {
-  openLiveAuditModal("Bare-Metal Linux CPU Mode Breakdown", "Querying 5m Linux CPU mode breakdown (user, system, iowait, steal, idle)…", "/v1/live/host/cpu-breakdown", "host-cpu-breakdown", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Total Busy / Idle", `${sm.busyPct ?? 0}% / ${sm.idlePct ?? 0}%`, "5m cluster average"),
-      kpiCard("User / System", `${sm.userPct ?? 0}% / ${sm.systemPct ?? 0}%`, `IOWait: ${sm.iowaitPct ?? 0}% · Steal: ${sm.stealPct ?? 0}%`),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Linux CPU Mode Breakdown", "Querying 5m Linux CPU mode breakdown (user, system, iowait, steal, idle)…", "/v1/live/host/cpu-breakdown", "host-cpu-breakdown", (sm) => [kpiCard("Total Busy / Idle", `${sm.busyPct ?? 0}% / ${sm.idlePct ?? 0}%`, "5m cluster average"), kpiCard("User / System", `${sm.userPct ?? 0}% / ${sm.systemPct ?? 0}%`, `IOWait: ${sm.iowaitPct ?? 0}% · Steal: ${sm.stealPct ?? 0}%`)]);
 }
 
 function openBurstRatiosModal() {
@@ -1794,12 +1782,7 @@ function openNamespacesHealthModal() {
 }
 
 function openHostTcpStatesModal() {
-  openLiveAuditModal("Bare-Metal Linux TCP Socket States", "Querying bare-metal Linux TCP socket states and 5m retransmit rate…", "/v1/live/host/tcp-states", "host-tcp-states", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Established / TIME_WAIT", `${sm.established ?? 0} / ${sm.timeWait ?? 0}`, `Allocated: ${sm.allocated ?? 0} · Orphan: ${sm.orphan ?? 0}`),
-      kpiCard("TCP Retransmits (5m)", `${sm.retransmitsPerSec ?? 0}/s`, sm.healthy ? "Clean bare-metal TCP stack" : "Investigate retransmits/orphans"),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Linux TCP Socket States", "Querying bare-metal Linux TCP socket states and 5m retransmit rate…", "/v1/live/host/tcp-states", "host-tcp-states", (sm) => [kpiCard("Established / TIME_WAIT", `${sm.established ?? 0} / ${sm.timeWait ?? 0}`, `Allocated: ${sm.allocated ?? 0} · Orphan: ${sm.orphan ?? 0}`), kpiCard("TCP Retransmits (5m)", `${sm.retransmitsPerSec ?? 0}/s`, sm.healthy ? "Clean bare-metal TCP stack" : "Investigate retransmits/orphans")]);
 }
 
 function openPlatformScorecardModal() {
@@ -1844,12 +1827,7 @@ function openPromScrapeLatencyModal() {
 }
 
 function openHostMemoryPressureModal() {
-  openLiveAuditModal("Bare-Metal Memory Pressure & Dirty Writeback", "Querying bare-metal dirty-page writeback, swap usage, page faults, and PSI memory stalls…", "/v1/live/host/memory-pressure", "host-memory-pressure", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Dirty / Writeback", `${sm.dirtyMiB ?? 0} / ${sm.writebackMiB ?? 0} MiB`, `Swap used: ${sm.swapUsedMiB ?? 0} MiB`),
-      kpiCard("PSI Mem Wait / MajFaults", `${sm.psiMemoryWaitingPct ?? 0}% / ${sm.majorPageFaultsPerSec ?? 0}/s`, sm.healthy ? "Zero memory thrashing" : "Memory pressure detected"),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Memory Pressure & Dirty Writeback", "Querying bare-metal dirty-page writeback, swap usage, page faults, and PSI memory stalls…", "/v1/live/host/memory-pressure", "host-memory-pressure", (sm) => [kpiCard("Dirty / Writeback", `${sm.dirtyMiB ?? 0} / ${sm.writebackMiB ?? 0} MiB`, `Swap used: ${sm.swapUsedMiB ?? 0} MiB`), kpiCard("PSI Mem Wait / MajFaults", `${sm.psiMemoryWaitingPct ?? 0}% / ${sm.majorPageFaultsPerSec ?? 0}/s`, sm.healthy ? "Zero memory thrashing" : "Memory pressure detected")]);
 }
 
 function openReplicaSetDebtModal() {
@@ -1880,12 +1858,7 @@ function openServiceSelectorsModal() {
 }
 
 function openAlertmanagerHealthModal() {
-  openLiveAuditModal("Alertmanager Engine & Config-Reload Health", "Checking Alertmanager config-reload status, active/suppressed alerts, and invalid counts…", "/v1/live/alerts/engine-health", "alerts-engine-health", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Config Reload / Health", sm.configReloadOk ? "Reload OK" : "Reload Failed", sm.healthy ? "Alertmanager healthy" : "Inspect Alertmanager"),
-      kpiCard("Active / Suppressed / Invalid", `${sm.activeAlerts || 0} / ${sm.suppressedAlerts || 0} / ${sm.invalidAlertsTotal || 0}`, `Active silences: ${sm.activeSilences || 0}`),
-    ));
-  });
+  openKpiAuditModal("Alertmanager Engine & Config-Reload Health", "Checking Alertmanager config-reload status, active/suppressed alerts, and invalid counts…", "/v1/live/alerts/engine-health", "alerts-engine-health", (sm) => [kpiCard("Config Reload / Health", sm.configReloadOk ? "Reload OK" : "Reload Failed", sm.healthy ? "Alertmanager healthy" : "Inspect Alertmanager"), kpiCard("Active / Suppressed / Invalid", `${sm.activeAlerts || 0} / ${sm.suppressedAlerts || 0} / ${sm.invalidAlertsTotal || 0}`, `Active silences: ${sm.activeSilences || 0}`)]);
 }
 
 function openHostSystemdModal() {
