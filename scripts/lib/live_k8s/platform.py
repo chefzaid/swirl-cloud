@@ -2087,52 +2087,47 @@ class PlatformMixin:
             "activeConfigMaps": active[:60],
         })
 
+    @staticmethod
+    def _summarize_argocd_gov_item(item: dict[str, Any]) -> dict[str, Any]:
+        meta = item.get("metadata") or {}
+        spec = item.get("spec") or {}
+        sp = spec.get("syncPolicy") or {}
+        auto = sp.get("automated") or {}
+        is_auto = sp.get("automated") is not None
+        is_prune = bool(auto.get("prune"))
+        is_heal = bool(auto.get("selfHeal"))
+        src = spec.get("source") or ((spec.get("sources") or [{}])[0] if spec.get("sources") else {})
+        rev = str(src.get("targetRevision") or "HEAD")
+        opts = [str(o) for o in (sp.get("syncOptions") or [])]
+        score = (40 if is_auto else 0) + (25 if is_prune else 0) + (25 if is_heal else 0) + (10 if rev.upper() != "HEAD" else 0)
+        return {
+            "application": str(meta.get("name") or ""),
+            "project": str(spec.get("project") or "default"),
+            "targetRevision": rev,
+            "automated": is_auto,
+            "prune": is_prune,
+            "selfHeal": is_heal,
+            "serverSideApply": "ServerSideApply=true" in opts,
+            "governanceScore": score,
+        }
+
     def audit_argocd_governance(self) -> dict[str, Any]:
         """Audit Argo CD Application GitOps governance: automated sync, prune, selfHeal, ServerSideApply, and pinned targetRevision."""
         raw, err = self._fetch_k8s_raw("/apis/argoproj.io/v1alpha1/namespaces/infra/applications", reason="", error_key="error", summary={}, applications=[])
         if err is not None:
             return err
-        rows = []
-        auto_cnt = prune_cnt = heal_cnt = head_cnt = 0
-        for item in (raw.get("items") or []):
-            meta = item.get("metadata") or {}
-            spec = item.get("spec") or {}
-            sp = spec.get("syncPolicy") or {}
-            auto = sp.get("automated") or {}
-            is_auto = bool(sp.get("automated") is not None)
-            is_prune = bool(auto.get("prune"))
-            is_heal = bool(auto.get("selfHeal"))
-            src = spec.get("source") or ((spec.get("sources") or [{}])[0] if spec.get("sources") else {})
-            rev = str(src.get("targetRevision") or "HEAD")
-            if is_auto:
-                auto_cnt += 1
-            if is_prune:
-                prune_cnt += 1
-            if is_heal:
-                heal_cnt += 1
-            if rev.upper() == "HEAD":
-                head_cnt += 1
-            opts = [str(o) for o in (sp.get("syncOptions") or [])]
-            score = (40 if is_auto else 0) + (25 if is_prune else 0) + (25 if is_heal else 0) + (10 if rev.upper() != "HEAD" else 0)
-            rows.append({
-                "application": str(meta.get("name") or ""),
-                "project": str(spec.get("project") or "default"),
-                "targetRevision": rev,
-                "automated": is_auto,
-                "prune": is_prune,
-                "selfHeal": is_heal,
-                "serverSideApply": "ServerSideApply=true" in opts,
-                "governanceScore": score,
-            })
-        rows.sort(key=lambda x: (x["governanceScore"], x["application"]))
+        rows = sorted(
+            (self._summarize_argocd_gov_item(item) for item in (raw.get("items") or [])),
+            key=lambda x: (x["governanceScore"], x["application"]),
+        )
         tot = len(rows)
         return _ok_resp({
             "summary": {
                 "applicationsTotal": tot,
-                "automatedCount": auto_cnt,
-                "pruneEnabledCount": prune_cnt,
-                "selfHealEnabledCount": heal_cnt,
-                "floatingHeadCount": head_cnt,
+                "automatedCount": sum(1 for r in rows if r["automated"]),
+                "pruneEnabledCount": sum(1 for r in rows if r["prune"]),
+                "selfHealEnabledCount": sum(1 for r in rows if r["selfHeal"]),
+                "floatingHeadCount": sum(1 for r in rows if r["targetRevision"].upper() == "HEAD"),
                 "avgGovernanceScore": round(sum(r["governanceScore"] for r in rows) / tot, 1) if tot else 100.0,
             },
             "applications": rows,
