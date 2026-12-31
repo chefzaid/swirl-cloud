@@ -188,6 +188,8 @@ def prom_rows_map(
     as_int: bool = False,
     round_int: bool = False,
     non_empty: bool = False,
+    default_label: str = "",
+    min_val: float | None = None,
 ) -> dict[Any, Any]:
     """Map Prometheus instant-vector rows by metric[label] (or tuple of labels) with optional scaling/rounding."""
     out: dict[Any, Any] = {}
@@ -195,15 +197,17 @@ def prom_rows_map(
     for row in (rows or []):
         metric = row.get("metric") or {}
         if multi:
-            key: Any = tuple(str(metric.get(lb) or "") for lb in label)
+            key: Any = tuple(str(metric.get(lb) or default_label) for lb in label)
             if non_empty and not all(key):
                 continue
         else:
             raw_key = metric.get(label)
             if non_empty and not raw_key:
                 continue
-            key = str(raw_key or "")
+            key = str(raw_key or default_label)
         val = prom_val(row)
+        if min_val is not None and val < min_val:
+            val = min_val
         if scale != 1.0:
             val *= scale
         if div != 1.0:
@@ -304,6 +308,8 @@ class RouteContext:
         as_int: bool = False,
         round_int: bool = False,
         non_empty: bool = False,
+        default_label: str = "",
+        min_val: float | None = None,
     ) -> dict[Any, Any]:
         """Query an instant PromQL vector and map metric[label] -> scaled/rounded/int value."""
         return prom_rows_map(
@@ -315,6 +321,8 @@ class RouteContext:
             as_int=as_int,
             round_int=round_int,
             non_empty=non_empty,
+            default_label=default_label,
+            min_val=min_val,
         )
 
     def k8s_call(
