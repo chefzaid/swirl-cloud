@@ -1533,11 +1533,7 @@ def _prom_cluster_controlplane(ctx, parsed):
     dns_hit = _pc("sum(rate(coredns_cache_hits_total[5m])) / (sum(rate(coredns_cache_hits_total[5m])) + sum(rate(coredns_cache_misses_total[5m]))) * 100")
     dns_entries = _pc("sum(coredns_cache_entries)")
     dns_p95_ms = _pc("histogram_quantile(0.95, sum by (le) (rate(coredns_dns_request_duration_seconds_bucket[5m]))) * 1000")
-    rcodes = {}
-    for r in (ctx.query_prom_instant("sum by (rcode) (increase(coredns_dns_responses_total[1h]))") or []):
-        rc = str((r.get("metric") or {}).get("rcode") or "")
-        if rc:
-            rcodes[rc] = int(round(prom_val(r)))
+    rcodes = ctx.prom_label_map("sum by (rcode) (increase(coredns_dns_responses_total[1h]))", "rcode", as_int=True, round_int=True, non_empty=True)
 
     api_rps = _pc("sum(rate(apiserver_request_total[5m]))")
     api_5xx = _pc('sum(rate(apiserver_request_total{code=~"5.."}[5m]))')
