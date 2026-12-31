@@ -700,6 +700,36 @@ class LiveGitLabClient:
             "projects": out,
         }
 
+    def _inspect_project_branches(
+        self, pid: Any, def_branch: str, now_dt: dt.datetime, stale_days: int
+    ) -> tuple[int, int, int, bool, list[str]]:
+        br_total = stale_cnt = merged_cnt = 0
+        def_protected = False
+        stale_names: list[str] = []
+        try:
+            branches = self._api("GET", f"/projects/{pid}/repository/branches?per_page=50") or []
+            br_total = len(branches)
+            for b in branches:
+                bname = str(b.get("name") or "")
+                if bname == def_branch:
+                    def_protected = bool(b.get("protected"))
+                    continue
+                if b.get("merged"):
+                    merged_cnt += 1
+                c_date = str((b.get("commit") or {}).get("committed_date") or "")
+                if c_date:
+                    try:
+                        age_d = (now_dt - dt.datetime.fromisoformat(c_date.replace("Z", "+00:00"))).total_seconds() / 86400.0
+                        if age_d >= float(stale_days):
+                            stale_cnt += 1
+                            if len(stale_names) < 5:
+                                stale_names.append(bname)
+                    except ValueError:
+                        pass
+        except LiveGitLabError:
+            pass
+        return br_total, stale_cnt, merged_cnt, def_protected, stale_names
+
     def audit_branch_hygiene(self, *, max_projects: int = 10, stale_days: int = 30) -> dict[str, Any]:
         """Audit Git branch hygiene across sovereign GitLab projects: default-branch protection, stale branches (>30d), and merged-unpruned branches."""
         if not self.available:
@@ -713,31 +743,9 @@ class LiveGitLabClient:
             if not pid:
                 continue
             def_branch = str(p.get("defaultBranch") or "main")
-            br_total = stale_cnt = merged_cnt = 0
-            def_protected = False
-            stale_names: list[str] = []
-            try:
-                branches = self._api("GET", f"/projects/{pid}/repository/branches?per_page=50") or []
-                br_total = len(branches)
-                for b in branches:
-                    bname = str(b.get("name") or "")
-                    if bname == def_branch:
-                        def_protected = bool(b.get("protected"))
-                        continue
-                    if b.get("merged"):
-                        merged_cnt += 1
-                    c_date = str((b.get("commit") or {}).get("committed_date") or "")
-                    if c_date:
-                        try:
-                            age_d = (now_dt - dt.datetime.fromisoformat(c_date.replace("Z", "+00:00"))).total_seconds() / 86400.0
-                            if age_d >= float(stale_days):
-                                stale_cnt += 1
-                                if len(stale_names) < 5:
-                                    stale_names.append(bname)
-                        except ValueError:
-                            pass
-            except LiveGitLabError:
-                pass
+            br_total, stale_cnt, merged_cnt, def_protected, stale_names = self._inspect_project_branches(
+                pid, def_branch, now_dt, stale_days
+            )
             tot_branches += br_total
             tot_stale += stale_cnt
             tot_merged += merged_cnt
