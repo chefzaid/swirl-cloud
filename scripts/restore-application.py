@@ -41,35 +41,31 @@ def validate_slug(value: str, pattern: re.Pattern, label: str) -> str:
     return v
 
 
-def discover_application_assets(app: str, *, namespace: str | None = None, runner=subprocess.run) -> dict:
-    """Discover namespaces, Argo CD Applications, and bound PVCs belonging to an application."""
-    if namespace:
-        ns_valid = validate_slug(namespace, NS_RE, "namespace")
-        if ns_valid in RESERVED_PLATFORM_NAMESPACES:
-            raise ValueError(f"Reserved platform namespace {ns_valid!r} cannot be targeted by application restore")
-        ns_list = [ns_valid]
-    else:
-        ns_list = ["apps", "apps-int", "apps-uat"]
+def _discover_argocd_apps(
+    app: str, *, namespace: str | None, ns_valid: str | None, ns_list: list[str], runner
+) -> list[str]:
     argocd_apps: list[str] = []
-    pvcs: list[str] = []
-
     res_argo = runner(
         ["kubectl", "--request-timeout=30s", "-n", "infra", "get", "applications.argoproj.io", "-o", "json"],
         capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
     )
-    if res_argo.returncode == 0 and res_argo.stdout.strip():
-        for item in json.loads(res_argo.stdout).get("items") or []:
-            nm = (item.get("metadata") or {}).get("name", "")
-            if nm == app or nm.startswith(f"{app}-"):
-                dest_ns = ((item.get("spec") or {}).get("destination") or {}).get("namespace", "")
-                if dest_ns in RESERVED_PLATFORM_NAMESPACES:
-                    continue
-                if namespace and dest_ns != ns_valid:
-                    continue
-                argocd_apps.append(nm)
-                if not namespace and dest_ns and NS_RE.fullmatch(dest_ns) and dest_ns not in ns_list:
-                    ns_list.append(dest_ns)
+    if res_argo.returncode != 0 or not res_argo.stdout.strip():
+        return argocd_apps
+    for item in json.loads(res_argo.stdout).get("items") or []:
+        nm = (item.get("metadata") or {}).get("name", "")
+        if nm != app and not nm.startswith(f"{app}-"):
+            continue
+        dest_ns = ((item.get("spec") or {}).get("destination") or {}).get("namespace", "")
+        if dest_ns in RESERVED_PLATFORM_NAMESPACES or (namespace and dest_ns != ns_valid):
+            continue
+        argocd_apps.append(nm)
+        if not namespace and dest_ns and NS_RE.fullmatch(dest_ns) and dest_ns not in ns_list:
+            ns_list.append(dest_ns)
+    return argocd_apps
 
+
+def _discover_bound_pvcs(app: str, ns_list: list[str], runner) -> list[str]:
+    pvcs: list[str] = []
     for ns in ns_list:
         res_pvc = runner(
             ["kubectl", "--request-timeout=30s", "-n", ns, "get", "pvc", "-o", "json"],
@@ -89,6 +85,21 @@ def discover_application_assets(app: str, *, namespace: str | None = None, runne
                 or pvc_name.startswith(f"{app}-")
             ) and (item.get("status") or {}).get("phase") == "Bound":
                 pvcs.append(f"{ns}/{pvc_name}")
+    return pvcs
+
+
+def discover_application_assets(app: str, *, namespace: str | None = None, runner=subprocess.run) -> dict:
+    """Discover namespaces, Argo CD Applications, and bound PVCs belonging to an application."""
+    ns_valid: str | None = None
+    if namespace:
+        ns_valid = validate_slug(namespace, NS_RE, "namespace")
+        if ns_valid in RESERVED_PLATFORM_NAMESPACES:
+            raise ValueError(f"Reserved platform namespace {ns_valid!r} cannot be targeted by application restore")
+        ns_list = [ns_valid]
+    else:
+        ns_list = ["apps", "apps-int", "apps-uat"]
+    argocd_apps = _discover_argocd_apps(app, namespace=namespace, ns_valid=ns_valid, ns_list=ns_list, runner=runner)
+    pvcs = _discover_bound_pvcs(app, ns_list, runner)
 
     return {
         "application": app,
