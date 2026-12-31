@@ -61,6 +61,44 @@ def _validate_cpu_fields(entry, label):
         _require(ratio >= 1.0, f"{label}: shared CPU sizes must have overcommitRatio >= 1.0")
 
 
+def _validate_postgres_size(entry, label):
+    _validate_cpu_fields(entry, label)
+    instances = _positive_int(entry, "instances", label)
+    ha = entry.get("ha")
+    _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
+    _require(isinstance(entry.get("pitr"), bool), f"{label}: pitr must be a boolean")
+    if ha:
+        _require(instances >= 2, f"{label}: ha=true requires instances >= 2")
+    _positive_int(entry, "maxConnections", label)
+    return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "storageGiB", label), instances)
+
+
+def _validate_kubernetes_size(entry, label):
+    _validate_cpu_fields(entry, label)
+    _require(entry.get("controlPlaneMode") in ("kamaji", "vm"), f"{label}: controlPlaneMode must be 'kamaji' or 'vm'")
+    nodes = _positive_int(entry, "workerNodes", label)
+    wvcpu = _positive_int(entry, "workerVcpu", label)
+    wmem = _positive_int(entry, "workerMemoryMiB", label)
+    _positive_int(entry, "workerDiskGiB", label)
+    return (nodes * wvcpu, nodes * wmem)
+
+
+def _validate_data_service_size(category, entry, label):
+    _validate_cpu_fields(entry, label)
+    instances = _positive_int(entry, "instances", label)
+    if category == "valkey":
+        ha = entry.get("ha")
+        _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
+        if ha:
+            _require(instances >= 3, f"{label}: ha=true requires instances >= 3")
+    return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "storageGiB", label), instances)
+
+
+_DATA_SERVICE_SIZE_CATEGORIES = frozenset({
+    "valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb",
+})
+
+
 def _validate_size_entry_capacity(category, entry, label):
     if category == "vm":
         _validate_cpu_fields(entry, label)
@@ -71,23 +109,9 @@ def _validate_size_entry_capacity(category, entry, label):
         _positive_int(entry, "replicas", label)
         return (_positive_int(entry, "sizeGiB", label), _positive_int(entry, "iopsLimit", label))
     if category == "postgres":
-        _validate_cpu_fields(entry, label)
-        instances = _positive_int(entry, "instances", label)
-        ha = entry.get("ha")
-        _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
-        _require(isinstance(entry.get("pitr"), bool), f"{label}: pitr must be a boolean")
-        if ha:
-            _require(instances >= 2, f"{label}: ha=true requires instances >= 2")
-        _positive_int(entry, "maxConnections", label)
-        return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "storageGiB", label), instances)
+        return _validate_postgres_size(entry, label)
     if category == "kubernetes":
-        _validate_cpu_fields(entry, label)
-        _require(entry.get("controlPlaneMode") in ("kamaji", "vm"), f"{label}: controlPlaneMode must be 'kamaji' or 'vm'")
-        nodes = _positive_int(entry, "workerNodes", label)
-        wvcpu = _positive_int(entry, "workerVcpu", label)
-        wmem = _positive_int(entry, "workerMemoryMiB", label)
-        _positive_int(entry, "workerDiskGiB", label)
-        return (nodes * wvcpu, nodes * wmem)
+        return _validate_kubernetes_size(entry, label)
     if category == "bucket":
         _require(isinstance(entry.get("versioning"), bool), f"{label}: versioning must be a boolean")
         return (_positive_int(entry, "quotaGiB", label), _positive_int(entry, "transferTiB", label))
@@ -100,15 +124,8 @@ def _validate_size_entry_capacity(category, entry, label):
         ver = entry.get("version")
         _require(ver in (4, 6), f"{label}: version must be 4 or 6")
         return (ver,)
-    if category in ("valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb"):
-        _validate_cpu_fields(entry, label)
-        instances = _positive_int(entry, "instances", label)
-        if category == "valkey":
-            ha = entry.get("ha")
-            _require(isinstance(ha, bool), f"{label}: ha must be a boolean")
-            if ha:
-                _require(instances >= 3, f"{label}: ha=true requires instances >= 3")
-        return (_positive_int(entry, "vcpu", label), _positive_int(entry, "memoryMiB", label), _positive_int(entry, "storageGiB", label), instances)
+    if category in _DATA_SERVICE_SIZE_CATEGORIES:
+        return _validate_data_service_size(category, entry, label)
     raise SizeCatalogueError(f"Unsupported category {category!r}")
 
 
