@@ -112,6 +112,18 @@ def _validate_airgap_mirror_uri(model_id, quantization, air_gapped, local_mirror
     return mirror_uri
 
 
+def _validate_model_vram(model_id: str, quantization: str, qcfg: dict, available_vram_gib) -> None:
+    if available_vram_gib is None:
+        return
+    if isinstance(available_vram_gib, bool) or not isinstance(available_vram_gib, int) or available_vram_gib < 0:
+        raise ModelPolicyError(f"Invalid available_vram_gib {available_vram_gib!r}")
+    if int(qcfg["vramGiB"]) > available_vram_gib:
+        raise ModelPolicyError(
+            f"Model {model_id!r} ({quantization}) requires {qcfg['vramGiB']} GiB VRAM "
+            f"but host offers {available_vram_gib} GiB"
+        )
+
+
 def _validate_airgap_model_request(
     model_id,
     *,
@@ -150,15 +162,7 @@ def _validate_airgap_model_request(
             f"choose from {sorted(model['quantizations'])}"
         )
     qcfg = model["quantizations"][quantization]
-    if available_vram_gib is not None:
-        if isinstance(available_vram_gib, bool) or not isinstance(available_vram_gib, int) or available_vram_gib < 0:
-            raise ModelPolicyError(f"Invalid available_vram_gib {available_vram_gib!r}")
-        if int(qcfg["vramGiB"]) > available_vram_gib:
-            raise ModelPolicyError(
-                f"Model {model_id!r} ({quantization}) requires {qcfg['vramGiB']} GiB VRAM "
-                f"but host offers {available_vram_gib} GiB"
-            )
-
+    _validate_model_vram(model_id, quantization, qcfg, available_vram_gib)
     mirror_uri = _validate_airgap_mirror_uri(model_id, quantization, air_gapped, local_mirror_s3_uri)
     return model, qcfg, mirror_uri
 
