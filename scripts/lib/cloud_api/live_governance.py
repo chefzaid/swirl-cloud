@@ -1728,10 +1728,7 @@ def _collect_hardware_posture(ctx, now_ts: float) -> dict:
         (r.get("metric") or {}).get("device", ""): prom_val(r) >= 1.0
         for r in (ctx.query_prom_instant("swirl_cloud_smart_healthy") or [])
     }
-    wear_map = {
-        (r.get("metric") or {}).get("device", ""): int(prom_val(r))
-        for r in (ctx.query_prom_instant("swirl_cloud_nvme_percentage_used") or [])
-    }
+    wear_map = ctx.prom_label_map("swirl_cloud_nvme_percentage_used", "device", as_int=True)
     nvme_devices = [
         {"device": dev, "smartHealthy": smart_map.get(dev, True), "wearPct": wear_map.get(dev)}
         for dev in sorted(set(smart_map) | set(wear_map))
@@ -1752,14 +1749,8 @@ def _collect_hardware_posture(ctx, now_ts: float) -> dict:
 
 
 def _collect_governance_duties(ctx, now_ts: float) -> list[dict]:
-    duty_done = {
-        (r.get("metric") or {}).get("duty", ""): prom_val(r)
-        for r in (ctx.query_prom_instant("swirl_cloud_duty_last_done_timestamp_seconds") or [])
-    }
-    duty_period = {
-        (r.get("metric") or {}).get("duty", ""): prom_val(r)
-        for r in (ctx.query_prom_instant("swirl_cloud_duty_period_seconds") or [])
-    }
+    duty_done = ctx.prom_label_map("swirl_cloud_duty_last_done_timestamp_seconds", "duty")
+    duty_period = ctx.prom_label_map("swirl_cloud_duty_period_seconds", "duty")
     duties = []
     for dname in sorted(set(duty_done) | set(duty_period)):
         last_ts = duty_done.get(dname, 0.0)
