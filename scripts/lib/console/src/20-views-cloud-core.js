@@ -43,7 +43,7 @@ async function openSovereigntyScorecardModal() {
     const pls = sc.pillars || [];
     const gCls = (sc.overallScore >= 90) ? "ok" : (sc.overallScore >= 80 ? "warn" : "err");
     holder.textContent = "";
-    holder.appendChild(el("div", { class: `callout ${gCls}`, style: "margin-bottom:12px", text: `Overall Sovereign Cloud Maturity: Grade ${sc.grade || "—"} (${sc.overallScore ?? 0}/100) · Measured live at ${formatDate(sc.generatedAt)}` }));
+    holder.appendChild(callout(`Overall Sovereign Cloud Maturity: Grade ${sc.grade || "—"} (${sc.overallScore ?? 0}/100) · Measured live at ${formatDate(sc.generatedAt)}`, gCls, "margin-bottom:12px"));
     holder.appendChild(buildTable(["Sovereignty & Ops Pillar", "Score", "Live Runtime Evidence"], pls.map((p) => {
       const pct = Math.max(0, Math.min(100, Math.round(Number(p.score || 0))));
       const col = pct >= 90 ? "var(--ok)" : (pct >= 75 ? "var(--warn)" : "var(--err)");
@@ -518,7 +518,7 @@ function _renderOverviewParityHub(container) {
         } catch (e) { toast(String(e.message || e), "err"); }
       }),
       btnSm("OpenTofu Provider HCL", () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", el("div", null,
-        el("div", { class: "callout ok", style: "margin-bottom:8px", text: "Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities." }),
+        callout("Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities.", "ok", "margin-bottom:8px"),
         codeBox(tofuSnippet),
       ), [
         btnSm("Copy HCL", () => copyText(tofuSnippet, "OpenTofu provider HCL"), "btn btn-sm btn-primary"),
@@ -1538,7 +1538,7 @@ async function renderRateCard(container) {
   };
   const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, submit);
 
-  container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : el("div", { class: "callout info", style: "margin-bottom:10px", text: "Read-only: only owners and administrators can change the rate card." }), el("div", { class: "check-row", style: "margin-bottom:12px" },
+  container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), el("div", { class: "check-row", style: "margin-bottom:12px" },
     el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
     el("span", { class: "card-sub", text: "Labels every price; amounts are not converted." }),
   ), el("h4", { style: "margin:6px 0", text: "Live metering unit rates" }), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));

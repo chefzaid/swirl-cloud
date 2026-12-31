@@ -951,7 +951,7 @@ function _openConfigMapAuditModal() {
         kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
       ));
       if (susp.length) {
-        cSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.` }));
+        cSlot.appendChild(callout(`Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.`, "warn", "margin-bottom:10px"));
         cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, cellMono(s.configMap), cellMono(s.key, true)])));
       }
       cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Largest ConfigMaps (vs 1,024 KiB etcd limit)" }));
@@ -1089,7 +1089,7 @@ function _openLiveConfigMapModal(cm, onChanged) {
   ]));
   openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, el("div", null,
     cmErr,
-    el("div", { class: "callout info", style: "margin-bottom:10px", text: "Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above)." }),
+    callout("Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above).", "info", "margin-bottom:10px"),
     el("div", { style: "max-height:200px;overflow:auto;margin-bottom:10px" }, previewTbl),
     formField("Key Name", keySel),
     formField("New Value", valIn),
@@ -1561,7 +1561,7 @@ function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
     btnSm(q.answer ? "Edit Answer" : "Answer", () => {
       const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
       ansIn.value = q.answer || "";
-      openModal("Answer Auditor Question", el("div", null, el("div", { class: "callout info", style: "margin-bottom:8px", text: `${q.asked_by}: ${q.question}` }), ansIn), [
+      openModal("Answer Auditor Question", el("div", null, callout(`${q.asked_by}: ${q.question}`, "info", "margin-bottom:8px"), ansIn), [
         btn(t("cancel"), closeModal),
         btn("Save Answer", async () => {
           try { await apiRequest("POST", `${orgBase}/qa/${encodeURIComponent(q.id)}/answer`, { answer: ansIn.value.trim() }); closeModal(); toast("Saved Auditor's Room answer", "ok"); onReload(); } catch (e) { toast(e.message, "err"); }
@@ -1602,7 +1602,7 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
         try {
           const tk = (await apiRequest("POST", `${orgBase}/tokens`, { label: aLblIn.value.trim(), auditor_email: aMailIn.value.trim(), ttl_days: Number(aTtlIn.value) || 14 })).token;
           openModal("Read-Only Auditor's Room Token (Shown Once)", el("div", null,
-            el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.` }),
+            callout(`Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.`, "ok", "margin-bottom:8px"),
             codeBox(`${window.location.origin}${tk.portal_path}`),
           ), [
             btnSm("Copy Portal URL", () => copyText(`${window.location.origin}${tk.portal_path}`, "Auditor Portal URL"), "btn btn-sm btn-primary"),
@@ -1662,7 +1662,7 @@ function _renderJmlLifecycleCard(slot) {
         const target = jmlEmailIn.value.trim();
         const confIn = el("input", { type: "text", placeholder: target });
         openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
-          el("div", { class: "callout err", style: "margin-bottom:10px", text: `This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.` }),
+          callout(`This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.`, "err", "margin-bottom:10px"),
           formField(`Type ${target} to confirm`, confIn),
         ), [
           btn(t("cancel"), closeModal),
@@ -1903,7 +1903,7 @@ function _renderDevTabExec(container, errSlot, outSlot) {
       try {
         const r = await apiRequest("POST", `${scopeBase()}/exec/jit-grant`, { grantee: granteeIn.value.trim(), reason: reasonIn.value.trim(), ttl_minutes: Number(jitTtlIn.value) || 60 });
         lastJitGrant = r.grant;
-        jitOut.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}` }));
+        jitOut.appendChild(callout(`Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}`, "ok", "margin-top:10px"));
         toast(`Issued prod JIT grant ${r.grant.grant_id}`, "ok");
       } catch (e) { jitOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
@@ -2039,7 +2039,7 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
       btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")),
       btnSm("+ Launch CI Runner", () => openCreateView("runner"), "btn btn-primary btn-sm"),
     )),
-    el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py)." }),
+    callout("Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py).", "ok", "margin-bottom:10px"),
     errSlot,
     formRow(formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn), el("div", { class: "field", style: "justify-content:flex-end" },
       btnSm("Resolve Runner Size & Arch", async () => {
@@ -2047,7 +2047,7 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
         outSlot.textContent = "";
         try {
           const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() });
-          outSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:10px", text: `Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM` }));
+          outSlot.appendChild(callout(`Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM`, "ok", "margin-top:10px"));
         } catch (e) { errSlot.appendChild(renderActionableError(e)); }
       }),
     )),
@@ -2205,7 +2205,7 @@ function _renderPartnerFleetCard(container) {
       try {
         const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
         openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, el("div", null,
-          el("div", { class: "callout ok", style: "margin-bottom:8px", text: "HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256." }),
+          callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"),
           codeBox(JSON.stringify(enr, null, 2)),
         ), [
           btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"),

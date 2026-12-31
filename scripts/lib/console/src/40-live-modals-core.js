@@ -572,11 +572,11 @@ function openLiveRolloutWatchModal(namespace, deployment) {
 function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {
   if (!df) return;
   if (!df.found) {
-    holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Deployment "${deployment}" not found in ${df.compareNamespace} (${df.error || "missing"}).` }));
+    holder.appendChild(callout(`Deployment "${deployment}" not found in ${df.compareNamespace} (${df.error || "missing"}).`, "warn", "margin-bottom:12px"));
     return;
   }
   if (df.inParity) {
-    holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: `100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!` }));
+    holder.appendChild(callout(`100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!`, "ok", "margin-bottom:12px"));
     return;
   }
   holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px" },
@@ -832,7 +832,7 @@ function openRoutingOrphansModal() {
         cellPill(b.issue, "err"),
       ])));
     } else {
-      slot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: `100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.` }));
+      slot.appendChild(callout(`100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.`, "ok", "margin-bottom:10px"));
     }
     if (empty.length) {
       slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: `Zero-Endpoint Services (${empty.length})` }));

@@ -1447,7 +1447,7 @@ function _renderRouteTraceBlastRadiusSlot(namespace, serviceName) {
       const br = await apiGet(`/v1/live/topology/blast-radius?namespace=${encodeURIComponent(namespace)}&service=${encodeURIComponent(serviceName || "")}`);
       const smB = br.summary || {};
       brSlot.textContent = "";
-      brSlot.appendChild(el("div", { class: `callout ${br.blastTier === "critical-edge" || br.blastTier === "critical-platform" ? "warn" : "info"}`, text: `Blast Tier: ${br.blastTier} · ${smB.exposedHostsCount || 0} public host(s) · ${smB.workloadsCount || 0} workload(s) · ${smB.pvcsCount || 0} PVC(s) · Argo CD: ${(br.argocdApplications || []).join(", ") || "none"}` }));
+      brSlot.appendChild(callout(`Blast Tier: ${br.blastTier} · ${smB.exposedHostsCount || 0} public host(s) · ${smB.workloadsCount || 0} workload(s) · ${smB.pvcsCount || 0} PVC(s) · Argo CD: ${(br.argocdApplications || []).join(", ") || "none"}`, br.blastTier === "critical-edge" || br.blastTier === "critical-platform" ? "warn" : "info"));
     } catch (e) {
       brSlot.textContent = "";
       brSlot.appendChild(renderActionableError(e));
@@ -1501,7 +1501,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
 function _renderTriageFindingsSection(holder, tr) {
   const rows = tr.findings || [];
   if (!rows.length) {
-    holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
+    holder.appendChild(callout("Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates.", "ok", "margin-bottom:12px"));
     return;
   }
   holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
@@ -1653,7 +1653,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
     kpiCard("Operation Phase", d.operationPhase || "—", formatDate(d.finishedAt)),
   ));
   if (d.operationMessage) {
-    holder.appendChild(el("div", { class: "callout info", style: "margin-bottom:10px", text: d.operationMessage }));
+    holder.appendChild(callout(d.operationMessage, "info", "margin-bottom:10px"));
   }
   if (conditions.length) {
     holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px" },

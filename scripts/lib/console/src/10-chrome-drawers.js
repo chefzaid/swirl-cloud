@@ -1339,7 +1339,7 @@ function _buildResourceDrawerActions(res, errSlot) {
       try {
         const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
         openModal(`VM Instance Metadata (IMDS) — ${res.name}`, el("div", null,
-          el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false` }),
+          callout(`Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false`, "ok", "margin-bottom:8px"),
           renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
         ), [btnSm("Copy JSON", () => copyText(doc.json || "", "IMDS metadata"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
@@ -1372,7 +1372,7 @@ function _buildResourceDrawerActions(res, errSlot) {
       try {
         const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
         openModal(`Tenant Cluster Add-ons — ${res.name}`, el("div", null,
-          el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.` }),
+          callout(`Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.`, "ok", "margin-bottom:8px"),
           el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
           el("pre", { class: "code-box", style: "max-height:320px;overflow:auto", text: ad.yaml || "" }),
         ), [

@@ -763,8 +763,10 @@ function btnSm(text, onclick, cls = "btn btn-sm") {
   return btn(text, onclick, cls);
 }
 
-function callout(text, tone = "info") {
-  return el("div", { class: `callout ${tone}`, text: String(text ?? "") });
+function callout(text, tone = "info", style = "") {
+  const attrs = { class: `callout ${tone}`, text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("div", attrs);
 }
 
 function cardHeader(title, sub, ...actions) {

@@ -767,7 +767,7 @@ function _openArgocdDriftModal() {
 
 function _openArgocdBatchSyncModal(outOfSyncApps) {
   const body = el("div", null,
-    el("div", { class: "callout warn", style: "margin-bottom:10px", text: `This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.` }),
+    callout(`This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.`, "warn", "margin-bottom:10px"),
     buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
       cellStrong(a.name),
       cellPill(a.syncStatus, "warn"),
@@ -790,7 +790,7 @@ function _openArgocdBatchSyncModal(outOfSyncApps) {
 
 function _openArgocdRollbackModal(app) {
   const body = el("div", null,
-    el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Select a verified prior revision from Argo CD deployment history for ${app.name}.` }),
+    callout(`Select a verified prior revision from Argo CD deployment history for ${app.name}.`, "warn", "margin-bottom:10px"),
     buildTable(["#", "Revision", "Deployed At", "Action"], app.history.map((h) => [
       String(h.id),
       cellMono(h.revision),
@@ -900,7 +900,7 @@ async function renderLiveTabDbAccess(slot, ctx) {
             try {
               const cred = await apiRequest("POST", "/v1/live/db-access/issue", { role: r.role });
               openModal(`Short-Lived PostgreSQL Credentials (Shown Once) — ${cred.database}`, el("div", null,
-                el("div", { class: "callout ok", style: "margin-bottom:10px", text: `Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}` }),
+                callout(`Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}`, "ok", "margin-bottom:10px"),
                 codeBox(`Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)`),
               ), [
                 btnSm("Copy Password", () => copyText(cred.password, "PostgreSQL password"), "btn btn-sm btn-primary"),
@@ -1130,7 +1130,7 @@ async function _openPvcRestoreSandboxModal(p) {
     const hist = await apiGet(`/live/backups/history?volume=${encodeURIComponent(p.volumeName)}`);
     const bks = hist.backups || [];
     openModal(`Restore Off-Site Backup to Sandbox PVC — ${p.namespace}/${p.name}`, bks.length ? el("div", null,
-      el("div", { class: "callout info", style: "margin-bottom:10px", text: "Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched." }),
+      callout("Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched.", "info", "margin-bottom:10px"),
       buildTable(["Backup", "Created At", "Size", "Action"], bks.map((bk) => [
         cellMono(bk.name),
         formatDate(bk.createdAt),
@@ -1219,7 +1219,7 @@ async function _openLiveDrainReadinessModal() {
     const sm = dr.summary || {};
     const vCls = dr.verdict === "ready-for-rolling-drain" ? "ok" : (dr.verdict === "blocked-by-freeze" ? "err" : "warn");
     holder.textContent = "";
-    holder.appendChild(el("div", { class: `callout ${vCls}`, style: "margin-bottom:12px", text: `Verdict: ${dr.verdict} · ${sm.nodesTotal || 0} node(s) · ${sm.singleReplicaDeployments || 0} single-replica Deployments · ${sm.statefulSetsActive || 0} StatefulSets · ${sm.pdbBlockers || 0} PDB blockers · ${sm.activeFreezes || 0} active freezes` }));
+    holder.appendChild(callout(`Verdict: ${dr.verdict} · ${sm.nodesTotal || 0} node(s) · ${sm.singleReplicaDeployments || 0} single-replica Deployments · ${sm.statefulSetsActive || 0} StatefulSets · ${sm.pdbBlockers || 0} PDB blockers · ${sm.activeFreezes || 0} active freezes`, vCls, "margin-bottom:12px"));
     holder.appendChild(kpiRow(
       kpiCard("Single-Replica Deps", String(sm.singleReplicaDeployments || 0), `${sm.multiReplicaDeployments || 0} HA (>=2 rep)`),
       kpiCard("Active StatefulSets", String(sm.statefulSetsActive || 0), `${sm.attachedPvcs || 0} PVCs`),
@@ -1426,7 +1426,7 @@ function _openPdbCoverageAuditModal() {
         pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Multi-Replica Workloads Missing a PDB" }));
         pSlot.appendChild(buildTable(["Namespace", "Kind", "Name", "Replicas"], uncov.map((w) => [w.namespace, w.kind, cellMono(w.name, true), String(w.replicas)])));
       } else {
-        pSlot.appendChild(el("div", { class: "callout ok", style: "margin-top:8px", text: "All multi-replica Deployments and StatefulSets have PodDisruptionBudget protection." }));
+        pSlot.appendChild(callout("All multi-replica Deployments and StatefulSets have PodDisruptionBudget protection.", "ok", "margin-top:8px"));
       }
     },
   );

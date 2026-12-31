@@ -31,7 +31,7 @@ function _openNonProdSleepWakeModal() {
   const errEl = el("div");
   openModal("Non-Production Environment Sleep / Wake", el("div", null,
     errEl,
-    el("div", { class: "callout info", style: "margin-bottom:10px", text: "Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected." }),
+    callout("Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected.", "info", "margin-bottom:10px"),
     formRow(formField("Target Non-Prod Namespace", nsSel), formField("Power Action", actSel)),
   ), [
     btn(t("cancel"), closeModal),
@@ -449,7 +449,7 @@ function _buildLiveDeploymentRow(d) {
     actions.appendChild(btnSm("Scale…", () => {
       const repIn = el("input", { type: "number", min: "0", max: "5", value: String(d.replicas || 1) });
       openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
-        el("div", { class: "callout info", style: "margin-bottom:10px", text: `Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.` }),
+        callout(`Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.`, "info", "margin-bottom:10px"),
         formField("Target Replicas (0 = sleep, 1..5 = active)", repIn),
       ), [
         btn(t("cancel"), closeModal),
@@ -628,7 +628,7 @@ async function _openCronjobsScheduleOverlapModal() {
       kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions"),
     ));
     if (ovs.length) {
-      sSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}` }));
+      sSlot.appendChild(callout(`Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}`, "warn", "margin-bottom:10px"));
     }
     sSlot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Concurrency", "History (OK/Fail)", "State"], rows.map((c) => [
       cellMonoMd(`${c.namespace}/${c.name}`, true),
@@ -702,7 +702,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
   ));
   const badCjs = (cjHealth && cjHealth.items || []).filter((x) => x.slaStatus === "failed" || x.slaStatus === "stale");
   if (badCjs.length) {
-    slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}` }));
+    slot.appendChild(callout(`CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}`, "warn", "margin-bottom:12px"));
   }
   const cjNsSet = Array.from(new Set(cjs.map((c) => c.namespace).filter(Boolean))).sort();
   const cjNsSel = el("select", { style: "max-width:165px" },
@@ -1080,7 +1080,7 @@ function _renderRoutingNetpolSummaryCard(slot, npSum, nps) {
 function _openTlsGradeDetailModal(host, g) {
   const hdrs = g.headers || [];
   const body = el("div", null,
-    el("div", { class: `callout ${g.available ? (g.grade === "A+" || g.grade === "A" ? "ok" : "warn") : "err"}`, style: "margin-bottom:10px", text: g.available ? `Grade ${g.grade} (${g.scorePct ?? 0}%) · HTTP ${g.httpStatus} · ${g.tlsVersion || "TLS"} (${g.tlsCipher || "—"}) · ${g.latencyMs}ms · via ${g.via || "direct"}` : `Probe error: ${g.error || "unreachable"}` }),
+    callout(g.available ? `Grade ${g.grade} (${g.scorePct ?? 0}%) · HTTP ${g.httpStatus} · ${g.tlsVersion || "TLS"} (${g.tlsCipher || "—"}) · ${g.latencyMs}ms · via ${g.via || "direct"}` : `Probe error: ${g.error || "unreachable"}`, g.available ? (g.grade === "A+" || g.grade === "A" ? "ok" : "warn") : "err", "margin-bottom:10px"),
     hdrs.length ? buildTable(["Security Header", "Status", "Value"], hdrs.map((h) => [
       cellMono(h.header, true),
       cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
@@ -1117,7 +1117,7 @@ async function _openServiceMeshAuditModal() {
         cellPill(d.reason, "err"),
       ])));
     } else {
-      holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods." }));
+      holder.appendChild(callout("Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods.", "ok", "margin-bottom:10px"));
     }
     if ((sa.exposedServices || []).length) {
       holder.appendChild(el("h4", { style: "margin:10px 0 6px", text: `Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})` }));
@@ -1888,7 +1888,7 @@ async function renderLiveTabAlerts(slot, ctx) {
   ]);
   if (silAud && silAud.available && silAud.summary && ((silAud.summary.longLivedOver7d || 0) > 0 || (silAud.summary.suppressedAlertsCount || 0) > 0)) {
     const sas = silAud.summary;
-    slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Alertmanager Silence Hygiene: ${sas.longLivedOver7d || 0} long-lived silence(s) (>7d remaining) · ${sas.suppressedAlertsCount || 0} firing alert(s) currently suppressed by active silences.` }));
+    slot.appendChild(callout(`Alertmanager Silence Hygiene: ${sas.longLivedOver7d || 0} long-lived silence(s) (>7d remaining) · ${sas.suppressedAlertsCount || 0} firing alert(s) currently suppressed by active silences.`, "warn", "margin-bottom:12px"));
   }
   if (!al.available) {
     slot.appendChild(cardBox(callout(`Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}`)));
