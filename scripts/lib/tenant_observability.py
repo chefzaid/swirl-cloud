@@ -56,6 +56,22 @@ def tenant_namespace(org: str, project: str) -> str:
     return f"tenant-{org}-{project}"
 
 
+def _reject_unscoped_promql_metrics(clean: str) -> None:
+    stripped = BRACE_BLOCK_RE.sub("{}", clean)
+    if "{" in stripped.replace("{}", "") or "}" in stripped.replace("{}", ""):
+        raise TenantObservabilityError("Tenant PromQL expression contains unbalanced or nested selector braces")
+    scrubbed = LABEL_CLAUSE_RE.sub(" ", STRING_LITERAL_RE.sub(" ", stripped))
+    for m in IDENT_TOKEN_RE.finditer(scrubbed):
+        ident = m.group(1)
+        if ident.lower() in PROMQL_KEYWORDS:
+            continue
+        if scrubbed[m.end():].lstrip().startswith(("{", "(")):
+            continue
+        raise TenantObservabilityError(
+            f"Tenant PromQL expression contains unscoped metric reference {ident!r}"
+        )
+
+
 def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
     """Ensure a PromQL expression is strictly pinned to expected_namespace."""
     if not isinstance(expr, str) or not expr.strip():
@@ -77,7 +93,6 @@ def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
         raise TenantObservabilityError(
             f"Tenant PromQL expression references foreign namespace(s): {', '.join(sorted(set(foreign)))}"
         )
-    # Every vector selector {...} in the expression must independently pin namespace="<expected_namespace>"
     blocks = BRACE_BLOCK_RE.findall(clean)
     if not blocks:
         raise TenantObservabilityError(
@@ -89,22 +104,7 @@ def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
             raise TenantObservabilityError(
                 f'Every selector block must explicitly pin namespace="{expected_namespace}"'
             )
-    # Reject bare unscoped metric references anywhere in the expression (including inside functions,
-    # range selectors, or comparisons such as count(kube_secret_info) or up{...} > kube_node_info).
-    stripped = BRACE_BLOCK_RE.sub("{}", clean)
-    if "{" in stripped.replace("{}", "") or "}" in stripped.replace("{}", ""):
-        raise TenantObservabilityError("Tenant PromQL expression contains unbalanced or nested selector braces")
-    scrubbed = LABEL_CLAUSE_RE.sub(" ", STRING_LITERAL_RE.sub(" ", stripped))
-    for m in IDENT_TOKEN_RE.finditer(scrubbed):
-        ident = m.group(1)
-        if ident.lower() in PROMQL_KEYWORDS:
-            continue
-        rest = scrubbed[m.end():].lstrip()
-        if rest.startswith(("{", "(")):
-            continue
-        raise TenantObservabilityError(
-            f"Tenant PromQL expression contains unscoped metric reference {ident!r}"
-        )
+    _reject_unscoped_promql_metrics(clean)
     return clean
 
 
