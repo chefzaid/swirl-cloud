@@ -167,7 +167,7 @@ def swap_volume_in_place(namespace, name, old_volume, restored, restored_volume,
     return workloads
 
 
-def main(argv=None):
+def _parse_restore_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("claim", help="NAMESPACE/CLAIM")
     parser.add_argument("--list", action="store_true", help="list the backups and change nothing")
@@ -183,6 +183,11 @@ def main(argv=None):
         raise SystemExit("--timeout must be a positive number of seconds.")
     if args.in_place and args.confirm != args.claim:
         raise SystemExit(f"--in-place requires --confirm {args.claim} to prevent accidental live overwrites.")
+    return args, namespace, name
+
+
+def main(argv=None):
+    args, namespace, name = _parse_restore_args(argv)
     claim = kubectl_json("get", "pvc", name, "-n", namespace, check=False)
     if not claim or not claim["spec"].get("volumeName"):
         raise SystemExit(f"No bound claim {namespace}/{name}.")
