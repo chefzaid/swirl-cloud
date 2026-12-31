@@ -249,6 +249,22 @@ def parse_render(src_dir):
     }
 
 
+def _extract_compose_env_and_port(app_svc: dict) -> tuple[dict, list[str], int]:
+    env_block = app_svc.get("environment") or {}
+    if isinstance(env_block, list):
+        env_dict = dict(str(item).split("=", 1) for item in env_block if "=" in str(item))
+    else:
+        env_dict = dict(env_block)
+    safe_env, secret_keys = _split_env(env_dict)
+    port = 8080
+    for p in app_svc.get("ports") or []:
+        cand = _parse_port(str(p).split(":")[-1], default=0)
+        if 1024 <= cand <= 65535:
+            port = cand
+            break
+    return safe_env, secret_keys, port
+
+
 def parse_compose(src_dir):
     root = Path(src_dir)
     cfile = root / "docker-compose.yml" if (root / "docker-compose.yml").exists() else root / "compose.yaml"
@@ -269,23 +285,7 @@ def parse_compose(src_dir):
 
     if app_svc is None:
         raise ImportErrorBase("Compose file has no application service")
-    env_block = app_svc.get("environment") or {}
-    if isinstance(env_block, list):
-        env_dict = {}
-        for item in env_block:
-            if "=" in str(item):
-                k, v = str(item).split("=", 1)
-                env_dict[k] = v
-    else:
-        env_dict = dict(env_block)
-    safe_env, secret_keys = _split_env(env_dict)
-    port = 8080
-    for p in app_svc.get("ports") or []:
-        parts = str(p).split(":")
-        cand = _parse_port(parts[-1], default=0)
-        if 1024 <= cand <= 65535:
-            port = cand
-            break
+    safe_env, secret_keys, port = _extract_compose_env_and_port(app_svc)
     raw_image = str(app_svc.get("image") or f"registry.internal/imported/{app_name}:1.0.0")
     if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
         raw_image = raw_image.split(":")[0] + ":1.0.0"
