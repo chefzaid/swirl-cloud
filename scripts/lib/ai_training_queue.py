@@ -78,6 +78,49 @@ def ensure_training_schema(plane: cp.CloudControlPlane) -> None:
     plane.conn.executescript(TRAINING_SCHEMA_SQL)
 
 
+def _validate_training_submission(
+    plane: cp.CloudControlPlane,
+    org_id: str,
+    project_id: str,
+    name: str,
+    base_model: str,
+    image: str,
+    dataset_uri: str,
+    gpus: int,
+    max_hours: float,
+    submitted_by: str,
+    commercial_project: bool,
+    models_path,
+) -> None:
+    for field, val in (("org_id", org_id), ("project_id", project_id), ("name", name)):
+        if not isinstance(val, str) or not _DNS_LABEL_RE.fullmatch(val):
+            raise TrainingQueueError(f"Invalid {field} {val!r}: must be a DNS-1123 label")
+    if not isinstance(image, str) or not image.strip() or any(ch.isspace() or ord(ch) < 32 for ch in image):
+        raise TrainingQueueError(f"Invalid training container image {image!r}")
+    if not isinstance(commercial_project, bool):
+        raise TrainingQueueError("commercial_project must be a boolean")
+    if not isinstance(submitted_by, str) or not submitted_by.strip():
+        raise TrainingQueueError("submitted_by must be non-empty")
+    if (
+        isinstance(gpus, bool) or not isinstance(gpus, int) or isinstance(max_hours, bool)
+        or not isinstance(max_hours, (int, float)) or not math.isfinite(float(max_hours))
+        or gpus < 1 or float(max_hours) <= 0
+    ):
+        raise TrainingQueueError("gpus must be an integer >= 1 and max_hours must be finite and > 0")
+    _validate_s3_uri(dataset_uri, "dataset_uri")
+    catalogue = amc.load_and_validate_models(models_path)
+    model_entry = catalogue.get(base_model) if isinstance(catalogue, dict) else None
+    if model_entry is None:
+        raise TrainingQueueError(f"Base model {base_model!r} is not in the approved AI model catalogue")
+    if commercial_project and not model_entry["commercialUseAllowed"]:
+        raise TrainingQueueError(
+            f"Base model {base_model!r} ({model_entry['licence']}) is non-commercial and refused in a commercial project"
+        )
+    gpu_limit = int(plane.get_quota(org_id, project_id)["limits"].get("gpus", 0))
+    if gpus > gpu_limit:
+        raise cp.QuotaExceededError(f"Requested {gpus} GPUs exceeds project GPU quota ({gpu_limit})")
+
+
 def submit_training_job(
     plane: cp.CloudControlPlane,
     *,
@@ -97,45 +140,10 @@ def submit_training_job(
 ) -> dict:
     """Validate base model licence & project GPU quota, then queue a preemptible training job."""
     ensure_training_schema(plane)
-    for field, val in (("org_id", org_id), ("project_id", project_id), ("name", name)):
-        if not isinstance(val, str) or not _DNS_LABEL_RE.fullmatch(val):
-            raise TrainingQueueError(f"Invalid {field} {val!r}: must be a DNS-1123 label")
-    if (
-        not isinstance(image, str)
-        or not image.strip()
-        or any(ch.isspace() or ord(ch) < 32 for ch in image)
-    ):
-        raise TrainingQueueError(f"Invalid training container image {image!r}")
-    if not isinstance(commercial_project, bool):
-        raise TrainingQueueError("commercial_project must be a boolean")
-    if not isinstance(submitted_by, str) or not submitted_by.strip():
-        raise TrainingQueueError("submitted_by must be non-empty")
-    if (
-        isinstance(gpus, bool)
-        or not isinstance(gpus, int)
-        or isinstance(max_hours, bool)
-        or not isinstance(max_hours, (int, float))
-        or not math.isfinite(float(max_hours))
-        or gpus < 1
-        or float(max_hours) <= 0
-    ):
-        raise TrainingQueueError("gpus must be an integer >= 1 and max_hours must be finite and > 0")
-    _validate_s3_uri(dataset_uri, "dataset_uri")
-
-    # Cross-check base model licence against config/ai-models.yaml or compiled .json
-    catalogue = amc.load_and_validate_models(models_path)
-    model_entry = catalogue.get(base_model) if isinstance(catalogue, dict) else None
-    if model_entry is None:
-        raise TrainingQueueError(f"Base model {base_model!r} is not in the approved AI model catalogue")
-    if commercial_project and not model_entry["commercialUseAllowed"]:
-        raise TrainingQueueError(
-            f"Base model {base_model!r} ({model_entry['licence']}) is non-commercial and refused in a commercial project"
-        )
-
-    quota = plane.get_quota(org_id, project_id)
-    gpu_limit = int(quota["limits"].get("gpus", 0))
-    if gpus > gpu_limit:
-        raise cp.QuotaExceededError(f"Requested {gpus} GPUs exceeds project GPU quota ({gpu_limit})")
+    _validate_training_submission(
+        plane, org_id, project_id, name, base_model, image, dataset_uri,
+        gpus, max_hours, submitted_by, commercial_project, models_path,
+    )
 
     jid = cp.new_id("trn")
     ts = cp.iso(now)
