@@ -15,9 +15,9 @@ function openTableAuditModal(title, desc, path, slug, rowsKey, headers, kpiFn, m
   });
 }
 
-function openKpiAuditModal(title, desc, path, slug, kpiFn, calloutFn = null) {
+function openKpiAuditModal(title, desc, path, slug, kpiFn, calloutFn = null, dataKey = "summary") {
   openLiveAuditModal(title, desc, path, slug, (slot, res) => {
-    const sm = res.summary || {};
+    const sm = res[dataKey] || {};
     slot.appendChild(kpiRow(...kpiFn(sm, res)));
     if (calloutFn) {
       const c = calloutFn(sm, res);

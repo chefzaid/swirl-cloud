@@ -1221,13 +1221,7 @@ function openImageAgesModal() {
 }
 
 function openPromIngestionModal() {
-  openLiveAuditModal("Prometheus Ingestion & Query Engine Profiler", "Querying Prometheus ingestion rate, query load, and scrape drop counters…", "/v1/live/prometheus/ingestion", "prometheus-ingestion", (slot, res) => {
-    const m = res.metrics || {};
-    slot.appendChild(kpiRow(kpiCard("Ingestion Rate", m.samplesPerSec != null ? `${m.samplesPerSec} /s` : "—", `Active appenders: ${m.activeAppenders || 0}`),
-      kpiCard("Query Load", m.queriesPerSec != null ? `${m.queriesPerSec} q/s` : "—", `Concurrent: ${m.concurrentQueries || 0}`),
-      kpiCard("1h Drops / Out-of-Order", `${m.sampleLimitDrops1h || 0} / ${m.outOfOrderSamples1h || 0}`, `Status: ${res.status || "healthy"}`),
-    ));
-  });
+  openKpiAuditModal("Prometheus Ingestion & Query Engine Profiler", "Querying Prometheus ingestion rate, query load, and scrape drop counters…", "/v1/live/prometheus/ingestion", "prometheus-ingestion", (m, res) => [kpiCard("Ingestion Rate", m.samplesPerSec != null ? `${m.samplesPerSec} /s` : "—", `Active appenders: ${m.activeAppenders || 0}`), kpiCard("Query Load", m.queriesPerSec != null ? `${m.queriesPerSec} q/s` : "—", `Concurrent: ${m.concurrentQueries || 0}`), kpiCard("1h Drops / Out-of-Order", `${m.sampleLimitDrops1h || 0} / ${m.outOfOrderSamples1h || 0}`, `Status: ${res.status || "healthy"}`)], null, "metrics");
 }
 
 function openServiceExposureModal() {
@@ -1282,13 +1276,7 @@ function openConfigMapUsageModal() {
 }
 
 function openHostMemBreakdownModal() {
-  openLiveAuditModal("Bare-Metal Linux RAM & Page-Cache Breakdown", "Querying bare-metal Linux RAM, page cache, buffers, slab, and swap breakdown…", "/v1/live/host/memory-breakdown", "host-memory-breakdown", (slot, res) => {
-    const m = res.memory || {};
-    slot.appendChild(kpiRow(kpiCard("Workload Used / Total", `${m.usedGiB ?? 0} / ${m.totalGiB ?? 0} GiB`, `${m.usedPct ?? 0}% used · ${m.availableGiB ?? 0} GiB available`),
-      kpiCard("Page Cache + Buffers", `${m.pageCacheGiB ?? 0} + ${m.buffersGiB ?? 0} GiB`, `Reclaimable Slab: ${m.slabReclaimableGiB ?? 0} GiB`),
-      kpiCard("Swap / Dirty Writeback", `${m.swapUsedGiB ?? 0} / ${m.swapTotalGiB ?? 0} GiB`, `Dirty: ${m.dirtyWritebackGiB ?? 0} GiB`),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Linux RAM & Page-Cache Breakdown", "Querying bare-metal Linux RAM, page cache, buffers, slab, and swap breakdown…", "/v1/live/host/memory-breakdown", "host-memory-breakdown", (m) => [kpiCard("Workload Used / Total", `${m.usedGiB ?? 0} / ${m.totalGiB ?? 0} GiB`, `${m.usedPct ?? 0}% used · ${m.availableGiB ?? 0} GiB available`), kpiCard("Page Cache + Buffers", `${m.pageCacheGiB ?? 0} + ${m.buffersGiB ?? 0} GiB`, `Reclaimable Slab: ${m.slabReclaimableGiB ?? 0} GiB`), kpiCard("Swap / Dirty Writeback", `${m.swapUsedGiB ?? 0} / ${m.swapTotalGiB ?? 0} GiB`, `Dirty: ${m.dirtyWritebackGiB ?? 0} GiB`)], null, "memory");
 }
 
 function openArgoGovModal() {
@@ -1443,13 +1431,7 @@ function openArgoUnmanagedModal() {
 }
 
 function openVaultMountsModal() {
-  openLiveAuditModal("HashiCorp Vault Engine & Lease Telemetry", "Querying HashiCorp Vault live engine telemetry (leases, tokens, goroutines, audit failures)…", "/v1/live/vault/mounts", "vault-mounts", (slot, res) => {
-    const tlm = res.telemetry || {};
-    slot.appendChild(kpiRow(kpiCard("Vault Seal / Active", tlm.unsealed ? "Unsealed" : "Check", tlm.active ? "Active leader" : "Standby / unknown"),
-      kpiCard("Active Leases / Tokens", String(tlm.activeLeases ?? "—"), `Tokens: ${tlm.tokenCount ?? "—"}`),
-      kpiCard("Audit Failures / Goroutines", String(tlm.auditFailures ?? 0), `Goroutines: ${tlm.goroutines ?? "—"} · Encryptions: ${tlm.barrierEncryptions ?? "—"}`),
-    ));
-  });
+  openKpiAuditModal("HashiCorp Vault Engine & Lease Telemetry", "Querying HashiCorp Vault live engine telemetry (leases, tokens, goroutines, audit failures)…", "/v1/live/vault/mounts", "vault-mounts", (tlm) => [kpiCard("Vault Seal / Active", tlm.unsealed ? "Unsealed" : "Check", tlm.active ? "Active leader" : "Standby / unknown"), kpiCard("Active Leases / Tokens", String(tlm.activeLeases ?? "—"), `Tokens: ${tlm.tokenCount ?? "—"}`), kpiCard("Audit Failures / Goroutines", String(tlm.auditFailures ?? 0), `Goroutines: ${tlm.goroutines ?? "—"} · Encryptions: ${tlm.barrierEncryptions ?? "—"}`)], null, "telemetry");
 }
 
 function openSidecarOverheadModal() {
@@ -1472,13 +1454,7 @@ function openScrapeAnnotationsModal() {
 }
 
 function openOvercommitModal() {
-  openLiveAuditModal("Cluster CPU & Memory Overcommit Ratio Auditor", "Computing cluster CPU and RAM request/limit overcommit ratios against allocatable node capacity…", "/v1/live/cluster/overcommit", "cluster-overcommit", (slot, res) => {
-    const o = res.overcommit || {};
-    slot.appendChild(kpiRow(kpiCard("CPU Requests / Limits", `${o.cpuRequestPct ?? 0}% / ${o.cpuLimitOvercommitPct ?? 0}%`, `${o.requestedCpuCores ?? 0}c req · ${o.limitedCpuCores ?? 0}c lim / ${o.allocatableCpuCores ?? 0}c`),
-      kpiCard("RAM Requests / Limits", `${o.memRequestPct ?? 0}% / ${o.memLimitOvercommitPct ?? 0}%`, `${o.requestedMemGiB ?? 0} req · ${o.limitedMemGiB ?? 0} lim / ${o.allocatableMemGiB ?? 0} GiB`),
-    ));
-    slot.appendChild(el("div", { class: `callout ${res.status === "healthy" ? "ok" : "warn"}`, text: `Evaluated ${o.podsCounted || 0} active pods — overall cluster overcommit status: ${String(res.status || "healthy").toUpperCase()}.` }));
-  });
+  openKpiAuditModal("Cluster CPU & Memory Overcommit Ratio Auditor", "Computing cluster CPU and RAM request/limit overcommit ratios against allocatable node capacity…", "/v1/live/cluster/overcommit", "cluster-overcommit", (o) => [kpiCard("CPU Requests / Limits", `${o.cpuRequestPct ?? 0}% / ${o.cpuLimitOvercommitPct ?? 0}%`, `${o.requestedCpuCores ?? 0}c req · ${o.limitedCpuCores ?? 0}c lim / ${o.allocatableCpuCores ?? 0}c`), kpiCard("RAM Requests / Limits", `${o.memRequestPct ?? 0}% / ${o.memLimitOvercommitPct ?? 0}%`, `${o.requestedMemGiB ?? 0} req · ${o.limitedMemGiB ?? 0} lim / ${o.allocatableMemGiB ?? 0} GiB`)], (o, res) => [`Evaluated ${o.podsCounted || 0} active pods — overall cluster overcommit status: ${String(res.status || "healthy").toUpperCase()}.`, res.status === "healthy" ? "ok" : "warn"], "overcommit");
 }
 
 function openShutdownSafetyModal() {
@@ -1599,32 +1575,18 @@ function openEnvHygieneModal() {
 }
 
 function openPromChurnModal() {
-  openLiveAuditModal("Prometheus TSDB 1h Series Churn Profiler", "Profiling Prometheus TSDB 1h series creation/removal churn and symbol table…", "/v1/live/prometheus/churn", "prometheus-churn", (slot, res) => {
-    const c = res.churn || {};
-    slot.appendChild(kpiRow(kpiCard("1h Created / Removed", `${c.seriesCreated1h || 0} / ${c.seriesRemoved1h || 0}`, `Net delta: ${c.netDelta1h >= 0 ? "+" : ""}${c.netDelta1h || 0}`),
-      kpiCard("Symbol Table / 24h GC", c.symbolTableMiB != null ? `${c.symbolTableMiB} MiB` : "—", `${c.headGcRuns24h || 0} head GC run(s)`),
-    ));
-  });
+  openKpiAuditModal("Prometheus TSDB 1h Series Churn Profiler", "Profiling Prometheus TSDB 1h series creation/removal churn and symbol table…", "/v1/live/prometheus/churn", "prometheus-churn", (c) => [kpiCard("1h Created / Removed", `${c.seriesCreated1h || 0} / ${c.seriesRemoved1h || 0}`, `Net delta: ${c.netDelta1h >= 0 ? "+" : ""}${c.netDelta1h || 0}`), kpiCard("Symbol Table / 24h GC", c.symbolTableMiB != null ? `${c.symbolTableMiB} MiB` : "—", `${c.headGcRuns24h || 0} head GC run(s)`)], null, "churn");
 }
 
 function openHostTimeSyncModal() {
-  openLiveAuditModal("Bare-Metal NTP Clock Sync & Uptime Verification", "Verifying bare-metal NTP/Chrony clock sync offset and host uptime…", "/v1/live/host/time-sync", "host-time-sync", (slot, res) => {
-    const c = res.clock || {};
-    slot.appendChild(kpiRow(kpiCard("NTP Sync Status", c.ntpSynced ? "Synchronized" : "Check NTP", `Status: ${res.status || "unknown"}`),
-      kpiCard("Clock Offset / Uptime", c.offsetMs != null ? `${c.offsetMs} ms` : "—", c.uptimeDays != null ? `Host uptime: ${c.uptimeDays}d` : "—"),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal NTP Clock Sync & Uptime Verification", "Verifying bare-metal NTP/Chrony clock sync offset and host uptime…", "/v1/live/host/time-sync", "host-time-sync", (c, res) => [kpiCard("NTP Sync Status", c.ntpSynced ? "Synchronized" : "Check NTP", `Status: ${res.status || "unknown"}`), kpiCard("Clock Offset / Uptime", c.offsetMs != null ? `${c.offsetMs} ms` : "—", c.uptimeDays != null ? `Host uptime: ${c.uptimeDays}d` : "—")], null, "clock");
 }
 
 function openExecPulseModal() {
-  openLiveAuditModal("Swirl Cloud Executive Platform Pulse", "Reading live Executive Platform Pulse…", "/v1/live/executive/pulse", "exec-pulse", (slot, res) => {
-    const p = res.pulse || {};
+  openKpiAuditModal("Swirl Cloud Executive Platform Pulse", "Reading live Executive Platform Pulse…", "/v1/live/executive/pulse", "exec-pulse", (p, res) => {
     const sf = res.surface || {};
-    slot.appendChild(kpiRow(kpiCard("Overall Pulse", String(res.status || "green").toUpperCase(), `${sf.openapiPaths || 455} OpenAPI · ${sf.liveMcpTools || 265} MCP`),
-      kpiCard("Nodes & Pods", `${p.nodesReady || "—"} nodes`, `${p.podReadinessPct ?? 100}% ready (${p.unreadyPods || 0} unready)`),
-      kpiCard("Security & Routing", `${p.secretInEnvLeaks || 0} env leaks`, `${p.brokenIngressRoutes || 0} broken routes`),
-    ));
-  });
+    return [kpiCard("Overall Pulse", String(res.status || "green").toUpperCase(), `${sf.openapiPaths || 455} OpenAPI · ${sf.liveMcpTools || 265} MCP`), kpiCard("Nodes & Pods", `${p.nodesReady || "—"} nodes`, `${p.podReadinessPct ?? 100}% ready (${p.unreadyPods || 0} unready)`), kpiCard("Security & Routing", `${p.secretInEnvLeaks || 0} env leaks`, `${p.brokenIngressRoutes || 0} broken routes`)];
+  }, null, "pulse");
 }
 
 function openContainerPortsModal() {
