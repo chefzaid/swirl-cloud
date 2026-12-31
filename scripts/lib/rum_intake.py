@@ -30,6 +30,36 @@ def _validate_rum_origins(allowed_origins: list[str]) -> list[str]:
     return sorted(set(allowed_origins))
 
 
+def _build_rum_middlewares(app_name: str, clean_origins: list[str], rate_limit_avg: int, rate_limit_burst: int, max_body_bytes: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "apiVersion": "traefik.io/v1alpha1",
+            "kind": "Middleware",
+            "metadata": {"name": f"{app_name}-rum-cors"},
+            "spec": {
+                "headers": {
+                    "accessControlAllowMethods": ["POST", "OPTIONS"],
+                    "accessControlAllowHeaders": ["Content-Type"],
+                    "accessControlAllowOriginList": clean_origins,
+                    "accessControlMaxAge": 3600,
+                }
+            },
+        },
+        {
+            "apiVersion": "traefik.io/v1alpha1",
+            "kind": "Middleware",
+            "metadata": {"name": f"{app_name}-rum-ratelimit"},
+            "spec": {"rateLimit": {"average": int(rate_limit_avg), "burst": int(rate_limit_burst)}},
+        },
+        {
+            "apiVersion": "traefik.io/v1alpha1",
+            "kind": "Middleware",
+            "metadata": {"name": f"{app_name}-rum-buffering"},
+            "spec": {"buffering": {"maxRequestBodyBytes": int(max_body_bytes)}},
+        },
+    ]
+
+
 def compile_rum_intake_config(
     *,
     app_name: str,
@@ -57,42 +87,7 @@ def compile_rum_intake_config(
         "appName": app_name,
         "serviceVersion": ver,
         "allowedOrigins": clean_origins,
-        "traefikMiddlewares": [
-            {
-                "apiVersion": "traefik.io/v1alpha1",
-                "kind": "Middleware",
-                "metadata": {"name": f"{app_name}-rum-cors"},
-                "spec": {
-                    "headers": {
-                        "accessControlAllowMethods": ["POST", "OPTIONS"],
-                        "accessControlAllowHeaders": ["Content-Type"],
-                        "accessControlAllowOriginList": clean_origins,
-                        "accessControlMaxAge": 3600,
-                    }
-                },
-            },
-            {
-                "apiVersion": "traefik.io/v1alpha1",
-                "kind": "Middleware",
-                "metadata": {"name": f"{app_name}-rum-ratelimit"},
-                "spec": {
-                    "rateLimit": {
-                        "average": int(rate_limit_avg),
-                        "burst": int(rate_limit_burst),
-                    }
-                },
-            },
-            {
-                "apiVersion": "traefik.io/v1alpha1",
-                "kind": "Middleware",
-                "metadata": {"name": f"{app_name}-rum-buffering"},
-                "spec": {
-                    "buffering": {
-                        "maxRequestBodyBytes": int(max_body_bytes),
-                    }
-                },
-            },
-        ],
+        "traefikMiddlewares": _build_rum_middlewares(app_name, clean_origins, rate_limit_avg, rate_limit_burst, max_body_bytes),
         "rumAgentInit": {
             "serviceName": app_name,
             "serverUrl": clean_apm,
