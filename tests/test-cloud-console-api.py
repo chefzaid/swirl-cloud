@@ -1368,7 +1368,7 @@ class MockNode {
   constructor(tag) {
     this.tagName = (tag || "div").toUpperCase();
     this.style = {}; this.dataset = {}; this.className = "";
-    this.children = []; this.listeners = {}; this.isConnected = true;
+    this.children = []; this.childNodes = this.children; this.listeners = {}; this.isConnected = true;
     this.value = ""; this.textContent = ""; this.attributes = {};
     this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
   }
@@ -1383,7 +1383,7 @@ class MockNode {
   click() {} focus() {} select() {}
 }
 const sandbox = {
-  console, Node: MockNode,
+  console, Node: MockNode, Proxy,
   addEventListener: () => {}, removeEventListener: () => {},
   setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
   Date, Math, JSON, Object, Array, String, Number, Boolean, RegExp, Map, Set, Promise, Error,
@@ -1467,6 +1467,26 @@ vm.runInContext(`(async () => {
       await Promise.resolve(); await Promise.resolve();
     } catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
   }
+  const emptyRow = {};
+  const proxyRes = new Proxy({ available: true, summary: { healthy: true, overallScore: 95 }, backendsLive: { k8s: true }, overcommit: {}, metrics: [] }, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (typeof prop === "symbol" || prop === "then" || prop === "toJSON") return undefined;
+      if (/(?:Count|Total|Pct|Score|Days|Hours|Seconds|Ms|Bytes|GiB|MiB|Cores|Avg|Max|Min|Rate|Ratio|Depth|Size)$/.test(prop)) return 1;
+      if (/(?:At|Date|Iso|Time|Timestamp|Version|Status|Grade|Sha|Hash|Markdown|Yaml|Text|Message|Reason|Title|Milestone)$/.test(prop)) return "ok";
+      if (/^(?:is|has|all|zero|healthy|clean|ready|enabled|active|ok)[A-Z]/.test(prop)) return true;
+      return [emptyRow];
+    }
+  });
+  apiRequest = async () => proxyRes;
+  for (const item of DIAGNOSTICS_HUB_CATALOG) {
+    cur = "rowFuzz:" + item.title + " (" + (item.run && item.run.name) + ")";
+    try {
+      const r = item.run();
+      if (r && typeof r.then === "function") await r.catch((e) => errs.push("ASYNC " + cur + ": " + e.name + ": " + e.message));
+      await Promise.resolve(); await Promise.resolve();
+    } catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
+  }
   console.log(JSON.stringify({ tested: DIAGNOSTICS_HUB_CATALOG.length, views: viewNames.length, tabs: liveTabs.length, extraModals: extraModals.length, errs }));
 })();`, ctx);
 """
@@ -1479,6 +1499,67 @@ vm.runInContext(`(async () => {
         self.assertGreaterEqual(res["tabs"], 15)
         self.assertGreaterEqual(res["extraModals"], 8)
         self.assertEqual([], res["errs"], f"Console runtime errors: {res['errs'][:10]}")
+
+    def test_every_table_audit_modal_rows_key_matches_backend_handler(self):
+        import ast as _ast
+        import re as _re
+
+        modals = []
+        for js_path in sorted((ROOT / "scripts/lib/console/src").glob("*.js")):
+            src = js_path.read_text(encoding="utf-8")
+            for m in _re.finditer(r"function (open\w+Modal)\([^)]*\)\s*\{\s*openTableAuditModal\(", src):
+                i = m.end()
+                args = []
+                while len(args) < 5 and i < len(src):
+                    while i < len(src) and src[i] in " \t\n,":
+                        i += 1
+                    if i < len(src) and src[i] in ('"', "'"):
+                        q = src[i]; i += 1; buf = []
+                        while i < len(src) and src[i] != q:
+                            if src[i] == "\\":
+                                i += 1
+                            buf.append(src[i]); i += 1
+                        i += 1
+                        args.append("".join(buf))
+                    else:
+                        break
+                if len(args) == 5 and args[2].startswith("/v1/"):
+                    modals.append((m.group(1), args[2], args[4], js_path.name))
+
+        func_bodies: dict[str, str] = {}
+        route_to_fn: dict[str, str] = {}
+        py_files = (
+            list((ROOT / "scripts/lib/cloud_api").glob("*.py"))
+            + list((ROOT / "scripts/lib/live_k8s").glob("*.py"))
+            + list((ROOT / "scripts/lib").glob("live_*_ops.py"))
+        )
+        for pf in py_files:
+            src = pf.read_text(encoding="utf-8")
+            lines = src.splitlines()
+            for node in _ast.walk(_ast.parse(src)):
+                if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                    func_bodies[node.name] = func_bodies.get(node.name, "") + "\n" + "\n".join(lines[node.lineno - 1:node.end_lineno])
+            for m in _re.finditer(r'"(/v1/[^"]+)"\s*:\s*\(?\s*"?(\w+)"?', src):
+                if m.group(2) in func_bodies or m.group(1) not in route_to_fn:
+                    route_to_fn[m.group(1)] = m.group(2)
+
+        checked = 0
+        mismatches = []
+        for fn, path, rk, jf in modals:
+            target = route_to_fn.get(path)
+            if not target or target not in func_bodies:
+                continue
+            checked += 1
+            body = func_bodies[target]
+            extra = body
+            for m2 in _re.finditer(r'(?:k8s_client|gl_client|kc_client|vault_client|self)\.(\w+)\(|k8s_call\("(\w+)"|\b(_\w+)\(', body):
+                sub = m2.group(1) or m2.group(2) or m2.group(3)
+                if sub in func_bodies:
+                    extra += "\n" + func_bodies[sub]
+            if f'"{rk}"' not in extra and f"'{rk}'" not in extra:
+                mismatches.append(f"{jf}:{fn} ({path} -> {target}) missing rowsKey {rk!r}")
+        self.assertGreaterEqual(checked, 550)
+        self.assertEqual([], mismatches, f"Modal/backend rowsKey mismatches: {mismatches[:10]}")
 
 
 if __name__ == "__main__":
