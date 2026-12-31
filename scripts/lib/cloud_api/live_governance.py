@@ -1890,6 +1890,26 @@ def _prom_metrics_top(ctx, parsed):
     }
 
 
+def _prom_range_points(prom_base: str, expr: str, *, start_ts: int, end_ts: int, step: int) -> list[list]:
+    u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
+    with urlopen(u, timeout=5) as resp_r:
+        pl = _read_http_json(resp_r)
+    if pl.get("status") != "success":
+        return []
+    r_list = (pl.get("data") or {}).get("result") or []
+    if not r_list:
+        return []
+    pts = []
+    for ts_v, val_s in (r_list[0].get("values") or []):
+        try:
+            fv = float(val_s)
+            if math.isfinite(fv):
+                pts.append([int(float(ts_v)), round(fv, 2)])
+        except (TypeError, ValueError):
+            continue
+    return pts
+
+
 def _prom_metrics_trends(ctx, parsed):
     win = (parse_qs(parsed.query).get("window") or ["6h"])[0].strip().lower()
     win_cfg = {"1h": (60, 120), "6h": (360, 600), "24h": (1440, 1800), "7d": (10080, 10800)}
@@ -1898,25 +1918,6 @@ def _prom_metrics_trends(ctx, parsed):
     mins, step = win_cfg[win]
     end_ts = int(time.time())
     start_ts = end_ts - mins * 60
-
-    def _range_points(expr):
-        u = f"{ctx.prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
-        with urlopen(u, timeout=5) as resp_r:
-            pl = _read_http_json(resp_r)
-        if pl.get("status") != "success":
-            return []
-        r_list = (pl.get("data") or {}).get("result") or []
-        if not r_list:
-            return []
-        pts = []
-        for ts_v, val_s in (r_list[0].get("values") or []):
-            try:
-                fv = float(val_s)
-                if math.isfinite(fv):
-                    pts.append([int(float(ts_v)), round(fv, 2)])
-            except (TypeError, ValueError):
-                continue
-        return pts
 
     specs = [
         ("cpuPct", "Node CPU Utilization", "%", "#e8650f", '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'),
@@ -1928,7 +1929,7 @@ def _prom_metrics_trends(ctx, parsed):
     ]
     series_out = []
     for key, label, unit, color, expr in specs:
-        pts = _range_points(expr)
+        pts = _prom_range_points(ctx.prom_base, expr, start_ts=start_ts, end_ts=end_ts, step=step)
         vals = [p[1] for p in pts]
         series_out.append({
             "key": key,
