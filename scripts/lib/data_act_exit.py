@@ -28,24 +28,15 @@ class DataActViolationError(ValueError):
     """Raised when contract switching terms violate EU Data Act statutory ceilings."""
 
 
-def validate_and_render_switching_schedule(
-    *,
-    org_id: str,
-    notice_days: int = 30,
-    transition_days: int = 30,
-    extended_transition_reason: str | None = None,
-    post_exit_retrieval_days: int = 30,
-    switching_fee_eur: float = 0.0,
-    egress_fee_eur: float = 0.0,
+def _validate_switching_terms(
+    notice_days: int,
+    transition_days: int,
+    extended_transition_reason: str | None,
+    post_exit_retrieval_days: int,
+    switching_fee_eur: float,
+    egress_fee_eur: float,
     effective_date: date,
-    data_jurisdiction: str = "EU (France / Germany)",
-    third_country_access_safeguards: str = (
-        "All platform infrastructure, backups, and KMS keys operate under EU jurisdiction. "
-        "Non-EU government access requests are challenged under GDPR Art. 48 and Data Act Art. 32; "
-        "customers using HYOK (scripts/lib/cloud_hyok.py) retain sole cryptographic custody."
-    ),
-) -> dict:
-    """Validate statutory Data Act ceilings and render a signed-ready switching & exit manifest."""
+) -> None:
     for field_name, raw_val in (
         ("notice_days", notice_days),
         ("transition_days", transition_days),
@@ -75,6 +66,30 @@ def validate_and_render_switching_schedule(
         raise DataActViolationError(
             f"Data Act Art. 29: switching and data egress charges are banned from {DATA_ACT_ZERO_FEE_DATE.isoformat()} (EUR 0.00 required)"
         )
+
+
+def validate_and_render_switching_schedule(
+    *,
+    org_id: str,
+    notice_days: int = 30,
+    transition_days: int = 30,
+    extended_transition_reason: str | None = None,
+    post_exit_retrieval_days: int = 30,
+    switching_fee_eur: float = 0.0,
+    egress_fee_eur: float = 0.0,
+    effective_date: date,
+    data_jurisdiction: str = "EU (France / Germany)",
+    third_country_access_safeguards: str = (
+        "All platform infrastructure, backups, and KMS keys operate under EU jurisdiction. "
+        "Non-EU government access requests are challenged under GDPR Art. 48 and Data Act Art. 32; "
+        "customers using HYOK (scripts/lib/cloud_hyok.py) retain sole cryptographic custody."
+    ),
+) -> dict:
+    """Validate statutory Data Act ceilings and render a signed-ready switching & exit manifest."""
+    _validate_switching_terms(
+        notice_days, transition_days, extended_transition_reason,
+        post_exit_retrieval_days, switching_fee_eur, egress_fee_eur, effective_date,
+    )
 
     notice_start = datetime(effective_date.year, effective_date.month, effective_date.day, tzinfo=timezone.utc)
     transition_end = notice_start + timedelta(days=notice_days + transition_days)
