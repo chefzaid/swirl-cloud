@@ -1437,7 +1437,7 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
         const matches = r.matches || [];
         ragWbOut.appendChild(matches.length
           ? buildTable(["Document", "Score", "Excerpt"], matches.map((m) => [m.title, String(m.score), m.content.slice(0, 140)]))
-          : el("div", { class: "callout", text: "No documents indexed in this project yet." }));
+          : callout("No documents indexed in this project yet."));
       } catch (err) { ragWbOut.textContent = ""; ragWbOut.appendChild(renderActionableError(err)); }
     }, "btn btn-sm btn-primary")),
     ragWbOut,

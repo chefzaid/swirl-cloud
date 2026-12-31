@@ -381,7 +381,7 @@ function openHostKernelActivityModal() {
     slot.appendChild(kpiRow(kpiCard("Entropy / Procs", `${sm.entropyBits ?? 0} bits`, `Running: ${sm.procsRunning ?? 0} · Blocked: ${sm.procsBlocked ?? 0}`),
       kpiCard("CtxSwitch / Forks / Intr", `${sm.contextSwitchesPerSec ?? 0}/s`, `Forks: ${sm.forksPerSec ?? 0}/s · Intr: ${sm.interruptsPerSec ?? 0}/s`),
     ));
-    slot.appendChild(el("div", { class: `callout ${sm.healthy ? "ok" : "warn"}`, text: sm.healthy ? "Bare-metal kernel scheduler, entropy pool, and I/O queue look healthy." : "Investigate elevated blocked processes or low entropy bits." }));
+    slot.appendChild(callout(sm.healthy ? "Bare-metal kernel scheduler, entropy pool, and I/O queue look healthy." : "Investigate elevated blocked processes or low entropy bits.", sm.healthy ? "ok" : "warn"));
   });
 }
 
@@ -456,7 +456,7 @@ function openPromWalHealthModal() {
     slot.appendChild(kpiRow(kpiCard("WAL Corruptions / Failures", `${sm.walCorruptions || 0} / ${sm.compactionsFailed || 0}`, `Head trunc fails: ${sm.headTruncationsFailed || 0}`),
       kpiCard("TSDB Blocks / 24h Compactions", `${sm.storageBlocksGiB ?? 0} GiB`, `${sm.compactions24h || 0} compactions (24h)`),
     ));
-    slot.appendChild(el("div", { class: `callout ${sm.healthy ? "ok" : "err"}`, text: sm.healthy ? "Prometheus TSDB WAL and compaction pipeline are 100% healthy." : "Investigate TSDB WAL corruption or compaction failures immediately." }));
+    slot.appendChild(callout(sm.healthy ? "Prometheus TSDB WAL and compaction pipeline are 100% healthy." : "Investigate TSDB WAL corruption or compaction failures immediately.", sm.healthy ? "ok" : "err"));
   });
 }
 
@@ -517,7 +517,7 @@ function openHostNetStackModal() {
     slot.appendChild(kpiRow(kpiCard("Softnet Drops / Squeezed", `${sm.softnetDroppedPerSec ?? 0}/s`, `Squeezed: ${sm.softnetSqueezedPerSec ?? 0}/s`),
       kpiCard("Sockets Used / ARP Entries", `${sm.socketsUsed || 0}`, `ARP cache: ${sm.arpEntries || 0} entries`),
     ));
-    slot.appendChild(el("div", { class: `callout ${sm.healthy ? "ok" : "warn"}`, text: sm.healthy ? "Zero softnet packet drops on the bare-metal Linux network stack." : "Investigate non-zero softnet packet drops (tune net.core.netdev_budget)." }));
+    slot.appendChild(callout(sm.healthy ? "Zero softnet packet drops on the bare-metal Linux network stack." : "Investigate non-zero softnet packet drops (tune net.core.netdev_budget).", sm.healthy ? "ok" : "warn"));
   });
 }
 
@@ -553,7 +553,7 @@ function openPromRuntimeModal() {
     slot.appendChild(kpiRow(kpiCard("RSS Memory / Goroutines", `${sm.rssMiB ?? 0} MiB`, `${sm.goroutines || 0} goroutines`),
       kpiCard("GC Pause / Active Queries", `${sm.gcPauseMsPerSec ?? 0} ms/s`, `${sm.activeQueries || 0} / ${sm.maxConcurrentQueries || 20} concurrent`),
     ));
-    slot.appendChild(el("div", { class: `callout ${sm.healthy ? "ok" : "warn"}`, text: sm.healthy ? "Prometheus Go runtime, GC pause rate, and query concurrency are healthy." : "Elevated Prometheus GC pressure detected." }));
+    slot.appendChild(callout(sm.healthy ? "Prometheus Go runtime, GC pause rate, and query concurrency are healthy." : "Elevated Prometheus GC pressure detected.", sm.healthy ? "ok" : "warn"));
   });
 }
 

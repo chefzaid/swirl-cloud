@@ -1369,7 +1369,7 @@ function openSloSummaryModal() {
       kpiCard("6h Synthetic Probes", `${sm.syntheticProbe6hPct ?? 100}%`, `K3s API SLI: ${sm.k3sApiErrorFreePct ?? 100}%`),
       kpiCard("Remaining Monthly Budget", `${sm.remainingMonthlyBudgetMin ?? 43.2} min`, `of ${res.monthlyBudgetMinutes || 43.2} min/mo`),
     ));
-    slot.appendChild(el("div", { class: `callout ${sm.meetingSlo ? "ok" : "warn"}`, text: sm.meetingSlo ? "All live SLIs are meeting or exceeding the 99.9% monthly SLO target." : "One or more SLIs are below target — inspect Traefik errors and synthetic probes." }));
+    slot.appendChild(callout(sm.meetingSlo ? "All live SLIs are meeting or exceeding the 99.9% monthly SLO target." : "One or more SLIs are below target — inspect Traefik errors and synthetic probes.", sm.meetingSlo ? "ok" : "warn"));
   });
 }
 

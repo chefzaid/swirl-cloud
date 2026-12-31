@@ -1646,7 +1646,7 @@ function openVmRebootModal(res) {
   const errSlot = el("div");
   openModal(`Reboot Virtual Machine — ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "callout", text: "Issues a KubeVirt ACPI reboot (or forced power-cycle when checked) while keeping attached disks and IP addresses intact." }),
+    callout("Issues a KubeVirt ACPI reboot (or forced power-cycle when checked) while keeping attached disks and IP addresses intact."),
     el("label", { class: "check-row", style: "margin-top:8px" }, forceCb, el("span", { text: "Force hard power-cycle (use only if guest ACPI is unresponsive)" })),
   ), [
     btn(t("cancel"), closeModal),
@@ -1889,7 +1889,7 @@ function openK8sUpgradeModal(res) {
   const errSlot = el("div");
   openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, el("div", null,
     errSlot,
-    el("div", { class: "callout", text: "Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools." }),
+    callout("Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools."),
     el("div", { class: "field", style: "margin-top:8px" }, el("label", { text: "Target Kubernetes Version" }), verIn),
   ), [
     btn(t("cancel"), closeModal),
