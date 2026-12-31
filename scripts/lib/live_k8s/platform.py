@@ -41,36 +41,28 @@ class PlatformMixin:
 
         workloads = self.list_workloads()
         es_items = []
-        try:
-            es_raw = self._request("GET", "/apis/external-secrets.io/v1/externalsecrets")
-            for es in es_raw.get("items") or []:
-                meta = es.get("metadata") or {}
-                conds = (es.get("status") or {}).get("conditions") or []
-                ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
-                es_items.append({
-                    "namespace": meta.get("namespace"),
-                    "name": meta.get("name"),
-                    "ready": ready_cond.get("status") == "True",
-                    "reason": ready_cond.get("reason", ""),
-                })
-        except LiveK8sError:
-            es_items = []
+        for es in self._safe_list_raw("/apis/external-secrets.io/v1/externalsecrets").get("items") or []:
+            meta = es.get("metadata") or {}
+            conds = (es.get("status") or {}).get("conditions") or []
+            ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
+            es_items.append({
+                "namespace": meta.get("namespace"),
+                "name": meta.get("name"),
+                "ready": ready_cond.get("status") == "True",
+                "reason": ready_cond.get("reason", ""),
+            })
 
         warnings = []
-        try:
-            ev_raw = self._request("GET", "/api/v1/events?fieldSelector=type%3DWarning&limit=30")
-            for ev in ev_raw.get("items") or []:
-                inv = ev.get("involvedObject") or {}
-                warnings.append({
-                    "namespace": (ev.get("metadata") or {}).get("namespace", ""),
-                    "object": f"{inv.get('kind', '')}/{inv.get('name', '')}",
-                    "reason": ev.get("reason", ""),
-                    "message": str(ev.get("message", ""))[:200],
-                    "count": ev.get("count", 1),
-                    "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
-                })
-        except LiveK8sError:
-            warnings = []
+        for ev in self._safe_list_raw("/api/v1/events?fieldSelector=type%3DWarning&limit=30").get("items") or []:
+            inv = ev.get("involvedObject") or {}
+            warnings.append({
+                "namespace": (ev.get("metadata") or {}).get("namespace", ""),
+                "object": f"{inv.get('kind', '')}/{inv.get('name', '')}",
+                "reason": ev.get("reason", ""),
+                "message": str(ev.get("message", ""))[:200],
+                "count": ev.get("count", 1),
+                "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
+            })
 
         return _ok_resp({
             "nodes": nodes,
@@ -177,11 +169,7 @@ class PlatformMixin:
         cms = []
         skip_names = {"kube-root-ca.crt", "istio-ca-root-cert"}
         for ns in ns_list:
-            try:
-                raw = self._request("GET", f"/api/v1/namespaces/{ns}/configmaps")
-            except LiveK8sError:
-                continue
-            for item in raw.get("items") or []:
+            for item in self._safe_list_raw(f"/api/v1/namespaces/{ns}/configmaps").get("items") or []:
                 meta = item.get("metadata") or {}
                 cname = str(meta.get("name") or "")
                 if not cname or cname in skip_names:
@@ -624,96 +612,76 @@ class PlatformMixin:
 
     def _collect_priority_classes(self) -> list[dict[str, Any]]:
         pod_pc_counts: dict[str, int] = {}
-        try:
-            pods_raw = self._request("GET", "/api/v1/pods")
-            for p in pods_raw.get("items") or []:
-                if ((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                    continue
-                pc_name = str((p.get("spec") or {}).get("priorityClassName") or "(default)")
-                pod_pc_counts[pc_name] = pod_pc_counts.get(pc_name, 0) + 1
-        except LiveK8sError:
-            pass
+        for p in self._safe_list_raw("/api/v1/pods").get("items") or []:
+            if ((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            pc_name = str((p.get("spec") or {}).get("priorityClassName") or "(default)")
+            pod_pc_counts[pc_name] = pod_pc_counts.get(pc_name, 0) + 1
         pcs = []
-        try:
-            pc_raw = self._request("GET", "/apis/scheduling.k8s.io/v1/priorityclasses")
-            for item in pc_raw.get("items") or []:
-                nm = str((item.get("metadata") or {}).get("name") or "")
-                pcs.append({
-                    "name": nm,
-                    "value": int(item.get("value") or 0),
-                    "globalDefault": bool(item.get("globalDefault")),
-                    "preemptionPolicy": str(item.get("preemptionPolicy") or "PreemptLowerPriority"),
-                    "description": str(item.get("description") or "")[:140],
-                    "activePods": pod_pc_counts.get(nm, 0),
-                })
-            pcs.sort(key=lambda x: (-x["value"], x["name"]))
-        except LiveK8sError:
-            return []
+        for item in self._safe_list_raw("/apis/scheduling.k8s.io/v1/priorityclasses").get("items") or []:
+            nm = str((item.get("metadata") or {}).get("name") or "")
+            pcs.append({
+                "name": nm,
+                "value": int(item.get("value") or 0),
+                "globalDefault": bool(item.get("globalDefault")),
+                "preemptionPolicy": str(item.get("preemptionPolicy") or "PreemptLowerPriority"),
+                "description": str(item.get("description") or "")[:140],
+                "activePods": pod_pc_counts.get(nm, 0),
+            })
+        pcs.sort(key=lambda x: (-x["value"], x["name"]))
         return pcs
 
     def _collect_pdbs(self) -> list[dict[str, Any]]:
         pdbs = []
-        try:
-            pdb_raw = self._request("GET", "/apis/policy/v1/poddisruptionbudgets")
-            for item in pdb_raw.get("items") or []:
-                meta, spec, st = item.get("metadata") or {}, item.get("spec") or {}, item.get("status") or {}
-                pdbs.append({
-                    "namespace": str(meta.get("namespace") or ""),
-                    "name": str(meta.get("name") or ""),
-                    "minAvailable": spec.get("minAvailable"),
-                    "maxUnavailable": spec.get("maxUnavailable"),
-                    "currentHealthy": int(st.get("currentHealthy") or 0),
-                    "desiredHealthy": int(st.get("desiredHealthy") or 0),
-                    "disruptionsAllowed": int(st.get("disruptionsAllowed") or 0),
-                    "expectedPods": int(st.get("expectedPods") or 0),
-                })
-            pdbs.sort(key=lambda x: (x["namespace"], x["name"]))
-        except LiveK8sError:
-            return []
+        for item in self._safe_list_raw("/apis/policy/v1/poddisruptionbudgets").get("items") or []:
+            meta, spec, st = item.get("metadata") or {}, item.get("spec") or {}, item.get("status") or {}
+            pdbs.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "minAvailable": spec.get("minAvailable"),
+                "maxUnavailable": spec.get("maxUnavailable"),
+                "currentHealthy": int(st.get("currentHealthy") or 0),
+                "desiredHealthy": int(st.get("desiredHealthy") or 0),
+                "disruptionsAllowed": int(st.get("disruptionsAllowed") or 0),
+                "expectedPods": int(st.get("expectedPods") or 0),
+            })
+        pdbs.sort(key=lambda x: (x["namespace"], x["name"]))
         return pdbs
 
     def _collect_limit_ranges(self) -> list[dict[str, Any]]:
         lrs = []
-        try:
-            lr_raw = self._request("GET", "/api/v1/limitranges")
-            for ns, item in _iter_readable_items(lr_raw):
-                meta = item.get("metadata") or {}
-                limits = [
-                    {
-                        "type": str(lim.get("type") or ""),
-                        "default": lim.get("default") or {},
-                        "defaultRequest": lim.get("defaultRequest") or {},
-                        "max": lim.get("max") or {},
-                        "min": lim.get("min") or {},
-                    }
-                    for lim in (item.get("spec") or {}).get("limits") or []
-                ]
-                lrs.append({"namespace": ns, "name": str(meta.get("name") or ""), "limits": limits})
-            lrs.sort(key=lambda x: (x["namespace"], x["name"]))
-        except LiveK8sError:
-            return []
+        for ns, item in _iter_readable_items(self._safe_list_raw("/api/v1/limitranges")):
+            meta = item.get("metadata") or {}
+            limits = [
+                {
+                    "type": str(lim.get("type") or ""),
+                    "default": lim.get("default") or {},
+                    "defaultRequest": lim.get("defaultRequest") or {},
+                    "max": lim.get("max") or {},
+                    "min": lim.get("min") or {},
+                }
+                for lim in (item.get("spec") or {}).get("limits") or []
+            ]
+            lrs.append({"namespace": ns, "name": str(meta.get("name") or ""), "limits": limits})
+        lrs.sort(key=lambda x: (x["namespace"], x["name"]))
         return lrs
 
     def _collect_storage_classes(self) -> list[dict[str, Any]]:
         scs = []
-        try:
-            sc_raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-            for item in sc_raw.get("items") or []:
-                meta = item.get("metadata") or {}
-                anns, params = meta.get("annotations") or {}, item.get("parameters") or {}
-                nm = str(meta.get("name") or "")
-                scs.append({
-                    "name": nm,
-                    "provisioner": str(item.get("provisioner") or ""),
-                    "reclaimPolicy": str(item.get("reclaimPolicy") or "Delete"),
-                    "volumeBindingMode": str(item.get("volumeBindingMode") or "Immediate"),
-                    "allowVolumeExpansion": bool(item.get("allowVolumeExpansion")),
-                    "isDefault": anns.get("storageclass.kubernetes.io/is-default-class") == "true",
-                    "encrypted": str(params.get("encrypted") or "").lower() == "true" or "encrypt" in nm.lower(),
-                })
-            scs.sort(key=lambda x: (not x["isDefault"], x["name"]))
-        except LiveK8sError:
-            return []
+        for item in self._safe_list_raw("/apis/storage.k8s.io/v1/storageclasses").get("items") or []:
+            meta = item.get("metadata") or {}
+            anns, params = meta.get("annotations") or {}, item.get("parameters") or {}
+            nm = str(meta.get("name") or "")
+            scs.append({
+                "name": nm,
+                "provisioner": str(item.get("provisioner") or ""),
+                "reclaimPolicy": str(item.get("reclaimPolicy") or "Delete"),
+                "volumeBindingMode": str(item.get("volumeBindingMode") or "Immediate"),
+                "allowVolumeExpansion": bool(item.get("allowVolumeExpansion")),
+                "isDefault": anns.get("storageclass.kubernetes.io/is-default-class") == "true",
+                "encrypted": str(params.get("encrypted") or "").lower() == "true" or "encrypt" in nm.lower(),
+            })
+        scs.sort(key=lambda x: (not x["isDefault"], x["name"]))
         return scs
 
     def get_cluster_governance(self) -> dict[str, Any]:
@@ -1329,15 +1297,11 @@ class PlatformMixin:
 
     def _collect_blast_radius_pvcs(self, ns: str, svc_filter: str) -> list[dict[str, Any]]:
         pvcs_out: list[dict[str, Any]] = []
-        try:
-            pvc_raw = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims")
-            for p in (pvc_raw.get("items") or []):
-                pname = str((p.get("metadata") or {}).get("name") or "")
-                if svc_filter and svc_filter not in pname:
-                    continue
-                pvcs_out.append({"name": pname, "phase": (p.get("status") or {}).get("phase", ""), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage", "")})
-        except LiveK8sError:
-            pass
+        for p in self._safe_list_raw(f"/api/v1/namespaces/{ns}/persistentvolumeclaims").get("items") or []:
+            pname = str((p.get("metadata") or {}).get("name") or "")
+            if svc_filter and svc_filter not in pname:
+                continue
+            pvcs_out.append({"name": pname, "phase": (p.get("status") or {}).get("phase", ""), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage", "")})
         return pvcs_out
 
     def analyze_blast_radius(self, namespace: str, service: str = "") -> dict[str, Any]:
@@ -1459,11 +1423,7 @@ class PlatformMixin:
         over_500 = over_750 = 0
         items_all: list[dict[str, Any]] = []
         for ns_q in sorted(MUTABLE_WORKLOAD_NAMESPACES | {"infra"}):
-            try:
-                raw_ns = self._request("GET", f"/api/v1/namespaces/{ns_q}/configmaps")
-                items_all.extend(raw_ns.get("items") or [])
-            except LiveK8sError:
-                continue
+            items_all.extend(self._safe_list_raw(f"/api/v1/namespaces/{ns_q}/configmaps").get("items") or [])
         for cm in items_all:
             meta = cm.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -1720,50 +1680,42 @@ class PlatformMixin:
 
     def _collect_recent_replicaset_changes(self, cutoff: dt.datetime) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
-        try:
-            rs_raw = self._request("GET", "/apis/apps/v1/replicasets")
-            for ns, rs in _iter_readable_items(rs_raw):
-                meta = rs.get("metadata") or {}
-                ts = str(meta.get("creationTimestamp") or "")
-                parsed = _parse_iso_dt(ts)
-                if not parsed or parsed < cutoff:
-                    continue
-                owner = ((meta.get("ownerReferences") or [{}])[0]).get("name") or meta.get("name", "")
-                rev = (meta.get("annotations") or {}).get("deployment.kubernetes.io/revision", "")
-                imgs = [str(c.get("image") or "").split("/")[-1].split("@")[0] for c in ((((rs.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [])]
-                out.append({
-                    "timestamp": ts,
-                    "category": "rollout",
-                    "namespace": ns,
-                    "resource": str(owner),
-                    "detail": f"Revision #{rev or '?'} -> {', '.join(imgs[:2]) or 'updated'} (replicas={int((rs.get('spec') or {}).get('replicas') or 0)})",
-                    "severity": "info",
-                })
-        except LiveK8sError:
-            pass
+        for ns, rs in _iter_readable_items(self._safe_list_raw("/apis/apps/v1/replicasets")):
+            meta = rs.get("metadata") or {}
+            ts = str(meta.get("creationTimestamp") or "")
+            parsed = _parse_iso_dt(ts)
+            if not parsed or parsed < cutoff:
+                continue
+            owner = ((meta.get("ownerReferences") or [{}])[0]).get("name") or meta.get("name", "")
+            rev = (meta.get("annotations") or {}).get("deployment.kubernetes.io/revision", "")
+            imgs = [str(c.get("image") or "").split("/")[-1].split("@")[0] for c in ((((rs.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [])]
+            out.append({
+                "timestamp": ts,
+                "category": "rollout",
+                "namespace": ns,
+                "resource": str(owner),
+                "detail": f"Revision #{rev or '?'} -> {', '.join(imgs[:2]) or 'updated'} (replicas={int((rs.get('spec') or {}).get('replicas') or 0)})",
+                "severity": "info",
+            })
         return out
 
     def _collect_recent_warning_changes(self, cutoff: dt.datetime) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
-        try:
-            ev_raw = self._request("GET", "/api/v1/events?fieldSelector=type=Warning")
-            for ns, ev in _iter_readable_items(ev_raw):
-                meta = ev.get("metadata") or {}
-                ts = str(ev.get("lastTimestamp") or ev.get("eventTime") or meta.get("creationTimestamp") or "")
-                parsed = _parse_iso_dt(ts)
-                if not parsed or parsed < cutoff:
-                    continue
-                inv = ev.get("involvedObject") or {}
-                out.append({
-                    "timestamp": ts,
-                    "category": "warning-event",
-                    "namespace": ns,
-                    "resource": f"{inv.get('kind', '')}/{inv.get('name', '')}".strip("/"),
-                    "detail": f"{ev.get('reason', 'Warning')}: {str(ev.get('message') or '')[:160]}",
-                    "severity": "warning",
-                })
-        except LiveK8sError:
-            pass
+        for ns, ev in _iter_readable_items(self._safe_list_raw("/api/v1/events?fieldSelector=type=Warning")):
+            meta = ev.get("metadata") or {}
+            ts = str(ev.get("lastTimestamp") or ev.get("eventTime") or meta.get("creationTimestamp") or "")
+            parsed = _parse_iso_dt(ts)
+            if not parsed or parsed < cutoff:
+                continue
+            inv = ev.get("involvedObject") or {}
+            out.append({
+                "timestamp": ts,
+                "category": "warning-event",
+                "namespace": ns,
+                "resource": f"{inv.get('kind', '')}/{inv.get('name', '')}".strip("/"),
+                "detail": f"{ev.get('reason', 'Warning')}: {str(ev.get('message') or '')[:160]}",
+                "severity": "warning",
+            })
         return out
 
     def get_recent_cluster_changes(self, *, hours: int = 24) -> dict[str, Any]:
@@ -1880,63 +1832,55 @@ class PlatformMixin:
 
     def _collect_quota_headroom(self) -> list[dict[str, Any]]:
         quotas: list[dict[str, Any]] = []
-        try:
-            rq_raw = self._request("GET", "/api/v1/resourcequotas")
-            for ns, item in _iter_readable_items(rq_raw):
-                meta = item.get("metadata") or {}
-                st = item.get("status") or {}
-                hard = st.get("hard") or {}
-                used = st.get("used") or {}
-                h_cpu = self._parse_cpu_cores(hard.get("requests.cpu") or hard.get("cpu") or "0")
-                u_cpu = self._parse_cpu_cores(used.get("requests.cpu") or used.get("cpu") or "0")
-                h_mem = self._parse_mem_gib(hard.get("requests.memory") or hard.get("memory") or "0")
-                u_mem = self._parse_mem_gib(used.get("requests.memory") or used.get("memory") or "0")
-                h_pods = int(float(hard.get("pods") or 0))
-                u_pods = int(float(used.get("pods") or 0))
-                rem_cpu = max(0.0, h_cpu - u_cpu)
-                rem_mem = max(0.0, h_mem - u_mem)
-                rem_pods = max(0, h_pods - u_pods)
-                est_slots = []
-                if h_cpu > 0:
-                    est_slots.append(int(rem_cpu / 0.5))
-                if h_mem > 0:
-                    est_slots.append(int(rem_mem / 0.5))
-                if h_pods > 0:
-                    est_slots.append(rem_pods)
-                quotas.append({
-                    "namespace": ns,
-                    "quota": str(meta.get("name") or ""),
-                    "cpuUsedCores": round(u_cpu, 2),
-                    "cpuHardCores": round(h_cpu, 2),
-                    "cpuRemainingCores": round(rem_cpu, 2),
-                    "memUsedGiB": round(u_mem, 2),
-                    "memHardGiB": round(h_mem, 2),
-                    "memRemainingGiB": round(rem_mem, 2),
-                    "podsUsed": u_pods,
-                    "podsHard": h_pods,
-                    "podsRemaining": rem_pods,
-                    "estMediumPodsFit": min(est_slots) if est_slots else None,
-                })
-        except LiveK8sError:
-            pass
+        for ns, item in _iter_readable_items(self._safe_list_raw("/api/v1/resourcequotas")):
+            meta = item.get("metadata") or {}
+            st = item.get("status") or {}
+            hard = st.get("hard") or {}
+            used = st.get("used") or {}
+            h_cpu = self._parse_cpu_cores(hard.get("requests.cpu") or hard.get("cpu") or "0")
+            u_cpu = self._parse_cpu_cores(used.get("requests.cpu") or used.get("cpu") or "0")
+            h_mem = self._parse_mem_gib(hard.get("requests.memory") or hard.get("memory") or "0")
+            u_mem = self._parse_mem_gib(used.get("requests.memory") or used.get("memory") or "0")
+            h_pods = int(float(hard.get("pods") or 0))
+            u_pods = int(float(used.get("pods") or 0))
+            rem_cpu = max(0.0, h_cpu - u_cpu)
+            rem_mem = max(0.0, h_mem - u_mem)
+            rem_pods = max(0, h_pods - u_pods)
+            est_slots = []
+            if h_cpu > 0:
+                est_slots.append(int(rem_cpu / 0.5))
+            if h_mem > 0:
+                est_slots.append(int(rem_mem / 0.5))
+            if h_pods > 0:
+                est_slots.append(rem_pods)
+            quotas.append({
+                "namespace": ns,
+                "quota": str(meta.get("name") or ""),
+                "cpuUsedCores": round(u_cpu, 2),
+                "cpuHardCores": round(h_cpu, 2),
+                "cpuRemainingCores": round(rem_cpu, 2),
+                "memUsedGiB": round(u_mem, 2),
+                "memHardGiB": round(h_mem, 2),
+                "memRemainingGiB": round(rem_mem, 2),
+                "podsUsed": u_pods,
+                "podsHard": h_pods,
+                "podsRemaining": rem_pods,
+                "estMediumPodsFit": min(est_slots) if est_slots else None,
+            })
         quotas.sort(key=lambda x: (x["estMediumPodsFit"] if x["estMediumPodsFit"] is not None else 9999, x["namespace"]))
         return quotas
 
     def _collect_quota_limit_ranges(self) -> list[dict[str, Any]]:
         limit_ranges: list[dict[str, Any]] = []
-        try:
-            lr_raw = self._request("GET", "/api/v1/limitranges")
-            for ns, item in _iter_readable_items(lr_raw):
-                meta = item.get("metadata") or {}
-                limits = (item.get("spec") or {}).get("limits") or []
-                limit_ranges.append({
-                    "namespace": ns,
-                    "name": str(meta.get("name") or ""),
-                    "rulesCount": len(limits),
-                    "types": sorted({str(l.get("type") or "") for l in limits if l.get("type")}),
-                })
-        except LiveK8sError:
-            pass
+        for ns, item in _iter_readable_items(self._safe_list_raw("/api/v1/limitranges")):
+            meta = item.get("metadata") or {}
+            limits = (item.get("spec") or {}).get("limits") or []
+            limit_ranges.append({
+                "namespace": ns,
+                "name": str(meta.get("name") or ""),
+                "rulesCount": len(limits),
+                "types": sorted({str(l.get("type") or "") for l in limits if l.get("type")}),
+            })
         return limit_ranges
 
     def audit_quota_headroom(self) -> dict[str, Any]:
@@ -2089,18 +2033,14 @@ class PlatformMixin:
 
     def _collect_pod_configmap_refs(self) -> dict[tuple[str, str], set[str]]:
         used: dict[tuple[str, str], set[str]] = {}
-        try:
-            pods_raw = self._request("GET", "/api/v1/pods")
-            for pod in (pods_raw.get("items") or []):
-                meta = pod.get("metadata") or {}
-                ns = str(meta.get("namespace") or "")
-                if ns not in MUTABLE_WORKLOAD_NAMESPACES:
-                    continue
-                if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                    continue
-                self._record_pod_cm_refs(ns, str(meta.get("name") or ""), pod.get("spec") or {}, used)
-        except LiveK8sError:
-            pass
+        for pod in self._safe_list_raw("/api/v1/pods").get("items") or []:
+            meta = pod.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in MUTABLE_WORKLOAD_NAMESPACES:
+                continue
+            if str((pod.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            self._record_pod_cm_refs(ns, str(meta.get("name") or ""), pod.get("spec") or {}, used)
         return used
 
     def audit_configmap_usage(self) -> dict[str, Any]:
@@ -2113,11 +2053,7 @@ class PlatformMixin:
         active = []
         system_cms = {"kube-root-ca.crt", "istio-ca-root-cert"}
         for ns in sorted(MUTABLE_WORKLOAD_NAMESPACES):
-            try:
-                cm_raw = self._request("GET", f"/api/v1/namespaces/{quote(ns)}/configmaps")
-            except LiveK8sError:
-                continue
-            for cm in (cm_raw.get("items") or []):
+            for cm in self._safe_list_raw(f"/api/v1/namespaces/{quote(ns)}/configmaps").get("items") or []:
                 meta = cm.get("metadata") or {}
                 name = str(meta.get("name") or "")
                 if not name or name in system_cms:
@@ -2247,11 +2183,7 @@ class PlatformMixin:
             return {"available": False, "summary": {}, "targets": []}
         targets = []
         for kind_lbl, ep in (("Pod", "/api/v1/pods"), ("Service", "/api/v1/services")):
-            try:
-                raw = self._request("GET", ep)
-            except LiveK8sError:
-                continue
-            for ns, item in _iter_readable_items(raw):
+            for ns, item in _iter_readable_items(self._safe_list_raw(ep)):
                 meta = item.get("metadata") or {}
                 if kind_lbl == "Pod" and str((item.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                     continue
@@ -2279,32 +2211,24 @@ class PlatformMixin:
         if not self.available:
             return {"available": False, "overcommit": {}}
         alloc_cpu = alloc_mem = 0.0
-        try:
-            nodes_raw = self._request("GET", "/api/v1/nodes")
-            for n in (nodes_raw.get("items") or []):
-                al = (n.get("status") or {}).get("allocatable") or {}
-                alloc_cpu += self._parse_cpu_cores(al.get("cpu") or "0")
-                alloc_mem += self._parse_mem_gib(al.get("memory") or "0")
-        except LiveK8sError:
-            pass
+        for n in self._safe_list_raw("/api/v1/nodes").get("items") or []:
+            al = (n.get("status") or {}).get("allocatable") or {}
+            alloc_cpu += self._parse_cpu_cores(al.get("cpu") or "0")
+            alloc_mem += self._parse_mem_gib(al.get("memory") or "0")
         req_cpu = lim_cpu = req_mem = lim_mem = 0.0
         pods_counted = 0
-        try:
-            pods_raw = self._request("GET", "/api/v1/pods")
-            for p in (pods_raw.get("items") or []):
-                if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
-                    continue
-                pods_counted += 1
-                for c in ((p.get("spec") or {}).get("containers") or []):
-                    res = c.get("resources") or {}
-                    rq = res.get("requests") or {}
-                    lm = res.get("limits") or {}
-                    req_cpu += self._parse_cpu_cores(rq.get("cpu") or "0")
-                    lim_cpu += self._parse_cpu_cores(lm.get("cpu") or "0")
-                    req_mem += self._parse_mem_gib(rq.get("memory") or "0")
-                    lim_mem += self._parse_mem_gib(lm.get("memory") or "0")
-        except LiveK8sError:
-            pass
+        for p in self._safe_list_raw("/api/v1/pods").get("items") or []:
+            if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
+                continue
+            pods_counted += 1
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                res = c.get("resources") or {}
+                rq = res.get("requests") or {}
+                lm = res.get("limits") or {}
+                req_cpu += self._parse_cpu_cores(rq.get("cpu") or "0")
+                lim_cpu += self._parse_cpu_cores(lm.get("cpu") or "0")
+                req_mem += self._parse_mem_gib(rq.get("memory") or "0")
+                lim_mem += self._parse_mem_gib(lm.get("memory") or "0")
         cpu_req_pct = round(100.0 * req_cpu / alloc_cpu, 1) if alloc_cpu > 0 else 0.0
         cpu_lim_pct = round(100.0 * lim_cpu / alloc_cpu, 1) if alloc_cpu > 0 else 0.0
         mem_req_pct = round(100.0 * req_mem / alloc_mem, 1) if alloc_mem > 0 else 0.0
