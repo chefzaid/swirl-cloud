@@ -537,12 +537,11 @@ def _gl_get_registry(ctx, self, parsed):
     gc_info = {"metricsAvailable": False}
     if ctx.prom_base:
         try:
-            up_r = ctx.query_prom_instant('up{job="gitlab-registry"}') or []
-            runs_r = ctx.query_prom_instant("sum(registry_gc_runs_total)") or []
+            up_v = ctx.prom_scalar('up{job="gitlab-registry"}')
             gc_info = {
-                "metricsAvailable": bool(up_r),
-                "registryUp": bool(up_r and prom_val(up_r[0]) >= 1.0),
-                "onlineGcRunsTotal": int(prom_val(runs_r[0])) if runs_r else 0,
+                "metricsAvailable": up_v is not None,
+                "registryUp": bool(up_v is not None and up_v >= 1.0),
+                "onlineGcRunsTotal": ctx.prom_int("sum(registry_gc_runs_total)"),
             }
         except Exception:
             gc_info = {"metricsAvailable": False}

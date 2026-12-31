@@ -115,12 +115,12 @@ def _preflight_prom_gates(ctx, gate_fn) -> None:
                     crit_alerts.append(str((a_it.get("labels") or {}).get("alertname") or "alert"))
         gate_fn("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, "0 critical alerts firing" if not crit_alerts else f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")
 
-        cert_r = ctx.query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
-        min_cd = round(prom_val(cert_r[0]), 1) if cert_r else None
+        min_cd_v = ctx.prom_scalar("min((probe_ssl_earliest_cert_expiry - time()) / 86400)")
+        min_cd = round(min_cd_v, 1) if min_cd_v is not None else None
         gate_fn("tls-expiry", "HTTPS TLS Certificates > 14d", min_cd is None or min_cd > 14.0, f"Earliest cert expires in {min_cd}d" if min_cd is not None else "No cert probe")
 
-        rw_r = ctx.query_prom_instant("min(swirl_cloud_capacity:volume_days_until_full)") or []
-        min_rw = round(prom_val(rw_r[0]), 1) if rw_r else None
+        min_rw_v = ctx.prom_scalar("min(swirl_cloud_capacity:volume_days_until_full)")
+        min_rw = round(min_rw_v, 1) if min_rw_v is not None else None
         gate_fn("storage-runway", "PVC Storage Fill Runway > 3d", min_rw is None or min_rw > 3.0, f"Shortest PVC runway: {min_rw}d" if min_rw is not None else "No imminent PVC fill", blocking=False)
     except Exception:
         pass
@@ -1604,8 +1604,7 @@ def _prom_security_vulnerabilities(ctx, parsed):
         key=lambda x: (sev_ord.get(x["severity"], 9), x["vulnId"], x["package"]),
     )
 
-    db_rows = ctx.query_prom_instant("swirl_cloud_trivy_database_updated_timestamp_seconds") or []
-    db_ts = prom_val(db_rows[0]) if db_rows else 0.0
+    db_ts = ctx.prom_scalar_zero("swirl_cloud_trivy_database_updated_timestamp_seconds")
     db_iso = datetime.fromtimestamp(db_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if db_ts > 0 else ""
 
     return {
@@ -1702,12 +1701,11 @@ def _prom_cluster_apiserver(ctx, parsed):
     if not verb_rps:
         verb_rps = ctx.prom_label_map("sum by (verb) (rate(apiserver_request_total[5m]))", 'verb')
     verb_err = ctx.prom_label_map('sum by (verb) (rate(apiserver_request_total{code=~"5.."}[5m]))', 'verb')
-    inflight_r = ctx.query_prom_instant("sum(apiserver_current_inflight_requests)") or []
-    inflight = int(round(prom_val(inflight_r[0]))) if inflight_r else 0
-    p95_r = ctx.query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
-    if not p95_r:
-        p95_r = ctx.query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
-    p95_ms = round(prom_val(p95_r[0]), 1) if (p95_r and prom_val(p95_r[0]) == prom_val(p95_r[0])) else None
+    inflight = int(round(ctx.prom_scalar_zero("sum(apiserver_current_inflight_requests)")))
+    p95_v = ctx.prom_scalar('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000')
+    if p95_v is None:
+        p95_v = ctx.prom_scalar('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000')
+    p95_ms = round(p95_v, 1) if p95_v is not None else None
     by_v = [
         {"verb": v, "rps5m": round(verb_rps.get(v, 0.0), 2), "err5xxRps": round(verb_err.get(v, 0.0), 3)}
         for v in sorted(verb_rps.keys(), key=lambda x: -verb_rps[x]) if v
