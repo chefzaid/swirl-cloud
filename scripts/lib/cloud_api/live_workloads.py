@@ -409,6 +409,28 @@ def _wl_apps_sleep_env(ctx, self, principal) -> bool:
     return self._send(200, out_res)
 
 
+def _collect_app_k8s_timeline_events(k8s_client, app_ns_set: set[str], res_names: set[str]) -> list[dict]:
+    items = []
+    for ns_ev in sorted(app_ns_set):
+        if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
+            continue
+        try:
+            for ev in (k8s_client.list_events(namespace=ns_ev, limit=80).get("events") or []):
+                obj_name = str(ev.get("object") or "").split("/", 1)[-1]
+                if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
+                    continue
+                items.append({
+                    "timestamp": str(ev.get("lastTimestamp") or ""), "category": "k8s-event",
+                    "severity": "warn" if ev.get("type") == "Warning" else "info",
+                    "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
+                    "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
+                    "actor": f"k8s:{ns_ev}",
+                })
+        except Exception:
+            pass
+    return items
+
+
 def _wl_apps_timeline(ctx, self, app_name: str, principal) -> bool:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
@@ -426,23 +448,7 @@ def _wl_apps_timeline(ctx, self, app_name: str, principal) -> bool:
         }
         for h in (det.get("history") or [])
     ]
-    for ns_ev in sorted(app_ns_set):
-        if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
-            continue
-        try:
-            for ev in (k8s_client.list_events(namespace=ns_ev, limit=80).get("events") or []):
-                obj_name = str(ev.get("object") or "").split("/", 1)[-1]
-                if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
-                    continue
-                timeline.append({
-                    "timestamp": str(ev.get("lastTimestamp") or ""), "category": "k8s-event",
-                    "severity": "warn" if ev.get("type") == "Warning" else "info",
-                    "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
-                    "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
-                    "actor": f"k8s:{ns_ev}",
-                })
-        except Exception:
-            pass
+    timeline.extend(_collect_app_k8s_timeline_events(k8s_client, app_ns_set, res_names))
     try:
         a_where, a_params = ("", []) if role in ("admin", "owner", "operator") else ("WHERE actor = ?", [actor])
         a_rows = plane.conn.execute(
