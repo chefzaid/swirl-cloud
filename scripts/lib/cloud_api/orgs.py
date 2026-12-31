@@ -349,6 +349,33 @@ def _org_auditor_room(ctx, self, method, parts, principal, target_org: str) -> b
     return False
 
 
+def _org_transparency_log(ctx, self, method, principal, target_org: str) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if method == "GET":
+        plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
+        return self._send(200, otl.export_customer_log(plane, target_org))
+    if method == "POST":
+        if principal.get("org_id"):
+            raise cp.AuthorizationError("Project-scoped keys cannot write operator transparency entries")
+        plane._enforce(actor, role, "org.suspend", target_org, "platform", allowed_actions=allowed_actions)
+        body = self._read_json()
+        entry = otl.record_operator_action(
+            plane,
+            org_id=target_org,
+            operator=body.get("operator", actor),
+            action=body["action"],
+            target_resource=body["target_resource"],
+            reason_or_ticket=body["reason_or_ticket"],
+            project_id=body.get("project_id", "platform"),
+            host_name=body.get("host_name", "control-plane"),
+            consent_approval_id=body.get("consent_approval_id"),
+            emergency_breakglass=_strict_bool(body, "emergency_breakglass", False),
+        )
+        return self._send(201, {"entry": entry})
+    return False
+
+
 def _org_admin_actions(ctx, self, method, parts, principal, target_org: str) -> bool:
     if len(parts) != 4:
         return False
@@ -356,27 +383,7 @@ def _org_admin_actions(ctx, self, method, parts, principal, target_org: str) -> 
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
     action = parts[3]
     if action == "transparency-log":
-        if method == "GET":
-            plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
-            return self._send(200, otl.export_customer_log(plane, target_org))
-        if method == "POST":
-            if principal.get("org_id"):
-                raise cp.AuthorizationError("Project-scoped keys cannot write operator transparency entries")
-            plane._enforce(actor, role, "org.suspend", target_org, "platform", allowed_actions=allowed_actions)
-            body = self._read_json()
-            entry = otl.record_operator_action(
-                plane,
-                org_id=target_org,
-                operator=body.get("operator", actor),
-                action=body["action"],
-                target_resource=body["target_resource"],
-                reason_or_ticket=body["reason_or_ticket"],
-                project_id=body.get("project_id", "platform"),
-                host_name=body.get("host_name", "control-plane"),
-                consent_approval_id=body.get("consent_approval_id"),
-                emergency_breakglass=_strict_bool(body, "emergency_breakglass", False),
-            )
-            return self._send(201, {"entry": entry})
+        return _org_transparency_log(ctx, self, method, principal, target_org)
     if action == "quotas" and method == "GET":
         plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
         return self._send(200, plane.get_org_quota_rollup(target_org))
