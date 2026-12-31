@@ -162,6 +162,26 @@ def _as_str_list(values: list[str] | None, label: str) -> list[str]:
     return [str(v) for v in values]
 
 
+def _build_leaver_actions(
+    email: str, succ: str, projects: list[str], files: list[str],
+    active_sessions: int, api_keys: list[str], ssh_certs: list[str],
+) -> list[dict]:
+    actions = [
+        {"system": "gitlab", "operation": "transfer_project_ownership", "project": proj, "from_email": email, "to_email": succ}
+        for proj in projects
+    ]
+    actions.extend(
+        {"system": "wiki", "operation": "transfer_file_ownership", "path": fpath, "from_email": email, "to_email": succ}
+        for fpath in files
+    )
+    actions.append({"system": "keycloak", "operation": "revoke_sessions_and_tokens", "email": email, "sessions_revoked": int(active_sessions)})
+    actions.extend({"system": "platform-api", "operation": "revoke_api_key", "key_id": key_id} for key_id in api_keys)
+    actions.extend({"system": "vault-ssh", "operation": "revoke_ssh_cert", "cert_id": cert_id} for cert_id in ssh_certs)
+    actions.append({"system": "staff-vpn", "operation": "revoke_vpn_access", "email": email})
+    actions.extend({"system": system, "operation": "disable_account", "email": email} for system in SYSTEMS)
+    return actions
+
+
 def plan_leaver(
     employee: dict,
     *,
@@ -187,44 +207,7 @@ def plan_leaver(
             "Leaver with owned projects or files requires a distinct valid successor_email"
         )
 
-    actions = []
-    for proj in projects:
-        actions.append(
-            {
-                "system": "gitlab",
-                "operation": "transfer_project_ownership",
-                "project": proj,
-                "from_email": email,
-                "to_email": succ,
-            }
-        )
-    for fpath in files:
-        actions.append(
-            {
-                "system": "wiki",
-                "operation": "transfer_file_ownership",
-                "path": fpath,
-                "from_email": email,
-                "to_email": succ,
-            }
-        )
-
-    actions.append(
-        {
-            "system": "keycloak",
-            "operation": "revoke_sessions_and_tokens",
-            "email": email,
-            "sessions_revoked": int(active_sessions),
-        }
-    )
-    for key_id in api_keys:
-        actions.append({"system": "platform-api", "operation": "revoke_api_key", "key_id": key_id})
-    for cert_id in ssh_certs:
-        actions.append({"system": "vault-ssh", "operation": "revoke_ssh_cert", "cert_id": cert_id})
-    actions.append({"system": "staff-vpn", "operation": "revoke_vpn_access", "email": email})
-
-    for system in SYSTEMS:
-        actions.append({"system": system, "operation": "disable_account", "email": email})
+    actions = _build_leaver_actions(email, succ, projects, files, active_sessions, api_keys, ssh_certs)
 
     plan = {
         "event": "leaver",
