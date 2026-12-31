@@ -141,6 +141,25 @@ class TeamConfigStore:
             )
         return existed
 
+    @staticmethod
+    def _format_effective_entry(key: str, sc: str, entry: dict, *, clean_env: str, role: str) -> dict:
+        if entry["is_secret"] and clean_env.lower() == "prod" and role in ("developer", "viewer"):
+            return {
+                "key": key,
+                "value": MASKED_VALUE,
+                "is_secret": True,
+                "scope": sc,
+                "mount_as_file": entry["mount_as_file"],
+                "redacted_for_role": True,
+            }
+        return {
+            "key": key,
+            "value": MASKED_VALUE if entry["is_secret"] else entry["value"],
+            "is_secret": entry["is_secret"],
+            "scope": sc,
+            "mount_as_file": entry["mount_as_file"],
+        }
+
     def list_effective(
         self,
         *,
@@ -159,35 +178,11 @@ class TeamConfigStore:
         clean_app = str(app or "").strip()
 
         resolved: dict[str, dict] = {}
-        layers = [
-            ("project", "", ""),
-            ("environment", clean_env, ""),
-            ("application", clean_env, clean_app),
-        ]
-        for sc, e, a in layers:
+        for sc, e, a in (("project", "", ""), ("environment", clean_env, ""), ("application", clean_env, clean_app)):
             for (es, ee, ea, key), entry in sorted(self._entries.items()):
-                if (es, ee, ea) != (sc, e, a):
+                if (es, ee, ea) != (sc, e, a) or (entry["build_time"] and not include_build_only):
                     continue
-                if entry["build_time"] and not include_build_only:
-                    continue
-                if entry["is_secret"] and clean_env.lower() == "prod" and role in ("developer", "viewer"):
-                    # Developers see key metadata only in prod, never value or hash
-                    resolved[key] = {
-                        "key": key,
-                        "value": MASKED_VALUE,
-                        "is_secret": True,
-                        "scope": sc,
-                        "mount_as_file": entry["mount_as_file"],
-                        "redacted_for_role": True,
-                    }
-                else:
-                    resolved[key] = {
-                        "key": key,
-                        "value": MASKED_VALUE if entry["is_secret"] else entry["value"],
-                        "is_secret": entry["is_secret"],
-                        "scope": sc,
-                        "mount_as_file": entry["mount_as_file"],
-                    }
+                resolved[key] = self._format_effective_entry(key, sc, entry, clean_env=clean_env, role=role)
 
         # Deterministic checksum changes whenever any value or secret digest changes (triggers Reloader)
         fingerprint_input = []
