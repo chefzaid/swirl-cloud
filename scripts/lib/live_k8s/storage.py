@@ -75,79 +75,67 @@ class StorageMixin:
 
     def _list_longhorn_backup_volumes(self) -> list[dict[str, Any]]:
         volumes: list[dict[str, Any]] = []
-        try:
-            bv_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
-            for bv in bv_raw.get("items") or []:
-                meta = bv.get("metadata") or {}
-                st = bv.get("status") or {}
+        for bv in self._safe_list_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes").get("items") or []:
+            meta = bv.get("metadata") or {}
+            st = bv.get("status") or {}
+            k8s_lbl = ""
+            try:
+                ks = json.loads((st.get("labels") or {}).get("KubernetesStatus") or "{}")
+                if ks.get("namespace") and ks.get("pvcName"):
+                    k8s_lbl = f"{ks['namespace']}/{ks['pvcName']}"
+            except Exception:
                 k8s_lbl = ""
-                try:
-                    ks = json.loads((st.get("labels") or {}).get("KubernetesStatus") or "{}")
-                    if ks.get("namespace") and ks.get("pvcName"):
-                        k8s_lbl = f"{ks['namespace']}/{ks['pvcName']}"
-                except Exception:
-                    k8s_lbl = ""
-                volumes.append({
-                    "name": meta.get("name"),
-                    "pvcRef": k8s_lbl,
-                    "lastBackupName": st.get("lastBackupName", ""),
-                    "lastBackupAt": st.get("lastBackupAt", ""),
-                    "sizeBytes": int(st.get("dataStored") or st.get("size") or 0),
-                    "lastSyncedAt": st.get("lastSyncedAt", ""),
-                })
-        except LiveK8sError:
-            return []
+            volumes.append({
+                "name": meta.get("name"),
+                "pvcRef": k8s_lbl,
+                "lastBackupName": st.get("lastBackupName", ""),
+                "lastBackupAt": st.get("lastBackupAt", ""),
+                "sizeBytes": int(st.get("dataStored") or st.get("size") or 0),
+                "lastSyncedAt": st.get("lastSyncedAt", ""),
+            })
         volumes.sort(key=lambda x: x["name"])
         return volumes
 
     def _list_volume_snapshots(self) -> list[dict[str, Any]]:
         snapshots: list[dict[str, Any]] = []
-        try:
-            vs_raw = self._request("GET", "/apis/snapshot.storage.k8s.io/v1/volumesnapshots")
-            for vs in vs_raw.get("items") or []:
-                meta = vs.get("metadata") or {}
-                ns = meta.get("namespace", "")
-                if ns not in SNAPSHOTTABLE_NAMESPACES:
-                    continue
-                spec = vs.get("spec") or {}
-                st = vs.get("status") or {}
-                snapshots.append({
-                    "namespace": ns,
-                    "name": meta.get("name"),
-                    "sourcePvc": (spec.get("source") or {}).get("persistentVolumeClaimName", ""),
-                    "snapshotClass": spec.get("volumeSnapshotClassName", ""),
-                    "readyToUse": bool(st.get("readyToUse")),
-                    "restoreSize": st.get("restoreSize", ""),
-                    "creationTime": st.get("creationTime") or meta.get("creationTimestamp", ""),
-                })
-        except LiveK8sError:
-            return []
+        for vs in self._safe_list_raw("/apis/snapshot.storage.k8s.io/v1/volumesnapshots").get("items") or []:
+            meta = vs.get("metadata") or {}
+            ns = meta.get("namespace", "")
+            if ns not in SNAPSHOTTABLE_NAMESPACES:
+                continue
+            spec = vs.get("spec") or {}
+            st = vs.get("status") or {}
+            snapshots.append({
+                "namespace": ns,
+                "name": meta.get("name"),
+                "sourcePvc": (spec.get("source") or {}).get("persistentVolumeClaimName", ""),
+                "snapshotClass": spec.get("volumeSnapshotClassName", ""),
+                "readyToUse": bool(st.get("readyToUse")),
+                "restoreSize": st.get("restoreSize", ""),
+                "creationTime": st.get("creationTime") or meta.get("creationTimestamp", ""),
+            })
         snapshots.sort(key=lambda x: (x["namespace"], x["name"]))
         return snapshots
 
     def _list_snapshot_pvcs(self) -> list[dict[str, Any]]:
         pvcs: list[dict[str, Any]] = []
-        try:
-            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-            for p in pvc_raw.get("items") or []:
-                meta = p.get("metadata") or {}
-                ns = meta.get("namespace", "")
-                if ns not in SNAPSHOTTABLE_NAMESPACES:
-                    continue
-                spec = p.get("spec") or {}
-                st = p.get("status") or {}
-                pvcs.append({
-                    "namespace": ns,
-                    "name": meta.get("name"),
-                    "volumeName": spec.get("volumeName", ""),
-                    "storageClass": spec.get("storageClassName", ""),
-                    "capacity": (st.get("capacity") or {}).get("storage", ""),
-                    "phase": st.get("phase", ""),
-                    "canRestoreSandbox": ns in MUTABLE_WORKLOAD_NAMESPACES and bool(spec.get("volumeName")),
-                    "isRestoreSandbox": (meta.get("labels") or {}).get("swirl-cloud.io/restore-sandbox") == "true",
-                })
-        except LiveK8sError:
-            return []
+        for p in self._safe_list_raw("/api/v1/persistentvolumeclaims").get("items") or []:
+            meta = p.get("metadata") or {}
+            ns = meta.get("namespace", "")
+            if ns not in SNAPSHOTTABLE_NAMESPACES:
+                continue
+            spec = p.get("spec") or {}
+            st = p.get("status") or {}
+            pvcs.append({
+                "namespace": ns,
+                "name": meta.get("name"),
+                "volumeName": spec.get("volumeName", ""),
+                "storageClass": spec.get("storageClassName", ""),
+                "capacity": (st.get("capacity") or {}).get("storage", ""),
+                "phase": st.get("phase", ""),
+                "canRestoreSandbox": ns in MUTABLE_WORKLOAD_NAMESPACES and bool(spec.get("volumeName")),
+                "isRestoreSandbox": (meta.get("labels") or {}).get("swirl-cloud.io/restore-sandbox") == "true",
+            })
         pvcs.sort(key=lambda x: (x["namespace"], x["name"]))
         return pvcs
 
@@ -820,10 +808,7 @@ class StorageMixin:
         rj_raw, err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/recurringjobs", reason="", error_key="error", summary={}, jobs=[], uncoveredVolumes=[])
         if err is not None:
             return err
-        try:
-            vol_items = (self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes") or {}).get("items") or []
-        except LiveK8sError:
-            vol_items = []
+        vol_items = self._safe_list_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes").get("items") or []
 
         jobs, backup_groups, backup_job_names = self._parse_longhorn_recurring_jobs(rj_raw.get("items") or [])
         uncovered = []
@@ -873,19 +858,15 @@ class StorageMixin:
             return err
 
         pvc_stats: dict[str, dict[str, Any]] = {}
-        try:
-            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-            for p in (pvc_raw.get("items") or []):
-                spec = p.get("spec") or {}
-                st = p.get("status") or {}
-                sc_name = str(spec.get("storageClassName") or "(default)")
-                cap_str = str((st.get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
-                gib = self._parse_mem_gib(cap_str)
-                b = pvc_stats.setdefault(sc_name, {"count": 0, "gib": 0.0})
-                b["count"] += 1
-                b["gib"] += gib
-        except LiveK8sError:
-            pass
+        for p in self._safe_list_raw("/api/v1/persistentvolumeclaims").get("items") or []:
+            spec = p.get("spec") or {}
+            st = p.get("status") or {}
+            sc_name = str(spec.get("storageClassName") or "(default)")
+            cap_str = str((st.get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = self._parse_mem_gib(cap_str)
+            b = pvc_stats.setdefault(sc_name, {"count": 0, "gib": 0.0})
+            b["count"] += 1
+            b["gib"] += gib
 
         rows = []
         default_cnt = 0
@@ -984,19 +965,15 @@ class StorageMixin:
             return err
         b_counts: dict[str, int] = {}
         oldest_at: dict[str, str] = {}
-        try:
-            b_raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups")
-            for b in (b_raw.get("items") or []):
-                st = b.get("status") or {}
-                vn = str(st.get("volumeName") or "")
-                if not vn or st.get("state") != "Completed":
-                    continue
-                b_counts[vn] = b_counts.get(vn, 0) + 1
-                ts = str(st.get("backupCreatedAt") or "")
-                if ts and (vn not in oldest_at or ts < oldest_at[vn]):
-                    oldest_at[vn] = ts
-        except LiveK8sError:
-            pass
+        for b in self._safe_list_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups").get("items") or []:
+            st = b.get("status") or {}
+            vn = str(st.get("volumeName") or "")
+            if not vn or st.get("state") != "Completed":
+                continue
+            b_counts[vn] = b_counts.get(vn, 0) + 1
+            ts = str(st.get("backupCreatedAt") or "")
+            if ts and (vn not in oldest_at or ts < oldest_at[vn]):
+                oldest_at[vn] = ts
 
         rows = []
         tot_bytes = 0
