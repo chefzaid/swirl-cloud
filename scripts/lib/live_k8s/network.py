@@ -817,6 +817,17 @@ class NetworkMixin:
             "ingresses": rows[:60],
         })
 
+    @staticmethod
+    def _count_endpoint_addresses(ep: dict[str, Any]) -> tuple[int, int, int]:
+        r_ips: set[str] = set()
+        nr_ips: set[str] = set()
+        ports_cnt = 0
+        for sub in (ep.get("subsets") or []):
+            ports_cnt += len(sub.get("ports") or [])
+            r_ips.update(str(a["ip"]) for a in (sub.get("addresses") or []) if a.get("ip"))
+            nr_ips.update(str(a["ip"]) for a in (sub.get("notReadyAddresses") or []) if a.get("ip"))
+        return len(r_ips), len(nr_ips), ports_cnt
+
     def audit_endpoints_health(self) -> dict[str, Any]:
         """Audit Kubernetes Endpoints objects for ready vs notReady IP addresses and single-endpoint SPOF services."""
         raw, _err = self._fetch_k8s_raw("/api/v1/endpoints", summary={}, endpoints=[])
@@ -827,18 +838,7 @@ class NetworkMixin:
         for ns, ep in _iter_readable_items(raw):
             name = str((ep.get("metadata") or {}).get("name") or "")
             tot += 1
-            r_ips: set[str] = set()
-            nr_ips: set[str] = set()
-            ports_cnt = 0
-            for sub in (ep.get("subsets") or []):
-                ports_cnt += len(sub.get("ports") or [])
-                for a in (sub.get("addresses") or []):
-                    if a.get("ip"):
-                        r_ips.add(str(a["ip"]))
-                for a in (sub.get("notReadyAddresses") or []):
-                    if a.get("ip"):
-                        nr_ips.add(str(a["ip"]))
-            rc, nrc = len(r_ips), len(nr_ips)
+            rc, nrc, ports_cnt = self._count_endpoint_addresses(ep)
             ready_addrs_tot += rc
             not_ready_addrs_tot += nrc
             if nrc > 0:
