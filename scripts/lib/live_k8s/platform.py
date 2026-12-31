@@ -104,6 +104,16 @@ class PlatformMixin:
         quotas.sort(key=lambda x: (x["namespace"], x["name"]))
         return {"available": True, "quotas": quotas, "count": len(quotas)}
 
+    def _parse_quota_pair(self, rname: str, u_s: str, h_s: str) -> tuple[float, float]:
+        if "cpu" in rname:
+            return self._parse_cpu_cores(u_s), self._parse_cpu_cores(h_s)
+        if "memory" in rname or "storage" in rname:
+            return self._parse_mem_gib(u_s), self._parse_mem_gib(h_s)
+        try:
+            return float(u_s), float(h_s)
+        except ValueError:
+            return 0.0, 0.0
+
     def audit_quotas_and_limits(self) -> dict[str, Any]:
         """Audit ResourceQuota utilization percentages across readable namespaces and flag dimensions nearing exhaustion (>=75% warn, >=90% critical)."""
         if not self.available:
@@ -119,15 +129,7 @@ class PlatformMixin:
             for r in (q.get("resources") or []):
                 rname = str(r.get("resource") or "")
                 u_s, h_s = str(r.get("used") or "0"), str(r.get("hard") or "0")
-                if "cpu" in rname:
-                    u_v, h_v = self._parse_cpu_cores(u_s), self._parse_cpu_cores(h_s)
-                elif "memory" in rname or "storage" in rname:
-                    u_v, h_v = self._parse_mem_gib(u_s), self._parse_mem_gib(h_s)
-                else:
-                    try:
-                        u_v, h_v = float(u_s), float(h_s)
-                    except ValueError:
-                        u_v, h_v = 0.0, 0.0
+                u_v, h_v = self._parse_quota_pair(rname, u_s, h_s)
                 if h_v <= 0:
                     continue
                 dim_tot += 1
