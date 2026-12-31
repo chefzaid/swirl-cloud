@@ -1896,8 +1896,8 @@ def _prom_host_disk_throughput_iops_top(ctx, parsed):
 
 
 def _prom_host_disk_filesystem_types(ctx, parsed):
-    cnt_m = {str((r.get("metric") or {}).get("fstype") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant('count by (fstype) (node_filesystem_size_bytes{mountpoint!~"/var/lib/kubelet/.*"})') or [])}
-    gib_m = {str((r.get("metric") or {}).get("fstype") or "unknown"): round(prom_val(r), 2) for r in (ctx.query_prom_instant('sum by (fstype) (node_filesystem_size_bytes{mountpoint!~"/var/lib/kubelet/.*"}) / 1073741824') or [])}
+    cnt_m = ctx.prom_label_map('count by (fstype) (node_filesystem_size_bytes{mountpoint!~"/var/lib/kubelet/.*"})', "fstype", as_int=True, round_int=True, default_label="unknown")
+    gib_m = ctx.prom_label_map('sum by (fstype) (node_filesystem_size_bytes{mountpoint!~"/var/lib/kubelet/.*"}) / 1073741824', "fstype", ndigits=2, default_label="unknown")
     rows_ft = [
         {"fstype": ft, "mounts": cnt_m.get(ft, 0), "totalGiB": gib_m.get(ft, 0.0)}
         for ft in sorted(set(cnt_m) | set(gib_m))
@@ -2203,8 +2203,8 @@ def _prom_host_memory_fragmentation_numa(ctx, parsed):
 
 
 def _prom_host_cpu_frequency_governor(ctx, parsed):
-    cur_f = {str((r.get("metric") or {}).get("cpu") or "0"): round(prom_val(r) / 1e6, 1) for r in (ctx.query_prom_instant("avg by (cpu) (node_cpu_scaling_frequency_hertz)") or [])}
-    max_f = {str((r.get("metric") or {}).get("cpu") or "0"): round(prom_val(r) / 1e6, 1) for r in (ctx.query_prom_instant("max by (cpu) (node_cpu_scaling_frequency_max_hertz)") or [])}
+    cur_f = ctx.prom_label_map("avg by (cpu) (node_cpu_scaling_frequency_hertz)", "cpu", div=1e6, ndigits=1, default_label="0")
+    max_f = ctx.prom_label_map("max by (cpu) (node_cpu_scaling_frequency_max_hertz)", "cpu", div=1e6, ndigits=1, default_label="0")
     thr_24h = int(round(ctx.prom_scalar_zero("sum(increase(node_cpu_core_throttles_total[24h]))")))
     rows_fg = []
     for cid in sorted(cur_f, key=lambda s: int(s) if s.isdigit() else 999):
@@ -2523,10 +2523,10 @@ def _prom_host_context_switches(ctx, parsed):
 
 def _prom_host_network_errors(ctx, parsed):
     nflt = 'device!~"lo|veth.*|cali.*|flannel.*|cni.*|br-.*|docker.*|tunl.*"'
-    re_m = {str((r.get("metric") or {}).get("device") or ""): round(max(0.0, prom_val(r)), 1) for r in (ctx.query_prom_instant(f"sum by (device) (increase(node_network_receive_errs_total{{{nflt}}}[24h]))") or [])}
-    te_m = {str((r.get("metric") or {}).get("device") or ""): round(max(0.0, prom_val(r)), 1) for r in (ctx.query_prom_instant(f"sum by (device) (increase(node_network_transmit_errs_total{{{nflt}}}[24h]))") or [])}
-    rd_m = {str((r.get("metric") or {}).get("device") or ""): round(max(0.0, prom_val(r)), 1) for r in (ctx.query_prom_instant(f"sum by (device) (increase(node_network_receive_drop_total{{{nflt}}}[24h]))") or [])}
-    td_m = {str((r.get("metric") or {}).get("device") or ""): round(max(0.0, prom_val(r)), 1) for r in (ctx.query_prom_instant(f"sum by (device) (increase(node_network_transmit_drop_total{{{nflt}}}[24h]))") or [])}
+    re_m = ctx.prom_label_map(f"sum by (device) (increase(node_network_receive_errs_total{{{nflt}}}[24h]))", "device", ndigits=1, min_val=0.0)
+    te_m = ctx.prom_label_map(f"sum by (device) (increase(node_network_transmit_errs_total{{{nflt}}}[24h]))", "device", ndigits=1, min_val=0.0)
+    rd_m = ctx.prom_label_map(f"sum by (device) (increase(node_network_receive_drop_total{{{nflt}}}[24h]))", "device", ndigits=1, min_val=0.0)
+    td_m = ctx.prom_label_map(f"sum by (device) (increase(node_network_transmit_drop_total{{{nflt}}}[24h]))", "device", ndigits=1, min_val=0.0)
     up_m = ctx.prom_label_map(f"max by (device) (node_network_up{{{nflt}}})", 'device', as_int=True, round_int=True)
     ifaces = sorted(set(re_m) | set(te_m) | set(up_m))
     rows_ne = [
