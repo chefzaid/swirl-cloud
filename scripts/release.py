@@ -641,22 +641,15 @@ def show_versions():
         print(f"{period['version']:<12} {period['released']}  {period['channel']}  {support_text(period)}")
 
 
-def main():
+def _build_release_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("inventory")
-    commands.add_parser("notices")
-    commands.add_parser("vex")
-    commands.add_parser("support")
-    commands.add_parser("versions")
-    sbom_parser = commands.add_parser("sbom")
-    sbom_parser.add_argument("--output", type=Path)
-    log_parser = commands.add_parser("changelog")
-    log_parser.add_argument("--since")
-    notes_parser = commands.add_parser("upgrade-notes")
-    notes_parser.add_argument("--since")
-    prepare_parser = commands.add_parser("prepare")
-    prepare_parser.add_argument("version")
+    for name in ("inventory", "notices", "vex", "support", "versions"):
+        commands.add_parser(name)
+    commands.add_parser("sbom").add_argument("--output", type=Path)
+    commands.add_parser("changelog").add_argument("--since")
+    commands.add_parser("upgrade-notes").add_argument("--since")
+    commands.add_parser("prepare").add_argument("version")
     bundle_parser = commands.add_parser("bundle")
     bundle_parser.add_argument("--ref", default="HEAD")
     bundle_parser.add_argument("--output-dir", type=Path, default=Path.cwd() / "dist")
@@ -665,32 +658,31 @@ def main():
     verify_parser.add_argument("bundle", type=Path)
     verify_parser.add_argument("--allowed-signers", type=Path)
     verify_parser.add_argument("--signer", default="release")
-    args = parser.parse_args()
-    if args.command == "inventory":
-        show_inventory()
-    elif args.command == "sbom":
-        write_sbom(args.output)
-    elif args.command == "notices":
-        print(notices(inventory(), (ROOT / LICENCES).read_text()), end="")
-    elif args.command == "vex":
-        now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-        print(json.dumps(vex(inventory(), (ROOT / EXCEPTIONS).read_text(), now), indent=2))
-    elif args.command == "support":
-        return check_support()
-    elif args.command == "versions":
-        show_versions()
-    elif args.command == "changelog":
-        print("\n".join(f"- {s}" for s in changelog(args.since or latest_tag())))
-    elif args.command == "upgrade-notes":
-        print("\n".join(note_lines(upgrade_notes(args.since or latest_tag()))))
-    elif args.command == "prepare":
-        prepare(args.version)
-    elif args.command == "bundle":
-        target, digest = bundle(args.ref, args.output_dir, args.sign_key)
-        print(f"{target}\nManifest SHA-256: {digest}{' (signed)' if args.sign_key else ''}")
-    elif args.command == "verify":
-        return verify(args.bundle, args.allowed_signers, args.signer)
+    return parser
+
+
+def _cmd_bundle(args) -> int:
+    target, digest = bundle(args.ref, args.output_dir, args.sign_key)
+    print(f"{target}\nManifest SHA-256: {digest}{' (signed)' if args.sign_key else ''}")
     return 0
+
+
+def main():
+    args = _build_release_parser().parse_args()
+    handlers = {
+        "inventory": lambda: (show_inventory(), 0)[1],
+        "sbom": lambda: (write_sbom(args.output), 0)[1],
+        "notices": lambda: (print(notices(inventory(), (ROOT / LICENCES).read_text()), end=""), 0)[1],
+        "vex": lambda: (print(json.dumps(vex(inventory(), (ROOT / EXCEPTIONS).read_text(), datetime.now(timezone.utc).replace(microsecond=0).isoformat()), indent=2)), 0)[1],
+        "support": check_support,
+        "versions": lambda: (show_versions(), 0)[1],
+        "changelog": lambda: (print("\n".join(f"- {s}" for s in changelog(args.since or latest_tag()))), 0)[1],
+        "upgrade-notes": lambda: (print("\n".join(note_lines(upgrade_notes(args.since or latest_tag())))), 0)[1],
+        "prepare": lambda: (prepare(args.version), 0)[1],
+        "bundle": lambda: _cmd_bundle(args),
+        "verify": lambda: verify(args.bundle, args.allowed_signers, args.signer),
+    }
+    return handlers[args.command]()
 
 
 if __name__ == "__main__":
