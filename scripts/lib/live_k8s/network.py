@@ -83,28 +83,24 @@ class NetworkMixin:
         ingresses.sort(key=lambda x: (x["namespace"], x["name"]))
 
         certs = []
-        try:
-            cert_raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
-            for c in cert_raw.get("items") or []:
-                meta = c.get("metadata") or {}
-                spec = c.get("spec") or {}
-                st = c.get("status") or {}
-                conds = st.get("conditions") or []
-                ready_cond = next((x for x in conds if x.get("type") == "Ready"), {})
-                certs.append({
-                    "namespace": meta.get("namespace", ""),
-                    "name": meta.get("name", ""),
-                    "secretName": spec.get("secretName", ""),
-                    "issuer": (spec.get("issuerRef") or {}).get("name", ""),
-                    "dnsNames": spec.get("dnsNames") or [],
-                    "ready": ready_cond.get("status") == "True",
-                    "reason": ready_cond.get("reason", ""),
-                    "notAfter": st.get("notAfter", ""),
-                    "renewalTime": st.get("renewalTime", ""),
-                })
-            certs.sort(key=lambda x: (x["namespace"], x["name"]))
-        except LiveK8sError:
-            certs = []
+        for c in self._safe_list_raw("/apis/cert-manager.io/v1/certificates").get("items") or []:
+            meta = c.get("metadata") or {}
+            spec = c.get("spec") or {}
+            st = c.get("status") or {}
+            conds = st.get("conditions") or []
+            ready_cond = next((x for x in conds if x.get("type") == "Ready"), {})
+            certs.append({
+                "namespace": meta.get("namespace", ""),
+                "name": meta.get("name", ""),
+                "secretName": spec.get("secretName", ""),
+                "issuer": (spec.get("issuerRef") or {}).get("name", ""),
+                "dnsNames": spec.get("dnsNames") or [],
+                "ready": ready_cond.get("status") == "True",
+                "reason": ready_cond.get("reason", ""),
+                "notAfter": st.get("notAfter", ""),
+                "renewalTime": st.get("renewalTime", ""),
+            })
+        certs.sort(key=lambda x: (x["namespace"], x["name"]))
         return {"available": True, "ingresses": ingresses, "certificates": certs}
 
     def list_network_policies(self, *, namespace: str | None = None) -> dict[str, Any]:
@@ -235,24 +231,19 @@ class NetworkMixin:
 
         services: list[dict[str, Any]] = []
         for ns_name in namespaces:
-            try:
-                svc_raw = self._request("GET", f"/api/v1/namespaces/{quote(ns_name)}/services")
-            except LiveK8sError:
+            svc_items = self._safe_list_raw(f"/api/v1/namespaces/{quote(ns_name)}/services").get("items") or []
+            if not svc_items:
                 continue
             ep_map: dict[str, tuple[int, int]] = {}
-            try:
-                ep_raw = self._request("GET", f"/api/v1/namespaces/{quote(ns_name)}/endpoints")
-                for ep in (ep_raw.get("items") or []):
-                    ename = (ep.get("metadata") or {}).get("name", "")
-                    ready = 0
-                    not_ready = 0
-                    for sub in (ep.get("subsets") or []):
-                        ready += len(sub.get("addresses") or [])
-                        not_ready += len(sub.get("notReadyAddresses") or [])
-                    ep_map[ename] = (ready, not_ready)
-            except LiveK8sError:
-                pass
-            for s in (svc_raw.get("items") or []):
+            for ep in self._safe_list_raw(f"/api/v1/namespaces/{quote(ns_name)}/endpoints").get("items") or []:
+                ename = (ep.get("metadata") or {}).get("name", "")
+                ready = 0
+                not_ready = 0
+                for sub in (ep.get("subsets") or []):
+                    ready += len(sub.get("addresses") or [])
+                    not_ready += len(sub.get("notReadyAddresses") or [])
+                ep_map[ename] = (ready, not_ready)
+            for s in svc_items:
                 meta = s.get("metadata") or {}
                 spec = s.get("spec") or {}
                 sname = meta.get("name", "")
@@ -464,11 +455,7 @@ class NetworkMixin:
         exposed = []
         by_type: dict[str, int] = {}
         for ns in sorted(READABLE_NAMESPACES):
-            try:
-                raw = self._request("GET", f"/api/v1/namespaces/{quote(ns)}/services")
-            except LiveK8sError:
-                continue
-            for s in (raw.get("items") or []):
+            for s in self._safe_list_raw(f"/api/v1/namespaces/{quote(ns)}/services").get("items") or []:
                 meta = s.get("metadata") or {}
                 spec = s.get("spec") or {}
                 sname = str(meta.get("name") or "")
