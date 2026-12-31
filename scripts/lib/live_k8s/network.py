@@ -918,12 +918,8 @@ class NetworkMixin:
             "mappings": rows[:60],
         })
 
-    def audit_ingress_backends_audit(self) -> dict[str, Any]:
-        """Cross-join Ingress rules (host, path -> Service) with live Endpoints ready IP counts (handling ExternalName services)."""
-        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/ingresses", "/api/v1/endpoints", "/api/v1/services", summary={}, routes=[])
-        if err is not None:
-            return err
-        ing_raw, ep_raw, svc_raw = payloads
+    @staticmethod
+    def _index_backend_endpoints(svc_raw: dict[str, Any], ep_raw: dict[str, Any]) -> tuple[set[tuple[str, str]], dict[tuple[str, str], int]]:
         ext_svcs: set[tuple[str, str]] = set()
         for sv in (svc_raw.get("items") or []):
             sm = sv.get("metadata") or {}
@@ -932,14 +928,17 @@ class NetworkMixin:
         ep_ready: dict[tuple[str, str], int] = {}
         for ep in (ep_raw.get("items") or []):
             m = ep.get("metadata") or {}
-            ns = str(m.get("namespace") or "")
-            nm = str(m.get("name") or "")
-            ips: set[str] = set()
-            for sub in (ep.get("subsets") or []):
-                for a in (sub.get("addresses") or []):
-                    if a.get("ip"):
-                        ips.add(str(a["ip"]))
-            ep_ready[(ns, nm)] = len(ips)
+            ips = {str(a["ip"]) for sub in (ep.get("subsets") or []) for a in (sub.get("addresses") or []) if a.get("ip")}
+            ep_ready[(str(m.get("namespace") or ""), str(m.get("name") or ""))] = len(ips)
+        return ext_svcs, ep_ready
+
+    def audit_ingress_backends_audit(self) -> dict[str, Any]:
+        """Cross-join Ingress rules (host, path -> Service) with live Endpoints ready IP counts (handling ExternalName services)."""
+        payloads, err = self._fetch_k8s_multi("/apis/networking.k8s.io/v1/ingresses", "/api/v1/endpoints", "/api/v1/services", summary={}, routes=[])
+        if err is not None:
+            return err
+        ing_raw, ep_raw, svc_raw = payloads
+        ext_svcs, ep_ready = self._index_backend_endpoints(svc_raw, ep_raw)
         routes: list[dict[str, Any]] = []
         healthy_c = broken_c = 0
         for ing in (ing_raw.get("items") or []):
