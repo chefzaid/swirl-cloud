@@ -100,7 +100,7 @@ function openHostDiskSpaceFreeGibModal() {
       cellMono(m.fstype),
       cellMono(`${m.freeGiB} GiB`, true),
       cellMono(`${m.totalGiB} GiB`),
-      el("span", { class: `pill ${m.usedPct >= 85 ? "pill-err" : (m.usedPct >= 70 ? "pill-warn" : "pill-ok")}`, text: `${m.usedPct}%` }),
+      cellPill(`${m.usedPct}%`, m.usedPct >= 85 ? "err" : (m.usedPct >= 70 ? "warn" : "ok")),
     ], "No physical mountpoint telemetry reported.");
 }
 
@@ -155,7 +155,7 @@ function openPodEphemeralStorageLimitsModal() {
       cellMono(r.containers),
       cellMono(r.withReq),
       cellMono(r.withLim),
-      el("span", { class: `pill ${r.limitPct >= 80 ? "pill-ok" : "pill-info"}`, text: `${r.limitPct}%` }),
+      cellPill(`${r.limitPct}%`, r.limitPct >= 80 ? "ok" : "info"),
     ], "No running containers scanned.");
 }
 
@@ -228,7 +228,7 @@ function openTraefikEntrypoint24hCodesModal() {
 function openHostCpuSoftirqStealWatchModal() {
   openTableAuditModal("Bare-Metal CPU SoftIRQ, IRQ, IOWait & Steal Watchdog", "Querying 5m Linux kernel CPU interrupt, I/O wait & steal percentages…", "/v1/live/host/cpu-softirq-steal-watch", "host-cpu-softirq-steal-watch", "signals", ["Kernel CPU Signal", "5m Avg %"], (sm) => [kpiCard("IOWait / SoftIRQ", `${sm.iowaitPct ?? 0}% / ${sm.softirqPct ?? 0}%`, `IRQ ${sm.irqPct ?? 0}% · Steal ${sm.stealPct ?? 0}%`), kpiCard("Host CPU Hygiene", sm.healthy ? "Clean" : "Elevated", "Thresholds: IOWait <5%, SoftIRQ <5%, Steal <2%")], (s) => [
       cellStrong(s.signal),
-      el("span", { class: `pill ${s.pct >= 5 ? "pill-warn" : "pill-ok"}`, text: `${s.pct}%` }),
+      cellPill(`${s.pct}%`, s.pct >= 5 ? "warn" : "ok"),
     ], "No CPU interrupt telemetry reported.");
 }
 
@@ -239,7 +239,7 @@ function openJobTtlAndCompletionsModal() {
       cellMono(j.namespace),
       cellMono(j.job, true),
       cellPill(j.state, j.state === "Failed" ? "pill-danger" : j.state === "Active" ? "info" : "ok"),
-      el("span", { class: `pill ${j.ttlSeconds === null ? "pill-warn" : "pill-ok"}`, text: j.ttlSeconds === null ? "Unset" : `${j.ttlSeconds}s` }),
+      cellPill(j.ttlSeconds === null ? "Unset" : `${j.ttlSeconds}s`, j.ttlSeconds === null ? "warn" : "ok"),
       cellMono(j.backoffLimit),
       cellMono(j.completions),
     ], "No Batch Jobs currently in cluster.");
@@ -270,7 +270,7 @@ function openPromCardinalityByJobModal() {
       cellMono(j.job, true),
       cellMono(j.targets),
       cellMono(j.samplesScraped),
-      el("span", { class: `pill ${j.sharePct >= 35 ? "pill-warn" : "pill-info"}`, text: `${j.sharePct}%` }),
+      cellPill(`${j.sharePct}%`, j.sharePct >= 35 ? "warn" : "info"),
     ], "No Prometheus scrape cardinality data reported.");
 }
 
@@ -318,7 +318,7 @@ function openHostDiskQueueInFlightWatchModal() {
   openTableAuditModal("Bare-Metal NVMe/SATA/MD Disk Queue & Busy Util %", "Querying node_disk_io_now & 5m node_disk_io_time_seconds_total per whole device…", "/v1/live/host/disk-queue-in-flight-watch", "host-disk-queue-in-flight-watch", "devices", ["Block Device", "In-Flight Queue", "5m Busy Util %"], (sm) => [kpiCard("Peak Disk Busy Util", `${sm.maxBusyUtilPct ?? 0}%`, `${sm.devicesMonitored ?? 0} block/RAID devices monitored`), kpiCard("Peak In-Flight Queue", String(sm.maxInFlightQueue ?? 0), sm.healthy ? "Zero disk saturation" : "High I/O queue saturation!")], (d) => [
       cellMono(d.device, true),
       cellPill(d.inFlightQueue, d.inFlightQueue >= 16 ? "warn" : "ok"),
-      el("span", { class: `pill ${d.busyUtilPct >= 75 ? "pill-warn" : "pill-info"}`, text: `${d.busyUtilPct}%` }),
+      cellPill(`${d.busyUtilPct}%`, d.busyUtilPct >= 75 ? "warn" : "info"),
     ], "No block device queue metrics reported.");
 }
 
@@ -330,7 +330,7 @@ function openDaemonsetUpdateStrategyModal() {
       cellMono(d.daemonset, true),
       cellPill(d.updateStrategy, d.updateStrategy === "RollingUpdate" ? "ok" : "warn"),
       cellMono(d.maxUnavailable),
-      el("span", { class: `pill ${d.ready === d.desired ? "pill-ok" : "pill-warn"}`, text: `${d.ready} / ${d.desired}` }),
+      cellPill(`${d.ready} / ${d.desired}`, d.ready === d.desired ? "ok" : "warn"),
     ], "No DaemonSets found.");
 }
 
@@ -350,7 +350,7 @@ function openNamespaceMemoryUsageShareModal() {
   openTableAuditModal("FinOps Per-Namespace Live Working-Set RAM Share", "Querying container_memory_working_set_bytes grouped by namespace…", "/v1/live/finops/namespace-memory-usage-share", "namespace-memory-usage-share", "namespaces", ["Namespace", "Working-Set GiB", "Cluster Share %"], (sm) => [kpiCard("Total Working-Set RAM", `${sm.totalWorkingSetGiB ?? 0} GiB`, `${sm.namespacesActive ?? 0} active namespaces`), kpiCard("Top RAM Namespace", String(sm.topNamespace ?? "—"), `${sm.topSharePct ?? 0}% of cluster container RAM`)], (n) => [
       cellMono(n.namespace, true),
       cellMono(`${n.memoryGiB} GiB`),
-      el("span", { class: `pill ${n.sharePct >= 50 ? "pill-warn" : "pill-info"}`, text: `${n.sharePct}%` }),
+      cellPill(`${n.sharePct}%`, n.sharePct >= 50 ? "warn" : "info"),
     ], "No container memory metrics reported.");
 }
 
@@ -486,7 +486,7 @@ function openPromRuleGroupsDurationModal() {
   openTableAuditModal("Prometheus Alert & Recording Rule Groups Latency Top", "Querying prometheus_rule_group_last_duration_seconds & rule counts…", "/v1/live/observability/prom-rule-groups-duration", "prom-rule-groups-duration", "groups", ["Rule Group", "Rules", "Last Eval (ms)"], (sm) => [kpiCard("Rule Groups / Rules", `${sm.ruleGroupsCount ?? 0} / ${sm.totalRulesCount ?? 0}`, "Active Prometheus evaluation groups"), kpiCard("Slowest Group Eval", `${sm.slowestGroupMs ?? 0} ms`, sm.healthy ? "Fast rule evaluation (<5000ms)" : "Slow rule group detected!")], (g) => [
       cellMono(g.group, true),
       cellMono(g.rules),
-      el("span", { class: `pill ${g.evalDurationMs >= 1000 ? "pill-warn" : "pill-ok"}`, text: `${g.evalDurationMs} ms` }),
+      cellPill(`${g.evalDurationMs} ms`, g.evalDurationMs >= 1000 ? "warn" : "ok"),
     ], "No Prometheus rule group metrics reported.");
 }
 
@@ -583,7 +583,7 @@ function openHostDiskReadWriteBytesRateModal() {
       cellMono(d.device, true),
       cellMono(d.readMiBs),
       cellMono(d.writeMiBs),
-      el("span", { class: `pill ${d.totalMiBs >= 100 ? "pill-warn" : "pill-info"}`, text: `${d.totalMiBs} MiB/s` }),
+      cellPill(`${d.totalMiBs} MiB/s`, d.totalMiBs >= 100 ? "warn" : "info"),
     ], "No block device throughput metrics reported.");
 }
 
@@ -623,7 +623,7 @@ function openPromScrapeErrorsWatchModal() {
       cellMono(j.job, true),
       cellPill(j.targetsUp, "ok"),
       cellPill(j.targetsDown, j.targetsDown ? "danger" : "muted"),
-      el("span", { class: `pill ${j.maxScrapeMs >= 2000 ? "pill-warn" : "pill-info"}`, text: `${j.maxScrapeMs} ms` }),
+      cellPill(`${j.maxScrapeMs} ms`, j.maxScrapeMs >= 2000 ? "warn" : "info"),
     ], "No Prometheus scrape job telemetry reported.");
 }
 
@@ -658,7 +658,7 @@ function openPromGoGcPauseWatchModal() {
   openTableAuditModal("Platform Go Services 5m GC Pause & Heap Profiler", "Querying go_gc_duration_seconds_sum & go_memstats_heap_inuse_bytes…", "/v1/live/observability/prom-go-gc-pause-watch", "prom-go-gc-pause-watch", "jobs", ["Go Service Job", "Heap In-Use (MiB)", "GC Pause (ms/s)"], (sm) => [kpiCard("Total Go Heap In-Use", `${sm.totalHeapInuseMiB ?? 0} MiB`, `${sm.goJobsMonitored ?? 0} Go services monitored`), kpiCard("Peak GC Pause Rate", `${sm.maxGcPauseMsPerSec ?? 0} ms/s`, sm.healthy ? "Smooth Go garbage collection" : "Elevated GC pause pressure!")], (j) => [
       cellMono(j.job, true),
       cellMono(`${j.heapInuseMiB} MiB`),
-      el("span", { class: `pill ${j.gcPauseMsPerSec >= 20 ? "pill-warn" : "pill-ok"}`, text: `${j.gcPauseMsPerSec} ms/s` }),
+      cellPill(`${j.gcPauseMsPerSec} ms/s`, j.gcPauseMsPerSec >= 20 ? "warn" : "ok"),
     ], "No Go runtime GC telemetry reported.");
 }
 
@@ -666,7 +666,7 @@ function openHostCpuLoadPerCoreRatioModal() {
   openTableAuditModal("Bare-Metal Linux Load Average vs Logical Core Ratio", "Querying node_load1/5/15 normalized by logical CPU core count…", "/v1/live/host/cpu-load-per-core-ratio", "host-cpu-load-per-core-ratio", "windows", ["Load Window", "Raw Load Avg", "Per-Core Ratio"], (sm) => [kpiCard("Load 1m / 5m / 15m", `${sm.load1 ?? 0} / ${sm.load5 ?? 0} / ${sm.load15 ?? 0}`, `${sm.logicalCores ?? 1} logical CPU cores`), kpiCard("5m Per-Core Saturation", `${sm.load5PerCoreRatio ?? 0}x`, sm.healthy ? "Healthy CPU headroom (<1.0x)" : "Host CPU oversubscribed (≥1.0x)!")], (w) => [
       cellStrong(w.window),
       cellMono(w.load),
-      el("span", { class: `pill ${w.perCoreRatio >= 1.0 ? "pill-warn" : "pill-ok"}`, text: `${w.perCoreRatio}x` }),
+      cellPill(`${w.perCoreRatio}x`, w.perCoreRatio >= 1.0 ? "warn" : "ok"),
     ], "No host load telemetry reported.");
 }
 
@@ -706,7 +706,7 @@ function openPromProcessFdsAndMemModal() {
   openTableAuditModal("Platform Processes Open FDs % & Resident Memory", "Querying process_open_fds, process_max_fds & process_resident_memory_bytes…", "/v1/live/observability/prom-process-fds-and-mem", "prom-process-fds-and-mem", "jobs", ["Service Job", "Open FDs", "FD Used %", "Resident Mem (MiB)"], (sm) => [kpiCard("Total Tracked RSS", `${sm.totalRssMiB ?? 0} MiB`, `${sm.jobsMonitored ?? 0} platform service jobs`), kpiCard("Peak FD Saturation", `${sm.peakFdUsedPct ?? 0}%`, sm.healthy ? "Abundant file descriptor headroom" : "High FD saturation risk!")], (j) => [
       cellMono(j.job, true),
       cellMono(j.openFds),
-      el("span", { class: `pill ${j.fdUsedPct >= 50 ? "pill-warn" : "pill-ok"}`, text: `${j.fdUsedPct}%` }),
+      cellPill(`${j.fdUsedPct}%`, j.fdUsedPct >= 50 ? "warn" : "ok"),
       cellMono(`${j.rssMiB} MiB`),
     ], "No process FD/RSS metrics reported.");
 }
@@ -716,10 +716,10 @@ function openPodResourceRatioOvercommitModal() {
       cellMono(r.namespace, true),
       cellMono(`${r.cpuReqCores}c`),
       cellMono(`${r.cpuLimCores}c`),
-      el("span", { class: `pill ${r.cpuBurstRatio >= 10 ? "pill-warn" : "pill-info"}`, text: `${r.cpuBurstRatio}x` }),
+      cellPill(`${r.cpuBurstRatio}x`, r.cpuBurstRatio >= 10 ? "warn" : "info"),
       cellMono(`${r.memReqGiB}G`),
       cellMono(`${r.memLimGiB}G`),
-      el("span", { class: `pill ${r.memBurstRatio >= 4 ? "pill-warn" : "pill-ok"}`, text: `${r.memBurstRatio}x` }),
+      cellPill(`${r.memBurstRatio}x`, r.memBurstRatio >= 4 ? "warn" : "ok"),
     ], "No Running container resource specs found.");
 }
 
@@ -789,7 +789,7 @@ function openNamespaceDiskIoShareModal() {
   openTableAuditModal("FinOps Per-Namespace Live Container Disk I/O Share", "Querying 5m container_fs_reads_bytes_total + writes_bytes_total by namespace…", "/v1/live/finops/namespace-disk-io-share", "namespace-disk-io-share", "namespaces", ["Namespace", "5m Disk I/O (MiB/s)", "Cluster Share %"], (sm) => [kpiCard("Total Container Disk I/O", `${sm.totalDiskIoMiBs ?? 0} MiB/s`, `${sm.namespacesActive ?? 0} active namespaces`), kpiCard("Top I/O Namespace", String(sm.topNamespace ?? "—"), `${sm.topSharePct ?? 0}% of cluster container I/O`)], (n) => [
       cellMono(n.namespace, true),
       cellMono(`${n.ioMiBs} MiB/s`),
-      el("span", { class: `pill ${n.sharePct >= 50 ? "pill-warn" : "pill-info"}`, text: `${n.sharePct}%` }),
+      cellPill(`${n.sharePct}%`, n.sharePct >= 50 ? "warn" : "info"),
     ], "No container disk I/O telemetry reported.");
 }
 
@@ -873,7 +873,7 @@ function openLonghornVolumeSizeAndActualModal() {
       cellMonoSm(v.pvc, true),
       cellMono(`${v.capacityGiB} GiB`),
       cellMono(`${v.actualGiB} GiB`),
-      el("span", { class: `pill ${v.thinUsedPct >= 80 ? "pill-warn" : "pill-info"}`, text: `${v.thinUsedPct}%` }),
+      cellPill(`${v.thinUsedPct}%`, v.thinUsedPct >= 80 ? "warn" : "info"),
     ], "No Longhorn volume metrics reported.");
 }
 
@@ -890,7 +890,7 @@ function openHostDiskIopsReadWriteTopModal() {
       cellMono(d.device, true),
       cellMono(d.readIops),
       cellMono(d.writeIops),
-      el("span", { class: `pill ${d.totalIops >= 5000 ? "pill-warn" : "pill-info"}`, text: `${d.totalIops} IOPS` }),
+      cellPill(`${d.totalIops} IOPS`, d.totalIops >= 5000 ? "warn" : "info"),
     ], "No block device IOPS metrics reported.");
 }
 
@@ -926,7 +926,7 @@ function openPromTargetsScrapeTimeoutHeadroomModal() {
   openTableAuditModal("Prometheus Scrape Jitter Ratio & Timeout Headroom", "Comparing avg vs max scrape_duration_seconds per scrape job…", "/v1/live/observability/prom-targets-scrape-timeout-headroom", "prom-targets-scrape-timeout-headroom", "jobs", ["Scrape Job", "Avg (ms)", "Max (ms)", "Jitter (Max/Avg)"], (sm) => [kpiCard("Peak Scrape Latency", `${sm.peakScrapeMs ?? 0} ms`, `${sm.jobsProfiled ?? 0} jobs profiled`), kpiCard("Slowest Exporter Job", String(sm.slowestJob ?? "—"), sm.healthy ? "Ample scrape timeout headroom" : "Exporter approaching scrape timeout!")], (j) => [
       cellMono(j.job, true),
       cellMono(`${j.avgMs} ms`),
-      el("span", { class: `pill ${j.maxMs >= 2000 ? "pill-warn" : "pill-ok"}`, text: `${j.maxMs} ms` }),
+      cellPill(`${j.maxMs} ms`, j.maxMs >= 2000 ? "warn" : "ok"),
       cellMono(`${j.jitterRatio}x`),
     ], "No scrape latency jitter telemetry reported.");
 }
@@ -1116,7 +1116,7 @@ function openHostDiskAwaitLatencyTopModal() {
       cellMono(d.device, true),
       cellMono(`${d.readAwaitMs} ms`),
       cellMono(`${d.writeAwaitMs} ms`),
-      el("span", { class: `pill ${d.peakAwaitMs >= 50 ? "pill-warn" : "pill-ok"}`, text: `${d.peakAwaitMs} ms` }),
+      cellPill(`${d.peakAwaitMs} ms`, d.peakAwaitMs >= 50 ? "warn" : "ok"),
     ], "No block device await latency telemetry reported.");
 }
 
@@ -1196,7 +1196,7 @@ function openPromTargetsScrapeRelabelDropsModal() {
       cellMono(j.rawSamples),
       cellMono(j.keptSamples),
       cellMono(j.droppedSamples),
-      el("span", { class: `pill ${j.dropPct >= 50 ? "pill-ok" : "pill-info"}`, text: `${j.dropPct}%` }),
+      cellPill(`${j.dropPct}%`, j.dropPct >= 50 ? "ok" : "info"),
     ], "No Prometheus relabel drop metrics reported.");
 }
 
