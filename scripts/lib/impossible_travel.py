@@ -31,6 +31,25 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2.0 * EARTH_RADIUS_KM * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
 
 
+def _group_valid_login_events(events: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    by_user: dict[str, list[dict[str, Any]]] = {}
+    for ev in events:
+        if ev.get("lat") is None or ev.get("lon") is None or ev.get("timestamp") is None:
+            continue
+        try:
+            lat, lon, ts = float(ev["lat"]), float(ev["lon"]), float(ev["timestamp"])
+        except (TypeError, ValueError):
+            continue
+        if (
+            isinstance(ev["lat"], bool) or isinstance(ev["lon"], bool) or isinstance(ev["timestamp"], bool)
+            or not (math.isfinite(lat) and math.isfinite(lon) and math.isfinite(ts))
+            or not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0)
+        ):
+            continue
+        by_user.setdefault(str(ev["user"]), []).append(ev)
+    return by_user
+
+
 def detect_impossible_travel(
     events: list[dict[str, Any]],
     *,
@@ -52,21 +71,7 @@ def detect_impossible_travel(
     ):
         raise ValueError(f"min_distance_km must be a non-negative finite number, got {min_distance_km!r}")
     vpn_ips = {str(ip).strip() for ip in (vpn_egress_ips or set()) if str(ip).strip()}
-    by_user: dict[str, list[dict[str, Any]]] = {}
-    for ev in events:
-        if ev.get("lat") is None or ev.get("lon") is None or ev.get("timestamp") is None:
-            continue
-        try:
-            lat, lon, ts = float(ev["lat"]), float(ev["lon"]), float(ev["timestamp"])
-        except (TypeError, ValueError):
-            continue
-        if (
-            isinstance(ev["lat"], bool) or isinstance(ev["lon"], bool) or isinstance(ev["timestamp"], bool)
-            or not (math.isfinite(lat) and math.isfinite(lon) and math.isfinite(ts))
-            or not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0)
-        ):
-            continue
-        by_user.setdefault(str(ev["user"]), []).append(ev)
+    by_user = _group_valid_login_events(events)
 
     findings: list[dict[str, Any]] = []
     for user, user_events in sorted(by_user.items()):
