@@ -2250,10 +2250,7 @@ def _prom_backups_platform(ctx, parsed):
         })
     units.sort(key=lambda x: x["unit"])
     rc_ts = ctx.query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-    rc_dur = {
-        ((r.get("metric") or {}).get("kind", ""), (r.get("metric") or {}).get("database", "")): prom_val(r)
-        for r in (ctx.query_prom_instant("swirl_cloud_restore_check_duration_seconds") or [])
-    }
+    rc_dur = ctx.prom_label_map("swirl_cloud_restore_check_duration_seconds", ("kind", "database"))
     restore_checks = []
     for r in rc_ts:
         m = r.get("metric") or {}
