@@ -1274,8 +1274,7 @@ def _prom_network_drops(ctx, parsed):
             if pod_d and val_d > 0:
                 rec = drops_m.setdefault((ns_d, pod_d), {"namespace": ns_d, "pod": pod_d, "rxDropped24h": 0, "txDropped24h": 0, "rxErrors24h": 0, "txErrors24h": 0})
                 rec[field] += val_d
-    retrans_r = ctx.query_prom_instant("rate(node_netstat_Tcp_RetransSegs[5m])") or []
-    tcp_retrans = round(prom_val(retrans_r[0]), 2) if retrans_r else 0.0
+    tcp_retrans = ctx.prom_num("rate(node_netstat_Tcp_RetransSegs[5m])", ndigits=2)
     rows_d = sorted(drops_m.values(), key=lambda x: -(x["rxDropped24h"] + x["txDropped24h"] + x["rxErrors24h"] + x["txErrors24h"]))
     return {
         "summary": {
@@ -1314,12 +1313,10 @@ def _prom_network_telemetry(ctx, parsed):
     ]
     ns_list.sort(key=lambda x: (-x["totalKiBs"], x["namespace"]))
 
-    estab_r = ctx.query_prom_instant("sum(node_netstat_Tcp_CurrEstab)") or []
-    tw_r = ctx.query_prom_instant("sum(node_sockstat_TCP_tw)") or []
     return {
         "summary": {
-            "tcpEstablished": int(round(prom_val(estab_r[0]))) if estab_r else 0,
-            "tcpTimeWait": int(round(prom_val(tw_r[0]))) if tw_r else 0,
+            "tcpEstablished": int(round(ctx.prom_scalar_zero("sum(node_netstat_Tcp_CurrEstab)"))),
+            "tcpTimeWait": int(round(ctx.prom_scalar_zero("sum(node_sockstat_TCP_tw)"))),
             "totalRxMbps": round(sum(x["rxMbps"] for x in ifaces), 2),
             "totalTxMbps": round(sum(x["txMbps"] for x in ifaces), 2),
             "totalDrops1h": sum(x["drops1h"] for x in ifaces),
@@ -1812,7 +1809,6 @@ def _prom_network_pod_errors(ctx, parsed):
 
 def _prom_workloads_oom_radar(ctx, parsed):
     top_r = ctx.query_prom_instant('topk(20, (sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"})) * 100)') or []
-    oom_r = ctx.query_prom_instant('sum(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"})') or []
     rows_o = []
     over85 = 0
     for it in top_r:
@@ -1827,7 +1823,7 @@ def _prom_workloads_oom_radar(ctx, parsed):
             "memLimitPct": pct,
         })
     rows_o.sort(key=lambda x: -x["memLimitPct"])
-    oom_cnt = int(round(prom_val(oom_r[0]))) if oom_r else 0
+    oom_cnt = int(round(ctx.prom_scalar_zero('sum(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"})')))
     return {
         "summary": {
             "containersSampled": len(rows_o),
@@ -1840,19 +1836,15 @@ def _prom_workloads_oom_radar(ctx, parsed):
 
 
 def _prom_network_coredns_health(ctx, parsed):
-    qps_r = ctx.query_prom_instant("sum(rate(coredns_dns_requests_total[5m]))") or []
+    qps_v = ctx.prom_scalar("sum(rate(coredns_dns_requests_total[5m]))")
     rc_r = ctx.query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
-    p99_r = ctx.query_prom_instant("histogram_quantile(0.99, sum(rate(coredns_dns_request_duration_seconds_bucket[5m])) by (le))") or []
+    p99_v = ctx.prom_scalar("histogram_quantile(0.99, sum(rate(coredns_dns_request_duration_seconds_bucket[5m])) by (le))")
     rcodes: dict[str, float] = {}
     for it in rc_r:
         rc = str((it.get("metric") or {}).get("rcode") or "OTHER")
         rcodes[rc] = round(prom_val(it), 3)
-    qps = round(prom_val(qps_r[0]), 2) if qps_r else round(sum(rcodes.values()), 2)
-    p99_ms = None
-    if p99_r:
-        v99 = prom_val(p99_r[0])
-        if v99 == v99:
-            p99_ms = round(v99 * 1000.0, 2)
+    qps = round(qps_v, 2) if qps_v is not None else round(sum(rcodes.values()), 2)
+    p99_ms = round(p99_v * 1000.0, 2) if p99_v is not None else None
     servfail = rcodes.get("SERVFAIL", 0.0)
     return {
         "summary": {
