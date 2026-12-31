@@ -65,7 +65,7 @@ async function renderApprovals(container) {
           formatEur(a.monthly_eur),
           a.requested_by,
           statusPill(a.status),
-          a.status === "pending" ? pageActions(el("button", { class: "btn btn-sm btn-ok", type: "button", text: t("approve"), onclick: async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/approve`, {}); await apiRequest("POST", `${scopeBase()}/reconcile`, {}); toast("Approved & provisioned", "ok"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } } }), btn(t("reject"), async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/reject`, { reason: "rejected in console" }); toast("Order rejected", "warn"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger")) : (a.approved_by || a.reason || "—"),
+          a.status === "pending" ? pageActions(btnSm(t("approve"), async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/approve`, {}); await apiRequest("POST", `${scopeBase()}/reconcile`, {}); toast("Approved & provisioned", "ok"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-ok"), btnSm(t("reject"), async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/reject`, { reason: "rejected in console" }); toast("Order rejected", "warn"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger")) : (a.approved_by || a.reason || "—"),
         ]),
       ));
     }

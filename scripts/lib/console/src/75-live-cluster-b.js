@@ -903,8 +903,8 @@ async function renderLiveTabDbAccess(slot, ctx) {
                 el("div", { class: "callout ok", style: "margin-bottom:10px", text: `Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}` }),
                 codeBox(`Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)`),
               ), [
-                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Password", onclick: () => copyText(cred.password, "PostgreSQL password") }),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy Username", onclick: () => copyText(cred.username, "PostgreSQL username") }),
+                btnSm("Copy Password", () => copyText(cred.password, "PostgreSQL password"), "btn btn-sm btn-primary"),
+                btnSm("Copy Username", () => copyText(cred.username, "PostgreSQL username")),
                 btn(t("close"), closeModal),
               ]);
               toast(`Minted 1h ${cred.privilege} login for ${cred.database}`, "ok");

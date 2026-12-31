@@ -2208,7 +2208,7 @@ function _renderPartnerFleetCard(container) {
           el("div", { class: "callout ok", style: "margin-bottom:8px", text: "HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256." }),
           codeBox(JSON.stringify(enr, null, 2)),
         ), [
-          el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Secret", onclick: () => copyText(enr.hmac_secret, "Fleet HMAC secret") }),
+          btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"),
           btn(t("close"), closeModal),
         ]);
       } catch (e) { toast(e.message, "err"); }
