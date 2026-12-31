@@ -1289,7 +1289,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
         el("div", { class: "mono", style: "font-size:12px;margin-bottom:6px;word-break:break-all", text: c.image || "—" }),
         el("div", { class: "card-sub", style: "margin-bottom:8px", text: `Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}` }),
         (c.envFrom && c.envFrom.length) ? el("div", { style: "margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap" },
-          ...c.envFrom.map((ef) => el("span", { class: "pill pill-info mono", text: `envFrom ${ef.kind}: ${ef.name}` })),
+          ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true)),
         ) : null,
         (c.envKeys && c.envKeys.length) ? el("details", null,
           el("summary", { style: "cursor:pointer;font-size:12px;color:var(--muted)", text: `Environment Variable Key Sources (${c.envKeys.length} keys — values redacted)` }),
@@ -1345,7 +1345,7 @@ function _renderConsoleStatusDetails(holder, apiM, capM) {
       el("div", { style: "margin-top:8px" }, buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
         cellMonoSm(r.route),
         String(r.requests),
-        el("span", { class: `pill ${r.errors > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.errors) }),
+        cellPill(r.errors, r.errors > 0 ? "warn" : "ok", true),
         `${r.avgMs}`,
         cellMono(`${r.p95Ms}`, true),
         `${r.maxMs}`,

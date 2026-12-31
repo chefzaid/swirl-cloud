@@ -267,7 +267,7 @@ async function _openAuditActivityDigestModal() {
         cellPill(a.role, "muted"),
         String(a.total),
         String(a.allowed),
-        el("span", { class: `pill ${a.denied > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.denied) }),
+        cellPill(a.denied, a.denied > 0 ? "warn" : "ok", true),
       ])));
     }
     if ((res.topActions || []).length) {
@@ -1635,12 +1635,12 @@ function _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture) {
             ev.preventDefault();
             downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
           }),
-          el("span", { class: `pill ${failChks.length ? "pill-err" : "pill-ok"}`, text: failChks.length ? `${failChks.length} Failing` : "All Passing" }),
+          cellPill(failChks.length ? `${failChks.length} Failing` : "All Passing", failChks.length ? "err" : "ok"),
         ),
       ),
       buildTable(["Compliance Check ID", "Live Status"], chkEntries.map(([k, v]) => [
         cellMono(k, true),
-        el("span", { class: `pill ${v === 2 ? "pill-ok" : (v === 0 ? "pill-err" : "pill-warn")}`, text: v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`) }),
+        cellPill(v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`), v === 2 ? "ok" : (v === 0 ? "err" : "warn")),
       ])),
     ));
   }

@@ -172,7 +172,7 @@ async function _openOverviewScorecardModal() {
     ));
     pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [
       cellStrong(d.name),
-      el("span", { class: `pill ${d.score >= 90 ? "pill-ok" : (d.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${d.score} / 100` }),
+      cellPill(`${d.score} / 100`, d.score >= 90 ? "ok" : (d.score >= 70 ? "warn" : "err"), true),
       cellMonoMd(d.detail),
     ])));
   } catch (e) {
@@ -477,7 +477,7 @@ function _renderOverviewChecklistAndObs(container) {
     const alerts = obs.firing_alerts || [];
     const argoApps = obs.argocd_apps || [];
     obsSlot.appendChild(cardBox(
-      cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, el("span", { class: `pill ${obs.targets_down ? "pill-err" : "pill-ok"}`, text: `${obs.targets_up} targets up · ${obs.targets_down} down` })),
+      cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, cellPill(`${obs.targets_up} targets up · ${obs.targets_down} down`, obs.targets_down ? "err" : "ok")),
       el("div", { class: "kpi-grid", style: "margin-bottom:0" },
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), drawSpark(obs.cpu_series, "#b9a1de")),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), drawSpark(obs.memory_series, "#e8650f")),
@@ -797,7 +797,7 @@ function _buildLiveWorkloadRow(r) {
   const img = (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/");
   return [
     cellPillMono(r.namespace), cellPill(r.kind), cellMono(r.name, true),
-    el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${r.ready}/${r.desired}` }),
+    cellPill(`${r.ready}/${r.desired}`, ok ? "ok" : "warn"),
     el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
     pageActions(
       btnSm("Spec", () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name)),
@@ -1074,7 +1074,7 @@ function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
       cellMono(b.lastBackupName || "—"),
       el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
         el("span", { text: formatDate(b.lastBackupAt) }),
-        b.ageHours != null ? el("span", { class: `pill ${b.fresh ? "pill-ok" : "pill-warn"}`, text: `${b.ageHours}h ago` }) : null,
+        b.ageHours != null ? cellPill(`${b.ageHours}h ago`, b.fresh ? "ok" : "warn") : null,
       ),
       sz ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MiB` : "—",
     ];
@@ -1319,13 +1319,13 @@ function _renderHostHardwareCard(slot, liveStor) {
     fss.length ? el("div", { style: "margin-bottom:12px" }, buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
       cellMono(f.node), cellMono(f.mountpoint, true), cellMonoMd(`${f.device} (${f.fstype})`),
       cellMono(`${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)`),
-      el("span", { class: `pill ${f.usedPct >= 85 ? "pill-err" : (f.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${f.usedPct}%` }),
+      cellPill(`${f.usedPct}%`, f.usedPct >= 85 ? "err" : (f.usedPct >= 70 ? "warn" : "ok"), true),
     ]))) : null,
     nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
       cellMono(`/dev/${n.device}`, true),
       el("div", null, el("div", { text: n.model || "—" }), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
       cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
-      n.wearPct != null ? el("span", { class: `pill ${n.wearPct >= 80 ? "pill-err" : (n.wearPct >= 50 ? "pill-warn" : "pill-ok")} mono`, text: `${n.wearPct}% used (${n.remainingLifePct}% left)` }) : "—",
+      n.wearPct != null ? cellPill(`${n.wearPct}% used (${n.remainingLifePct}% left)`, n.wearPct >= 80 ? "err" : (n.wearPct >= 50 ? "warn" : "ok"), true) : "—",
       cellMono(`R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s`),
     ])) : null,
   ));
@@ -1560,7 +1560,7 @@ function _renderFinopsEfficiencyCard(effSlot) {
       cellMono(`${r.actualCpuCores}c / ${r.requestedCpuCores}c`),
       el("span", { class: `pill ${r.cpuEfficiencyPct != null && r.cpuEfficiencyPct >= 30 ? "pill-ok" : "pill-muted"} mono`, text: r.cpuEfficiencyPct != null ? `${r.cpuEfficiencyPct}%` : "—" }),
       cellMono(`${r.actualMemGiB} / ${r.requestedMemGiB} GiB`),
-      el("span", { class: `pill ${r.memEfficiencyPct != null && r.memEfficiencyPct >= 40 ? "pill-ok" : "pill-warn"} mono`, text: r.memEfficiencyPct != null ? `${r.memEfficiencyPct}%` : "—" }),
+      cellPill(r.memEfficiencyPct != null ? `${r.memEfficiencyPct}%` : "—", r.memEfficiencyPct != null && r.memEfficiencyPct >= 40 ? "ok" : "warn", true),
       cellMono(`${r.slackMemGiB} GiB`),
     ])));
   }).catch(() => {});

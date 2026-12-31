@@ -1461,7 +1461,7 @@ async function _renderResourceDrawerTab(body, res, tab) {
       metricCard("Container Restarts", mv.restarts != null ? String(mv.restarts) : "0"),
     ));
     body.appendChild(cardBox(
-      el("div", { class: "card-header" }, cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`), el("span", { class: `pill ${m.prometheusAvailable ? "pill-ok" : "pill-warn"}`, text: m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline" })),
+      el("div", { class: "card-header" }, cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`), cellPill(m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline", m.prometheusAvailable ? "ok" : "warn")),
       renderCodeBox(JSON.stringify(m, null, 2), "json"),
     ));
   } else if (tab === "yaml") {

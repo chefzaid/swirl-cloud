@@ -902,7 +902,7 @@ function _renderExportReadinessCard(slot) {
   apiGet("/v1/live/export/readiness").then((er) => {
     expSlot.textContent = "";
     expSlot.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
-      el("span", { class: `pill ${er.readyDomains === er.totalDomains ? "pill-ok" : "pill-info"}`, text: `${er.readyDomains}/${er.totalDomains} Domains Ready` }),
+      cellPill(`${er.readyDomains}/${er.totalDomains} Domains Ready`, er.readyDomains === er.totalDomains ? "ok" : "info"),
       btnSm("Copy Export CLI", () => copyText(er.cliCommand || "", "Export CLI command")),
       btnSm("Copy Offline Verify CLI", () => copyText(er.verifyCommand || "", "Offline verify command")),
     ));
@@ -1186,7 +1186,7 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
     cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
       cellPill(c.namespace, "muted"),
       cellMono(c.name, true),
-      el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, (c.keys || []).slice(0, 6).map((k) => el("span", { class: "pill pill-info mono", text: k }))),
+      el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, (c.keys || []).slice(0, 6).map((k) => cellPill(k, "info", true))),
       btnSm("Inspect / Edit", () => _openLiveConfigMapModal(c, onChanged)),
     ])) : cardSub("No application ConfigMaps found in this namespace."));
   }
@@ -1298,7 +1298,7 @@ function _buildWebhookRowActions(w, onChanged) {
         const rows = (await apiGet(`${whBase}/deliveries`)).items || [];
         openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
           ["Time", "Event", "Status", "Latency", "Error"],
-          rows.map((d) => [formatDate(d.created_at), cellMono(d.event), el("span", { class: `pill ${d.ok ? "pill-ok" : "pill-err"}`, text: d.http_status ? `HTTP ${d.http_status}` : "ERR" }), `${d.duration_ms} ms`, d.error || "—"]),
+          rows.map((d) => [formatDate(d.created_at), cellMono(d.event), cellPill(d.http_status ? `HTTP ${d.http_status}` : "ERR", d.ok ? "ok" : "err"), `${d.duration_ms} ms`, d.error || "—"]),
         ) : cardSub("No live webhook deliveries recorded yet."), [btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }),
@@ -1427,7 +1427,7 @@ function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
         cellPillMono(w.namespace),
         el("div", null, cellMono(w.name, true), cardSub(w.kind)),
         String(w.containerCount || 0),
-        el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)` }),
+        cellPill(w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
         w.hardened
           ? el("span", { class: "card-sub", text: "NonRoot · RO-FS · Drop ALL · Seccomp · Limits" })
           : el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
@@ -1540,7 +1540,7 @@ function _renderAuditorBundleCard(slot, orgBase) {
         const findings = (b.governance && b.governance.findings) || [];
         audOut.appendChild(el("div", { style: "margin-top:12px" },
           el("div", { class: "page-actions", style: "margin-bottom:10px" },
-            el("span", { class: `pill ${findings.length ? "pill-warn" : "pill-ok"}`, text: findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)" }),
+            cellPill(findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)", findings.length ? "warn" : "ok"),
             btnSm("Download Auditor's Room JSON", () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json"), "btn btn-sm btn-ok"),
             el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...` }),
           ),
@@ -1709,7 +1709,7 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
         el("h3", { class: "card-title", text: `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)` }),
         cardSub(`Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`),
       ),
-      el("span", { class: `pill ${(cSum.rotationDue || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due` }),
+      cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
     ),
     el("div", { style: "margin:8px 0" }, cSearch),
     cSlot,
