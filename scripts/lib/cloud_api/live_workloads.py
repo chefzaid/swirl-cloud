@@ -1837,12 +1837,8 @@ def _prom_workloads_oom_radar(ctx, parsed):
 
 def _prom_network_coredns_health(ctx, parsed):
     qps_v = ctx.prom_scalar("sum(rate(coredns_dns_requests_total[5m]))")
-    rc_r = ctx.query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
+    rcodes = ctx.prom_label_map("sum by (rcode) (rate(coredns_dns_responses_total[5m]))", "rcode", ndigits=3, default_label="OTHER")
     p99_v = ctx.prom_scalar("histogram_quantile(0.99, sum(rate(coredns_dns_request_duration_seconds_bucket[5m])) by (le))")
-    rcodes: dict[str, float] = {}
-    for it in rc_r:
-        rc = str((it.get("metric") or {}).get("rcode") or "OTHER")
-        rcodes[rc] = round(prom_val(it), 3)
     qps = round(qps_v, 2) if qps_v is not None else round(sum(rcodes.values()), 2)
     p99_ms = round(p99_v * 1000.0, 2) if p99_v is not None else None
     servfail = rcodes.get("SERVFAIL", 0.0)

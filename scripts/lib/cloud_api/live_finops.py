@@ -81,18 +81,20 @@ def _collect_live_metering(ctx):
 
 
 def _live_container_usage_maps(ctx):
-    cpu_m, mem_m = {}, {}
-    if ctx.prom_base:
-        try:
-            for r in (ctx.query_prom_instant('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or []):
-                m = r.get("metric") or {}
-                cpu_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) * 1000.0, 1)
-            for r in (ctx.query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or []):
-                m = r.get("metric") or {}
-                mem_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) / (1024 * 1024), 1)
-        except Exception:
-            pass
-    return cpu_m, mem_m
+    if not ctx.prom_base:
+        return {}, {}
+    try:
+        cpu_m = ctx.prom_label_map(
+            'sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))',
+            ("namespace", "pod", "container"), scale=1000.0, ndigits=1,
+        )
+        mem_m = ctx.prom_label_map(
+            'sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})',
+            ("namespace", "pod", "container"), div=1024 * 1024, ndigits=1,
+        )
+        return cpu_m, mem_m
+    except Exception:
+        return {}, {}
 
 
 def _finops_get_metering(ctx, self, parsed, principal):
