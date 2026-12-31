@@ -1455,7 +1455,19 @@ vm.runInContext(`(async () => {
     try { renderView(); await Promise.resolve(); await Promise.resolve(); }
     catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
   }
-  console.log(JSON.stringify({ tested: DIAGNOSTICS_HUB_CATALOG.length, views: viewNames.length, tabs: liveTabs.length, errs }));
+  const extraModals = [
+    openExecutiveReportModal, openImageAgesModal, openLiveAuditPackModal, openNewProjectModal,
+    openReleasePreflightModal, openSovereigntyScorecardModal, openDiagnosticsHubModal, openCommandPalette,
+  ];
+  for (const fn of extraModals) {
+    cur = "extraModal:" + fn.name;
+    try {
+      const r = fn();
+      if (r && typeof r.then === "function") await r.catch((e) => errs.push("ASYNC " + cur + ": " + e.name + ": " + e.message));
+      await Promise.resolve(); await Promise.resolve();
+    } catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
+  }
+  console.log(JSON.stringify({ tested: DIAGNOSTICS_HUB_CATALOG.length, views: viewNames.length, tabs: liveTabs.length, extraModals: extraModals.length, errs }));
 })();`, ctx);
 """
         proc = _subprocess.run(
@@ -1465,6 +1477,7 @@ vm.runInContext(`(async () => {
         self.assertGreaterEqual(res["tested"], 600)
         self.assertGreaterEqual(res["views"], 29)
         self.assertGreaterEqual(res["tabs"], 15)
+        self.assertGreaterEqual(res["extraModals"], 8)
         self.assertEqual([], res["errs"], f"Console runtime errors: {res['errs'][:10]}")
 
 
