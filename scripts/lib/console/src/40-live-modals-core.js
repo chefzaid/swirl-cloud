@@ -657,7 +657,7 @@ function openLonghornRecurringJobsModal() {
     ));
     slot.appendChild(jobs.length ? buildTable(["Job Name", "Task", "Cron", "Retain", "Groups", "Matched Vols"], jobs.map((j) => [
       cellMono(j.name, true),
-      cellPill(j.task, j.task.includes("backup") ? "ok" : "muted"),
+      cellPill(j.task, String(j.task || "").includes("backup") ? "ok" : "muted"),
       cellMono(j.cron),
       String(j.retain),
       cellMonoSm((j.groups || []).join(", ") || "—"),
@@ -879,7 +879,7 @@ async function openExecutiveDigestModal() {
     slot.appendChild(buildTable(["Control Pillar", "Live Score", "Status"], (res.pillars || []).map((p) => [
       cellStrong(p.pillar),
       `${p.scorePct}%`,
-      cellPill(p.status.toUpperCase(), p.status === "pass" ? "ok" : "warn"),
+      cellPill(String(p.status || "").toUpperCase(), p.status === "pass" ? "ok" : "warn"),
     ])));
   } catch (e) {
     slot.textContent = "";

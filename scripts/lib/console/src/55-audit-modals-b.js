@@ -10,7 +10,7 @@ function openPodMemoryUsageTopModal() {
 function openHostNetworkSocketStatesModal() {
   openTableAuditModal("Bare-Metal Linux Kernel Socket Pool States", "Querying sockets_used, TCP_inuse, TIME_WAIT, TCP_orphan & UDP_inuse…", "/v1/live/host/network-socket-states", "host-network-socket-states", "states", ["Linux Socket Pool State", "Active Count"], (sm) => [kpiCard("Sockets / TIME_WAIT", `${(sm.socketsUsed ?? 0).toLocaleString()} · ${(sm.tcpTimeWait ?? 0).toLocaleString()} TW`, `${sm.tcpInUse ?? 0} TCP in-use`), kpiCard("Orphans / UDP", `${sm.tcpOrphan ?? 0} orphan · ${sm.udpInUse ?? 0} UDP`, sm.healthy ? "Clean socket table" : "High orphan/TW count")], (s) => [
       cellStrong(s.state),
-      cellMono(s.count.toLocaleString()),
+      cellMono((s.count ?? 0).toLocaleString()),
     ], "No socket state telemetry reported.");
 }
 

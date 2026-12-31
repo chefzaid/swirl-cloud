@@ -2238,8 +2238,8 @@ function openPromScrapeSampleLimitsModal() {
   openTableAuditModal("Prometheus Scrape Sample Limits & Cardinality Headroom", "Comparing max samples scraped per target vs post-relabeling kept samples…", "/v1/live/observability/prom-scrape-sample-limits", "prom-scrape-sample-limits", "jobs", ["Scrape Job", "Targets", "Max Scraped/Target", "Total Kept"], (sm) => [kpiCard("Peak Single Target", (sm.peakSamplesSingleTarget ?? 0).toLocaleString(), `${sm.jobsTracked ?? 0} scrape jobs tracked`), kpiCard("Total Kept Samples", (sm.totalKeptSamples ?? 0).toLocaleString(), "Post metric_relabeling")], (j) => [
       cellMono(j.job, true),
       cellMono(j.targets),
-      cellPill(j.maxScrapedPerTarget.toLocaleString(), j.maxScrapedPerTarget > 50000 ? "warn" : "info"),
-      cellMono(j.totalKeptPostRelabel.toLocaleString()),
+      cellPill((j.maxScrapedPerTarget ?? 0).toLocaleString(), j.maxScrapedPerTarget > 50000 ? "warn" : "info"),
+      cellMono((j.totalKeptPostRelabel ?? 0).toLocaleString()),
     ], "No Prometheus scrape sample telemetry reported.");
 }
 
@@ -2323,10 +2323,10 @@ function openPvcNamespaceDensityModal() {
 function openPromTargetsRelabelEfficiencyModal() {
   openTableAuditModal("Prometheus Metric-Relabeling Cardinality Reduction %", "Measuring dropped vs kept scrape samples per job via metric_relabel_configs…", "/v1/live/observability/prom-targets-relabel-efficiency", "prom-targets-relabel-efficiency", "jobs", ["Scrape Job", "Scraped", "Kept", "Dropped", "Reduction %"], (sm) => [kpiCard("Fleet Noise Dropped", `${sm.fleetReductionPct ?? 0}%`, `${(sm.totalDropped ?? 0).toLocaleString()} samples stripped`), kpiCard("Scraped -> Kept", `${(sm.totalScraped ?? 0).toLocaleString()} -> ${(sm.totalKept ?? 0).toLocaleString()}`, `${sm.jobsAnalyzed ?? 0} scrape jobs`)], (j) => [
       cellMono(j.job, true),
-      cellMono(j.scraped.toLocaleString()),
-      cellMono(j.kept.toLocaleString()),
-      cellMono(j.dropped.toLocaleString()),
-      el("span", { class: `pill ${j.reductionPct > 0 ? "pill-ok" : "pill-muted"}`, text: `${j.reductionPct}%` }),
+      cellMono((j.scraped ?? 0).toLocaleString()),
+      cellMono((j.kept ?? 0).toLocaleString()),
+      cellMono((j.dropped ?? 0).toLocaleString()),
+      cellPill(`${j.reductionPct ?? 0}%`, j.reductionPct > 0 ? "ok" : "muted"),
     ], "No Prometheus relabel telemetry reported.");
 }
 
@@ -2593,7 +2593,7 @@ function openLonghornSnapshotCountTopModal() {
 function openPromGoGoroutinesMemModal() {
   openTableAuditModal("Go Platform Services Runtime Telemetry (Goroutines/Heap/FDs)", "Querying go_goroutines, go_memstats_alloc_bytes & process_open_fds…", "/v1/live/observability/prom-go-goroutines-mem", "prom-go-goroutines-mem", "services", ["Scraped Go Service", "Goroutines", "Heap Alloc (MiB)", "Open FDs"], (sm) => [kpiCard("Go Services / Peak GR", `${sm.goServicesCount ?? 0} · ${(sm.peakGoroutines ?? 0).toLocaleString()}`, "Live goroutine ceiling"), kpiCard("Total Go Heap Alloc", `${sm.totalHeapAllocMiB ?? 0} MiB`, "Combined live heap across Go jobs")], (s) => [
       cellMono(s.job, true),
-      cellMono(s.goroutines.toLocaleString()),
+      cellMono((s.goroutines ?? 0).toLocaleString()),
       cellMono(s.heapAllocMiB),
       cellMono(s.openFds),
     ], "No Go runtime telemetry reported.");
