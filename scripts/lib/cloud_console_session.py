@@ -572,25 +572,11 @@ def _hash_ticket(ticket: str) -> str:
     return hashlib.sha256(ticket.encode("utf-8")).hexdigest()
 
 
-def open_console_session(
-    plane,
-    resource_id: str,
-    *,
-    protocol: str = "serial",
-    ttl_seconds: int = 600,
-    actor: str = "developer",
-    role: str = "developer",
-    tag_scope=None,
-    allowed_actions=None,
-    now=None,
-) -> dict:
-    """Create a single-use hashed serial/VNC console ticket for a running VM."""
-    ensure_console_session_schema(plane)
+def _validate_console_vm_target(plane, resource_id: str, protocol: str, ttl_seconds: int, actor: str, role: str, tag_scope, allowed_actions, now) -> dict:
     if protocol not in ALLOWED_PROTOCOLS:
         raise cp.ControlPlaneError(f"Unsupported console protocol {protocol!r}; expected serial or vnc")
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not (MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS):
         raise cp.ControlPlaneError(f"ttl_seconds must be between {MIN_TTL_SECONDS} and {MAX_TTL_SECONDS}")
-
     row = plane.conn.execute(
         "SELECT * FROM resources WHERE id=? AND kind='vm' AND deleted_at IS NULL",
         (resource_id,),
@@ -608,6 +594,24 @@ def open_console_session(
         raise cp.ControlPlaneError(
             f"Cannot open {protocol} console for VM {resource_id!r} in state {vm['actual_state']!r}"
         )
+    return vm
+
+
+def open_console_session(
+    plane,
+    resource_id: str,
+    *,
+    protocol: str = "serial",
+    ttl_seconds: int = 600,
+    actor: str = "developer",
+    role: str = "developer",
+    tag_scope=None,
+    allowed_actions=None,
+    now=None,
+) -> dict:
+    """Create a single-use hashed serial/VNC console ticket for a running VM."""
+    ensure_console_session_schema(plane)
+    vm = _validate_console_vm_target(plane, resource_id, protocol, ttl_seconds, actor, role, tag_scope, allowed_actions, now)
 
     current = cp.utcnow(now)
     created_at = cp.iso(current)
