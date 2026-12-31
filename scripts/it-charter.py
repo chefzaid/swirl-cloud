@@ -116,6 +116,34 @@ def summarize_status(realm: str, users: list[dict]) -> dict:
     return {"realm": realm, "accepted": accepted, "pending": pending, "users": rows}
 
 
+def _print_charter_status(realm: str, summary: dict, fmt: str) -> None:
+    if fmt == "json":
+        print(json.dumps(summary, indent=2))
+        return
+    print(f"IT charter status for realm '{realm}': {summary['accepted']} accepted, {summary['pending']} pending.")
+    for u in summary["users"]:
+        state = "accepted" if u["accepted"] else "pending TERMS_AND_CONDITIONS"
+        ver = f" (version {u['version']})" if u["version"] else ""
+        print(f"  {u['username']:24}  {state}{ver}")
+
+
+def _print_charter_bump_plan(realm: str, plan: dict, *, apply: bool, fmt: str) -> None:
+    if fmt == "json":
+        print(json.dumps(plan, indent=2))
+        return
+    mode = "Applied" if apply else "Dry-run plan"
+    print(
+        f"{mode} for realm '{realm}' -> charter version {plan['targetVersion']}: "
+        f"{len(plan['repromptUsers'])} account(s) to re-prompt, "
+        f"{len(plan['alreadyCurrent'])} already current, "
+        f"{len(plan['skippedDisabled'])} disabled skipped."
+    )
+    for u in plan["repromptUsers"]:
+        print(f"  {u['username']:24}  previous={u['previousVersion'] or 'none'} -> requiredActions={u['requiredActions']}")
+    if not apply and plan["repromptUsers"]:
+        print("Re-run with --apply to assign TERMS_AND_CONDITIONS in Keycloak.")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -137,44 +165,19 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(f"Invalid Keycloak realm: {realm!r}")
 
         if args.action == "status":
-            users = fetch_realm_users(realm)
-            summary = summarize_status(realm, users)
-            if args.format == "json":
-                print(json.dumps(summary, indent=2))
-            else:
-                print(f"IT charter status for realm '{realm}': {summary['accepted']} accepted, {summary['pending']} pending.")
-                for u in summary["users"]:
-                    state = "accepted" if u["accepted"] else "pending TERMS_AND_CONDITIONS"
-                    ver = f" (version {u['version']})" if u["version"] else ""
-                    print(f"  {u['username']:24}  {state}{ver}")
+            _print_charter_status(realm, summarize_status(realm, fetch_realm_users(realm)), args.format)
             return 0
 
         validate_charter_version(args.version)
         users = fetch_realm_users(realm)
         plan = plan_charter_version_bump(realm=realm, new_version=args.version, users=users)
-        applied = 0
-        if args.apply:
-            applied = apply_reprompts(realm, plan["repromptUsers"])
         plan["applied"] = args.apply
-        plan["updatedCount"] = applied
+        plan["updatedCount"] = apply_reprompts(realm, plan["repromptUsers"]) if args.apply else 0
     except (ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
-    if args.format == "json":
-        print(json.dumps(plan, indent=2))
-    else:
-        mode = "Applied" if args.apply else "Dry-run plan"
-        print(
-            f"{mode} for realm '{realm}' -> charter version {plan['targetVersion']}: "
-            f"{len(plan['repromptUsers'])} account(s) to re-prompt, "
-            f"{len(plan['alreadyCurrent'])} already current, "
-            f"{len(plan['skippedDisabled'])} disabled skipped."
-        )
-        for u in plan["repromptUsers"]:
-            print(f"  {u['username']:24}  previous={u['previousVersion'] or 'none'} -> requiredActions={u['requiredActions']}")
-        if not args.apply and plan["repromptUsers"]:
-            print("Re-run with --apply to assign TERMS_AND_CONDITIONS in Keycloak.")
+    _print_charter_bump_plan(realm, plan, apply=args.apply, fmt=args.format)
     return 0
 
 
