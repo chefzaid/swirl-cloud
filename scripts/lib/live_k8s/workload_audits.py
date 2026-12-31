@@ -67,11 +67,7 @@ class WorkloadAuditsMixin:
                 ("StatefulSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/statefulsets"),
                 ("DaemonSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/daemonsets"),
             ):
-                try:
-                    raw = self._request("GET", path)
-                except LiveK8sError:
-                    continue
-                for item in (raw.get("items") or []):
+                for item in (self._safe_list_raw(path).get("items") or []):
                     yield ns_name, kind, item
 
     def audit_workload_hardening(self, namespace: str | None = None) -> dict[str, Any]:
@@ -751,15 +747,11 @@ class WorkloadAuditsMixin:
         if err is not None:
             return err
         job_by_owner: dict[tuple[str, str], list[dict[str, Any]]] = {}
-        try:
-            jobs_raw = self._request("GET", "/apis/batch/v1/jobs")
-            for jns, j in _iter_readable_items(jobs_raw):
-                jmeta = j.get("metadata") or {}
-                for ow in (jmeta.get("ownerReferences") or []):
-                    if ow.get("kind") == "CronJob":
-                        job_by_owner.setdefault((jns, str(ow.get("name") or "")), []).append(j)
-        except LiveK8sError:
-            pass
+        for jns, j in _iter_readable_items(self._safe_list_raw("/apis/batch/v1/jobs")):
+            jmeta = j.get("metadata") or {}
+            for ow in (jmeta.get("ownerReferences") or []):
+                if ow.get("kind") == "CronJob":
+                    job_by_owner.setdefault((jns, str(ow.get("name") or "")), []).append(j)
 
         rows = []
         no_deadline = 0

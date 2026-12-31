@@ -136,6 +136,13 @@ class LiveK8sClient(
     def disabled_reason(self) -> str:
         return "kubernetes_not_configured"
 
+    def _safe_list_raw(self, path: str) -> dict[str, Any]:
+        """GET a Kubernetes list endpoint, returning {'items': []} on LiveK8sError."""
+        try:
+            return self._request("GET", path) or {}
+        except LiveK8sError:
+            return {"items": []}
+
     def _fetch_k8s_raw(
         self,
         path: str,

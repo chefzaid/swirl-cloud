@@ -61,12 +61,6 @@ def _classify_and_normalize_log_line(raw: str) -> tuple[str, str, str, str, str]
 class WorkloadsMixin:
     """Workloads, logs, exec, CronJobs, scaling, rollouts, and managed resource CRUD."""
 
-    def _safe_list_raw(self, path: str) -> dict[str, Any]:
-        try:
-            return self._request("GET", path)
-        except LiveK8sError:
-            return {"items": []}
-
     @staticmethod
     def _summarize_deployments(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         deployments = []
@@ -1937,24 +1931,20 @@ class WorkloadsMixin:
             rollout_state = "progressing"
 
         pods_out = []
-        try:
-            pods_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
-            for p in pods_raw.get("items") or []:
-                pm = p.get("metadata") or {}
-                pnm = str(pm.get("name") or "")
-                if not (pnm == dep or pnm.startswith(f"{dep}-")):
-                    continue
-                pst = p.get("status") or {}
-                cs = pst.get("containerStatuses") or []
-                pods_out.append({
-                    "name": pnm,
-                    "phase": str(pst.get("phase") or "Unknown"),
-                    "ready": bool(cs) and all(bool(c.get("ready")) for c in cs),
-                    "restarts": sum(int(c.get("restartCount") or 0) for c in cs),
-                    "startedAt": str(pst.get("startTime") or ""),
-                })
-        except LiveK8sError:
-            pass
+        for p in self._safe_list_raw(f"/api/v1/namespaces/{ns}/pods").get("items") or []:
+            pm = p.get("metadata") or {}
+            pnm = str(pm.get("name") or "")
+            if not (pnm == dep or pnm.startswith(f"{dep}-")):
+                continue
+            pst = p.get("status") or {}
+            cs = pst.get("containerStatuses") or []
+            pods_out.append({
+                "name": pnm,
+                "phase": str(pst.get("phase") or "Unknown"),
+                "ready": bool(cs) and all(bool(c.get("ready")) for c in cs),
+                "restarts": sum(int(c.get("restartCount") or 0) for c in cs),
+                "startedAt": str(pst.get("startTime") or ""),
+            })
 
         return _ok_resp({
             "namespace": ns,
