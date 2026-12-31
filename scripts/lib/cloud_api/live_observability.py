@@ -2460,16 +2460,12 @@ def _prom_observability_prom_tsdb_head_series_growth_watch(ctx, parsed):
 
 
 def _prom_observability_prom_alertmanager_notifications_total(ctx, parsed):
-    nt_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
-    fl_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
-    imap2: dict[str, dict[str, int]] = {}
-    for r in nt_r:
-        ig = str((r.get("metric") or {}).get("integration") or "unknown")
-        imap2.setdefault(ig, {"sent": 0, "failed": 0})["sent"] = int(prom_val(r))
-    for r in fl_r:
-        ig = str((r.get("metric") or {}).get("integration") or "unknown")
-        imap2.setdefault(ig, {"sent": 0, "failed": 0})["failed"] = int(prom_val(r))
-    rows_ig = [{"integration": k, **v} for k, v in sorted(imap2.items(), key=lambda kv: (-kv[1]["failed"], -kv[1]["sent"], kv[0]))]
+    sent_m = ctx.prom_label_map("sum by (integration) (alertmanager_notifications_total)", "integration", as_int=True, default_label="unknown")
+    fail_m = ctx.prom_label_map("sum by (integration) (alertmanager_notifications_failed_total)", "integration", as_int=True, default_label="unknown")
+    rows_ig = [
+        {"integration": k, "sent": sent_m.get(k, 0), "failed": fail_m.get(k, 0)}
+        for k in sorted(set(sent_m) | set(fail_m), key=lambda k: (-fail_m.get(k, 0), -sent_m.get(k, 0), k))
+    ]
     tot_s = sum(x["sent"] for x in rows_ig)
     tot_f = sum(x["failed"] for x in rows_ig)
     return {
@@ -3378,18 +3374,9 @@ def _prom_observability_prom_scrape_sample_limits(ctx, parsed):
 
 
 def _prom_observability_prom_rule_eval_failures(ctx, parsed):
-    fl = {
-        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(prom_val(r)))
-        for r in (ctx.query_prom_instant("sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[24h]))") or [])
-    }
-    ms = {
-        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(prom_val(r)))
-        for r in (ctx.query_prom_instant("sum by (rule_group) (increase(prometheus_rule_group_iterations_missed_total[24h]))") or [])
-    }
-    du = {
-        str((r.get("metric") or {}).get("rule_group") or "unknown"): round(prom_val(r) * 1000.0, 2)
-        for r in (ctx.query_prom_instant("max by (rule_group) (prometheus_rule_group_last_duration_seconds)") or [])
-    }
+    fl = ctx.prom_label_map("sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[24h]))", "rule_group", as_int=True, round_int=True, default_label="unknown")
+    ms = ctx.prom_label_map("sum by (rule_group) (increase(prometheus_rule_group_iterations_missed_total[24h]))", "rule_group", as_int=True, round_int=True, default_label="unknown")
+    du = ctx.prom_label_map("max by (rule_group) (prometheus_rule_group_last_duration_seconds)", "rule_group", scale=1000.0, ndigits=2, default_label="unknown")
     rows_rf = []
     for grp in sorted(set(fl) | set(ms) | set(du)):
         short_g = grp.split(";")[-1] if ";" in grp else grp
