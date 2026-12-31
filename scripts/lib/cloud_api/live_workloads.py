@@ -882,19 +882,23 @@ def _audit_backup_action(ctx, principal, action, target, res, reason):
     ctx.plane.conn.commit()
 
 
+def _wl_backups_dr_gets(ctx, self, parsed) -> bool:
+    if parsed.path == "/v1/live/dr/report":
+        return _wl_dr_report(ctx, self)
+    if parsed.path == "/v1/live/dr/readiness":
+        return _wl_dr_readiness(ctx, self)
+    if parsed.path == "/v1/live/backups/history":
+        return self._send(200, ctx.k8s_client.list_backup_history((parse_qs(parsed.query).get("volume", [""])[0] or "").strip()))
+    if parsed.path == "/v1/live/backups/database-jobs":
+        return _wl_backups_db_jobs(ctx, self)
+    return False
+
+
 def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
+    if method == "GET":
+        return _wl_backups_dr_gets(ctx, self, parsed)
     k8s_client = ctx.k8s_client
     actor = principal["actor"]
-    if method == "GET":
-        if parsed.path == "/v1/live/dr/report":
-            return _wl_dr_report(ctx, self)
-        if parsed.path == "/v1/live/dr/readiness":
-            return _wl_dr_readiness(ctx, self)
-        if parsed.path == "/v1/live/backups/history":
-            return self._send(200, k8s_client.list_backup_history((parse_qs(parsed.query).get("volume", [""])[0] or "").strip()))
-        if parsed.path == "/v1/live/backups/database-jobs":
-            return _wl_backups_db_jobs(ctx, self)
-        return False
     _require_live_admin = ctx.make_require_live_admin(principal)
     if parsed.path == "/v1/live/backups/snapshot" and method == "POST":
         _require_live_admin()
