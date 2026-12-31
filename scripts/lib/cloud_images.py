@@ -191,14 +191,7 @@ def _build_cloud_init_network_config(ipv4_cidr, gateway, nameservers):
     return network_cfg
 
 
-def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
-                      user_data_commands=None, ipv4_cidr=None, gateway=None, nameservers=None):
-    """Render hardened #cloud-config with key-only SSH (no password login by default)."""
-    if not HOSTNAME_RE.fullmatch(str(hostname or "")):
-        raise VmImageError(f"Invalid VM hostname {hostname!r}")
-    clean_user = str(default_user or "").strip()
-    if not USERNAME_RE.fullmatch(clean_user) or clean_user == "root":
-        raise VmImageError(f"Invalid or forbidden default_user {default_user!r}")
+def _validate_cloud_init_ssh_keys(ssh_public_keys) -> list[str]:
     if not isinstance(ssh_public_keys, (list, tuple)):
         raise VmImageError("ssh_public_keys must be a list of SSH public key strings")
     keys = [str(k).strip() for k in ssh_public_keys if str(k).strip()]
@@ -209,6 +202,18 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
             raise VmImageError("SSH public key must be a single line without control characters")
         if not k.startswith(SSH_KEY_PREFIXES):
             raise VmImageError(f"Unsupported or malformed SSH public key prefix: {k[:24]!r}")
+    return keys
+
+
+def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
+                      user_data_commands=None, ipv4_cidr=None, gateway=None, nameservers=None):
+    """Render hardened #cloud-config with key-only SSH (no password login by default)."""
+    if not HOSTNAME_RE.fullmatch(str(hostname or "")):
+        raise VmImageError(f"Invalid VM hostname {hostname!r}")
+    clean_user = str(default_user or "").strip()
+    if not USERNAME_RE.fullmatch(clean_user) or clean_user == "root":
+        raise VmImageError(f"Invalid or forbidden default_user {default_user!r}")
+    keys = _validate_cloud_init_ssh_keys(ssh_public_keys)
 
     if user_data_commands is not None and not isinstance(user_data_commands, (list, tuple)):
         raise VmImageError("user_data_commands must be a list of commands")
