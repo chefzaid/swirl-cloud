@@ -15,6 +15,17 @@ function openTableAuditModal(title, desc, path, slug, rowsKey, headers, kpiFn, m
   });
 }
 
+function openKpiAuditModal(title, desc, path, slug, kpiFn, calloutFn = null) {
+  openLiveAuditModal(title, desc, path, slug, (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(kpiRow(...kpiFn(sm, res)));
+    if (calloutFn) {
+      const c = calloutFn(sm, res);
+      if (c) slot.appendChild(Array.isArray(c) ? callout(c[0], c[1]) : c);
+    }
+  });
+}
+
 function openMetricTableAuditModal(title, desc, path, slug, headers, emptyText, kpiFn) {
   openLiveAuditModal(title, desc, path, slug, (slot, res) => {
     const sm = res.summary || {};
@@ -376,13 +387,7 @@ function openOomRadarModal() {
 }
 
 function openHostKernelActivityModal() {
-  openLiveAuditModal("Bare-Metal Kernel Entropy, Context Switches & Forks", "Querying Linux entropy pool, context switches/s, fork rate, interrupts, and runnable/blocked procs…", "/v1/live/host/kernel-activity", "kernel-activity", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Entropy / Procs", `${sm.entropyBits ?? 0} bits`, `Running: ${sm.procsRunning ?? 0} · Blocked: ${sm.procsBlocked ?? 0}`),
-      kpiCard("CtxSwitch / Forks / Intr", `${sm.contextSwitchesPerSec ?? 0}/s`, `Forks: ${sm.forksPerSec ?? 0}/s · Intr: ${sm.interruptsPerSec ?? 0}/s`),
-    ));
-    slot.appendChild(callout(sm.healthy ? "Bare-metal kernel scheduler, entropy pool, and I/O queue look healthy." : "Investigate elevated blocked processes or low entropy bits.", sm.healthy ? "ok" : "warn"));
-  });
+  openKpiAuditModal("Bare-Metal Kernel Entropy, Context Switches & Forks", "Querying Linux entropy pool, context switches/s, fork rate, interrupts, and runnable/blocked procs…", "/v1/live/host/kernel-activity", "kernel-activity", (sm) => [kpiCard("Entropy / Procs", `${sm.entropyBits ?? 0} bits`, `Running: ${sm.procsRunning ?? 0} · Blocked: ${sm.procsBlocked ?? 0}`), kpiCard("CtxSwitch / Forks / Intr", `${sm.contextSwitchesPerSec ?? 0}/s`, `Forks: ${sm.forksPerSec ?? 0}/s · Intr: ${sm.interruptsPerSec ?? 0}/s`)], (sm) => [sm.healthy ? "Bare-metal kernel scheduler, entropy pool, and I/O queue look healthy." : "Investigate elevated blocked processes or low entropy bits.", sm.healthy ? "ok" : "warn"]);
 }
 
 function openImageSkewModal() {
@@ -451,13 +456,7 @@ function openSchedulingPinsModal() {
 }
 
 function openPromWalHealthModal() {
-  openLiveAuditModal("Prometheus TSDB WAL & Compaction Health", "Checking Prometheus WAL corruptions, compaction failures, and storage blocks…", "/v1/live/prometheus/wal-health", "prom-wal-health", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("WAL Corruptions / Failures", `${sm.walCorruptions || 0} / ${sm.compactionsFailed || 0}`, `Head trunc fails: ${sm.headTruncationsFailed || 0}`),
-      kpiCard("TSDB Blocks / 24h Compactions", `${sm.storageBlocksGiB ?? 0} GiB`, `${sm.compactions24h || 0} compactions (24h)`),
-    ));
-    slot.appendChild(callout(sm.healthy ? "Prometheus TSDB WAL and compaction pipeline are 100% healthy." : "Investigate TSDB WAL corruption or compaction failures immediately.", sm.healthy ? "ok" : "err"));
-  });
+  openKpiAuditModal("Prometheus TSDB WAL & Compaction Health", "Checking Prometheus WAL corruptions, compaction failures, and storage blocks…", "/v1/live/prometheus/wal-health", "prom-wal-health", (sm) => [kpiCard("WAL Corruptions / Failures", `${sm.walCorruptions || 0} / ${sm.compactionsFailed || 0}`, `Head trunc fails: ${sm.headTruncationsFailed || 0}`), kpiCard("TSDB Blocks / 24h Compactions", `${sm.storageBlocksGiB ?? 0} GiB`, `${sm.compactions24h || 0} compactions (24h)`)], (sm) => [sm.healthy ? "Prometheus TSDB WAL and compaction pipeline are 100% healthy." : "Investigate TSDB WAL corruption or compaction failures immediately.", sm.healthy ? "ok" : "err"]);
 }
 
 function openNetpolMatrixModal() {
@@ -512,13 +511,7 @@ function openPromJobsUpModal() {
 }
 
 function openHostNetStackModal() {
-  openLiveAuditModal("Bare-Metal Softnet, ARP Cache & Socket Stack", "Querying Linux softnet drop/squeeze rates, ARP cache size, and allocated sockets…", "/v1/live/host/net-stack", "host-net-stack", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Softnet Drops / Squeezed", `${sm.softnetDroppedPerSec ?? 0}/s`, `Squeezed: ${sm.softnetSqueezedPerSec ?? 0}/s`),
-      kpiCard("Sockets Used / ARP Entries", `${sm.socketsUsed || 0}`, `ARP cache: ${sm.arpEntries || 0} entries`),
-    ));
-    slot.appendChild(callout(sm.healthy ? "Zero softnet packet drops on the bare-metal Linux network stack." : "Investigate non-zero softnet packet drops (tune net.core.netdev_budget).", sm.healthy ? "ok" : "warn"));
-  });
+  openKpiAuditModal("Bare-Metal Softnet, ARP Cache & Socket Stack", "Querying Linux softnet drop/squeeze rates, ARP cache size, and allocated sockets…", "/v1/live/host/net-stack", "host-net-stack", (sm) => [kpiCard("Softnet Drops / Squeezed", `${sm.softnetDroppedPerSec ?? 0}/s`, `Squeezed: ${sm.softnetSqueezedPerSec ?? 0}/s`), kpiCard("Sockets Used / ARP Entries", `${sm.socketsUsed || 0}`, `ARP cache: ${sm.arpEntries || 0} entries`)], (sm) => [sm.healthy ? "Zero softnet packet drops on the bare-metal Linux network stack." : "Investigate non-zero softnet packet drops (tune net.core.netdev_budget).", sm.healthy ? "ok" : "warn"]);
 }
 
 function openPullSecretsModal() {
@@ -548,13 +541,7 @@ function openStatefulSetsAuditModal() {
 }
 
 function openPromRuntimeModal() {
-  openLiveAuditModal("Prometheus Server Go Runtime & RSS Health", "Querying Prometheus goroutines, RSS MiB, GC pause rate, and active queries…", "/v1/live/prometheus/runtime-health", "prom-runtime", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("RSS Memory / Goroutines", `${sm.rssMiB ?? 0} MiB`, `${sm.goroutines || 0} goroutines`),
-      kpiCard("GC Pause / Active Queries", `${sm.gcPauseMsPerSec ?? 0} ms/s`, `${sm.activeQueries || 0} / ${sm.maxConcurrentQueries || 20} concurrent`),
-    ));
-    slot.appendChild(callout(sm.healthy ? "Prometheus Go runtime, GC pause rate, and query concurrency are healthy." : "Elevated Prometheus GC pressure detected.", sm.healthy ? "ok" : "warn"));
-  });
+  openKpiAuditModal("Prometheus Server Go Runtime & RSS Health", "Querying Prometheus goroutines, RSS MiB, GC pause rate, and active queries…", "/v1/live/prometheus/runtime-health", "prom-runtime", (sm) => [kpiCard("RSS Memory / Goroutines", `${sm.rssMiB ?? 0} MiB`, `${sm.goroutines || 0} goroutines`), kpiCard("GC Pause / Active Queries", `${sm.gcPauseMsPerSec ?? 0} ms/s`, `${sm.activeQueries || 0} / ${sm.maxConcurrentQueries || 20} concurrent`)], (sm) => [sm.healthy ? "Prometheus Go runtime, GC pause rate, and query concurrency are healthy." : "Elevated Prometheus GC pressure detected.", sm.healthy ? "ok" : "warn"]);
 }
 
 function openHostRoMountsModal() {
@@ -599,12 +586,7 @@ function openPromRuleGroupsModal() {
 }
 
 function openHostOomWatchdogModal() {
-  openLiveAuditModal("Bare-Metal 7-Day Kernel OOM & Slab Watchdog", "Querying 7-day Linux kernel OOM kills, slab/reclaimable GiB, kernel stack & page tables…", "/v1/live/host/oom-watchdog", "host-oom-watchdog", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Kernel OOM Kills (7d)", String(sm.kernelOomKills7d || 0), sm.healthy ? "Zero bare-metal OOM kills" : "Investigate host memory pressure!"),
-      kpiCard("Slab / Reclaimable", `${sm.slabGiB ?? 0} / ${sm.slabReclaimableGiB ?? 0} GiB`, `KStack: ${sm.kernelStackMiB ?? 0} MiB · PageTbl: ${sm.pageTablesMiB ?? 0} MiB`),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal 7-Day Kernel OOM & Slab Watchdog", "Querying 7-day Linux kernel OOM kills, slab/reclaimable GiB, kernel stack & page tables…", "/v1/live/host/oom-watchdog", "host-oom-watchdog", (sm) => [kpiCard("Kernel OOM Kills (7d)", String(sm.kernelOomKills7d || 0), sm.healthy ? "Zero bare-metal OOM kills" : "Investigate host memory pressure!"), kpiCard("Slab / Reclaimable", `${sm.slabGiB ?? 0} / ${sm.slabReclaimableGiB ?? 0} GiB`, `KStack: ${sm.kernelStackMiB ?? 0} MiB · PageTbl: ${sm.pageTablesMiB ?? 0} MiB`)]);
 }
 
 function openContainerStatesModal() {
@@ -637,21 +619,11 @@ function openServiceAffinityModal() {
 }
 
 function openAmResourcesModal() {
-  openLiveAuditModal("Alertmanager Server Resources & Cluster", "Querying Alertmanager RSS memory, Go goroutines, cluster members, and HTTP RPS…", "/v1/live/alerts/am-resources", "am-resources", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("RSS Memory / Goroutines", `${sm.rssMiB ?? 0} MiB`, `${sm.goroutines || 0} goroutines`),
-      kpiCard("Cluster Members / RPS", `${sm.clusterMembers || 1} member(s)`, `${sm.httpRps5m ?? 0} req/s (5m)`),
-    ));
-  });
+  openKpiAuditModal("Alertmanager Server Resources & Cluster", "Querying Alertmanager RSS memory, Go goroutines, cluster members, and HTTP RPS…", "/v1/live/alerts/am-resources", "am-resources", (sm) => [kpiCard("RSS Memory / Goroutines", `${sm.rssMiB ?? 0} MiB`, `${sm.goroutines || 0} goroutines`), kpiCard("Cluster Members / RPS", `${sm.clusterMembers || 1} member(s)`, `${sm.httpRps5m ?? 0} req/s (5m)`)]);
 }
 
 function openHostCpuFreqModal() {
-  openLiveAuditModal("Bare-Metal CPU Frequency & Thermal Throttle Watchdog", "Querying live CPU scaling frequency MHz vs turbo max and 24h hardware throttle counts…", "/v1/live/host/cpu-freq", "host-cpu-freq", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Avg Clock / Turbo Max", `${sm.avgFreqMHz ?? 0} MHz`, sm.maxTurboMHz ? `Max turbo: ${sm.maxTurboMHz} MHz` : "Scaling freq"),
-      kpiCard("24h Core / Pkg Throttles", `${sm.coreThrottles24h || 0} / ${sm.packageThrottles24h || 0}`, sm.thermalThrottleFree ? "Zero hardware thermal throttling" : "Inspect chassis cooling!"),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal CPU Frequency & Thermal Throttle Watchdog", "Querying live CPU scaling frequency MHz vs turbo max and 24h hardware throttle counts…", "/v1/live/host/cpu-freq", "host-cpu-freq", (sm) => [kpiCard("Avg Clock / Turbo Max", `${sm.avgFreqMHz ?? 0} MHz`, sm.maxTurboMHz ? `Max turbo: ${sm.maxTurboMHz} MHz` : "Scaling freq"), kpiCard("24h Core / Pkg Throttles", `${sm.coreThrottles24h || 0} / ${sm.packageThrottles24h || 0}`, sm.thermalThrottleFree ? "Zero hardware thermal throttling" : "Inspect chassis cooling!")]);
 }
 
 function openPullErrorsModal() {
@@ -682,21 +654,11 @@ function openBackupsInventoryModal() {
 }
 
 function openPromQueryErrorsModal() {
-  openLiveAuditModal("Prometheus Query Volume, 5xx & TSDB Retention", "Querying 24h PromQL query count, HTTP 5xx errors, and TSDB retention span…", "/v1/live/prometheus/query-errors", "prom-query-errors", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("24h Queries / 5xx Errors", `${sm.queries24h || 0} / ${sm.http5xx24h || 0}`, sm.healthy ? "Zero Prometheus 5xx errors" : "Investigate 5xx errors"),
-      kpiCard("On-Disk TSDB Span", `${sm.tsdbRetentionSpanDays ?? 0} days`, "Oldest retained TSDB block"),
-    ));
-  });
+  openKpiAuditModal("Prometheus Query Volume, 5xx & TSDB Retention", "Querying 24h PromQL query count, HTTP 5xx errors, and TSDB retention span…", "/v1/live/prometheus/query-errors", "prom-query-errors", (sm) => [kpiCard("24h Queries / 5xx Errors", `${sm.queries24h || 0} / ${sm.http5xx24h || 0}`, sm.healthy ? "Zero Prometheus 5xx errors" : "Investigate 5xx errors"), kpiCard("On-Disk TSDB Span", `${sm.tsdbRetentionSpanDays ?? 0} days`, "Oldest retained TSDB block")]);
 }
 
 function openHostClocksourceModal() {
-  openLiveAuditModal("Bare-Metal Clocksource, Kernel & OS Identity", "Checking active Linux kernel clocksource (TSC vs HPET), kernel release, and OS…", "/v1/live/host/clocksource", "host-clocksource", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Clocksource", sm.clocksource || "unknown", sm.optimalTsc ? "Optimal low-latency clocksource" : "Check clocksource fallback"),
-      kpiCard("Kernel / Arch", sm.kernelRelease || "—", `${sm.machineArch || ""} · ${sm.osPrettyName || ""}`),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Clocksource, Kernel & OS Identity", "Checking active Linux kernel clocksource (TSC vs HPET), kernel release, and OS…", "/v1/live/host/clocksource", "host-clocksource", (sm) => [kpiCard("Clocksource", sm.clocksource || "unknown", sm.optimalTsc ? "Optimal low-latency clocksource" : "Check clocksource fallback"), kpiCard("Kernel / Arch", sm.kernelRelease || "—", `${sm.machineArch || ""} · ${sm.osPrettyName || ""}`)]);
 }
 
 function openCpuUtilizationModal() {
@@ -716,12 +678,7 @@ function openPodNetErrorsModal() {
 }
 
 function openK3sOverheadModal() {
-  openLiveAuditModal("K3s API Server Control-Plane Overhead", "Querying K3s API server RPS, controller workqueues, and memory footprint…", "/v1/live/cluster/k3s-overhead", "k3s-overhead", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("API 5m RPS / Workqueue Depth", `${sm.apiRps5m ?? 0} req/s`, `Queue depth: ${sm.workqueueDepth || 0} · Adds: ${sm.workqueueAddsPerSec ?? 0}/s`),
-      kpiCard("Retries / RSS", `${sm.workqueueRetriesPerSec ?? 0}/s`, sm.apiserverRssMiB ? `RSS: ${sm.apiserverRssMiB} MiB` : (sm.healthy ? "Control-plane healthy" : "Inspect queue depth")),
-    ));
-  });
+  openKpiAuditModal("K3s API Server Control-Plane Overhead", "Querying K3s API server RPS, controller workqueues, and memory footprint…", "/v1/live/cluster/k3s-overhead", "k3s-overhead", (sm) => [kpiCard("API 5m RPS / Workqueue Depth", `${sm.apiRps5m ?? 0} req/s`, `Queue depth: ${sm.workqueueDepth || 0} · Adds: ${sm.workqueueAddsPerSec ?? 0}/s`), kpiCard("Retries / RSS", `${sm.workqueueRetriesPerSec ?? 0}/s`, sm.apiserverRssMiB ? `RSS: ${sm.apiserverRssMiB} MiB` : (sm.healthy ? "Control-plane healthy" : "Inspect queue depth"))]);
 }
 
 function openNsTopologyModal() {
@@ -770,12 +727,7 @@ function openQuotasSaturationModal() {
 }
 
 function openAlertNotifyLatencyModal() {
-  openLiveAuditModal("Alertmanager 24h Notification Delivery Latency", "Querying Alertmanager 24h P95 notification latency, sent count, and failures…", "/v1/live/alerts/notify-latency", "alert-notify-latency", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Delivery P95 Latency", sm.p95LatencyMs != null ? `${sm.p95LatencyMs} ms` : "—", "24h notification histogram"),
-      kpiCard("Sent / Failed (24h)", `${sm.sent24h || 0} / ${sm.failed24h || 0}`, sm.healthy ? "Zero notification failures" : "Inspect Alertmanager receivers"),
-    ));
-  });
+  openKpiAuditModal("Alertmanager 24h Notification Delivery Latency", "Querying Alertmanager 24h P95 notification latency, sent count, and failures…", "/v1/live/alerts/notify-latency", "alert-notify-latency", (sm) => [kpiCard("Delivery P95 Latency", sm.p95LatencyMs != null ? `${sm.p95LatencyMs} ms` : "—", "24h notification histogram"), kpiCard("Sent / Failed (24h)", `${sm.sent24h || 0} / ${sm.failed24h || 0}`, sm.healthy ? "Zero notification failures" : "Inspect Alertmanager receivers")]);
 }
 
 function openPlatformManifestModal() {
@@ -821,12 +773,7 @@ function openPromMetricFamiliesModal() {
 }
 
 function openHostEphemeralPortsModal() {
-  openLiveAuditModal("Bare-Metal Conntrack, IPv4 PPS & UDP Sockets", "Querying conntrack table headroom, IPv4 packet rates, and UDP sockets…", "/v1/live/host/ephemeral-ports", "host-ephemeral-ports", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Conntrack Usage", `${sm.conntrackUsedPct ?? 0}%`, `${sm.conntrackEntries || 0} / ${sm.conntrackLimit || 0}`),
-      kpiCard("IPv4 In/Out PPS & UDP", `${sm.ipInPps5m ?? 0} / ${sm.ipOutPps5m ?? 0} pps`, `UDP sockets: ${sm.udpSocketsInUse || 0}`),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Conntrack, IPv4 PPS & UDP Sockets", "Querying conntrack table headroom, IPv4 packet rates, and UDP sockets…", "/v1/live/host/ephemeral-ports", "host-ephemeral-ports", (sm) => [kpiCard("Conntrack Usage", `${sm.conntrackUsedPct ?? 0}%`, `${sm.conntrackEntries || 0} / ${sm.conntrackLimit || 0}`), kpiCard("IPv4 In/Out PPS & UDP", `${sm.ipInPps5m ?? 0} / ${sm.ipOutPps5m ?? 0} pps`, `UDP sockets: ${sm.udpSocketsInUse || 0}`)]);
 }
 
 function openPullPolicySummaryModal() {
@@ -853,12 +800,7 @@ function openPromScrapePoolsModal() {
 }
 
 function openHostCommitRatioModal() {
-  openLiveAuditModal("Bare-Metal Memory Commit Ratio & Overcommit", "Querying Linux Committed_AS vs CommitLimit and MemAvailable GiB…", "/v1/live/host/commit-ratio", "host-commit-ratio", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Commit Ratio", `${sm.commitRatioPct ?? 0}%`, `${sm.committedAsGiB ?? 0} / ${sm.commitLimitGiB ?? 0} GiB`),
-      kpiCard("Available / Total RAM", `${sm.memAvailableGiB ?? 0} / ${sm.memTotalGiB ?? 0} GiB`, sm.healthy ? "Healthy kernel commit headroom" : "High memory overcommit!"),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Memory Commit Ratio & Overcommit", "Querying Linux Committed_AS vs CommitLimit and MemAvailable GiB…", "/v1/live/host/commit-ratio", "host-commit-ratio", (sm) => [kpiCard("Commit Ratio", `${sm.commitRatioPct ?? 0}%`, `${sm.committedAsGiB ?? 0} / ${sm.commitLimitGiB ?? 0} GiB`), kpiCard("Available / Total RAM", `${sm.memAvailableGiB ?? 0} / ${sm.memTotalGiB ?? 0} GiB`, sm.healthy ? "Healthy kernel commit headroom" : "High memory overcommit!")]);
 }
 
 function openPlatformSeal500Modal() { openSealAuditModal("Swirl Cloud 500-OpenAPI / 310-MCP Readiness Seal", "Generating SHA-256 Swirl Cloud 500-OpenAPI / 310-MCP Enterprise Readiness Seal…", "/v1/live/platform/seal-500", "platform-seal-500", "seal-500"); }
@@ -892,21 +834,11 @@ function openCronJobFreshnessModal() {
 }
 
 function openRoutingStatusMixModal() {
-  openLiveAuditModal("Traefik 24h HTTP Status Mix & Availability", "Computing 24-hour 2xx/3xx/4xx/5xx edge request distribution…", "/v1/live/routing/status-mix", "routing-status-mix", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("24h Non-5xx Availability", `${sm.non5xxAvailabilityPct ?? 100}%`, `${sm.totalRequests24h || 0} total edge requests`),
-      kpiCard("2xx / 3xx / 4xx / 5xx", `${sm.status2xx || 0} / ${sm.status3xx || 0}`, `4xx: ${sm.status4xx || 0} · 5xx: ${sm.status5xx || 0}`),
-    ));
-  });
+  openKpiAuditModal("Traefik 24h HTTP Status Mix & Availability", "Computing 24-hour 2xx/3xx/4xx/5xx edge request distribution…", "/v1/live/routing/status-mix", "routing-status-mix", (sm) => [kpiCard("24h Non-5xx Availability", `${sm.non5xxAvailabilityPct ?? 100}%`, `${sm.totalRequests24h || 0} total edge requests`), kpiCard("2xx / 3xx / 4xx / 5xx", `${sm.status2xx || 0} / ${sm.status3xx || 0}`, `4xx: ${sm.status4xx || 0} · 5xx: ${sm.status5xx || 0}`)]);
 }
 
 function openHostSwapActivityModal() {
-  openLiveAuditModal("Bare-Metal Swap & Page-Fault Watchdog", "Querying Linux swap usage, 5m page-in/page-out rate, and page faults/s…", "/v1/live/host/swap-activity", "host-swap-activity", (slot, res) => {
-    const sm = res.summary || {};
-    slot.appendChild(kpiRow(kpiCard("Swap Used", `${sm.swapUsedPct ?? 0}%`, `${sm.swapUsedMiB ?? 0} / ${sm.swapTotalMiB ?? 0} MiB`),
-      kpiCard("Swap In / Out (5m)", `${sm.pagesInPerSec ?? 0} / ${sm.pagesOutPerSec ?? 0} pg/s`, sm.thrashFree ? `Thrash-free · Faults: ${sm.pageFaultsPerSec ?? 0}/s` : "Swap thrashing detected!"),
-    ));
-  });
+  openKpiAuditModal("Bare-Metal Swap & Page-Fault Watchdog", "Querying Linux swap usage, 5m page-in/page-out rate, and page faults/s…", "/v1/live/host/swap-activity", "host-swap-activity", (sm) => [kpiCard("Swap Used", `${sm.swapUsedPct ?? 0}%`, `${sm.swapUsedMiB ?? 0} / ${sm.swapTotalMiB ?? 0} MiB`), kpiCard("Swap In / Out (5m)", `${sm.pagesInPerSec ?? 0} / ${sm.pagesOutPerSec ?? 0} pg/s`, sm.thrashFree ? `Thrash-free · Faults: ${sm.pageFaultsPerSec ?? 0}/s` : "Swap thrashing detected!")]);
 }
 
 function openEphemeralLimitsModal() {
