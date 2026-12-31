@@ -118,6 +118,14 @@ def compile_prebuilt_image_source(
     }
 
 
+def _validate_clean_https_url(url_val: object, url_lbl: str) -> None:
+    if not isinstance(url_val, str) or any(ch.isspace() or ord(ch) < 32 for ch in url_val):
+        raise ValueError(f"{url_lbl} must be a clean https:// URL")
+    parsed_u = urlparse(url_val)
+    if parsed_u.scheme != "https" or not parsed_u.hostname or parsed_u.username is not None or parsed_u.password is not None:
+        raise ValueError(f"{url_lbl} must use https:// without embedded credentials")
+
+
 def _validate_helm_chart_source(
     *,
     app_name: str,
@@ -137,12 +145,8 @@ def _validate_helm_chart_source(
         raise ValueError(f"Invalid or reserved target namespace {namespace!r}")
     if not isinstance(chart_name, str) or not _CHART_NAME_RE.fullmatch(chart_name):
         raise ValueError(f"Invalid chart_name: {chart_name!r}")
-    for url_val, url_lbl in ((project_repo_url, "project_repo_url"), (chart_repo_url, "chart_repo_url")):
-        if not isinstance(url_val, str) or any(ch.isspace() or ord(ch) < 32 for ch in url_val):
-            raise ValueError(f"{url_lbl} must be a clean https:// URL")
-        parsed_u = urlparse(url_val)
-        if parsed_u.scheme != "https" or not parsed_u.hostname or parsed_u.username is not None or parsed_u.password is not None:
-            raise ValueError(f"{url_lbl} must use https:// without embedded credentials")
+    _validate_clean_https_url(project_repo_url, "project_repo_url")
+    _validate_clean_https_url(chart_repo_url, "chart_repo_url")
     if isinstance(allowed_chart_repos, (str, bytes)):
         raise ValueError("allowed_chart_repos must be a collection of repository URLs, not a string")
     if isinstance(images, (str, bytes)):
