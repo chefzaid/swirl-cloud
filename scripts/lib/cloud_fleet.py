@@ -292,6 +292,40 @@ def list_installations(
     return [_row_to_dict(r) for r in rows]
 
 
+def _collect_installation_issues(
+    inst: dict,
+    *,
+    ref_now: datetime,
+    cur_maj: int,
+    cur_min: int,
+    current_release: str,
+    stale_hours: int,
+    backup_max_hours: int,
+    restore_drill_max_days: int,
+    min_compliance_ratio: float,
+) -> list[str]:
+    issues: list[str] = []
+    hb_age = ref_now - _parse_iso(inst["last_heartbeat_at"])
+    if hb_age > timedelta(hours=stale_hours):
+        issues.append(f"stale_heartbeat ({int(hb_age.total_seconds() // 3600)}h old)")
+    bkp_age = ref_now - _parse_iso(inst["last_backup_at"])
+    if bkp_age > timedelta(hours=backup_max_hours):
+        issues.append(f"backup_overdue ({int(bkp_age.total_seconds() // 3600)}h old)")
+    drill_age = ref_now - _parse_iso(inst["last_restore_drill_at"])
+    if drill_age > timedelta(days=restore_drill_max_days):
+        issues.append(f"restore_drill_overdue ({drill_age.days}d > {restore_drill_max_days}d)")
+    if inst["compliance_pass_ratio"] < min_compliance_ratio:
+        issues.append(f"compliance_below_target ({inst['compliance_pass_ratio']:.2f} < {min_compliance_ratio:.2f})")
+    if inst["active_alerts"] > 0:
+        issues.append(f"active_alerts ({inst['active_alerts']})")
+    if inst["eol_warnings"] > 0:
+        issues.append(f"eol_warnings ({inst['eol_warnings']})")
+    maj, minor, _ = _parse_minor_version(inst["release_version"])
+    if maj < cur_maj or (maj == cur_maj and cur_min - minor >= 2):
+        issues.append(f"version_behind_n_minus_1 ({inst['release_version']} vs {current_release})")
+    return issues
+
+
 def fleet_health_report(
     plane: cp.CloudControlPlane,
     *,
@@ -320,32 +354,12 @@ def fleet_health_report(
     healthy = 0
 
     for inst in items:
-        issues: list[str] = []
-        hb_age = ref_now - _parse_iso(inst["last_heartbeat_at"])
-        if hb_age > timedelta(hours=stale_hours):
-            issues.append(f"stale_heartbeat ({int(hb_age.total_seconds() // 3600)}h old)")
-
-        bkp_age = ref_now - _parse_iso(inst["last_backup_at"])
-        if bkp_age > timedelta(hours=backup_max_hours):
-            issues.append(f"backup_overdue ({int(bkp_age.total_seconds() // 3600)}h old)")
-
-        drill_age = ref_now - _parse_iso(inst["last_restore_drill_at"])
-        if drill_age > timedelta(days=restore_drill_max_days):
-            issues.append(f"restore_drill_overdue ({drill_age.days}d > {restore_drill_max_days}d)")
-
-        if inst["compliance_pass_ratio"] < min_compliance_ratio:
-            issues.append(f"compliance_below_target ({inst['compliance_pass_ratio']:.2f} < {min_compliance_ratio:.2f})")
-
-        if inst["active_alerts"] > 0:
-            issues.append(f"active_alerts ({inst['active_alerts']})")
-
-        if inst["eol_warnings"] > 0:
-            issues.append(f"eol_warnings ({inst['eol_warnings']})")
-
-        maj, minor, _ = _parse_minor_version(inst["release_version"])
-        if maj < cur_maj or (maj == cur_maj and cur_min - minor >= 2):
-            issues.append(f"version_behind_n_minus_1 ({inst['release_version']} vs {current_release})")
-
+        issues = _collect_installation_issues(
+            inst, ref_now=ref_now, cur_maj=cur_maj, cur_min=cur_min,
+            current_release=current_release, stale_hours=stale_hours,
+            backup_max_hours=backup_max_hours, restore_drill_max_days=restore_drill_max_days,
+            min_compliance_ratio=min_compliance_ratio,
+        )
         if issues:
             attention.append({
                 "installation_id": inst["installation_id"],
