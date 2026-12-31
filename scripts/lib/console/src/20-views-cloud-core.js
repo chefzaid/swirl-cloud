@@ -850,7 +850,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
       const usedPods = (q.used && q.used.pods) || "0";
       const hardPods = (q.hard && q.hard.pods) || "∞";
       const pct = Number(hardPods) > 0 ? Math.round((Number(usedPods) / Number(hardPods)) * 100) : 0;
-      return el("span", { class: `pill ${pct >= 85 ? "pill-warn" : "pill-muted"} mono`, text: `${q.namespace}: ${usedPods}/${hardPods} pods (${pct}%)` });
+      return cellPill(`${q.namespace}: ${usedPods}/${hardPods} pods (${pct}%)`, pct >= 85 ? "warn" : "muted", true);
     })) : null;
 
     liveResSlot.appendChild(cardMb(cardHeader(
@@ -1270,7 +1270,7 @@ function _renderClusterGovernanceCard(slot, liveGov) {
       el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }),
       buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
         cellMono(p.name, true),
-        el("span", { class: `pill ${p.value >= 500000 ? "pill-info" : (p.value < 0 ? "pill-muted" : "pill-ok")} mono`, text: String(p.value) }),
+        cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true),
         p.preemptionPolicy, cellMono(String(p.activePods)),
       ])),
     ) : null,
@@ -1558,7 +1558,7 @@ function _renderFinopsEfficiencyCard(effSlot) {
     effSlot.appendChild(buildTable(["Namespace", "CPU (Act / Req)", "CPU Eff %", "RAM (Act / Req)", "RAM Eff %", "Slack RAM"], erows.map((r) => [
       cellMono(r.namespace, true),
       cellMono(`${r.actualCpuCores}c / ${r.requestedCpuCores}c`),
-      el("span", { class: `pill ${r.cpuEfficiencyPct != null && r.cpuEfficiencyPct >= 30 ? "pill-ok" : "pill-muted"} mono`, text: r.cpuEfficiencyPct != null ? `${r.cpuEfficiencyPct}%` : "—" }),
+      cellPill(r.cpuEfficiencyPct != null ? `${r.cpuEfficiencyPct}%` : "—", r.cpuEfficiencyPct != null && r.cpuEfficiencyPct >= 30 ? "ok" : "muted", true),
       cellMono(`${r.actualMemGiB} / ${r.requestedMemGiB} GiB`),
       cellPill(r.memEfficiencyPct != null ? `${r.memEfficiencyPct}%` : "—", r.memEfficiencyPct != null && r.memEfficiencyPct >= 40 ? "ok" : "warn", true),
       cellMono(`${r.slackMemGiB} GiB`),

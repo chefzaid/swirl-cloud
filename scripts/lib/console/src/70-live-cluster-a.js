@@ -376,7 +376,7 @@ function _renderWorkloadsThrottlingCard(slot, thrRes) {
       return [
         cellPillMono(x.namespace), el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
         cellPill(`${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)`, x.cpuThrottlePct >= 25 ? "err" : (x.cpuThrottlePct >= 10 ? "warn" : "ok"), true),
-        el("span", { class: `pill ${x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "pill-err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "pill-warn" : "pill-muted")} mono`, text: x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)` }),
+        cellPill(x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)`, x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "warn" : "muted"), true),
         el("span", { class: `pill ${sCls}`, text: x.severity }),
         btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
       ];
@@ -420,7 +420,7 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
 
 function _buildLiveDeploymentRow(d) {
   const isSleeping = d.replicas === 0;
-  const repPill = el("span", { class: `pill ${isSleeping ? "pill-muted" : (d.readyReplicas >= d.replicas ? "pill-ok" : "pill-warn")}`, text: isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}` });
+  const repPill = cellPill(isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`, isSleeping ? "muted" : (d.readyReplicas >= d.replicas ? "ok" : "warn"));
   const shortImg = (d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—");
   const actions = pageActions(
     btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)),
@@ -891,10 +891,10 @@ function _buildRoutingTrafficTable(svcs, win) {
       cellMono(String(s.requestsWindow)),
       cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
       el("div", { style: "display:flex;gap:4px;align-items:center" },
-        el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
+        cellPill(`4xx:${s.count4xx}`, s.count4xx > 0 ? "muted" : "ok", true),
         cellPill(`5xx:${s.count5xx}`, s.count5xx > 0 ? "err" : "ok", true),
       ),
-      el("span", { class: `pill ${s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "pill-warn" : "pill-muted"} mono`, text: s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—" }),
+      cellPill(s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—", s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "warn" : "muted", true),
       s.namespace && s.serviceName
         ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName))
         : "—",
@@ -1052,7 +1052,7 @@ function _renderRoutingNetpolSummaryCard(slot, npSum, nps) {
         cellMono(n.namespace, true),
         String(n.pods),
         cellPill(`${n.ingressProtected}/${n.pods}`, n.ingressProtected === n.pods ? "ok" : "warn", true),
-        el("span", { class: `pill ${n.egressProtected === n.pods ? "pill-ok" : "pill-muted"} mono`, text: `${n.egressProtected}/${n.pods}` }),
+        cellPill(`${n.egressProtected}/${n.pods}`, n.egressProtected === n.pods ? "ok" : "muted", true),
         cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true),
         String(n.policies),
       ])));
@@ -1784,7 +1784,7 @@ function _renderTsdbCardinalityModal(cSlot, res) {
   cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
   cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
     cellMonoMd(m.name, true),
-    el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
+    cellPill(Number(m.value || 0).toLocaleString(), (m.value || 0) >= 10000 ? "warn" : "muted", true),
   ])));
   if (topL.length) {
     cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
@@ -1860,7 +1860,7 @@ function _renderPrometheusTargetsCard(slot) {
         cellMono(t.job, true),
         cellMonoMd(t.instance),
         cellPill(t.health.toUpperCase(), t.health === "up" ? "ok" : "err"),
-        el("span", { class: `pill ${t.scrapeDurationMs >= 500 ? "pill-warn" : "pill-muted"} mono`, text: `${t.scrapeDurationMs} ms` }),
+        cellPill(`${t.scrapeDurationMs} ms`, t.scrapeDurationMs >= 500 ? "warn" : "muted", true),
         t.lastError ? el("span", { class: "mono", style: "font-size:11.5px;color:var(--err)", text: t.lastError }) : "—",
       ])) : cardSub("No Prometheus scrape targets match this filter."));
     }

@@ -1948,7 +1948,7 @@ function openPodCapabilitiesDropAllModal() {
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.dropAll),
-      el("span", { class: `pill ${r.dropAllPct >= 90 ? "pill-ok" : (r.dropAllPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.dropAllPct}%` }),
+      cellPill(`${r.dropAllPct}%`, r.dropAllPct >= 90 ? "ok" : (r.dropAllPct >= 50 ? "warn" : "muted")),
       cellMonoSm(r.addedCaps),
     ], "No running containers scanned.");
 }
@@ -2038,7 +2038,7 @@ function openPodSeccompRuntimeDefaultModal() {
       cellMono(r.containers),
       cellMono(r.runtimeDefault),
       cellMono(r.unset),
-      el("span", { class: `pill ${r.enforcedPct >= 90 ? "pill-ok" : (r.enforcedPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.enforcedPct}%` }),
+      cellPill(`${r.enforcedPct}%`, r.enforcedPct >= 90 ? "ok" : (r.enforcedPct >= 50 ? "warn" : "muted")),
     ], "No running containers scanned.");
 }
 
@@ -2066,7 +2066,7 @@ function openPodTerminationMessageAuditModal() {
       cellMono(r.containers),
       cellMono(r.fallbackToLogs),
       cellMono(r.fileOnly),
-      el("span", { class: `pill ${r.fallbackPct >= 50 ? "pill-ok" : "pill-muted"}`, text: `${r.fallbackPct}%` }),
+      cellPill(`${r.fallbackPct}%`, r.fallbackPct >= 50 ? "ok" : "muted"),
     ], "No running containers scanned.");
 }
 
@@ -2076,7 +2076,7 @@ function openPodReadonlyRootfsByNsModal() {
       cellMono(r.containers),
       cellMono(r.readOnly),
       cellMono(r.writable),
-      el("span", { class: `pill ${r.readOnlyPct >= 90 ? "pill-ok" : (r.readOnlyPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.readOnlyPct}%` }),
+      cellPill(`${r.readOnlyPct}%`, r.readOnlyPct >= 90 ? "ok" : (r.readOnlyPct >= 50 ? "warn" : "muted")),
     ], "No running containers scanned.");
 }
 
@@ -2342,7 +2342,7 @@ function openPodSecurityContextCoverageModal() {
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.withFsGroup),
-      el("span", { class: `pill ${r.scorePct >= 80 ? "pill-ok" : (r.scorePct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.scorePct}%` }),
+      cellPill(`${r.scorePct}%`, r.scorePct >= 80 ? "ok" : (r.scorePct >= 50 ? "warn" : "muted")),
     ], "No running pods scanned.");
 }
 

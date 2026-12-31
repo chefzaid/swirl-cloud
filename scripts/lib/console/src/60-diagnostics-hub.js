@@ -1357,7 +1357,7 @@ function _renderConsoleStatusDetails(holder, apiM, capM) {
     holder.appendChild(el("div", { style: "margin-bottom:12px" },
       el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})` }),
       el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
-        ...perms.map(([pk, pv]) => el("span", { class: `pill ${pv ? "pill-ok" : "pill-muted"} mono`, text: `${pv ? "✓" : "×"} ${pk}` })),
+        ...perms.map(([pk, pv]) => cellPill(`${pv ? "✓" : "×"} ${pk}`, pv ? "ok" : "muted", true)),
       ),
     ));
   }

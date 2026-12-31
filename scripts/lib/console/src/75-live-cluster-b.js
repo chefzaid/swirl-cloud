@@ -409,7 +409,7 @@ function _renderDatastoresPvcInodesCard(slot) {
       el("div", null, cellMono(p.name, true), p.storageClass ? el("div", { class: "mono card-sub", text: p.storageClass }) : null),
       p.usedGiB != null ? cellMono(`${p.usedGiB} / ${p.capacityGiB} GiB`) : (p.capacity || "—"),
       p.usedPct != null ? cellPill(`${p.usedPct}%`, p.usedPct >= 85 ? "err" : (p.usedPct >= 70 ? "warn" : "ok"), true) : "—",
-      p.inodeUsedPct != null ? el("span", { class: `pill ${p.inodeUsedPct >= 80 ? "pill-warn" : "pill-muted"} mono`, text: `${p.inodeUsedPct}%` }) : "—",
+      p.inodeUsedPct != null ? cellPill(`${p.inodeUsedPct}%`, p.inodeUsedPct >= 80 ? "warn" : "muted", true) : "—",
       p.daysUntilFull != null ? cellPill(`${p.daysUntilFull}d`, p.daysUntilFull <= 7 ? "err" : (p.daysUntilFull <= 14 ? "warn" : "ok"), true) : "—",
     ])));
   }).catch(() => {});
@@ -477,7 +477,7 @@ function _openPipelinesReleasesModal() {
     rSlot.appendChild(buildTable(["Project", "Default Branch", "Latest Tag", "Tag Date", "Last Activity"], (res.projects || []).map((p) => [
       /^https:\/\//.test(p.webUrl || "") ? el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", text: p.pathWithNamespace || p.name }) : cellStrong(p.pathWithNamespace || p.name),
       cellMono(p.defaultBranch),
-      el("span", { class: `pill ${p.latestTag ? "pill-ok" : "pill-muted"} mono`, text: p.latestTag || "untagged" }),
+      cellPill(p.latestTag || "untagged", p.latestTag ? "ok" : "muted", true),
       p.latestTagDate ? formatDate(p.latestTagDate) : "—",
       p.lastActivityAt ? formatDate(p.lastActivityAt) : "—",
     ])));

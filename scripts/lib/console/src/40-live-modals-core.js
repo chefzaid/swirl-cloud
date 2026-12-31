@@ -487,7 +487,7 @@ function _openDeploymentRevisionHistoryModal(namespace, deployment) {
       const canRollbackNonProd = (namespace === "apps-int" || namespace === "apps-uat");
       hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
         cellMono(`#${r.revision}`, true), cellMonoSm(r.replicaSet),
-        el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
+        cellPill(r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired", r.active ? "ok" : "muted"),
         el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
         formatDate(r.createdAt),
         (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
@@ -1334,7 +1334,7 @@ function openSilencesAuditModal() {
       cellMono(s.id),
       s.createdBy || "—",
       cellMonoSm((s.matchers || []).join(", ")),
-      el("span", { class: `pill ${s.longTermRisk ? "pill-warn" : "pill-muted"}`, text: `${s.durationDays}d` }),
+      cellPill(`${s.durationDays}d`, s.longTermRisk ? "warn" : "muted"),
       `${s.remainingHours}h`,
       el("span", { style: "font-size:11px", text: s.comment }),
     ], "Zero active Alertmanager silences — all alerts route unmuted.", "ok");
@@ -1574,7 +1574,7 @@ function openHaPostureModal() {
       String(w.replicas),
       w.hasReadinessProbe ? "Yes" : "No",
       w.hasAntiAffinityOrSpread ? "Yes" : "No",
-      el("span", { class: `pill ${w.haScore >= 70 ? "pill-ok" : "pill-muted"} mono`, text: String(w.haScore) }),
+      cellPill(w.haScore, w.haScore >= 70 ? "ok" : "muted", true),
   ], null, "info", 60);
 }
 
