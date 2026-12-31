@@ -374,10 +374,7 @@ def _prom_host_security(ctx, parsed):
 def _prom_host_storage_filesystems(ctx) -> list[dict]:
     fs_filter = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs|proc|sysfs|devtmpfs|autofs|fuse.*"'
     sz_rows = ctx.query_prom_instant(f"node_filesystem_size_bytes{{{fs_filter}}}") or []
-    av_map = {}
-    for r in (ctx.query_prom_instant(f"node_filesystem_avail_bytes{{{fs_filter}}}") or []):
-        m = r.get("metric") or {}
-        av_map[(str(m.get("node") or ""), str(m.get("mountpoint") or ""))] = prom_val(r)
+    av_map = ctx.prom_label_map(f"node_filesystem_avail_bytes{{{fs_filter}}}", ("node", "mountpoint"))
     fs_out = []
     seen_fs = set()
     for r in sz_rows:
