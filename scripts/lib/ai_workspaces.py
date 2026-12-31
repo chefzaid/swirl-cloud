@@ -96,21 +96,18 @@ def _build_notebook_manifests(
     return manifests
 
 
-def compile_notebook_workspace(
-    plane: cp.CloudControlPlane,
+def _validate_notebook_inputs(
     *,
     org_id: str,
     project_id: str,
     username: str,
-    size: str = "nb-cpu-small",
-    image: str = "registry.eu.internal/swirl/jupyter-scipy@sha256:" + "0" * 64,
-    idle_cull_minutes: int = 30,
-    egress_allow_cidrs: list[str] | None = None,
-    mount_bucket: str | None = None,
-    mount_postgres: str | None = None,
-    keycloak_issuer_url: str = "https://auth.example.eu/realms/swirl",
-) -> dict:
-    """Compile a hardened JupyterHub notebook workspace bound to project Vault secrets and egress allowlist."""
+    size: str,
+    image: str,
+    idle_cull_minutes: int,
+    mount_bucket: str | None,
+    mount_postgres: str | None,
+    keycloak_issuer_url: str,
+) -> str:
     if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(project_id or "")):
         raise WorkspaceError(f"Invalid org_id or project_id slug ({org_id!r}, {project_id!r})")
     if not SLUG_RE.fullmatch(str(username or "")):
@@ -132,6 +129,29 @@ def compile_notebook_workspace(
         or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_issuer)
     ):
         raise WorkspaceError("keycloak_issuer_url must be a credential-free https:// URL with a valid hostname")
+    return raw_issuer
+
+
+def compile_notebook_workspace(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    username: str,
+    size: str = "nb-cpu-small",
+    image: str = "registry.eu.internal/swirl/jupyter-scipy@sha256:" + "0" * 64,
+    idle_cull_minutes: int = 30,
+    egress_allow_cidrs: list[str] | None = None,
+    mount_bucket: str | None = None,
+    mount_postgres: str | None = None,
+    keycloak_issuer_url: str = "https://auth.example.eu/realms/swirl",
+) -> dict:
+    """Compile a hardened JupyterHub notebook workspace bound to project Vault secrets and egress allowlist."""
+    raw_issuer = _validate_notebook_inputs(
+        org_id=org_id, project_id=project_id, username=username, size=size, image=image,
+        idle_cull_minutes=idle_cull_minutes, mount_bucket=mount_bucket,
+        mount_postgres=mount_postgres, keycloak_issuer_url=keycloak_issuer_url,
+    )
 
     spec = WORKSPACE_SIZES[size]
     if spec["gpus"] > 0:
