@@ -17,7 +17,7 @@ async function _openCvesSecurityPostureModal() {
     ));
     spSlot.appendChild(buildTable(["Security Pillar", "Score", "Live Runtime Evidence"], pillars.map((p) => [
       cellStrong(p.name),
-      el("span", { class: `pill ${p.score >= 90 ? "pill-ok" : (p.score >= 70 ? "pill-warn" : "pill-err")} mono`, text: `${p.score} / 100` }),
+      cellPill(`${p.score} / 100`, p.score >= 90 ? "ok" : (p.score >= 70 ? "warn" : "err"), true),
       cellMonoMd(p.detail),
     ])));
   } catch (e) { spSlot.textContent = ""; spSlot.appendChild(renderActionableError(e)); }
@@ -87,7 +87,7 @@ function _openCvesServiceAccountsModal() {
     ));
     sSlot.appendChild(buildTable(["Namespace", "ServiceAccount", "Pods", "Mounting Token", "Token Disabled"], accs.slice(0, 60).map((a) => [
       cellPillMono(a.namespace), cellMono(a.serviceAccount, true), String(a.podsCount),
-      el("span", { class: `pill ${a.isDefault && a.podsMountingToken > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.podsMountingToken) }),
+      cellPill(a.podsMountingToken, a.isDefault && a.podsMountingToken > 0 ? "warn" : "ok", true),
       String(a.podsTokenDisabled),
     ])));
   });
@@ -125,7 +125,7 @@ function _renderCvesHardeningCard(slot, hard) {
     hSlot.textContent = "";
     hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
       cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true),
-      el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "Hardened" : `${w.gapCount} gap(s)` }),
+      cellPill(w.hardened ? "Hardened" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
       w.gaps.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : el("span", { style: "color:var(--ok)", text: "PSS-Restricted + limits OK" }),
     ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
   }
@@ -158,7 +158,7 @@ function _renderCvesHygieneCard(slot, hygRes) {
     ySlot.textContent = "";
     ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
       cellPill(w.namespace, "muted"), cellMono(`${w.kind}/${w.name}`, true),
-      el("span", { class: `pill ${w.scorePct >= 100 ? "pill-ok" : (w.scorePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${w.scorePct}%` }),
+      cellPill(`${w.scorePct}%`, w.scorePct >= 100 ? "ok" : (w.scorePct >= 75 ? "warn" : "err"), true),
       w.issues.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => cellPillMono(g))) : el("span", { style: "color:var(--ok)", text: "Probes + Requests/Limits + Pinned OK" }),
       btnSm("Inspect", () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name)),
     ])) : callout("100% of workloads pass all SRE production-readiness hygiene checks.", "ok"));
@@ -352,7 +352,7 @@ function _renderDatastoresLoggingCard(slot, logTel) {
   const es = logTel.elasticsearch || {};
   const fb = logTel.fluentbit || {};
   const esTone = es.color === "green" ? "pill-ok" : (es.color === "yellow" ? "pill-warn" : "pill-err");
-  slot.appendChild(cardMb(cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, pageActions(el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }), el("span", { class: `pill ${(fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: `Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}` }))), el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+  slot.appendChild(cardMb(cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, pageActions(el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }), cellPill(`Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}`, (fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "ok" : "warn"))), el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
     kpiCard("Indexed Documents", (es.totalDocs || 0).toLocaleString(), `${es.indexingDocsPerSec || 0} docs/s live indexing`),
     kpiCard("ES JVM Heap", es.jvmHeapPct != null ? `${es.jvmHeapPct}%` : "—", es.jvmHeapUsedMiB != null ? `${es.jvmHeapUsedMiB} / ${es.jvmHeapMaxMiB} MiB` : "JVM heap pool"),
     kpiCard("ES Data Volume", es.dataUsedPct != null ? `${es.dataUsedPct}%` : "—", es.dataUsedGiB != null ? `${es.dataUsedGiB} / ${es.dataSizeGiB} GiB (${es.dataAvailGiB} free)` : "Data filesystem"),
@@ -408,9 +408,9 @@ function _renderDatastoresPvcInodesCard(slot) {
       cellPillMono(p.namespace),
       el("div", null, cellMono(p.name, true), p.storageClass ? el("div", { class: "mono card-sub", text: p.storageClass }) : null),
       p.usedGiB != null ? cellMono(`${p.usedGiB} / ${p.capacityGiB} GiB`) : (p.capacity || "—"),
-      p.usedPct != null ? el("span", { class: `pill ${p.usedPct >= 85 ? "pill-err" : (p.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${p.usedPct}%` }) : "—",
+      p.usedPct != null ? cellPill(`${p.usedPct}%`, p.usedPct >= 85 ? "err" : (p.usedPct >= 70 ? "warn" : "ok"), true) : "—",
       p.inodeUsedPct != null ? el("span", { class: `pill ${p.inodeUsedPct >= 80 ? "pill-warn" : "pill-muted"} mono`, text: `${p.inodeUsedPct}%` }) : "—",
-      p.daysUntilFull != null ? el("span", { class: `pill ${p.daysUntilFull <= 7 ? "pill-err" : (p.daysUntilFull <= 14 ? "pill-warn" : "pill-ok")} mono`, text: `${p.daysUntilFull}d` }) : "—",
+      p.daysUntilFull != null ? cellPill(`${p.daysUntilFull}d`, p.daysUntilFull <= 7 ? "err" : (p.daysUntilFull <= 14 ? "warn" : "ok"), true) : "—",
     ])));
   }).catch(() => {});
 }
@@ -498,8 +498,8 @@ function _openPipelinesFailuresModal() {
       fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Per-Project CI Success Rate" }));
       fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [
         cellMono(p.project, true),
-        el("span", { class: `pill ${p.successRatePct >= 90 ? "pill-ok" : (p.successRatePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${p.successRatePct}%` }),
-        String(p.success), el("span", { class: `pill ${p.failed > 0 ? "pill-err" : "pill-ok"} mono`, text: String(p.failed) }), String(p.canceled),
+        cellPill(`${p.successRatePct}%`, p.successRatePct >= 90 ? "ok" : (p.successRatePct >= 75 ? "warn" : "err"), true),
+        String(p.success), cellPill(p.failed, p.failed > 0 ? "err" : "ok", true), String(p.canceled),
       ])));
     }
     if (fails.length) {
@@ -603,7 +603,7 @@ function _renderPipelinesMrRadarCard(slot) {
     const mrs = mra.mergeRequests || [];
     mrRadarCard.style.display = "";
     mrRadarCard.appendChild(cardHeader(`Live GitLab Open Merge Requests & Stale MR Radar (${ms.openTotal || 0} open)`, `Stale (>7d): ${ms.staleOver7d || 0} · Draft/WIP: ${ms.draftCount || 0} · Active authors: ${ms.activeAuthors || 0}`, pageActions(
-      el("span", { class: `pill ${(ms.staleOver7d || 0) > 0 ? "pill-warn" : "pill-ok"}`, text: (ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs" }),
+      cellPill((ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs", (ms.staleOver7d || 0) > 0 ? "warn" : "ok"),
       mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null,
     )));
     mrRadarCard.appendChild(mrs.length ? buildTable(["MR", "Author", "Branch", "Age", "State"], mrs.slice(0, 15).map((m) => [
@@ -843,7 +843,7 @@ async function renderLiveTabArgocd(slot, ctx) {
   }
   const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
   slot.appendChild(cardBox(cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(
-    el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }),
+    cellPill(outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync`, outOfSyncApps.length === 0 ? "ok" : "warn"),
     outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => _openArgocdBatchSyncModal(outOfSyncApps), "btn btn-sm btn-primary") : null,
     btnSm("Deploy Velocity", _openArgocdVelocityModal),
     btnSm("Fleet Drift Audit", _openArgocdDriftModal),
@@ -1235,7 +1235,7 @@ async function _openLiveDrainReadinessModal() {
       holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `PodDisruptionBudget Blockers (${dr.pdbBlockers.length})` }));
       holder.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired", "Allowed"], dr.pdbBlockers.map((p) => [
         cellMono(p.namespace), cellMono(p.name, true), `${p.currentHealthy} / ${p.desiredHealthy}`,
-        el("span", { class: "pill pill-warn mono", text: String(p.disruptionsAllowed) }),
+        cellPill(p.disruptionsAllowed, "warn", true),
       ])));
     }
     if ((dr.statefulImpacts || []).length) {
@@ -1348,7 +1348,7 @@ function _openApiServerDeepDiveModal() {
       ));
       aSlot.appendChild(buildTable(["HTTP Verb", "5m RPS", "5xx RPS"], (res.byVerb || []).map((x) => [
         cellMono(x.verb, true), `${x.rps5m}/s`,
-        el("span", { class: `pill ${x.err5xxRps > 0 ? "pill-err" : "pill-ok"} mono`, text: `${x.err5xxRps}/s` }),
+        cellPill(`${x.err5xxRps}/s`, x.err5xxRps > 0 ? "err" : "ok", true),
       ])));
     },
   );
@@ -1399,7 +1399,7 @@ function _openNamespaceDirectoryModal() {
       nSlot.appendChild(buildTable(["Namespace", "Pods (Run/Tot)", "Deploy / STS", "Services", "Ingresses", "NetPols"], rows.map((r) => [
         cellMono(r.namespace, true), `${r.podsRunning} / ${r.podsTotal}`, `${r.deployments} / ${r.statefulSets}`,
         String(r.services), String(r.ingresses),
-        el("span", { class: `pill ${r.networkPolicies > 0 ? "pill-ok" : "pill-warn"} mono`, text: String(r.networkPolicies) }),
+        cellPill(r.networkPolicies, r.networkPolicies > 0 ? "ok" : "warn", true),
       ])));
     },
   );
@@ -1477,7 +1477,7 @@ function _renderNodesControlPlaneCard(slot, cpTel) {
     btnSm("ExternalSecrets Audit", _openExternalSecretsAuditModal),
     btnSm("Post-Mortem Timeline", _openIncidentPostmortemModal, "btn btn-sm btn-primary"),
     btnSm("Reboot / Drain Readiness", _openLiveDrainReadinessModal),
-    el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }),
+    cellPill((dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL`, (dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "ok" : "warn"),
   )), kpiGrid(
     kpiCard("CoreDNS Query Rate", `${dns.queriesPerSec ?? 0} req/s`, dns.p95LatencyMs != null ? `P95 latency: ${dns.p95LatencyMs} ms` : "In-cluster DNS"),
     kpiCard("CoreDNS Cache Hit", dns.cacheHitPct != null ? `${dns.cacheHitPct}%` : "—", `${(dns.cacheEntries || 0).toLocaleString()} cached DNS entries`),
@@ -1507,7 +1507,7 @@ function _renderNodesCapacityAndForecastCards(slot, capRes) {
     const dims = fc.dimensions || [];
     fcCard.style.display = "";
     fcCard.appendChild(cardHeader("Live 30-Day / 90-Day Linear Capacity Runway Forecast (Prometheus)", "Extrapolated via Prometheus predict_linear() over trailing 7-day telemetry to anticipate saturation weeks ahead.", pageActions(
-      el("span", { class: `pill ${(fs.atRiskCount || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (fs.atRiskCount || 0) === 0 ? "90d Runway Healthy" : `${fs.atRiskCount} Dimension(s) At Risk` }),
+      cellPill((fs.atRiskCount || 0) === 0 ? "90d Runway Healthy" : `${fs.atRiskCount} Dimension(s) At Risk`, (fs.atRiskCount || 0) === 0 ? "ok" : "warn"),
       btnSm("Export CSV", () => downloadCsv("swirl-capacity-forecast.csv", ["Dimension", "Current", "Forecast30d", "Forecast90d", "Unit", "DaysTo85Pct", "Status"], dims.map((d) => [d.label, d.current ?? "", d.forecast30d ?? "", d.forecast90d ?? "", d.unit, d.daysTo85Pct ?? "", d.status]))),
     )));
     fcCard.appendChild(buildTable(["Capacity Dimension", "Current", "30-Day Forecast", "90-Day Forecast", "Est. Days to 85%", "Status"], dims.map((d) => [
@@ -1529,7 +1529,7 @@ function _renderNodesPostureAndMaintCards(slot, posture, maintRes) {
     const ds = slo.datastores || [];
     const dsUp = ds.filter((d) => d.up).length;
     const nvmes = hw.nvmeDevices || [];
-    slot.appendChild(cardBox(cardHeader("Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)", `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)`, el("span", { class: `pill ${dsUp === ds.length && ds.length ? "pill-ok" : "pill-warn"}`, text: `Datastores ${dsUp}/${ds.length} UP` })), kpiRow(
+    slot.appendChild(cardBox(cardHeader("Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)", `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)`, cellPill(`Datastores ${dsUp}/${ds.length} UP`, dsUp === ds.length && ds.length ? "ok" : "warn")), kpiRow(
       kpiCard("Lynis Hardening", hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)} / 100` : "—", hw.hostFirewallActive ? "Host firewall active" : "Firewall check"),
       kpiCard("K3s TLS Cert Expiry", hw.earliestCertDaysRemaining != null ? `${hw.earliestCertDaysRemaining}d` : "—", "Earliest rotation window"),
       kpiCard("Intrusion Protection", `${hw.crowdsecDecisions || 0} CS · ${hw.fail2banBanned || 0} F2B`, `${hw.securityUpdatesPending || 0} pending sec updates`),
@@ -1545,7 +1545,7 @@ function _renderNodesPostureAndMaintCards(slot, posture, maintRes) {
     const aideE = mInt.aideEntries || {};
     slot.appendChild(cardBox(cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, pageActions(
       btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))),
-      el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }),
+      cellPill(`${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK`, (ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "ok" : "warn"),
     )), kpiRow(
       kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
       kpiCard("AIDE File Integrity", mInt.aideAgeHours != null ? `${mInt.aideAgeHours}h ago` : "—", `+${aideE.added || 0} ~${aideE.changed || 0} -${aideE.removed || 0} entries`),

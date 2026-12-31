@@ -53,7 +53,7 @@ function _renderApps360EnvCell(cell) {
   const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
   return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
     el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
-      el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}` }),
+      cellPill(`${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}`, ok ? "ok" : "warn"),
       el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
     ),
     tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: tagsTxt }) : null,
@@ -164,8 +164,8 @@ function _buildApp360Card(a, appTrf) {
       el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
         cellPill(a.environment.toUpperCase(), a.environment === "prod" ? "info" : "muted"),
         _buildAppTrafficBadge(a, appTrf),
-        el("span", { class: `pill ${isSynced ? "pill-ok" : "pill-warn"}`, text: `${a.syncStatus} / ${a.healthStatus}` }),
-        a.slo6hPct != null ? el("span", { class: `pill ${a.slo6hPct >= 99.5 ? "pill-ok" : "pill-warn"}`, text: `${a.slo6hPct}% SLO` }) : null,
+        cellPill(`${a.syncStatus} / ${a.healthStatus}`, isSynced ? "ok" : "warn"),
+        a.slo6hPct != null ? cellPill(`${a.slo6hPct}% SLO`, a.slo6hPct >= 99.5 ? "ok" : "warn") : null,
       ),
     ),
     el("div", { class: "mono", style: "font-size:12px;margin-bottom:8px;color:var(--muted)" },
@@ -177,7 +177,7 @@ function _buildApp360Card(a, appTrf) {
         : cellPillMono(String(u || "")))),
     ) : null,
     (a.deployments && a.deployments.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-      ...a.deployments.map((d) => el("span", { class: `pill ${d.readyReplicas >= d.replicas && d.replicas > 0 ? "pill-ok" : "pill-warn"} mono`, text: `${d.name} (${d.readyReplicas}/${d.replicas})` })),
+      ...a.deployments.map((d) => cellPill(`${d.name} (${d.readyReplicas}/${d.replicas})`, d.readyReplicas >= d.replicas && d.replicas > 0 ? "ok" : "warn", true)),
     ) : null,
     cardActions,
   );
@@ -335,7 +335,7 @@ function _openWorkloadsProbesAuditModal() {
     ));
     pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
       el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(`${w.kind} · replicas=${w.replicas}`)),
-      el("span", { class: `pill ${w.reliabilityScore >= 85 ? "pill-ok" : (w.reliabilityScore >= 60 ? "pill-warn" : "pill-err")} mono`, text: String(w.reliabilityScore) }),
+      cellPill(w.reliabilityScore, w.reliabilityScore >= 85 ? "ok" : (w.reliabilityScore >= 60 ? "warn" : "err"), true),
       cellPill(w.hasReadiness ? "Yes" : "No", w.hasReadiness ? "ok" : "err"),
       cellPill(w.hasLiveness ? "Yes" : "No", w.hasLiveness ? "ok" : "warn"),
       cellPill(w.hasPreStop ? "Yes" : "No", w.hasPreStop ? "ok" : "muted"),
@@ -368,14 +368,14 @@ function _renderWorkloadsThrottlingCard(slot, thrRes) {
   const hotItems = tItems.filter((x) => x.severity !== "ok");
   slot.appendChild(cardMb(
     cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(
-      el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }),
+      cellPill(hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure", (ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "warn" : "ok")),
       btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))),
     )),
     buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], (hotItems.length ? hotItems : tItems.slice(0, 10)).slice(0, 15).map((x) => {
       const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
       return [
         cellPillMono(x.namespace), el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
-        el("span", { class: `pill ${x.cpuThrottlePct >= 25 ? "pill-err" : (x.cpuThrottlePct >= 10 ? "pill-warn" : "pill-ok")} mono`, text: `${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)` }),
+        cellPill(`${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)`, x.cpuThrottlePct >= 25 ? "err" : (x.cpuThrottlePct >= 10 ? "warn" : "ok"), true),
         el("span", { class: `pill ${x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "pill-err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "pill-warn" : "pill-muted")} mono`, text: x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)` }),
         el("span", { class: `pill ${sCls}`, text: x.severity }),
         btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
@@ -549,7 +549,7 @@ function _paintWorkloadsInventoryTables(inv, filters, slots) {
   ];
   stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image", "Action"], combined.map((w) => [
     w.ns, cellPill(w.kind), cellStrong(w.name),
-    el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
+    cellPill(`${w.ready}/${w.total}`, w.ready >= w.total && w.total > 0 ? "ok" : "warn"),
     cellMono(w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—"),
     btnSm("Inspect", () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name)),
   ])) : cardSub("No matching StatefulSets or DaemonSets."));
@@ -747,7 +747,7 @@ function _openRoutingSliModal() {
         Number(x.requests24h || 0).toLocaleString(),
         String(x.errors4xx || 0),
         String(x.errors5xx || 0),
-        el("span", { class: `pill ${x.meets999 ? "pill-ok" : "pill-warn"} mono`, text: `${x.sliPct}%` }),
+        cellPill(`${x.sliPct}%`, x.meets999 ? "ok" : "warn", true),
       ])));
     },
   );
@@ -767,7 +767,7 @@ function _openRoutingTlsComplianceModal() {
       ));
       tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
         cellMonoMd(x.endpoint, true),
-        el("span", { class: "pill pill-info mono", text: x.tlsVersion }),
+        cellPill(x.tlsVersion, "info", true),
         x.certDaysRemaining != null ? `${x.certDaysRemaining}d` : "—",
         cellPill(x.status, x.status === "compliant" ? "ok" : "err"),
       ])));
@@ -839,10 +839,10 @@ function _openRoutingSlowEndpointsModal() {
       sSlot.appendChild(slow.length ? buildTable(["Traefik Service", "P50 ms", "P95 ms", "P99 ms", "4xx", "5xx"], slow.map((x) => [
         cellMonoMd(x.service, true),
         x.p50Ms != null ? `${x.p50Ms}` : "—",
-        el("span", { class: `pill ${x.p95Ms >= 500 ? "pill-warn" : "pill-ok"} mono`, text: `${x.p95Ms}` }),
+        cellPill(`${x.p95Ms}`, x.p95Ms >= 500 ? "warn" : "ok", true),
         x.p99Ms != null ? `${x.p99Ms}` : "—",
         String(x.errors4xx || 0),
-        el("span", { class: `pill ${x.errors5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: String(x.errors5xx || 0) }),
+        cellPill(x.errors5xx || 0, x.errors5xx > 0 ? "err" : "ok", true),
       ])) : callout("No Traefik latency histograms observed in the last hour.", "ok"));
     },
   );
@@ -872,7 +872,7 @@ function _openRoutingEdgeAuditModal() {
         cellMonoMd(`${r.host}${r.path}`, true),
         cellMonoMd(`${r.namespace}/${r.service}`),
         cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
-        el("span", { class: `pill ${r.readyEndpoints > 0 ? "pill-ok" : "pill-err"} mono`, text: String(r.readyEndpoints) }),
+        cellPill(r.readyEndpoints, r.readyEndpoints > 0 ? "ok" : "err", true),
         cellPill(r.status, r.status === "healthy" ? "ok" : (r.status === "warning" ? "warn" : "err")),
         btnSm("Trace", () => openLiveRouteTraceModal(r.namespace, r.host, r.service)),
       ])));
@@ -892,7 +892,7 @@ function _buildRoutingTrafficTable(svcs, win) {
       cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
       el("div", { style: "display:flex;gap:4px;align-items:center" },
         el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
-        el("span", { class: `pill ${s.count5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: `5xx:${s.count5xx}` }),
+        cellPill(`5xx:${s.count5xx}`, s.count5xx > 0 ? "err" : "ok", true),
       ),
       el("span", { class: `pill ${s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "pill-warn" : "pill-muted"} mono`, text: s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—" }),
       s.namespace && s.serviceName
@@ -965,7 +965,7 @@ function _renderRoutingNetworkTelemetrySection(slot) {
           cellMono(i.device, true),
           `${i.rxMbps}`,
           `${i.txMbps}`,
-          el("span", { class: `pill ${i.drops1h > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(i.drops1h) }),
+          cellPill(i.drops1h, i.drops1h > 0 ? "warn" : "ok", true),
         ])),
       ),
       el("div", null,
@@ -988,7 +988,7 @@ function _renderRoutingProbesSection(slot, probeRes) {
   const pgs = probeRes.pageProbes || [];
   const sis = probeRes.signinProbes || [];
   slot.appendChild(cardMb(
-    cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, el("span", { class: `pill ${ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "pill-ok" : "pill-warn"}`, text: `${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP` })),
+    cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, cellPill(`${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP`, ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "ok" : "warn")),
     kpiRow(
       kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
       kpiCard("Page Probes", `${ps.pageProbesUp || 0} / ${ps.pageProbesTotal || 0}`, "Rendered HTML / anti-blank"),
@@ -999,7 +999,7 @@ function _renderRoutingProbesSection(slot, probeRes) {
       cellMono(s.target, true),
       cellPill(s.up ? "PASS" : "FAIL", s.up ? "ok" : "err"),
       `${s.durationSeconds}s`,
-      el("span", { class: `pill ${s.unexpectedAccess === 0 ? "pill-ok" : "pill-err"}`, text: s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!` }),
+      cellPill(s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!`, s.unexpectedAccess === 0 ? "ok" : "err"),
     ]))) : null,
     avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
       /^https:\/\//.test(a.url)
@@ -1051,9 +1051,9 @@ function _renderRoutingNetpolSummaryCard(slot, npSum, nps) {
       holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
         cellMono(n.namespace, true),
         String(n.pods),
-        el("span", { class: `pill ${n.ingressProtected === n.pods ? "pill-ok" : "pill-warn"} mono`, text: `${n.ingressProtected}/${n.pods}` }),
+        cellPill(`${n.ingressProtected}/${n.pods}`, n.ingressProtected === n.pods ? "ok" : "warn", true),
         el("span", { class: `pill ${n.egressProtected === n.pods ? "pill-ok" : "pill-muted"} mono`, text: `${n.egressProtected}/${n.pods}` }),
-        el("span", { class: `pill ${n.unprotected === 0 ? "pill-ok" : "pill-err"} mono`, text: String(n.unprotected) }),
+        cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true),
         String(n.policies),
       ])));
       if ((npa.unprotectedPods || []).length) {
@@ -1366,7 +1366,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
           ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
           allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]),
         )),
-        el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }),
+        cellPill((cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid"), (cs.expiredCount || 0) > 0 ? "err" : ((cs.expiringSoonCount || 0) > 0 ? "warn" : "ok")),
       )),
       kpiRow(
         kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
@@ -1761,7 +1761,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     paintRules();
     arCard.appendChild(cardHeader(`Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)`, "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately.", pageActions(
       btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))),
-      el("span", { class: `pill ${(rs.unhealthyRules || 0) === 0 ? "pill-ok" : "pill-err"}`, text: (rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors` }),
+      cellPill((rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors`, (rs.unhealthyRules || 0) === 0 ? "ok" : "err"),
     )));
     arCard.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, stPills, gSel, rSearch));
     arCard.appendChild(rSlot);
