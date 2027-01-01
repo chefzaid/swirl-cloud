@@ -23,15 +23,7 @@ spec:
     requests:
       storage: {{ $storageSize }}
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: ollama
-  namespace: corp
-  labels:
-    app: ollama
-    app.kubernetes.io/part-of: swirl-cloud
-automountServiceAccountToken: false
+{{ include "swirl-cloud.service-account" (dict "name" "ollama" "namespace" "corp") }}
 ---
 apiVersion: apps/v1
 kind: Deployment

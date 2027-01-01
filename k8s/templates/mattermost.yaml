@@ -41,15 +41,7 @@ spec:
     requests:
       storage: {{ $storageSize }}
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: mattermost
-  namespace: infra
-  labels:
-    app: mattermost
-    app.kubernetes.io/part-of: swirl-cloud
-automountServiceAccountToken: false
+{{ include "swirl-cloud.service-account" (dict "name" "mattermost" "namespace" "infra") }}
 ---
 apiVersion: apps/v1
 kind: Deployment

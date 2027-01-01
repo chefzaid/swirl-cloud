@@ -40,15 +40,7 @@ spec:
     requests:
       storage: {{ $storageSize }}
 ---
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: pulp
-  namespace: infra
-  labels:
-    app: pulp
-    app.kubernetes.io/part-of: swirl-cloud
-automountServiceAccountToken: false
+{{ include "swirl-cloud.service-account" (dict "name" "pulp" "namespace" "infra") }}
 ---
 apiVersion: apps/v1
 kind: Deployment

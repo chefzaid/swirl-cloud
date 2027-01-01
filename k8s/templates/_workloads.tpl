@@ -145,3 +145,19 @@ policyTypes:
   - Ingress
   - Egress
 {{- end -}}
+
+{{- /* Standard platform ServiceAccount (`app: <name>`, `part-of: swirl-cloud`).
+Pass `(dict "name" "svc" "namespace" "infra")` with optional `"automount" true` (defaults to false). */ -}}
+{{- define "swirl-cloud.service-account" -}}
+{{- $automount := false -}}
+{{- if hasKey . "automount" }}{{ $automount = .automount }}{{ end -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .name }}
+  namespace: {{ .namespace }}
+  labels:
+    app: {{ .name }}
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: {{ $automount }}
+{{- end -}}
