@@ -1287,7 +1287,7 @@ function _renderExternalSecretsAuditBody(holder, ea) {
       cellPill(x.reason, x.ready ? "ok" : "err"), x.syncAgeHours != null ? `${x.syncAgeHours}h` : "—",
       x.canForceSync ? btnSm("Force Sync", async () => {
         try { await apiRequest("POST", `/live/externalsecrets/${encodeURIComponent(x.namespace)}/${encodeURIComponent(x.name)}/sync`, {}); toast(`Triggered force-sync on ${x.namespace}/${x.name}`, "ok"); } catch (err) { toast(err.message, "err"); }
-      }) : el("span", { class: "card-sub", text: "GitOps only" }),
+      }) : subSpan("GitOps only"),
     ])));
   }
   qIn.addEventListener("input", paintEs);

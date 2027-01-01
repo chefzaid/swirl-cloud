@@ -661,7 +661,7 @@ function _renderRecentJobsTableCard(slot, rJobs, allPods) {
       formatDate(j.completionTime),
       jobPod
         ? btnSm("View Logs", () => openLivePodLogsModal(jobPod))
-        : el("span", { class: "card-sub", text: "TTL cleaned" }),
+        : subSpan("TTL cleaned"),
     ];
   }))));
 }
@@ -676,7 +676,7 @@ function _buildCronJobRow(cj) {
     el("code", { class: "mono", text: cj.schedule }),
     cellPill(cj.suspend ? "Suspended" : "Active", cj.suspend ? "warn" : "ok"),
     divBox(cellPill(stText, stClass),
-      cj.lastScheduleTime ? el("span", { class: "card-sub", style: "margin-left:6px", text: formatDate(cj.lastScheduleTime) }) : null,
+      cj.lastScheduleTime ? subSpan(formatDate(cj.lastScheduleTime), "margin-left:6px") : null,
     ),
     cj.canTrigger ? btnSm("Run Now", async () => {
       try {
@@ -1670,7 +1670,7 @@ function _renderAlertsPromqlWorkbench(slot) {
       pqOut.textContent = "";
       if (!res.available) { pqOut.appendChild(callout(res.reason || "Prometheus unavailable", "warn")); return; }
       lastPqRows = _renderPromqlQueryResults(pqOut, expr, res);
-    } catch (e) { pqOut.textContent = ""; pqOut.appendChild(el("div", { class: "err-callout", text: e.message })); }
+    } catch (e) { pqOut.textContent = ""; pqOut.appendChild(errCallout(e.message)); }
   }
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
   slot.appendChild(cardMt(

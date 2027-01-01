@@ -215,7 +215,7 @@ function _openIamGroupEditor(user, cachedGroups, onDone) {
   cachedGroups.forEach((g) => {
     const isMem = memberIds.has(g.id);
     listWrap.appendChild(el("div", { class: "toolbar", style: "padding:6px 0;border-bottom:1px solid var(--border)" },
-      divBox(cellStrong(g.name), el("span", { class: "card-sub", style: "margin-left:8px", text: g.path })),
+      divBox(cellStrong(g.name), subSpan(g.path, "margin-left:8px")),
       btnSm(isMem ? "Remove" : "Add", async () => {
         try {
           await apiRequest(isMem ? "DELETE" : "PUT", `/v1/live/iam/users/${encodeURIComponent(user.id)}/groups/${encodeURIComponent(g.id)}`, isMem ? undefined : {});
@@ -290,7 +290,7 @@ function _buildIamUserRow(u, cachedGroups, onReload) {
     divBox(cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
       (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
     ),
-    divStyled("display:flex;flex-wrap:wrap;gap:4px", ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null),
+    divStyled("display:flex;flex-wrap:wrap;gap:4px", ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? subSpan("none") : null),
     pageActions(
       btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)),
       btnSm("Sessions", () => _openIamUserSessionsModal(u)),
@@ -489,7 +489,7 @@ function _openDeploymentRevisionHistoryModal(namespace, deployment) {
             closeModal();
             openLiveRolloutWatchModal(namespace, deployment);
           } catch (err) { toast(err.message, "err"); }
-        }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
+        }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : subSpan("GitOps only")),
       ])) : cardSub("No ReplicaSet revisions found."));
     },
   );
@@ -619,7 +619,7 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
   }
   cmpSel.addEventListener("change", loadKeys);
   openModal(`Zero-Secret Env Keys — ${namespace}/${deployment}`, el("div", {},
-    divStyled("display:flex;gap:8px;align-items:center;margin-bottom:10px", el("span", { class: "card-sub", text: "Cross-env parity:" }), cmpSel),
+    divStyled("display:flex;gap:8px;align-items:center;margin-bottom:10px", subSpan("Cross-env parity:"), cmpSel),
     holder,
   ), [btn(t("close"), closeModal)]);
   loadKeys();

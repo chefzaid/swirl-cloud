@@ -107,7 +107,7 @@ function _buildExternalSecretsSyncSection(eso, esList) {
           await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
           toast(`Triggered Vault force-sync on ${e.namespace}/${e.name}`, "ok");
         } catch (err) { toast(err.message, "err"); }
-      }) : el("span", { class: "card-sub", text: "Infra protected" }),
+      }) : subSpan("Infra protected"),
     ])),
   );
 }
@@ -678,7 +678,7 @@ function _renderDocsArticleReaderCard(art) {
     pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown"))),
   ));
   if (headings.length > 1) {
-    readerCard.appendChild(filterPills("margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)", el("span", { class: "card-sub", style: "margin-right:4px;align-self:center", text: "On this page:" }),
+    readerCard.appendChild(filterPills("margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)", subSpan("On this page:", "margin-right:4px;align-self:center"),
       ...headings.map((h) => filterPill(h, false, () => {
           const slug = "doc-h-" + docHeadingSlug(h);
           const node = document.getElementById(slug);
@@ -1671,7 +1671,7 @@ async function renderCompliance(container) {
           cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"),
           liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null,
         ),
-        pageActions(el("span", { class: "card-sub", text: `${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks` }), btnSm("Refresh Live Scores", renderView)),
+        pageActions(subSpan(`${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks`), btnSm("Refresh Live Scores", renderView)),
       ),
     ));
     _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw);

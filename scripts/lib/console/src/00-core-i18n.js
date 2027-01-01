@@ -819,6 +819,16 @@ function cardSub(text = "", style = "") {
   return el("div", attrs);
 }
 
+function subSpan(text = "", style = "") {
+  const attrs = { class: "card-sub", text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("span", attrs);
+}
+
+function errCallout(text = "") {
+  return el("div", { class: "err-callout", text: String(text ?? "") });
+}
+
 function cardBox(...children) {
   return el("div", { class: "card" }, ...children);
 }

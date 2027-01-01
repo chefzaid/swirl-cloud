@@ -1385,7 +1385,7 @@ function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
         String(w.containerCount || 0),
         cellPill(w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
         w.hardened
-          ? el("span", { class: "card-sub", text: "NonRoot · RO-FS · Drop ALL · Seccomp · Limits" })
+          ? subSpan("NonRoot · RO-FS · Drop ALL · Seccomp · Limits")
           : divStyled("display:flex;gap:4px;flex-wrap:wrap", ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
         ["Deployment", "StatefulSet", "DaemonSet"].includes(w.kind) ? btnSm("Spec", () => openLiveWorkloadDetailModal(w.namespace, w.kind.toLowerCase(), w.name)) : "—",
       ]),
@@ -1577,7 +1577,7 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
         cellStrong(tk.label), tk.auditor_email, cellPill(tk.status, tk.status === "active" ? "ok" : "muted"), formatDate(tk.expires_at),
         tk.status === "active" ? btn("Revoke", async () => {
           try { await apiRequest("DELETE", `${orgBase}/tokens/${encodeURIComponent(tk.id)}`); toast(`Revoked auditor token ${tk.label}`, "warn"); loadAuditorRoomLive(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger") : el("span", { class: "card-sub", text: "—" }),
+        }, "btn btn-sm btn-danger") : subSpan("—"),
       ])) : cardSub("No external Auditor's Room access tokens issued yet."));
       _renderAuditorQaTable(audTokSlot, orgBase, qaRes.items || [], loadAuditorRoomLive);
     } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }

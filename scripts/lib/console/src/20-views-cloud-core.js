@@ -939,7 +939,7 @@ function _renderResourcesSyncBar(container) {
   const capsMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
   const readyKinds = Object.entries(capsMap).filter(([, v]) => v && v.available).map(([k]) => k);
   const totalKinds = Object.keys(capsMap).length;
-  const syncMeta = el("span", { class: "card-sub", text: "Checking live reconciler…" });
+  const syncMeta = subSpan("Checking live reconciler…");
   syncBar.appendChild(divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
     divStyled("display:flex;align-items:center;gap:8px;flex-wrap:wrap",
       cellPill(`Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}`, state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"),
@@ -1517,7 +1517,7 @@ async function renderRateCard(container) {
 
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), el("div", { class: "check-row", style: "margin-bottom:12px" },
     el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
-    el("span", { class: "card-sub", text: "Labels every price; amounts are not converted." }),
+    subSpan("Labels every price; amounts are not converted."),
   ), subHeading("Live metering unit rates", "margin:6px 0"), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
   currencyIn.addEventListener("input", updateStatus);
 
@@ -1552,7 +1552,7 @@ async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
   const fmtCur = (n) => `${Number(n || 0).toFixed(2)} ${cur}/mo`;
   const rows = cb.namespaces || [];
   const eurIn = numInput(String(cs.monthlyBaselineEur || eurVal), { min: "10", max: "50000", style: "max-width:110px" });
-  cbSlot.appendChild(cardMt(cardHeader(`Live Namespace Showback & Cost Attribution (${rows.length} namespaces)`, `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).`, pageActions(el("span", { class: "card-sub", text: `Monthly ${cur}:` }), eurIn, btnSm("Recalculate", () => _loadFinopsChargebackCard(cbSlot, Number(eurIn.value) || 149)), btnSm("Export CSV", () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur]))))), buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
+  cbSlot.appendChild(cardMt(cardHeader(`Live Namespace Showback & Cost Attribution (${rows.length} namespaces)`, `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).`, pageActions(subSpan(`Monthly ${cur}:`), eurIn, btnSm("Recalculate", () => _loadFinopsChargebackCard(cbSlot, Number(eurIn.value) || 149)), btnSm("Export CSV", () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur]))))), buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
     cellMono(r.namespace, true),
     String(r.pods),
     cellMonoMd(`${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB`),

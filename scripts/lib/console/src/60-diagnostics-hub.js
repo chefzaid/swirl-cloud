@@ -1287,7 +1287,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
     }
   } catch (e) {
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+    holder.appendChild(errCallout(e.message));
   }
 }
 
@@ -1388,7 +1388,7 @@ async function openConsoleStatusModal() {
     _renderConsoleStatusDetails(holder, apiM, capM);
   } catch (e) {
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+    holder.appendChild(errCallout(e.message));
   }
 }
 
@@ -1472,7 +1472,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
     _renderRouteTraceBody(holder, namespace, serviceName, tr);
   } catch (e) {
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+    holder.appendChild(errCallout(e.message));
   }
 }
 
@@ -1487,7 +1487,7 @@ function _renderTriageFindingsSection(holder, tr) {
     btnSm("Export JSON", () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json")),
   ));
   holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
-    let actionBtn = el("span", { class: "card-sub", text: "—" });
+    let actionBtn = subSpan("—");
     if (f.actionKind === "pod" && f.namespace && f.name) {
       actionBtn = btnSm("Logs", () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }));
     } else if (f.actionKind === "argocd" && f.name) {
@@ -1549,7 +1549,7 @@ async function openLiveIncidentTriageModal() {
     _renderTriagePlaybooksSection(holder, rb);
   } catch (e) {
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+    holder.appendChild(errCallout(e.message));
   }
 }
 
@@ -1590,7 +1590,7 @@ async function openLiveAppTimelineModal(appName) {
     _renderAppTimelineBody(holder, appName, res);
   } catch (e) {
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+    holder.appendChild(errCallout(e.message));
   }
 }
 
@@ -1657,7 +1657,7 @@ async function openLiveArgocdDetailsModal(appName) {
     _renderArgocdResourceTreeBody(holder, appName, d);
   } catch (e) {
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "err-callout", text: e.message }));
+    holder.appendChild(errCallout(e.message));
   }
 }
 
