@@ -1738,8 +1738,7 @@ async function _renderFinopsRightsizing(container) {
     const rs = await apiGet("/v1/live/finops/rightsizing");
     rSlot.textContent = "";
     if (!rs || !rs.available) { rSlot.appendChild(callout("Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics.")); return; }
-    const sm = rs.summary || {};
-    const list = rs.containers || [];
+    const [sm, list] = [rs.summary || {}, rs.containers || []];
     const stSel = selStyled("max-width:190px",
       optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`),
       optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`),
@@ -1747,11 +1746,11 @@ async function _renderFinopsRightsizing(container) {
     );
     const nsSel = selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n)));
     const tblSlot = divBox();
-    function paintRs() {
+    const paintRs = () => {
       const [sf, nf] = [stSel.value, nsSel.value];
       tblSlot.textContent = "";
       tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!sf || x.status === sf) && (!nf || x.namespace === nf))));
-    }
+    };
     stSel.addEventListener("change", paintRs);
     nsSel.addEventListener("change", paintRs);
     paintRs();

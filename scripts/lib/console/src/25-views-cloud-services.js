@@ -489,40 +489,25 @@ function resolveDocTarget(href, currentSection) {
 
 function _renderInlineMarkdownLink(p, currentSection) {
   const mid = p.indexOf("](");
-  const label = p.slice(1, mid);
-  const href = p.slice(mid + 2, -1);
+  const [label, href] = [p.slice(1, mid), p.slice(mid + 2, -1)];
   const resolved = resolveDocTarget(href, currentSection);
-  if (resolved && resolved.kind === "external") {
-    const a = el("a", { class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" });
-    a.appendChild(renderInlineMarkdown(label, currentSection, false));
-    return a;
+  const body = renderInlineMarkdown(label, currentSection, false);
+  if (!resolved) return body;
+  let attrs = null;
+  if (resolved.kind === "external") {
+    attrs = { class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" };
+  } else if (resolved.kind === "anchor") {
+    attrs = {
+      class: "doc-link", href: `#doc-h-${resolved.anchor}`,
+      onclick: (ev) => { ev.preventDefault(); const node = document.getElementById(`doc-h-${resolved.anchor}`); if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" }); },
+    };
+  } else if (resolved.kind === "internal") {
+    attrs = {
+      class: "doc-link", href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
+      onclick: (ev) => { ev.preventDefault(); openDocArticle(resolved.articleId, resolved.anchor); },
+    };
   }
-  if (resolved && resolved.kind === "anchor") {
-    const a = el("a", {
-      class: "doc-link",
-      href: `#doc-h-${resolved.anchor}`,
-      onclick: (ev) => {
-        ev.preventDefault();
-        const node = document.getElementById(`doc-h-${resolved.anchor}`);
-        if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
-      },
-    });
-    a.appendChild(renderInlineMarkdown(label, currentSection, false));
-    return a;
-  }
-  if (resolved && resolved.kind === "internal") {
-    const a = el("a", {
-      class: "doc-link",
-      href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
-      onclick: (ev) => {
-        ev.preventDefault();
-        openDocArticle(resolved.articleId, resolved.anchor);
-      },
-    });
-    a.appendChild(renderInlineMarkdown(label, currentSection, false));
-    return a;
-  }
-  return renderInlineMarkdown(label, currentSection, false);
+  return attrs ? el("a", attrs, body) : body;
 }
 
 function renderInlineMarkdown(text, currentSection = "", allowLinks = true) {
@@ -892,12 +877,8 @@ async function _submitContractPreview(fields, previewSlot) {
 
 function _renderMarketplaceContractStudio(slot, rtData) {
   const runtimes = rtData.runtimes || {};
-  const appNameIn = textInput("my-service", "orders-api");
-  const repoIn = textInput("", "https://gitlab.example.com/team/orders-api.git");
-  const rtSel = selBox(...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
-  const verSel = selBox();
-  const portIn = numInput("8080");
-  const healthIn = textInput("", "/healthz");
+  const [appNameIn, repoIn] = [textInput("my-service", "orders-api"), textInput("", "https://gitlab.example.com/team/orders-api.git")];
+  const [rtSel, verSel, portIn, healthIn] = [selBox(...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`))), selBox(), numInput("8080"), textInput("", "/healthz")];
   const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, checkInput(a === "postgres" || a === "keycloak-sso")]));
   function syncRuntimeVersions() {
     const rt = runtimes[rtSel.value] || {};
@@ -912,17 +893,13 @@ function _renderMarketplaceContractStudio(slot, rtData) {
   }
   rtSel.addEventListener("change", syncRuntimeVersions);
   syncRuntimeVersions();
-
   const previewSlot = divBox();
   const fields = { appNameIn, repoIn, rtSel, verSel, portIn, healthIn, addonChecks };
   slot.appendChild(cardBox(
     cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."),
     formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)),
     formRow(formField("Runtime", rtSel), formField("Version (EOL checked)", verSel), formField("HTTP Port", portIn), formField("Health Path", healthIn)),
-    checkRowBox("margin-bottom:12px",
-      spanText("Attach Add-Ons:", "font-size:12px;font-weight:600;color:var(--text-soft)"),
-      ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
-    ),
+    checkRowBox("margin-bottom:12px", spanText("Attach Add-Ons:", "font-size:12px;font-weight:600;color:var(--text-soft)"), ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k))),
     pageActions(btn("Generate swirl-app.yaml & CI Include", () => _submitContractPreview(fields, previewSlot), "btn btn-primary")),
     previewSlot,
   ));
@@ -1178,6 +1155,23 @@ async function renderAppsMarketplace(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+async function _openAirgappedVllmModal(m, quantization) {
+  try {
+    const payload = { model_id: m.id, quantization, air_gapped: true, commercial_project: true };
+    const r = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, payload);
+    openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, codeBox(r.yaml), [
+      btnSm("Deploy Live (kubectl)", async () => {
+        try {
+          const liveRes = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, Object.assign({ apply: true }, payload));
+          toast(`vLLM serving applied live (${liveRes.applied_count} objects)`, "ok");
+        } catch (err) { toast(String(err.message || err), "err"); }
+      }, "btn btn-sm btn-primary"),
+      btnSm("Copy YAML", () => copyText(r.yaml, "vLLM YAML")),
+      btn(t("close"), closeModal),
+    ]);
+  } catch (e) { toast(e.message, "err"); }
+}
+
 function _renderAiModelsGrid(models) {
   return grid2(models.map((m) => {
     const quants = Object.entries(m.quantizations || {});
@@ -1192,26 +1186,7 @@ function _renderAiModelsGrid(models) {
       buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"], quants.map(([q, qm]) => [
         cellMono(q), `${qm.vramGiB} GiB VRAM`, cellMono(String(qm.sha256 || "").slice(0, 16) + "..."),
       ])),
-      quants.length ? el("button", {
-        class: "btn btn-sm btn-primary", style: "margin-top:10px", type: "button",
-        text: `Render Air-Gapped vLLM YAML (${quants[0][0]})`,
-        onclick: async () => {
-          try {
-            const payload = { model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true };
-            const r = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, payload);
-            openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, codeBox(r.yaml), [
-              btnSm("Deploy Live (kubectl)", async () => {
-                try {
-                  const liveRes = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, Object.assign({ apply: true }, payload));
-                  toast(`vLLM serving applied live (${liveRes.applied_count} objects)`, "ok");
-                } catch (err) { toast(String(err.message || err), "err"); }
-              }, "btn btn-sm btn-primary"),
-              btnSm("Copy YAML", () => copyText(r.yaml, "vLLM YAML")),
-              btn(t("close"), closeModal),
-            ]);
-          } catch (e) { toast(e.message, "err"); }
-        },
-      }) : null,
+      quants.length ? el("button", { class: "btn btn-sm btn-primary", style: "margin-top:10px", type: "button", text: `Render Air-Gapped vLLM YAML (${quants[0][0]})`, onclick: () => _openAirgappedVllmModal(m, quants[0][0]) }) : null,
     );
   }));
 }

@@ -352,21 +352,16 @@ function _buildFirewallFormFields() {
 }
 
 function renderFirewalls(container) {
-  container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [
-    btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
-  ]));
-  const liveFwSlot = divBox();
+  container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); })]));
+  const [liveFwSlot, ingList, egList, errSlot, outSlot] = [divBox(), divBox(), divBox(), divBox(), divBox()];
   container.appendChild(liveFwSlot);
   _renderLiveFirewallSummaryCard(liveFwSlot);
-
   const ingressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }, { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" }];
   const egressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }];
   const fields = _buildFirewallFormFields();
-  const [ingList, egList, errSlot, outSlot] = [divBox(), divBox(), divBox(), divBox()];
   _renderFirewallRuleList(ingList, ingressRules);
   _renderFirewallRuleList(egList, egressRules);
   const runCompile = (applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot);
-
   container.appendChild(cardBox(
     cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot,
     formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)),
@@ -374,10 +369,7 @@ function renderFirewalls(container) {
     ingList,
     miniHeader("margin-top:14px", cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"), btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); })),
     egList,
-    el("div", { class: "form-row", style: "margin-top:12px" },
-      checkRow(fields.allowWorldCb, "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)"),
-      checkRow(fields.allowSmtpCb, "Override outbound SMTP port 25 abuse block"),
-    ),
+    el("div", { class: "form-row", style: "margin-top:12px" }, checkRow(fields.allowWorldCb, "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)"), checkRow(fields.allowSmtpCb, "Override outbound SMTP port 25 abuse block")),
     fieldStyled("margin-bottom:12px", "Security Justification (audited)", fields.justIn),
     pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", {
       class: "btn", type: "button",
@@ -409,16 +401,9 @@ function _renderVpnCompiledOutput(outSlot, res) {
 function renderVpn(container) {
   container.appendChild(pageHeader(t("navVpn"), t("vpnDesc"), "vpn", []));
   const firstVpc = state.resources.find((r) => r.kind === "network");
-  const defaultCidr = (firstVpc && firstVpc.spec && firstVpc.spec.cidr) || "10.42.0.0/24";
-  const nameIn = textInput("", "hq-office");
-  const projCidrIn = textInput("", defaultCidr);
-  const remoteCidrsIn = textInput("", "192.168.10.0/24, 192.168.20.0/24");
-  const tunnelCidrIn = textInput("", "169.254.250.0/30");
-  const endpointIn = textInput("", "vpn.office.example:51820");
-  const peerKeyIn = textInput("44-char base64 X25519 peer public key");
-  const listenPortIn = numInput("51820");
-  const mtuIn = numInput("1420");
-  const [errSlot, outSlot] = [divBox(), divBox()];
+  const [nameIn, projCidrIn, remoteCidrsIn] = [textInput("", "hq-office"), textInput("", (firstVpc && firstVpc.spec && firstVpc.spec.cidr) || "10.42.0.0/24"), textInput("", "192.168.10.0/24, 192.168.20.0/24")];
+  const [tunnelCidrIn, endpointIn, peerKeyIn] = [textInput("", "169.254.250.0/30"), textInput("", "vpn.office.example:51820"), textInput("44-char base64 X25519 peer public key")];
+  const [listenPortIn, mtuIn, errSlot, outSlot] = [numInput("51820"), numInput("1420"), divBox(), divBox()];
   async function compileVpn(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
@@ -741,11 +726,8 @@ function renderVmwareMigration(container) {
     "ad-dc-01,Windows Server 2022,4,16384,120,efi,corp-vlan,true,false",
     "legacy-san-db,RHEL 9,8,32768,100;500,efi,db-vlan,false,true",
   ].join("\n");
-  const nsIn = textInput("", `tenant-${state.org}-${state.project}`);
-  const vcUrlIn = textInput("https://vcenter.corp.example (optional for CDI VDDK)");
-  const vcSecIn = textInput("vcenter-creds (optional Secret ref)");
-  const vcThumbIn = textInput("AA:BB:CC:... (optional SHA-1 thumbprint)");
-  const [errSlot, outSlot] = [divBox(), divBox()];
+  const [nsIn, vcUrlIn] = [textInput("", `tenant-${state.org}-${state.project}`), textInput("https://vcenter.corp.example (optional for CDI VDDK)")];
+  const [vcSecIn, vcThumbIn, errSlot, outSlot] = [textInput("vcenter-creds (optional Secret ref)"), textInput("AA:BB:CC:... (optional SHA-1 thumbprint)"), divBox(), divBox()];
   async function runPlan(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
