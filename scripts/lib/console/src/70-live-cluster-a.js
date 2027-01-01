@@ -23,9 +23,8 @@ function _openEnvParityAuditModal() {
 }
 
 function _openNonProdSleepWakeModal() {
-  const nsSel = el("select", null, optEl("apps-int", "apps-int (Integration)"), optEl("apps-uat", "apps-uat (UAT)"));
-  const actSel = el("select", null,
-    optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"),
+  const nsSel = selBox(optEl("apps-int", "apps-int (Integration)"), optEl("apps-uat", "apps-uat (UAT)"));
+  const actSel = selBox(optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"),
     optEl("wake", "Wake Environment (scale all Deployments -> 1)"),
   );
   const errEl = el("div");
@@ -1454,8 +1453,7 @@ async function renderLiveTabRouting(slot, ctx) {
 function _openAlertSilenceModal(presetAlert) {
   const nameIn = textInput("e.g. HostMaintenanceServiceFailed", (presetAlert && presetAlert.alertname) || "");
   const nsIn = textInput("Optional namespace (blank = all)", (presetAlert && presetAlert.namespace) || "");
-  const durSel = el("select", null,
-    optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"),
+  const durSel = selBox(optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"),
   );
   const cmtIn = textInput("Maintenance window / investigation ticket reference");
   const errSlot = el("div");

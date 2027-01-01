@@ -601,7 +601,7 @@ function _renderPipelinesMrRadarCard(slot) {
 }
 
 function _openPipelineTriggerModal(projMap) {
-  const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
+  const rSel = selBox(...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
   const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
   const errS = el("div");
   openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null, errS, formField("Repository", rSel), formField("Branch or Tag (ref)", refIn)), [
@@ -1067,9 +1067,9 @@ async function _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, onL
 
 function _renderBackupsDbRestoreCard(slot) {
   const dbJobsSlot = cardSub(t("loading"));
-  const dbEngSel = el("select", null, optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)"));
+  const dbEngSel = selBox(optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)"));
   const dbNameIn = textInput("e.g. keycloak or app_db");
-  const dbModeSel = el("select", null, optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"));
+  const dbModeSel = selBox(optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"));
   const dbErr = el("div");
   const dbChips = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" });
 

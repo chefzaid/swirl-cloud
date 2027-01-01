@@ -75,7 +75,7 @@ async function renderApprovals(container) {
 
 function _openCreateApiKeyModal() {
   const nameIn = textInput("ci-deploy-key");
-  const roleSel = el("select", null, ...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
+  const roleSel = selBox(...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
   const expIn = numInput("90");
   const errSlot = el("div");
   openModal("Create Scoped Project API Key", el("div", null,
@@ -858,7 +858,7 @@ function _renderMarketplacePackagesCard(container) {
 
 function _renderMarketplaceImportCard(container) {
   const wrap = el("div");
-  const fmtSel = el("select", null, optEl("compose", "docker-compose.yml"), optEl("procfile", "Heroku / Scalingo Procfile"), optEl("app-json", "Heroku app.json"));
+  const fmtSel = selBox(optEl("compose", "docker-compose.yml"), optEl("procfile", "Heroku / Scalingo Procfile"), optEl("app-json", "Heroku app.json"));
   const nameIn = textInput("", "migrated-shop");
   const srcIn = el("textarea", { rows: "5" });
   srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
@@ -922,8 +922,8 @@ function _renderMarketplaceContractStudio(slot, rtData) {
   const runtimes = rtData.runtimes || {};
   const appNameIn = textInput("my-service", "orders-api");
   const repoIn = textInput("", "https://gitlab.example.com/team/orders-api.git");
-  const rtSel = el("select", null, ...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
-  const verSel = el("select");
+  const rtSel = selBox(...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
+  const verSel = selBox();
   const portIn = numInput("8080");
   const healthIn = textInput("", "/healthz");
   const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, checkInput(a === "postgres" || a === "keycloak-sso")]));
@@ -1032,7 +1032,7 @@ async function _openPlatformModuleInstallPlanModal(m) {
 }
 
 function _openPlatformModuleUninstallModal(m) {
-  const retSel = el("select", null, optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"), optEl("retain-pvc", "retain-pvc (Keep data volumes)"), optEl("purge-immediately", "purge-immediately (Type slug to confirm)"));
+  const retSel = selBox(optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"), optEl("retain-pvc", "retain-pvc (Keep data volumes)"), optEl("purge-immediately", "purge-immediately (Type slug to confirm)"));
   const confIn = textInput(`Confirm ${m.slug} for purge-immediately`);
   const outSlot = el("div", { style: "margin-top:10px" });
   openModal(`Safe Module Uninstall — ${m.name}`, el("div", null, formField("Data Retention Policy", retSel), formField("Confirmation Slug (purge-immediately only)", confIn), outSlot), [
@@ -1097,7 +1097,7 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
 
 function _renderMarketplaceDeploymentsCard(slot, depData) {
   const depAppIn = textInput("app-name", "orders-api");
-  const depEnvSel = el("select", null, optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
+  const depEnvSel = selBox(optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
   const depShaIn = textInput("git SHA", "a91f4c2");
   const depTblSlot = el("div");
   const depErr = el("div");
@@ -1276,7 +1276,7 @@ function _renderAiUsageMeteringCard(slot) {
 }
 
 function _renderAiPlaygroundAndUsage(slot, models) {
-  const pgModelSel = el("select", null, ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
+  const pgModelSel = selBox(...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
   const pgTempIn = numInput("0.2", { min: "0", max: "2", step: "0.1" });
   const pgMaxTokIn = numInput("256", { min: "16", max: "4096" });
   const pgPromptIn = el("textarea", { rows: "3", placeholder: "Ask the sovereign EU model anything (zero external egress, metered in EUR)..." });
@@ -1382,11 +1382,10 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
 }
 
 function _renderAiGatewayEvaluatorCard(models) {
-  const gwModelSel = el("select", null,
-    ...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)),
+  const gwModelSel = selBox(...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)),
     optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"),
   );
-  const gwClassSel = el("select", null, ...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c)));
+  const gwClassSel = selBox(...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c)));
   const gwUseIn = textInput("e.g. code-assistant or recruitment (Annex III)", "code-assistant");
   const gwOwnerIn = textInput("Required for Annex III high-risk use cases");
   const gwRefIn = textInput("Risk assessment ref (e.g. DPIA-2026-01)");
@@ -1418,7 +1417,7 @@ function _renderAiGatewayEvaluatorCard(models) {
 
 function _renderAiTrainingCompilerCard(models) {
   const trNameIn = textInput("", "domain-lora-v1");
-  const trModelSel = el("select", null, ...models.map((m) => optEl(m.id, m.displayName || m.id)));
+  const trModelSel = selBox(...models.map((m) => optEl(m.id, m.displayName || m.id)));
   const trDataIn = textInput("", `s3://${state.org}-datasets/training-v1/`);
   const trGpuIn = numInput("2", { min: "1", max: "8" });
   const trOut = el("div");

@@ -600,11 +600,10 @@ function _buildCreateKindAndSizeGrids(card) {
 }
 
 function _buildCreateVmControls(row2) {
-  const imgSel = el("select", null, ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
+  const imgSel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
   const vpcs = state.resources.filter((r) => r.kind === "network");
-  const vpcSel = el("select", null, optEl("", "(None / default)"), ...vpcs.map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
-  const sshSel = el("select", null,
-    optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
+  const vpcSel = selBox(optEl("", "(None / default)"), ...vpcs.map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
+  const sshSel = selBox(optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
     ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
   );
   const sevSnpCb = checkInput();
@@ -645,8 +644,8 @@ function _buildCreateVmControls(row2) {
 }
 
 function _buildCreatePostgresControls(row2) {
-  const pgVerSel = el("select", null, optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
-  const pgMaintSel = el("select", null, optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
+  const pgVerSel = selBox(optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
+  const pgMaintSel = selBox(optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
   const pitrIn = textInput("s3://backups/my-db (enables minute-level WAL PITR)");
   const pgPoolCb = checkInput(true);
   const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, checkInput(ext === "pg_stat_statements")]));
@@ -684,7 +683,7 @@ function _buildCreateKindControls(kind) {
       return s;
     };
   } else if (kind === "loadbalancer") {
-    const lbModeSel = el("select", null, optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
+    const lbModeSel = selBox(optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
     if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
     const lbHostIn = textInput("app.example.eu (for L7 HTTPS TLS)");
     const lbStickyCb = checkInput();
@@ -707,8 +706,8 @@ function _buildCreateKindControls(kind) {
   } else if (kind === "postgres") {
     ({ extra, buildSpec } = _buildCreatePostgresControls(row2));
   } else if (kind === "volume") {
-    const volClassSel = el("select", null, optEl("replicated", "Longhorn Replicated (3x HA + off-site snapshots)"), optEl("linstor-nvme", "LINSTOR/DRBD NVMe (low-latency high-IOPS)"));
-    const volEncSel = el("select", null, optEl("cluster-vault", "Cluster Vault KMS (LUKS2 AES-256-XTS)"), optEl("org-hyok-kms", "Org HYOK External KMS (customer-owned key)"));
+    const volClassSel = selBox(optEl("replicated", "Longhorn Replicated (3x HA + off-site snapshots)"), optEl("linstor-nvme", "LINSTOR/DRBD NVMe (low-latency high-IOPS)"));
+    const volEncSel = selBox(optEl("cluster-vault", "Cluster Vault KMS (LUKS2 AES-256-XTS)"), optEl("org-hyok-kms", "Org HYOK External KMS (customer-owned key)"));
     row2.appendChild(formField("Block Storage Engine", volClassSel));
     row2.appendChild(formField("Volume Encryption Custody", volEncSel));
     buildSpec = () => ({ storageClass: volClassSel.value, encryption: volEncSel.value });
@@ -747,7 +746,7 @@ function renderCreatePanel(parent) {
   const activeSizeObj = _buildCreateKindAndSizeGrids(card);
 
   const nameIn = el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true });
-  const regSel = el("select", null, ...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`)));
+  const regSel = selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`)));
   const tagsIn = textInput("env=dev, team=core (optional)");
   const formRow1 = formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn));
   const { row2, extra, buildSpec } = _buildCreateKindControls(state.createKind);
@@ -1119,7 +1118,7 @@ async function renderSnapshots(container) {
 }
 
 function _openRequestPeeringModal(vpcs) {
-  const srcSel = el("select", null, ...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`)));
+  const srcSel = selBox(...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`)));
   const dstIn = textInput("Target VPC resource ID (net_...)");
   const errSlot = el("div");
   openModal("Request VPC Peering", el("div", null,
@@ -1188,7 +1187,7 @@ async function renderPeerings(container) {
 
 function _openEnrollHostModal() {
   const nameIn = textInput("hv-eu-west-01");
-  const regSel = el("select", null, ...Object.keys(state.regions).map((r) => optEl(r, r)));
+  const regSel = selBox(...Object.keys(state.regions).map((r) => optEl(r, r)));
   const cpuIn = numInput("32");
   const memIn = numInput("131072");
   const diskIn = numInput("2000");
@@ -1882,7 +1881,7 @@ function _renderLiveOfficeHoursTable(ohLiveTableSlot, items, onReload) {
 
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const liveOhSlot = el("div", { style: "margin-top:14px" });
-  const ohNsSel = el("select", null, optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
+  const ohNsSel = selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
   const ohDepIn = textInput("e.g. storefront-web");
   const ohRepIn = numInput("1", { min: "1", max: "10" });
   const ohLiveErr = el("div");

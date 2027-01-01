@@ -910,6 +910,10 @@ function numInput(value = "", extra = null) {
   return el("input", extra ? Object.assign(attrs, extra) : attrs);
 }
 
+function selBox(...children) {
+  return el("select", null, ...children);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

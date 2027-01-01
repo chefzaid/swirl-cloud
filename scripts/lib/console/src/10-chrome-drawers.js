@@ -1171,11 +1171,9 @@ function openNewProjectModal() {
   const projIn = textInput("e.g. payments");
   const nameIn = textInput("Display name (optional)");
   const descIn = textInput("Short description");
-  const envSel = el("select", null,
-    ...["dev", "int", "uat", "prod"].map((e) => optEl(e, e)),
+  const envSel = selBox(...["dev", "int", "uat", "prod"].map((e) => optEl(e, e)),
   );
-  const regSel = el("select", null,
-    ...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`)),
+  const regSel = selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`)),
   );
   const errSlot = el("div");
   const body = el("div", null,
@@ -1559,8 +1557,7 @@ function openConfirmDeleteModal(res) {
 }
 
 function openResizeModal(res) {
-  const sel = el("select", null,
-    ...(state.sizes[res.kind] || []).map((s) => optEl(s.name, `${s.name} — ${formatEur(s.monthlyEur)}`)),
+  const sel = selBox(...(state.sizes[res.kind] || []).map((s) => optEl(s.name, `${s.name} — ${formatEur(s.monthlyEur)}`)),
   );
   sel.value = res.size;
   const errSlot = el("div");
@@ -1586,8 +1583,7 @@ function openResizeModal(res) {
 }
 
 function openRebuildModal(res) {
-  const sel = el("select", null,
-    ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)),
+  const sel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)),
   );
   const sshIn = textInput("Optional new SSH public key (ssh-ed25519 ...)");
   const errSlot = el("div");
@@ -1655,8 +1651,7 @@ function openVmVolumesModal(res) {
   const errSlot = el("div");
   const volumes = state.resources.filter((r) => r.kind === "volume");
   const attached = (res.spec && (res.spec.volumeIds || res.spec.attachedVolumes)) || [];
-  const volSel = el("select", null,
-    ...(volumes.length ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`)) : [optEl("", "(No project block volumes — create a volume first)")]),
+  const volSel = selBox(...(volumes.length ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`)) : [optEl("", "(No project block volumes — create a volume first)")]),
   );
   const attachList = el("div", { style: "margin-top:10px" });
   function paintAttached(list) {
@@ -1679,8 +1674,7 @@ function openVmVolumesModal(res) {
 
 function openPgReplicasModal(res) {
   const countIn = numInput(String((res.spec && res.spec.readReplicas) || 0), { min: "0", max: "5" });
-  const modeSel = el("select", null,
-    optEl("pooler-ro", "In-cluster CNPG Read-Only Pooler (-pooler-ro)"),
+  const modeSel = selBox(optEl("pooler-ro", "In-cluster CNPG Read-Only Pooler (-pooler-ro)"),
     optEl("streaming", "Standalone Async Streaming Replica"),
   );
   const errSlot = el("div");
@@ -1708,8 +1702,7 @@ function openPgReplicasModal(res) {
 
 function openPgUpgradeModal(res) {
   const curVer = String((res.spec && (res.spec.pgVersion || res.spec.postgresVersion || res.spec.majorVersion)) || "18");
-  const verSel = el("select", null,
-    optEl("17", "PostgreSQL 17"),
+  const verSel = selBox(optEl("17", "PostgreSQL 17"),
     optEl("18", "PostgreSQL 18 (latest)"),
   );
   if (curVer === "17") verSel.value = "18";
@@ -1802,8 +1795,7 @@ async function openK8sNodePoolsModal(res) {
   const body = el("div", { text: "Loading worker node pools…" });
   const errSlot = el("div");
   const pNameIn = textInput("pool-name", "workers-app");
-  const pSizeSel = el("select", null,
-    ...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
+  const pSizeSel = selBox(...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
   );
   const pRepIn = numInput("2", { min: "1", max: "20" });
   const pGpuIn = numInput("0", { min: "0", max: "8" });
