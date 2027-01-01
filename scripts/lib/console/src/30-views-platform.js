@@ -295,9 +295,9 @@ function _renderFirewallRuleList(targetEl, arr) {
       ...["TCP", "UDP", "SCTP"].map((p) => el("option", { value: p, text: p, selected: rule.protocol === p ? "selected" : null })),
     );
     protoSel.addEventListener("change", () => { rule.protocol = protoSel.value; });
-    const pStart = el("input", { type: "number", value: String(rule.port), min: "1", max: "65535", placeholder: "Port" });
+    const pStart = numInput(String(rule.port), { min: "1", max: "65535", placeholder: "Port" });
     pStart.addEventListener("input", () => { rule.port = Number(pStart.value) || 1; });
-    const pEnd = el("input", { type: "number", value: String(rule.end_port || rule.port), min: "1", max: "65535", placeholder: "End port" });
+    const pEnd = numInput(String(rule.end_port || rule.port), { min: "1", max: "65535", placeholder: "End port" });
     pEnd.addEventListener("input", () => { rule.end_port = Number(pEnd.value) || rule.port; });
     const cidrIn = textInput("CIDR (e.g. 10.0.0.0/8)", rule.cidr);
     cidrIn.addEventListener("input", () => { rule.cidr = cidrIn.value.trim(); });
@@ -410,8 +410,8 @@ function renderVpn(container) {
   const tunnelCidrIn = textInput("", "169.254.250.0/30");
   const endpointIn = textInput("", "vpn.office.example:51820");
   const peerKeyIn = textInput("44-char base64 X25519 peer public key");
-  const listenPortIn = el("input", { type: "number", value: "51820" });
-  const mtuIn = el("input", { type: "number", value: "1420" });
+  const listenPortIn = numInput("51820");
+  const mtuIn = numInput("1420");
   const [errSlot, outSlot] = [el("div"), el("div")];
   async function compileVpn(applyLive) {
     errSlot.textContent = "";
@@ -489,7 +489,7 @@ function _renderS3PolicyAndWormCards(buckets) {
   const defaultBucket = (buckets[0] && buckets[0].name) || `${state.project}-assets`;
   const polBucketIn = textInput("", defaultBucket);
   const pubReadCb = checkInput();
-  const expireDaysIn = el("input", { type: "number", value: "90" });
+  const expireDaysIn = numInput("90");
   const polOut = el("div");
   const policyCard = cardBox(
     cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")),
@@ -511,7 +511,7 @@ function _renderS3PolicyAndWormCards(buckets) {
   );
 
   const wBktIn = textInput("", `${state.org}-worm-backups`);
-  const wDaysIn = el("input", { type: "number", value: "35", min: "30" });
+  const wDaysIn = numInput("35", { min: "30" });
   const wLegalCb = checkInput();
   wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
   const wOut = el("div");
@@ -593,7 +593,7 @@ function _renderS3PresignCard(buckets) {
   const psBktIn = textInput("", (buckets[0] && buckets[0].name) || `${state.project}-assets`);
   const psKeyIn = textInput("", "exports/report-2026.csv");
   const psMethSel = el("select", null, optEl("GET", "GET (download)"), optEl("PUT", "PUT (upload)"));
-  const psExpIn = el("input", { type: "number", value: "900", min: "60", max: "604800" });
+  const psExpIn = numInput("900", { min: "60", max: "604800" });
   const psAkIn = textInput("SWIRL... access key ID");
   const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
   const psOut = el("div");
@@ -616,10 +616,10 @@ function _renderS3PresignCard(buckets) {
 }
 
 function _renderTenantAlertsCard() {
-  const alCpuIn = el("input", { type: "number", value: "0.10", step: "0.01" });
-  const alVolIn = el("input", { type: "number", value: "0.85", step: "0.05" });
-  const alPgIn = el("input", { type: "number", value: "30", step: "5" });
-  const alBktIn = el("input", { type: "number", value: "0.85", step: "0.05" });
+  const alCpuIn = numInput("0.10", { step: "0.01" });
+  const alVolIn = numInput("0.85", { step: "0.05" });
+  const alPgIn = numInput("30", { step: "5" });
+  const alBktIn = numInput("0.85", { step: "0.05" });
   const alOut = el("div");
   return cardBox(
     cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")),
@@ -642,7 +642,7 @@ function _renderTenantAlertsCard() {
 
 function _renderSharedRwxCard() {
   const rwxNameIn = textInput("shared-media", `${state.project}-shared-media`);
-  const rwxSizeIn = el("input", { type: "number", value: "25", min: "5", max: "2000" });
+  const rwxSizeIn = numInput("25", { min: "5", max: "2000" });
   const rwxScSel = el("select", null,
     optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"),
     optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"),
@@ -792,8 +792,8 @@ async function _openExitProofModal() {
 
 function _renderOrgPolicyCard(orgPolicy) {
   const polErr = el("div");
-  const orgCeilIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000) });
-  const dualIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250) });
+  const orgCeilIn = numInput(String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000));
+  const dualIn = numInput(String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250));
   return cardBox(
     cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, pageActions(
       btn("Suspend Org", () => openConfirmModal(
@@ -848,9 +848,9 @@ async function _downloadDataActExitBundle(payload) {
 }
 
 function _renderDataActExitCard() {
-  const noticeIn = el("input", { type: "number", value: "30", min: "1", max: "60" });
-  const transIn = el("input", { type: "number", value: "30", min: "30", max: "210" });
-  const retIn = el("input", { type: "number", value: "30", min: "30" });
+  const noticeIn = numInput("30", { min: "1", max: "60" });
+  const transIn = numInput("30", { min: "30", max: "210" });
+  const retIn = numInput("30", { min: "30" });
   const [exitErr, exitOut] = [el("div"), el("div")];
   const exitPayload = () => ({
     notice_days: Number(noticeIn.value), transition_days: Number(transIn.value), post_exit_retrieval_days: Number(retIn.value),
@@ -1426,7 +1426,7 @@ function _renderSupportAccessCard(slot, supRes) {
   const engIn = textInput("engineer@support.example.eu");
   const tktIn = textInput("", "ZAM-2026-1042");
   const scopeSel = el("select", null, ...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s)));
-  const ttlIn = el("input", { type: "number", value: "120", min: "15", max: "480" });
+  const ttlIn = numInput("120", { min: "15", max: "480" });
   const supBase = `/orgs/${encodeURIComponent(state.org)}/support-access`;
   slot.appendChild(cardBox(
     cardHeader(`Customer-Approved Support Access Grants (${grants.length})`, null, cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok")),
@@ -1549,7 +1549,7 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
   const audTokSlot = cardSub(t("loading"));
   const aLblIn = textInput("e.g. ISO 27001 Stage-2 Audit (2026)");
   const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
-  const aTtlIn = el("input", { type: "number", value: "14", min: "1", max: "30" });
+  const aTtlIn = numInput("14", { min: "1", max: "30" });
   const aErr = el("div");
   async function loadAuditorRoomLive() {
     try {
@@ -1726,7 +1726,7 @@ function _renderDevTabWorkspaces(container, errSlot, outSlot) {
     el("option", { value: "medium", text: "medium (4 vCPU / 8 GiB / 50 GiB)", selected: "selected" }),
     optEl("large", "large (8 vCPU / 16 GiB / 100 GiB)"),
   );
-  const idleIn = el("input", { type: "number", value: "30", min: "5", max: "480" });
+  const idleIn = numInput("30", { min: "5", max: "480" });
   const runWorkspace = async (applyLive) => {
     errSlot.textContent = "";
     outSlot.textContent = "";
@@ -1796,8 +1796,8 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
   const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => optEl(x, x)));
   const nsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
   const ipIn = textInput("Optional CIDRs (comma-separated)", "198.51.100.0/24");
-  const avgIn = el("input", { type: "number", value: "100" });
-  const burstIn = el("input", { type: "number", value: "200" });
+  const avgIn = numInput("100");
+  const burstIn = numInput("200");
   const staffCb = checkInput();
   const liveSlot = el("div");
   const isLive = Boolean(state.me && state.me.live_k8s);
@@ -1833,7 +1833,7 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
 function _renderDevTabClones(container, errSlot, outSlot) {
   const srcSel = el("select", null, ...["uat", "int", "prod"].map((x) => optEl(x, x)));
   const cnameIn = textInput("", "mr-42");
-  const ttlIn = el("input", { type: "number", value: "7", min: "1", max: "30" });
+  const ttlIn = numInput("7", { min: "1", max: "30" });
   const anonIn = textInput("Required if cloning from prod (e.g. sql/anonymize-pii.sql)");
   container.appendChild(cardBox(
     cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")),
@@ -1861,7 +1861,7 @@ function _renderDevTabClones(container, errSlot, outSlot) {
 function _buildDevJitGrantCard(onGrant) {
   const granteeIn = textInput("developer@example.eu (must differ from approver)");
   const reasonIn = textInput("", "Investigate prod latency spike (INC-402)");
-  const jitTtlIn = el("input", { type: "number", value: "60", min: "5", max: "240" });
+  const jitTtlIn = numInput("60", { min: "5", max: "240" });
   const jitOut = el("div");
   return cardBox(
     cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")),
@@ -2243,7 +2243,7 @@ function renderPartnerStudio(container) {
   const emailIn = textInput("", "noc@nordic.example");
   const primIn = textInput("", "#1B4332");
   const accIn = textInput("", "#6A33A6");
-  const marginIn = el("input", { type: "number", value: "25", min: "0", max: "80" });
+  const marginIn = numInput("25", { min: "0", max: "80" });
   const bErr = el("div");
   const bOut = el("div");
   const readBrandingPayload = () => ({

@@ -76,7 +76,7 @@ async function renderApprovals(container) {
 function _openCreateApiKeyModal() {
   const nameIn = textInput("ci-deploy-key");
   const roleSel = el("select", null, ...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
-  const expIn = el("input", { type: "number", value: "90" });
+  const expIn = numInput("90");
   const errSlot = el("div");
   openModal("Create Scoped Project API Key", el("div", null,
     errSlot,
@@ -178,7 +178,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   ])) : cardSub("No personal SSH keys registered yet."));
 
   const caPrinIn = textInput("", "ubuntu");
-  const caTtlIn = el("input", { type: "number", value: "28800", min: "60", max: "28800" });
+  const caTtlIn = numInput("28800", { min: "60", max: "28800" });
   const caOut = el("div");
   container.appendChild(cardBox(
     cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")),
@@ -924,7 +924,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
   const repoIn = textInput("", "https://gitlab.example.com/team/orders-api.git");
   const rtSel = el("select", null, ...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
   const verSel = el("select");
-  const portIn = el("input", { type: "number", value: "8080" });
+  const portIn = numInput("8080");
   const healthIn = textInput("", "/healthz");
   const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, checkInput(a === "postgres" || a === "keycloak-sso")]));
   function syncRuntimeVersions() {
@@ -1136,9 +1136,9 @@ function _renderMarketplaceDeploymentsCard(slot, depData) {
 
 function _renderMarketplacePreviewsCard(slot, prvData) {
   const prvAppIn = textInput("", "web-ui");
-  const prvMrIn = el("input", { type: "number", value: "42", min: "1" });
+  const prvMrIn = numInput("42", { min: "1" });
   const prvBrIn = textInput("", "feat/checkout-v2");
-  const prvTtlIn = el("input", { type: "number", value: "48", min: "1", max: "168" });
+  const prvTtlIn = numInput("48", { min: "1", max: "168" });
   const prvTblSlot = el("div");
   function paintPreviews(rows) {
     prvTblSlot.textContent = "";
@@ -1277,8 +1277,8 @@ function _renderAiUsageMeteringCard(slot) {
 
 function _renderAiPlaygroundAndUsage(slot, models) {
   const pgModelSel = el("select", null, ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
-  const pgTempIn = el("input", { type: "number", value: "0.2", min: "0", max: "2", step: "0.1" });
-  const pgMaxTokIn = el("input", { type: "number", value: "256", min: "16", max: "4096" });
+  const pgTempIn = numInput("0.2", { min: "0", max: "2", step: "0.1" });
+  const pgMaxTokIn = numInput("256", { min: "16", max: "4096" });
   const pgPromptIn = el("textarea", { rows: "3", placeholder: "Ask the sovereign EU model anything (zero external egress, metered in EUR)..." });
   const pgReplyBox = el("div", { style: "margin-top:10px" });
   const pgMetaPill = cellPill("OpenAI-compatible · Zero Egress");
@@ -1420,7 +1420,7 @@ function _renderAiTrainingCompilerCard(models) {
   const trNameIn = textInput("", "domain-lora-v1");
   const trModelSel = el("select", null, ...models.map((m) => optEl(m.id, m.displayName || m.id)));
   const trDataIn = textInput("", `s3://${state.org}-datasets/training-v1/`);
-  const trGpuIn = el("input", { type: "number", value: "2", min: "1", max: "8" });
+  const trGpuIn = numInput("2", { min: "1", max: "8" });
   const trOut = el("div");
   const runTrainingCompile = async (apply) => {
     trOut.textContent = "";

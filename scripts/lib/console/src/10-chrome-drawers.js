@@ -1678,7 +1678,7 @@ function openVmVolumesModal(res) {
 }
 
 function openPgReplicasModal(res) {
-  const countIn = el("input", { type: "number", min: "0", max: "5", value: String((res.spec && res.spec.readReplicas) || 0) });
+  const countIn = numInput(String((res.spec && res.spec.readReplicas) || 0), { min: "0", max: "5" });
   const modeSel = el("select", null,
     optEl("pooler-ro", "In-cluster CNPG Read-Only Pooler (-pooler-ro)"),
     optEl("streaming", "Standalone Async Streaming Replica"),
@@ -1805,8 +1805,8 @@ async function openK8sNodePoolsModal(res) {
   const pSizeSel = el("select", null,
     ...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
   );
-  const pRepIn = el("input", { type: "number", min: "1", max: "20", value: "2" });
-  const pGpuIn = el("input", { type: "number", min: "0", max: "8", value: "0" });
+  const pRepIn = numInput("2", { min: "1", max: "20" });
+  const pGpuIn = numInput("0", { min: "0", max: "8" });
   const tblSlot = el("div");
   async function loadPools() {
     const r = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`);
@@ -1915,7 +1915,7 @@ function openPitrModal(res) {
 
 function openCreateSnapshotModal(res) {
   const nameIn = textInput("", `${res.name}-snap-${new Date().toISOString().slice(0, 10)}`);
-  const daysIn = el("input", { type: "number", value: "14" });
+  const daysIn = numInput("14");
   const errSlot = el("div");
   openModal(`Create Snapshot — ${res.name}`, el("div", null,
     errSlot,

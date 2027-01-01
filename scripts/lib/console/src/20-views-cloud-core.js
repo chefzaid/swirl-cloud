@@ -1189,9 +1189,9 @@ async function renderPeerings(container) {
 function _openEnrollHostModal() {
   const nameIn = textInput("hv-eu-west-01");
   const regSel = el("select", null, ...Object.keys(state.regions).map((r) => optEl(r, r)));
-  const cpuIn = el("input", { type: "number", value: "32" });
-  const memIn = el("input", { type: "number", value: "131072" });
-  const diskIn = el("input", { type: "number", value: "2000" });
+  const cpuIn = numInput("32");
+  const memIn = numInput("131072");
+  const diskIn = numInput("2000");
   const errSlot = el("div");
   openModal("Enroll Hypervisor Host", el("div", null,
     errSlot,
@@ -1440,7 +1440,7 @@ function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
   };
   card.sizes.forEach((s) => {
     const key = `${s.category}/${s.name}`;
-    const inp = el("input", { type: "number", min: "0.01", step: "0.01", value: String(s.monthlyEur), style: "width:120px", disabled: !canEdit, "aria-label": `${key} monthly price` });
+    const inp = numInput(String(s.monthlyEur), { min: "0.01", step: "0.01", style: "width:120px", disabled: !canEdit, "aria-label": `${key} monthly price` });
     inp.addEventListener("input", updateStatus);
     priceInputs.set(key, inp);
   });
@@ -1453,7 +1453,7 @@ function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
 
 function _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus) {
   return buildTable(["Rate", "Default", "Effective", "Status"], card.metering.map((m) => {
-    const inp = el("input", { type: "number", min: "0", step: "0.01", value: String(m.value), style: "width:120px", disabled: !canEdit, "aria-label": m.label });
+    const inp = numInput(String(m.value), { min: "0", step: "0.01", style: "width:120px", disabled: !canEdit, "aria-label": m.label });
     inp.addEventListener("input", updateStatus);
     meterInputs.set(m.key, inp);
     return [m.label, cellMono(m.default.toFixed(2)), inp,
@@ -1551,7 +1551,7 @@ async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
   const cur = cb.currency || state.currency || "EUR";
   const fmtCur = (n) => `${Number(n || 0).toFixed(2)} ${cur}/mo`;
   const rows = cb.namespaces || [];
-  const eurIn = el("input", { type: "number", value: String(cs.monthlyBaselineEur || eurVal), min: "10", max: "50000", style: "max-width:110px" });
+  const eurIn = numInput(String(cs.monthlyBaselineEur || eurVal), { min: "10", max: "50000", style: "max-width:110px" });
   cbSlot.appendChild(cardMt(cardHeader(`Live Namespace Showback & Cost Attribution (${rows.length} namespaces)`, `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).`, pageActions(el("span", { class: "card-sub", text: `Monthly ${cur}:` }), eurIn, btnSm("Recalculate", () => _loadFinopsChargebackCard(cbSlot, Number(eurIn.value) || 149)), btnSm("Export CSV", () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur]))))), buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
     cellMono(r.namespace, true),
     String(r.pods),
@@ -1824,7 +1824,7 @@ function _renderFinopsBillQuote(container) {
     "Amazon ElastiCache Redis,session-cache,2,4,20,false,95.00,USD",
     "AWS Lambda,cron-fn,0,0,0,false,18.00,USD",
   ].join("\n");
-  const fxIn = el("input", { type: "number", value: "0.90", step: "0.01" });
+  const fxIn = numInput("0.90", { step: "0.01" });
   const qErr = el("div");
   const qOut = el("div");
 
@@ -1884,7 +1884,7 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const liveOhSlot = el("div", { style: "margin-top:14px" });
   const ohNsSel = el("select", null, optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
   const ohDepIn = textInput("e.g. storefront-web");
-  const ohRepIn = el("input", { type: "number", value: "1", min: "1", max: "10" });
+  const ohRepIn = numInput("1", { min: "1", max: "10" });
   const ohLiveErr = el("div");
   const ohLiveTableSlot = el("div");
 
@@ -1925,8 +1925,8 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
 
 function _renderFinopsOfficeHours(container) {
   const tzIn = textInput("", "Europe/Paris");
-  const startIn = el("input", { type: "number", value: "8", min: "0", max: "23" });
-  const endIn = el("input", { type: "number", value: "19", min: "1", max: "24" });
+  const startIn = numInput("8", { min: "0", max: "23" });
+  const endIn = numInput("19", { min: "1", max: "24" });
   const atIn = textInput("", "2026-12-13T21:00:00Z");
   const ohErr = el("div");
   const ohOut = el("div");
@@ -1972,9 +1972,9 @@ async function _renderFinopsQuotas(container) {
     slot.textContent = "";
     const u = quota.used || {};
     const l = quota.limits || {};
-    const ceilIn = el("input", { type: "number", value: String(l.monthly_ceiling_eur ?? 500) });
-    const vcpuIn = el("input", { type: "number", value: String(l.vcpu ?? 16) });
-    const ramIn = el("input", { type: "number", value: String(l.memory_mib ?? 32768) });
+    const ceilIn = numInput(String(l.monthly_ceiling_eur ?? 500));
+    const vcpuIn = numInput(String(l.vcpu ?? 16));
+    const ramIn = numInput(String(l.memory_mib ?? 32768));
     const qErr = el("div");
     slot.appendChild(cardBox(cardHeader(`Project Quotas & Spending Ceiling (${state.org}/${state.project})`), qErr, kpiGrid(
       el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Monthly Spend" }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) }), meter(u.monthly_eur || 0, l.monthly_ceiling_eur || 1)),

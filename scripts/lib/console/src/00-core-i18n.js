@@ -904,6 +904,12 @@ function subHeading(text, style = "margin:0 0 6px") {
   return el("h4", { style, text: String(text ?? "") });
 }
 
+function numInput(value = "", extra = null) {
+  const attrs = { type: "number" };
+  if (value !== "" && value !== undefined && value !== null) attrs.value = String(value);
+  return el("input", extra ? Object.assign(attrs, extra) : attrs);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

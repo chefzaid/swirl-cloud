@@ -422,7 +422,7 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
 }
 
 function _openNonProdScaleModal(d) {
-  const repIn = el("input", { type: "number", min: "0", max: "5", value: String(d.replicas || 1) });
+  const repIn = numInput(String(d.replicas || 1), { min: "0", max: "5" });
   openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
     callout(`Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.`, "info", "margin-bottom:10px"),
     formField("Target Replicas (0 = sleep, 1..5 = active)", repIn),
