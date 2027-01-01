@@ -934,16 +934,26 @@ def _run_remote_live_exports(act, args, base):
     return None
 
 
+def _print_pg_export_env(res: dict) -> int:
+    cred = res.get("credentials") or res
+    conn = cred.get("connection") or {}
+    print("\n".join([
+        f"export PGHOST={shlex.quote(str(conn.get('host') or 'postgres.infra.svc.cluster.local'))}",
+        f"export PGPORT={shlex.quote(str(conn.get('port') or 5432))}",
+        f"export PGDATABASE={shlex.quote(str(conn.get('database') or cred.get('database') or ''))}",
+        f"export PGUSER={shlex.quote(str(cred.get('username') or ''))}",
+        f"export PGPASSWORD={shlex.quote(str(cred.get('password') or ''))}",
+    ]))
+    return 0
+
+
 def _run_remote_live_raw_or_export(act, args, base):
     if act == "deployment-logs":
         res = _remote_request(
             base, "GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/logs",
             query={"tail": args.tail, "previous": "true" if args.previous else None},
         )
-        if args.raw:
-            print(res.get("logs", ""))
-            return 0
-        return _print_json(res)
+        return (print(res.get("logs", "")), 0)[1] if args.raw else _print_json(res)
     if act == "logs":
         res = _remote_request(
             base, "GET", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}/logs",
@@ -955,24 +965,10 @@ def _run_remote_live_raw_or_export(act, args, base):
         return _print_json(res)
     if act == "job-trace":
         res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
-        if args.raw:
-            print(res.get("trace", ""))
-            return 0
-        return _print_json(res)
+        return (print(res.get("trace", "")), 0)[1] if args.raw else _print_json(res)
     if act == "db-creds":
         res = _remote_request(base, "POST", "/v1/live/db-access/issue", payload={"role": args.role})
-        if args.export_env:
-            cred = res.get("credentials") or res
-            conn = cred.get("connection") or {}
-            print("\n".join([
-                f"export PGHOST={shlex.quote(str(conn.get('host') or 'postgres.infra.svc.cluster.local'))}",
-                f"export PGPORT={shlex.quote(str(conn.get('port') or 5432))}",
-                f"export PGDATABASE={shlex.quote(str(conn.get('database') or cred.get('database') or ''))}",
-                f"export PGUSER={shlex.quote(str(cred.get('username') or ''))}",
-                f"export PGPASSWORD={shlex.quote(str(cred.get('password') or ''))}",
-            ]))
-            return 0
-        return _print_json(res)
+        return _print_pg_export_env(res) if args.export_env else _print_json(res)
     exp_rc = _run_remote_live_exports(act, args, base)
     if exp_rc is not None:
         return exp_rc
