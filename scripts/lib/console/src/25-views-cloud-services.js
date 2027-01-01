@@ -739,7 +739,7 @@ async function renderDocs(container) {
     state.docsArticles = res.articles || [];
     _populateDocsList(listTitleEl, listBodyEl);
   });
-  container.appendChild(el("div", { class: "toolbar" }, _renderDocsSectionPills(), searchIn));
+  container.appendChild(toolbarRow("", _renderDocsSectionPills(), searchIn));
   if (!state.docsActiveArticle && state.docsArticles.length) { openDocArticle(state.docsArticles[0].id); return; }
   container.appendChild(el("div", { class: "docs-layout" }, cardBox(listTitleEl, listBodyEl), _renderDocsArticleReaderCard(state.docsActiveArticle)));
 }
@@ -851,7 +851,7 @@ function _renderContractGitlabOnboardBar(previewSlot, appNameIn, res) {
     glProjSel.textContent = "";
     (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
   }).catch(() => {});
-  previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
+  previewSlot.appendChild(toolbarRow("margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px",
     divBox(cellStrong("Live GitLab Onboarding MR"), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
     checkRowBox("", glProjSel, btnSm("Open GitLab MR", async () => {
       try {
@@ -1588,7 +1588,7 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
   const statusPillBtn = (key, label) => filterPill(label, stFilter === key, () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); });
 
   slot.appendChild(cardBox(
-    el("div", { class: "toolbar" },
+    toolbarRow("",
       filterPills("", filterPill(`All (${controls.length})`, state.complianceFw === "all" && stFilter === "all", () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); }),
         statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
         state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
@@ -1663,7 +1663,7 @@ async function renderCompliance(container) {
     const liveOk = Boolean(live && live.available);
     const [liveFw, liveCtrls, liveChks] = [(live && live.frameworks) || {}, (live && live.controls) || {}, (live && live.checks) || {}];
     slot.textContent = "";
-    slot.appendChild(cardStyled("padding:12px 16px;margin-bottom:14px", el("div", { class: "toolbar", style: "margin-bottom:0" },
+    slot.appendChild(cardStyled("padding:12px 16px;margin-bottom:14px", toolbarRow("margin-bottom:0",
         checkRowBox("",
           cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"),
           liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null,

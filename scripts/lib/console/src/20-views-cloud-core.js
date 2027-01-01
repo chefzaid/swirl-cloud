@@ -356,11 +356,7 @@ function _renderOverviewResourceAndActivityRow(container) {
   const twoCol = grid2();
   const resCard = cardBox(cardHeader("Project Resources", null, btnSm("View All", () => navigate("resources"))));
   if (!state.resources.length) {
-    resCard.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
-      el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
-      btnSm(t("newResource"), () => openCreateView("vm"), "btn btn-primary btn-sm"),
-    ));
+    resCard.appendChild(emptyBox(t("emptyResourcesTitle"), t("emptyResourcesDesc"), btnSm(t("newResource"), () => openCreateView("vm"), "btn btn-primary btn-sm")));
   } else {
     resCard.appendChild(buildTable(["Name", "Kind", "Size", "State", perMonthLabel()],
       state.resources.slice(0, 6).map((r) => ({
@@ -460,7 +456,7 @@ function _renderOverviewChecklistAndObs(container) {
     cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })),
     meter(doneCnt, steps.length),
     divStyled("display:flex;flex-direction:column;gap:8px;margin-top:12px", steps.map((s) =>
-      el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
+      toolbarRow("margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)",
         checkRowBox("", cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)),
         btnSm(s.action, s.run),
       ),
@@ -887,17 +883,14 @@ function _renderProjectResourcesCard(container) {
   const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
   const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
   searchIn.addEventListener("input", () => { state.resSearch = searchIn.value; renderView(); });
-  card.appendChild(el("div", { class: "toolbar" },
+  card.appendChild(toolbarRow("",
     filterPills("", kinds.map((k) => filterPill(k === "all" ? `All (${state.resources.length})` : k, state.resFilterKind === k, () => { state.resFilterKind = k; renderView(); }))),
     searchIn,
   ));
   const term = state.resSearch.trim().toLowerCase();
   const filtered = state.resources.filter((r) => (state.resFilterKind === "all" || r.kind === state.resFilterKind) && (!term || `${r.name} ${r.id} ${r.kind} ${r.size} ${r.region}`.toLowerCase().includes(term)));
   if (!filtered.length) {
-    card.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }), el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
-      btn(t("newResource"), () => { state.createOpen = true; renderView(); }, "btn btn-primary"),
-    ));
+    card.appendChild(emptyBox(t("emptyResourcesTitle"), t("emptyResourcesDesc"), btn(t("newResource"), () => { state.createOpen = true; renderView(); }, "btn btn-primary")));
     container.appendChild(card);
     return;
   }
@@ -997,11 +990,7 @@ function renderDirectory(container) {
     btn(t("newProject"), openNewProjectModal, "btn btn-primary"),
   ]));
   if (!state.directory.length) {
-    container.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: "No projects registered yet" }),
-      el("div", { class: "empty-desc", text: "Create your first project to organize resources, quotas, and API keys." }),
-      btn(t("newProject"), openNewProjectModal, "btn btn-primary"),
-    ));
+    container.appendChild(emptyBox("No projects registered yet", "Create your first project to organize resources, quotas, and API keys.", btn(t("newProject"), openNewProjectModal, "btn btn-primary")));
     return;
   }
   state.directory.forEach((org) => container.appendChild(_buildDirectoryOrgCard(org)));
@@ -1060,10 +1049,7 @@ function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
 function _buildProjectSnapshotsCard(items) {
   const projCard = cardBox(cardHeader(`Project IaaS Volume & VM Snapshots (${items.length})`));
   if (!items.length) {
-    projCard.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: "No IaaS project snapshots yet" }),
-      el("div", { class: "empty-desc", text: "Open any VM or Block Volume detail drawer and click Snapshot to take a point-in-time backup." }),
-    ));
+    projCard.appendChild(emptyBox("No IaaS project snapshots yet", "Open any VM or Block Volume detail drawer and click Snapshot to take a point-in-time backup."));
     return projCard;
   }
   projCard.appendChild(buildTable(["ID", "Name", "Source", "Kind", "Size", "Expires", "Actions"],
@@ -1288,10 +1274,7 @@ function _renderHostHardwareCard(slot, liveStor) {
 function _buildEnrolledHostsCard(items) {
   const hvCard = cardBox(cardHeader(`Enrolled KVM / Cozystack Hypervisor Hosts (${items.length})`));
   if (!items.length) {
-    hvCard.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: "No additional KVM/Cozystack hypervisor hosts enrolled yet" }),
-      el("div", { class: "empty-desc", text: "Enroll a KVM/Cozystack hypervisor node to schedule live bare-metal VMs alongside the active K3s cluster nodes above." }),
-    ));
+    hvCard.appendChild(emptyBox("No additional KVM/Cozystack hypervisor hosts enrolled yet", "Enroll a KVM/Cozystack hypervisor node to schedule live bare-metal VMs alongside the active K3s cluster nodes above."));
     return hvCard;
   }
   hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"], items.map((h) => [

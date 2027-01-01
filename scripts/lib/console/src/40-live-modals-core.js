@@ -214,7 +214,7 @@ function _openIamGroupEditor(user, cachedGroups, onDone) {
   const listWrap = divBox();
   cachedGroups.forEach((g) => {
     const isMem = memberIds.has(g.id);
-    listWrap.appendChild(el("div", { class: "toolbar", style: "padding:6px 0;border-bottom:1px solid var(--border)" },
+    listWrap.appendChild(toolbarRow("padding:6px 0;border-bottom:1px solid var(--border)",
       divBox(cellStrong(g.name), subSpan(g.path, "margin-left:8px")),
       btnSm(isMem ? "Remove" : "Add", async () => {
         try {

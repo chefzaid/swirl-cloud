@@ -813,6 +813,20 @@ function emptyState(text) {
   return el("div", { class: "empty-state", text: String(text ?? "") });
 }
 
+function emptyBox(title, desc, action = null) {
+  return el("div", { class: "empty-state" },
+    el("div", { class: "empty-title", text: String(title ?? "") }),
+    el("div", { class: "empty-desc", text: String(desc ?? "") }),
+    action,
+  );
+}
+
+function toolbarRow(style = "", ...children) {
+  const attrs = { class: "toolbar" };
+  if (style) attrs.style = style;
+  return el("div", attrs, ...children);
+}
+
 function cardSub(text = "", style = "") {
   const attrs = { class: "card-sub", text: String(text ?? "") };
   if (style) attrs.style = style;

@@ -216,11 +216,7 @@ function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
 
 function _renderTopologyProjectVpcMap(slot, peerings, pal) {
   if (!state.resources.length) {
-    slot.appendChild(cardBox(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: "No planned IaaS VPCs or VMs in this project yet" }),
-      el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to model Kube-OVN project isolation alongside the live cluster map above." }),
-      btn("+ Create Private VPC", () => openCreateView("network"), "btn btn-primary"),
-    )));
+    slot.appendChild(cardBox(emptyBox("No planned IaaS VPCs or VMs in this project yet", "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to model Kube-OVN project isolation alongside the live cluster map above.", btn("+ Create Private VPC", () => openCreateView("network"), "btn btn-primary"))));
     return;
   }
   const vpcs = state.resources.filter((r) => r.kind === "network");
@@ -1036,7 +1032,7 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
     formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), fieldEnd(btnSm("Load Vault Metadata", loadVaultMeta))),
     vMetaSlot,
     formRow(formField("Secret Key Name", vKeyIn), formField("Secret Value (Write-Only)", vValIn)),
-    el("div", { class: "toolbar" },
+    toolbarRow("",
       btnSm("Write / Patch Key to Live Vault", async () => {
         vErr.textContent = "";
         try {
@@ -1232,7 +1228,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
     cErr,
     formRow(formField("Scope", scopeSel), formField("Environment", envIn), formField("App (if app scope)", appIn)),
     formRow(formField("Key (UPPER_SNAKE_CASE)", keyIn), formField("Value", valIn)),
-    el("div", { class: "toolbar" },
+    toolbarRow("",
       checkRow(secCb, "Write-only secret (stored as SHA-256 only, never shown again)"),
       btnSm("Save Config Entry", async () => {
         cErr.textContent = "";
