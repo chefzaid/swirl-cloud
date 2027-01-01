@@ -58,6 +58,37 @@ def _unescape(raw: str) -> str:
     return json.loads(f'"{raw}"')
 
 
+def _parse_hcl_tags_block(lines: list[str], start: int) -> tuple[dict[str, str], int]:
+    cur = lines[start].strip()
+    if cur.endswith("{}"):
+        return {}, start + 1
+    tags: dict[str, str] = {}
+    i = start + 1
+    while i < len(lines) and lines[i].strip() != "}":
+        tm = MAP_ENTRY_RE.match(lines[i])
+        if tm:
+            tags[_unescape(tm.group(1))] = _unescape(tm.group(2))
+        i += 1
+    return tags, i + 1
+
+
+def _parse_hcl_attr_line(line: str, attrs: dict[str, object]) -> None:
+    if (ms := KV_STR_RE.match(line)):
+        attrs[ms.group(1)] = _unescape(ms.group(2))
+    elif (mb := KV_BOOL_RE.match(line)):
+        attrs[mb.group(1)] = (mb.group(2) == "true")
+    elif (mi := KV_INT_RE.match(line)):
+        attrs[mi.group(1)] = int(mi.group(2))
+    elif (mr := KV_REF_RE.match(line)):
+        attrs[mr.group(1)] = {"$ref": mr.group(2)}
+    elif (ml := KV_LIST_RE.match(line)):
+        raw_items = [x.strip() for x in ml.group(2).split(",") if x.strip()]
+        attrs[ml.group(1)] = [
+            json.loads(item) if (item.startswith('"') and item.endswith('"')) else {"$ref": item}
+            for item in raw_items
+        ]
+
+
 def _parse_hcl_resource_block(lines: list[str], start: int, kind: str, ident: str) -> tuple[dict, int]:
     attrs: dict[str, object] = {}
     tags: dict[str, str] = {}
@@ -65,31 +96,9 @@ def _parse_hcl_resource_block(lines: list[str], start: int, kind: str, ident: st
     while i < len(lines) and lines[i].strip() != "}":
         cur = lines[i].strip()
         if cur.startswith("tags") and "{" in cur:
-            if cur.endswith("{}"):
-                tags = {}
-            else:
-                i += 1
-                while i < len(lines) and lines[i].strip() != "}":
-                    tm = MAP_ENTRY_RE.match(lines[i])
-                    if tm:
-                        tags[_unescape(tm.group(1))] = _unescape(tm.group(2))
-                    i += 1
-            i += 1
+            tags, i = _parse_hcl_tags_block(lines, i)
             continue
-        if (ms := KV_STR_RE.match(lines[i])):
-            attrs[ms.group(1)] = _unescape(ms.group(2))
-        elif (mb := KV_BOOL_RE.match(lines[i])):
-            attrs[mb.group(1)] = (mb.group(2) == "true")
-        elif (mi := KV_INT_RE.match(lines[i])):
-            attrs[mi.group(1)] = int(mi.group(2))
-        elif (mr := KV_REF_RE.match(lines[i])):
-            attrs[mr.group(1)] = {"$ref": mr.group(2)}
-        elif (ml := KV_LIST_RE.match(lines[i])):
-            raw_items = [x.strip() for x in ml.group(2).split(",") if x.strip()]
-            attrs[ml.group(1)] = [
-                json.loads(item) if (item.startswith('"') and item.endswith('"')) else {"$ref": item}
-                for item in raw_items
-            ]
+        _parse_hcl_attr_line(lines[i], attrs)
         i += 1
     if "name" not in attrs:
         raise BridgeError(f"Resource swirlcloud_{kind}.{ident} is missing required attribute 'name'")
