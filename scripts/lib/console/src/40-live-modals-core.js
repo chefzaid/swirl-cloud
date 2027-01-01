@@ -1,9 +1,9 @@
 /* ---------- Live Cluster Operations Studio (Real K3s / Argo CD / Longhorn Mutations) ---------- */
 function _createPodLogsControls(pod, handlers) {
-  const contSel = el("select", { style: "max-width:200px" },
+  const contSel = selStyled("max-width:200px",
     ...(pod.containers && pod.containers.length ? pod.containers : [""]).map((c) => optEl(c, c || "(default)")),
   );
-  const tailSel = el("select", { style: "max-width:130px" },
+  const tailSel = selStyled("max-width:130px",
     ...[100, 200, 500, 1000].map((n) => {
       const o = optEl(String(n), `Last ${n} lines`);
       if (n === 200) o.selected = true;
@@ -286,8 +286,8 @@ function _openIamUserSessionsModal(u) {
 }
 
 function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
-  const grpFilter = el("select", { style: "max-width:170px" }, optEl("", "All groups"), ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`)));
-  const mfaFilter = el("select", { style: "max-width:150px" }, optEl("", "All MFA states"), optEl("totp", "TOTP Active"), optEl("none", "Missing TOTP"));
+  const grpFilter = selStyled("max-width:170px", optEl("", "All groups"), ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`)));
+  const mfaFilter = selStyled("max-width:150px", optEl("", "All MFA states"), optEl("totp", "TOTP Active"), optEl("none", "Missing TOTP"));
   const usersTableSlot = divBox();
   function renderUsersTable() {
     const gf = grpFilter.value;
@@ -437,7 +437,7 @@ const _LIVE_POD_EXEC_PRESETS = [
 function openLivePodExecModal(pod) {
   const isProd = pod.namespace === "apps" || pod.namespace === "corp";
   const containers = pod.containers && pod.containers.length ? pod.containers : [""];
-  const cSel = el("select", { style: "max-width:180px" }, ...containers.map((c) => optEl(c, c || "default")));
+  const cSel = selStyled("max-width:180px", ...containers.map((c) => optEl(c, c || "default")));
   const cmdIn = textInput("Diagnostic shell command (<=15s)", "id && uname -a");
   const jitIn = textInput("Required for prod (apps/corp): JIT Grant ID from Dev Studio");
   const outPre = codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto");
@@ -590,7 +590,7 @@ function _appendEnvKeysContainerSection(holder, c) {
 }
 
 function openLiveDeploymentEnvKeysModal(namespace, deployment) {
-  const cmpSel = el("select", { style: "max-width:200px" }, optEl("", "No cross-env comparison"),
+  const cmpSel = selStyled("max-width:200px", optEl("", "No cross-env comparison"),
     ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => optEl(n, `Compare vs ${n}`)),
   );
   const holder = cardSub(`Inspecting zero-secret env keys for ${namespace}/${deployment}…`);

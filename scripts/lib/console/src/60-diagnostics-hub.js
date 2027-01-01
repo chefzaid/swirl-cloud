@@ -1124,7 +1124,7 @@ function _renderDeploymentErrorsBody(holder, res) {
 }
 
 function openLiveDeploymentErrorsModal(namespace, deployment) {
-  const tailSel = el("select", { style: "max-width:140px" },
+  const tailSel = selStyled("max-width:140px",
     ...[100, 250, 500].map((n) => {
       const o = optEl(String(n), `${n} lines / pod`);
       if (n === 250) o.selected = true;
@@ -1166,14 +1166,14 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
 }
 
 function _createDeploymentLogsControls(handlers) {
-  const tailSel = el("select", { style: "max-width:140px" },
+  const tailSel = selStyled("max-width:140px",
     ...[50, 100, 200, 300].map((n) => {
       const o = optEl(String(n), `${n} lines / pod`);
       if (n === 100) o.selected = true;
       return o;
     }),
   );
-  const podFilter = el("select", { style: "max-width:210px" }, optEl("", "All pods (merged)"));
+  const podFilter = selStyled("max-width:210px", optEl("", "All pods (merged)"));
   const filterIn = searchInput("Filter merged logs…", "max-width:200px");
   const prevCb = checkInput(false);
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });

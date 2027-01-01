@@ -116,7 +116,7 @@ function _renderCvesHardeningCard(slot, hard) {
   if (!hard || !hard.available) return;
   const hs = hard.summary || {};
   const hlist = hard.workloads || [];
-  const hNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
+  const hNsSel = selStyled("max-width:170px", optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
   const hGapsOnly = checkInput(true);
   const hSlot = divBox();
   function paintHardening() {
@@ -184,7 +184,7 @@ function _renderCvesImagesCard(slot, imgRes) {
   if (!imgRes || !imgRes.available) return;
   const isum = imgRes.summary || {};
   const imgs = imgRes.images || [];
-  const imgFilter = el("select", { style: "max-width:190px" },
+  const imgFilter = selStyled("max-width:190px",
     optEl("all", `All images (${imgs.length})`),
     optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`),
     optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`),
@@ -369,7 +369,7 @@ function _renderDatastoresLoggingCard(slot, logTel) {
 
 function _renderDatastoresLonghornVolumesCard(slot, lhVols, sm) {
   const vNsSet = Array.from(new Set(lhVols.map((v) => v.namespace).filter(Boolean))).sort();
-  const vNsSel = el("select", { style: "max-width:170px" },
+  const vNsSel = selStyled("max-width:170px",
     optEl("", "All namespaces"),
     ...vNsSet.map((n) => optEl(n, n)),
   );
@@ -694,7 +694,7 @@ async function renderLiveTabPipelines(slot, ctx) {
   if (!plRes.available) { slot.appendChild(cardBox(callout("Live GitLab API credentials not configured."))); return; }
   const sm = plRes.summary || {};
   const pls = plRes.pipelines || [];
-  const pSel = el("select", { style: "max-width:220px" }, optEl("", "All repositories"), ...Array.from(new Set(pls.map((p) => p.projectPath))).sort().map((n) => optEl(n, n)));
+  const pSel = selStyled("max-width:220px", optEl("", "All repositories"), ...Array.from(new Set(pls.map((p) => p.projectPath))).sort().map((n) => optEl(n, n)));
   const pSlot = divBox();
   function paintPipelines() {
     const pf = pSel.value;
@@ -1587,8 +1587,8 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
   for (const ev of allEvents) { const rsn = ev.reason || "Unknown"; reasonCounts[rsn] = (reasonCounts[rsn] || 0) + Number(ev.count || 1); }
   const topReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]).slice(0, 10);
   let activeReason = "";
-  const evTypeSel = el("select", { style: "max-width:140px" }, optEl("", `All (${allEvents.length})`), optEl("Warning", `Warning (${allEvents.filter((e) => e.type === "Warning").length})`), optEl("Normal", `Normal (${allEvents.filter((e) => e.type !== "Warning").length})`));
-  const evNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n)));
+  const evTypeSel = selStyled("max-width:140px", optEl("", `All (${allEvents.length})`), optEl("Warning", `Warning (${allEvents.filter((e) => e.type === "Warning").length})`), optEl("Normal", `Normal (${allEvents.filter((e) => e.type !== "Warning").length})`));
+  const evNsSel = selStyled("max-width:170px", optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n)));
   const evSearch = searchInput("Search object or message…", "max-width:210px");
   const reasonBar = filterPills("margin-bottom:10px");
   const evSlot = divBox();

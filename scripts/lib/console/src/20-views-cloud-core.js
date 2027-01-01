@@ -605,7 +605,7 @@ function _buildCreateVmControls(row2) {
     ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
   );
   const sevSnpCb = checkInput();
-  const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
+  const cloudInitIn = textArea("#cloud-config (optional, ssh_pwauth: false enforced)", { rows: "2" });
   row2.appendChild(formField("Verified OS Image", imgSel));
   row2.appendChild(formField("Attach to Private VPC", vpcSel));
   row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
@@ -822,7 +822,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
       ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.ready ?? d.numberReady ?? 0, desired: d.desired ?? d.desiredNumberScheduled ?? 0, canRestart: false, images: d.images || [] })),
     ];
     const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
-    const nsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${rowsAll.length})`), ...nsSet.map((n) => optEl(n, n)));
+    const nsSel = selStyled("max-width:160px", optEl("", `All namespaces (${rowsAll.length})`), ...nsSet.map((n) => optEl(n, n)));
     const qLive = searchInput("Search live workloads…", "max-width:220px");
     const tblHost = divBox();
     function paintLiveWorkloads() {
@@ -1776,12 +1776,12 @@ async function _renderFinopsRightsizing(container) {
     if (!rs || !rs.available) { rSlot.appendChild(callout("Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics.")); return; }
     const sm = rs.summary || {};
     const list = rs.containers || [];
-    const stSel = el("select", { style: "max-width:190px" },
+    const stSel = selStyled("max-width:190px",
       optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`),
       optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`),
       optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`),
     );
-    const nsSel = el("select", { style: "max-width:160px" }, optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n)));
+    const nsSel = selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n)));
     const tblSlot = divBox();
     function paintRs() {
       const [sf, nf] = [stSel.value, nsSel.value];
@@ -1806,7 +1806,7 @@ async function _renderFinopsRightsizing(container) {
 }
 
 function _renderFinopsBillQuote(container) {
-  const csvIn = el("textarea", { rows: "7", placeholder: "Paste AWS/GCP/Azure CSV bill rows..." });
+  const csvIn = textArea("Paste AWS/GCP/Azure CSV bill rows...", { rows: "7" });
   csvIn.value = [
     "ServiceName,ResourceId,vCPU,MemoryGiB,StorageGiB,HA,BilledCost,BillingCurrency",
     "Amazon EC2,web-01,4,8,80,false,118.00,USD",

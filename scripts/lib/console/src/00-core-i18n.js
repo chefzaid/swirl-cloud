@@ -947,6 +947,16 @@ function divBox(...children) {
   return el("div", null, ...children);
 }
 
+function selStyled(style, ...children) {
+  return el("select", { style }, ...children);
+}
+
+function textArea(placeholder = "", extra = null) {
+  const attrs = {};
+  if (placeholder) attrs.placeholder = placeholder;
+  return el("textarea", extra ? Object.assign(attrs, extra) : attrs);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

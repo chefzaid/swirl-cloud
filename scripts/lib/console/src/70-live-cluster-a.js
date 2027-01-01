@@ -196,7 +196,7 @@ async function renderLiveTabApps360(slot, ctx) {
   _renderApps360EnvMatrix(slot, envMat);
   const sm = a360.summary || {};
   const list = a360.applications || [];
-  const envSel = el("select", { style: "max-width:160px" },
+  const envSel = selStyled("max-width:160px",
     optEl("", `All envs (${list.length})`), optEl("prod", "Production"), optEl("uat", "UAT"), optEl("int", "Integration"), optEl("corp", "Corp"),
   );
   const qIn = searchInput("Search applications or URLs…", "max-width:240px");
@@ -562,9 +562,9 @@ function _renderWorkloadsInventoryCards(slot, workloads) {
   const dss = workloads.daemonSets || [];
   const pods = workloads.pods || [];
   const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...stss.map((s) => s.namespace), ...dss.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
-  const nsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n)));
+  const nsSel = selStyled("max-width:170px", optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n)));
   const qIn = searchInput("Filter workloads & pods…", "max-width:240px");
-  const podSortSel = el("select", { style: "max-width:165px" }, optEl("name", "Sort: Namespace/Name"), optEl("ram", "Sort: Highest RAM"), optEl("cpu", "Sort: Highest CPU"), optEl("restarts", "Sort: Most Restarts"));
+  const podSortSel = selStyled("max-width:165px", optEl("name", "Sort: Namespace/Name"), optEl("ram", "Sort: Highest RAM"), optEl("cpu", "Sort: Highest CPU"), optEl("restarts", "Sort: Most Restarts"));
   const depSlot = divBox();
   const stsSlot = divBox();
   const podSlot = divBox();
@@ -702,7 +702,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
     slot.appendChild(callout(`CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}`, "warn", "margin-bottom:12px"));
   }
   const cjNsSet = Array.from(new Set(cjs.map((c) => c.namespace).filter(Boolean))).sort();
-  const cjNsSel = el("select", { style: "max-width:165px" },
+  const cjNsSel = selStyled("max-width:165px",
     optEl("", `All namespaces (${cjs.length})`),
     ...cjNsSet.map((n) => optEl(n, n)),
   );
@@ -1389,7 +1389,7 @@ function _renderRoutingServicesCard(slot, svcRes) {
   if (!svcRes || !svcRes.available) return;
   const svcs = svcRes.services || [];
   const sNsSet = Array.from(new Set(svcs.map((s) => s.namespace))).sort();
-  const sNsSel = el("select", { style: "max-width:170px" },
+  const sNsSel = selStyled("max-width:170px",
     optEl("", "All namespaces"),
     ...sNsSet.map((n) => optEl(n, n)),
   );
@@ -1584,7 +1584,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
   const sm = al.summary || {};
   const list = al.alerts || [];
   const silences = (silRes && silRes.silences) || [];
-  const sevSel = el("select", { style: "max-width:150px" },
+  const sevSel = selStyled("max-width:150px",
     optEl("", "All severities"), optEl("critical", "Critical only"), optEl("warning", "Warning only"), optEl("info", "Info only"),
   );
   const tblSlot = divBox();
@@ -1628,8 +1628,8 @@ const _PROMQL_WORKBENCH_PRESETS = [
 
 function _renderAlertsPromqlWorkbench(slot) {
   const pqIn = el("input", { type: "text", class: "mono", value: _PROMQL_WORKBENCH_PRESETS[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
-  const pqMode = el("select", { style: "max-width:130px" }, optEl("instant", "Instant Table"), optEl("range", "Range Chart"));
-  const pqWin = el("select", { style: "max-width:95px" }, ...["1h", "6h", "24h", "7d"].map((wopt) => { const o = optEl(wopt, wopt); if (wopt === "6h") o.selected = true; return o; }));
+  const pqMode = selStyled("max-width:130px", optEl("instant", "Instant Table"), optEl("range", "Range Chart"));
+  const pqWin = selStyled("max-width:95px", ...["1h", "6h", "24h", "7d"].map((wopt) => { const o = optEl(wopt, wopt); if (wopt === "6h") o.selected = true; return o; }));
   const pqOut = cardSub("Click Run Query or select any curated SRE preset above.", "margin-top:10px");
   let lastPqRows = [];
   async function runPromql() {
@@ -1678,7 +1678,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     const rules = ar.rules || [];
     const groups = ar.groups || [];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
-    const gSel = el("select", { style: "max-width:200px" }, optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
+    const gSel = selStyled("max-width:200px", optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
     const rSearch = searchInput("Search alert name or PromQL…", "max-width:220px");
     const stPills = filterPills();
     const rSlot = divBox();
@@ -1792,7 +1792,7 @@ function _renderPrometheusTargetsCard(slot) {
     const targets = tg.targets || [];
     const jobs = tg.jobs || [];
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
-    const jSel = el("select", { style: "max-width:180px" }, optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)));
+    const jSel = selStyled("max-width:180px", optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)));
     const fPills = filterPills();
     const tSlot = divBox();
     function paintTargets() {

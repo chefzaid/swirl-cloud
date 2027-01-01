@@ -21,7 +21,7 @@ function _renderTopologyDepGraph(slot, liveGraph) {
   const allEdges = liveGraph.edges || [];
   const nodeMap = Object.fromEntries((liveGraph.nodes || []).map((n) => [n.id, n]));
   const gNsSet = Array.from(new Set((liveGraph.nodes || []).map((n) => n.namespace).filter(Boolean))).sort();
-  const gNsSel = el("select", { style: "max-width:165px" },
+  const gNsSel = selStyled("max-width:165px",
     optEl("", `All namespaces (${allEdges.length} links)`),
     ...gNsSet.map((n) => optEl(n, n)),
   );
@@ -728,7 +728,7 @@ function _renderVmwareMigrationResult(outSlot, res) {
 
 function renderVmwareMigration(container) {
   container.appendChild(pageHeader(t("navVmware"), t("vmwareDesc"), "vmware", []));
-  const csvIn = el("textarea", { rows: "7" });
+  const csvIn = textArea("", { rows: "7" });
   csvIn.value = [
     "VM,OS,CPUs,Memory,DisksGiB,firmware,network,has_snapshots,has_rdm",
     "erp-app-01,Ubuntu 24.04 LTS,4,8192,80;200,efi,corp-vlan,false,false",
@@ -968,7 +968,7 @@ function _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, l
 }
 
 function _renderVaultBulkDotenvSection(vaultUrl, vSubIn, vErr, loadVaultMeta) {
-  const vDotenvIn = el("textarea", { rows: "2", placeholder: "KEY_A=value1\nKEY_B=value2" });
+  const vDotenvIn = textArea("KEY_A=value1\nKEY_B=value2", { rows: "2" });
   return el("details", { style: "margin-top:8px" },
     el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk write .env secrets directly into Live Vault" }),
     divStyled("margin-top:8px",
@@ -1059,7 +1059,7 @@ function _formatConfigMapDiffText(cm, key, val) {
 
 function _openLiveConfigMapModal(cm, onChanged) {
   const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
-  const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
+  const valIn = textArea("", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
   const diffPre = codeBox("", "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px");
   const cmErr = divBox();
   const paintDiff = () => { diffPre.textContent = _formatConfigMapDiffText(cm, keySel.value, valIn.value); };
@@ -1153,7 +1153,7 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
   if (!cmRes || !cmRes.available) return;
   const cms = cmRes.configMaps || [];
   const cmNsSet = Array.from(new Set(cms.map((c) => c.namespace))).sort();
-  const cmNsSel = el("select", { style: "max-width:160px" }, optEl("", `All app namespaces (${cms.length})`), ...cmNsSet.map((n) => optEl(n, n)));
+  const cmNsSel = selStyled("max-width:160px", optEl("", `All app namespaces (${cms.length})`), ...cmNsSet.map((n) => optEl(n, n)));
   const cmSlot = divBox();
   function paintCms() {
     const nf = cmNsSel.value;
@@ -1206,7 +1206,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
   const keyIn = textInput("UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)");
   const valIn = textInput("Value (auto-masked if secret)");
   const secCb = checkInput();
-  const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
+  const dotenvIn = textArea("LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example", { rows: "3" });
   slot.appendChild(cardBox(
     cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
     cErr,
@@ -1331,7 +1331,7 @@ async function renderConfigWebhooks(container) {
   container.appendChild(pageHeader(t("navConfigWebhooks"), t("configWebhooksDesc"), "config-webhooks", [
     (state.me && state.me.live_k8s) ? btnSm("ConfigMap Size & Leak Audit", _openConfigMapAuditModal) : null,
   ].filter(Boolean)));
-  const envFilterSel = el("select", { style: "max-width:140px" }, ...["int", "uat", "prod"].map((e) => optEl(e, e)));
+  const envFilterSel = selStyled("max-width:140px", ...["int", "uat", "prod"].map((e) => optEl(e, e)));
   const appFilterIn = el("input", { type: "text", value: "", placeholder: "Optional app filter (e.g. web)", style: "max-width:200px" });
   const slot = divText(t("loading"));
   container.appendChild(slot);
@@ -1359,7 +1359,7 @@ async function renderConfigWebhooks(container) {
 /* ---------- Zero-Trust Support Access, HYOK KMS & Auditor's Room Studio ---------- */
 function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
   let hMode = "gaps";
-  const hNsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
+  const hNsSel = selStyled("max-width:160px", optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
   const hPills = filterPills();
   const hTblSlot = divBox();
   function paintHardening() {
@@ -1530,7 +1530,7 @@ function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
   audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
     q.asked_by, q.question, q.answer ? spanText(`${q.answer} (${q.answered_by})`) : cellPill("Awaiting Answer", "warn"),
     btnSm(q.answer ? "Edit Answer" : "Answer", () => {
-      const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
+      const ansIn = textArea("Type evidence-backed answer...", { rows: "3" });
       ansIn.value = q.answer || "";
       openModal("Answer Auditor Question", divBox(callout(`${q.asked_by}: ${q.question}`, "info", "margin-bottom:8px"), ansIn), [
         btn(t("cancel"), closeModal),
@@ -1962,7 +1962,7 @@ function _renderDevTabApiExplorer(container) {
       for (const [m, meta] of Object.entries(ops || {})) entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" });
     }
     entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-    const mSel = el("select", { style: "max-width:120px" }, optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm)));
+    const mSel = selStyled("max-width:120px", optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm)));
     const qIn = searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px");
     let domFilter = "all";
     const domPills = filterPills("margin-bottom:10px");

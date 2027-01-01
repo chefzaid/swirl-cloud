@@ -316,7 +316,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
   slot.textContent = "";
   const qIn = searchInput("Filter actor, action, resource…", "max-width:240px");
   const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
-  const catSel = el("select", { style: "max-width:180px" }, optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c)));
+  const catSel = selStyled("max-width:180px", optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c)));
   let resFilter = "all";
   let visibleRows = items;
   const [resPills, tblSlot] = [filterPills(), divBox()];
@@ -858,7 +858,7 @@ function _renderMarketplaceImportCard(container) {
   const wrap = divBox();
   const fmtSel = selBox(optEl("compose", "docker-compose.yml"), optEl("procfile", "Heroku / Scalingo Procfile"), optEl("app-json", "Heroku app.json"));
   const nameIn = textInput("", "migrated-shop");
-  const srcIn = el("textarea", { rows: "5" });
+  const srcIn = textArea("", { rows: "5" });
   srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
   const out = divBox();
   wrap.appendChild(formRow(formField("Source Format", fmtSel), formField("Target App Name", nameIn)));
@@ -884,7 +884,7 @@ function _renderMarketplaceImportCard(container) {
 
 function _renderContractGitlabOnboardBar(previewSlot, appNameIn, res) {
   if (!state.me || !state.me.live_gitlab) return;
-  const glProjSel = el("select", { style: "max-width:300px" }, optEl("", "Loading GitLab projects…"));
+  const glProjSel = selStyled("max-width:300px", optEl("", "Loading GitLab projects…"));
   apiGet("/v1/live/gitlab/projects").then((gp) => {
     glProjSel.textContent = "";
     (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
@@ -1045,7 +1045,7 @@ function _openPlatformModuleUninstallModal(m) {
 function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
   const platMods = modData.modules || [];
   const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
-  const modCatSel = el("select", { style: "max-width:170px" }, optEl("", `All Categories (${platMods.length})`), ...modCategories.map((c) => optEl(c, c)));
+  const modCatSel = selStyled("max-width:170px", optEl("", `All Categories (${platMods.length})`), ...modCategories.map((c) => optEl(c, c)));
   const modSearchIn = searchInput("Filter modules, SPDX, toggle…", "max-width:240px");
   const modGridSlot = divBox();
   function paintPlatformModules() {
@@ -1274,7 +1274,7 @@ function _renderAiPlaygroundAndUsage(slot, models) {
   const pgModelSel = selBox(...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
   const pgTempIn = numInput("0.2", { min: "0", max: "2", step: "0.1" });
   const pgMaxTokIn = numInput("256", { min: "16", max: "4096" });
-  const pgPromptIn = el("textarea", { rows: "3", placeholder: "Ask the sovereign EU model anything (zero external egress, metered in EUR)..." });
+  const pgPromptIn = textArea("Ask the sovereign EU model anything (zero external egress, metered in EUR)...", { rows: "3" });
   const pgReplyBox = divStyled("margin-top:10px");
   const pgMetaPill = cellPill("OpenAI-compatible · Zero Egress");
   apiGet("/ai/openai/models").then((liveResp) => {
@@ -1338,7 +1338,7 @@ async function _loadAiRagDocuments(ragWbDocsSlot) {
 
 function _renderAiRagWorkbench(slot, pgModelSel) {
   const ragWbTitleIn = textInput("Document title (e.g. Sovereign Runbook)");
-  const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
+  const ragWbContentIn = textArea("Paste confidential EU document text to chunk & embed locally...", { rows: "2" });
   const ragWbQueryIn = textInput("Ask a question grounded in this project's indexed documents...");
   const ragWbOut = divStyled("margin-top:8px");
   const ragWbDocsSlot = divStyled("margin-top:10px");
