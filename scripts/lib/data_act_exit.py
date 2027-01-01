@@ -28,6 +28,18 @@ class DataActViolationError(ValueError):
     """Raised when contract switching terms violate EU Data Act statutory ceilings."""
 
 
+def _validate_switching_fees(switching_fee_eur: float, egress_fee_eur: float, effective_date: date) -> None:
+    for field_name, raw_fee in (("switching_fee_eur", switching_fee_eur), ("egress_fee_eur", egress_fee_eur)):
+        if isinstance(raw_fee, bool) or not math.isfinite(float(raw_fee)):
+            raise DataActViolationError(f"{field_name} must be a finite non-negative number")
+    if switching_fee_eur < 0 or egress_fee_eur < 0:
+        raise DataActViolationError("Fees cannot be negative")
+    if effective_date >= DATA_ACT_ZERO_FEE_DATE and (switching_fee_eur > 0 or egress_fee_eur > 0):
+        raise DataActViolationError(
+            f"Data Act Art. 29: switching and data egress charges are banned from {DATA_ACT_ZERO_FEE_DATE.isoformat()} (EUR 0.00 required)"
+        )
+
+
 def _validate_switching_terms(
     notice_days: int,
     transition_days: int,
@@ -44,9 +56,6 @@ def _validate_switching_terms(
     ):
         if isinstance(raw_val, bool):
             raise DataActViolationError(f"{field_name} must be an integer, not boolean")
-    for field_name, raw_fee in (("switching_fee_eur", switching_fee_eur), ("egress_fee_eur", egress_fee_eur)):
-        if isinstance(raw_fee, bool) or not math.isfinite(float(raw_fee)):
-            raise DataActViolationError(f"{field_name} must be a finite non-negative number")
     if notice_days <= 0 or notice_days > 60:
         raise DataActViolationError(f"Data Act Art. 25(2)(d): maximum notice period is 2 months (60d), got {notice_days}d")
     if transition_days < 30:
@@ -60,12 +69,7 @@ def _validate_switching_terms(
         raise DataActViolationError(
             f"Data Act Art. 25(2)(g): post-transition retrieval window must be >= 30d, got {post_exit_retrieval_days}d"
         )
-    if switching_fee_eur < 0 or egress_fee_eur < 0:
-        raise DataActViolationError("Fees cannot be negative")
-    if effective_date >= DATA_ACT_ZERO_FEE_DATE and (switching_fee_eur > 0 or egress_fee_eur > 0):
-        raise DataActViolationError(
-            f"Data Act Art. 29: switching and data egress charges are banned from {DATA_ACT_ZERO_FEE_DATE.isoformat()} (EUR 0.00 required)"
-        )
+    _validate_switching_fees(switching_fee_eur, egress_fee_eur, effective_date)
 
 
 def validate_and_render_switching_schedule(
