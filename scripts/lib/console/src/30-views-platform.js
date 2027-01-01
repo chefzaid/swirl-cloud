@@ -471,7 +471,7 @@ function _renderS3KeysCard(buckets, keys) {
           const creds = `AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}`;
           secretBanner.appendChild(el("div", { class: "secret-once" },
             cellStrong("Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:"),
-            el("div", { class: "mono", style: "margin-top:6px", text: creds }),
+            monoDiv(creds, "margin-top:6px"),
             el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(creds, "S3 credentials") }),
           ));
           toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
@@ -872,7 +872,7 @@ function _renderDataActExitCard() {
             btnSm("Download Exit Schedule JSON", () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json"), "btn btn-sm btn-ok"),
             btnSm("Download Signed Exit Bundle (.tar.gz)", () => _downloadDataActExitBundle(exitPayload()), "btn btn-sm btn-primary"),
             res.opentofu_hcl ? btnSm("Download Full Org OpenTofu (.tf)", () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain")) : null,
-            el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...` }),
+            monoSpan(`SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...`, "color:var(--muted)"),
           ),
           cardSub(`Transition completes by ${sch.transitionCompletesBy} · Cryptographic erasure after ${sch.cryptographicErasureDate} · ${res.resource_count} exported resources`),
           buildTable(["Data Class", "Open Standard Format"], (sch.exportableDataInventory || []).map((d) => [cellMono(d.id), d.format])),
@@ -1517,7 +1517,7 @@ function _renderAuditorBundleCard(slot, orgBase) {
           actionRow("margin-bottom:10px",
             cellPill(findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)", findings.length ? "warn" : "ok"),
             btnSm("Download Auditor's Room JSON", () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json"), "btn btn-sm btn-ok"),
-            el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...` }),
+            monoSpan(`SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...`, "color:var(--muted)"),
           ),
           cardSub(`${b.control_count} mapped controls · Live Prometheus proof included: ${b.live_compliance && b.live_compliance.available ? "Yes" : "Static fallback"}`),
         ));
@@ -1645,7 +1645,7 @@ function _renderJmlLifecycleCard(slot) {
           jmlOut.appendChild(el("div", { style: "margin-top:10px" },
             actionRow("margin-bottom:6px",
               cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"),
-              el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
+              monoSpan(`SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...`, "color:var(--muted)"),
             ),
             codeBox(JSON.stringify(r, null, 2)),
           ));

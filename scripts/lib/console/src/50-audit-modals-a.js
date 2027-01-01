@@ -101,7 +101,7 @@ function _attachAuditTableSort(tbl, tbody) {
 function _attachAuditTableFilter(tbl, tbody, exportSlug) {
   if (tbody.rows.length < 6) return;
   const allRows = Array.from(tbody.rows);
-  const fCount = el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${allRows.length}/${allRows.length} rows` });
+  const fCount = monoSpan(`${allRows.length}/${allRows.length} rows`, "font-size:11px;color:var(--muted)");
   const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` });
   fInp.addEventListener("input", () => {
     const fq = fInp.value.trim().toLowerCase();

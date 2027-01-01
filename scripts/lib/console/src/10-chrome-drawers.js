@@ -1323,7 +1323,7 @@ async function _openK8sTenantAddonsModal(res, errSlot) {
     const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
     openModal(`Tenant Cluster Add-ons — ${res.name}`, el("div", null,
       callout(`Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.`, "ok", "margin-bottom:8px"),
-      el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
+      monoDiv(ad.apply_command || "", "margin-bottom:8px"),
       codeBox(ad.yaml || "", "max-height:320px;overflow:auto"),
     ), [
       btnSm("Download YAML", () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml"), "btn btn-sm btn-primary"),
@@ -1384,7 +1384,7 @@ function _buildConnStringBox(res) {
   const ct = connTemplates[res.kind];
   if (!ct) return null;
   let shown = false;
-  const connLine = el("div", { class: "mono", style: "word-break:break-all;margin:6px 0", text: ct.masked });
+  const connLine = monoDiv(ct.masked, "word-break:break-all;margin:6px 0");
   const toggleBtn = btnSm("Show Vault URI", () => {
     shown = !shown;
     connLine.textContent = shown ? ct.revealed : ct.masked;
@@ -1494,7 +1494,7 @@ async function openResourceDrawer(res, tab = "overview") {
       el("div", null,
         cellStrong(`${res.name} `),
         statusPill(res.actual_state),
-        el("div", { class: "mono", style: "color:var(--muted)", text: `${res.id} · ${res.kind} · ${res.size} · ${res.region}` }),
+        monoDiv(`${res.id} · ${res.kind} · ${res.size} · ${res.region}`, "color:var(--muted)"),
       ),
       btn(t("close"), closeDrawer, "btn btn-ghost btn-sm"),
     ),
@@ -1869,7 +1869,7 @@ function openPitrModal(res) {
   const nameIn = el("input", { type: "text", value: `${res.name}-pitr` });
   const fmtAgo = (mins) => new Date(Date.now() - mins * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
   const timeIn = el("input", { type: "text", value: fmtAgo(5) });
-  const sliderLbl = el("span", { class: "mono", style: "color:var(--primary-ink)", text: "5 min ago" });
+  const sliderLbl = monoSpan("5 min ago", "color:var(--primary-ink)");
   const slider = el("input", { type: "range", min: "1", max: "1440", value: "5" });
   slider.addEventListener("input", () => {
     const m = Number(slider.value);

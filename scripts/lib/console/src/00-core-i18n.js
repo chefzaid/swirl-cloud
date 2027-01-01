@@ -846,6 +846,18 @@ function cellMonoMd(text, strong = false) {
   return el(strong ? "strong" : "span", { class: "mono", style: "font-size:12px", text: String(text ?? "—") });
 }
 
+function monoSpan(text = "", style = "") {
+  const attrs = { class: "mono", text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("span", attrs);
+}
+
+function monoDiv(text = "", style = "") {
+  const attrs = { class: "mono", text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("div", attrs);
+}
+
 function cellPillMono(text) {
   return el("span", { class: "pill pill-muted mono", text: String(text ?? "") });
 }

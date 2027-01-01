@@ -839,7 +839,7 @@ async function _runDiagnosticsDomainSweep(sweepBanner, kind) {
     sweepBanner.textContent = "";
     sweepBanner.appendChild(el("div", { class: `callout ${ok ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between" },
       cellStrong(`${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"}`),
-      el("span", { class: "mono", style: "font-size:11px;flex:1", text: summaryTxt }),
+      monoSpan(summaryTxt, "font-size:11px;flex:1"),
       _hubCopyBtn("Copy", () => lineOut, `${kind} sweep summary copied`),
     ));
   } catch (e) {
@@ -1114,7 +1114,7 @@ function _renderDeploymentErrorsBody(holder, res) {
       cellMono(`${s.count}×`, true),
       cellMonoSm(String((s.affectedPods || []).length)),
       el("div", null,
-        el("div", { class: "mono", style: "font-size:12px;word-break:break-word", text: s.signature }),
+        monoDiv(s.signature, "font-size:12px;word-break:break-word"),
         el("details", { style: "margin-top:4px" },
           el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
           codeBox(s.sampleLine || "", "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word"),
@@ -1275,7 +1275,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
           cellMono(`Container: ${c.name}`, true),
           cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),
         ),
-        el("div", { class: "mono", style: "font-size:12px;margin-bottom:6px;word-break:break-all", text: c.image || "—" }),
+        monoDiv(c.image || "—", "font-size:12px;margin-bottom:6px;word-break:break-all"),
         cardSub(`Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}`, "margin-bottom:8px"),
         (c.envFrom && c.envFrom.length) ? el("div", { style: "margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap" },
           ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true)),
@@ -1418,7 +1418,7 @@ function _renderRouteTraceHttpsGradeSlot(host) {
       secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
         cellMono(h.header, true),
         cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
-        el("span", { class: "mono", style: "font-size:11.5px", text: h.value || "—" }),
+        monoSpan(h.value || "—", "font-size:11.5px"),
       ])));
     } catch (e) {
       secSlot.textContent = "";
@@ -1529,7 +1529,7 @@ function _renderTriagePlaybooksSection(holder, rb) {
         cellStrong(pb.title),
         cardSub((pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ")),
       ),
-      el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
+      monoSpan((pb.targets || []).slice(0, 4).join(", ") || "—", "font-size:11.5px"),
       pageActions(pb.cliCommand ? btnSm("Copy CLI", () => copyText(pb.cliCommand)) : null, pb.consoleHash ? btnSm("Open", () => { closeModal(); window.location.hash = pb.consoleHash; }, "btn btn-sm btn-primary") : null),
     ])),
   ));

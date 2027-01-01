@@ -50,7 +50,7 @@ async function openSovereigntyScorecardModal() {
       return [
         cellStrong(p.label),
         el("div", { style: "min-width:130px" },
-          el("div", { class: "mono", style: "font-size:12px;font-weight:700;margin-bottom:2px", text: `${p.score}%` }),
+          monoDiv(`${p.score}%`, "font-size:12px;font-weight:700;margin-bottom:2px"),
           el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
             el("div", { style: `height:100%;width:${pct}%;background:${col}` }),
           ),
@@ -303,10 +303,10 @@ function _buildTopConsumerRow(r, idx, maxVal, m) {
   const pct = Math.min(100, Math.round((val / maxVal) * 100));
   const podRef = { namespace: r.namespace, name: r.pod };
   return [
-    el("span", { class: "mono", style: "color:var(--muted)", text: String(idx + 1) }),
+    monoSpan(String(idx + 1), "color:var(--muted)"),
     cellPillMono(r.namespace), cellMono(r.pod, true),
     el("div", { style: "min-width:160px" },
-      el("div", { class: "mono", style: "font-size:12px;margin-bottom:3px", text: `${val} ${m.unit}` }),
+      monoDiv(`${val} ${m.unit}`, "font-size:12px;margin-bottom:3px"),
       el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
         el("div", { style: `height:100%;width:${pct}%;background:${m.color}` })),
     ),
@@ -792,7 +792,7 @@ function _buildLiveWorkloadRow(r) {
   return [
     cellPillMono(r.namespace), cellPill(r.kind), cellMono(r.name, true),
     cellPill(`${r.ready}/${r.desired}`, ok ? "ok" : "warn"),
-    el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: img }),
+    monoSpan(img, "font-size:11.5px;color:var(--muted)"),
     pageActions(
       btnSm("Spec", () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name)),
       r.kind === "Deployment" ? btnSm("Rollout", () => openLiveRolloutWatchModal(r.namespace, r.name)) : null,
@@ -951,7 +951,7 @@ function renderResources(container) {
       cellPill(totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready"),
       syncMeta,
     ),
-    el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: readyKinds.length ? readyKinds.sort().join(", ") : "" }),
+    monoSpan(readyKinds.length ? readyKinds.sort().join(", ") : "", "font-size:11.5px;color:var(--muted)"),
   ));
   container.appendChild(syncBar);
   apiGet("/sync/status").then((st) => {
@@ -991,7 +991,7 @@ function renderDirectory(container) {
         ),
       ), buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"],
         org.projects.map((p) => [
-          el("div", null, cellStrong(p.display_name || p.project_id), el("div", { class: "mono", style: "color:var(--muted)", text: p.project_id })),
+          el("div", null, cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
           cellPill(p.environment || "dev"),
           p.default_region || "eu-west-1",
           p.active_resources,
@@ -1557,7 +1557,7 @@ async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
     String(r.pods),
     cellMonoMd(`${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB`),
     el("div", { style: "min-width:120px" },
-      el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${r.sharePct}%` }),
+      monoDiv(`${r.sharePct}%`, "font-size:11.5px;margin-bottom:3px"),
       el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
         el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)` }),
       ),

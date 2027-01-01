@@ -475,7 +475,7 @@ function _openDeploymentRevisionHistoryModal(namespace, deployment) {
       hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
         cellMono(`#${r.revision}`, true), cellMonoSm(r.replicaSet),
         cellPill(r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired", r.active ? "ok" : "muted"),
-        el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
+        monoSpan((r.images || []).join(" · "), "font-size:11px;word-break:break-word"),
         formatDate(r.createdAt),
         (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
           try {
@@ -857,7 +857,7 @@ function openVaultEsMapModal() {
   openTableAuditModal("Vault KV -> ExternalSecret Dependency Map", "Mapping Vault KV paths to ExternalSecrets and target Kubernetes Secrets (zero values read)…", "/v1/live/vault/externalsecrets/map", "vault-externalsecrets-map", "byVaultPath", ["Vault KV Path", "Consumers", "ExternalSecrets (ns/name)"], (sm) => [kpiCard("ExternalSecrets", `${sm.readyCount || 0} / ${sm.externalSecretsTotal || 0}`, `${sm.notReadyCount || 0} not ready`), kpiCard("Unique Vault Paths", String(sm.uniqueVaultPaths || 0), `${sm.sharedVaultPaths || 0} shared across multiple ES`), kpiCard("SecretStores", String(sm.secretStoresCount || 0), "Zero secret plaintext read")], (p) => [
       cellMonoSm(p.vaultPath, true),
       cellPill(p.consumersCount, p.consumersCount > 1 ? "warn" : "ok", true),
-      el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (p.consumers || []).join(", ") }),
+      monoSpan((p.consumers || []).join(", "), "font-size:11px;word-break:break-word"),
   ], "No ExternalSecret mappings found.", "info", 60);
 }
 

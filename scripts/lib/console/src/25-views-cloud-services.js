@@ -6,7 +6,7 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
       el("span", { text: "Scheduled Control-Plane Drift Sweep" }),
       statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
     ),
-    el("span", { class: "mono", style: "font-size:12px;color:var(--muted)", text: `driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}` }),
+    monoSpan(`driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}`, "font-size:12px;color:var(--muted)"),
   ), kpiGridStyled("margin-top:8px",
     kpiCard("Sync State", !drift || !drift.available ? "N/A" : (drift.in_sync ? "In Sync" : "Drift"), "5-minute background sweep"),
     kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
@@ -208,7 +208,7 @@ async function renderKeys(container) {
   container.appendChild(cardBox(
     cardHeader("Current Session & Authentication"),
     formRow(
-      formField("Active Identity (/v1/me)", el("div", { class: "mono", text: state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated" })),
+      formField("Active Identity (/v1/me)", monoDiv(state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated")),
       formField("Bearer Token Override (Optional)", el("div", { style: "display:flex;gap:6px" }, tokIn, btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }))),
     ),
   ));
@@ -582,7 +582,7 @@ function _consumeMarkdownFencedCode(wrap, lines, startIdx) {
   }
   const codeTxt = buf.join("\n");
   wrap.appendChild(el("div", { class: "code-header" },
-    el("span", { class: "mono", style: "color:var(--muted)", text: lang }),
+    monoSpan(lang, "color:var(--muted)"),
     btnSm(t("copy"), () => copyText(codeTxt)),
   ));
   wrap.appendChild(codeBox(codeTxt));
@@ -751,7 +751,7 @@ function _populateDocsList(listTitleEl, listBodyEl) {
   }
   state.docsArticles.forEach((a) => {
     listBodyEl.appendChild(el("button", { class: `nav-item${state.docsActiveId === a.id ? " active" : ""}`, type: "button", onclick: () => openDocArticle(a.id) },
-      el("div", null, el("div", { style: "font-weight:600", text: a.title }), el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: a.section })),
+      el("div", null, el("div", { style: "font-weight:600", text: a.title }), monoDiv(a.section, "font-size:11px;color:var(--muted)")),
     ));
   });
 }
@@ -818,7 +818,7 @@ function _renderMarketplacePackagesTables(pkgBody, pkgs, installs, onChanged) {
   if (pkgs.length) {
     pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
       cellMono(p.slug, true), cellPill(p.spdx_licence || p.spdxLicence || "OSI", "ok"),
-      el("span", { class: "mono", style: "font-size:11.5px", text: `${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}` }),
+      monoSpan(`${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}`, "font-size:11.5px"),
       btnSm("Install", async () => {
         try { await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug }); toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok"); await onChanged(); }
         catch (err) { toast(String(err.message || err), "err"); }
@@ -1533,7 +1533,7 @@ async function openLiveAuditPackModal() {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px" },
       el("div", { style: "font-weight:700", text: `Tamper-Evident Runtime Proof Generated · ${formatDate(pack.evidence && pack.evidence.generatedAt)}` }),
-      el("div", { class: "mono", style: "font-size:11px;word-break:break-all;margin-top:4px", text: `SHA-256: ${pack.integritySha256 || "—"}` }),
+      monoDiv(`SHA-256: ${pack.integritySha256 || "—"}`, "font-size:11px;word-break:break-all;margin-top:4px"),
     ));
     holder.appendChild(kpiRow(kpiCard("Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0}`, `${(pl.complianceChecks || {}).failing || 0} failing`),
       kpiCard("PSS Hardening", (pl.pssWorkloadHardening || {}).complianceScorePct != null ? `${pl.pssWorkloadHardening.complianceScorePct}%` : "—", `${(pl.pssWorkloadHardening || {}).fullyCompliant || 0}/${(pl.pssWorkloadHardening || {}).workloadsAudited || 0} workloads`),
@@ -1646,7 +1646,7 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
       return {
         raw: c,
         cells: [
-          el("div", null, cellStrong(c.title), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
+          el("div", null, cellStrong(c.title), monoDiv(c.id, "color:var(--muted)")),
           liveOk ? _complianceStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
           String((c.checks || []).length),
           noChecks ? cellPill("Manual / Duty", "muted") : (toolOnly ? cellPill("Tool Proof Only", "warn") : cellPill("Control Verified", "ok")),
@@ -1712,7 +1712,7 @@ async function renderCompliance(container) {
       el("div", { class: "toolbar", style: "margin-bottom:0" },
         el("div", { class: "check-row" },
           cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"),
-          liveOk && live.checked_at ? el("span", { class: "mono", style: "color:var(--muted)", text: `Measured: ${formatDate(live.checked_at)}` }) : null,
+          liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null,
         ),
         pageActions(el("span", { class: "card-sub", text: `${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks` }), btnSm("Refresh Live Scores", renderView)),
       ),

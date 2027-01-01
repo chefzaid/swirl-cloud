@@ -13,9 +13,9 @@ function _openEnvParityAuditModal() {
       const fmtTier = (tObj) => (tObj ? `${tObj.ready}/${tObj.replicas} (${tObj.tag})` : "—");
       eSlot.appendChild(buildTable(["Deployment", "int", "uat", "prod", "Parity"], fams.map((f) => [
         cellMono(f.name, true),
-        el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.int) }),
-        el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.uat) }),
-        el("span", { class: "mono", style: "font-size:11.5px", text: fmtTier(f.prod) }),
+        monoSpan(fmtTier(f.int), "font-size:11.5px"),
+        monoSpan(fmtTier(f.uat), "font-size:11.5px"),
+        monoSpan(fmtTier(f.prod), "font-size:11.5px"),
         cellPill(f.prodWithoutStaging ? "No Staging" : (f.tagDrift ? "Tag Drift" : "Aligned"), f.prodWithoutStaging ? "err" : (f.tagDrift ? "warn" : "ok")),
       ])));
     },
@@ -54,9 +54,9 @@ function _renderApps360EnvCell(cell) {
   return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
     el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
       cellPill(`${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}`, ok ? "ok" : "warn"),
-      el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
+      monoSpan(`rev ${cell.revision || "?"}`, "font-size:11px;color:var(--muted)"),
     ),
-    tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: tagsTxt }) : null,
+    tagsTxt ? monoDiv(tagsTxt, "font-size:11px;color:var(--muted)") : null,
     el("div", { style: "display:flex;gap:4px;margin-top:2px" },
       btnSm("Timeline", () => openLiveAppTimelineModal(cell.appName)),
       btnSm("Sync", async () => {
@@ -104,7 +104,7 @@ function _renderApps360EnvMatrix(slot, envMat) {
         cellMono(f.family, true), _renderApps360EnvCell(e.int), _renderApps360EnvCell(e.uat), _renderApps360EnvCell(e.prod), _renderApps360EnvCell(e.corp),
         el("div", { style: "display:flex;flex-direction:column;gap:4px" },
           el("span", { class: `pill ${pillCls}`, text: parityLbl }),
-          ...(f.driftReasons || []).slice(0, 2).map((r) => el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r })),
+          ...(f.driftReasons || []).slice(0, 2).map((r) => monoSpan(r, "font-size:11px;color:var(--muted)")),
         ),
       ];
     })),
@@ -163,7 +163,7 @@ function _buildApp360Card(a, appTrf) {
     el("div", { class: "card-header" },
       el("div", null,
         el("h3", { class: "card-title", text: a.name }),
-        el("div", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: `${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources` }),
+        monoDiv(`${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources`, "font-size:11.5px;color:var(--muted)"),
       ),
       el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
         cellPill(String(a.environment || "").toUpperCase(), a.environment === "prod" ? "info" : "muted"),
@@ -1083,7 +1083,7 @@ function _openTlsGradeDetailModal(host, g) {
     hdrs.length ? buildTable(["Security Header", "Status", "Value"], hdrs.map((h) => [
       cellMono(h.header, true),
       cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
-      el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: h.value || "—" }),
+      monoSpan(h.value || "—", "font-size:11px;word-break:break-word"),
     ])) : null,
   );
   openModal(`Live HTTPS TLS & Security Headers — ${host}`, body, [btn(t("close"), closeModal)]);
@@ -1708,12 +1708,12 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
       }
       rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => [
-        el("div", null, cellMonoMd(r.name, true), el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r.group })),
+        el("div", null, cellMonoMd(r.name, true), monoDiv(r.group, "font-size:11px;color:var(--muted)")),
         cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
         cellPill(r.severity, r.severity === "critical" ? "err" : (r.severity === "warning" ? "warn" : "muted")),
         cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
         el("div", { style: "max-width:340px" },
-          el("div", { class: "mono", style: "font-size:11px;word-break:break-word", text: r.query.slice(0, 140) + (r.query.length > 140 ? "…" : "") }),
+          monoDiv(r.query.slice(0, 140) + (r.query.length > 140 ? "…" : ""), "font-size:11px;word-break:break-word"),
           r.summary ? el("div", { style: "font-size:11px;color:var(--muted)", text: r.summary.slice(0, 100) }) : null,
         ),
         btnSm("Test in PromQL", () => { pqIn.value = r.query; pqIn.scrollIntoView({ behavior: "smooth", block: "center" }); runPromql(); toast(`Executed PromQL for alert rule ${r.name}`, "ok"); }),
@@ -1824,7 +1824,7 @@ function _renderPrometheusTargetsCard(slot) {
         cellMonoMd(t.instance),
         cellPill(String(t.health || "").toUpperCase(), t.health === "up" ? "ok" : "err"),
         cellPill(`${t.scrapeDurationMs} ms`, t.scrapeDurationMs >= 500 ? "warn" : "muted", true),
-        t.lastError ? el("span", { class: "mono", style: "font-size:11.5px;color:var(--err)", text: t.lastError }) : "—",
+        t.lastError ? monoSpan(t.lastError, "font-size:11.5px;color:var(--err)") : "—",
       ])) : cardSub("No Prometheus scrape targets match this filter."));
     }
     jSel.addEventListener("change", paintTargets);

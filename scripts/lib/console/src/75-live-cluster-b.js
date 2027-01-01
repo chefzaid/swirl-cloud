@@ -32,7 +32,7 @@ function _openCvesRuntimesModal() {
     ));
     rSlot.appendChild(buildTable(["Technology Stack", "Images", "Containers", "Digest Pinned", "Samples"], (res.stacks || []).map((s) => [
       cellStrong(s.stack), String(s.uniqueImages), String(s.containerCount), String(s.digestPinned),
-      el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: (s.sampleImages || []).join(", ") }),
+      monoSpan((s.sampleImages || []).join(", "), "font-size:11.5px;color:var(--muted)"),
     ])));
   });
 }
@@ -47,7 +47,7 @@ function _openCvesPrivilegesModal() {
     ));
     pSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Severity", "Detected Risks"], rows.slice(0, 60).map((f) => [
       cellMonoMd(`${f.namespace}/${f.pod}`, true), cellPill(f.severity, f.severity === "critical" ? "err" : "warn"),
-      el("span", { class: "mono", style: "font-size:11.5px", text: (f.risks || []).join(", ") }),
+      monoSpan((f.risks || []).join(", "), "font-size:11.5px"),
     ])) : callout("100/100 — Zero privileged containers, hostNamespace pods, or hostPath volumes detected.", "ok"));
   });
 }
@@ -107,7 +107,7 @@ function _openCvesImagePolicyModal() {
     if (regs.length) iSlot.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ...regs.map((r) => cellPillMono(`${r.registry}: ${r.containers}`))));
     iSlot.appendChild(viols.length ? buildTable(["Namespace / Pod", "Container", "Image", "Violation"], viols.map((v) => [
       cellMonoMd(`${v.namespace}/${v.pod}`, true), cellMono(v.container),
-      el("span", { class: "mono", style: "font-size:11.5px", text: v.image }), cellPill(v.issue, "warn"),
+      monoSpan(v.image, "font-size:11.5px"), cellPill(v.issue, "warn"),
     ])) : callout("100/100 — Zero mutable :latest/:main tag violations across all running containers.", "ok"));
   });
 }
@@ -1557,7 +1557,7 @@ function _renderNodesResourceQuotasCard(slot, quotasRes) {
       rqRows.push([
         cellPillMono(rq.namespace), cellMono(rq.name, true), cellMono(r.resource), cellMono(`${r.used} / ${r.hard}`),
         pct != null ? el("div", { style: "min-width:130px" },
-          el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${pct}%` }),
+          monoDiv(`${pct}%`, "font-size:11.5px;margin-bottom:3px"),
           el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" }, el("div", { style: `height:100%;width:${pct}%;background:${barColor}` })),
         ) : "—",
       ]);
