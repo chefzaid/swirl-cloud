@@ -44,6 +44,25 @@ class PriceHistoryError(ValueError):
     """Raised when config/price-history.yaml drifts from config/cloud-sizes.yaml or promise rules."""
 
 
+def _validate_size_history_entries(cat: str, item: dict, history: dict) -> None:
+    name = item["name"]
+    entries = history.get(name)
+    if not entries:
+        raise PriceHistoryError(f"Size {name!r} ({cat}) missing from price-history.yaml")
+    prev_date = ""
+    for e in entries:
+        d = str(e.get("effectiveDate") or "")
+        if d < prev_date or len(d) != 10:
+            raise PriceHistoryError(f"Non-chronological or invalid effectiveDate {d!r} for {name!r}")
+        prev_date = d
+    latest_eur = float(entries[-1]["monthlyEur"])
+    if abs(latest_eur - float(item["monthlyEur"])) > 1e-6:
+        raise PriceHistoryError(
+            f"Unannounced price drift for {name!r}: cloud-sizes.yaml={item['monthlyEur']} "
+            f"!= price-history.yaml latest={latest_eur}"
+        )
+
+
 def load_and_validate_price_history(history_path=DEFAULT_PRICE_HISTORY_PATH,
                                     catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH):
     """Verify price-promise terms and ensure every cloud-sizes.yaml price matches its latest history entry."""
@@ -66,22 +85,7 @@ def load_and_validate_price_history(history_path=DEFAULT_PRICE_HISTORY_PATH,
     catalog = cloud_sizes.load_catalogue(catalog_path)["catalog"]
     for cat, items in catalog.items():
         for item in items:
-            name = item["name"]
-            entries = history.get(name)
-            if not entries:
-                raise PriceHistoryError(f"Size {name!r} ({cat}) missing from price-history.yaml")
-            prev_date = ""
-            for e in entries:
-                d = str(e.get("effectiveDate") or "")
-                if d < prev_date or len(d) != 10:
-                    raise PriceHistoryError(f"Non-chronological or invalid effectiveDate {d!r} for {name!r}")
-                prev_date = d
-            latest_eur = float(entries[-1]["monthlyEur"])
-            if abs(latest_eur - float(item["monthlyEur"])) > 1e-6:
-                raise PriceHistoryError(
-                    f"Unannounced price drift for {name!r}: cloud-sizes.yaml={item['monthlyEur']} "
-                    f"!= price-history.yaml latest={latest_eur}"
-                )
+            _validate_size_history_entries(cat, item, history)
     return data
 
 
