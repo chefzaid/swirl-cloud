@@ -285,6 +285,36 @@ function _openIamUserSessionsModal(u) {
   }).catch((e) => { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); });
 }
 
+function _buildIamUserRow(u, cachedGroups, onReload) {
+  return [
+    divBox(cellStrong(u.username), cardSub(u.email || "—")),
+    `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
+    cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
+    divBox(cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
+      (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
+    ),
+    divStyled("display:flex;flex-wrap:wrap;gap:4px", ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null),
+    pageActions(
+      btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)),
+      btnSm("Sessions", () => _openIamUserSessionsModal(u)),
+      btnSm("Reset PW/MFA", async () => {
+        try {
+          const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
+          toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
+          onReload();
+        } catch (e) { toast(e.message, "err"); }
+      }),
+      btnSm(u.enabled ? "Disable" : "Enable", async () => {
+        try {
+          await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled });
+          toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok");
+          onReload();
+        } catch (e) { toast(e.message, "err"); }
+      }, `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`),
+    ),
+  ];
+}
+
 function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
   const grpFilter = selStyled("max-width:170px", optEl("", "All groups"), ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`)));
   const mfaFilter = selStyled("max-width:150px", optEl("", "All MFA states"), optEl("totp", "TOTP Active"), optEl("none", "Missing TOTP"));
@@ -294,33 +324,10 @@ function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
     const mf = mfaFilter.value;
     const filtered = users.filter((u) => (!gf || (u.groups || []).some((g) => g.name === gf)) && (mf !== "totp" || u.totp) && (mf !== "none" || !u.totp));
     usersTableSlot.textContent = "";
-    usersTableSlot.appendChild(filtered.length ? buildTable(["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"], filtered.map((u) => [
-      divBox(cellStrong(u.username), cardSub(u.email || "—")),
-      `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
-      cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
-      divBox(cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
-        (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
-      ),
-      divStyled("display:flex;flex-wrap:wrap;gap:4px", ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null),
-      pageActions(
-        btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)),
-        btnSm("Sessions", () => _openIamUserSessionsModal(u)),
-        btnSm("Reset PW/MFA", async () => {
-          try {
-            const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
-            toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
-            onReload();
-          } catch (e) { toast(e.message, "err"); }
-        }),
-        btnSm(u.enabled ? "Disable" : "Enable", async () => {
-          try {
-            await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled });
-            toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok");
-            onReload();
-          } catch (e) { toast(e.message, "err"); }
-        }, `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`),
-      ),
-    ])) : cardSub("No matching Keycloak users found."));
+    usersTableSlot.appendChild(filtered.length ? buildTable(
+      ["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"],
+      filtered.map((u) => _buildIamUserRow(u, cachedGroups, onReload)),
+    ) : cardSub("No matching Keycloak users found."));
   }
   grpFilter.addEventListener("change", renderUsersTable);
   mfaFilter.addEventListener("change", renderUsersTable);

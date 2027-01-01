@@ -182,18 +182,7 @@ function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor
   });
 }
 
-function _renderTopologyProjectVpcMap(slot, peerings, pal) {
-  if (!state.resources.length) {
-    slot.appendChild(cardBox(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: "No planned IaaS VPCs or VMs in this project yet" }),
-      el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to model Kube-OVN project isolation alongside the live cluster map above." }),
-      btn("+ Create Private VPC", () => openCreateView("network"), "btn btn-primary"),
-    )));
-    return;
-  }
-  const vpcs = state.resources.filter((r) => r.kind === "network");
-  const edgeNodes = state.resources.filter((r) => ["loadbalancer", "public_ip", "firewall"].includes(r.kind));
-  const workloads = state.resources.filter((r) => !["network", "loadbalancer", "public_ip", "firewall"].includes(r.kind));
+function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
   const colW = 210;
   const maxTier = Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3);
   const svgW = Math.max(760, maxTier * (colW + 24) + 60);
@@ -220,9 +209,24 @@ function _renderTopologyProjectVpcMap(slot, peerings, pal) {
     posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
   }
   _placeTopologyProjectRow(svg, workloads, wlY + 28, { colW, svgW, fill: pal.fillCard, borderColor: pal.strokeMuted, pal, posMap });
-
   const defaultVpcPos = vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc;
   _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos, wlY, pal });
+  return svg;
+}
+
+function _renderTopologyProjectVpcMap(slot, peerings, pal) {
+  if (!state.resources.length) {
+    slot.appendChild(cardBox(el("div", { class: "empty-state" },
+      el("div", { class: "empty-title", text: "No planned IaaS VPCs or VMs in this project yet" }),
+      el("div", { class: "empty-desc", text: "Create a Private VPC and a VM, Managed PostgreSQL cluster, or Kubernetes cluster to model Kube-OVN project isolation alongside the live cluster map above." }),
+      btn("+ Create Private VPC", () => openCreateView("network"), "btn btn-primary"),
+    )));
+    return;
+  }
+  const vpcs = state.resources.filter((r) => r.kind === "network");
+  const edgeNodes = state.resources.filter((r) => ["loadbalancer", "public_ip", "firewall"].includes(r.kind));
+  const workloads = state.resources.filter((r) => !["network", "loadbalancer", "public_ip", "firewall"].includes(r.kind));
+  const svg = _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal);
   slot.appendChild(cardBox(
     cardHeader(`Live Project Network Graph (${state.org}/${state.project})`, null, cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`)),
     el("div", { class: "topo-wrap" }, svg),

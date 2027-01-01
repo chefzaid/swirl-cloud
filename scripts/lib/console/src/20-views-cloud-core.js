@@ -668,6 +668,28 @@ function _buildCreatePostgresControls(row2) {
   return { extra, buildSpec };
 }
 
+function _buildCreateLoadBalancerControls(row2) {
+  const lbModeSel = selBox(optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
+  if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
+  const lbHostIn = textInput("app.example.eu (for L7 HTTPS TLS)");
+  const lbStickyCb = checkInput();
+  const lbDualCb = checkInput(true);
+  row2.appendChild(formField("Load Balancer Mode", lbModeSel));
+  row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
+  const extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+    checkRow(lbStickyCb, "Enable sticky session cookies"),
+    checkRow(lbDualCb, "Prefer Dual-Stack (IPv4 + IPv6)"),
+  );
+  const buildSpec = () => {
+    const s = { mode: lbModeSel.value };
+    if (lbHostIn.value.trim()) s.hostname = lbHostIn.value.trim();
+    if (lbStickyCb.checked) s.stickySessions = true;
+    if (lbDualCb.checked) s.dualStack = true;
+    return s;
+  };
+  return { extra, buildSpec };
+}
+
 function _buildCreateKindControls(kind) {
   const row2 = formRow();
   let extra = null;
@@ -684,24 +706,7 @@ function _buildCreateKindControls(kind) {
       return s;
     };
   } else if (kind === "loadbalancer") {
-    const lbModeSel = selBox(optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
-    if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
-    const lbHostIn = textInput("app.example.eu (for L7 HTTPS TLS)");
-    const lbStickyCb = checkInput();
-    const lbDualCb = checkInput(true);
-    row2.appendChild(formField("Load Balancer Mode", lbModeSel));
-    row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
-    extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
-      checkRow(lbStickyCb, "Enable sticky session cookies"),
-      checkRow(lbDualCb, "Prefer Dual-Stack (IPv4 + IPv6)"),
-    );
-    buildSpec = () => {
-      const s = { mode: lbModeSel.value };
-      if (lbHostIn.value.trim()) s.hostname = lbHostIn.value.trim();
-      if (lbStickyCb.checked) s.stickySessions = true;
-      if (lbDualCb.checked) s.dualStack = true;
-      return s;
-    };
+    ({ extra, buildSpec } = _buildCreateLoadBalancerControls(row2));
   } else if (kind === "vm") {
     ({ extra, buildSpec } = _buildCreateVmControls(row2));
   } else if (kind === "postgres") {
@@ -807,6 +812,16 @@ function _buildLiveWorkloadRow(r) {
   ];
 }
 
+function _buildLiveWorkloadsQuotaStrip(quotas) {
+  if (!quotas.length) return null;
+  return divStyled("display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px", ...quotas.map((q) => {
+    const usedPods = (q.used && q.used.pods) || "0";
+    const hardPods = (q.hard && q.hard.pods) || "∞";
+    const pct = Number(hardPods) > 0 ? Math.round((Number(usedPods) / Number(hardPods)) * 100) : 0;
+    return cellPill(`${q.namespace}: ${usedPods}/${hardPods} pods (${pct}%)`, pct >= 85 ? "warn" : "muted", true);
+  }));
+}
+
 function _renderLiveWorkloadsCard(liveResSlot) {
   if (!(state.me && state.me.live_k8s)) return;
   liveResSlot.appendChild(cardMb(cardSub("Loading live Kubernetes workloads & namespace quotas…")));
@@ -819,7 +834,6 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     const deps = wl.deployments || [];
     const stsList = wl.statefulSets || wl.statefulsets || [];
     const dsList = wl.daemonSets || wl.daemonsets || [];
-    const quotas = (qt && qt.quotas) || [];
     const rowsAll = [
       ...deps.map((d) => ({ kind: "Deployment", namespace: d.namespace, name: d.name, ready: d.readyReplicas, desired: d.replicas, canRestart: d.canRestart, images: d.images || [] })),
       ...stsList.map((s) => ({ kind: "StatefulSet", namespace: s.namespace, name: s.name, ready: s.readyReplicas, desired: s.replicas, canRestart: false, images: s.images || [] })),
@@ -840,18 +854,11 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     qLive.addEventListener("input", paintLiveWorkloads);
     paintLiveWorkloads();
 
-    const quotaStrip = quotas.length ? divStyled("display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px", ...quotas.map((q) => {
-      const usedPods = (q.used && q.used.pods) || "0";
-      const hardPods = (q.hard && q.hard.pods) || "∞";
-      const pct = Number(hardPods) > 0 ? Math.round((Number(usedPods) / Number(hardPods)) * 100) : 0;
-      return cellPill(`${q.namespace}: ${usedPods}/${hardPods} pods (${pct}%)`, pct >= 85 ? "warn" : "muted", true);
-    })) : null;
-
     liveResSlot.appendChild(cardMb(cardHeader(
       `Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`,
       "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.",
       pageActions(nsSel, qLive, btnSm("Export CSV", () => downloadCsv("swirl-live-workloads.csv", ["Namespace", "Kind", "Name", "Ready", "Desired", "Image"], rowsAll.map((r) => [r.namespace, r.kind, r.name, r.ready, r.desired, r.images[0] || ""]))), btnSm("Open Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary")),
-    ), quotaStrip, tblHost));
+    ), _buildLiveWorkloadsQuotaStrip((qt && qt.quotas) || []), tblHost));
   }).catch(() => {});
 }
 
