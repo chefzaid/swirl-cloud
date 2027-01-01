@@ -889,6 +889,13 @@ function grid2(...children) {
   return el("div", { class: "grid-2" }, ...children);
 }
 
+function textInput(placeholder = "", value = "", extra = null) {
+  const attrs = { type: "text" };
+  if (placeholder) attrs.placeholder = placeholder;
+  if (value !== "" && value !== undefined && value !== null) attrs.value = value;
+  return el("input", extra ? Object.assign(attrs, extra) : attrs);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

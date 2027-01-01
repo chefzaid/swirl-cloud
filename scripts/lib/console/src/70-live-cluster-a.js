@@ -1452,12 +1452,12 @@ async function renderLiveTabRouting(slot, ctx) {
 }
 
 function _openAlertSilenceModal(presetAlert) {
-  const nameIn = el("input", { type: "text", value: (presetAlert && presetAlert.alertname) || "", placeholder: "e.g. HostMaintenanceServiceFailed" });
-  const nsIn = el("input", { type: "text", value: (presetAlert && presetAlert.namespace) || "", placeholder: "Optional namespace (blank = all)" });
+  const nameIn = textInput("e.g. HostMaintenanceServiceFailed", (presetAlert && presetAlert.alertname) || "");
+  const nsIn = textInput("Optional namespace (blank = all)", (presetAlert && presetAlert.namespace) || "");
   const durSel = el("select", null,
     optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"),
   );
-  const cmtIn = el("input", { type: "text", placeholder: "Maintenance window / investigation ticket reference" });
+  const cmtIn = textInput("Maintenance window / investigation ticket reference");
   const errSlot = el("div");
   openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", el("div", null,
     errSlot,

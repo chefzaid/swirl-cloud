@@ -1167,10 +1167,10 @@ function renderTopbarMeta() {
 
 /* ---------- Project Directory Modal ---------- */
 function openNewProjectModal() {
-  const orgIn = el("input", { type: "text", value: state.org, placeholder: "e.g. acme" });
-  const projIn = el("input", { type: "text", placeholder: "e.g. payments" });
-  const nameIn = el("input", { type: "text", placeholder: "Display name (optional)" });
-  const descIn = el("input", { type: "text", placeholder: "Short description" });
+  const orgIn = textInput("e.g. acme", state.org);
+  const projIn = textInput("e.g. payments");
+  const nameIn = textInput("Display name (optional)");
+  const descIn = textInput("Short description");
   const envSel = el("select", null,
     ...["dev", "int", "uat", "prod"].map((e) => optEl(e, e)),
   );
@@ -1527,7 +1527,7 @@ async function doLifecycle(res, action, errSlot) {
 }
 
 function openConfirmDeleteModal(res) {
-  const input = el("input", { type: "text", placeholder: res.name });
+  const input = textInput(res.name);
   const errSlot = el("div");
   const confirmBtn = el("button", {
     class: "btn btn-danger",
@@ -1589,7 +1589,7 @@ function openRebuildModal(res) {
   const sel = el("select", null,
     ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)),
   );
-  const sshIn = el("input", { type: "text", placeholder: "Optional new SSH public key (ssh-ed25519 ...)" });
+  const sshIn = textInput("Optional new SSH public key (ssh-ed25519 ...)");
   const errSlot = el("div");
   openModal(`Rebuild VM ${res.name}`, el("div", null,
     errSlot,
@@ -1738,7 +1738,7 @@ function openPgUpgradeModal(res) {
 }
 
 function openPgForkModal(res) {
-  const nameIn = el("input", { type: "text", value: `${res.name}-fork` });
+  const nameIn = textInput("", `${res.name}-fork`);
   const errSlot = el("div");
   openModal(`Instant CoW PostgreSQL Fork — ${res.name}`, el("div", null,
     errSlot,
@@ -1801,7 +1801,7 @@ function _renderK8sNodePoolsTable(tblSlot, res, items, errSlot, onReload) {
 async function openK8sNodePoolsModal(res) {
   const body = el("div", { text: "Loading worker node pools…" });
   const errSlot = el("div");
-  const pNameIn = el("input", { type: "text", value: "workers-app", placeholder: "pool-name" });
+  const pNameIn = textInput("pool-name", "workers-app");
   const pSizeSel = el("select", null,
     ...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
   );
@@ -1843,7 +1843,7 @@ async function openK8sNodePoolsModal(res) {
 
 function openK8sUpgradeModal(res) {
   const curVer = String((res.spec && res.spec.version) || "v1.30.2");
-  const verIn = el("input", { type: "text", value: curVer, placeholder: "e.g. v1.31.0 (+1 minor max skew)" });
+  const verIn = textInput("e.g. v1.31.0 (+1 minor max skew)", curVer);
   const errSlot = el("div");
   openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, el("div", null,
     errSlot,
@@ -1866,9 +1866,9 @@ function openK8sUpgradeModal(res) {
 }
 
 function openPitrModal(res) {
-  const nameIn = el("input", { type: "text", value: `${res.name}-pitr` });
+  const nameIn = textInput("", `${res.name}-pitr`);
   const fmtAgo = (mins) => new Date(Date.now() - mins * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
-  const timeIn = el("input", { type: "text", value: fmtAgo(5) });
+  const timeIn = textInput("", fmtAgo(5));
   const sliderLbl = monoSpan("5 min ago", "color:var(--primary-ink)");
   const slider = el("input", { type: "range", min: "1", max: "1440", value: "5" });
   slider.addEventListener("input", () => {
@@ -1914,7 +1914,7 @@ function openPitrModal(res) {
 }
 
 function openCreateSnapshotModal(res) {
-  const nameIn = el("input", { type: "text", value: `${res.name}-snap-${new Date().toISOString().slice(0, 10)}` });
+  const nameIn = textInput("", `${res.name}-snap-${new Date().toISOString().slice(0, 10)}`);
   const daysIn = el("input", { type: "number", value: "14" });
   const errSlot = el("div");
   openModal(`Create Snapshot — ${res.name}`, el("div", null,

@@ -299,7 +299,7 @@ function _renderFirewallRuleList(targetEl, arr) {
     pStart.addEventListener("input", () => { rule.port = Number(pStart.value) || 1; });
     const pEnd = el("input", { type: "number", value: String(rule.end_port || rule.port), min: "1", max: "65535", placeholder: "End port" });
     pEnd.addEventListener("input", () => { rule.end_port = Number(pEnd.value) || rule.port; });
-    const cidrIn = el("input", { type: "text", value: rule.cidr, placeholder: "CIDR (e.g. 10.0.0.0/8)" });
+    const cidrIn = textInput("CIDR (e.g. 10.0.0.0/8)", rule.cidr);
     cidrIn.addEventListener("input", () => { rule.cidr = cidrIn.value.trim(); });
     targetEl.appendChild(el("div", { class: "rule-row" },
       protoSel, pStart, pEnd, cidrIn,
@@ -343,11 +343,11 @@ function _buildFirewallFormFields() {
   const vpcs = state.resources.filter((r) => r.kind === "network");
   const vms = state.resources.filter((r) => r.kind === "vm");
   return {
-    nameIn: el("input", { type: "text", value: "web-ingress-sg" }),
+    nameIn: textInput("", "web-ingress-sg"),
     targetTypeSel: el("select", null, optEl("network", "Private VPC (network)"), optEl("vm", "Single Virtual Machine (vm)"), optEl("tag", "Label Tag (key=value)")),
-    targetValIn: el("input", { type: "text", value: (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core", placeholder: "Resource ID or env=prod" }),
+    targetValIn: textInput("Resource ID or env=prod", (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core"),
     allowWorldCb: el("input", { type: "checkbox" }),
-    justIn: el("input", { type: "text", placeholder: "Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)" }),
+    justIn: textInput("Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)"),
     allowSmtpCb: el("input", { type: "checkbox" }),
   };
 }
@@ -404,12 +404,12 @@ function renderVpn(container) {
   container.appendChild(pageHeader(t("navVpn"), t("vpnDesc"), "vpn", []));
   const firstVpc = state.resources.find((r) => r.kind === "network");
   const defaultCidr = (firstVpc && firstVpc.spec && firstVpc.spec.cidr) || "10.42.0.0/24";
-  const nameIn = el("input", { type: "text", value: "hq-office" });
-  const projCidrIn = el("input", { type: "text", value: defaultCidr });
-  const remoteCidrsIn = el("input", { type: "text", value: "192.168.10.0/24, 192.168.20.0/24" });
-  const tunnelCidrIn = el("input", { type: "text", value: "169.254.250.0/30" });
-  const endpointIn = el("input", { type: "text", value: "vpn.office.example:51820" });
-  const peerKeyIn = el("input", { type: "text", placeholder: "44-char base64 X25519 peer public key" });
+  const nameIn = textInput("", "hq-office");
+  const projCidrIn = textInput("", defaultCidr);
+  const remoteCidrsIn = textInput("", "192.168.10.0/24, 192.168.20.0/24");
+  const tunnelCidrIn = textInput("", "169.254.250.0/30");
+  const endpointIn = textInput("", "vpn.office.example:51820");
+  const peerKeyIn = textInput("44-char base64 X25519 peer public key");
   const listenPortIn = el("input", { type: "number", value: "51820" });
   const mtuIn = el("input", { type: "number", value: "1420" });
   const [errSlot, outSlot] = [el("div"), el("div")];
@@ -457,7 +457,7 @@ function _renderS3KeysTable(keysTblSlot, rows) {
 
 function _renderS3KeysCard(buckets, keys) {
   const [secretBanner, keyErr, keysTblSlot] = [el("div"), el("div"), el("div")];
-  const bNameIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets`, placeholder: "bucket-name" });
+  const bNameIn = textInput("bucket-name", (buckets[0] && buckets[0].name) || `${state.project}-assets`);
   const permSel = el("select", null, optEl("read-write", "read-write"), optEl("read-only", "read-only"));
   const keysCard = cardBox(
     cardHeader(`Project-Scoped S3 Access Keys (${keys.length})`, null, cellPill(`${buckets.length} Active S3 Buckets`)),
@@ -487,7 +487,7 @@ function _renderS3KeysCard(buckets, keys) {
 
 function _renderS3PolicyAndWormCards(buckets) {
   const defaultBucket = (buckets[0] && buckets[0].name) || `${state.project}-assets`;
-  const polBucketIn = el("input", { type: "text", value: defaultBucket });
+  const polBucketIn = textInput("", defaultBucket);
   const pubReadCb = el("input", { type: "checkbox" });
   const expireDaysIn = el("input", { type: "number", value: "90" });
   const polOut = el("div");
@@ -510,7 +510,7 @@ function _renderS3PolicyAndWormCards(buckets) {
     polOut,
   );
 
-  const wBktIn = el("input", { type: "text", value: `${state.org}-worm-backups` });
+  const wBktIn = textInput("", `${state.org}-worm-backups`);
   const wDaysIn = el("input", { type: "number", value: "35", min: "30" });
   const wLegalCb = el("input", { type: "checkbox" });
   wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
@@ -562,10 +562,10 @@ async function _openDrainManifestsModal(d) {
 }
 
 function _renderTelemetryDrainsCard(drains) {
-  const dNameIn = el("input", { type: "text", value: "siem-logs" });
+  const dNameIn = textInput("", "siem-logs");
   const dTypeSel = el("select", null, ...["otlp-http", "syslog-tls", "loki", "http-json"].map((x) => optEl(x, x)));
-  const dUrlIn = el("input", { type: "text", value: "https://siem.example.eu/v1/logs" });
-  const dAllowIn = el("input", { type: "text", value: "siem.example.eu" });
+  const dUrlIn = textInput("", "https://siem.example.eu/v1/logs");
+  const dAllowIn = textInput("", "siem.example.eu");
   const dErr = el("div");
   return cardBox(
     cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")),
@@ -590,11 +590,11 @@ function _renderTelemetryDrainsCard(drains) {
 }
 
 function _renderS3PresignCard(buckets) {
-  const psBktIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets` });
-  const psKeyIn = el("input", { type: "text", value: "exports/report-2026.csv" });
+  const psBktIn = textInput("", (buckets[0] && buckets[0].name) || `${state.project}-assets`);
+  const psKeyIn = textInput("", "exports/report-2026.csv");
   const psMethSel = el("select", null, optEl("GET", "GET (download)"), optEl("PUT", "PUT (upload)"));
   const psExpIn = el("input", { type: "number", value: "900", min: "60", max: "604800" });
-  const psAkIn = el("input", { type: "text", placeholder: "SWIRL... access key ID" });
+  const psAkIn = textInput("SWIRL... access key ID");
   const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
   const psOut = el("div");
   return cardBox(
@@ -641,7 +641,7 @@ function _renderTenantAlertsCard() {
 }
 
 function _renderSharedRwxCard() {
-  const rwxNameIn = el("input", { type: "text", value: `${state.project}-shared-media`, placeholder: "shared-media" });
+  const rwxNameIn = textInput("shared-media", `${state.project}-shared-media`);
   const rwxSizeIn = el("input", { type: "number", value: "25", min: "5", max: "2000" });
   const rwxScSel = el("select", null,
     optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"),
@@ -737,10 +737,10 @@ function renderVmwareMigration(container) {
     "ad-dc-01,Windows Server 2022,4,16384,120,efi,corp-vlan,true,false",
     "legacy-san-db,RHEL 9,8,32768,100;500,efi,db-vlan,false,true",
   ].join("\n");
-  const nsIn = el("input", { type: "text", value: `tenant-${state.org}-${state.project}` });
-  const vcUrlIn = el("input", { type: "text", placeholder: "https://vcenter.corp.example (optional for CDI VDDK)" });
-  const vcSecIn = el("input", { type: "text", placeholder: "vcenter-creds (optional Secret ref)" });
-  const vcThumbIn = el("input", { type: "text", placeholder: "AA:BB:CC:... (optional SHA-1 thumbprint)" });
+  const nsIn = textInput("", `tenant-${state.org}-${state.project}`);
+  const vcUrlIn = textInput("https://vcenter.corp.example (optional for CDI VDDK)");
+  const vcSecIn = textInput("vcenter-creds (optional Secret ref)");
+  const vcThumbIn = textInput("AA:BB:CC:... (optional SHA-1 thumbprint)");
   const [errSlot, outSlot] = [el("div"), el("div")];
   async function runPlan(applyLive) {
     errSlot.textContent = "";
@@ -1012,10 +1012,10 @@ async function _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vEr
 }
 
 function _renderLiveVaultKvCard(slot, envVal, appVal) {
-  const vAppIn = el("input", { type: "text", value: appVal || state.project || "shop", placeholder: "app slug (e.g. shop)" });
+  const vAppIn = textInput("app slug (e.g. shop)", appVal || state.project || "shop");
   const vEnvSel = el("select", null, ...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null })));
-  const vSubIn = el("input", { type: "text", value: "app", placeholder: "subpath (default: app)" });
-  const vKeyIn = el("input", { type: "text", placeholder: "SECRET_KEY_NAME" });
+  const vSubIn = textInput("subpath (default: app)", "app");
+  const vKeyIn = textInput("SECRET_KEY_NAME");
   const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
   const vErr = el("div");
   const vMetaSlot = cardSub("Click Load Vault Metadata to inspect current version & managed key names (values are never readable).", "margin:8px 0");
@@ -1204,10 +1204,10 @@ function _buildHierarchicalConfigTable(cfg, onChanged) {
 function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, onChanged) {
   const cErr = el("div");
   const scopeSel = el("select", null, optEl("project", "project (all envs)"), el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }), optEl("application", "application (overrides env)"));
-  const envIn = el("input", { type: "text", value: envVal, placeholder: "int / uat / prod" });
-  const appIn = el("input", { type: "text", value: appVal, placeholder: "app name (for application scope)" });
-  const keyIn = el("input", { type: "text", placeholder: "UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)" });
-  const valIn = el("input", { type: "text", placeholder: "Value (auto-masked if secret)" });
+  const envIn = textInput("int / uat / prod", envVal);
+  const appIn = textInput("app name (for application scope)", appVal);
+  const keyIn = textInput("UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)");
+  const valIn = textInput("Value (auto-masked if secret)");
   const secCb = el("input", { type: "checkbox" });
   const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
   slot.appendChild(cardBox(
@@ -1304,8 +1304,8 @@ function _buildWebhookRowActions(w, onChanged) {
 
 function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
   const wErr = el("div");
-  const wNameIn = el("input", { type: "text", value: "chat-deploys" });
-  const wUrlIn = el("input", { type: "text", value: "https://hooks.example.eu/swirl-deploys" });
+  const wNameIn = textInput("", "chat-deploys");
+  const wUrlIn = textInput("", "https://hooks.example.eu/swirl-deploys");
   const wSecIn = el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" });
   const items = wh.items || [];
   slot.appendChild(cardBox(
@@ -1423,8 +1423,8 @@ function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
 function _renderSupportAccessCard(slot, supRes) {
   const grants = supRes.items || [];
   const sErr = el("div");
-  const engIn = el("input", { type: "text", placeholder: "engineer@support.example.eu" });
-  const tktIn = el("input", { type: "text", value: "ZAM-2026-1042" });
+  const engIn = textInput("engineer@support.example.eu");
+  const tktIn = textInput("", "ZAM-2026-1042");
   const scopeSel = el("select", null, ...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s)));
   const ttlIn = el("input", { type: "number", value: "120", min: "15", max: "480" });
   const supBase = `/orgs/${encodeURIComponent(state.org)}/support-access`;
@@ -1459,8 +1459,8 @@ function _renderHyokKmsCard(slot, hyokRes) {
   const liveVk = hyokRes.live_vault_key;
   const hErr = el("div");
   const provSel = el("select", null, ...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })));
-  const kmsUrlIn = el("input", { type: "text", value: (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit" });
-  const keyRefIn = el("input", { type: "text", value: (bind && bind.key_ref) || `kek-${state.org}-prod` });
+  const kmsUrlIn = textInput("", (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit");
+  const keyRefIn = textInput("", (bind && bind.key_ref) || `kek-${state.org}-prod`);
   const hyokBase = `/orgs/${encodeURIComponent(state.org)}/hyok`;
   const vkBanner = liveVk && liveVk.available && liveVk.exists
     ? el("div", {
@@ -1547,7 +1547,7 @@ function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
 
 function _renderAuditorTokensAndQaCard(slot, orgBase) {
   const audTokSlot = cardSub(t("loading"));
-  const aLblIn = el("input", { type: "text", placeholder: "e.g. ISO 27001 Stage-2 Audit (2026)" });
+  const aLblIn = textInput("e.g. ISO 27001 Stage-2 Audit (2026)");
   const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
   const aTtlIn = el("input", { type: "number", value: "14", min: "1", max: "30" });
   const aErr = el("div");
@@ -1598,7 +1598,7 @@ function _renderAuditorRoomCards(slot) {
 }
 
 function _openJmlLiveOffboardModal(target, jmlOut) {
-  const confIn = el("input", { type: "text", placeholder: target });
+  const confIn = textInput(target);
   openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
     callout(`This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.`, "err", "margin-bottom:10px"),
     formField(`Type ${target} to confirm`, confIn),
@@ -1622,10 +1622,10 @@ function _renderJmlLifecycleCard(slot) {
     optEl("mover", "Mover (Minimal group diff on role change)"),
     optEl("leaver", "Leaver (Offboard, revoke keys & transfer ownership)"),
   );
-  const jmlEmailIn = el("input", { type: "text", value: "claire.martin@example.eu" });
+  const jmlEmailIn = textInput("", "claire.martin@example.eu");
   const jmlRoleSel = el("select", null, ...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
   const jmlNewRoleSel = el("select", null, ...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
-  const jmlSuccIn = el("input", { type: "text", value: "lead@example.eu", placeholder: "Successor email (required for Leaver)" });
+  const jmlSuccIn = textInput("Successor email (required for Leaver)", "lead@example.eu");
   const jmlOut = el("div");
   slot.appendChild(cardBox(
     cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
@@ -1719,8 +1719,8 @@ async function renderSecurityTrust(container) {
 
 /* ---------- Dev Workspaces, Gateway Edge Rules & Scheduled CronJobs Studio ---------- */
 function _renderDevTabWorkspaces(container, errSlot, outSlot) {
-  const devIn = el("input", { type: "text", value: ((state.me && state.me.actor) || "dev").split("@")[0].replace(/[^a-z0-9-]/gi, "-").toLowerCase() });
-  const repoIn = el("input", { type: "text", value: "https://git.example.eu/acme/storefront.git" });
+  const devIn = textInput("", ((state.me && state.me.actor) || "dev").split("@")[0].replace(/[^a-z0-9-]/gi, "-").toLowerCase());
+  const repoIn = textInput("", "https://git.example.eu/acme/storefront.git");
   const sizeSel = el("select", null,
     optEl("small", "small (2 vCPU / 4 GiB / 20 GiB)"),
     el("option", { value: "medium", text: "medium (4 vCPU / 8 GiB / 50 GiB)", selected: "selected" }),
@@ -1792,10 +1792,10 @@ function _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns, onApplied 
 }
 
 function _renderDevTabEdge(container, errSlot, outSlot) {
-  const appIn = el("input", { type: "text", value: `${state.project}-web` });
+  const appIn = textInput("", `${state.project}-web`);
   const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => optEl(x, x)));
   const nsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
-  const ipIn = el("input", { type: "text", value: "198.51.100.0/24", placeholder: "Optional CIDRs (comma-separated)" });
+  const ipIn = textInput("Optional CIDRs (comma-separated)", "198.51.100.0/24");
   const avgIn = el("input", { type: "number", value: "100" });
   const burstIn = el("input", { type: "number", value: "200" });
   const staffCb = el("input", { type: "checkbox" });
@@ -1832,9 +1832,9 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
 
 function _renderDevTabClones(container, errSlot, outSlot) {
   const srcSel = el("select", null, ...["uat", "int", "prod"].map((x) => optEl(x, x)));
-  const cnameIn = el("input", { type: "text", value: "mr-42" });
+  const cnameIn = textInput("", "mr-42");
   const ttlIn = el("input", { type: "number", value: "7", min: "1", max: "30" });
-  const anonIn = el("input", { type: "text", placeholder: "Required if cloning from prod (e.g. sql/anonymize-pii.sql)" });
+  const anonIn = textInput("Required if cloning from prod (e.g. sql/anonymize-pii.sql)");
   container.appendChild(cardBox(
     cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")),
     errSlot,
@@ -1859,8 +1859,8 @@ function _renderDevTabClones(container, errSlot, outSlot) {
 }
 
 function _buildDevJitGrantCard(onGrant) {
-  const granteeIn = el("input", { type: "text", placeholder: "developer@example.eu (must differ from approver)" });
-  const reasonIn = el("input", { type: "text", value: "Investigate prod latency spike (INC-402)" });
+  const granteeIn = textInput("developer@example.eu (must differ from approver)");
+  const reasonIn = textInput("", "Investigate prod latency spike (INC-402)");
   const jitTtlIn = el("input", { type: "number", value: "60", min: "5", max: "240" });
   const jitOut = el("div");
   return cardBox(
@@ -1882,7 +1882,7 @@ function _buildDevJitGrantCard(onGrant) {
 function _renderDevTabExec(container, errSlot, outSlot) {
   const actSel = el("select", null, ...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
   const envSel = el("select", null, ...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
-  const tgtIn = el("input", { type: "text", value: `${state.project}-web` });
+  const tgtIn = textInput("", `${state.project}-web`);
   const [dbCb, persCb] = [el("input", { type: "checkbox" }), el("input", { type: "checkbox" })];
   let lastJitGrant = null;
   container.appendChild(_buildDevJitGrantCard((grant) => { lastJitGrant = grant; }));
@@ -2008,7 +2008,7 @@ function _renderDevTabApiExplorer(container) {
 }
 
 function _renderDevTabRunners(container, errSlot, outSlot) {
-  const lblIn = el("input", { type: "text", value: "swirl-2x8-arm64" });
+  const lblIn = textInput("", "swirl-2x8-arm64");
   const runners = state.resources.filter((r) => r.kind === "runner");
   container.appendChild(cardBox(
     cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, pageActions(
@@ -2096,13 +2096,13 @@ async function _loadLiveManagedCronJobs(nsVal, liveJobsSlot, onRefresh) {
 }
 
 function _renderDevTabJobs(container, errSlot, outSlot) {
-  const jAppIn = el("input", { type: "text", value: `${state.project}-web` });
+  const jAppIn = textInput("", `${state.project}-web`);
   const jNsSel = el("select", null, ...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
-  const jNameIn = el("input", { type: "text", value: "nightly-cleanup" });
-  const jSchedIn = el("input", { type: "text", value: "0 3 * * *" });
-  const jTzIn = el("input", { type: "text", value: "Europe/Paris" });
-  const jImgIn = el("input", { type: "text", value: "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000" });
-  const jCmdIn = el("input", { type: "text", value: "/bin/sh -c 'echo nightly maintenance'" });
+  const jNameIn = textInput("", "nightly-cleanup");
+  const jSchedIn = textInput("", "0 3 * * *");
+  const jTzIn = textInput("", "Europe/Paris");
+  const jImgIn = textInput("", "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000");
+  const jCmdIn = textInput("", "/bin/sh -c 'echo nightly maintenance'");
   const isLive = Boolean(state.me && state.me.live_k8s);
   const liveJobsSlot = el("div");
   const loadManagedCronJobs = () => {
@@ -2237,12 +2237,12 @@ function renderPartnerStudio(container) {
   container.appendChild(pageHeader(t("navPartner"), t("partnerDesc"), "overview", []));
 
   // 1. White-Label Partner Branding & WCAG AA Validator
-  const bNameIn = el("input", { type: "text", value: "Nordic Sovereign Cloud" });
-  const slugIn = el("input", { type: "text", value: "nordic-cloud" });
-  const domIn = el("input", { type: "text", value: "cloud.nordic.example" });
-  const emailIn = el("input", { type: "text", value: "noc@nordic.example" });
-  const primIn = el("input", { type: "text", value: "#1B4332" });
-  const accIn = el("input", { type: "text", value: "#6A33A6" });
+  const bNameIn = textInput("", "Nordic Sovereign Cloud");
+  const slugIn = textInput("", "nordic-cloud");
+  const domIn = textInput("", "cloud.nordic.example");
+  const emailIn = textInput("", "noc@nordic.example");
+  const primIn = textInput("", "#1B4332");
+  const accIn = textInput("", "#6A33A6");
   const marginIn = el("input", { type: "number", value: "25", min: "0", max: "80" });
   const bErr = el("div");
   const bOut = el("div");

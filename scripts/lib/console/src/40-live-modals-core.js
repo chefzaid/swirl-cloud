@@ -176,10 +176,10 @@ function openLivePodDetailModal(pod) {
 }
 
 function _openIamInviteModal(cachedGroups, onDone) {
-  const uIn = el("input", { type: "text", placeholder: "e.g. jane.doe" });
+  const uIn = textInput("e.g. jane.doe");
   const eIn = el("input", { type: "email", placeholder: "jane.doe@example.eu" });
-  const fnIn = el("input", { type: "text", placeholder: "Jane" });
-  const lnIn = el("input", { type: "text", placeholder: "Doe" });
+  const fnIn = textInput("Jane");
+  const lnIn = textInput("Doe");
   const totpCb = el("input", { type: "checkbox", checked: "checked" });
   const mailCb = el("input", { type: "checkbox", checked: "checked" });
   const gChecks = cachedGroups.map((g) => {
@@ -440,8 +440,8 @@ function openLivePodExecModal(pod) {
   const isProd = pod.namespace === "apps" || pod.namespace === "corp";
   const containers = pod.containers && pod.containers.length ? pod.containers : [""];
   const cSel = el("select", { style: "max-width:180px" }, ...containers.map((c) => optEl(c, c || "default")));
-  const cmdIn = el("input", { type: "text", value: "id && uname -a", placeholder: "Diagnostic shell command (<=15s)" });
-  const jitIn = el("input", { type: "text", placeholder: "Required for prod (apps/corp): JIT Grant ID from Dev Studio" });
+  const cmdIn = textInput("Diagnostic shell command (<=15s)", "id && uname -a");
+  const jitIn = textInput("Required for prod (apps/corp): JIT Grant ID from Dev Studio");
   const outPre = codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto");
   const metaSlot = cardSub(isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events.", "margin-bottom:8px");
   const runBtn = btnSm("Run Audited Command", async () => {

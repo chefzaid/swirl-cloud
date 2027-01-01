@@ -647,7 +647,7 @@ function _buildCreateVmControls(row2) {
 function _buildCreatePostgresControls(row2) {
   const pgVerSel = el("select", null, optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
   const pgMaintSel = el("select", null, optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
-  const pitrIn = el("input", { type: "text", placeholder: "s3://backups/my-db (enables minute-level WAL PITR)" });
+  const pitrIn = textInput("s3://backups/my-db (enables minute-level WAL PITR)");
   const pgPoolCb = el("input", { type: "checkbox", checked: true });
   const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, el("input", { type: "checkbox", checked: ext === "pg_stat_statements" })]));
   row2.appendChild(formField("PostgreSQL Version", pgVerSel));
@@ -673,8 +673,8 @@ function _buildCreateKindControls(kind) {
   let extra = null;
   let buildSpec = () => ({});
   if (kind === "network") {
-    const cidrIn = el("input", { type: "text", value: "10.60.0.0/24", placeholder: "10.60.0.0/24" });
-    const cidrV6In = el("input", { type: "text", placeholder: "fd00:5312::/64 (optional dual-stack IPv6)" });
+    const cidrIn = textInput("10.60.0.0/24", "10.60.0.0/24");
+    const cidrV6In = textInput("fd00:5312::/64 (optional dual-stack IPv6)");
     row2.appendChild(formField("Private RFC1918 IPv4 CIDR", cidrIn));
     row2.appendChild(formField("Dual-Stack IPv6 CIDR (optional)", cidrV6In));
     buildSpec = () => {
@@ -686,7 +686,7 @@ function _buildCreateKindControls(kind) {
   } else if (kind === "loadbalancer") {
     const lbModeSel = el("select", null, optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
     if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
-    const lbHostIn = el("input", { type: "text", placeholder: "app.example.eu (for L7 HTTPS TLS)" });
+    const lbHostIn = textInput("app.example.eu (for L7 HTTPS TLS)");
     const lbStickyCb = el("input", { type: "checkbox" });
     const lbDualCb = el("input", { type: "checkbox", checked: true });
     row2.appendChild(formField("Load Balancer Mode", lbModeSel));
@@ -748,7 +748,7 @@ function renderCreatePanel(parent) {
 
   const nameIn = el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true });
   const regSel = el("select", null, ...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`)));
-  const tagsIn = el("input", { type: "text", placeholder: "env=dev, team=core (optional)" });
+  const tagsIn = textInput("env=dev, team=core (optional)");
   const formRow1 = formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn));
   const { row2, extra, buildSpec } = _buildCreateKindControls(state.createKind);
 
@@ -1120,7 +1120,7 @@ async function renderSnapshots(container) {
 
 function _openRequestPeeringModal(vpcs) {
   const srcSel = el("select", null, ...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`)));
-  const dstIn = el("input", { type: "text", placeholder: "Target VPC resource ID (net_...)" });
+  const dstIn = textInput("Target VPC resource ID (net_...)");
   const errSlot = el("div");
   openModal("Request VPC Peering", el("div", null,
     errSlot,
@@ -1187,7 +1187,7 @@ async function renderPeerings(container) {
 }
 
 function _openEnrollHostModal() {
-  const nameIn = el("input", { type: "text", placeholder: "hv-eu-west-01" });
+  const nameIn = textInput("hv-eu-west-01");
   const regSel = el("select", null, ...Object.keys(state.regions).map((r) => optEl(r, r)));
   const cpuIn = el("input", { type: "number", value: "32" });
   const memIn = el("input", { type: "number", value: "131072" });
@@ -1883,7 +1883,7 @@ function _renderLiveOfficeHoursTable(ohLiveTableSlot, items, onReload) {
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const liveOhSlot = el("div", { style: "margin-top:14px" });
   const ohNsSel = el("select", null, optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
-  const ohDepIn = el("input", { type: "text", placeholder: "e.g. storefront-web" });
+  const ohDepIn = textInput("e.g. storefront-web");
   const ohRepIn = el("input", { type: "number", value: "1", min: "1", max: "10" });
   const ohLiveErr = el("div");
   const ohLiveTableSlot = el("div");
@@ -1924,10 +1924,10 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
 }
 
 function _renderFinopsOfficeHours(container) {
-  const tzIn = el("input", { type: "text", value: "Europe/Paris" });
+  const tzIn = textInput("", "Europe/Paris");
   const startIn = el("input", { type: "number", value: "8", min: "0", max: "23" });
   const endIn = el("input", { type: "number", value: "19", min: "1", max: "24" });
-  const atIn = el("input", { type: "text", value: "2026-12-13T21:00:00Z" });
+  const atIn = textInput("", "2026-12-13T21:00:00Z");
   const ohErr = el("div");
   const ohOut = el("div");
 

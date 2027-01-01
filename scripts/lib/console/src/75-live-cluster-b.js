@@ -1068,7 +1068,7 @@ async function _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, onL
 function _renderBackupsDbRestoreCard(slot) {
   const dbJobsSlot = cardSub(t("loading"));
   const dbEngSel = el("select", null, optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)"));
-  const dbNameIn = el("input", { type: "text", placeholder: "e.g. keycloak or app_db" });
+  const dbNameIn = textInput("e.g. keycloak or app_db");
   const dbModeSel = el("select", null, optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"));
   const dbErr = el("div");
   const dbChips = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" });

@@ -12,7 +12,7 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
     kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
     kpiCard("Orphaned in Driver", String(orphaned.length), orphaned.length ? orphaned.slice(0, 3).join(", ") : "Zero unowned cluster objects"),
   )));
-  const reasonIn = el("input", { type: "text", value: freeze.reason || "scheduled release freeze", placeholder: "Freeze reason" });
+  const reasonIn = textInput("Freeze reason", freeze.reason || "scheduled release freeze");
   slot.appendChild(cardBox(el("div", { class: "card-header" },
     el("h3", { class: "card-title" }, el("span", { text: "Production Release Freeze" }), statusPill(freeze.frozen ? "frozen" : "open")),
     el("button", {
@@ -74,7 +74,7 @@ async function renderApprovals(container) {
 }
 
 function _openCreateApiKeyModal() {
-  const nameIn = el("input", { type: "text", placeholder: "ci-deploy-key" });
+  const nameIn = textInput("ci-deploy-key");
   const roleSel = el("select", null, ...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
   const expIn = el("input", { type: "number", value: "90" });
   const errSlot = el("div");
@@ -156,8 +156,8 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
 function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   sshSlot.textContent = "";
   const sshErr = el("div");
-  const sshNameIn = el("input", { type: "text", placeholder: "e.g. laptop-ed25519" });
-  const sshPubIn = el("input", { type: "text", placeholder: "ssh-ed25519 AAAA... user@host" });
+  const sshNameIn = textInput("e.g. laptop-ed25519");
+  const sshPubIn = textInput("ssh-ed25519 AAAA... user@host");
   sshSlot.appendChild(cardHeader(`Personal OpenSSH Public Keys (${sshKeys.length})`, null, cellPill("ssh_pwauth: false Enforced on VMs", "ok")));
   sshSlot.appendChild(sshErr);
   sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), fieldEnd(btn("+ Add SSH Key", async () => {
@@ -177,7 +177,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
     }, "btn btn-sm btn-danger"),
   ])) : cardSub("No personal SSH keys registered yet."));
 
-  const caPrinIn = el("input", { type: "text", value: "ubuntu" });
+  const caPrinIn = textInput("", "ubuntu");
   const caTtlIn = el("input", { type: "number", value: "28800", min: "60", max: "28800" });
   const caOut = el("div");
   container.appendChild(cardBox(
@@ -784,12 +784,12 @@ async function renderDocs(container) {
 }
 
 function _openRegisterMarketplacePackageModal(onChanged) {
-  const slugIn = el("input", { type: "text", placeholder: "qdrant-vector" });
-  const nameIn = el("input", { type: "text", placeholder: "Qdrant Vector Engine" });
-  const verIn = el("input", { type: "text", value: "1.13.0" });
-  const srcIn = el("input", { type: "text", placeholder: "oci://ghcr.io/qdrant/charts/qdrant" });
-  const imgIn = el("input", { type: "text", placeholder: "docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>" });
-  const licIn = el("input", { type: "text", value: "Apache-2.0" });
+  const slugIn = textInput("qdrant-vector");
+  const nameIn = textInput("Qdrant Vector Engine");
+  const verIn = textInput("", "1.13.0");
+  const srcIn = textInput("oci://ghcr.io/qdrant/charts/qdrant");
+  const imgIn = textInput("docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>");
+  const licIn = textInput("", "Apache-2.0");
   const pErr = el("div");
   openModal("Register SwirlCatalogPackage", el("div", null,
     pErr,
@@ -859,7 +859,7 @@ function _renderMarketplacePackagesCard(container) {
 function _renderMarketplaceImportCard(container) {
   const wrap = el("div");
   const fmtSel = el("select", null, optEl("compose", "docker-compose.yml"), optEl("procfile", "Heroku / Scalingo Procfile"), optEl("app-json", "Heroku app.json"));
-  const nameIn = el("input", { type: "text", value: "migrated-shop" });
+  const nameIn = textInput("", "migrated-shop");
   const srcIn = el("textarea", { rows: "5" });
   srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
   const out = el("div");
@@ -920,12 +920,12 @@ function _renderContractPreviewResult(previewSlot, appNameIn, res) {
 
 function _renderMarketplaceContractStudio(slot, rtData) {
   const runtimes = rtData.runtimes || {};
-  const appNameIn = el("input", { type: "text", value: "orders-api", placeholder: "my-service" });
-  const repoIn = el("input", { type: "text", value: "https://gitlab.example.com/team/orders-api.git" });
+  const appNameIn = textInput("my-service", "orders-api");
+  const repoIn = textInput("", "https://gitlab.example.com/team/orders-api.git");
   const rtSel = el("select", null, ...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
   const verSel = el("select");
   const portIn = el("input", { type: "number", value: "8080" });
-  const healthIn = el("input", { type: "text", value: "/healthz" });
+  const healthIn = textInput("", "/healthz");
   const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, el("input", { type: "checkbox", checked: a === "postgres" || a === "keycloak-sso" })]));
   function syncRuntimeVersions() {
     const rt = runtimes[rtSel.value] || {};
@@ -1033,7 +1033,7 @@ async function _openPlatformModuleInstallPlanModal(m) {
 
 function _openPlatformModuleUninstallModal(m) {
   const retSel = el("select", null, optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"), optEl("retain-pvc", "retain-pvc (Keep data volumes)"), optEl("purge-immediately", "purge-immediately (Type slug to confirm)"));
-  const confIn = el("input", { type: "text", placeholder: `Confirm ${m.slug} for purge-immediately` });
+  const confIn = textInput(`Confirm ${m.slug} for purge-immediately`);
   const outSlot = el("div", { style: "margin-top:10px" });
   openModal(`Safe Module Uninstall — ${m.name}`, el("div", null, formField("Data Retention Policy", retSel), formField("Confirmation Slug (purge-immediately only)", confIn), outSlot), [
     btnSm("Validate Uninstall Plan", async () => {
@@ -1096,9 +1096,9 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
 }
 
 function _renderMarketplaceDeploymentsCard(slot, depData) {
-  const depAppIn = el("input", { type: "text", value: "orders-api", placeholder: "app-name" });
+  const depAppIn = textInput("app-name", "orders-api");
   const depEnvSel = el("select", null, optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
-  const depShaIn = el("input", { type: "text", value: "a91f4c2", placeholder: "git SHA" });
+  const depShaIn = textInput("git SHA", "a91f4c2");
   const depTblSlot = el("div");
   const depErr = el("div");
   function paintDeployments(rows) {
@@ -1135,9 +1135,9 @@ function _renderMarketplaceDeploymentsCard(slot, depData) {
 }
 
 function _renderMarketplacePreviewsCard(slot, prvData) {
-  const prvAppIn = el("input", { type: "text", value: "web-ui" });
+  const prvAppIn = textInput("", "web-ui");
   const prvMrIn = el("input", { type: "number", value: "42", min: "1" });
-  const prvBrIn = el("input", { type: "text", value: "feat/checkout-v2" });
+  const prvBrIn = textInput("", "feat/checkout-v2");
   const prvTtlIn = el("input", { type: "number", value: "48", min: "1", max: "168" });
   const prvTblSlot = el("div");
   function paintPreviews(rows) {
@@ -1342,9 +1342,9 @@ async function _loadAiRagDocuments(ragWbDocsSlot) {
 }
 
 function _renderAiRagWorkbench(slot, pgModelSel) {
-  const ragWbTitleIn = el("input", { type: "text", placeholder: "Document title (e.g. Sovereign Runbook)" });
+  const ragWbTitleIn = textInput("Document title (e.g. Sovereign Runbook)");
   const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
-  const ragWbQueryIn = el("input", { type: "text", placeholder: "Ask a question grounded in this project's indexed documents..." });
+  const ragWbQueryIn = textInput("Ask a question grounded in this project's indexed documents...");
   const ragWbOut = el("div", { style: "margin-top:8px" });
   const ragWbDocsSlot = el("div", { style: "margin-top:10px" });
   const loadRagDocs = () => _loadAiRagDocuments(ragWbDocsSlot);
@@ -1387,9 +1387,9 @@ function _renderAiGatewayEvaluatorCard(models) {
     optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"),
   );
   const gwClassSel = el("select", null, ...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c)));
-  const gwUseIn = el("input", { type: "text", value: "code-assistant", placeholder: "e.g. code-assistant or recruitment (Annex III)" });
-  const gwOwnerIn = el("input", { type: "text", placeholder: "Required for Annex III high-risk use cases" });
-  const gwRefIn = el("input", { type: "text", placeholder: "Risk assessment ref (e.g. DPIA-2026-01)" });
+  const gwUseIn = textInput("e.g. code-assistant or recruitment (Annex III)", "code-assistant");
+  const gwOwnerIn = textInput("Required for Annex III high-risk use cases");
+  const gwRefIn = textInput("Risk assessment ref (e.g. DPIA-2026-01)");
   const gwErr = el("div");
   const gwOut = el("div");
   return cardMt(
@@ -1417,9 +1417,9 @@ function _renderAiGatewayEvaluatorCard(models) {
 }
 
 function _renderAiTrainingCompilerCard(models) {
-  const trNameIn = el("input", { type: "text", value: "domain-lora-v1" });
+  const trNameIn = textInput("", "domain-lora-v1");
   const trModelSel = el("select", null, ...models.map((m) => optEl(m.id, m.displayName || m.id)));
-  const trDataIn = el("input", { type: "text", value: `s3://${state.org}-datasets/training-v1/` });
+  const trDataIn = textInput("", `s3://${state.org}-datasets/training-v1/`);
   const trGpuIn = el("input", { type: "number", value: "2", min: "1", max: "8" });
   const trOut = el("div");
   const runTrainingCompile = async (apply) => {
@@ -1449,8 +1449,8 @@ function _renderAiTrainingCompilerCard(models) {
 }
 
 function _renderAiRagAclWorkbenchCard() {
-  const ragGrpIn = el("input", { type: "text", value: "engineering", placeholder: "Caller Keycloak groups (comma)" });
-  const ragQIn = el("input", { type: "text", value: "PostgreSQL PITR and executive salary" });
+  const ragGrpIn = textInput("Caller Keycloak groups (comma)", "engineering");
+  const ragQIn = textInput("", "PostgreSQL PITR and executive salary");
   const ragOut = el("div");
   return cardMt(
     cardHeader("ACL-Enforced RAG Workbench & pgvector HNSW Schema", null, cellPill("Source ACL Pre-Filtering · Zero Cross-Group Leaks", "ok")),
