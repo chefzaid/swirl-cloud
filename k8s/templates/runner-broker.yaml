@@ -33,22 +33,7 @@ spec:
         key: infra/runner-broker
         property: api_token
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: runner-broker
-  namespace: infra
-  labels:
-    app: runner-broker
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-  type: ClusterIP
-  selector:
-    app: runner-broker
-  ports:
-    - name: http
-      port: 8097
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "runner-broker" "namespace" "infra" "port" 8097 "partOf" "swirl-cloud") }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

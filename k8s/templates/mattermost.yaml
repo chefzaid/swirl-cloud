@@ -132,21 +132,7 @@ spec:
           emptyDir:
             sizeLimit: 256Mi
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: mattermost
-  namespace: infra
-  labels:
-    app: mattermost
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-  selector:
-    app: mattermost
-  ports:
-    - name: http
-      port: 8065
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "mattermost" "namespace" "infra" "port" 8065 "partOf" "swirl-cloud" "omitType" true) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

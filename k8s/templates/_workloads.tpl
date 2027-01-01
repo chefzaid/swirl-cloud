@@ -184,8 +184,8 @@ Pass `(dict "app" "prometheus" "port" 9095)` or include `"namespace" "infra"`. *
 {{- end -}}
 
 {{- /* Standard ClusterIP Service (`app: <name>` label & selector).
-Single-port: `(dict "name" "svc" "namespace" "corp" "port" 8080)` with optional `portName` (default "http")
-and `targetPort` (defaults to `portName`).
+Single-port: `(dict "name" "svc" "namespace" "corp" "port" 8080)` with optional `portName` (default "http"),
+`targetPort` (defaults to `portName`), `partOf`, and `omitType` (omits `type: ClusterIP` when true).
 Multi-port: `(dict "name" "svc" "namespace" "infra" "ports" (list "http:8123" "native:9000"))` where each
 item is `"name:port"` and `targetPort` equals `name`. */ -}}
 {{- define "swirl-cloud.clusterip-service" -}}
@@ -196,8 +196,13 @@ metadata:
   namespace: {{ .namespace }}
   labels:
     app: {{ .name }}
+{{- if .partOf }}
+    app.kubernetes.io/part-of: {{ .partOf }}
+{{- end }}
 spec:
+{{- if not .omitType }}
   type: ClusterIP
+{{- end }}
   selector:
     app: {{ .name }}
   ports:

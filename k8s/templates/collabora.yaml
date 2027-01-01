@@ -101,21 +101,7 @@ spec:
           emptyDir:
             sizeLimit: 512Mi
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: collabora
-  namespace: corp
-  labels:
-    app: collabora
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-  selector:
-    app: collabora
-  ports:
-    - name: http
-      port: 9980
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "collabora" "namespace" "corp" "port" 9980 "partOf" "swirl-cloud" "omitType" true) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress

@@ -134,21 +134,7 @@ spec:
           emptyDir:
             sizeLimit: 1Gi
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: pulp
-  namespace: infra
-  labels:
-    app: pulp
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-  selector:
-    app: pulp
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "pulp" "namespace" "infra" "port" 8080 "partOf" "swirl-cloud" "omitType" true) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
