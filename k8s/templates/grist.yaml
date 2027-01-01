@@ -7,24 +7,7 @@
 # Opt-in Grist (Apache-2.0) sovereign collaborative spreadsheets (TODO §56).
 # Uses native Keycloak OIDC, Pyodide formula sandboxing, disabled telemetry and
 # anonymous playground, PSS-restricted hardening, and scoped internal egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: grist-credentials
-  namespace: corp
-  labels:
-    app: grist
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "grist-credentials" | nindent 2 }}
-  data:
-    - secretKey: GRIST_SESSION_SECRET
-      remoteRef:
-        key: corp/grist
-        property: session_secret
-    - secretKey: GRIST_OIDC_IDP_CLIENT_SECRET
-      remoteRef:
-        key: corp/grist
-        property: oidc_client_secret
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "grist-credentials" "namespace" "corp" "app" "grist" "remoteKey" "corp/grist" "keys" (list "GRIST_SESSION_SECRET:session_secret" "GRIST_OIDC_IDP_CLIENT_SECRET:oidc_client_secret")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "grist" "namespace" "corp" "port" 8484) }}
 ---

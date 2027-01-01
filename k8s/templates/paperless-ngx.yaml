@@ -6,28 +6,7 @@
 # Opt-in Paperless-ngx (GPL-3.0) local OCR document management (ADR 0076, TODO §45).
 # Runs 100% local OCR (OCRmyPDF/Tesseract) with zero external egress, Vault-backed
 # secrets, bounded worker concurrency, and Odoo draft-bill bridge compatibility.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: paperless-credentials
-  namespace: corp
-  labels:
-    app: paperless-ngx
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "paperless-credentials" | nindent 2 }}
-  data:
-    - secretKey: PAPERLESS_SECRET_KEY
-      remoteRef:
-        key: corp/paperless
-        property: secret_key
-    - secretKey: PAPERLESS_DBPASS
-      remoteRef:
-        key: corp/paperless
-        property: db_password
-    - secretKey: PAPERLESS_REDIS
-      remoteRef:
-        key: corp/paperless
-        property: redis_url
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "paperless-credentials" "namespace" "corp" "app" "paperless-ngx" "remoteKey" "corp/paperless" "keys" (list "PAPERLESS_SECRET_KEY:secret_key" "PAPERLESS_DBPASS:db_password" "PAPERLESS_REDIS:redis_url")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "paperless-ngx" "namespace" "corp" "port" 8000) }}
 ---

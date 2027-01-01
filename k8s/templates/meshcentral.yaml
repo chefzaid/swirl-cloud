@@ -10,24 +10,7 @@
 # Opt-in MeshCentral (Apache-2.0) remote assistance server (ADR 0060, TODO §48).
 # Enforces mandatory end-user consent prompt, session recording, disabled open
 # signups/self-updates, Keycloak OIDC, PSS-restricted hardening, and scoped egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: meshcentral-credentials
-  namespace: corp
-  labels:
-    app: meshcentral
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "meshcentral-credentials" | nindent 2 }}
-  data:
-    - secretKey: MESHCENTRAL_SESSION_KEY
-      remoteRef:
-        key: corp/meshcentral
-        property: session_key
-    - secretKey: MESHCENTRAL_OIDC_CLIENT_SECRET
-      remoteRef:
-        key: corp/meshcentral
-        property: oidc_client_secret
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "meshcentral-credentials" "namespace" "corp" "app" "meshcentral" "remoteKey" "corp/meshcentral" "keys" (list "MESHCENTRAL_SESSION_KEY:session_key" "MESHCENTRAL_OIDC_CLIENT_SECRET:oidc_client_secret")) }}
 ---
 apiVersion: v1
 kind: ConfigMap

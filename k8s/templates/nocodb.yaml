@@ -6,24 +6,7 @@
 # Opt-in NocoDB (AGPL-3.0) low-code data grid & internal forms over PostgreSQL (ADR 0075, TODO §45).
 # Fronted by Keycloak ForwardAuth on Traefik with telemetry disabled, Vault-backed
 # database credentials, PSS-restricted hardening, and strict internal-only egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: nocodb-credentials
-  namespace: corp
-  labels:
-    app: nocodb
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "nocodb-credentials" | nindent 2 }}
-  data:
-    - secretKey: NC_DB
-      remoteRef:
-        key: corp/nocodb
-        property: database_url
-    - secretKey: NC_AUTH_JWT_SECRET
-      remoteRef:
-        key: corp/nocodb
-        property: jwt_secret
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "nocodb-credentials" "namespace" "corp" "app" "nocodb" "remoteKey" "corp/nocodb" "keys" (list "NC_DB:database_url" "NC_AUTH_JWT_SECRET:jwt_secret")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "nocodb" "namespace" "corp" "port" 8080) }}
 ---

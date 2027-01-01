@@ -6,36 +6,7 @@
 # Opt-in Nextcloud (AGPL-3.0) sovereign files & office module (TODO §40).
 # Backed by platform PostgreSQL, Redis, S3 object storage, ClamAV scanning,
 # Keycloak OIDC, dedicated background CronJob, and scoped NetworkPolicy.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: nextcloud-credentials
-  namespace: corp
-  labels:
-    app: nextcloud
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "nextcloud-credentials" | nindent 2 }}
-  data:
-    - secretKey: POSTGRES_PASSWORD
-      remoteRef:
-        key: corp/nextcloud
-        property: db_password
-    - secretKey: REDIS_HOST_PASSWORD
-      remoteRef:
-        key: corp/nextcloud
-        property: redis_password
-    - secretKey: OBJECTSTORE_S3_KEY
-      remoteRef:
-        key: corp/nextcloud
-        property: s3_access_key
-    - secretKey: OBJECTSTORE_S3_SECRET
-      remoteRef:
-        key: corp/nextcloud
-        property: s3_secret_key
-    - secretKey: NEXTCLOUD_ADMIN_PASSWORD
-      remoteRef:
-        key: corp/nextcloud
-        property: admin_password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "nextcloud-credentials" "namespace" "corp" "app" "nextcloud" "remoteKey" "corp/nextcloud" "keys" (list "POSTGRES_PASSWORD:db_password" "REDIS_HOST_PASSWORD:redis_password" "OBJECTSTORE_S3_KEY:s3_access_key" "OBJECTSTORE_S3_SECRET:s3_secret_key" "NEXTCLOUD_ADMIN_PASSWORD:admin_password")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "nextcloud" "namespace" "corp" "port" 8080) }}
 ---

@@ -7,48 +7,7 @@
 # Opt-in Documenso (AGPL-3.0) self-hosted document signing module (ADR 0072, TODO §40).
 # Provides eIDAS Simple Electronic Signatures (SES) with Vault-managed PKCS#12 PDF
 # sealing, Keycloak OIDC for senders, disabled public signup, and PostgreSQL storage.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: documenso-credentials
-  namespace: corp
-  labels:
-    app: documenso
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "documenso-credentials" | nindent 2 }}
-  data:
-    - secretKey: NEXTAUTH_SECRET
-      remoteRef:
-        key: corp/documenso
-        property: nextauth_secret
-    - secretKey: NEXT_PRIVATE_ENCRYPTION_KEY
-      remoteRef:
-        key: corp/documenso
-        property: encryption_key
-    - secretKey: NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY
-      remoteRef:
-        key: corp/documenso
-        property: encryption_secondary_key
-    - secretKey: NEXT_PRIVATE_DATABASE_URL
-      remoteRef:
-        key: corp/documenso
-        property: database_url
-    - secretKey: NEXT_PRIVATE_DIRECT_DATABASE_URL
-      remoteRef:
-        key: corp/documenso
-        property: database_url
-    - secretKey: NEXT_PRIVATE_OIDC_CLIENT_SECRET
-      remoteRef:
-        key: corp/documenso
-        property: oidc_client_secret
-    - secretKey: NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS
-      remoteRef:
-        key: corp/documenso
-        property: signing_p12_base64
-    - secretKey: NEXT_PRIVATE_SIGNING_PASSPHRASE
-      remoteRef:
-        key: corp/documenso
-        property: signing_passphrase
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "documenso-credentials" "namespace" "corp" "app" "documenso" "remoteKey" "corp/documenso" "keys" (list "NEXTAUTH_SECRET:nextauth_secret" "NEXT_PRIVATE_ENCRYPTION_KEY:encryption_key" "NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY:encryption_secondary_key" "NEXT_PRIVATE_DATABASE_URL:database_url" "NEXT_PRIVATE_DIRECT_DATABASE_URL:database_url" "NEXT_PRIVATE_OIDC_CLIENT_SECRET:oidc_client_secret" "NEXT_PRIVATE_SIGNING_LOCAL_FILE_CONTENTS:signing_p12_base64" "NEXT_PRIVATE_SIGNING_PASSPHRASE:signing_passphrase")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "documenso" "namespace" "corp" "port" 3000) }}
 ---

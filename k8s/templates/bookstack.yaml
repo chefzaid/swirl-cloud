@@ -7,28 +7,7 @@
 # Opt-in BookStack (MIT) knowledge base & wiki in corp namespace (ADR 0071, TODO §40).
 # Uses native Keycloak OIDC with group-to-role sync, MariaDB 11.8 LTS, Vault
 # ExternalSecret, PSS-restricted hardening, and scoped NetworkPolicy.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: bookstack-credentials
-  namespace: corp
-  labels:
-    app: bookstack
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "bookstack-credentials" | nindent 2 }}
-  data:
-    - secretKey: APP_KEY
-      remoteRef:
-        key: corp/bookstack
-        property: app_key
-    - secretKey: DB_PASSWORD
-      remoteRef:
-        key: corp/bookstack
-        property: db_password
-    - secretKey: OIDC_CLIENT_SECRET
-      remoteRef:
-        key: corp/bookstack
-        property: oidc_client_secret
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "bookstack-credentials" "namespace" "corp" "app" "bookstack" "remoteKey" "corp/bookstack" "keys" (list "APP_KEY:app_key" "DB_PASSWORD:db_password" "OIDC_CLIENT_SECRET:oidc_client_secret")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "bookstack" "namespace" "corp" "port" 8080) }}
 ---

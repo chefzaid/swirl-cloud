@@ -210,16 +210,25 @@ class CorpPolicy(unittest.TestCase):
                 continue
             for block in raw.split("\n---"):
                 if '"swirl-cloud.vault-external-secret"' in block:
-                    for m in re.finditer(r'include\s+"swirl-cloud\.vault-external-secret"\s+\(dict\s+([^)]+)\)', block):
-                        kv = dict(re.findall(r'"([^"]+)"\s+"([^"]+)"', m.group(1)))
+                    for m in re.finditer(r'include\s+"swirl-cloud\.vault-external-secret"\s+\(dict\s+(.*?)\)\s*\}\}', block):
+                        args_text = m.group(1)
+                        keys_m = re.search(r'"keys"\s+\(list\s+([^)]+)\)', args_text)
+                        kv = dict(re.findall(r'"([^"]+)"\s+"([^"]+)"', re.sub(r'"keys"\s+\(list\s+[^)]+\)', '', args_text)))
                         if kv.get("namespace") == "corp":
+                            if keys_m:
+                                data_items = [
+                                    {"secretKey": sk, "remoteRef": {"key": kv["remoteKey"], "property": prop}}
+                                    for sk, prop in (pair.split(":", 1) for pair in re.findall(r'"([^"]+)"', keys_m.group(1)))
+                                ]
+                            else:
+                                data_items = [{"secretKey": kv["secretKey"], "remoteRef": {"key": kv["remoteKey"], "property": kv["property"]}}]
                             document = {
                                 "apiVersion": "external-secrets.io/v1",
                                 "kind": "ExternalSecret",
                                 "metadata": {"name": kv["name"], "namespace": kv["namespace"]},
                                 "spec": {
                                     "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
-                                    "data": [{"secretKey": kv["secretKey"], "remoteRef": {"key": kv["remoteKey"], "property": kv["property"]}}],
+                                    "data": data_items,
                                 },
                             }
                             found += 1

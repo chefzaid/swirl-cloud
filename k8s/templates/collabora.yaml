@@ -3,25 +3,7 @@
 {{- $host := printf "%s.%s" $subdomain .Values.publicDomain }}
 {{- $filesHost := printf "%s.%s" (default "files" ((.Values.files).nextcloud).subdomain) .Values.publicDomain }}
 {{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: collabora-credentials
-  namespace: corp
-  labels:
-    app: collabora
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-{{- include "swirl-cloud.vault-external-secret-spec" "collabora-credentials" | nindent 2 }}
-  data:
-    - secretKey: admin-username
-      remoteRef:
-        key: corp/collabora
-        property: admin_username
-    - secretKey: admin-password
-      remoteRef:
-        key: corp/collabora
-        property: admin_password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "collabora-credentials" "namespace" "corp" "app" "collabora" "partOf" "swirl-cloud" "remoteKey" "corp/collabora" "keys" (list "admin-username:admin_username" "admin-password:admin_password")) }}
 ---
 {{ include "swirl-cloud.service-account" (dict "name" "collabora" "namespace" "corp") }}
 ---
