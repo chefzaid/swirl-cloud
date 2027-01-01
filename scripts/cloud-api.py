@@ -397,14 +397,8 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
-    def _send(self, code, payload, *, extra_headers=None):
+    def _record_api_stats(self, code: int, saved: int, lat_ms: float) -> None:
         ctx = self._route_ctx
-        raw_body = json.dumps(payload, sort_keys=True).encode("utf-8")
-        ae = (self.headers.get("Accept-Encoding") or "").lower()
-        use_gzip = len(raw_body) >= 1024 and "gzip" in ae
-        body = gzip.compress(raw_body, compresslevel=5) if use_gzip else raw_body
-        saved = (len(raw_body) - len(body)) if use_gzip else 0
-        lat_ms = round((time.monotonic() - getattr(self, "_req_t0", time.monotonic())) * 1000.0, 1)
         rkey = getattr(self, "_req_route", "")
         with ctx.api_stats_lock:
             ctx.api_stats["requests"] += 1
@@ -423,6 +417,15 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
                 rec["samples"].append(lat_ms)
                 if len(rec["samples"]) > 50:
                     del rec["samples"][:-50]
+
+    def _send(self, code, payload, *, extra_headers=None):
+        raw_body = json.dumps(payload, sort_keys=True).encode("utf-8")
+        ae = (self.headers.get("Accept-Encoding") or "").lower()
+        use_gzip = len(raw_body) >= 1024 and "gzip" in ae
+        body = gzip.compress(raw_body, compresslevel=5) if use_gzip else raw_body
+        saved = (len(raw_body) - len(body)) if use_gzip else 0
+        lat_ms = round((time.monotonic() - getattr(self, "_req_t0", time.monotonic())) * 1000.0, 1)
+        self._record_api_stats(code, saved, lat_ms)
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("X-Content-Type-Options", "nosniff")
