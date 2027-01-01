@@ -41,12 +41,17 @@ CLUSTER_PRIVATE_V6_NETS = (
 )
 
 
-def utc_now_iso(now: datetime | None = None) -> str:
-    """Return an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`)."""
+def utc_datetime(now: datetime | None = None) -> datetime:
+    """Return a timezone-aware UTC datetime, defaulting to the current UTC time."""
     dt = now or datetime.now(timezone.utc)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def utc_now_iso(now: datetime | None = None) -> str:
+    """Return an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`)."""
+    return utc_datetime(now).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_iso_utc(

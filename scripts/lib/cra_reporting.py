@@ -3,17 +3,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+
+from cloud_validation import utc_now_iso as _iso
 
 ALLOWED_EVENT_TYPES = frozenset({"actively-exploited-vulnerability", "severe-incident"})
 
 
 class CraReportError(ValueError):
     """Raised when CRA report parameters are incomplete or invalid."""
-
-
-def _iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def compute_cra_deadlines(

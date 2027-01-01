@@ -10,8 +10,10 @@ both allowed and refused attempts naming the caller.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import secrets
+
+from cloud_validation import parse_iso_utc, utc_datetime as _utc, utc_now_iso as _iso
 
 ALLOWED_ACTIONS = frozenset({"logs", "shell", "port-forward"})
 NON_PROD_ENVS = frozenset({"int", "uat", "preview", "dev", "sandbox"})
@@ -23,17 +25,6 @@ class ExecBrokerAuthError(PermissionError):
 
 class ExecBrokerError(ValueError):
     pass
-
-
-def _utc(now: datetime | None = None) -> datetime:
-    dt = now or datetime.now(timezone.utc)
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def _iso(dt: datetime) -> str:
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def issue_prod_jit_grant(
@@ -133,9 +124,9 @@ class AppExecBroker:
                 message=f"Action {action!r} in prod requires an active approved JIT grant",
             )
         try:
-            exp = _utc(datetime.fromisoformat(str(jit_grant["expires_at"]).replace("Z", "+00:00")))
+            exp = parse_iso_utc(jit_grant["expires_at"], to_utc=True)
             issued_raw = jit_grant.get("issued_at")
-            issued = _utc(datetime.fromisoformat(str(issued_raw).replace("Z", "+00:00"))) if issued_raw else None
+            issued = parse_iso_utc(issued_raw, to_utc=True) if issued_raw else None
         except (KeyError, TypeError, ValueError):
             self._deny_session(
                 **ctx, reason="prod_jit_grant_malformed",

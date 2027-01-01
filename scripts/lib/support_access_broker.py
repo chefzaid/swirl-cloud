@@ -9,10 +9,12 @@ vendor-to-self-operated handovers with credential rotation and SHA-256 receipts.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 import hashlib
 import json
 import secrets
+
+from cloud_validation import utc_datetime as _utc, utc_now_iso as _iso
 
 ALLOWED_SCOPES = frozenset({"read-only-diagnostics", "cluster-maintenance", "database-recovery"})
 FORBIDDEN_SCOPES = frozenset({"vault-recovery-keys", "vault-unseal-keys", "customer-hyok-keys"})
@@ -25,15 +27,6 @@ class SupportAccessError(ValueError):
 
 class SupportAccessAuthError(PermissionError):
     pass
-
-
-def _utc(now: datetime | None = None) -> datetime:
-    dt = now or datetime.now(timezone.utc)
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-
-
-def _iso(dt: datetime) -> str:
-    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class SupportAccessBroker:
