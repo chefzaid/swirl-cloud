@@ -828,13 +828,7 @@ def _evaluate_dr_prom_controls(ctx, now_ts: float) -> list[dict]:
     return controls
 
 
-def _wl_dr_readiness(ctx, self):
-    prom_base = ctx.prom_base
-    now_ts = time.time()
-    bk = ctx.k8s_call("list_backups_and_snapshots", default={"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []})
-    bvs, snaps, pvcs = bk.get("backupVolumes") or [], bk.get("snapshots") or [], bk.get("pvcs") or []
-    vol_rows, fresh_24h, stale_24h, excluded_empty, total_bytes = _score_dr_backup_volumes(bvs, now_ts)
-    active_bvs_count = len(vol_rows)
+def _build_dr_storage_controls(active_bvs_count, fresh_24h, stale_24h, total_bytes, snaps, pvcs) -> list[dict]:
     controls: list[dict] = []
     if active_bvs_count:
         st_lh = "pass" if stale_24h == 0 else ("warn" if fresh_24h > 0 else "fail")
@@ -847,12 +841,24 @@ def _wl_dr_readiness(ctx, self):
     controls.append({"id": "csi-snapshots", "label": "Local CSI VolumeSnapshots", "target": "Snapshot capability active",
                      "observed": f"{len(snaps)} snapshot(s) across {len(pvcs)} PVC(s)", "status": "pass" if pvcs else "warn",
                      "detail": "Instant point-in-time CSI VolumeSnapshot & sandbox restore available"})
+    return controls
+
+
+def _wl_dr_readiness(ctx, self):
+    prom_base = ctx.prom_base
+    now_ts = time.time()
+    bk = ctx.k8s_call("list_backups_and_snapshots", default={"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []})
+    bvs, snaps, pvcs = bk.get("backupVolumes") or [], bk.get("snapshots") or [], bk.get("pvcs") or []
+    vol_rows, fresh_24h, stale_24h, excluded_empty, total_bytes = _score_dr_backup_volumes(bvs, now_ts)
+    active_bvs_count = len(vol_rows)
+    controls = _build_dr_storage_controls(active_bvs_count, fresh_24h, stale_24h, total_bytes, snaps, pvcs)
     if prom_base:
         controls.extend(_evaluate_dr_prom_controls(ctx, now_ts))
 
+    penalties = {"fail": 25, "warn": 12}
     score = 100
     for c in controls:
-        score = max(0, score - (25 if c["status"] == "fail" else (12 if c["status"] == "warn" else 0)))
+        score = max(0, score - penalties.get(c["status"], 0))
     return self._send(200, {
         "available": bool(bk.get("available") or prom_base), "checkedAt": utc_now_iso(), "drScore": score,
         "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
@@ -1044,8 +1050,7 @@ def _resolve_cert_days_remaining(ctx, cert: dict, target_host: str) -> float | N
     return days_left
 
 
-def _net_routing_check(ctx, self, parsed):
-    k8s_client = ctx.k8s_client
+def _validate_routing_check_target(ctx, parsed) -> tuple[str, str]:
     q = parse_qs(parsed.query)
     target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
     target_path = (q.get("path", ["/"])[0] or "/").strip() or "/"
@@ -1053,10 +1058,28 @@ def _net_routing_check(ctx, self, parsed):
         target_path = "/"
     if not target_host or not _ROUTING_HOST_RE.match(target_host):
         raise live_k8s_ops.LiveK8sError("Valid published Ingress hostname is required", status_code=400)
-    rt_chk = k8s_client.list_ingresses_and_certs()
+    rt_chk = ctx.k8s_client.list_ingresses_and_certs()
     allowed_hosts = {str(route.get("host") or "").strip().lower() for ing in (rt_chk.get("ingresses") or []) for route in (ing.get("routes") or []) if route.get("host")}
     if target_host not in allowed_hosts:
         raise live_k8s_ops.LiveK8sError(f"Refused live HTTPS check for {target_host!r}: only published Kubernetes Ingress hosts are allowed (SSRF guard)", status_code=403)
+    return target_host, target_path
+
+
+def _probe_routing_with_origin_fallback(ctx, connect_host: str, target_host: str, target_path: str, use_incluster: bool):
+    try:
+        return "ca-verified", _probe_sni_https(connect_host, target_host, target_path)
+    except ssl.SSLCertVerificationError:
+        origin_ca = next(
+            (str(p) for p in (Path(os.environ.get("SWIRL_ORIGIN_CA_FILE") or ""), Path("/app-docs/cloudflare-origin-ca.pem"), ctx.root_dir / "config/cloudflare-origin-ca.pem") if str(p) and p.is_file()),
+            None,
+        )
+        if not use_incluster or not origin_ca:
+            raise
+        return "origin-ca-verified", _probe_sni_https(connect_host, target_host, target_path, cafile=origin_ca)
+
+
+def _net_routing_check(ctx, self, parsed):
+    target_host, target_path = _validate_routing_check_target(ctx, parsed)
     t0 = time.monotonic()
     traefik_addr = os.environ.get("SWIRL_TRAEFIK_HTTPS_ADDR", "traefik.infra.svc.cluster.local").strip()
     use_incluster = False
@@ -1067,33 +1090,25 @@ def _net_routing_check(ctx, self, parsed):
         except OSError:
             use_incluster = False
     connect_host = traefik_addr if use_incluster else target_host
+    via = "traefik-in-cluster" if use_incluster else "direct"
 
     try:
-        tls_verified = "ca-verified"
-        try:
-            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_sni_https(connect_host, target_host, target_path)
-        except ssl.SSLCertVerificationError:
-            origin_ca = next(
-                (str(p) for p in (Path(os.environ.get("SWIRL_ORIGIN_CA_FILE") or ""), Path("/app-docs/cloudflare-origin-ca.pem"), ctx.root_dir / "config/cloudflare-origin-ca.pem") if str(p) and p.is_file()),
-                None,
-            )
-            if not use_incluster or not origin_ca:
-                raise
-            tls_verified = "origin-ca-verified"
-            http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_sni_https(connect_host, target_host, target_path, cafile=origin_ca)
+        tls_verified, (http_st, hdr_list, tls_ver, tls_ciph, cert) = _probe_routing_with_origin_fallback(
+            ctx, connect_host, target_host, target_path, use_incluster
+        )
         lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
         days_left = _resolve_cert_days_remaining(ctx, cert, target_host)
         grade, score_pct, present_cnt, headers_out = _grade_security_headers(hdr_list, tls_ver)
         return self._send(200, {
             "available": True, "host": target_host, "path": target_path,
-            "via": "traefik-in-cluster" if use_incluster else "direct", "tlsVerified": tls_verified,
+            "via": via, "tlsVerified": tls_verified,
             "checkedAt": utc_now_iso(), "httpStatus": http_st, "latencyMs": lat_ms, "tlsVersion": tls_ver,
             "tlsCipher": tls_ciph, "certDaysRemaining": days_left, "grade": grade, "scorePct": score_pct,
             "headersPresent": present_cnt, "headersTotal": len(headers_out), "headers": headers_out,
         })
     except Exception as exc:
         return self._send(200, {
-            "available": False, "host": target_host, "via": "traefik-in-cluster" if use_incluster else "direct",
+            "available": False, "host": target_host, "via": via,
             "error": str(exc)[:200], "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
         })
 
@@ -1386,17 +1401,40 @@ def _fmt_opt_pct(val: float | None, ndigits: int = 1) -> str:
     return f"{round(val, ndigits)}%" if val is not None else "n/a"
 
 
+def _ratio_pct(num: float | None, denom: float | None) -> float | None:
+    return round((num / denom) * 100.0, 1) if (num is not None and denom and denom > 0) else None
+
+
+def _summarize_saturation_signals(signals: list[dict]) -> dict:
+    counts = {"healthy": 0, "watch": 0, "critical": 0}
+    for s in signals:
+        st = s["status"]
+        if st in counts:
+            counts[st] += 1
+    ov = "critical" if counts["critical"] else ("watch" if counts["watch"] else "healthy")
+    return {
+        "overallStatus": ov,
+        "summary": {
+            "signalsTotal": len(signals),
+            "healthyCount": counts["healthy"],
+            "watchCount": counts["watch"],
+            "criticalCount": counts["critical"],
+        },
+        "signals": signals,
+    }
+
+
 def _prom_datastores_saturation(ctx, parsed):
     _ds_q = ctx.prom_scalar
 
     pg_hit = _ds_q("100 * sum(pg_stat_database_blks_hit) / clamp_min(sum(pg_stat_database_blks_hit + pg_stat_database_blks_read), 1)")
     pg_conns = _ds_q("sum(pg_stat_database_numbackends)")
     pg_max = _ds_q("max(pg_settings_max_connections)")
-    pg_conn_pct = round((pg_conns / pg_max) * 100.0, 1) if (pg_conns is not None and pg_max and pg_max > 0) else None
+    pg_conn_pct = _ratio_pct(pg_conns, pg_max)
     pg_deadlocks = _ds_q("sum(increase(pg_stat_database_deadlocks[24h]))")
     rd_mem_used = _ds_q("sum(redis_memory_used_bytes)")
     rd_mem_max = _ds_q("sum(redis_memory_max_bytes)")
-    rd_mem_pct = round((rd_mem_used / rd_mem_max) * 100.0, 1) if (rd_mem_used is not None and rd_mem_max and rd_mem_max > 0) else None
+    rd_mem_pct = _ratio_pct(rd_mem_used, rd_mem_max)
     rd_hit = _ds_q("100 * sum(redis_keyspace_hits_total) / clamp_min(sum(redis_keyspace_hits_total + redis_keyspace_misses_total), 1)")
     rd_evict = _ds_q("sum(increase(redis_evicted_keys_total[24h]))")
     es_heap = _ds_q("max(100 * elasticsearch_jvm_memory_used_bytes{area='heap'} / clamp_min(elasticsearch_jvm_memory_max_bytes{area='heap'}, 1))")
@@ -1413,17 +1451,7 @@ def _prom_datastores_saturation(ctx, parsed):
         _sat_signal("Elasticsearch", "JVM Heap Pressure", _fmt_opt_pct(es_heap), _sat_threshold_status(es_heap, 75.0, 85.0), "Reduce shard count or increase ES JVM heap limit", "Healthy JVM heap headroom"),
         _sat_signal("Elasticsearch", "Data Disk Watermark", _fmt_opt_pct(es_disk), _sat_threshold_status(es_disk, 75.0, 85.0), "Tighten ILM retention policy or expand PVC", "Well below 85% low watermark"),
     ]
-    ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
-    return {
-        "overallStatus": ov,
-        "summary": {
-            "signalsTotal": len(signals),
-            "healthyCount": sum(1 for s in signals if s["status"] == "healthy"),
-            "watchCount": sum(1 for s in signals if s["status"] == "watch"),
-            "criticalCount": sum(1 for s in signals if s["status"] == "critical"),
-        },
-        "signals": signals,
-    }
+    return _summarize_saturation_signals(signals)
 
 
 def _prom_workloads_hotspots(ctx, parsed):
@@ -2348,6 +2376,9 @@ def _parse_traefik_service_name(raw_svc):
     return ns_found or (parts_s[0] if parts_s else ""), rest, port_s
 
 
+_TRAEFIK_CODE_BUCKETS = {"2": "count2xx", "3": "count3xx", "4": "count4xx", "5": "count5xx"}
+
+
 def _accumulate_traefik_traffic(ctx, win):
     svc_map = {}
 
@@ -2375,14 +2406,9 @@ def _accumulate_traefik_traffic(ctx, win):
             continue
         rec = _rec(s)
         rec["requestsWindow"] += cnt
-        if code_s.startswith("2"):
-            rec["count2xx"] += cnt
-        elif code_s.startswith("3"):
-            rec["count3xx"] += cnt
-        elif code_s.startswith("4"):
-            rec["count4xx"] += cnt
-        elif code_s.startswith("5"):
-            rec["count5xx"] += cnt
+        bucket = _TRAEFIK_CODE_BUCKETS.get(code_s[:1])
+        if bucket:
+            rec[bucket] += cnt
     for row in (ctx.query_prom_instant("histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000") or []):
         s = str((row.get("metric") or {}).get("service") or "")
         if s:

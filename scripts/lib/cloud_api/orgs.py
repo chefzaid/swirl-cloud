@@ -298,31 +298,30 @@ def _build_auditor_room_bundle(ctx, target_org: str, actor: str, body: dict) -> 
     return bundle
 
 
-def _org_auditor_room(ctx, self, method, parts, principal, target_org: str) -> bool:
+def _org_auditor_room_tokens(ctx, self, method, parts, principal, target_org: str) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
-    if len(parts) == 5 and parts[4] == "tokens":
-        if method == "GET":
-            plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
-            return self._send(200, {"items": auditor_room.list_auditor_tokens(plane, org_id=target_org)})
-        if method == "POST":
-            _require_no_project_scope(principal, "Project-scoped API keys cannot manage organization Auditor's Room tokens")
-            if role not in ("admin", "owner"):
-                raise cp.AuthorizationError("Only organization owners/admins may issue Auditor's Room tokens")
-            plane._enforce(actor, role, "api_key.create", target_org, "platform", allowed_actions=allowed_actions)
-            body = self._read_json()
-            tok = auditor_room.create_auditor_token(
-                plane,
-                org_id=target_org,
-                label=str(body.get("label") or ""),
-                auditor_email=str(body.get("auditor_email") or ""),
-                ttl_days=_strict_int(body, "ttl_days", 14),
-                actor=actor,
-            )
-            plane._record_audit(actor, role, "auditor_room.token.create", target_org, "platform", tok["id"], None, {"label": tok["label"], "auditor_email": tok["auditor_email"], "expires_at": tok["expires_at"]}, "allowed", "issued read-only Auditor's Room token", None)
-            plane.conn.commit()
-            return self._send(201, {"token": tok})
-    if len(parts) == 6 and parts[4] == "tokens" and method == "DELETE":
+    if len(parts) == 5 and method == "GET":
+        plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
+        return self._send(200, {"items": auditor_room.list_auditor_tokens(plane, org_id=target_org)})
+    if len(parts) == 5 and method == "POST":
+        _require_no_project_scope(principal, "Project-scoped API keys cannot manage organization Auditor's Room tokens")
+        if role not in ("admin", "owner"):
+            raise cp.AuthorizationError("Only organization owners/admins may issue Auditor's Room tokens")
+        plane._enforce(actor, role, "api_key.create", target_org, "platform", allowed_actions=allowed_actions)
+        body = self._read_json()
+        tok = auditor_room.create_auditor_token(
+            plane,
+            org_id=target_org,
+            label=str(body.get("label") or ""),
+            auditor_email=str(body.get("auditor_email") or ""),
+            ttl_days=_strict_int(body, "ttl_days", 14),
+            actor=actor,
+        )
+        plane._record_audit(actor, role, "auditor_room.token.create", target_org, "platform", tok["id"], None, {"label": tok["label"], "auditor_email": tok["auditor_email"], "expires_at": tok["expires_at"]}, "allowed", "issued read-only Auditor's Room token", None)
+        plane.conn.commit()
+        return self._send(201, {"token": tok})
+    if len(parts) == 6 and method == "DELETE":
         _require_no_project_scope(principal, "Project-scoped API keys cannot manage organization Auditor's Room tokens")
         if role not in ("admin", "owner"):
             raise cp.AuthorizationError("Only organization owners/admins may revoke Auditor's Room tokens")
@@ -331,10 +330,16 @@ def _org_auditor_room(ctx, self, method, parts, principal, target_org: str) -> b
         plane._record_audit(actor, role, "auditor_room.token.revoke", target_org, "platform", parts[5], None, res, "allowed", "revoked Auditor's Room token", None)
         plane.conn.commit()
         return self._send(200, res)
-    if len(parts) == 5 and parts[4] == "qa" and method == "GET":
+    return False
+
+
+def _org_auditor_room_qa(ctx, self, method, parts, principal, target_org: str) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if len(parts) == 5 and method == "GET":
         plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
         return self._send(200, {"items": auditor_room.list_qa(plane, org_id=target_org)})
-    if len(parts) == 7 and parts[4] == "qa" and parts[6] == "answer" and method == "POST":
+    if len(parts) == 7 and parts[6] == "answer" and method == "POST":
         _require_no_project_scope(principal, "Project-scoped API keys cannot answer organization Auditor's Room questions")
         if role not in ("admin", "owner", "operator"):
             raise cp.AuthorizationError("Only admins/operators may answer Auditor's Room questions")
@@ -347,9 +352,17 @@ def _org_auditor_room(ctx, self, method, parts, principal, target_org: str) -> b
         plane._record_audit(actor, role, "auditor_room.qa.answer", target_org, "platform", parts[5], None, ans, "allowed", "answered Auditor's Room question", None)
         plane.conn.commit()
         return self._send(200, {"qa": ans})
+    return False
+
+
+def _org_auditor_room(ctx, self, method, parts, principal, target_org: str) -> bool:
+    if len(parts) >= 5 and parts[4] == "tokens":
+        return _org_auditor_room_tokens(ctx, self, method, parts, principal, target_org)
+    if len(parts) >= 5 and parts[4] == "qa":
+        return _org_auditor_room_qa(ctx, self, method, parts, principal, target_org)
     if len(parts) == 4 and method == "POST":
-        plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
-        return self._send(200, _build_auditor_room_bundle(ctx, target_org, actor, self._read_json()))
+        ctx.plane._enforce(principal["actor"], principal["role"], "audit.read", target_org, "platform", allowed_actions=principal.get("allowed_actions"))
+        return self._send(200, _build_auditor_room_bundle(ctx, target_org, principal["actor"], self._read_json()))
     return False
 
 
