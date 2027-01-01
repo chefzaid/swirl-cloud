@@ -95,6 +95,16 @@ class LiveVaultClient:
     def available(self) -> bool:
         return bool(self._transport or (self.vault_addr and self.jwt_path.is_file()))
 
+    @staticmethod
+    def _decode_vault_http_error(exc: HTTPError) -> tuple[int, dict[str, Any]]:
+        with exc:
+            raw = exc.read(65536).decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = {"errors": [raw[:200]]}
+            return exc.code, parsed
+
     def _raw_request(
         self,
         method: str,
@@ -116,21 +126,14 @@ class LiveVaultClient:
 
         if not self.vault_addr:
             raise LiveVaultError("VAULT_ADDR is not configured", status_code=503)
-        url = f"{self.vault_addr}{path}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = Request(url, data=data, headers=headers, method=method)
+        req = Request(f"{self.vault_addr}{path}", data=data, headers=headers, method=method)
         try:
             with urlopen(req, timeout=self._timeout) as resp:
                 raw = resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace")
                 return resp.status, (json.loads(raw) if raw else {})
         except HTTPError as exc:
-            with exc:
-                raw = exc.read(65536).decode("utf-8", errors="replace")
-                try:
-                    parsed = json.loads(raw)
-                except Exception:
-                    parsed = {"errors": [raw[:200]]}
-                return exc.code, parsed
+            return self._decode_vault_http_error(exc)
         except URLError as exc:
             raise LiveVaultError(f"Vault unreachable: {exc.reason}", status_code=503) from exc
 
