@@ -316,21 +316,12 @@ def _int_iam_user_subroute(ctx, self, method, uid, sub, principal) -> bool:
     return False
 
 
-def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
+def _int_iam_users_collection(ctx, self, method, parsed, principal) -> bool:
+    kc_client = ctx.kc_client
     if method == "GET":
-        pub_fn = _IAM_PUBLIC_GET_HANDLERS.get(parsed.path)
-        if pub_fn is not None:
-            return pub_fn(ctx, self, parsed)
-    if not (len(parts) >= 4 and parts[2] == "iam"):
-        return False
-    kc_client, actor = ctx.kc_client, principal["actor"]
-    ctx.make_require_live_admin(principal)()
-    if parsed.path == "/v1/live/iam/groups" and method == "GET":
-        return self._send(200, kc_client.list_groups())
-    if parsed.path == "/v1/live/iam/users" and method == "GET":
         q = parse_qs(parsed.query)
         return self._send(200, kc_client.list_users(search=(q.get("search", [""])[0] or "").strip(), limit=int(q.get("limit", ["100"])[0] or "100")))
-    if parsed.path == "/v1/live/iam/users" and method == "POST":
+    if method == "POST":
         body = self._read_json()
         res = kc_client.invite_user(
             username=str(body.get("username") or ""), email=str(body.get("email") or ""),
@@ -340,11 +331,26 @@ def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
         )
         _audit_iam(ctx, principal, "live.iam.user.invite", res["username"], res, "invited user in live Keycloak")
         return self._send(201, res)
+    return False
+
+
+def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
+    if method == "GET":
+        pub_fn = _IAM_PUBLIC_GET_HANDLERS.get(parsed.path)
+        if pub_fn is not None:
+            return pub_fn(ctx, self, parsed)
+    if not (len(parts) >= 4 and parts[2] == "iam"):
+        return False
+    ctx.make_require_live_admin(principal)()
+    if parsed.path == "/v1/live/iam/groups" and method == "GET":
+        return self._send(200, ctx.kc_client.list_groups())
+    if parsed.path == "/v1/live/iam/users":
+        return _int_iam_users_collection(ctx, self, method, parsed, principal)
     if len(parts) == 6 and parts[3] == "users":
         return _int_iam_user_subroute(ctx, self, method, parts[4], parts[5], principal)
     if len(parts) == 7 and parts[3] == "users" and parts[5] == "groups" and method in ("PUT", "DELETE"):
         member = method == "PUT"
-        res = kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=actor)
+        res = ctx.kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=principal["actor"])
         _audit_iam(ctx, principal, "live.iam.group.membership", f"{parts[4]}/{parts[6]}", res, f"{'added' if member else 'removed'} user group membership in Keycloak")
         return self._send(200, res)
     return False

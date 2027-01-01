@@ -176,33 +176,38 @@ def _am_get_silences_forecast(ctx, self):
     return _am_guard(ctx, self, _run, summary={}, expiringSoon=[])
 
 
+def _parse_am_mute_intervals_cfg(raw_cfg: str) -> dict:
+    intervals, inhibit_cnt, sec = [], 0, ""
+    route_timers = {"group_wait": None, "group_interval": None, "repeat_interval": None}
+    for line in raw_cfg.splitlines():
+        sl = line.strip()
+        if not sl or sl.startswith("#"):
+            continue
+        if not line.startswith(" ") and sl.endswith(":"):
+            sec = sl[:-1]
+        elif sec in ("mute_time_intervals", "time_intervals") and sl.startswith("- name:"):
+            intervals.append({"name": sl.split(":", 1)[1].strip().strip("'\""), "section": sec})
+        elif sec == "inhibit_rules" and sl.startswith("- "):
+            inhibit_cnt += 1
+        elif sec == "route" and ":" in sl:
+            rk, rv = sl.split(":", 1)
+            if rk in route_timers and route_timers[rk] is None:
+                route_timers[rk] = rv.strip()
+    return {
+        "summary": {
+            "muteIntervalsCount": len(intervals), "inhibitRulesCount": inhibit_cnt,
+            "groupWait": route_timers["group_wait"] or "default",
+            "groupInterval": route_timers["group_interval"] or "default",
+            "repeatInterval": route_timers["repeat_interval"] or "default",
+        },
+        "intervals": intervals,
+    }
+
+
 def _am_get_mute_intervals(ctx, self):
     def _run():
         raw_cfg = str((_am_api_get(ctx, "/api/v2/status").get("config") or {}).get("original") or "")
-        intervals, inhibit_cnt, sec = [], 0, ""
-        group_wait = group_interval = repeat_interval = None
-        for line in raw_cfg.splitlines():
-            sl = line.strip()
-            if not sl or sl.startswith("#"):
-                continue
-            if not line.startswith(" ") and sl.endswith(":"):
-                sec = sl[:-1]
-                continue
-            if sec in ("mute_time_intervals", "time_intervals") and sl.startswith("- name:"):
-                intervals.append({"name": sl.split(":", 1)[1].strip().strip("'\""), "section": sec})
-            elif sec == "inhibit_rules" and sl.startswith("- "):
-                inhibit_cnt += 1
-            elif sec == "route":
-                if sl.startswith("group_wait:") and group_wait is None:
-                    group_wait = sl.split(":", 1)[1].strip()
-                elif sl.startswith("group_interval:") and group_interval is None:
-                    group_interval = sl.split(":", 1)[1].strip()
-                elif sl.startswith("repeat_interval:") and repeat_interval is None:
-                    repeat_interval = sl.split(":", 1)[1].strip()
-        return ctx.ok(self, {
-            "summary": {"muteIntervalsCount": len(intervals), "inhibitRulesCount": inhibit_cnt, "groupWait": group_wait or "default", "groupInterval": group_interval or "default", "repeatInterval": repeat_interval or "default"},
-            "intervals": intervals,
-        })
+        return ctx.ok(self, _parse_am_mute_intervals_cfg(raw_cfg))
     return _am_guard(ctx, self, _run, summary={}, intervals=[])
 
 
@@ -299,12 +304,7 @@ _ALERT_NOTIF_GET_HANDLERS = {
 }
 
 
-def _am_create_silence(ctx, self, principal) -> bool:
-    plane, am_base = ctx.plane, ctx.am_base
-    actor, role = principal["actor"], principal["role"]
-    if not am_base:
-        return self._send(503, {"error": "ALERTMANAGER_URL is not configured"})
-    body = self._read_json()
+def _validate_am_silence_matchers(body: dict) -> list[dict]:
     matchers_in = body.get("matchers")
     if not matchers_in and body.get("alertname"):
         matchers_in = [{"name": "alertname", "value": str(body["alertname"]).strip(), "isRegex": False}]
@@ -318,6 +318,16 @@ def _am_create_silence(ctx, self, principal) -> bool:
         clean_matchers.append({"name": mn, "value": mv, "isRegex": bool(m.get("isRegex", False)), "isEqual": True})
     if not clean_matchers:
         raise ValueError("At least one valid matcher (e.g. alertname) is required")
+    return clean_matchers
+
+
+def _am_create_silence(ctx, self, principal) -> bool:
+    plane, am_base = ctx.plane, ctx.am_base
+    actor, role = principal["actor"], principal["role"]
+    if not am_base:
+        return self._send(503, {"error": "ALERTMANAGER_URL is not configured"})
+    body = self._read_json()
+    clean_matchers = _validate_am_silence_matchers(body)
     dur_min = _strict_int(body, "durationMinutes", 60)
     if not (5 <= dur_min <= 10080):
         raise ValueError("durationMinutes must be between 5 and 10080 (7 days)")
@@ -1883,41 +1893,32 @@ def _prom_observability_logging(ctx, parsed):
     }
 
 
+def _classify_alert_noise(fl: int, sm_c: int) -> str:
+    if fl >= 6:
+        return "flapping"
+    if fl >= 3 or sm_c >= 500:
+        return "noisy"
+    return "occasional"
+
+
 def _prom_alerts_noise(ctx, parsed):
-    flaps_map: dict[tuple[str, str], float] = {}
-    for r in (ctx.query_prom_instant('sum by (alertname) (changes(ALERTS_FOR_STATE[7d]))') or []):
-        m = r.get("metric") or {}
-        an_k = str(m.get("alertname") or "unknown")
-        flaps_map[(an_k, "")] = prom_val(r)
-    samples_map: dict[tuple[str, str], float] = {}
-    for r in (ctx.query_prom_instant('sum by (alertname, severity) (count_over_time(ALERTS{alertstate="firing"}[7d]))') or []):
-        m = r.get("metric") or {}
-        k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
-        samples_map[k] = prom_val(r)
-    items_n = []
-    seen_an = set()
-    for an, sev in samples_map.keys():
+    flaps_map = {
+        str((r.get("metric") or {}).get("alertname") or "unknown"): prom_val(r)
+        for r in (ctx.query_prom_instant('sum by (alertname) (changes(ALERTS_FOR_STATE[7d]))') or [])
+    }
+    samples_map = {
+        (str((r.get("metric") or {}).get("alertname") or "unknown"), str((r.get("metric") or {}).get("severity") or "warning")): prom_val(r)
+        for r in (ctx.query_prom_instant('sum by (alertname, severity) (count_over_time(ALERTS{alertstate="firing"}[7d]))') or [])
+    }
+    items_n, seen_an = [], set()
+    for (an, sev), sv in samples_map.items():
         seen_an.add(an)
-        fl = int(round(flaps_map.get((an, ""), 0.0)))
-        sm_c = int(round(samples_map.get((an, sev), 0.0)))
-        st_n = "flapping" if fl >= 6 else ("noisy" if (fl >= 3 or sm_c >= 500) else "occasional")
-        items_n.append({
-            "alertname": an,
-            "severity": sev,
-            "flaps7d": fl,
-            "firingSamples7d": sm_c,
-            "status": st_n,
-        })
-    for (an, _), fv in flaps_map.items():
+        fl, sm_c = int(round(flaps_map.get(an, 0.0))), int(round(sv))
+        items_n.append({"alertname": an, "severity": sev, "flaps7d": fl, "firingSamples7d": sm_c, "status": _classify_alert_noise(fl, sm_c)})
+    for an, fv in flaps_map.items():
         if an not in seen_an and fv > 0:
             fl = int(round(fv))
-            items_n.append({
-                "alertname": an,
-                "severity": "warning",
-                "flaps7d": fl,
-                "firingSamples7d": 0,
-                "status": "flapping" if fl >= 6 else ("noisy" if fl >= 3 else "occasional"),
-            })
+            items_n.append({"alertname": an, "severity": "warning", "flaps7d": fl, "firingSamples7d": 0, "status": _classify_alert_noise(fl, 0)})
     items_n.sort(key=lambda x: (-x["flaps7d"], -x["firingSamples7d"], x["alertname"]))
     return {
         "window": "7d",

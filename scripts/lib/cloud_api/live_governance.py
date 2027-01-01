@@ -1650,6 +1650,16 @@ def _prom_security_vulnerabilities(ctx, parsed):
     }
 
 
+def _classify_tls_version(ver: str) -> tuple[bool, str]:
+    if "1.3" in ver:
+        return True, "tls13"
+    if "1.2" in ver:
+        return True, "tls12"
+    if ver in ("TLS 1.0", "TLS 1.1"):
+        return False, "legacy"
+    return True, "other"
+
+
 def _prom_security_tls_compliance(ctx, parsed):
     now_s = time.time()
     ver_map = {}
@@ -1660,27 +1670,18 @@ def _prom_security_tls_compliance(ctx, parsed):
             ver_map[inst] = str(m.get("version") or "unknown")
     exp_map = {str((r.get("metric") or {}).get("instance") or ""): round((prom_val(r) - now_s) / 86400.0, 1) for r in (ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or [])}
     rows_t = []
-    tls13 = tls12 = legacy = 0
+    counts = {"tls13": 0, "tls12": 0, "legacy": 0, "other": 0}
     for inst in sorted(set(ver_map.keys()) | set(exp_map.keys())):
         if not inst:
             continue
-        ver = ver_map.get(inst, "unknown")
-        days = exp_map.get(inst)
-        if "1.3" in ver:
-            tls13 += 1
-            ok_v = True
-        elif "1.2" in ver:
-            tls12 += 1
-            ok_v = True
-        elif ver in ("TLS 1.0", "TLS 1.1"):
-            legacy += 1
-            ok_v = False
-        else:
-            ok_v = True
+        ver, days = ver_map.get(inst, "unknown"), exp_map.get(inst)
+        ok_v, bucket = _classify_tls_version(ver)
+        counts[bucket] += 1
         st_t = "compliant" if (ok_v and (days is None or days > 14)) else "non-compliant"
         rows_t.append({"endpoint": inst, "tlsVersion": ver, "certDaysRemaining": days, "status": st_t})
     tot_t = len(rows_t)
     ok_t = sum(1 for x in rows_t if x["status"] == "compliant")
+    tls13, tls12, legacy = counts["tls13"], counts["tls12"], counts["legacy"]
     return {
         "summary": {
             "endpointsTotal": tot_t,
