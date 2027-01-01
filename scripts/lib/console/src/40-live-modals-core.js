@@ -427,6 +427,15 @@ async function renderLiveIam(container) {
   loadIam();
 }
 
+const _LIVE_POD_EXEC_PRESETS = [
+  ["Identity & Kernel", "id && uname -a"],
+  ["Processes", "ps aux 2>/dev/null || ps -ef"],
+  ["Disk Usage", "df -h"],
+  ["DNS Config", "cat /etc/resolv.conf"],
+  ["Env Keys Only", "env | cut -d= -f1 | sort"],
+  ["Open Ports", "ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null || cat /proc/net/tcp"],
+];
+
 function openLivePodExecModal(pod) {
   const isProd = pod.namespace === "apps" || pod.namespace === "corp";
   const containers = pod.containers && pod.containers.length ? pod.containers : [""];
@@ -436,48 +445,24 @@ function openLivePodExecModal(pod) {
   const outPre = codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto");
   const metaSlot = el("div", { class: "card-sub", style: "margin-bottom:8px", text: isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events." });
   const runBtn = btnSm("Run Audited Command", async () => {
-      outPre.textContent = "Executing inside container via K8s v5 WebSocket…";
-      try {
-        const res = await apiRequest("POST", `/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/exec`, {
-          container: cSel.value || null,
-          command: cmdIn.value.trim(),
-          jit_grant_id: jitIn.value.trim() || null,
-        });
-        metaSlot.textContent = `Exit code: ${res.exitCode} · Output SHA-256: ${res.outputSha256} · Audited at ${formatDate(res.executedAt)}`;
-        outPre.textContent = [res.stdout, res.stderr ? `\n--- STDERR ---\n${res.stderr}` : ""].join("").trim() || "(no output)";
-        toast(`Executed audited command (exit ${res.exitCode})`, res.exitCode === 0 ? "ok" : "warn");
-      } catch (e) {
-        outPre.textContent = `Error: ${e.message}`;
-        toast(e.message, "err");
-      }
-    }, "btn btn-sm btn-primary");
-  const execPresets = [
-    ["Identity & Kernel", "id && uname -a"],
-    ["Processes", "ps aux 2>/dev/null || ps -ef"],
-    ["Disk Usage", "df -h"],
-    ["DNS Config", "cat /etc/resolv.conf"],
-    ["Env Keys Only", "env | cut -d= -f1 | sort"],
-    ["Open Ports", "ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null || cat /proc/net/tcp"],
-  ];
+    outPre.textContent = "Executing inside container via K8s v5 WebSocket…";
+    try {
+      const res = await apiRequest("POST", `/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/exec`, {
+        container: cSel.value || null, command: cmdIn.value.trim(), jit_grant_id: jitIn.value.trim() || null,
+      });
+      metaSlot.textContent = `Exit code: ${res.exitCode} · Output SHA-256: ${res.outputSha256} · Audited at ${formatDate(res.executedAt)}`;
+      outPre.textContent = [res.stdout, res.stderr ? `\n--- STDERR ---\n${res.stderr}` : ""].join("").trim() || "(no output)";
+      toast(`Executed audited command (exit ${res.exitCode})`, res.exitCode === 0 ? "ok" : "warn");
+    } catch (e) { outPre.textContent = `Error: ${e.message}`; toast(e.message, "err"); }
+  }, "btn btn-sm btn-primary");
   const presetBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" },
-    ...execPresets.map(([lbl, cmd]) => el("button", {
-      class: "filter-pill",
-      type: "button",
-      text: lbl,
-      onclick: () => { cmdIn.value = cmd; cmdIn.focus(); },
-    })),
+    ..._LIVE_POD_EXEC_PRESETS.map(([lbl, cmd]) => el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => { cmdIn.value = cmd; cmdIn.focus(); } })),
   );
   openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, el("div", null,
-    metaSlot,
-    presetBar,
-    formRow(formField("Container", cSel), formField("Shell Command", cmdIn)),
+    metaSlot, presetBar, formRow(formField("Container", cSel), formField("Shell Command", cmdIn)),
     isProd ? el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Prod JIT Grant ID (Dual-Person Approved)" }), jitIn) : null,
     outPre,
-  ), [
-    runBtn,
-    btnSm("Copy Output", () => copyText(outPre.textContent || "")),
-    btn(t("close"), closeModal),
-  ]);
+  ), [runBtn, btnSm("Copy Output", () => copyText(outPre.textContent || "")), btn(t("close"), closeModal)]);
 }
 
 function _openDeploymentRevisionHistoryModal(namespace, deployment) {

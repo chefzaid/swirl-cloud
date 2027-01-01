@@ -1057,49 +1057,38 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const prefs = _loadDiagnosticsHubPrefs();
   const { pinnedSet, savePins, recordRecent } = prefs;
   const cats = ["All", "Pinned", "Recent", ...Array.from(new Set(catalog.map((c) => c.cat)))];
-  let activeCat = initialCat || "All";
-  let query = "";
+  let [activeCat, query, lastFiltered] = [initialCat || "All", "", []];
   const sweepBanner = el("div", { style: "margin-bottom:10px" });
   const { topRow, searchInp } = _buildDiagnosticsHubTopRow(catalog.length, sweepBanner);
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px" });
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
   const listSlot = el("div", { class: "hub-grid" });
-  let lastFiltered = [];
   const launchItem = (item) => { recordRecent(item.title); closeModal(); item.run(); };
   const togglePin = (title) => {
-    if (pinnedSet.has(title)) pinnedSet.delete(title);
-    else pinnedSet.add(title);
-    savePins();
-    renderChips();
-    renderList();
+    if (pinnedSet.has(title)) pinnedSet.delete(title); else pinnedSet.add(title);
+    savePins(); renderChips(); renderList();
   };
   const renderChips = () => _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, prefs.getRecent().length, (c) => { activeCat = c; renderChips(); renderList(); });
   const renderList = () => {
     const recentList = prefs.getRecent();
-    const filtered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
-    lastFiltered = filtered;
+    lastFiltered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
     _renderDiagnosticsHubStatusLine(statusLine, {
-      filteredCount: filtered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList,
+      filteredCount: lastFiltered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList,
       onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); },
       onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
     });
-    _renderDiagnosticsHubList(listSlot, filtered, activeCat, { pinnedSet, togglePin, launchItem });
+    _renderDiagnosticsHubList(listSlot, lastFiltered, activeCat, { pinnedSet, togglePin, launchItem });
   };
   const wrap = el("div", {}, sweepBanner, topRow, chipBar, statusLine, listSlot);
   _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, {
-    onQuery: (q) => { query = q; renderList(); },
-    onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); },
-    getFirstFiltered: () => lastFiltered[0] || null,
-    onLaunch: launchItem,
+    onQuery: (q) => { query = q; renderList(); }, onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); },
+    getFirstFiltered: () => lastFiltered[0] || null, onLaunch: launchItem,
   });
   renderChips();
   renderList();
   openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, [
     el("button", { class: "btn btn-sm", type: "button", text: "⌨ Keys", title: "Keyboard Shortcuts Cheat Sheet (Shift+K)", onclick: () => openKeyboardShortcutsModal() }),
-    btnSm("Export Catalog CSV", () => {
-      downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc]));
-      toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok");
-    }),
+    btnSm("Export Catalog CSV", () => { downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc])); toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok"); }),
     btnSm(t("close"), closeModal, "btn btn-sm btn-primary"),
   ]);
   setTimeout(() => searchInp.focus(), 20);
