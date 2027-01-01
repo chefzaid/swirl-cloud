@@ -682,25 +682,7 @@ function _buildCronJobRow(cj) {
   ];
 }
 
-async function renderLiveTabCronjobs(slot, ctx) {
-  const { workloads } = ctx;
-  const [cjRes, cjHealth] = await Promise.all([
-    apiGetLive("/v1/live/cronjobs", { cronJobs: [] }),
-    apiGetLive("/v1/live/cronjobs/health", { summary: {}, items: [] }),
-  ]);
-  const cjs = cjRes.cronJobs || [];
-  const cjActive = cjs.filter((c) => !c.suspend).length;
-  const cjFailed = cjs.filter((c) => c.lastJob && c.lastJob.status === "Failed").length;
-  const chs = (cjHealth && cjHealth.summary) || {};
-  slot.appendChild(kpiRow(kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
-    kpiCard("SLA Healthy", String(chs.healthy ?? (cjActive - cjFailed)), `${chs.stale || 0} stale (>8d) · ${chs.neverRan || 0} never ran`),
-    kpiCard("Failed Last Runs", String(cjFailed), cjFailed === 0 ? "All scheduled jobs healthy" : "Inspect failed Job logs below"),
-    kpiCard("Recent Executions", String((cjRes.recentJobs || []).length), `${chs.activeRunning || 0} running now`),
-  ));
-  const badCjs = (cjHealth && cjHealth.items || []).filter((x) => x.slaStatus === "failed" || x.slaStatus === "stale");
-  if (badCjs.length) {
-    slot.appendChild(callout(`CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}`, "warn", "margin-bottom:12px"));
-  }
+function _renderCronjobsTableCard(slot, cjs) {
   const cjNsSet = Array.from(new Set(cjs.map((c) => c.namespace).filter(Boolean))).sort();
   const cjNsSel = selStyled("max-width:165px",
     optEl("", `All namespaces (${cjs.length})`),
@@ -724,6 +706,28 @@ async function renderLiveTabCronjobs(slot, ctx) {
     cjSearch,
     btnSm("Export CSV", () => downloadCsv("swirl-live-cronjobs.csv", ["Namespace", "Name", "Schedule", "Suspended", "LastSchedule", "LastStatus"], cjs.map((c) => [c.namespace, c.name, c.schedule, c.suspend ? "yes" : "no", c.lastScheduleTime || "", (c.lastJob && c.lastJob.status) || ""]))),
   )), cjTblSlot));
+}
+
+async function renderLiveTabCronjobs(slot, ctx) {
+  const { workloads } = ctx;
+  const [cjRes, cjHealth] = await Promise.all([
+    apiGetLive("/v1/live/cronjobs", { cronJobs: [] }),
+    apiGetLive("/v1/live/cronjobs/health", { summary: {}, items: [] }),
+  ]);
+  const cjs = cjRes.cronJobs || [];
+  const cjActive = cjs.filter((c) => !c.suspend).length;
+  const cjFailed = cjs.filter((c) => c.lastJob && c.lastJob.status === "Failed").length;
+  const chs = (cjHealth && cjHealth.summary) || {};
+  slot.appendChild(kpiRow(kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
+    kpiCard("SLA Healthy", String(chs.healthy ?? (cjActive - cjFailed)), `${chs.stale || 0} stale (>8d) · ${chs.neverRan || 0} never ran`),
+    kpiCard("Failed Last Runs", String(cjFailed), cjFailed === 0 ? "All scheduled jobs healthy" : "Inspect failed Job logs below"),
+    kpiCard("Recent Executions", String((cjRes.recentJobs || []).length), `${chs.activeRunning || 0} running now`),
+  ));
+  const badCjs = (cjHealth && cjHealth.items || []).filter((x) => x.slaStatus === "failed" || x.slaStatus === "stale");
+  if (badCjs.length) {
+    slot.appendChild(callout(`CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}`, "warn", "margin-bottom:12px"));
+  }
+  _renderCronjobsTableCard(slot, cjs);
   _renderRecentJobsTableCard(slot, cjRes.recentJobs || [], workloads.pods || []);
 }
 
@@ -899,6 +903,24 @@ function _buildRoutingTrafficTable(svcs, win) {
   );
 }
 
+function _buildRoutingTrafficHeader(ts, svcs, win, wSel) {
+  return cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${win})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(
+    wSel,
+    btnSm("24h Edge SLI", _openRoutingSliModal),
+    btnSm("TLS Compliance", _openRoutingTlsComplianceModal),
+    btnSm("Orphan Routes", openRoutingOrphansModal),
+    btnSm("HTTP 4xx/5xx", openRoutingErrorsModal),
+    btnSm("Net Top Talkers", openNetTopTalkersModal),
+    btnSm("Service Exposure", openServiceExposureModal),
+    btnSm("DNS Audit", openDnsAuditModal),
+    btnSm("Packet Drops", _openRoutingPacketDropsModal),
+    btnSm("TLS & Host Conflicts", _openRoutingTlsAuditModal),
+    btnSm("Latency & Error Hotspots", _openRoutingSlowEndpointsModal),
+    btnSm("Edge Routing Audit", _openRoutingEdgeAuditModal),
+    btnSm("Export CSV", () => downloadCsv(`swirl-traefik-traffic-${win}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""]))),
+  ));
+}
+
 function _renderRoutingTrafficSection(slot, trfRes) {
   if (!trfRes || !trfRes.available) return;
   const trfSlot = cardMb();
@@ -918,21 +940,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
       })),
     );
     trfSlot.textContent = "";
-    trfSlot.appendChild(cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${win})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(
-      wSel,
-      btnSm("24h Edge SLI", _openRoutingSliModal),
-      btnSm("TLS Compliance", _openRoutingTlsComplianceModal),
-      btnSm("Orphan Routes", openRoutingOrphansModal),
-      btnSm("HTTP 4xx/5xx", openRoutingErrorsModal),
-      btnSm("Net Top Talkers", openNetTopTalkersModal),
-      btnSm("Service Exposure", openServiceExposureModal),
-      btnSm("DNS Audit", openDnsAuditModal),
-      btnSm("Packet Drops", _openRoutingPacketDropsModal),
-      btnSm("TLS & Host Conflicts", _openRoutingTlsAuditModal),
-      btnSm("Latency & Error Hotspots", _openRoutingSlowEndpointsModal),
-      btnSm("Edge Routing Audit", _openRoutingEdgeAuditModal),
-      btnSm("Export CSV", () => downloadCsv(`swirl-traefik-traffic-${win}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""]))),
-    )));
+    trfSlot.appendChild(_buildRoutingTrafficHeader(ts, svcs, win, wSel));
     trfSlot.appendChild(kpiRow(
       kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${win})`),
       kpiCard("5xx Server Errors", String(ts.total5xx || 0), `${ts.error5xxPct ?? 0}% error rate`),
@@ -1076,6 +1084,31 @@ function _openTlsGradeDetailModal(host, g) {
   openModal(`Live HTTPS TLS & Security Headers — ${host}`, body, [btn(t("close"), closeModal)]);
 }
 
+function _renderServiceMeshAuditBody(holder, sa) {
+  const sm = sa.summary || {};
+  holder.textContent = "";
+  holder.appendChild(kpiRow(
+    kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
+    kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
+    kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
+    kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
+  ));
+  if ((sa.deadIngressBackends || []).length) {
+    holder.appendChild(subHeading(`Dead Ingress Backends (${sa.deadIngressBackends.length})`, "margin:8px 0 6px;color:var(--err)"));
+    holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
+      cellMono(d.namespace), cellMono(`${d.host}${d.path}`), cellMono(d.service, true), cellPill(d.reason, "err"),
+    ])));
+  } else {
+    holder.appendChild(callout("Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods.", "ok", "margin-bottom:10px"));
+  }
+  if ((sa.exposedServices || []).length) {
+    holder.appendChild(subHeading(`Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})`, "margin:10px 0 6px"));
+    holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
+      cellMono(s.namespace), cellMono(s.name, true), cellPill(s.type), cellMonoSm((s.ports || []).join(", ")), String(s.readyEndpoints),
+    ])));
+  }
+}
+
 async function _openServiceMeshAuditModal() {
   const holder = cardSub("Auditing all Services, Endpoints, and Ingress backends…");
   let cachedSa = null;
@@ -1086,35 +1119,7 @@ async function _openServiceMeshAuditModal() {
   try {
     const sa = await apiGet("/v1/live/services/audit");
     cachedSa = sa;
-    const sm = sa.summary || {};
-    holder.textContent = "";
-    holder.appendChild(kpiRow(
-      kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
-      kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
-      kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
-      kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
-    ));
-    if ((sa.deadIngressBackends || []).length) {
-      holder.appendChild(subHeading(`Dead Ingress Backends (${sa.deadIngressBackends.length})`, "margin:8px 0 6px;color:var(--err)"));
-      holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
-        cellMono(d.namespace),
-        cellMono(`${d.host}${d.path}`),
-        cellMono(d.service, true),
-        cellPill(d.reason, "err"),
-      ])));
-    } else {
-      holder.appendChild(callout("Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods.", "ok", "margin-bottom:10px"));
-    }
-    if ((sa.exposedServices || []).length) {
-      holder.appendChild(subHeading(`Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})`, "margin:10px 0 6px"));
-      holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
-        cellMono(s.namespace),
-        cellMono(s.name, true),
-        cellPill(s.type),
-        cellMonoSm((s.ports || []).join(", ")),
-        String(s.readyEndpoints),
-      ])));
-    }
+    _renderServiceMeshAuditBody(holder, sa);
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(callout(e.message || "Failed to audit services", "err"));
