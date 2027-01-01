@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
+import functools
 import math
 from pathlib import Path
 import re
@@ -209,3 +211,26 @@ def _parse_mem_gib(qty: Any) -> float:
 
 def _parse_mem_mib(qty: Any) -> float:
     return _parse_mem_bytes(qty) / (1024 ** 2)
+
+
+_DISABLED_REASON = object()
+
+
+def _require_k8s(**defaults: Any):
+    """Short-circuit LiveK8sClient methods with a fresh unavailable payload when offline."""
+    def _decorator(fn):
+        @functools.wraps(fn)
+        def _wrapped(self, *args, **kwargs):
+            if not self.available:
+                out: dict[str, Any] = {"available": False}
+                for k, v in defaults.items():
+                    if v is _DISABLED_REASON:
+                        out[k] = self.disabled_reason
+                    elif isinstance(v, (dict, list)):
+                        out[k] = copy.deepcopy(v)
+                    else:
+                        out[k] = v
+                return out
+            return fn(self, *args, **kwargs)
+        return _wrapped
+    return _decorator

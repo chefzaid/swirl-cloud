@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_active_readable_pods, _iter_readable_items, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, contains_secret_value, _iter_active_readable_pods, _iter_readable_items, _iter_running_pods, _pct, _ok_resp, _require_k8s, _DISABLED_REASON
 
 _CM_DIFF_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[_-]?key|private[_-]?key|client[_-]?secret)", re.I)
 _CM_PATCH_SECRET_KEY_RE = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
@@ -17,9 +17,8 @@ _ENV_SUFFIX_RE = re.compile(r"-(int|uat|prod)$")
 class PlatformMixin:
     """Cluster summary, quotas, ConfigMaps, GitOps/Argo CD, observability, and FinOps operations."""
 
+    @_require_k8s(reason='in-cluster ServiceAccount token not mounted')
     def get_cluster_summary(self) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted"}
         nodes_raw = self._request("GET", "/api/v1/nodes")
         nodes = []
         for n in nodes_raw.get("items") or []:
@@ -81,9 +80,8 @@ class PlatformMixin:
             "warningEvents": warnings[:20],
         })
 
+    @_require_k8s(reason='in-cluster credentials not mounted', quotas=[])
     def list_resource_quotas(self) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "in-cluster credentials not mounted", "quotas": []}
         raw = self._request("GET", "/api/v1/resourcequotas")
         quotas = []
         for q_ns, rq in _iter_readable_items(raw):
@@ -114,10 +112,9 @@ class PlatformMixin:
         except ValueError:
             return 0.0, 0.0
 
+    @_require_k8s(summary={}, hotDimensions=[], namespacesWithoutQuota=[])
     def audit_quotas_and_limits(self) -> dict[str, Any]:
         """Audit ResourceQuota utilization percentages across readable namespaces and flag dimensions nearing exhaustion (>=75% warn, >=90% critical)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "hotDimensions": [], "namespacesWithoutQuota": []}
         q_res = self.list_resource_quotas()
         quotas = q_res.get("quotas") or []
         covered_ns = set()
@@ -163,10 +160,9 @@ class PlatformMixin:
             "namespacesWithoutQuota": missing_app_ns,
         })
 
+    @_require_k8s(configMaps=[], count=0)
     def list_app_configmaps(self, *, namespace: str | None = None) -> dict[str, Any]:
         """List non-secret application ConfigMaps across mutable application namespaces (apps/apps-int/apps-uat/corp only, never infra)."""
-        if not self.available:
-            return {"available": False, "configMaps": [], "count": 0}
         ns_list = [_require_mutable_ns(namespace, "ConfigMap inspection")] if namespace else sorted(MUTABLE_WORKLOAD_NAMESPACES)
         cms = []
         skip_names = {"kube-root-ca.crt", "istio-ca-root-cert"}
@@ -387,9 +383,8 @@ class PlatformMixin:
         ]
         return resources, conditions, list(reversed(hist))
 
+    @_require_k8s(reason='Kubernetes API not configured')
     def get_argocd_application_details(self, app_name: str) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "Kubernetes API not configured"}
         name = _valid_name(app_name, "application")
         a = self._request("GET", f"/apis/argoproj.io/v1alpha1/namespaces/infra/applications/{name}")
         meta = a.get("metadata") or {}
@@ -479,10 +474,9 @@ class PlatformMixin:
             "managedResourcesTotal": len(res_list),
         }
 
+    @_require_k8s(summary={}, applications=[])
     def list_live_applications_360(self) -> dict[str, Any]:
         """Join Argo CD Applications with their exact managed Deployments, Pods, HTTPS Ingresses, and ExternalSecrets."""
-        if not self.available:
-            return {"available": False, "summary": {}, "applications": []}
         argo_raw = self._request("GET", "/apis/argoproj.io/v1alpha1/namespaces/infra/applications")
         wl = self.list_workloads()
         rt = self.list_ingresses_and_certs()
@@ -686,10 +680,9 @@ class PlatformMixin:
         scs.sort(key=lambda x: (not x["isDefault"], x["name"]))
         return scs
 
+    @_require_k8s(summary={}, priorityClasses=[], podDisruptionBudgets=[], limitRanges=[], storageClasses=[])
     def get_cluster_governance(self) -> dict[str, Any]:
         """Inspect live Kubernetes PriorityClasses (joined with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses."""
-        if not self.available:
-            return {"available": False, "summary": {}, "priorityClasses": [], "podDisruptionBudgets": [], "limitRanges": [], "storageClasses": []}
 
         pcs = self._collect_priority_classes()
         pdbs = self._collect_pdbs()
@@ -961,10 +954,9 @@ class PlatformMixin:
                 target["limitMemoryGiB"] += lim_mem
         return ns_map
 
+    @_require_k8s(reason='in-cluster ServiceAccount token not mounted', totals={}, nodes=[], namespaces=[])
     def get_cluster_capacity(self) -> dict[str, Any]:
         """Compute live cluster CPU/RAM/pod allocatable vs requested headroom per node and namespace."""
-        if not self.available:
-            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "totals": {}, "nodes": [], "namespaces": []}
         nodes_raw = self._request("GET", "/api/v1/nodes")
         pods_raw = self._request("GET", "/api/v1/pods")
         node_map: dict[str, dict[str, Any]] = {}
@@ -1020,10 +1012,9 @@ class PlatformMixin:
             "nodes": nodes_out, "namespaces": ns_out,
         })
 
+    @_require_k8s(reason='in-cluster ServiceAccount token not mounted', count=0, warningCount=0, events=[])
     def list_events(self, *, namespace: str | None = None, event_type: str | None = None, limit: int = 100) -> dict[str, Any]:
         """List recent live Kubernetes cluster events with optional namespace and type filters."""
-        if not self.available:
-            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "count": 0, "warningCount": 0, "events": []}
         lim = min(max(int(limit or 100), 1), 250)
         fetch_lim = 500
         ns_clean = _require_readable_ns(namespace)
@@ -1102,10 +1093,9 @@ class PlatformMixin:
                     add_node(sid, "Service", ins, snm, "linked")
                     add_edge(iid, sid, "exposes")
 
+    @_require_k8s(summary={}, nodes=[], edges=[])
     def get_topology_graph(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Build a live Kubernetes dependency graph joining Ingresses -> Services -> Deployments/StatefulSets -> PVCs."""
-        if not self.available:
-            return {"available": False, "summary": {}, "nodes": [], "edges": []}
         ns_filter = _require_readable_ns(namespace)
 
         rt = self.list_ingresses_and_certs()
@@ -1260,10 +1250,9 @@ class PlatformMixin:
         }
         return finding, miss_cpu, miss_mem, miss_mlim, burst
 
+    @_require_k8s(summary={}, findings=[])
     def audit_resource_limits(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running containers for missing CPU/Memory requests/limits (OOM-bomb risk) and extreme burst ratios."""
-        if not self.available:
-            return {"available": False, "summary": {}, "findings": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, findings=[])
         if err is not None:
@@ -1306,10 +1295,9 @@ class PlatformMixin:
             pvcs_out.append({"name": pname, "phase": (p.get("status") or {}).get("phase", ""), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage", "")})
         return pvcs_out
 
+    @_require_k8s(summary={}, exposedHosts=[], workloads=[], pvcs=[])
     def analyze_blast_radius(self, namespace: str, service: str = "") -> dict[str, Any]:
         """Compute dependency & blast-radius impact for a namespace or service across Ingresses, Services, Workloads, PVCs, and Argo CD."""
-        if not self.available:
-            return {"available": False, "summary": {}, "exposedHosts": [], "workloads": [], "pvcs": []}
         ns = _require_readable_ns(namespace, required=True)
         svc_filter = _valid_name(service, "service") if service else ""
         rt = self.list_ingresses_and_certs()
@@ -1354,10 +1342,9 @@ class PlatformMixin:
             "argocdApplications": argo_apps,
         })
 
+    @_require_k8s(summary={}, uncoveredWorkloads=[], blockingPdbs=[])
     def audit_pdb_coverage(self) -> dict[str, Any]:
         """Audit multi-replica Deployments/StatefulSets against PodDisruptionBudgets and identify drain blockers."""
-        if not self.available:
-            return {"available": False, "summary": {}, "uncoveredWorkloads": [], "blockingPdbs": []}
         wl = self.list_workloads()
         gov = self.get_cluster_governance()
         pdbs = gov.get("podDisruptionBudgets") or []
@@ -1416,10 +1403,9 @@ class PlatformMixin:
                 found.append({"namespace": ns, "configMap": name, "key": str(k)})
         return found
 
+    @_require_k8s(summary={}, largestConfigMaps=[], suspiciousKeys=[])
     def audit_configmaps_hygiene(self) -> dict[str, Any]:
         """Audit ConfigMap sizes (etcd 1 MiB ceiling watch) and flag suspicious secret-like key names without reading secret values."""
-        if not self.available:
-            return {"available": False, "summary": {}, "largestConfigMaps": [], "suspiciousKeys": []}
         rows: list[dict[str, Any]] = []
         suspicious: list[dict[str, Any]] = []
         over_500 = over_750 = 0
@@ -1464,10 +1450,9 @@ class PlatformMixin:
             "suspiciousKeys": suspicious[:50],
         })
 
+    @_require_k8s(summary={}, namespaces=[])
     def summarize_namespaces(self) -> dict[str, Any]:
         """Single-call multi-tenant directory of every readable Kubernetes namespace with live workload/service/ingress/PVC/NetPol counts."""
-        if not self.available:
-            return {"available": False, "summary": {}, "namespaces": []}
         wl = self.list_workloads()
         svcs = self.list_services()
         rt = self.list_ingresses_and_certs()
@@ -1514,10 +1499,9 @@ class PlatformMixin:
             "namespaces": rows,
         })
 
+    @_require_k8s(summary={}, families=[])
     def audit_apps_env_parity(self) -> dict[str, Any]:
         """Compare Deployments across apps-int, apps-uat, and apps (prod) to flag missing staging tiers or image drift."""
-        if not self.available:
-            return {"available": False, "summary": {}, "families": []}
         wl = self.list_workloads()
         env_map = {"apps-int": "int", "apps-uat": "uat", "apps": "prod"}
         families: dict[str, dict[str, Any]] = {}
@@ -1565,10 +1549,9 @@ class PlatformMixin:
             "families": rows,
         })
 
+    @_require_k8s(summary={}, applications=[])
     def audit_argocd_velocity(self) -> dict[str, Any]:
         """Compute per-application GitOps deployment velocity (24h, 7d, 30d counts and last deploy) from Argo CD history."""
-        if not self.available:
-            return {"available": False, "summary": {}, "applications": []}
         argo = self.list_argocd_applications()
         if not argo.get("available"):
             return {"available": False, "summary": {}, "applications": []}
@@ -1618,10 +1601,9 @@ class PlatformMixin:
             "applications": rows,
         })
 
+    @_require_k8s(summary={}, stacks=[])
     def audit_runtime_stack_bom(self) -> dict[str, Any]:
         """Classify running container images into technology runtime stacks for a live Architecture Bill-of-Materials."""
-        if not self.available:
-            return {"available": False, "summary": {}, "stacks": []}
         imgs = self.list_running_images()
         if not imgs.get("available"):
             return {"available": False, "summary": {}, "stacks": []}
@@ -1789,10 +1771,9 @@ class PlatformMixin:
             }
         return None
 
+    @_require_k8s(summary={}, byExitCode=[], findings=[])
     def audit_termination_reasons(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Forensic breakdown of container lastState.terminated exit codes and active waiting states across readable namespaces."""
-        if not self.available:
-            return {"available": False, "summary": {}, "byExitCode": [], "findings": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods", reason="", summary={}, byExitCode=[], findings=[])
         if err is not None:
@@ -1885,10 +1866,9 @@ class PlatformMixin:
             })
         return limit_ranges
 
+    @_require_k8s(summary={}, quotas=[], limitRanges=[])
     def audit_quota_headroom(self) -> dict[str, Any]:
         """Compute remaining CPU/RAM/Pod capacity inside every ResourceQuota & estimate schedulable medium pods (500m / 512Mi)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "quotas": [], "limitRanges": []}
         quotas = self._collect_quota_headroom()
         limit_ranges = self._collect_quota_limit_ranges()
         return _ok_resp({
@@ -1927,10 +1907,9 @@ class PlatformMixin:
             "cisScore": sum(25 for ok in (has_drop_all, has_seccomp, ro_fs, non_root) if ok),
         }
 
+    @_require_k8s(summary={}, containers=[])
     def audit_linux_capabilities(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit CIS Kubernetes 5.2.x container securityContext: drop ALL capabilities, seccompProfile, readOnlyRootFilesystem, runAsNonRoot."""
-        if not self.available:
-            return {"available": False, "summary": {}, "containers": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods", reason="", summary={}, containers=[])
         if err is not None:
@@ -1959,6 +1938,7 @@ class PlatformMixin:
             "containers": rows[:120],
         })
 
+    @_require_k8s(summary={}, events=[])
     def get_events_timeline(
         self,
         *,
@@ -1968,8 +1948,6 @@ class PlatformMixin:
         limit: int = 80,
     ) -> dict[str, Any]:
         """Return chronological Kubernetes events (Normal + Warning) filterable by namespace, involved kind, and type."""
-        if not self.available:
-            return {"available": False, "summary": {}, "events": []}
         ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/events" if ns_filter else "/api/v1/events")
         kind_l = str(kind or "").strip().lower()
@@ -2045,10 +2023,9 @@ class PlatformMixin:
             self._record_pod_cm_refs(ns, str(meta.get("name") or ""), pod.get("spec") or {}, used)
         return used
 
+    @_require_k8s(summary={}, unusedConfigMaps=[], activeConfigMaps=[])
     def audit_configmap_usage(self) -> dict[str, Any]:
         """Cross-reference application ConfigMaps against running Pods (volumes, envFrom, env) to detect unused/orphan ConfigMaps."""
-        if not self.available:
-            return {"available": False, "summary": {}, "unusedConfigMaps": [], "activeConfigMaps": []}
         used = self._collect_pod_configmap_refs()
 
         unused = []
@@ -2174,10 +2151,9 @@ class PlatformMixin:
             "multiContainerPods": rows[:80],
         })
 
+    @_require_k8s(summary={}, targets=[])
     def audit_prometheus_scrape_annotations(self) -> dict[str, Any]:
         """Scan running Pods and Services for prometheus.io/scrape, port, and path auto-discovery annotations."""
-        if not self.available:
-            return {"available": False, "summary": {}, "targets": []}
         targets = []
         for kind_lbl, ep in (("Pod", "/api/v1/pods"), ("Service", "/api/v1/services")):
             for ns, item in _iter_readable_items(self._safe_list_raw(ep)):
@@ -2203,10 +2179,9 @@ class PlatformMixin:
             "targets": targets[:100],
         })
 
+    @_require_k8s(overcommit={})
     def audit_cluster_overcommit(self) -> dict[str, Any]:
         """Compute cluster CPU & RAM request/limit overcommit percentages against live node allocatable capacity."""
-        if not self.available:
-            return {"available": False, "overcommit": {}}
         alloc_cpu = alloc_mem = 0.0
         for n in self._safe_list_raw("/api/v1/nodes").get("items") or []:
             al = (n.get("status") or {}).get("allocatable") or {}
@@ -2248,10 +2223,9 @@ class PlatformMixin:
             },
         })
 
+    @_require_k8s(summary={}, workloads=[])
     def audit_shutdown_safety(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for terminationGracePeriodSeconds and lifecycle.preStop graceful-drain hooks."""
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": []}
         rows = []
         with_prestop = short_grace = 0
         for kind_lbl, ns, item in self._iter_apps_workloads():
@@ -2331,10 +2305,9 @@ class PlatformMixin:
             "nodes": rows,
         })
 
+    @_require_k8s(summary={}, workloads=[])
     def audit_ha_posture(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for HA readiness: replicas>=2, antiAffinity/topologySpread, and readinessProbe."""
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": []}
         rows = []
         ha_rep = spread_cnt = probe_cnt = 0
         for kind_lbl, ns, item in self._iter_apps_workloads():
@@ -2508,10 +2481,9 @@ class PlatformMixin:
             "writableContainers": writable[:60],
         })
 
+    @_require_k8s(reason=_DISABLED_REASON, summary={}, findings=[])
     def audit_startup_probes(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for startupProbe presence and aggressive liveness timings."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
         scanned = with_startup = aggressive = 0
         findings: list[dict[str, Any]] = []
         for kind, ns, item in self._iter_apps_workloads(readable_only=False):
@@ -2550,10 +2522,9 @@ class PlatformMixin:
             "findings": findings[:50],
         })
 
+    @_require_k8s(reason=_DISABLED_REASON, summary={}, workloads=[])
     def audit_topology_spread(self) -> dict[str, Any]:
         """Audit multi-replica Deployments & StatefulSets for topologySpreadConstraints / podAntiAffinity."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "workloads": []}
         multi = with_spread = 0
         rows: list[dict[str, Any]] = []
         for kind, ns, item in self._iter_apps_workloads(readable_only=False):
@@ -3060,10 +3031,9 @@ class PlatformMixin:
             "rootContainers": roots[:50],
         })
 
+    @_require_k8s(reason=_DISABLED_REASON, summary={}, tightProbes=[])
     def audit_probe_timeouts(self) -> dict[str, Any]:
         """Detect livenessProbe/readinessProbe using fragile 1-second timeoutSeconds defaults."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "tightProbes": []}
         probed = tight_1s = 0
         tight: list[dict[str, Any]] = []
         for kind, ns, item in self._iter_apps_workloads(readable_only=False):
@@ -3189,10 +3159,9 @@ class PlatformMixin:
             "byNamespace": by_ns,
         })
 
+    @_require_k8s(reason=_DISABLED_REASON, summary={}, hookedWorkloads=[])
     def audit_lifecycle_hooks(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for preStop/postStart hooks and terminationGracePeriodSeconds."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hookedWorkloads": []}
         scanned = with_prestop = with_poststart = custom_grace = 0
         hooked: list[dict[str, Any]] = []
         for kind, ns, item in self._iter_apps_workloads(readable_only=False):
