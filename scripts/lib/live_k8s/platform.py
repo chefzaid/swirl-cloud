@@ -977,8 +977,8 @@ class PlatformMixin:
         for nd in sorted(node_map.values(), key=lambda x: x["name"]):
             for k in ("requestedCpuCores", "requestedMemoryGiB", "limitCpuCores", "limitMemoryGiB"):
                 nd[k] = round(nd[k], 2)
-            nd["cpuRequestPct"] = round((nd["requestedCpuCores"] / nd["allocatableCpuCores"]) * 100.0, 1) if nd["allocatableCpuCores"] > 0 else 0.0
-            nd["memoryRequestPct"] = round((nd["requestedMemoryGiB"] / nd["allocatableMemoryGiB"]) * 100.0, 1) if nd["allocatableMemoryGiB"] > 0 else 0.0
+            nd["cpuRequestPct"] = _pct(nd["requestedCpuCores"], nd["allocatableCpuCores"], empty=0.0)
+            nd["memoryRequestPct"] = _pct(nd["requestedMemoryGiB"], nd["allocatableMemoryGiB"], empty=0.0)
             nodes_out.append(nd)
 
         ns_out = [
@@ -997,9 +997,9 @@ class PlatformMixin:
         req_cpu_tot = round(sum(s["requestedCpuCores"] for s in ns_out), 2)
         req_mem_tot = round(sum(s["requestedMemoryGiB"] for s in ns_out), 2)
         active_pods_tot = sum(s["activePods"] for s in ns_out)
-        cpu_pct = round((req_cpu_tot / alloc_cpu) * 100.0, 1) if alloc_cpu > 0 else 0.0
-        mem_pct = round((req_mem_tot / alloc_mem) * 100.0, 1) if alloc_mem > 0 else 0.0
-        pod_pct = round((active_pods_tot / alloc_pods) * 100.0, 1) if alloc_pods > 0 else 0.0
+        cpu_pct = _pct(req_cpu_tot, alloc_cpu, empty=0.0)
+        mem_pct = _pct(req_mem_tot, alloc_mem, empty=0.0)
+        pod_pct = _pct(active_pods_tot, alloc_pods, empty=0.0)
         peak_pct = max(cpu_pct, mem_pct, pod_pct)
         status = "tight" if peak_pct >= 85.0 else ("watch" if peak_pct >= 70.0 else "healthy")
         return _ok_resp({
@@ -1169,12 +1169,9 @@ class PlatformMixin:
                 rm = str((r.get("health") or {}).get("message") or "")
                 is_oos = rs != "Synced"
                 is_bad_h = rh not in ("", "Healthy")
-                if not is_oos:
-                    res_synced += 1
-                else:
-                    res_oos += 1
-                if is_bad_h:
-                    res_unhealthy += 1
+                res_synced += int(not is_oos)
+                res_oos += int(is_oos)
+                res_unhealthy += int(is_bad_h)
                 if is_oos or is_bad_h:
                     drifted.append({
                         "application": app_name,
@@ -1195,7 +1192,7 @@ class PlatformMixin:
                 "resourcesOutOfSync": res_oos,
                 "resourcesUnhealthy": res_unhealthy,
                 "fleetSyncPct": _pct(res_synced, res_total),
-                "fleetHealthPct": round(((res_total - res_unhealthy) / res_total) * 100.0, 1) if res_total else 100.0,
+                "fleetHealthPct": _pct(res_total - res_unhealthy, res_total),
             },
             "driftedResources": drifted[:200],
         })
@@ -1771,6 +1768,26 @@ class PlatformMixin:
             }
         return None
 
+    def _collect_pod_terminations(
+        self, ns: str, pod: dict[str, Any], findings: list[dict[str, Any]], code_buckets: dict[int, int]
+    ) -> tuple[int, int]:
+        pname = str((pod.get("metadata") or {}).get("name") or "")
+        st = pod.get("status") or {}
+        oom_cnt = waiting_cnt = 0
+        for kind_key in ("initContainerStatuses", "containerStatuses"):
+            for cs in (st.get(kind_key) or []):
+                rec = self._classify_container_termination(ns, pname, cs)
+                if rec is None:
+                    continue
+                if rec["state"] == "waiting":
+                    waiting_cnt += 1
+                else:
+                    ecode = rec["exitCode"]
+                    oom_cnt += int(rec["reason"] == "OOMKilled" or ecode == 137)
+                    code_buckets[ecode] = code_buckets.get(ecode, 0) + 1
+                findings.append(rec)
+        return oom_cnt, waiting_cnt
+
     @_require_k8s(summary={}, byExitCode=[], findings=[])
     def audit_termination_reasons(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Forensic breakdown of container lastState.terminated exit codes and active waiting states across readable namespaces."""
@@ -1778,25 +1795,13 @@ class PlatformMixin:
         raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods", reason="", summary={}, byExitCode=[], findings=[])
         if err is not None:
             return err
-        findings = []
+        findings: list[dict[str, Any]] = []
         code_buckets: dict[int, int] = {}
         oom_cnt = waiting_cnt = 0
         for ns, pod in _iter_readable_items(raw):
-            pname = str((pod.get("metadata") or {}).get("name") or "")
-            st = pod.get("status") or {}
-            for kind_key in ("initContainerStatuses", "containerStatuses"):
-                for cs in (st.get(kind_key) or []):
-                    rec = self._classify_container_termination(ns, pname, cs)
-                    if rec is None:
-                        continue
-                    if rec["state"] == "waiting":
-                        waiting_cnt += 1
-                    else:
-                        ecode = rec["exitCode"]
-                        if rec["reason"] == "OOMKilled" or ecode == 137:
-                            oom_cnt += 1
-                        code_buckets[ecode] = code_buckets.get(ecode, 0) + 1
-                    findings.append(rec)
+            o_add, w_add = self._collect_pod_terminations(ns, pod, findings, code_buckets)
+            oom_cnt += o_add
+            waiting_cnt += w_add
         findings.sort(key=lambda x: (0 if x["state"] == "waiting" else (1 if x["exitCode"] == 137 else 2), -x["restartCount"], x["namespace"], x["pod"]))
         by_code = [
             {"exitCode": ec, "count": cnt, "hint": self._TERMINATION_EXIT_HINTS.get(ec, "Non-zero exit code")}
@@ -2453,20 +2458,14 @@ class PlatformMixin:
                     ro_ok += 1
                 else:
                     writable.append({"namespace": ns, "pod": pname, "container": str(c.get("name") or ""), "nonRoot": nonroot, "noPrivEsc": no_pe})
-                if no_pe:
-                    no_pe_ok += 1
-                if nonroot:
-                    nonroot_ok += 1
-                if sec:
-                    seccomp_ok += 1
+                no_pe_ok += int(no_pe)
+                nonroot_ok += int(nonroot)
+                seccomp_ok += int(sec)
                 rec = ns_stats.setdefault(ns, {"namespace": ns, "containers": 0, "readOnlyRootfs": 0, "nonRoot": 0, "noPrivEsc": 0})
                 rec["containers"] += 1
-                if ro:
-                    rec["readOnlyRootfs"] += 1
-                if nonroot:
-                    rec["nonRoot"] += 1
-                if no_pe:
-                    rec["noPrivEsc"] += 1
+                rec["readOnlyRootfs"] += int(ro)
+                rec["nonRoot"] += int(nonroot)
+                rec["noPrivEsc"] += int(no_pe)
         by_ns = sorted(ns_stats.values(), key=lambda x: (-x["containers"], x["namespace"]))
         return _ok_resp({
             "summary": {
@@ -3296,56 +3295,60 @@ class PlatformMixin:
             "pods": rows[:60],
         })
 
+    @staticmethod
+    def _tally_container_env_sources(c: dict[str, Any], bucket: dict[str, int], totals: dict[str, int]) -> None:
+        totals["containers"] += 1
+        bucket["containers"] += 1
+        for ef in (c.get("envFrom") or []):
+            if ef.get("secretRef"):
+                totals["envfrom_sec"] += 1
+                totals["secret_refs"] += 1
+                bucket["secretRefs"] += 1
+            if ef.get("configMapRef"):
+                totals["envfrom_cm"] += 1
+                totals["cm_refs"] += 1
+                bucket["configMapRefs"] += 1
+        for ev in (c.get("env") or []):
+            totals["env_total"] += 1
+            vf = ev.get("valueFrom") or {}
+            if vf.get("secretKeyRef"):
+                totals["secret_refs"] += 1
+                bucket["secretRefs"] += 1
+            elif vf.get("configMapKeyRef"):
+                totals["cm_refs"] += 1
+                bucket["configMapRefs"] += 1
+            elif vf.get("fieldRef") or vf.get("resourceFieldRef"):
+                totals["field_refs"] += 1
+                bucket["fieldRefs"] += 1
+            else:
+                totals["inline_lits"] += 1
+                bucket["inlineLiterals"] += 1
+
     def audit_env_sources(self) -> dict[str, Any]:
         """Zero-secret audit of container env/envFrom provenance (secretRef, configMapRef, fieldRef vs inline literals)."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        ctrs = env_total = secret_refs = cm_refs = field_refs = inline_lits = envfrom_sec = envfrom_cm = 0
+        totals = {"containers": 0, "env_total": 0, "secret_refs": 0, "cm_refs": 0, "field_refs": 0, "inline_lits": 0, "envfrom_sec": 0, "envfrom_cm": 0}
         ns_map: dict[str, dict[str, int]] = {}
         for ns, p in _iter_running_pods(raw):
             bucket = ns_map.setdefault(ns, {"containers": 0, "secretRefs": 0, "configMapRefs": 0, "inlineLiterals": 0, "fieldRefs": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
-                ctrs += 1
-                bucket["containers"] += 1
-                for ef in (c.get("envFrom") or []):
-                    if ef.get("secretRef"):
-                        envfrom_sec += 1
-                        secret_refs += 1
-                        bucket["secretRefs"] += 1
-                    if ef.get("configMapRef"):
-                        envfrom_cm += 1
-                        cm_refs += 1
-                        bucket["configMapRefs"] += 1
-                for ev in (c.get("env") or []):
-                    env_total += 1
-                    vf = ev.get("valueFrom") or {}
-                    if vf.get("secretKeyRef"):
-                        secret_refs += 1
-                        bucket["secretRefs"] += 1
-                    elif vf.get("configMapKeyRef"):
-                        cm_refs += 1
-                        bucket["configMapRefs"] += 1
-                    elif vf.get("fieldRef") or vf.get("resourceFieldRef"):
-                        field_refs += 1
-                        bucket["fieldRefs"] += 1
-                    else:
-                        inline_lits += 1
-                        bucket["inlineLiterals"] += 1
+                self._tally_container_env_sources(c, bucket, totals)
         by_ns = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["secretRefs"] + kv[1]["configMapRefs"]), kv[0]))
         ]
         return _ok_resp({
             "summary": {
-                "containersScanned": ctrs,
-                "envVarsTotal": env_total,
-                "secretRefsTotal": secret_refs,
-                "configMapRefsTotal": cm_refs,
-                "fieldRefsTotal": field_refs,
-                "inlineLiteralsTotal": inline_lits,
-                "envFromSecretRefCount": envfrom_sec,
-                "envFromConfigMapRefCount": envfrom_cm,
+                "containersScanned": totals["containers"],
+                "envVarsTotal": totals["env_total"],
+                "secretRefsTotal": totals["secret_refs"],
+                "configMapRefsTotal": totals["cm_refs"],
+                "fieldRefsTotal": totals["field_refs"],
+                "inlineLiteralsTotal": totals["inline_lits"],
+                "envFromSecretRefCount": totals["envfrom_sec"],
+                "envFromConfigMapRefCount": totals["envfrom_cm"],
             },
             "byNamespace": by_ns,
         })
