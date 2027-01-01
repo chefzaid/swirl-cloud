@@ -1270,6 +1270,24 @@ function _renderAiUsageMeteringCard(slot) {
   loadAiUsage();
 }
 
+async function _runAiPlaygroundCompletion(pgModelSel, pgTempIn, pgMaxTokIn, pgPromptIn, pgReplyBox) {
+  const promptText = pgPromptIn.value.trim();
+  if (!promptText) { toast("Enter a prompt first", "warn"); return; }
+  pgReplyBox.textContent = "Running sovereign inference...";
+  try {
+    const r = await apiRequest("POST", "/ai/openai/chat/completions", {
+      model: pgModelSel.value, temperature: Number(pgTempIn.value) || 0.2, max_tokens: Number(pgMaxTokIn.value) || 256,
+      messages: [{ role: "user", content: promptText }],
+    });
+    const txt = ((r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) || "(empty response)");
+    const u = r.usage || {};
+    const m = r.swirl_metering || {};
+    pgReplyBox.textContent = "";
+    pgReplyBox.appendChild(callout(`Tokens: ${u.prompt_tokens || 0} in / ${u.completion_tokens || 0} out · Latency: ${m.latency_ms || 0} ms · Cost: ${m.cost_eur || 0} EUR`, "ok"));
+    pgReplyBox.appendChild(codeBox(txt, "margin-top:6px;white-space:pre-wrap"));
+  } catch (err) { pgReplyBox.textContent = ""; pgReplyBox.appendChild(renderActionableError(err)); }
+}
+
 function _renderAiPlaygroundAndUsage(slot, models) {
   const pgModelSel = selBox(...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
   const pgTempIn = numInput("0.2", { min: "0", max: "2", step: "0.1" });
@@ -1290,23 +1308,7 @@ function _renderAiPlaygroundAndUsage(slot, models) {
     formRow(formField("Model", pgModelSel), formField("Temperature", pgTempIn), formField("Max Tokens", pgMaxTokIn)),
     formField("Prompt", pgPromptIn),
     el("div", { class: "btn-row" },
-      btnSm("Run Sovereign Completion", async () => {
-        const promptText = pgPromptIn.value.trim();
-        if (!promptText) { toast("Enter a prompt first", "warn"); return; }
-        pgReplyBox.textContent = "Running sovereign inference...";
-        try {
-          const r = await apiRequest("POST", "/ai/openai/chat/completions", {
-            model: pgModelSel.value, temperature: Number(pgTempIn.value) || 0.2, max_tokens: Number(pgMaxTokIn.value) || 256,
-            messages: [{ role: "user", content: promptText }],
-          });
-          const txt = ((r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) || "(empty response)");
-          const u = r.usage || {};
-          const m = r.swirl_metering || {};
-          pgReplyBox.textContent = "";
-          pgReplyBox.appendChild(callout(`Tokens: ${u.prompt_tokens || 0} in / ${u.completion_tokens || 0} out · Latency: ${m.latency_ms || 0} ms · Cost: ${m.cost_eur || 0} EUR`, "ok"));
-          pgReplyBox.appendChild(codeBox(txt, "margin-top:6px;white-space:pre-wrap"));
-        } catch (err) { pgReplyBox.textContent = ""; pgReplyBox.appendChild(renderActionableError(err)); }
-      }, "btn btn-sm btn-primary"),
+      btnSm("Run Sovereign Completion", () => _runAiPlaygroundCompletion(pgModelSel, pgTempIn, pgMaxTokIn, pgPromptIn, pgReplyBox), "btn btn-sm btn-primary"),
       btnSm("Copy OpenAI cURL", () => copyText(
         `curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`,
         "OpenAI cURL",

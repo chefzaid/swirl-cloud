@@ -1152,6 +1152,25 @@ async function _gradeIngressRouteCell(host, path, cellEl, tlsGrades) {
   }
 }
 
+function _buildIngressRouteTableRow(r, tlsGrades, gradeBtns) {
+  const gradeCell = divBox();
+  if (r.host) {
+    gradeCell.appendChild(btnSm("Grade TLS", () => _gradeIngressRouteCell(r.host, r.path || "/", gradeCell, tlsGrades)));
+    gradeBtns.push({ host: r.host, path: r.path || "/", cell: gradeCell });
+  } else {
+    gradeCell.textContent = "—";
+  }
+  return [
+    r.ns,
+    r.host ? extLink(`https://${r.host}${r.path || "/"}`, r.host, "mono") : "—",
+    cellMono(r.path || "/"),
+    cellMono(r.svc),
+    cellPill(r.tls ? "HTTPS/TLS" : "HTTP", r.tls ? "ok" : "warn"),
+    gradeCell,
+    btnSm("Trace Path", () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0])),
+  ];
+}
+
 function _renderRoutingIngressesSection(slot, ings) {
   const flatRoutes = [];
   for (const ing of ings) {
@@ -1181,24 +1200,10 @@ function _renderRoutingIngressesSection(slot, ings) {
         return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
       }),
     )),
-  )), flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
-    const gradeCell = divBox();
-    if (r.host) {
-      gradeCell.appendChild(btnSm("Grade TLS", () => _gradeIngressRouteCell(r.host, r.path || "/", gradeCell, tlsGrades)));
-      gradeBtns.push({ host: r.host, path: r.path || "/", cell: gradeCell });
-    } else {
-      gradeCell.textContent = "—";
-    }
-    return [
-      r.ns,
-      r.host ? extLink(`https://${r.host}${r.path || "/"}`, r.host, "mono") : "—",
-      cellMono(r.path || "/"),
-      cellMono(r.svc),
-      cellPill(r.tls ? "HTTPS/TLS" : "HTTP", r.tls ? "ok" : "warn"),
-      gradeCell,
-      btnSm("Trace Path", () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0])),
-    ];
-  })) : cardSub("No Ingress routes found.")));
+  )), flatRoutes.length ? buildTable(
+    ["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"],
+    flatRoutes.map((r) => _buildIngressRouteTableRow(r, tlsGrades, gradeBtns)),
+  ) : cardSub("No Ingress routes found.")));
 }
 
 function _exportCertsIcs(allCerts) {

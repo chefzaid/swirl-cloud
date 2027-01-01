@@ -384,13 +384,8 @@ function _renderOverviewResourceAndActivityRow(container) {
   }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
 }
 
-function _renderOverviewQuotasAndLaunchers(container) {
-  const u = (state.quota && state.quota.used) || {};
-  const l = (state.quota && state.quota.limits) || {};
-  const pendingAppr = state.approvals.filter((a) => a.status === "pending").length;
-  const frozen = state.freeze && state.freeze.frozen;
-
-  container.appendChild(kpiGrid(
+function _buildOverviewQuotaKpiGrid(u, l, pendingAppr, frozen) {
+  return kpiGrid(
     el("div", { class: "kpi-card" },
       el("div", { class: "kpi-label", text: "Active Resources" }),
       el("div", { class: "kpi-value", text: String(state.resources.length) }),
@@ -417,7 +412,16 @@ function _renderOverviewQuotasAndLaunchers(container) {
       ),
       el("div", { class: "kpi-meta", text: "RBAC · Fixed EUR Lock · Audit Trail active" }),
     ),
-  ));
+  );
+}
+
+function _renderOverviewQuotasAndLaunchers(container) {
+  const u = (state.quota && state.quota.used) || {};
+  const l = (state.quota && state.quota.limits) || {};
+  const pendingAppr = state.approvals.filter((a) => a.status === "pending").length;
+  const frozen = state.freeze && state.freeze.frozen;
+
+  container.appendChild(_buildOverviewQuotaKpiGrid(u, l, pendingAppr, frozen));
 
   const launchers = RESOURCE_CATALOG.filter((r) => ["vm", "network", "postgres", "kubernetes", "bucket"].includes(r.kind));
   container.appendChild(cardBox(
@@ -1063,6 +1067,33 @@ function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
   })) : cardSub("No off-site Longhorn backup volumes reported yet.")));
 }
 
+function _buildProjectSnapshotsCard(items) {
+  const projCard = cardBox(cardHeader(`Project IaaS Volume & VM Snapshots (${items.length})`));
+  if (!items.length) {
+    projCard.appendChild(el("div", { class: "empty-state" },
+      el("div", { class: "empty-title", text: "No IaaS project snapshots yet" }),
+      el("div", { class: "empty-desc", text: "Open any VM or Block Volume detail drawer and click Snapshot to take a point-in-time backup." }),
+    ));
+    return projCard;
+  }
+  projCard.appendChild(buildTable(["ID", "Name", "Source", "Kind", "Size", "Expires", "Actions"],
+    items.map((s) => [
+      cellMono(s.id), cellStrong(s.name), cellMono(s.source_resource_id), s.source_kind, s.size, s.expires_at,
+      btnSm("Clone Restore", async () => {
+        const newName = `${s.name}-clone`;
+        try {
+          await apiRequest("POST", `${scopeBase()}/snapshots/${encodeURIComponent(s.id)}/restore`, { name: newName });
+          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+          toast(`Restored snapshot into ${newName}`, "ok");
+          await refreshCoreData();
+          navigate("resources");
+        } catch (err) { toast(err.message, "err"); }
+      }, "btn btn-sm btn-primary"),
+    ]),
+  ));
+  return projCard;
+}
+
 async function renderSnapshots(container) {
   container.appendChild(pageHeader(t("navSnapshots"), t("snapshotsDesc"), "resources", [
     btnSm("Open Longhorn Backup & Restore Studio", () => { state.liveTab = "backups"; navigate("live-cluster"); }, "btn btn-sm btn-primary"),
@@ -1075,40 +1106,10 @@ async function renderSnapshots(container) {
       apiGetLive("/v1/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
       apiGetLive("/v1/live/dr/readiness", { controls: [], volumes: [], summary: {} }),
     ]);
-    const items = data.items || [];
     slot.textContent = "";
     if (drRes && drRes.available) _renderSnapshotsDrScorecard(slot, drRes);
     if (liveBk && liveBk.available) _renderSnapshotsLiveBackups(slot, liveBk, drRes);
-    const projCard = cardBox(cardHeader(`Project IaaS Volume & VM Snapshots (${items.length})`));
-    if (!items.length) {
-      projCard.appendChild(el("div", { class: "empty-state" },
-        el("div", { class: "empty-title", text: "No IaaS project snapshots yet" }),
-        el("div", { class: "empty-desc", text: "Open any VM or Block Volume detail drawer and click Snapshot to take a point-in-time backup." }),
-      ));
-      slot.appendChild(projCard);
-      return;
-    }
-    projCard.appendChild(buildTable(["ID", "Name", "Source", "Kind", "Size", "Expires", "Actions"],
-      items.map((s) => [
-        cellMono(s.id),
-        cellStrong(s.name),
-        cellMono(s.source_resource_id),
-        s.source_kind,
-        s.size,
-        s.expires_at,
-        btnSm("Clone Restore", async () => {
-          const newName = `${s.name}-clone`;
-          try {
-            await apiRequest("POST", `${scopeBase()}/snapshots/${encodeURIComponent(s.id)}/restore`, { name: newName });
-            await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-            toast(`Restored snapshot into ${newName}`, "ok");
-            await refreshCoreData();
-            navigate("resources");
-          } catch (err) { toast(err.message, "err"); }
-        }, "btn btn-sm btn-primary"),
-      ]),
-    ));
-    slot.appendChild(projCard);
+    slot.appendChild(_buildProjectSnapshotsCard(data.items || []));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
