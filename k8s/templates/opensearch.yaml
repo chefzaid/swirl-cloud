@@ -2,20 +2,7 @@
 # Opt-in OpenSearch 3.x (Apache-2.0) tenant search service (TODO §56).
 # Replaces Elastic-2.0 for multi-tenant/application search workloads under a
 # permissive Apache-2.0 licence with PSS-restricted hardening and zero egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: opensearch-credentials
-  namespace: infra
-  labels:
-    app: opensearch
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "opensearch-credentials" | nindent 2 }}
-  data:
-    - secretKey: OPENSEARCH_INITIAL_ADMIN_PASSWORD
-      remoteRef:
-        key: infra/opensearch
-        property: admin_password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "opensearch-credentials" "namespace" "infra" "app" "opensearch" "secretKey" "OPENSEARCH_INITIAL_ADMIN_PASSWORD" "remoteKey" "infra/opensearch" "property" "admin_password") }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "opensearch" "namespace" "infra" "port" 9200) }}
 ---

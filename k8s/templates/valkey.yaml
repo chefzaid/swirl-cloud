@@ -4,20 +4,7 @@
 # Opt-in Valkey 8.1 (BSD-3-Clause) wire-compatible Redis drop-in (TODO §32).
 # Runs PSS-restricted in infra with Vault-backed auth, bounded maxmemory, and
 # zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: valkey-credentials
-  namespace: infra
-  labels:
-    app: valkey
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "valkey-credentials" | nindent 2 }}
-  data:
-    - secretKey: VALKEY_PASSWORD
-      remoteRef:
-        key: infra/valkey
-        property: password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "valkey-credentials" "namespace" "infra" "app" "valkey" "secretKey" "VALKEY_PASSWORD" "remoteKey" "infra/valkey" "property" "password") }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "valkey" "namespace" "infra" "port" 6379 "portName" "redis") }}
 ---

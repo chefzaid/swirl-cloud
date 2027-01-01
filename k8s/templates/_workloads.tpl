@@ -270,3 +270,30 @@ Pass `(dict "name" "data" "storageClass" $sc "size" $sz)`. */ -}}
       requests:
         storage: {{ .size }}
 {{- end -}}
+
+{{- /* Single-key Vault-backed ExternalSecret resource.
+Pass `(dict "name" ... "namespace" ... "app" ... "secretKey" ... "remoteKey" ... "property" ...)`
+plus optional `"syncWave"` and `"partOf"`. */ -}}
+{{- define "swirl-cloud.vault-external-secret" -}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .name }}
+  namespace: {{ .namespace }}
+{{- if .syncWave }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ .syncWave | quote }}
+{{- end }}
+  labels:
+    app: {{ .app }}
+{{- if .partOf }}
+    app.kubernetes.io/part-of: {{ .partOf }}
+{{- end }}
+spec:
+{{- include "swirl-cloud.vault-external-secret-spec" .name | nindent 2 }}
+  data:
+    - secretKey: {{ .secretKey }}
+      remoteRef:
+        key: {{ .remoteKey }}
+        property: {{ .property }}
+{{- end -}}

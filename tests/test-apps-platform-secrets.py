@@ -6,6 +6,7 @@ ExternalSecret in apps on that store to application paths. Runs the policy
 against sample ExternalSecrets with tests/cel_subset.py."""
 import copy
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -205,9 +206,26 @@ class CorpPolicy(unittest.TestCase):
         found = 0
         for path in sorted((ROOT / "k8s/templates").glob("*.yaml")):
             raw = path.read_text()
-            if "kind: ExternalSecret" not in raw:
+            if "kind: ExternalSecret" not in raw and '"swirl-cloud.vault-external-secret"' not in raw:
                 continue
             for block in raw.split("\n---"):
+                if '"swirl-cloud.vault-external-secret"' in block:
+                    for m in re.finditer(r'include\s+"swirl-cloud\.vault-external-secret"\s+\(dict\s+([^)]+)\)', block):
+                        kv = dict(re.findall(r'"([^"]+)"\s+"([^"]+)"', m.group(1)))
+                        if kv.get("namespace") == "corp":
+                            document = {
+                                "apiVersion": "external-secrets.io/v1",
+                                "kind": "ExternalSecret",
+                                "metadata": {"name": kv["name"], "namespace": kv["namespace"]},
+                                "spec": {
+                                    "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
+                                    "data": [{"secretKey": kv["secretKey"], "remoteRef": {"key": kv["remoteKey"], "property": kv["property"]}}],
+                                },
+                            }
+                            found += 1
+                            with self.subTest(f"templates/{path.name}: {document['metadata']['name']}"):
+                                self.assertAdmitted(document)
+                    continue
                 if "kind: ExternalSecret" not in block:
                     continue
                 cleaned = "\n".join(

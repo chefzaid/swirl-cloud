@@ -2,20 +2,7 @@
 # Opt-in NATS JetStream (Apache-2.0) lightweight message queue (TODO §56).
 # Runs PSS-restricted in infra with Vault-backed token authentication, JetStream
 # Longhorn persistence, monitoring on :8222, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: nats-credentials
-  namespace: infra
-  labels:
-    app: nats
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "nats-credentials" | nindent 2 }}
-  data:
-    - secretKey: NATS_AUTH_TOKEN
-      remoteRef:
-        key: infra/nats
-        property: auth_token
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "nats-credentials" "namespace" "infra" "app" "nats" "secretKey" "NATS_AUTH_TOKEN" "remoteKey" "infra/nats" "property" "auth_token") }}
 ---
 apiVersion: v1
 kind: Service

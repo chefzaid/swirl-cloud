@@ -10,20 +10,7 @@
 # Opt-in SeaweedFS (Apache-2.0) commercial-friendly multi-tenant S3 object storage (ADR 0048).
 # Runs PSS-restricted in infra with Vault-managed S3 credentials, Prometheus metrics
 # on :9327, S3 API on :8333, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: seaweedfs-s3-config
-  namespace: infra
-  labels:
-    app: seaweedfs
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "seaweedfs-s3-config" | nindent 2 }}
-  data:
-    - secretKey: s3.json
-      remoteRef:
-        key: infra/seaweedfs
-        property: s3_config_json
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "seaweedfs-s3-config" "namespace" "infra" "app" "seaweedfs" "secretKey" "s3.json" "remoteKey" "infra/seaweedfs" "property" "s3_config_json") }}
 ---
 apiVersion: v1
 kind: Service

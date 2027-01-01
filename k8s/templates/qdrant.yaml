@@ -2,20 +2,7 @@
 # Opt-in Qdrant v1.21 (Apache-2.0) vector database for sovereign AI/RAG & semantic search (TODO §54, §56).
 # Runs PSS-restricted in infra with readOnlyRootFilesystem, Vault-backed API key,
 # telemetry disabled, Longhorn persistence, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: qdrant-credentials
-  namespace: infra
-  labels:
-    app: qdrant
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "qdrant-credentials" | nindent 2 }}
-  data:
-    - secretKey: QDRANT__SERVICE__API_KEY
-      remoteRef:
-        key: infra/qdrant
-        property: api_key
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "qdrant-credentials" "namespace" "infra" "app" "qdrant" "secretKey" "QDRANT__SERVICE__API_KEY" "remoteKey" "infra/qdrant" "property" "api_key") }}
 ---
 apiVersion: v1
 kind: Service

@@ -1,20 +1,7 @@
 {{- if and .Values.mariadb .Values.mariadb.enabled }}
 # Opt-in MariaDB 11.8 LTS data service for PHP/WordPress, BookStack and Matomo (TODO §48, §53).
 # Runs PSS-restricted in infra with Vault-backed credentials and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: mariadb-credentials
-  namespace: infra
-  labels:
-    app: mariadb
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "mariadb-credentials" | nindent 2 }}
-  data:
-    - secretKey: MARIADB_ROOT_PASSWORD
-      remoteRef:
-        key: infra/mariadb
-        property: root_password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "mariadb-credentials" "namespace" "infra" "app" "mariadb" "secretKey" "MARIADB_ROOT_PASSWORD" "remoteKey" "infra/mariadb" "property" "root_password") }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "mariadb" "namespace" "infra" "port" 3306 "portName" "mysql") }}
 ---

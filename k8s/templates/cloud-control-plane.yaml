@@ -36,41 +36,9 @@ metadata:
   namespace: infra
 automountServiceAccountToken: true
 ---
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: cloud-control-plane-iam-secret
-  namespace: infra
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-  labels:
-    app: cloud-control-plane
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-{{- include "swirl-cloud.vault-external-secret-spec" "cloud-control-plane-iam-secret" | nindent 2 }}
-  data:
-    - secretKey: client_secret
-      remoteRef:
-        key: infra/cloud-control-plane-iam
-        property: client_secret
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "cloud-control-plane-iam-secret" "namespace" "infra" "app" "cloud-control-plane" "partOf" "swirl-cloud" "syncWave" "-2" "secretKey" "client_secret" "remoteKey" "infra/cloud-control-plane-iam" "property" "client_secret") }}
 ---
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: cloud-control-plane-gitlab-secret
-  namespace: infra
-  annotations:
-    argocd.argoproj.io/sync-wave: "-2"
-  labels:
-    app: cloud-control-plane
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-{{- include "swirl-cloud.vault-external-secret-spec" "cloud-control-plane-gitlab-secret" | nindent 2 }}
-  data:
-    - secretKey: api_token
-      remoteRef:
-        key: infra/cloud-control-plane-gitlab
-        property: api_token
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "cloud-control-plane-gitlab-secret" "namespace" "infra" "app" "cloud-control-plane" "partOf" "swirl-cloud" "syncWave" "-2" "secretKey" "api_token" "remoteKey" "infra/cloud-control-plane-gitlab" "property" "api_token") }}
 ---
 # Least-privilege live read-only ClusterRole for Console observability, pod logs,
 # workload inventory, ExternalSecret health, and Longhorn backup visibility.

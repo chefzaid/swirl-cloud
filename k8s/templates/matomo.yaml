@@ -7,20 +7,7 @@
 # Backed by MariaDB 11.8 LTS in infra, hourly CronJob report archiving, public
 # rate-limited tracking endpoints (/matomo.js, /matomo.php), Keycloak-gated
 # reporting UI, and zero external update/telemetry egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: matomo-credentials
-  namespace: corp
-  labels:
-    app: matomo
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "matomo-credentials" | nindent 2 }}
-  data:
-    - secretKey: MATOMO_DATABASE_PASSWORD
-      remoteRef:
-        key: corp/matomo
-        property: db_password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "matomo-credentials" "namespace" "corp" "app" "matomo" "secretKey" "MATOMO_DATABASE_PASSWORD" "remoteKey" "corp/matomo" "property" "db_password") }}
 ---
 apiVersion: v1
 kind: ConfigMap
