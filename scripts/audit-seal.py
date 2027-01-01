@@ -198,37 +198,37 @@ def chain_problems(directory, manifest, previous):
     return problems
 
 
+def _check_manifest_file_entry(directory, dir_root, name, entry):
+    if not isinstance(name, str) or Path(name).name != name or name in ("", ".", ".."):
+        return f"{directory.name}: {name} is an invalid manifest filename"
+    if not isinstance(entry, dict):
+        return f"{directory.name}: {name} has malformed manifest metadata"
+    raw_target = directory / name
+    if raw_target.is_symlink():
+        return f"{directory.name}: {name} is a symlink"
+    target = raw_target.resolve()
+    if target.parent != dir_root:
+        return f"{directory.name}: {name} escapes sealed directory"
+    if not target.exists():
+        return f"{directory.name}: {name} is missing"
+    expected_sha = entry.get("sha256")
+    if not isinstance(expected_sha, str) or not SHA256_RE.fullmatch(expected_sha) or not hmac.compare_digest(sha256(target), expected_sha):
+        return f"{directory.name}: {name} was changed"
+    return None
+
+
 def file_problems(directory, manifest):
     """Files the manifest does not list, and listed files missing or changed."""
-    problems = []
     listed = manifest.get("files")
     if not isinstance(listed, dict) or not listed:
         return [f"{directory.name}: manifest files map is missing or invalid"]
     dir_root = directory.resolve()
     present = {p.name for p in directory.iterdir()} - {MANIFEST, "MANIFEST.json.sig", TOKEN}
-    for name in sorted(present - set(listed)):
-        problems.append(f"{directory.name}: {name} is not in the manifest")
+    problems = [f"{directory.name}: {name} is not in the manifest" for name in sorted(present - set(listed))]
     for name, entry in sorted(listed.items()):
-        if not isinstance(name, str) or Path(name).name != name or name in ("", ".", ".."):
-            problems.append(f"{directory.name}: {name} is an invalid manifest filename")
-            continue
-        if not isinstance(entry, dict):
-            problems.append(f"{directory.name}: {name} has malformed manifest metadata")
-            continue
-        raw_target = directory / name
-        if raw_target.is_symlink():
-            problems.append(f"{directory.name}: {name} is a symlink")
-            continue
-        target = raw_target.resolve()
-        if target.parent != dir_root:
-            problems.append(f"{directory.name}: {name} escapes sealed directory")
-            continue
-        if not target.exists():
-            problems.append(f"{directory.name}: {name} is missing")
-        else:
-            expected_sha = entry.get("sha256")
-            if not isinstance(expected_sha, str) or not SHA256_RE.fullmatch(expected_sha) or not hmac.compare_digest(sha256(target), expected_sha):
-                problems.append(f"{directory.name}: {name} was changed")
+        issue = _check_manifest_file_entry(directory, dir_root, name, entry)
+        if issue:
+            problems.append(issue)
     return problems
 
 
@@ -364,31 +364,38 @@ def _run_audit_seal_verify(args):
     return 0
 
 
+def _run_audit_seal_stamp(args, stamper):
+    try:
+        done = stamp(args.output_dir, stamper)
+    except timestamp.TimestampError as error:
+        print(f"Time-stamping failed: {error}", file=sys.stderr)
+        return 1
+    print(f"Time-stamped {len(done)} day(s) whose stamp had failed{': ' + ', '.join(done) if done else ''}.")
+    return 0
+
+
+def _run_audit_seal_cmd(args, stamper):
+    # Checked before any day is exported, so a wrong path cannot leave half-sealed days.
+    if args.sign_key and not args.sign_key.is_file():
+        raise SystemExit(f"--sign-key {args.sign_key} is not a readable file")
+    for day in [args.day] if args.day else pending_days(args.output_dir):
+        directory, manifest = seal(day, args.output_dir, args.sign_key, stamper=stamper)
+        total = sum(entry["documents"] for entry in manifest["files"].values())
+        print(f"Sealed {day}: {total} audit records in {directory}")
+    return 0
+
+
 def main(argv=None):
     args = _build_audit_seal_parser().parse_args(argv)
     stamper = None
     if args.command in ("seal", "stamp") and args.tsa_url:
         if not args.tsa_ca or not args.tsa_ca.is_file():
             raise SystemExit("--tsa-url needs --tsa-ca, the authority's certificate (PEM)")
-        def stamper(path):
-            return timestamp.stamp(path, args.tsa_url, args.tsa_ca)
+        stamper = lambda path: timestamp.stamp(path, args.tsa_url, args.tsa_ca)  # noqa: E731
     if args.command == "stamp":
-        try:
-            done = stamp(args.output_dir, stamper)
-        except timestamp.TimestampError as error:
-            print(f"Time-stamping failed: {error}", file=sys.stderr)
-            return 1
-        print(f"Time-stamped {len(done)} day(s) whose stamp had failed{': ' + ', '.join(done) if done else ''}.")
-        return 0
+        return _run_audit_seal_stamp(args, stamper)
     if args.command == "seal":
-        # Checked before any day is exported, so a wrong path cannot leave half-sealed days.
-        if args.sign_key and not args.sign_key.is_file():
-            raise SystemExit(f"--sign-key {args.sign_key} is not a readable file")
-        for day in [args.day] if args.day else pending_days(args.output_dir):
-            directory, manifest = seal(day, args.output_dir, args.sign_key, stamper=stamper)
-            total = sum(entry["documents"] for entry in manifest["files"].values())
-            print(f"Sealed {day}: {total} audit records in {directory}")
-        return 0
+        return _run_audit_seal_cmd(args, stamper)
     return _run_audit_seal_verify(args)
 
 

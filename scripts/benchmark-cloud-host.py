@@ -32,15 +32,31 @@ DEFAULT_THRESHOLDS = {
 }
 
 
+def _measure_disk_fsync(test_file: Path, io_blocks: int) -> tuple[float, float]:
+    block = os.urandom(4096)
+    latencies_ms = []
+    t_io_start = time.perf_counter()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(test_file, flags, 0o600), "wb") as handle:
+        for _ in range(io_blocks):
+            b0 = time.perf_counter()
+            handle.write(block)
+            handle.flush()
+            os.fsync(handle.fileno())
+            latencies_ms.append((time.perf_counter() - b0) * 1000.0)
+    io_elapsed = max(time.perf_counter() - t_io_start, 1e-6)
+    latencies_ms.sort()
+    p95_idx = min(len(latencies_ms) - 1, int(len(latencies_ms) * 0.95))
+    return round(io_blocks / io_elapsed, 2), (round(latencies_ms[p95_idx], 3) if latencies_ms else 0.0)
+
+
 def measure_local_host(*, cpu_iters=40000, io_blocks=32, scratch_dir=None):
     """Run a fast, self-contained stdlib CPU + disk I/O benchmark with zero external deps."""
-    payload = b"swirl-cloud-benchmark-block-0123456789abcdef" * 16
+    acc = b"swirl-cloud-benchmark-block-0123456789abcdef" * 16
     t0 = time.perf_counter()
-    acc = payload
     for _ in range(cpu_iters):
         acc = hashlib.sha256(acc).digest()
-    cpu_elapsed = max(time.perf_counter() - t0, 1e-6)
-    cpu_ops_per_sec = round(cpu_iters / cpu_elapsed, 2)
+    cpu_ops_per_sec = round(cpu_iters / max(time.perf_counter() - t0, 1e-6), 2)
 
     tmp_ctx = tempfile.TemporaryDirectory(prefix="swirl-bench-") if scratch_dir is None else None
     work_dir = Path(tmp_ctx.name) if tmp_ctx is not None else Path(scratch_dir)
@@ -48,24 +64,8 @@ def measure_local_host(*, cpu_iters=40000, io_blocks=32, scratch_dir=None):
         raise ValueError(f"Refusing symlinked scratch directory: {work_dir}")
     work_dir.mkdir(parents=True, exist_ok=True)
     test_file = work_dir / "bench.bin"
-    block = os.urandom(4096)
-    latencies_ms = []
     try:
-        t_io_start = time.perf_counter()
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(test_file, flags, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            for _ in range(io_blocks):
-                b0 = time.perf_counter()
-                handle.write(block)
-                handle.flush()
-                os.fsync(handle.fileno())
-                latencies_ms.append((time.perf_counter() - b0) * 1000.0)
-        io_elapsed = max(time.perf_counter() - t_io_start, 1e-6)
-        disk_iops = round(io_blocks / io_elapsed, 2)
-        latencies_ms.sort()
-        p95_idx = min(len(latencies_ms) - 1, int(len(latencies_ms) * 0.95))
-        fsync_p95_ms = round(latencies_ms[p95_idx], 3) if latencies_ms else 0.0
+        disk_iops, fsync_p95_ms = _measure_disk_fsync(test_file, io_blocks)
     finally:
         if test_file.exists():
             test_file.unlink()

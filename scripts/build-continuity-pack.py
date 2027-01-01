@@ -96,6 +96,21 @@ def _safe_write_text(path: Path, text: str, label: str) -> None:
     _cv_safe_write_text(path, text, mode=0o644, label=label, error_cls=ContinuityPackError)
 
 
+def _copy_continuity_references(repo_root: Path, out: Path) -> dict[str, dict]:
+    entries: dict[str, dict] = {}
+    for rel in INCLUDED_FILES:
+        src = Path(repo_root) / rel
+        if not src.exists():
+            raise ContinuityPackError(f"Required continuity file missing: {rel}")
+        dst = out / "reference" / rel
+        if dst.is_symlink() or dst.parent.is_symlink():
+            raise ContinuityPackError(f"Refusing to copy continuity reference through symlink: {dst}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        entries[f"reference/{rel}"] = {"sha256": sha256_file(dst), "bytes": dst.stat().st_size}
+    return entries
+
+
 def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
     out = Path(output_dir)
     if out.is_symlink():
@@ -113,30 +128,17 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
         check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120,
     )
 
-    # 2. Write standalone rebuild guide.
+    # 2. Write standalone rebuild guide and copy key runbooks/governance catalogs.
     guide_path = out / "CONTINUITY_GUIDE.md"
     _safe_write_text(guide_path, _render_guide(commit_sha, built_at), "guide")
-
-    # 3. Copy key runbooks and governance catalogs.
     files_manifest = {
         "source.tar.gz": {"sha256": sha256_file(source_tar), "bytes": source_tar.stat().st_size},
         "CONTINUITY_GUIDE.md": {"sha256": sha256_file(guide_path), "bytes": guide_path.stat().st_size},
+        **_copy_continuity_references(repo_root, out),
     }
-    for rel in INCLUDED_FILES:
-        src = Path(repo_root) / rel
-        if not src.exists():
-            raise ContinuityPackError(f"Required continuity file missing: {rel}")
-        dst = out / "reference" / rel
-        if dst.is_symlink() or dst.parent.is_symlink():
-            raise ContinuityPackError(f"Refusing to copy continuity reference through symlink: {dst}")
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        manifest_rel = f"reference/{rel}"
-        files_manifest[manifest_rel] = {"sha256": sha256_file(dst), "bytes": dst.stat().st_size}
 
-    if sign_key:
-        if str(sign_key).startswith("-") or not Path(sign_key).is_file():
-            raise ContinuityPackError(f"Invalid sign_key path {sign_key!r}")
+    if sign_key and (str(sign_key).startswith("-") or not Path(sign_key).is_file()):
+        raise ContinuityPackError(f"Invalid sign_key path {sign_key!r}")
 
     manifest = {
         "schemaVersion": 1,
@@ -158,12 +160,7 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
             check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
         )
 
-    return {
-        "output_dir": str(out),
-        "commit": commit_sha,
-        "file_count": len(files_manifest),
-        "signed": bool(sign_key),
-    }
+    return {"output_dir": str(out), "commit": commit_sha, "file_count": len(files_manifest), "signed": bool(sign_key)}
 
 
 def _verify_continuity_signature(root: Path, manifest: dict, manifest_path: Path, allowed_signers) -> list[str]:

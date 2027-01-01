@@ -158,6 +158,26 @@ def flag_keycloak_identities(identities, realms, now):
             identity["last_activity"] and datetime.fromisoformat(identity["last_activity"]) < now - timedelta(days=INACTIVE_DAYS))
 
 
+def _build_keycloak_user(realm, argument, body, users_by_id):
+    source = users_by_id.get(argument, {"id": argument})
+    attrs = source.get("attributes") or {}
+    terms_raw = (attrs.get("terms_and_conditions") or [""])[0]
+    try:
+        charter_accepted_at = iso(int(terms_raw) * 1000) if terms_raw else ""
+    except (TypeError, ValueError):
+        charter_accepted_at = ""
+    charter_version = (attrs.get("it_charter_version") or [""])[0]
+    required_actions = source.get("requiredActions") or []
+    charter_pending = realm != "master" and (not charter_accepted_at or "TERMS_AND_CONDITIONS" in required_actions)
+    return {
+        "system": "Keycloak", "scope": realm, "identity": source.get("username", argument),
+        "email": source.get("email", ""), "active": bool(source.get("enabled", True)),
+        "created": iso(source.get("createdTimestamp")), "groups": [g.get("path", g.get("name")) for g in loads(body, [])],
+        "roles": [], "last_activity": "", "federated": bool(source.get("federationLink")),
+        "charter_accepted_at": charter_accepted_at, "charter_version": charter_version, "charter_pending": charter_pending,
+    }
+
+
 def keycloak(now):
     output = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s",
                  stdin=KEYCLOAK_SCRIPT, timeout=900)
@@ -173,25 +193,7 @@ def keycloak(now):
         elif marker == "USERS":
             users_by_id = {u["id"]: u for u in loads(body, [])}
         elif marker == "USER":
-            source = users_by_id.get(argument, {"id": argument})
-            attrs = source.get("attributes") or {}
-            terms_raw = (attrs.get("terms_and_conditions") or [""])[0]
-            try:
-                charter_accepted_at = iso(int(terms_raw) * 1000) if terms_raw else ""
-            except (TypeError, ValueError):
-                charter_accepted_at = ""
-            charter_version = (attrs.get("it_charter_version") or [""])[0]
-            required_actions = source.get("requiredActions") or []
-            charter_pending = (
-                realm != "master"
-                and (not charter_accepted_at or "TERMS_AND_CONDITIONS" in required_actions)
-            )
-            user = {"system": "Keycloak", "scope": realm, "identity": source.get("username", argument),
-                    "email": source.get("email", ""), "active": bool(source.get("enabled", True)),
-                    "created": iso(source.get("createdTimestamp")), "groups": [g.get("path", g.get("name")) for g in loads(body, [])],
-                    "roles": [], "last_activity": "", "federated": bool(source.get("federationLink")),
-                    "charter_accepted_at": charter_accepted_at, "charter_version": charter_version,
-                    "charter_pending": charter_pending}
+            user = _build_keycloak_user(realm, argument, body, users_by_id)
             identities.append(user)
         elif marker == "ROLES":
             user["roles"] = sorted(r["name"] for r in loads(body, [])
@@ -330,6 +332,19 @@ def grafana(now, session=grafana_session.session, forward=port_forward):
     return identities
 
 
+def _keycloak_charter_finding(item, review, label):
+    if not (item["system"] == "Keycloak" and item["scope"] != "master" and item["active"]):
+        return None
+    if item.get("charter_pending"):
+        return f"{label} has not accepted the IT charter; require TERMS_AND_CONDITIONS at next sign-in."
+    if review.get("it_charter_version") and item.get("charter_version") != review["it_charter_version"]:
+        return (
+            f"{label} accepted IT charter version {item.get('charter_version') or 'unversioned'} "
+            f"instead of current {review['it_charter_version']}."
+        )
+    return None
+
+
 def identity_findings(item, review):
     found = []
     label = f"{item['system']} {item['scope']}: {item['identity']}"
@@ -344,14 +359,9 @@ def identity_findings(item, review):
         found.append(f"{label} is a local Grafana account outside single sign-on; remove it or move the person to SSO.")
     if item["system"] == "Kubernetes" and item["admin"] and not item.get("kubernetes_system"):
         found.append(f"{label} holds cluster-admin; narrow it to the permissions it needs.")
-    if item["system"] == "Keycloak" and item["scope"] != "master" and item["active"]:
-        if item.get("charter_pending"):
-            found.append(f"{label} has not accepted the IT charter; require TERMS_AND_CONDITIONS at next sign-in.")
-        elif review.get("it_charter_version") and item.get("charter_version") != review["it_charter_version"]:
-            found.append(
-                f"{label} accepted IT charter version {item.get('charter_version') or 'unversioned'} "
-                f"instead of current {review['it_charter_version']}."
-            )
+    charter_msg = _keycloak_charter_finding(item, review, label)
+    if charter_msg:
+        found.append(charter_msg)
     return found
 
 
