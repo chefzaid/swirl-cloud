@@ -85,16 +85,7 @@ metadata:
 spec:
 {{- include "swirl-cloud.app-netpol-header" "rabbitmq" | nindent 2 }}
   ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              swirl-cloud.io/environment-tier: application
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: corp
-      ports:
-        - protocol: TCP
-          port: 5672
+    {{- include "swirl-cloud.app-corp-ingress-rule" 5672 | nindent 4 }}
     {{- include "swirl-cloud.app-ingress-rule" (dict "app" "prometheus" "port" 15692) | nindent 4 }}
   egress: []
 {{- end }}

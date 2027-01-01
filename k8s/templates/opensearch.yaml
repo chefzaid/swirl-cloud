@@ -82,15 +82,6 @@ metadata:
 spec:
 {{- include "swirl-cloud.app-netpol-header" "opensearch" | nindent 2 }}
   ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              swirl-cloud.io/environment-tier: application
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: corp
-      ports:
-        - protocol: TCP
-          port: 9200
+    {{- include "swirl-cloud.app-corp-ingress-rule" 9200 | nindent 4 }}
   egress: []
 {{- end }}

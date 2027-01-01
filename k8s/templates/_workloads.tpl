@@ -141,6 +141,28 @@ Pass the numeric target port (e.g. `8080`). */ -}}
       port: {{ . }}
 {{- end -}}
 
+{{- /* NetworkPolicy ingress rule allowing application-tier and corp namespaces on TCP port(s).
+Pass a single port (e.g. `6379`) or `(list 6333 6334)`. */ -}}
+{{- define "swirl-cloud.app-corp-ingress-rule" -}}
+- from:
+    - namespaceSelector:
+        matchLabels:
+          swirl-cloud.io/environment-tier: application
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: corp
+  ports:
+{{- if kindIs "slice" . }}
+{{- range . }}
+    - protocol: TCP
+      port: {{ . }}
+{{- end }}
+{{- else }}
+    - protocol: TCP
+      port: {{ . }}
+{{- end }}
+{{- end -}}
+
 {{- /* Standard NetworkPolicy TCP egress rule to an `app: <app>` pod (optional cross-namespace).
 Pass `(dict "app" "postgresql" "port" 5432)` or include `"namespace" "infra"`. */ -}}
 {{- define "swirl-cloud.app-egress-rule" -}}

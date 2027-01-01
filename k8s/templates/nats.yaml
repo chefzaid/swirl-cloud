@@ -72,16 +72,7 @@ metadata:
 spec:
 {{- include "swirl-cloud.app-netpol-header" "nats" | nindent 2 }}
   ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              swirl-cloud.io/environment-tier: application
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: corp
-      ports:
-        - protocol: TCP
-          port: 4222
+    {{- include "swirl-cloud.app-corp-ingress-rule" 4222 | nindent 4 }}
     {{- include "swirl-cloud.app-ingress-rule" (dict "app" "prometheus" "port" 8222) | nindent 4 }}
   egress: []
 {{- end }}

@@ -89,15 +89,6 @@ metadata:
 spec:
 {{- include "swirl-cloud.app-netpol-header" "valkey" | nindent 2 }}
   ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              swirl-cloud.io/environment-tier: application
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: corp
-      ports:
-        - protocol: TCP
-          port: 6379
+    {{- include "swirl-cloud.app-corp-ingress-rule" 6379 | nindent 4 }}
   egress: []
 {{- end }}

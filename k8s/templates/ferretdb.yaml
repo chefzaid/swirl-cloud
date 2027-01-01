@@ -85,16 +85,7 @@ metadata:
 spec:
 {{- include "swirl-cloud.app-netpol-header" "ferretdb" | nindent 2 }}
   ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              swirl-cloud.io/environment-tier: application
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: corp
-      ports:
-        - protocol: TCP
-          port: 27017
+    {{- include "swirl-cloud.app-corp-ingress-rule" 27017 | nindent 4 }}
     {{- include "swirl-cloud.app-ingress-rule" (dict "app" "prometheus" "port" 8088) | nindent 4 }}
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
