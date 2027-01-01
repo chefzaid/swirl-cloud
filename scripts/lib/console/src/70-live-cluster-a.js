@@ -1631,6 +1631,24 @@ const _PROMQL_WORKBENCH_PRESETS = [
   { label: "Node CPU Utilization %", expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)' },
 ];
 
+function _renderPromqlQueryResults(pqOut, expr, res) {
+  const rows = res.results || [];
+  if (!rows.length) { pqOut.appendChild(callout("Query succeeded with 0 matching series.")); return rows; }
+  if (res.mode === "range") {
+    const palette = ["#e8650f", "#6a33a6", "#22c55e", "#38bdf8", "#a855f7", "#f59e0b"];
+    pqOut.appendChild(grid2(rows.slice(0, 8).map((r, idx) => {
+      const lbl = Object.entries(r.metric || {}).filter(([k]) => k !== "__name__").map(([k, v]) => `${k}=${v}`).join(", ") || expr.slice(0, 40);
+      return renderTrendChartCard({ label: lbl, unit: "", color: palette[idx % palette.length], current: r.current, min: r.min, max: r.max, avg: r.avg, points: r.points });
+    })));
+  } else {
+    pqOut.appendChild(buildTable(["Metric / Labels", "Value"], rows.map((r) => [
+      cellMonoMd(Object.entries(r.metric || {}).map(([k, v]) => `${k}="${v}"`).join(" ") || "(scalar)"),
+      cellMono(String(r.value), true),
+    ])));
+  }
+  return rows;
+}
+
 function _renderAlertsPromqlWorkbench(slot) {
   const pqIn = el("input", { type: "text", class: "mono", value: _PROMQL_WORKBENCH_PRESETS[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
   const pqMode = selStyled("max-width:130px", optEl("instant", "Instant Table"), optEl("range", "Range Chart"));
@@ -1646,21 +1664,7 @@ function _renderAlertsPromqlWorkbench(slot) {
       const res = await apiGet(`/v1/live/prometheus/query?${qs.toString()}`);
       pqOut.textContent = "";
       if (!res.available) { pqOut.appendChild(callout(res.reason || "Prometheus unavailable", "warn")); return; }
-      const rows = res.results || [];
-      lastPqRows = rows;
-      if (!rows.length) { pqOut.appendChild(callout("Query succeeded with 0 matching series.")); return; }
-      if (res.mode === "range") {
-        const palette = ["#e8650f", "#6a33a6", "#22c55e", "#38bdf8", "#a855f7", "#f59e0b"];
-        pqOut.appendChild(grid2(rows.slice(0, 8).map((r, idx) => {
-          const lbl = Object.entries(r.metric || {}).filter(([k]) => k !== "__name__").map(([k, v]) => `${k}=${v}`).join(", ") || expr.slice(0, 40);
-          return renderTrendChartCard({ label: lbl, unit: "", color: palette[idx % palette.length], current: r.current, min: r.min, max: r.max, avg: r.avg, points: r.points });
-        })));
-      } else {
-        pqOut.appendChild(buildTable(["Metric / Labels", "Value"], rows.map((r) => [
-          cellMonoMd(Object.entries(r.metric || {}).map(([k, v]) => `${k}="${v}"`).join(" ") || "(scalar)"),
-          cellMono(String(r.value), true),
-        ])));
-      }
+      lastPqRows = _renderPromqlQueryResults(pqOut, expr, res);
     } catch (e) { pqOut.textContent = ""; pqOut.appendChild(el("div", { class: "err-callout", text: e.message })); }
   }
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });

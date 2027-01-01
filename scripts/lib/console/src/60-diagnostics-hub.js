@@ -1128,13 +1128,11 @@ function _renderDeploymentErrorsBody(holder, res) {
 }
 
 function openLiveDeploymentErrorsModal(namespace, deployment) {
-  const tailSel = selStyled("max-width:140px",
-    ...[100, 250, 500].map((n) => {
-      const o = optEl(String(n), `${n} lines / pod`);
-      if (n === 250) o.selected = true;
-      return o;
-    }),
-  );
+  const tailSel = selStyled("max-width:140px", ...[100, 250, 500].map((n) => {
+    const o = optEl(String(n), `${n} lines / pod`);
+    if (n === 250) o.selected = true;
+    return o;
+  }));
   const prevCb = checkInput(false);
   const holder = cardSub(`Scanning multi-pod logs for ${namespace}/${deployment}…`);
   let cachedRes = null;
@@ -1143,13 +1141,9 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
     holder.textContent = "Scanning and deduplicating error signatures…";
     try {
       const url = `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/errors?tail=${encodeURIComponent(tailSel.value)}&previous=${prevCb.checked ? "true" : "false"}`;
-      const res = await apiGet(url);
-      cachedRes = res;
-      _renderDeploymentErrorsBody(holder, res);
-    } catch (e) {
-      holder.textContent = "";
-      holder.appendChild(callout(e.message || "Failed to analyze logs", "err"));
-    }
+      cachedRes = await apiGet(url);
+      _renderDeploymentErrorsBody(holder, cachedRes);
+    } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to analyze logs", "err")); }
   }
 
   const controls = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px",
@@ -1158,8 +1152,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
     btnSm("Rescan", loadErrors, "btn btn-sm btn-primary"),
     btnSm("Raw All-Pod Logs", () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); }),
   );
-  const body = divBox(controls, holder);
-  openModal(`Log Error Pattern Analyzer — ${namespace}/${deployment}`, body, [
+  openModal(`Log Error Pattern Analyzer — ${namespace}/${deployment}`, divBox(controls, holder), [
     btnSm("Export CSV", () => {
       if (!cachedRes) return;
       downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
@@ -1445,42 +1438,38 @@ function _renderRouteTraceBlastRadiusSlot(namespace, serviceName) {
   return brSlot;
 }
 
+function _renderRouteTraceBody(holder, namespace, serviceName, tr) {
+  const pr = tr.probe || {};
+  const sv = tr.service || null;
+  const np = tr.networkPolicy || {};
+  const pods = tr.backingPods || [];
+  holder.appendChild(kpiRow(kpiCard("1. HTTPS Edge Probe", pr.up != null ? (pr.up ? `UP (${pr.statusCode || 200})` : "DOWN") : "Internal / Unprobed", pr.latencyMs != null ? `${pr.latencyMs} ms · ${pr.tlsVersion || "TLS"} · ${pr.slo6hPct ?? "—"}% 6h SLO` : (pr.certDaysRemaining != null ? `Cert ${pr.certDaysRemaining}d left` : "No external probe")),
+    kpiCard("2. Ingress Route", `${(tr.ingresses || []).length} rule(s)`, tr.host || "—"),
+    kpiCard("3. Service & Endpoints", sv ? `${sv.readyEndpoints} Ready` : "Not Found", sv ? `${sv.clusterIP || "Headless"} · ${(sv.ports || []).slice(0, 2).join(", ")}` : tr.serviceName || "—"),
+    kpiCard("4. Zero-Trust NetPol", `${np.policyCount || 0} Policies`, np.defaultDenyIngress ? "Default-Deny Ingress Enforced" : "Open Ingress"),
+  ));
+  if ((tr.ingresses || []).length) {
+    holder.appendChild(divStyled("margin-bottom:10px", buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [
+      cellMono(r.ingress, true), r.ingressClass, cellMono(`${r.host}${r.path}`), cellMono(`${r.service}:${r.port}`), cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
+    ]))));
+  }
+  if (tr.host) holder.appendChild(_renderRouteTraceHttpsGradeSlot(tr.host));
+  holder.appendChild(cardSub(`5. Backing Pods in ${namespace} (${pods.length})`, "font-weight:600;margin-bottom:6px"));
+  holder.appendChild(_renderRouteTraceBlastRadiusSlot(namespace, serviceName));
+  holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
+    cellMono(p.name, true), cellPill(p.ready ? "Ready" : p.phase, p.ready ? "ok" : "warn"), String(p.restarts || 0),
+    pageActions(btnSm("Logs", () => openLivePodLogsModal(p)), btnSm("Inspect", () => openLivePodDetailModal(p))),
+  ])) : cardSub("No pods matched by service prefix (check Service selector or ExternalName)."));
+}
+
 async function openLiveRouteTraceModal(namespace, host, serviceName) {
   const holder = cardSub(`Tracing live serving path for ${host || serviceName} in ${namespace}…`);
-  openModal(`Live End-to-End Route Trace — ${host || serviceName}`, holder, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Live End-to-End Route Trace — ${host || serviceName}`, holder, [btn(t("close"), closeModal)]);
   try {
     const qs = new URLSearchParams({ namespace, host: host || "", service: serviceName || "" });
     const tr = await apiGet(`/v1/live/routing/trace?${qs.toString()}`);
     holder.textContent = "";
-    const pr = tr.probe || {};
-    const sv = tr.service || null;
-    const np = tr.networkPolicy || {};
-    const pods = tr.backingPods || [];
-    holder.appendChild(kpiRow(kpiCard("1. HTTPS Edge Probe", pr.up != null ? (pr.up ? `UP (${pr.statusCode || 200})` : "DOWN") : "Internal / Unprobed", pr.latencyMs != null ? `${pr.latencyMs} ms · ${pr.tlsVersion || "TLS"} · ${pr.slo6hPct ?? "—"}% 6h SLO` : (pr.certDaysRemaining != null ? `Cert ${pr.certDaysRemaining}d left` : "No external probe")),
-      kpiCard("2. Ingress Route", `${(tr.ingresses || []).length} rule(s)`, tr.host || "—"),
-      kpiCard("3. Service & Endpoints", sv ? `${sv.readyEndpoints} Ready` : "Not Found", sv ? `${sv.clusterIP || "Headless"} · ${(sv.ports || []).slice(0, 2).join(", ")}` : tr.serviceName || "—"),
-      kpiCard("4. Zero-Trust NetPol", `${np.policyCount || 0} Policies`, np.defaultDenyIngress ? "Default-Deny Ingress Enforced" : "Open Ingress"),
-    ));
-    if ((tr.ingresses || []).length) {
-      holder.appendChild(divStyled("margin-bottom:10px", buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [
-        cellMono(r.ingress, true),
-        r.ingressClass,
-        cellMono(`${r.host}${r.path}`),
-        cellMono(`${r.service}:${r.port}`),
-        cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
-      ]))));
-    }
-    if (tr.host) holder.appendChild(_renderRouteTraceHttpsGradeSlot(tr.host));
-    holder.appendChild(cardSub(`5. Backing Pods in ${namespace} (${pods.length})`, "font-weight:600;margin-bottom:6px"));
-    holder.appendChild(_renderRouteTraceBlastRadiusSlot(namespace, serviceName));
-    holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
-      cellMono(p.name, true),
-      cellPill(p.ready ? "Ready" : p.phase, p.ready ? "ok" : "warn"),
-      String(p.restarts || 0),
-      pageActions(btnSm("Logs", () => openLivePodLogsModal(p)), btnSm("Inspect", () => openLivePodDetailModal(p))),
-    ])) : cardSub("No pods matched by service prefix (check Service selector or ExternalName)."));
+    _renderRouteTraceBody(holder, namespace, serviceName, tr);
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "err-callout", text: e.message }));

@@ -869,46 +869,38 @@ async function renderLiveTabArgocd(slot, ctx) {
   _renderArgocdOpenMrsCard(slot);
 }
 
+async function _mintDbAccessCredentials(roleName) {
+  try {
+    const cred = await apiRequest("POST", "/v1/live/db-access/issue", { role: roleName });
+    openModal(`Short-Lived PostgreSQL Credentials (Shown Once) — ${cred.database}`, divBox(
+      callout(`Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}`, "ok", "margin-bottom:10px"),
+      codeBox(`Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)`),
+    ), [
+      btnSm("Copy Password", () => copyText(cred.password, "PostgreSQL password"), "btn btn-sm btn-primary"),
+      btnSm("Copy Username", () => copyText(cred.username, "PostgreSQL username")),
+      btn(t("close"), closeModal),
+    ]);
+    toast(`Minted 1h ${cred.privilege} login for ${cred.database}`, "ok");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function renderLiveTabDbAccess(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
   const dbSlot = cardSub(t("loading"));
   slot.appendChild(cardBox(cardHeader("Layered Per-Person Short-Lived PostgreSQL Access (HashiCorp Vault)", "Mints 1-hour personal PostgreSQL credentials directly from Vault database/creds/app-*. Non-prod supports Read-Write & Read-Only; Production is strictly Read-Only; platform databases (keycloak, odoo, vaultwarden, etc.) are permanently excluded.", cellPill("LIVE VAULT DATABASE ENGINE", "ok")), dbSlot));
   apiGet("/v1/live/db-access/roles").then((res) => {
     dbSlot.textContent = "";
     const roles = res.roles || [];
-    if (!res.available) {
-      dbSlot.appendChild(callout(`Vault database secrets engine unavailable: ${res.reason || "not configured"}`));
-      return;
-    }
-    if (!roles.length) {
-      dbSlot.appendChild(callout("No dynamic Vault app-* database roles configured yet. Run scripts/configure-vault-db-access.py to provision layered roles."));
-      return;
-    }
+    if (!res.available) { dbSlot.appendChild(callout(`Vault database secrets engine unavailable: ${res.reason || "not configured"}`)); return; }
+    if (!roles.length) { dbSlot.appendChild(callout("No dynamic Vault app-* database roles configured yet. Run scripts/configure-vault-db-access.py to provision layered roles.")); return; }
     dbSlot.appendChild(buildTable(
       ["Database", "Environment", "Privilege", "Vault Role", "TTL", "Action"],
       roles.map((r) => [
-        cellMono(r.database, true),
-        cellPill(r.environment, r.environment === "prod" ? "warn" : "info"),
-        cellPill(r.privilege, r.mode === "rw" ? "ok" : "muted"),
-        cellMono(r.role),
-        `${r.defaultTtl} (max ${r.maxTtl})`,
-        btnSm("Mint 1h Login", async () => {
-            try {
-              const cred = await apiRequest("POST", "/v1/live/db-access/issue", { role: r.role });
-              openModal(`Short-Lived PostgreSQL Credentials (Shown Once) — ${cred.database}`, divBox(callout(`Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}`, "ok", "margin-bottom:10px"),
-                codeBox(`Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)`),
-              ), [
-                btnSm("Copy Password", () => copyText(cred.password, "PostgreSQL password"), "btn btn-sm btn-primary"),
-                btnSm("Copy Username", () => copyText(cred.username, "PostgreSQL username")),
-                btn(t("close"), closeModal),
-              ]);
-              toast(`Minted 1h ${cred.privilege} login for ${cred.database}`, "ok");
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"),
+        cellMono(r.database, true), cellPill(r.environment, r.environment === "prod" ? "warn" : "info"),
+        cellPill(r.privilege, r.mode === "rw" ? "ok" : "muted"), cellMono(r.role), `${r.defaultTtl} (max ${r.maxTtl})`,
+        btnSm("Mint 1h Login", () => _mintDbAccessCredentials(r.role), "btn btn-sm btn-primary"),
       ]),
     ));
   }).catch((e) => { dbSlot.textContent = ""; dbSlot.appendChild(renderActionableError(e)); });
-  return;
 }
 
 async function _openDrReportModal() {
@@ -1278,6 +1270,35 @@ async function _openIncidentPostmortemModal() {
   loadPm(24);
 }
 
+function _renderExternalSecretsAuditBody(holder, ea) {
+  const sm = ea.summary || {};
+  const list = ea.externalSecrets || [];
+  const qIn = searchInput("Filter namespace, name, store…", "max-width:240px;margin-bottom:8px");
+  const tSlot = divBox();
+  function paintEs() {
+    const q = qIn.value.trim().toLowerCase();
+    const vis = list.filter((x) => !q || `${x.namespace} ${x.name} ${x.secretStoreRef} ${x.reason}`.toLowerCase().includes(q));
+    tSlot.textContent = "";
+    tSlot.appendChild(buildTable(["Namespace", "ExternalSecret", "Store / Refresh", "Status", "Sync Age", "Action"], vis.slice(0, 60).map((x) => [
+      cellPillMono(x.namespace), cellMonoMd(x.name, true), cellMonoSm(`${x.secretStoreRef} (${x.refreshInterval})`),
+      cellPill(x.reason, x.ready ? "ok" : "err"), x.syncAgeHours != null ? `${x.syncAgeHours}h` : "—",
+      x.canForceSync ? btnSm("Force Sync", async () => {
+        try { await apiRequest("POST", `/live/externalsecrets/${encodeURIComponent(x.namespace)}/${encodeURIComponent(x.name)}/sync`, {}); toast(`Triggered force-sync on ${x.namespace}/${x.name}`, "ok"); } catch (err) { toast(err.message, "err"); }
+      }) : el("span", { class: "card-sub", text: "GitOps only" }),
+    ])));
+  }
+  qIn.addEventListener("input", paintEs);
+  paintEs();
+  holder.textContent = "";
+  holder.appendChild(kpiRow(
+    kpiCard("Total ExternalSecrets", String(sm.total || 0), `${(sm.storesUsed || []).length} SecretStore(s)`),
+    kpiCard("SecretSynced", String(sm.synced || 0), `${sm.failed || 0} failed`),
+    kpiCard("Stale >24h", String(sm.staleOver24h || 0), "Last refresh age"),
+  ));
+  holder.appendChild(qIn);
+  holder.appendChild(tSlot);
+}
+
 async function _openExternalSecretsAuditModal() {
   const holder = cardSub("Auditing ExternalSecrets sync age & Vault SecretStore references…");
   let cachedEs = null;
@@ -1289,34 +1310,8 @@ async function _openExternalSecretsAuditModal() {
     btn(t("close"), closeModal),
   ]);
   try {
-    const ea = await apiGet("/v1/live/vault/externalsecrets/audit");
-    cachedEs = ea;
-    const sm = ea.summary || {};
-    const list = ea.externalSecrets || [];
-    const qIn = searchInput("Filter namespace, name, store…", "max-width:240px;margin-bottom:8px");
-    const tSlot = divBox();
-    function paintEs() {
-      const q = qIn.value.trim().toLowerCase();
-      const vis = list.filter((x) => !q || `${x.namespace} ${x.name} ${x.secretStoreRef} ${x.reason}`.toLowerCase().includes(q));
-      tSlot.textContent = "";
-      tSlot.appendChild(buildTable(["Namespace", "ExternalSecret", "Store / Refresh", "Status", "Sync Age", "Action"], vis.slice(0, 60).map((x) => [
-        cellPillMono(x.namespace), cellMonoMd(x.name, true), cellMonoSm(`${x.secretStoreRef} (${x.refreshInterval})`),
-        cellPill(x.reason, x.ready ? "ok" : "err"), x.syncAgeHours != null ? `${x.syncAgeHours}h` : "—",
-        x.canForceSync ? btnSm("Force Sync", async () => {
-          try { await apiRequest("POST", `/live/externalsecrets/${encodeURIComponent(x.namespace)}/${encodeURIComponent(x.name)}/sync`, {}); toast(`Triggered force-sync on ${x.namespace}/${x.name}`, "ok"); } catch (err) { toast(err.message, "err"); }
-        }) : el("span", { class: "card-sub", text: "GitOps only" }),
-      ])));
-    }
-    qIn.addEventListener("input", paintEs);
-    paintEs();
-    holder.textContent = "";
-    holder.appendChild(kpiRow(
-      kpiCard("Total ExternalSecrets", String(sm.total || 0), `${(sm.storesUsed || []).length} SecretStore(s)`),
-      kpiCard("SecretSynced", String(sm.synced || 0), `${sm.failed || 0} failed`),
-      kpiCard("Stale >24h", String(sm.staleOver24h || 0), "Last refresh age"),
-    ));
-    holder.appendChild(qIn);
-    holder.appendChild(tSlot);
+    cachedEs = await apiGet("/v1/live/vault/externalsecrets/audit");
+    _renderExternalSecretsAuditBody(holder, cachedEs);
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit ExternalSecrets", "err")); }
 }
 
