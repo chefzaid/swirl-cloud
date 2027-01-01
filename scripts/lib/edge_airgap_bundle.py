@@ -60,6 +60,21 @@ def _sha256_file(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
+def _sign_airgap_manifest(sign_key: str | pathlib.Path, namespace: str, manifest_path: pathlib.Path) -> pathlib.Path:
+    if str(sign_key).startswith("-") or str(manifest_path).startswith("-") or not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
+        raise AirgapError("Invalid sign_key path or ssh-keygen signing namespace")
+    try:
+        res = subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(manifest_path)],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        raise AirgapError("Signing air-gap manifest timed out after 30s") from None
+    if res.returncode != 0:
+        raise AirgapError(f"Failed to sign air-gap manifest: {res.stderr.strip()}")
+    return manifest_path.with_suffix(".json.sig")
+
+
 def build_airgap_transfer_bundle(
     *,
     release_version: str,
@@ -108,20 +123,7 @@ def build_airgap_transfer_bundle(
         manifest_path, canonical, mode=0o600, label="air-gap manifest", error_cls=AirgapError,
     )
 
-    sig_path = None
-    if sign_key is not None:
-        if str(sign_key).startswith("-") or str(manifest_path).startswith("-") or not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
-            raise AirgapError("Invalid sign_key path or ssh-keygen signing namespace")
-        try:
-            res = subprocess.run(
-                ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(manifest_path)],
-                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
-            )
-        except subprocess.TimeoutExpired:
-            raise AirgapError("Signing air-gap manifest timed out after 30s") from None
-        if res.returncode != 0:
-            raise AirgapError(f"Failed to sign air-gap manifest: {res.stderr.strip()}")
-        sig_path = manifest_path.with_suffix(".json.sig")
+    sig_path = _sign_airgap_manifest(sign_key, namespace, manifest_path) if sign_key is not None else None
 
     return {
         "manifestPath": str(manifest_path),

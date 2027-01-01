@@ -61,6 +61,24 @@ def _has_symlink_component(base: Path, rel_path: str) -> bool:
     return False
 
 
+def _resolve_safe_export_file(base: Path, base_resolved: Path, rel_path: str, seen_paths: set[str]) -> Path:
+    if not rel_path or rel_path.startswith("/") or ".." in Path(rel_path).parts:
+        raise FullExportError(f"Unsafe export relative path {rel_path!r}")
+    if rel_path in seen_paths:
+        raise FullExportError(f"Duplicate export artifact path {rel_path!r}")
+    seen_paths.add(rel_path)
+    if _has_symlink_component(base, rel_path):
+        raise FullExportError(f"Symlinked export artifact is forbidden: {rel_path!r}")
+    full_path = (base / rel_path).resolve()
+    try:
+        full_path.relative_to(base_resolved)
+    except ValueError as exc:
+        raise FullExportError(f"Export path escapes export directory: {rel_path!r}") from exc
+    if not full_path.is_file():
+        raise FullExportError(f"Exported file missing on disk: {rel_path}")
+    return full_path
+
+
 def _record_export_artifact(base: Path, base_resolved: Path, item: object, seen_paths: set[str]) -> tuple[str, dict]:
     if not isinstance(item, dict):
         raise FullExportError("Each export artifact entry must be an object")
@@ -68,21 +86,7 @@ def _record_export_artifact(base: Path, base_resolved: Path, item: object, seen_
     rel_path = str(item.get("path", "")).strip()
     if domain not in REQUIRED_DOMAINS:
         raise FullExportError(f"Unknown export domain {domain!r}")
-    if not rel_path or rel_path.startswith("/") or ".." in Path(rel_path).parts:
-        raise FullExportError(f"Unsafe export relative path {rel_path!r}")
-    if rel_path in seen_paths:
-        raise FullExportError(f"Duplicate export artifact path {rel_path!r}")
-    seen_paths.add(rel_path)
-    raw_path = base / rel_path
-    if _has_symlink_component(base, rel_path):
-        raise FullExportError(f"Symlinked export artifact is forbidden: {rel_path!r}")
-    full_path = raw_path.resolve()
-    try:
-        full_path.relative_to(base_resolved)
-    except ValueError as exc:
-        raise FullExportError(f"Export path escapes export directory: {rel_path!r}") from exc
-    if not full_path.is_file():
-        raise FullExportError(f"Exported file missing on disk: {rel_path}")
+    full_path = _resolve_safe_export_file(base, base_resolved, rel_path, seen_paths)
     if domain == "vault_kv_encrypted":
         if item.get("encrypted_to_customer_key") is not True:
             raise FullExportError("vault_kv_encrypted artifact must set encrypted_to_customer_key=True")

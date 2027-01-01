@@ -235,44 +235,54 @@ class InMemoryDirectoryState:
         self.vpn_disabled: set[str] = set()
         self.audit_log: list[dict] = []
 
+    def _apply_account_op(self, op: str, act: dict) -> bool:
+        sys_name = act["system"]
+        if op == "provision_account":
+            self.accounts[sys_name][act["email"]] = {
+                "enabled": True,
+                "groups": sorted(act["groups"]),
+                "sessions": 1,
+            }
+            return True
+        if op == "update_groups":
+            acct = self.accounts[sys_name].setdefault(
+                act["email"], {"enabled": True, "groups": [], "sessions": 1}
+            )
+            current = set(acct["groups"])
+            current.update(act["add_groups"])
+            current.difference_update(act["remove_groups"])
+            acct["groups"] = sorted(current)
+            return True
+        if op == "disable_account":
+            acct = self.accounts[sys_name].setdefault(
+                act["email"], {"enabled": False, "groups": [], "sessions": 0}
+            )
+            acct["enabled"] = False
+            acct["groups"] = []
+            acct["sessions"] = 0
+            return True
+        return False
+
+    def _apply_revocation_or_transfer_op(self, op: str, act: dict) -> None:
+        if op == "transfer_project_ownership":
+            self.projects[act["project"]] = act["to_email"]
+        elif op == "transfer_file_ownership":
+            self.files[act["path"]] = act["to_email"]
+        elif op == "revoke_sessions_and_tokens":
+            if act["email"] in self.accounts["keycloak"]:
+                self.accounts["keycloak"][act["email"]]["sessions"] = 0
+        elif op == "revoke_api_key":
+            self.revoked_keys.add(act["key_id"])
+        elif op == "revoke_ssh_cert":
+            self.revoked_certs.add(act["cert_id"])
+        elif op == "revoke_vpn_access":
+            self.vpn_disabled.add(act["email"])
+
     def apply(self, plan: dict) -> None:
         for act in plan["actions"]:
             op = act["operation"]
-            sys_name = act["system"]
-            if op == "provision_account":
-                self.accounts[sys_name][act["email"]] = {
-                    "enabled": True,
-                    "groups": sorted(act["groups"]),
-                    "sessions": 1,
-                }
-            elif op == "update_groups":
-                acct = self.accounts[sys_name].setdefault(
-                    act["email"], {"enabled": True, "groups": [], "sessions": 1}
-                )
-                current = set(acct["groups"])
-                current.update(act["add_groups"])
-                current.difference_update(act["remove_groups"])
-                acct["groups"] = sorted(current)
-            elif op == "transfer_project_ownership":
-                self.projects[act["project"]] = act["to_email"]
-            elif op == "transfer_file_ownership":
-                self.files[act["path"]] = act["to_email"]
-            elif op == "revoke_sessions_and_tokens":
-                if act["email"] in self.accounts["keycloak"]:
-                    self.accounts["keycloak"][act["email"]]["sessions"] = 0
-            elif op == "revoke_api_key":
-                self.revoked_keys.add(act["key_id"])
-            elif op == "revoke_ssh_cert":
-                self.revoked_certs.add(act["cert_id"])
-            elif op == "revoke_vpn_access":
-                self.vpn_disabled.add(act["email"])
-            elif op == "disable_account":
-                acct = self.accounts[sys_name].setdefault(
-                    act["email"], {"enabled": False, "groups": [], "sessions": 0}
-                )
-                acct["enabled"] = False
-                acct["groups"] = []
-                acct["sessions"] = 0
+            if not self._apply_account_op(op, act):
+                self._apply_revocation_or_transfer_op(op, act)
         self.audit_log.append(
             {
                 "event": plan["event"],

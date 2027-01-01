@@ -69,6 +69,23 @@ def _extract_project_path(repo_url: str) -> str:
     return s.strip("/")
 
 
+def _patch_two_level_toggle(raw_yaml: str, top: str, values_toggle: str, val_str: str) -> str:
+    lines = raw_yaml.splitlines()
+    in_block = False
+    for i, line in enumerate(lines):
+        if re.match(rf"^{re.escape(top)}:\s*(#.*)?$", line):
+            in_block = True
+            continue
+        if in_block:
+            if line and not line.startswith(" ") and not line.startswith("#"):
+                break
+            if _YAML_ENABLED_RE.match(line):
+                lines[i] = f"  enabled: {val_str}"
+                return "\n".join(lines) + "\n"
+    suffix = f"\n# Managed via Swirl Cloud Console ({values_toggle})\n{top}:\n  enabled: {val_str}\n"
+    return raw_yaml.rstrip("\n") + "\n" + suffix
+
+
 def patch_values_yaml_toggle(raw_yaml: str, values_toggle: str, enabled: bool) -> str:
     """Safely append or update a dotted Helm values toggle (e.g. 'keda.enabled' or 'autoscaling.keda.enabled')."""
     if not isinstance(enabled, bool):
@@ -86,25 +103,8 @@ def patch_values_yaml_toggle(raw_yaml: str, values_toggle: str, enabled: bool) -
             status_code=400,
         )
     val_str = "true" if enabled else "false"
-    lines = raw_yaml.splitlines()
-
-    # For simple 2-level toggles (`foo.enabled`), update in place if top-level block exists
     if len(parts) == 2:
-        top = parts[0]
-        in_block = False
-        for i, line in enumerate(lines):
-            if re.match(rf"^{re.escape(top)}:\s*(#.*)?$", line):
-                in_block = True
-                continue
-            if in_block:
-                if line and not line.startswith(" ") and not line.startswith("#"):
-                    break
-                if _YAML_ENABLED_RE.match(line):
-                    lines[i] = f"  enabled: {val_str}"
-                    return "\n".join(lines) + "\n"
-        # Not found -> append cleanly at end
-        suffix = f"\n# Managed via Swirl Cloud Console ({values_toggle})\n{top}:\n  enabled: {val_str}\n"
-        return raw_yaml.rstrip("\n") + "\n" + suffix
+        return _patch_two_level_toggle(raw_yaml, parts[0], values_toggle, val_str)
 
     # Multi-level dotted toggle (`a.b.enabled`): append nested block cleanly
     nested = [f"# Managed via Swirl Cloud Console ({values_toggle})"]
@@ -144,6 +144,15 @@ class LiveGitLabClient:
             return True
         return bool(self.base_url and self._token and self.group_path)
 
+    @staticmethod
+    def _parse_http_error(exc: HTTPError) -> str:
+        with exc:
+            err_body = exc.read(65536).decode("utf-8", errors="replace")
+            try:
+                return str(json.loads(err_body).get("message") or err_body[:240])
+            except Exception:
+                return err_body[:240]
+
     def _api(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         if not self.available:
             raise LiveGitLabError("GitLab API credentials are not configured", status_code=503)
@@ -166,13 +175,7 @@ class LiveGitLabClient:
                 raw = resp.read(16 * 1024 * 1024).decode("utf-8", errors="replace")
                 return json.loads(raw) if raw else {}
         except HTTPError as exc:
-            with exc:
-                err_body = exc.read(65536).decode("utf-8", errors="replace")
-                try:
-                    msg = json.loads(err_body).get("message") or err_body[:240]
-                except Exception:
-                    msg = err_body[:240]
-                raise LiveGitLabError(f"GitLab API {exc.code}: {msg}", status_code=exc.code) from exc
+            raise LiveGitLabError(f"GitLab API {exc.code}: {self._parse_http_error(exc)}", status_code=exc.code) from exc
         except URLError as exc:
             raise LiveGitLabError(f"GitLab API unreachable: {exc.reason}", status_code=503) from exc
 
