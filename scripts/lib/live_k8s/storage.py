@@ -1508,61 +1508,58 @@ class StorageMixin:
             "volumes": rows[:60],
         })
 
+    @staticmethod
+    def _pod_hostpath_mounts(ns: str, p: dict[str, Any], sens_prefixes: tuple[str, ...]) -> list[dict[str, Any]]:
+        meta = p.get("metadata") or {}
+        pod = str(meta.get("name") or "")
+        spec = p.get("spec") or {}
+        ro_by_vol: dict[str, bool] = {}
+        for c in (spec.get("containers") or []):
+            for vm in (c.get("volumeMounts") or []):
+                vn = str(vm.get("name") or "")
+                if vn:
+                    ro_by_vol[vn] = ro_by_vol.get(vn, True) and bool(vm.get("readOnly"))
+        out: list[dict[str, Any]] = []
+        for v in (spec.get("volumes") or []):
+            hp = v.get("hostPath")
+            if not hp:
+                continue
+            vn = str(v.get("name") or "")
+            pth = str(hp.get("path") or "")
+            out.append({
+                "namespace": ns,
+                "pod": pod,
+                "volume": vn,
+                "hostPath": pth,
+                "readOnly": bool(ro_by_vol.get(vn, False)),
+                "sensitive": pth == "/" or any(pth.startswith(sp) for sp in sens_prefixes),
+            })
+        return out
+
     def audit_hostpath_volumes(self) -> dict[str, Any]:
         """CIS 5.2.x scanner for Pod hostPath volumes, readOnly mount flags, and sensitive host path exposure."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, mounts=[])
         if _err is not None:
             return _err
         sens_prefixes = ("/etc", "/proc", "/sys", "/var/run", "/run/containerd", "/run/k3s", "/var/lib/kubelet", "/dev")
-        pods_scanned = pods_with_hp = sens_cnt = rw_cnt = app_hp = 0
+        pods_scanned = pods_with_hp = 0
         app_ns = {"apps", "apps-int", "apps-uat", "corp"}
         rows: list[dict[str, Any]] = []
         for ns, p in _iter_running_pods(raw):
             pods_scanned += 1
-            meta = p.get("metadata") or {}
-            pod = str(meta.get("name") or "")
-            spec = p.get("spec") or {}
-            ro_by_vol: dict[str, bool] = {}
-            for c in (spec.get("containers") or []):
-                for vm in (c.get("volumeMounts") or []):
-                    vn = str(vm.get("name") or "")
-                    if vn:
-                        ro_by_vol[vn] = ro_by_vol.get(vn, True) and bool(vm.get("readOnly"))
-            found_any = False
-            for v in (spec.get("volumes") or []):
-                hp = v.get("hostPath")
-                if not hp:
-                    continue
-                found_any = True
-                vn = str(v.get("name") or "")
-                pth = str(hp.get("path") or "")
-                ro = bool(ro_by_vol.get(vn, False))
-                is_sens = pth == "/" or any(pth.startswith(sp) for sp in sens_prefixes)
-                if is_sens:
-                    sens_cnt += 1
-                if not ro:
-                    rw_cnt += 1
-                if ns in app_ns:
-                    app_hp += 1
-                rows.append({
-                    "namespace": ns,
-                    "pod": pod,
-                    "volume": vn,
-                    "hostPath": pth,
-                    "readOnly": ro,
-                    "sensitive": is_sens,
-                })
-            if found_any:
+            pod_rows = self._pod_hostpath_mounts(ns, p, sens_prefixes)
+            if pod_rows:
                 pods_with_hp += 1
+                rows.extend(pod_rows)
         rows.sort(key=lambda x: (not x["sensitive"], x["readOnly"], x["namespace"], x["pod"]))
         return _ok_resp({
             "summary": {
                 "runningPodsScanned": pods_scanned,
                 "podsWithHostPathCount": pods_with_hp,
                 "hostPathMountsTotal": len(rows),
-                "writableMountsCount": rw_cnt,
-                "sensitivePathMountsCount": sens_cnt,
-                "appNamespaceHostPathCount": app_hp,
+                "writableMountsCount": sum(1 for r in rows if not r["readOnly"]),
+                "sensitivePathMountsCount": sum(1 for r in rows if r["sensitive"]),
+                "appNamespaceHostPathCount": sum(1 for r in rows if r["namespace"] in app_ns),
             },
             "mounts": rows[:60],
         })

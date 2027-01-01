@@ -2131,6 +2131,8 @@ class PodRuntimeAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, sources=[])
         if _err is not None:
             return _err
+        vf_keys = ("secretKeyRef", "configMapKeyRef", "fieldRef", "resourceFieldRef")
+        ef_map = (("secretRef", "envFromSecret"), ("configMapRef", "envFromConfigMap"))
         counts: dict[str, int] = {
             "literalValue": 0,
             "secretKeyRef": 0,
@@ -2146,21 +2148,13 @@ class PodRuntimeAuditsMixin:
                 tot_c += 1
                 for ev in (c.get("env") or []):
                     vf = ev.get("valueFrom") or {}
-                    if "secretKeyRef" in vf:
-                        counts["secretKeyRef"] += 1
-                    elif "configMapKeyRef" in vf:
-                        counts["configMapKeyRef"] += 1
-                    elif "fieldRef" in vf:
-                        counts["fieldRef"] += 1
-                    elif "resourceFieldRef" in vf:
-                        counts["resourceFieldRef"] += 1
-                    else:
-                        counts["literalValue"] += 1
+                    src = next((k for k in vf_keys if k in vf), "literalValue")
+                    counts[src] += 1
                 for ef in (c.get("envFrom") or []):
-                    if "secretRef" in ef:
-                        counts["envFromSecret"] += 1
-                    elif "configMapRef" in ef:
-                        counts["envFromConfigMap"] += 1
+                    for ref_key, dst_key in ef_map:
+                        if ref_key in ef:
+                            counts[dst_key] += 1
+                            break
         tot_bindings = sum(counts.values())
         rows = [
             {"sourceType": k, "count": v, "sharePct": _pct(v, tot_bindings, 0.0)}

@@ -1035,44 +1035,32 @@ class WorkloadsMixin:
         }
         return validated_name, cm_manifest
 
-    def apply_namespaced_resource(self, kind: str, namespace: str, manifest: dict[str, Any]) -> dict[str, Any]:
-        ns = _require_mutable_ns(namespace, "Live apply")
-        if not isinstance(manifest, dict):
-            raise LiveK8sError("Applied manifest must be a JSON object", status_code=400)
-        meta_in = manifest.get("metadata")
-        if not isinstance(meta_in, dict):
-            raise LiveK8sError("Applied manifest must include a metadata object", status_code=400)
-        name = _valid_name(meta_in.get("name", ""), "resource name")
+    def _prepare_apply_target(
+        self, kind: str, ns: str, name: str, manifest: dict[str, Any]
+    ) -> tuple[str, str, str, dict[str, Any]]:
         kind_key = (kind or "").strip().lower()
         if kind_key == "cronjob":
             self._validate_cronjob_pss_restricted(manifest)
-            base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
-        elif kind_key == "middleware":
+            return kind_key, f"/apis/batch/v1/namespaces/{ns}/cronjobs", name, manifest
+        if kind_key == "middleware":
             if "kind" in manifest and manifest["kind"] != "Middleware":
                 raise LiveK8sError(f"Expected Middleware manifest kind, got {manifest['kind']!r}", status_code=400)
             if not isinstance(manifest.get("spec"), dict):
                 raise LiveK8sError("Applied Middleware must include a spec object", status_code=400)
-            base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
-        elif kind_key in ("alert-rule", "log-drain"):
-            base = f"/api/v1/namespaces/{ns}/configmaps"
-            name, manifest = self._build_managed_configmap_manifest(kind_key, ns, name, manifest)
-        else:
-            raise LiveK8sError(
-                f"Unsupported live-apply kind {kind!r} (allowed: cronjob, middleware, alert-rule, log-drain)",
-                status_code=400,
-            )
+            return kind_key, f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares", name, manifest
+        if kind_key in ("alert-rule", "log-drain"):
+            cm_name, cm_manifest = self._build_managed_configmap_manifest(kind_key, ns, name, manifest)
+            return kind_key, f"/api/v1/namespaces/{ns}/configmaps", cm_name, cm_manifest
+        raise LiveK8sError(
+            f"Unsupported live-apply kind {kind!r} (allowed: cronjob, middleware, alert-rule, log-drain)",
+            status_code=400,
+        )
 
-        payload = dict(manifest)
-        meta = dict(payload.get("metadata") or {})
-        meta["namespace"] = ns
-        labels = dict(meta.get("labels") or {})
-        labels["swirl-cloud.io/managed-by"] = "cloud-control-plane"
-        meta["labels"] = labels
-        payload["metadata"] = meta
-
+    def _upsert_managed_resource(
+        self, kind_key: str, ns: str, name: str, base: str, payload: dict[str, Any]
+    ) -> tuple[dict[str, Any], str]:
         try:
-            res = self._request("POST", base, payload)
-            action = "created"
+            return self._request("POST", base, payload), "created"
         except LiveK8sError as exc:
             if exc.status_code != 409:
                 raise
@@ -1088,13 +1076,28 @@ class WorkloadsMixin:
                     f"Refusing to overwrite {kind_key}/{ns}/{name}: existing ConfigMap apply-kind mismatch",
                     status_code=403,
                 ) from exc
-            res = self._request(
-                "PATCH",
-                f"{base}/{name}",
-                payload,
-                content_type="application/merge-patch+json",
-            )
-            action = "updated"
+            res = self._request("PATCH", f"{base}/{name}", payload, content_type="application/merge-patch+json")
+            return res, "updated"
+
+    def apply_namespaced_resource(self, kind: str, namespace: str, manifest: dict[str, Any]) -> dict[str, Any]:
+        ns = _require_mutable_ns(namespace, "Live apply")
+        if not isinstance(manifest, dict):
+            raise LiveK8sError("Applied manifest must be a JSON object", status_code=400)
+        meta_in = manifest.get("metadata")
+        if not isinstance(meta_in, dict):
+            raise LiveK8sError("Applied manifest must include a metadata object", status_code=400)
+        name = _valid_name(meta_in.get("name", ""), "resource name")
+        kind_key, base, name, manifest = self._prepare_apply_target(kind, ns, name, manifest)
+
+        payload = dict(manifest)
+        meta = dict(payload.get("metadata") or {})
+        meta["namespace"] = ns
+        labels = dict(meta.get("labels") or {})
+        labels["swirl-cloud.io/managed-by"] = "cloud-control-plane"
+        meta["labels"] = labels
+        payload["metadata"] = meta
+
+        res, action = self._upsert_managed_resource(kind_key, ns, name, base, payload)
         return {
             "action": action,
             "kind": res.get("kind") or kind_key,
