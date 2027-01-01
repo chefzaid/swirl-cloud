@@ -304,58 +304,47 @@ function _renderAuditEventRow(e) {
   ];
 }
 
+function _filterAuditEvents(items, resFilter, cf, q) {
+  return items.filter((e) => {
+    const allowed = String(e.result || "").toLowerCase() === "allowed";
+    if ((resFilter === "allowed" && !allowed) || (resFilter === "denied" && allowed)) return false;
+    if (cf && !String(e.action || "").startsWith(cf)) return false;
+    return !q || `${e.actor} ${e.role} ${e.action} ${e.org_id || ""} ${e.project_id || ""} ${e.resource_id || ""} ${e.reason || ""}`.toLowerCase().includes(q);
+  });
+}
+
 function _renderAuditLogCardBody(slot, { data, mode }) {
   const items = data.items || [];
   slot.textContent = "";
   const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:240px" });
   const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
-  const catSel = el("select", { style: "max-width:180px" },
-    optEl("", `All actions (${actCategories.length})`),
-    ...actCategories.map((c) => optEl(c, c)),
-  );
+  const catSel = el("select", { style: "max-width:180px" }, optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c)));
   let resFilter = "all";
-  const resPills = el("div", { class: "filter-pills" });
-  const tblSlot = el("div");
   let visibleRows = items;
+  const [resPills, tblSlot] = [el("div", { class: "filter-pills" }), el("div")];
   const allowedCnt = items.filter((e) => String(e.result || "").toLowerCase() === "allowed").length;
-  const deniedCnt = items.filter((e) => String(e.result || "").toLowerCase() !== "allowed").length;
+  const deniedCnt = items.length - allowedCnt;
   const uniqActors = new Set(items.map((e) => e.actor).filter(Boolean)).size;
 
   function paintAudit() {
-    const q = qIn.value.trim().toLowerCase();
-    const cf = catSel.value;
-    visibleRows = items.filter((e) => {
-      if (resFilter === "allowed" && String(e.result || "").toLowerCase() !== "allowed") return false;
-      if (resFilter === "denied" && String(e.result || "").toLowerCase() === "allowed") return false;
-      if (cf && !String(e.action || "").startsWith(cf)) return false;
-      if (q && !`${e.actor} ${e.role} ${e.action} ${e.org_id || ""} ${e.project_id || ""} ${e.resource_id || ""} ${e.reason || ""}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
+    visibleRows = _filterAuditEvents(items, resFilter, catSel.value, qIn.value.trim().toLowerCase());
     resPills.textContent = "";
     for (const [fid, flbl] of [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]]) {
-      resPills.appendChild(el("button", {
-        class: `filter-pill${resFilter === fid ? " active" : ""}`,
-        type: "button",
-        text: flbl,
-        onclick: () => { resFilter = fid; paintAudit(); },
-      }));
+      resPills.appendChild(el("button", { class: `filter-pill${resFilter === fid ? " active" : ""}`, type: "button", text: flbl, onclick: () => { resFilter = fid; paintAudit(); } }));
     }
     tblSlot.textContent = "";
-    if (!visibleRows.length) {
-      tblSlot.appendChild(el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
-      return;
-    }
-    tblSlot.appendChild(buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow)));
+    tblSlot.appendChild(visibleRows.length
+      ? buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow))
+      : el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
   }
   qIn.addEventListener("input", paintAudit);
   catSel.addEventListener("change", paintAudit);
   paintAudit();
-  slot.appendChild(cardHeader(`Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})`, "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded.", pageActions(btnSm("Export JSON", () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json")), btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))))));
-  slot.appendChild(kpiRow(kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`),
-    kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`),
-    kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"),
-    kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`),
-  ));
+  slot.appendChild(cardHeader(`Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})`, "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded.", pageActions(
+    btnSm("Export JSON", () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json")),
+    btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))),
+  )));
+  slot.appendChild(kpiRow(kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`), kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`), kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"), kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`)));
   slot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, resPills, catSel, qIn));
   slot.appendChild(tblSlot);
 }
