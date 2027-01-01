@@ -968,19 +968,26 @@ function _renderContractGitlabOnboardBar(previewSlot, appNameIn, res) {
   ));
 }
 
+function _renderContractPreviewResult(previewSlot, appNameIn, res) {
+  previewSlot.appendChild(el("div", { class: `callout ${res.eol_status === "eol" ? "err" : "ok"}`, style: "margin-top:12px" },
+    el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
+  ));
+  _renderContractGitlabOnboardBar(previewSlot, appNameIn, res);
+  previewSlot.appendChild(el("div", { class: "grid-2" },
+    el("div", null, el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
+    el("div", null, el("div", { class: "code-header" }, cellStrong(".gitlab-ci.yml"), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))), codeBox(res.gitlab_ci_yaml)),
+  ));
+}
+
 function _renderMarketplaceContractStudio(slot, rtData) {
   const runtimes = rtData.runtimes || {};
-  const rtKeys = Object.keys(runtimes);
   const appNameIn = el("input", { type: "text", value: "orders-api", placeholder: "my-service" });
   const repoIn = el("input", { type: "text", value: "https://gitlab.example.com/team/orders-api.git" });
-  const rtSel = el("select", null, ...rtKeys.map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
+  const rtSel = el("select", null, ...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
   const verSel = el("select");
   const portIn = el("input", { type: "number", value: "8080" });
   const healthIn = el("input", { type: "text", value: "/healthz" });
-  const addonChecks = {};
-  ["postgres", "valkey", "s3", "keycloak-sso"].forEach((a) => {
-    addonChecks[a] = el("input", { type: "checkbox", checked: a === "postgres" || a === "keycloak-sso" });
-  });
+  const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, el("input", { type: "checkbox", checked: a === "postgres" || a === "keycloak-sso" })]));
   function syncRuntimeVersions() {
     const rt = runtimes[rtSel.value] || {};
     verSel.textContent = "";
@@ -1007,19 +1014,12 @@ function _renderMarketplaceContractStudio(slot, rtData) {
     pageActions(btn("Generate swirl-app.yaml & CI Include", async () => {
       previewSlot.textContent = "";
       try {
-        const selectedAddons = Object.entries(addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k);
         const res = await apiRequest("POST", "/apps/preview-contract", {
-          name: appNameIn.value.trim(), repository: repoIn.value.trim(), runtime: rtSel.value,
-          version: verSel.value, port: Number(portIn.value), health_path: healthIn.value.trim(), addons: selectedAddons,
+          name: appNameIn.value.trim(), repository: repoIn.value.trim(), runtime: rtSel.value, version: verSel.value,
+          port: Number(portIn.value), health_path: healthIn.value.trim(),
+          addons: Object.entries(addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k),
         });
-        previewSlot.appendChild(el("div", { class: `callout ${res.eol_status === "eol" ? "err" : "ok"}`, style: "margin-top:12px" },
-          el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
-        ));
-        _renderContractGitlabOnboardBar(previewSlot, appNameIn, res);
-        previewSlot.appendChild(el("div", { class: "grid-2" },
-          el("div", null, el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
-          el("div", null, el("div", { class: "code-header" }, cellStrong(".gitlab-ci.yml"), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))), codeBox(res.gitlab_ci_yaml)),
-        ));
+        _renderContractPreviewResult(previewSlot, appNameIn, res);
       } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
     }, "btn btn-primary")),
     previewSlot,
@@ -1388,33 +1388,33 @@ function _renderAiPlaygroundAndUsage(slot, models) {
   return pgModelSel;
 }
 
+async function _loadAiRagDocuments(ragWbDocsSlot) {
+  try {
+    const docs = (await apiGet(`${scopeBase()}/rag/documents`)).items || [];
+    ragWbDocsSlot.textContent = "";
+    ragWbDocsSlot.appendChild(docs.length ? buildTable(["Document", "Chunks", "Embedding", "Action"], docs.map((d) => [
+      cellStrong(d.title), String(d.chunk_count || 0), cellMono(d.embedding_model || "local-trigram-v1"),
+      btn("Delete", async () => {
+        try {
+          await apiRequest("DELETE", `${scopeBase()}/rag/documents/${encodeURIComponent(d.id)}`);
+          toast(`Deleted RAG document "${d.title}"`, "ok");
+          await _loadAiRagDocuments(ragWbDocsSlot);
+        } catch (err) { toast(err.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ])) : cardSub("No documents indexed in this project yet."));
+  } catch (_e) { ragWbDocsSlot.textContent = ""; }
+}
+
 function _renderAiRagWorkbench(slot, pgModelSel) {
   const ragWbTitleIn = el("input", { type: "text", placeholder: "Document title (e.g. Sovereign Runbook)" });
   const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
   const ragWbQueryIn = el("input", { type: "text", placeholder: "Ask a question grounded in this project's indexed documents..." });
   const ragWbOut = el("div", { style: "margin-top:8px" });
   const ragWbDocsSlot = el("div", { style: "margin-top:10px" });
-  async function loadRagDocs() {
-    try {
-      const dr = await apiGet(`${scopeBase()}/rag/documents`);
-      const docs = dr.items || [];
-      ragWbDocsSlot.textContent = "";
-      ragWbDocsSlot.appendChild(docs.length ? buildTable(["Document", "Chunks", "Embedding", "Action"], docs.map((d) => [
-        cellStrong(d.title), String(d.chunk_count || 0), cellMono(d.embedding_model || "local-trigram-v1"),
-        btn("Delete", async () => {
-          try {
-            await apiRequest("DELETE", `${scopeBase()}/rag/documents/${encodeURIComponent(d.id)}`);
-            toast(`Deleted RAG document "${d.title}"`, "ok");
-            await loadRagDocs();
-          } catch (err) { toast(err.message, "err"); }
-        }, "btn btn-sm btn-danger"),
-      ])) : cardSub("No documents indexed in this project yet."));
-    } catch (_e) { ragWbDocsSlot.textContent = ""; }
-  }
+  const loadRagDocs = () => _loadAiRagDocuments(ragWbDocsSlot);
   slot.appendChild(cardMt(
     cardHeader("Sovereign RAG Workbench (Zero-Egress Vector Retrieval)", null, cellPill("Project-Scoped · Auditable", "ok")),
-    formField("Document Title", ragWbTitleIn),
-    formField("Document Content", ragWbContentIn),
+    formField("Document Title", ragWbTitleIn), formField("Document Content", ragWbContentIn),
     el("div", { class: "btn-row" }, btnSm("Index Document", async () => {
       if (!ragWbTitleIn.value.trim() || !ragWbContentIn.value.trim()) { toast("Title and content required", "warn"); return; }
       try {
