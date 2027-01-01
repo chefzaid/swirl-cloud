@@ -225,6 +225,16 @@ class LiveK8sClient(
                     continue
                 yield kind_lbl, ns, item
 
+    @staticmethod
+    def _parse_http_error(exc: HTTPError) -> LiveK8sError:
+        with exc:
+            err_body = exc.read(65536).decode("utf-8", errors="replace")
+            try:
+                err_msg = json.loads(err_body).get("message") or err_body[:240]
+            except Exception:
+                err_msg = err_body[:240]
+            return LiveK8sError(f"Kubernetes API {exc.code}: {err_msg}", status_code=exc.code)
+
     def _request(
         self,
         method: str,
@@ -242,7 +252,6 @@ class LiveK8sClient(
                 raise LiveK8sError(f"Kubernetes API {method} {path} failed ({status}): {text[:240]}", status_code=status)
             return json.loads(text) if expect_json and text else text
 
-        url = f"{self.api_base}{path}"
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json" if expect_json else "text/plain, */*",
@@ -251,18 +260,12 @@ class LiveK8sClient(
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = content_type
-        req = Request(url, data=data, headers=headers, method=method)
+        req = Request(f"{self.api_base}{path}", data=data, headers=headers, method=method)
         try:
             with urlopen(req, timeout=self._timeout, context=self._ssl_ctx) as resp:
                 raw = resp.read(32 * 1024 * 1024).decode("utf-8", errors="replace")
                 return json.loads(raw) if expect_json and raw else raw
         except HTTPError as exc:
-            with exc:
-                err_body = exc.read(65536).decode("utf-8", errors="replace")
-                try:
-                    err_msg = json.loads(err_body).get("message") or err_body[:240]
-                except Exception:
-                    err_msg = err_body[:240]
-                raise LiveK8sError(f"Kubernetes API {exc.code}: {err_msg}", status_code=exc.code) from exc
+            raise self._parse_http_error(exc) from exc
         except URLError as exc:
             raise LiveK8sError(f"Kubernetes API unreachable: {exc.reason}", status_code=503) from exc
