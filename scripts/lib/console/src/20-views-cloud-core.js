@@ -386,32 +386,10 @@ function _renderOverviewResourceAndActivityRow(container) {
 
 function _buildOverviewQuotaKpiGrid(u, l, pendingAppr, frozen) {
   return kpiGrid(
-    el("div", { class: "kpi-card" },
-      el("div", { class: "kpi-label", text: "Active Resources" }),
-      el("div", { class: "kpi-value", text: String(state.resources.length) }),
-      el("div", { class: "kpi-meta", text: `Limit: ${l.resources ?? "—"} · Recycle Bin: ${state.deletedResources.length}` }),
-      meter(u.resources || 0, l.resources || 1),
-    ),
-    el("div", { class: "kpi-card" },
-      el("div", { class: "kpi-label", text: "Fixed Monthly Commitment" }),
-      el("div", { class: "kpi-value", text: formatEur(u.monthly_eur || 0) }),
-      el("div", { class: "kpi-meta", text: `Ceiling: ${formatEur(l.monthly_ceiling_eur || 0)}` }),
-      meter(u.monthly_eur || 0, l.monthly_ceiling_eur || 1),
-    ),
-    el("div", { class: "kpi-card" },
-      el("div", { class: "kpi-label", text: "Compute Headroom" }),
-      el("div", { class: "kpi-value", text: `${u.vcpu ?? 0} / ${l.vcpu ?? 0} vCPU` }),
-      el("div", { class: "kpi-meta", text: `RAM: ${u.memory_mib ?? 0} / ${l.memory_mib ?? 0} MiB · Vol: ${u.volume_gib ?? 0}/${l.volume_gib ?? 0} GiB` }),
-      meter(u.vcpu || 0, l.vcpu || 1),
-    ),
-    el("div", { class: "kpi-card" },
-      el("div", { class: "kpi-label", text: "Governance & Guardrails" }),
-      el("div", { class: "kpi-value", style: "font-size:18px;display:flex;gap:6px;align-items:center" },
-        statusPill(frozen ? "frozen" : "open"),
-        spanText(`${pendingAppr} pending approvals`, "font-size:13px;font-weight:600;color:var(--muted)"),
-      ),
-      el("div", { class: "kpi-meta", text: "RBAC · Fixed EUR Lock · Audit Trail active" }),
-    ),
+    kpiCard("Active Resources", String(state.resources.length), `Limit: ${l.resources ?? "—"} · Recycle Bin: ${state.deletedResources.length}`, meter(u.resources || 0, l.resources || 1)),
+    kpiCard("Fixed Monthly Commitment", formatEur(u.monthly_eur || 0), `Ceiling: ${formatEur(l.monthly_ceiling_eur || 0)}`, meter(u.monthly_eur || 0, l.monthly_ceiling_eur || 1)),
+    kpiCard("Compute Headroom", `${u.vcpu ?? 0} / ${l.vcpu ?? 0} vCPU`, `RAM: ${u.memory_mib ?? 0} / ${l.memory_mib ?? 0} MiB · Vol: ${u.volume_gib ?? 0}/${l.volume_gib ?? 0} GiB`, meter(u.vcpu || 0, l.vcpu || 1)),
+    kpiCard("Governance & Guardrails", [statusPill(frozen ? "frozen" : "open"), spanText(`${pendingAppr} pending approvals`, "font-size:13px;font-weight:600;color:var(--muted)")], "RBAC · Fixed EUR Lock · Audit Trail active", null, "font-size:18px;display:flex;gap:6px;align-items:center"),
   );
 }
 
@@ -454,8 +432,8 @@ function _renderOverviewLiveObsCard(obsSlot, obs) {
   obsSlot.appendChild(cardBox(
     cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, cellPill(`${obs.targets_up} targets up · ${obs.targets_down} down`, obs.targets_down ? "err" : "ok")),
     kpiGridStyled("margin-bottom:0",
-      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), _drawOverviewSparkline(obs.cpu_series, "#b9a1de")),
-      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), _drawOverviewSparkline(obs.memory_series, "#e8650f")),
+      kpiCard("Cluster CPU Load", obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—", "", _drawOverviewSparkline(obs.cpu_series, "#b9a1de")),
+      kpiCard("Cluster Memory Used", obs.memory_pct !== null ? `${obs.memory_pct}%` : "—", "", _drawOverviewSparkline(obs.memory_series, "#e8650f")),
       kpiCard("Firing Prometheus Alerts", String(alerts.length), alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear"),
     ),
     argoApps.length ? divStyled("margin-top:14px;padding-top:12px;border-top:1px solid var(--border)",
@@ -1817,7 +1795,7 @@ function _renderFinopsBillQuoteResult(qOut, res) {
   qOut.appendChild(kpiGridStyled("margin-top:12px",
     kpiCard("Current Mapped Bill", formatEur(res.current_mapped_monthly_eur)),
     kpiCard("Swirl Fixed Price", formatEur(res.swirl_fixed_monthly_eur)),
-    el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Estimated Monthly Savings" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.estimated_monthly_savings_eur) })),
+    kpiCard("Estimated Monthly Savings", formatEur(res.estimated_monthly_savings_eur), "", null, "color:var(--ok)"),
     kpiCard("Bare-Metal Footprint", `${res.estimated_servers_16c_128g}x 16c/128G`),
   ));
   qOut.appendChild(cardBox(cardHeader(`Mapped Services (${(res.mapped || []).length})`), buildTable(["Source Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Swirl Target", `Swirl ${res.currency || activeCurrency()}`, "Savings"],
@@ -1949,8 +1927,8 @@ function _renderFinopsOfficeHours(container) {
       ohOut.appendChild(kpiGridStyled("margin-top:12px",
         kpiCard("Schedule State", res.within_office_hours ? "Active" : "Off-Hours"),
         kpiCard("Off-Hours / Month", `${rec.off_hours_per_month ?? 0}h`),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed vCPU-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_vcpu_hours ?? 0) })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed RAM GiB-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_gib_hours ?? 0) })),
+        kpiCard("Reclaimed vCPU-Hours", String(rec.monthly_reclaimed_vcpu_hours ?? 0), "", null, "color:var(--ok)"),
+        kpiCard("Reclaimed RAM GiB-Hours", String(rec.monthly_reclaimed_gib_hours ?? 0), "", null, "color:var(--ok)"),
       ));
       ohOut.appendChild(cardBox(cardHeader("Per-Workload Scaling Decisions (Prod Strictly Protected)"), buildTable(["Workload", "Environment", "Base Replicas", "Target Replicas", "Decision"],
         (res.decisions || []).map((d) => [
@@ -1967,7 +1945,7 @@ function _renderFinopsOfficeHours(container) {
 }
 
 function _quotaMeterCard(label, valText, used, limit) {
-  return el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: label }), el("div", { class: "kpi-value", text: valText }), meter(used || 0, limit || 1));
+  return kpiCard(label, valText, "", meter(used || 0, limit || 1));
 }
 
 async function _renderFinopsQuotas(container) {

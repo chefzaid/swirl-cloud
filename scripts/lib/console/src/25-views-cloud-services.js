@@ -561,10 +561,7 @@ function _consumeMarkdownFencedCode(wrap, lines, startIdx) {
     i += 1;
   }
   const codeTxt = buf.join("\n");
-  wrap.appendChild(el("div", { class: "code-header" },
-    monoSpan(lang, "color:var(--muted)"),
-    btnSm(t("copy"), () => copyText(codeTxt)),
-  ));
+  wrap.appendChild(codeHdr(monoSpan(lang, "color:var(--muted)"), btnSm(t("copy"), () => copyText(codeTxt))));
   wrap.appendChild(codeBox(codeTxt));
   return i + 1;
 }
@@ -875,8 +872,8 @@ function _renderContractPreviewResult(previewSlot, appNameIn, res) {
     el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
   ));
   _renderContractGitlabOnboardBar(previewSlot, appNameIn, res);
-  previewSlot.appendChild(grid2(divBox(el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
-    divBox(el("div", { class: "code-header" }, cellStrong(".gitlab-ci.yml"), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))), codeBox(res.gitlab_ci_yaml)),
+  previewSlot.appendChild(grid2(divBox(codeHdr("swirl-app.yaml", btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
+    divBox(codeHdr(".gitlab-ci.yml", btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))), codeBox(res.gitlab_ci_yaml)),
   ));
 }
 

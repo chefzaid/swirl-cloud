@@ -713,7 +713,7 @@ function _renderVmwareMigrationResult(outSlot, res) {
   outSlot.appendChild(kpiGridStyled("margin-top:12px",
     kpiCard("Total VMs", String(res.vm_count), `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows`),
     kpiCard("Fixed Migration Quote", formatEur(res.fixed_migration_fee_eur), `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows`),
-    el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Monthly Hosting" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.monthly_hosting_eur) })),
+    kpiCard("Swirl Monthly Hosting", formatEur(res.monthly_hosting_eur), "", null, "color:var(--ok)"),
     kpiCard("Blockers / Warnings", `${(res.blockers || []).length} / ${(res.warnings || []).length}`),
   ));
   if ((res.blockers || []).length || (res.warnings || []).length) {

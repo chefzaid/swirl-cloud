@@ -1376,7 +1376,7 @@ function _renderResourceDrawerOverview(body, res) {
   body.appendChild(_buildResourceDrawerActions(res, errSlot));
   body.appendChild(kpiGrid(
     kpiCard("Fixed Price", formatEur(res.monthly_eur)),
-    el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` })),
+    kpiCard("Desired / Actual", `${res.desired_state} / ${res.actual_state}`, "", null, "font-size:16px"),
   ));
   if (res.endpoints && Object.keys(res.endpoints).length) {
     body.appendChild(cardMb(
@@ -1396,7 +1396,7 @@ async function _renderResourceDrawerMetrics(body, base) {
   const m = await apiGet(`${base}/metrics`);
   body.textContent = "";
   const mv = m.metrics || {};
-  const metricCard = (label, value) => el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: label }), el("div", { class: "kpi-value", style: "font-size:16px", text: value }));
+  const metricCard = (label, value) => kpiCard(label, value, "", null, "font-size:16px");
   body.appendChild(kpiGrid(
     metricCard("CPU (5m avg)", mv.cpuCores != null ? `${mv.cpuCores} cores` : "—"),
     metricCard("Memory Working Set", mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—"),
@@ -1416,14 +1416,14 @@ async function _renderResourceDrawerTab(body, res, tab) {
   } else if (tab === "yaml") {
     const doc = await apiGet(`${base}/manifests`);
     body.textContent = "";
-    body.appendChild(el("div", { class: "code-header" }, cellStrong("Rendered Cozystack / Kubernetes YAML"), btnSm(t("copy"), () => copyText(doc.yaml || ""))));
+    body.appendChild(codeHdr("Rendered Cozystack / Kubernetes YAML", btnSm(t("copy"), () => copyText(doc.yaml || ""))));
     body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
   } else if (tab === "tofu") {
     const doc = await apiGet(`${base}/tofu`);
     body.textContent = "";
-    body.appendChild(el("div", { class: "code-header" }, cellStrong("Equivalent swirl CLI Command"), btnSm(t("copy"), () => copyText(doc.cli || ""))));
+    body.appendChild(codeHdr("Equivalent swirl CLI Command", btnSm(t("copy"), () => copyText(doc.cli || ""))));
     body.appendChild(codeBox(doc.cli || ""));
-    body.appendChild(el("div", { class: "code-header", style: "margin-top:16px" }, cellStrong("OpenTofu HCL"), btnSm(t("copy"), () => copyText(doc.hcl || ""))));
+    body.appendChild(codeHdr("OpenTofu HCL", btnSm(t("copy"), () => copyText(doc.hcl || "")), "margin-top:16px"));
     body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
   } else if (tab === "ops") {
     const data = await apiGet(`${scopeBase()}/operations`);

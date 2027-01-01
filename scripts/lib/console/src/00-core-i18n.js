@@ -857,11 +857,21 @@ function codeBox(text = "", style = "") {
   return el("pre", attrs);
 }
 
-function kpiCard(label, value, meta) {
+function codeHdr(label, action, style = "") {
+  const attrs = { class: "code-header" };
+  if (style) attrs.style = style;
+  return el("div", attrs, typeof label === "string" ? cellStrong(label) : label, action);
+}
+
+function kpiCard(label, value, meta, extra = null, valStyle = "") {
+  const valAttrs = { class: "kpi-value" };
+  if (valStyle) valAttrs.style = valStyle;
+  if (!Array.isArray(value)) valAttrs.text = String(value ?? "—");
   return el("div", { class: "kpi-card" },
     el("div", { class: "kpi-label", text: String(label ?? "") }),
-    el("div", { class: "kpi-value", text: String(value ?? "—") }),
+    Array.isArray(value) ? el("div", valAttrs, ...value) : el("div", valAttrs),
     meta != null && String(meta) !== "" ? el("div", { class: "kpi-meta", text: String(meta) }) : null,
+    extra || null,
   );
 }
 
