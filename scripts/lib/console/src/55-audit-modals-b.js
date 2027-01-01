@@ -2094,7 +2094,7 @@ function openSeal950Modal() { openSealAuditModal("Historic 950 OpenAPI / 760 MCP
 function openPodTerminationLogFallbackListModal() {
   openTableAuditModal("Pod Termination Log Fallback Coverage", "Scanning Running containers terminationMessagePolicy (FallbackToLogsOnError vs File)…", "/v1/live/workloads/pod-termination-log-fallback-list", "pod-termination-log-fallback-list", "byNamespace", ["Namespace", "Containers", "FallbackToLogs", "File-Only", "Fallback %"], (sm) => [kpiCard("Fallback Coverage", `${sm.fallbackCoveragePct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersTotal ?? 0} containers`), kpiCard("File-Only Default", String(sm.fileOnlyCount ?? 0), "Crash stderr captured automatically when FallbackToLogsOnError")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.fallbackToLogs, "ok"),
       cellPill(r.fileOnly, r.fileOnly > 0 ? "info" : "ok"),
       el("span", { class: r.fallbackPct >= 50 ? "pill pill-ok" : "pill pill-info", text: `${r.fallbackPct}%` }),
@@ -2104,7 +2104,7 @@ function openPodTerminationLogFallbackListModal() {
 function openPodSeccompExplicitAuditModal() {
   openTableAuditModal("Effective SeccompProfile Resolution Matrix", "Resolving effective container vs pod seccompProfile across Running workloads…", "/v1/live/security/pod-seccomp-explicit-audit", "pod-seccomp-explicit-audit", "byNamespace", ["Namespace", "Containers", "RuntimeDefault", "Localhost", "Unconfined", "Unset", "Safe %"], (sm) => [kpiCard("Explicit Safe Seccomp %", `${sm.explicitSafePct ?? 0}%`, `${sm.runtimeDefaultCount ?? 0} RuntimeDefault / ${sm.localhostCount ?? 0} Localhost`), kpiCard("Unconfined / Unset", `${sm.unconfinedCount ?? 0} / ${sm.unsetCount ?? 0}`, `${sm.containersTotal ?? 0} running containers`)], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.runtimeDefault, "ok"),
       cellPill(r.localhost),
       cellPill(r.unconfined, r.unconfined > 0 ? "warn" : "ok"),
@@ -2116,7 +2116,7 @@ function openPodSeccompExplicitAuditModal() {
 function openPvcBoundVolumeModesSummaryModal() {
   openTableAuditModal("Bound PVC VolumeMode & RWX Summary", "Summarizing Bound PVCs per StorageClass by Filesystem vs Block mode & GiB…", "/v1/live/storage/pvc-bound-volume-modes-summary", "pvc-bound-volume-modes-summary", "byStorageClass", ["StorageClass", "Bound PVCs", "Filesystem", "Block", "RWX", "Total GiB"], (sm) => [kpiCard("Bound PVCs / Total GiB", `${sm.boundPvcsTotal ?? 0} / ${sm.totalBoundGiB ?? 0} GiB`, `${sm.rwxCount ?? 0} ReadWriteMany`), kpiCard("Filesystem / Block", `${sm.filesystemCount ?? 0} / ${sm.blockCount ?? 0}`, "StorageClass volume mode split")], (r) => [
       cellMono(r.storageClass, true),
-      el("span", { text: String(r.boundPvcs) }),
+      spanText(String(r.boundPvcs)),
       cellPill(r.filesystem),
       cellPill(r.block),
       cellPill(r.rwxCount, r.rwxCount > 0 ? "ok" : "info"),
@@ -2134,7 +2134,7 @@ function openPodEvictedAndFailedWatchModal() {
       cellMono(r.pod),
       cellPill(r.phase, "warn"),
       cellPill(r.reason, "warn"),
-      el("span", { style: "font-size:12px", text: r.message || "—" }),
+      spanText(r.message || "—", "font-size:12px"),
     ], "Zero Evicted or Failed pods across the entire cluster.", "ok");
 }
 
@@ -2152,7 +2152,7 @@ function openPodImagePullBackoffWatchModal() {
 function openNetworkpolicyNamespaceGapsListModal() {
   openTableAuditModal("Namespace NetworkPolicy Coverage Gaps", "Cross-checking active Running pod namespaces against Kubernetes NetworkPolicies…", "/v1/live/network/networkpolicy-namespace-gaps-list", "networkpolicy-namespace-gaps-list", "namespaces", ["Namespace", "Running Pods", "NetworkPolicies", "Status"], (sm) => [kpiCard("NetworkPolicy Coverage", `${sm.coveragePct ?? 0}%`, `${sm.protectedNamespaces ?? 0} / ${sm.activeNamespaces ?? 0} active namespaces`), kpiCard("Unprotected Gaps", String(sm.unprotectedNamespaces ?? 0), "Active namespaces with 0 NetworkPolicies")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.runningPods) }),
+      spanText(String(r.runningPods)),
       cellPill(r.networkPolicies, r.networkPolicies > 0 ? "ok" : "warn"),
       cellPill(r.status, r.status === "protected" ? "ok" : "warn"),
     ], "No active namespaces with running pods discovered.");
@@ -2186,7 +2186,7 @@ function openDeploymentPausedRolloutsWatchModal() {
 function openPodCapabilitiesDropAllAuditModal() {
   openTableAuditModal("PSS capabilities.drop=['ALL'] Compliance", "Auditing Running containers for PSS-Restricted Linux capabilities.drop=['ALL']…", "/v1/live/security/pod-capabilities-drop-all-audit", "pod-capabilities-drop-all-audit", "byNamespace", ["Namespace", "Containers", "Drop ALL", "Missing", "Coverage %"], (sm) => [kpiCard("Drop-ALL Coverage", `${sm.dropAllPct ?? 0}%`, `${sm.dropAllCount ?? 0} / ${sm.containersTotal ?? 0} containers`), kpiCard("Missing Drop-ALL", String(sm.missingDropAllCount ?? 0), "PSS-Restricted baseline posture")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.dropAll, "ok"),
       cellPill(r.missingDropAll, r.missingDropAll > 0 ? "info" : "ok"),
       el("span", { class: r.dropAllPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.dropAllPct}%` }),
@@ -2225,7 +2225,7 @@ function openStatefulsetOrderedVsParallelAuditModal() {
 function openPodAutomountTokenExplicitAuditModal() {
   openTableAuditModal("CIS 5.1.6 Explicit SA Token Automount Audit", "Checking explicit automountServiceAccountToken=false hardening across Running pods…", "/v1/live/security/pod-automount-token-explicit-audit", "pod-automount-token-explicit-audit", "byNamespace", ["Namespace", "Pods", "Disabled (false)", "Explicit true", "Implicit", "Disabled %"], (sm) => [kpiCard("Explicitly Disabled (%)", `${sm.disabledPct ?? 0}%`, `${sm.disabledFalseCount ?? 0} / ${sm.runningPods ?? 0} Running pods`), kpiCard("Explicit True / Implicit", `${sm.explicitTrueCount ?? 0} / ${sm.implicitDefaultCount ?? 0}`, "CIS K8s 5.1.6 token exposure")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.pods) }),
+      spanText(String(r.pods)),
       cellPill(r.disabledFalse, "ok"),
       cellPill(r.explicitTrue),
       cellPill(r.implicitDefault, r.implicitDefault > 0 ? "info" : "ok"),
@@ -2268,7 +2268,7 @@ function openCronjobConcurrencyPolicyAuditModal() {
 function openPodReadinessProbeCoverageAuditModal() {
   openTableAuditModal("Per-Namespace ReadinessProbe Coverage", "Auditing Running containers for readinessProbe coverage across namespaces…", "/v1/live/workloads/pod-readiness-probe-coverage-audit", "pod-readiness-probe-coverage-audit", "byNamespace", ["Namespace", "Containers", "With Readiness", "Missing", "Coverage %"], (sm) => [kpiCard("ReadinessProbe Coverage", `${sm.readinessCoveragePct ?? 0}%`, `${sm.withReadinessProbe ?? 0} / ${sm.containersTotal ?? 0} containers`), kpiCard("Missing ReadinessProbe", String(sm.missingReadinessProbe ?? 0), "Required for zero-downtime rollouts")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.withReadiness, "ok"),
       cellPill(r.missingReadiness, r.missingReadiness > 0 ? "info" : "ok"),
       el("span", { class: r.readinessPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.readinessPct}%` }),
@@ -2302,7 +2302,7 @@ function openHostNetworkPhysicalNicThroughputModal() {
 function openPodLivenessProbeCoverageAuditModal() {
   openTableAuditModal("Per-Namespace LivenessProbe Coverage", "Auditing Running containers for livenessProbe automated self-healing coverage…", "/v1/live/workloads/pod-liveness-probe-coverage-audit", "pod-liveness-probe-coverage-audit", "byNamespace", ["Namespace", "Containers", "With Liveness", "Missing", "Coverage %"], (sm) => [kpiCard("LivenessProbe Coverage", `${sm.livenessCoveragePct ?? 0}%`, `${sm.withLivenessProbe ?? 0} / ${sm.containersTotal ?? 0} containers`), kpiCard("Missing LivenessProbe", String(sm.missingLivenessProbe ?? 0), "Deadlock auto-recovery posture")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.withLiveness, "ok"),
       cellPill(r.missingLiveness, r.missingLiveness > 0 ? "info" : "ok"),
       el("span", { class: r.livenessPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.livenessPct}%` }),
@@ -2376,7 +2376,7 @@ function openHostNetworkTcpTwAndOrphanWatchModal() {
 function openPodStartupProbeCoverageAuditModal() {
   openTableAuditModal("Per-Namespace StartupProbe Adoption", "Auditing Running containers for startupProbe coverage & liveness-without-startup risk…", "/v1/live/workloads/pod-startup-probe-coverage-audit", "pod-startup-probe-coverage-audit", "byNamespace", ["Namespace", "Containers", "With Startup", "Liveness w/o Startup", "Startup %"], (sm) => [kpiCard("StartupProbe Coverage", `${sm.startupCoveragePct ?? 0}%`, `${sm.withStartupProbe ?? 0} / ${sm.containersTotal ?? 0} containers`), kpiCard("Liveness Without Startup", String(sm.livenessWithoutStartup ?? 0), "Slow-boot kill-loop protection")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.withStartup, "ok"),
       cellPill(r.livenessWithoutStartup, r.livenessWithoutStartup > 0 ? "info" : "ok"),
       cellPill(`${r.startupPct}%`),
@@ -2422,7 +2422,7 @@ function openSeal800McpModal() { openSealAuditModal("Historic 800 Live MCP Tools
 function openPodContainerEnvfromSourcesAuditModal() {
   openTableAuditModal("Zero-Secret Container envFrom Sources", "Counting envFrom ConfigMap & Secret bulk references across Running containers…", "/v1/live/workloads/pod-container-envfrom-sources-audit", "pod-container-envfrom-sources-audit", "byNamespace", ["Namespace", "Containers", "With envFrom", "ConfigMap Refs", "Secret Refs"], (sm) => [kpiCard("Containers With envFrom", `${sm.containersWithEnvFrom ?? 0} / ${sm.containersTotal ?? 0}`, "Zero secret values accessed"), kpiCard("ConfigMap / Secret Refs", `${sm.configMapEnvFromRefs ?? 0} / ${sm.secretEnvFromRefs ?? 0}`, "Bulk env injection footprint")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.withEnvFrom),
       cellPill(r.configMapRefs),
       cellPill(r.secretRefs, r.secretRefs > 0 ? "ok" : "info"),
@@ -2456,7 +2456,7 @@ function openHostCpuIowaitRatioWatchModal() {
 function openDeploymentMinReadySecondsAuditModal() {
   openTableAuditModal("Deployment Rollout Soak-Time Audit", "Auditing Deployments for minReadySeconds > 0 & custom progressDeadlineSeconds…", "/v1/live/workloads/deployment-min-ready-seconds-audit", "deployment-min-ready-seconds-audit", "byNamespace", ["Namespace", "Deployments", "With minReadySeconds", "Custom Deadline"], (sm) => [kpiCard("Soak-Time Coverage", `${sm.soakCoveragePct ?? 0}%`, `${sm.withMinReadySeconds ?? 0} / ${sm.deploymentsTotal ?? 0} Deployments`), kpiCard("Custom ProgressDeadline", String(sm.customProgressDeadline ?? 0), "Non-default rollout timeouts")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.deployments) }),
+      spanText(String(r.deployments)),
       cellPill(r.withMinReady, r.withMinReady > 0 ? "ok" : "info"),
       cellPill(r.customDeadline),
     ], "No Deployments discovered.");
@@ -2465,7 +2465,7 @@ function openDeploymentMinReadySecondsAuditModal() {
 function openPodSupplementalGroupsAuditModal() {
   openTableAuditModal("Pod fsGroup & SupplementalGroups Audit", "Auditing Running pod securityContext fsGroup, OnRootMismatch & supplementalGroups…", "/v1/live/security/pod-supplemental-groups-audit", "pod-supplemental-groups-audit", "byNamespace", ["Namespace", "Pods", "With fsGroup", "OnRootMismatch", "Supplemental"], (sm) => [kpiCard("Pods With fsGroup", `${sm.withFsGroupCount ?? 0} / ${sm.runningPods ?? 0}`, `${sm.onRootMismatchCount ?? 0} OnRootMismatch`), kpiCard("SupplementalGroups", String(sm.withSupplementalGroups ?? 0), "Volume permission scoping")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.pods) }),
+      spanText(String(r.pods)),
       cellPill(r.withFsGroup),
       cellPill(r.onRootMismatch, r.onRootMismatch > 0 ? "ok" : "info"),
       cellPill(r.withSupplemental),
@@ -2495,7 +2495,7 @@ function openSeal1000Modal() { openSealAuditModal("GRAND HISTORIC 1,000 OpenAPI 
 function openPodQosClassBreakdownAuditModal() {
   openTableAuditModal("Per-Namespace Pod QoS Class Breakdown", "Auditing Running pods across Guaranteed, Burstable & BestEffort OOM QoS tiers…", "/v1/live/workloads/pod-qos-class-breakdown-audit", "pod-qos-class-breakdown-audit", "byNamespace", ["Namespace", "Pods", "Guaranteed", "Burstable", "BestEffort", "Protected %"], (sm) => [kpiCard("OOM-Protected QoS %", `${sm.oomProtectedPct ?? 0}%`, `${sm.guaranteedCount ?? 0} Guaranteed / ${sm.burstableCount ?? 0} Burstable`), kpiCard("BestEffort Eviction Risk", String(sm.bestEffortCount ?? 0), `out of ${sm.runningPods ?? 0} running pods`)], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.pods) }),
+      spanText(String(r.pods)),
       cellPill(r.guaranteed, "ok"),
       cellPill(r.burstable),
       cellPill(r.bestEffort, r.bestEffort > 0 ? "warn" : "ok"),
@@ -2542,7 +2542,7 @@ function openPodVolumeSubpathUsageAuditModal() {
 function openPodImageDigestVsTagAuditModal() {
   openTableAuditModal("Immutable @sha256: Digest vs Tag Matrix", "Auditing Running container images for immutable @sha256: digest pinning…", "/v1/live/security/pod-image-digest-vs-tag-audit", "pod-image-digest-vs-tag-audit", "byNamespace", ["Namespace", "Containers", "Digest Pinned", "Tag-Only", "Digest %"], (sm) => [kpiCard("Digest-Pinned %", `${sm.digestPinnedPct ?? 0}%`, `${sm.digestPinnedCount ?? 0} / ${sm.containersTotal ?? 0} immutable`), kpiCard("Mutable Tag-Only", String(sm.tagOnlyCount ?? 0), "Supply-chain immutability posture")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.digestPinned, "ok"),
       cellPill(r.tagOnly, r.tagOnly > 0 ? "info" : "ok"),
       el("span", { class: r.digestPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.digestPct}%` }),
@@ -2552,7 +2552,7 @@ function openPodImageDigestVsTagAuditModal() {
 function openNetworkpolicyEgressRulesAuditModal() {
   openTableAuditModal("NetworkPolicy Egress Confinement Audit", "Auditing Kubernetes NetworkPolicies for Egress vs Ingress-only policyTypes…", "/v1/live/network/networkpolicy-egress-rules-audit", "networkpolicy-egress-rules-audit", "byNamespace", ["Namespace", "Policies", "Ingress", "Egress", "Both"], (sm) => [kpiCard("Egress Policy Adoption", `${sm.egressAdoptionPct ?? 0}%`, `${sm.egressPolicies ?? 0} Egress / ${sm.ingressPolicies ?? 0} Ingress`), kpiCard("Bidirectional Policies", String(sm.bothDirections ?? 0), `out of ${sm.policiesTotal ?? 0} total NetworkPolicies`)], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.policies) }),
+      spanText(String(r.policies)),
       cellPill(r.ingressPolicies),
       cellPill(r.egressPolicies, r.egressPolicies > 0 ? "ok" : "info"),
       cellPill(r.bothDirections, "ok"),
@@ -2615,7 +2615,7 @@ function openHostNetworkArpAndNeighWatchModal() {
 function openPodEnvValuefromFieldrefAuditModal() {
   openTableAuditModal("Zero-Secret Container Env Sources Breakdown", "Classifying Running container env vars across Downward API, ConfigMap, Secret & literal…", "/v1/live/workloads/pod-env-valuefrom-fieldref-audit", "pod-env-valuefrom-fieldref-audit", "byNamespace", ["Namespace", "Env Total", "Downward API", "CM Ref", "Secret Ref", "Literal"], (sm) => [kpiCard("Total Env Vars / SecretRefs", `${sm.envVarsTotal ?? 0} / ${sm.secretKeyRefCount ?? 0}`, "Zero secret values accessed"), kpiCard("Downward API / ConfigMap / Literal", `${sm.downwardApiCount ?? 0} / ${sm.configMapKeyRefCount ?? 0} / ${sm.literalCount ?? 0}`, "Container config provenance")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.envVars) }),
+      spanText(String(r.envVars)),
       cellPill(r.downwardApi),
       cellPill(r.configMapKeyRef),
       cellPill(r.secretKeyRef, "ok"),
@@ -2704,7 +2704,7 @@ function openPodTerminationGraceZeroListModal() {
 function openPodRunasGroupExplicitListModal() {
   openTableAuditModal("Per-Namespace Explicit Non-Root runAsGroup", "Auditing Running containers for explicit non-root runAsGroup (>0) vs GID 0 vs unset…", "/v1/live/security/pod-runas-group-explicit-list", "pod-runas-group-explicit-list", "byNamespace", ["Namespace", "Containers", "Non-Root GID", "GID 0", "Unset", "Non-Root %"], (sm) => [kpiCard("Explicit Non-Root GID %", `${sm.explicitNonRootGidPct ?? 0}%`, `${sm.nonRootGidCount ?? 0} / ${sm.containersTotal ?? 0} containers`), kpiCard("GID 0 / Unset", `${sm.gidZeroCount ?? 0} / ${sm.unsetCount ?? 0}`, "Explicit group-ID confinement")], (r) => [
       cellMono(r.namespace, true),
-      el("span", { text: String(r.containers) }),
+      spanText(String(r.containers)),
       cellPill(r.nonRootGid, "ok"),
       cellPill(r.gidZero, r.gidZero > 0 ? "warn" : "ok"),
       cellPill(r.unset),

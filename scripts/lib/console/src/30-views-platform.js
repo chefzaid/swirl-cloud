@@ -235,7 +235,7 @@ async function renderTopology(container) {
     btnSm("+ Private VPC", () => openCreateView("network")),
     btnSm("+ Launch VM", () => openCreateView("vm"), "btn btn-primary btn-sm"),
   ]));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [peerData, liveCap, liveNp, liveRt, liveDs, liveSvc, liveGraph] = await Promise.all([
@@ -676,7 +676,7 @@ async function renderStorageDrains(container) {
   container.appendChild(pageHeader(t("navStorageDrains"), t("storageDrainsDesc"), "storage-drains", [
     btnSm("+ Create S3 Bucket", () => openCreateView("bucket"), "btn btn-primary btn-sm"),
   ]));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [keysRes, drainsRes] = await Promise.all([
@@ -708,8 +708,8 @@ function _renderVmwareMigrationResult(outSlot, res) {
   ));
   if ((res.blockers || []).length || (res.warnings || []).length) {
     outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"),
-      ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), el("div", { text: b }))),
-      ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), el("span", { text: w }))),
+      ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), divText(b))),
+      ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), spanText(w))),
     ));
   }
   outSlot.appendChild(cardBox(cardHeader("VM Size Mapping & Fixed Quote"), buildTable(
@@ -902,7 +902,7 @@ async function renderOrgExit(container) {
   container.appendChild(pageHeader(t("navOrgExit"), t("orgExitDesc"), "org-exit", [
     (state.me && state.me.live_k8s) ? btnSm("EU Data Act Exit Proof (.md)", _openExitProofModal, "btn btn-sm btn-primary") : null,
   ].filter(Boolean)));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [orgQuotas, orgPolicy] = await Promise.all([
@@ -1003,8 +1003,8 @@ async function _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vEr
     }
     vMetaSlot.appendChild(el("div", { class: "callout ok" },
       cellStrong(`LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}`),
-      el("div", { text: `Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)` }),
-      el("div", { style: "margin-top:4px", text: `Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}` }),
+      divText(`Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)`),
+      divText(`Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}`, "margin-top:4px"),
     ));
   } catch (err) { vMetaSlot.textContent = ""; vErr.appendChild(renderActionableError(err)); }
 }
@@ -1112,8 +1112,8 @@ function _buildConfigMapDriftFamilyDetails(f) {
     el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
       cellMonoSm(d.key, true), cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
       el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
-        d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
-        ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
+        d.missingIn && d.missingIn.length ? divText(`Missing in: ${d.missingIn.join(", ")}`, "color:var(--err)") : null,
+        ...Object.entries(d.values || {}).map(([ek, ev]) => divText(`${ek}: ${String(ev).slice(0, 80)}`)),
       ),
     ]))),
   );
@@ -1334,7 +1334,7 @@ async function renderConfigWebhooks(container) {
   ].filter(Boolean)));
   const envFilterSel = el("select", { style: "max-width:140px" }, ...["int", "uat", "prod"].map((e) => optEl(e, e)));
   const appFilterIn = el("input", { type: "text", value: "", placeholder: "Optional app filter (e.g. web)", style: "max-width:200px" });
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
 
   async function loadAll() {
@@ -1470,7 +1470,7 @@ function _renderHyokKmsCard(slot, hyokRes) {
     : null;
   slot.appendChild(cardBox(
     el("div", { class: "card-header" },
-      el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
+      el("h3", { class: "card-title" }, spanText(`HYOK External KMS Custody (${state.org})`), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
       bind ? pageActions(bind.status === "active"
         ? btn("Trigger HYOK Kill-Switch (Withdraw Key)", () => openConfirmModal(
           `Withdraw HYOK Key for ${state.org}`,
@@ -1529,7 +1529,7 @@ function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
   if (!qas.length) return;
   audTokSlot.appendChild(subHeading(`Auditor Q&A Thread (${qas.length})`, "margin:14px 0 8px"));
   audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
-    q.asked_by, q.question, q.answer ? el("span", { text: `${q.answer} (${q.answered_by})` }) : cellPill("Awaiting Answer", "warn"),
+    q.asked_by, q.question, q.answer ? spanText(`${q.answer} (${q.answered_by})`) : cellPill("Awaiting Answer", "warn"),
     btnSm(q.answer ? "Edit Answer" : "Answer", () => {
       const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
       ansIn.value = q.answer || "";
@@ -1692,7 +1692,7 @@ async function renderSecurityTrust(container) {
   container.appendChild(pageHeader(t("navSecurityTrust"), t("securityTrustDesc"), "security-trust", [
     btnSm("Download Diagnostic Snapshot (SHA-256)", downloadLiveDiagnosticsSnapshot),
   ]));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [supRes, hyokRes, certRes, hardRes, imgRes, postRes, credRes] = await Promise.all([
@@ -1985,7 +1985,7 @@ function _renderDevTabApiExplorer(container) {
         return [
           el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
           cellMonoMd(e.path, true),
-          el("span", { style: "font-size:12.5px", text: e.summary }),
+          spanText(e.summary, "font-size:12.5px"),
           pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => _openDevApiTryGetModal(e.path), "btn btn-sm btn-primary") : null),
         ];
       })) : cardSub("No matching OpenAPI endpoints."));

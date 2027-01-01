@@ -73,7 +73,7 @@ function openHelpDrawer(topicKey) {
         class: "cmd-item",
         type: "button",
         onclick: () => openHelpDrawer(k),
-      }, el("span", { text: loc(HELP_TOPICS[k]).title }), cellMono(k))
+      }, spanText(loc(HELP_TOPICS[k]).title), cellMono(k))
     )),
   );
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
@@ -935,7 +935,7 @@ function openCommandPalette() {
         class: "cmd-item",
         type: "button",
         onclick: () => { closeModal(); c.run(); },
-      }, el("span", { text: c.label }), el("kbd", { text: c.key })));
+      }, spanText(c.label), el("kbd", { text: c.key })));
     });
   }
   input.addEventListener("input", () => paint(input.value));
@@ -1137,7 +1137,7 @@ function _renderTopbarModeBanner(driver, liveK8s) {
       : t("modeSandboxBody"));
   banner.appendChild(el("div", { class: "mode-banner-body" },
     el("div", { class: "mode-banner-title", text: bTitle }),
-    el("div", { text: bBody }),
+    divText(bBody),
   ));
   banner.appendChild(pageActions(liveK8s ? btnSm("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary") : null, liveKc ? btnSm("People & IAM", () => navigate("live-iam")) : null, btnSm("?", () => openHelpDrawer("overview")), el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.bannerDismissed = true; renderTopbarMeta(); } })));
 }
@@ -1473,7 +1473,7 @@ async function openResourceDrawer(res, tab = "overview") {
   const root = document.getElementById("drawer-root");
   root.textContent = "";
 
-  const body = el("div", { class: "drawer-body" }, el("div", { text: t("loading") }));
+  const body = el("div", { class: "drawer-body" }, divText(t("loading")));
   const tabsBar = el("div", { class: "drawer-tabs" });
   const tabs = [
     ["overview", "Overview & Actions"], ["metrics", "Live Metrics"], ["yaml", "Manifests (YAML)"],
@@ -1550,7 +1550,7 @@ function openConfirmDeleteModal(res) {
     errSlot,
     el("div", { class: "callout warn" },
       el("div", { class: "callout-title", text: "Soft-delete with 7-day Recycle Bin recovery" }),
-      el("div", { text: `Billing stops immediately. You can restore "${res.name}" from the Recycle Bin within 7 days.` }),
+      divText(`Billing stops immediately. You can restore "${res.name}" from the Recycle Bin within 7 days.`),
     ),
     formField(`Type "${res.name}" to confirm deletion:`, input),
   ), [btn(t("cancel"), closeModal), confirmBtn]);
@@ -1754,7 +1754,7 @@ function openPgForkModal(res) {
 }
 
 async function openPgMetricsModal(res) {
-  const body = el("div", { text: "Loading live CloudNativePG metrics…" });
+  const body = divText("Loading live CloudNativePG metrics…");
   openModal(`Live PostgreSQL Metrics — ${res.name}`, body, [
     btn(t("close"), closeModal),
   ]);
@@ -1792,7 +1792,7 @@ function _renderK8sNodePoolsTable(tblSlot, res, items, errSlot, onReload) {
 }
 
 async function openK8sNodePoolsModal(res) {
-  const body = el("div", { text: "Loading worker node pools…" });
+  const body = divText("Loading worker node pools…");
   const errSlot = el("div");
   const pNameIn = textInput("pool-name", "workers-app");
   const pSizeSel = selBox(...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
@@ -1878,7 +1878,7 @@ function openPitrModal(res) {
     errSlot,
     callout("Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary.", "ok"),
     el("div", { class: "field", style: "margin-bottom:10px" },
-      el("label", null, el("span", { text: "Recovery Timeline Slider (last 24h):" }), sliderLbl),
+      el("label", null, spanText("Recovery Timeline Slider (last 24h):"), sliderLbl),
       slider,
       filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) =>
           el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => setPreset(m) })

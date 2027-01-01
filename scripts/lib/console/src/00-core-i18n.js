@@ -914,6 +914,18 @@ function selBox(...children) {
   return el("select", null, ...children);
 }
 
+function spanText(text = "", style = "") {
+  const attrs = { text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("span", attrs);
+}
+
+function divText(text = "", style = "") {
+  const attrs = { text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("div", attrs);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

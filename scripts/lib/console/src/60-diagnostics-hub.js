@@ -960,7 +960,7 @@ function _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, re
 function _renderDiagnosticsHubStatusLine(statusLine, { filteredCount, totalCount, activeCat, query, pinnedSet, recentList, onClearRecent, onClearPins }) {
   statusLine.textContent = "";
   const trimmedQ = query.trim();
-  statusLine.appendChild(el("span", { text: `Showing ${filteredCount} of ${totalCount} live diagnostics${trimmedQ ? ` matching "${trimmedQ}"` : ""}` }));
+  statusLine.appendChild(spanText(`Showing ${filteredCount} of ${totalCount} live diagnostics${trimmedQ ? ` matching "${trimmedQ}"` : ""}`));
   const rightCtrl = el("span", { style: "display:flex;gap:8px;align-items:center" });
   if (activeCat === "Recent" && recentList.length) {
     rightCtrl.appendChild(el("button", {
@@ -973,7 +973,7 @@ function _renderDiagnosticsHubStatusLine(statusLine, { filteredCount, totalCount
       onclick: onClearPins,
     }));
   } else if (filteredCount) {
-    rightCtrl.appendChild(el("span", { text: "Enter: launch · Esc: clear" }));
+    rightCtrl.appendChild(spanText("Enter: launch · Esc: clear"));
   }
   statusLine.appendChild(rightCtrl);
 }
@@ -1316,7 +1316,7 @@ function _renderConsoleStatusReadinessBanner(holder, rdy) {
   const rsf = rdy.surface || {};
   const rOk = rdy.overallStatus === "operational";
   holder.appendChild(cardStyled("margin-bottom:12px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap", el("div", {},
-      el("div", { style: "font-weight:700;font-size:14px", text: `Executive Platform Readiness — ${rOk ? "OPERATIONAL" : "DEGRADED"} (${rsf.openapiPaths ?? 0} OpenAPI · ${rsf.liveMcpTools ?? 0} Live MCP Tools)` }),
+      divText(`Executive Platform Readiness — ${rOk ? "OPERATIONAL" : "DEGRADED"} (${rsf.openapiPaths ?? 0} OpenAPI · ${rsf.liveMcpTools ?? 0} Live MCP Tools)`, "font-weight:700;font-size:14px"),
       el("div", { class: "card-sub mono", style: "font-size:12px", text: `Nodes ${rm.nodesReady ?? 0}/${rm.nodesTotal ?? 0} · Pods ${rm.podsRunning ?? 0} · ESO ${rm.externalSecretsReady ?? 0}/${rm.externalSecretsTotal ?? 0} · Argo CD ${rm.argocdAppsSynced ?? 0}/${rm.argocdAppsTotal ?? 0} · Rollouts ${rm.rolloutsReadyPct ?? 100}% · NetPol ${rm.netpolIngressPct ?? 100}% · Img ${rm.imagePolicyScore ?? 100} · Longhorn ${rm.longhornHealthyVolumes ?? 0}/${rm.longhornTotalVolumes ?? 0}` }),
     ),
     el("div", { style: "display:flex;gap:8px;align-items:center" },
@@ -1599,7 +1599,7 @@ async function openLiveAppTimelineModal(appName) {
         cellPill(x.category, x.severity === "warn" ? "warn" : (x.category === "gitops" ? "ok" : "info")),
         cellMonoMd(x.actor || "—"),
         cellStrong(x.title),
-        el("span", { style: "font-size:12px;color:var(--muted)", text: x.detail || "—" }),
+        spanText(x.detail || "—", "font-size:12px;color:var(--muted)"),
       ])) : callout("No timeline events recorded for this filter."));
     }
     paintTl();
@@ -1629,7 +1629,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
       cellMono(r.name, true),
       cellPill(r.status, r.status === "Synced" ? "ok" : "warn"),
       r.health ? cellPill(r.health, r.health === "Healthy" ? "ok" : "warn") : "—",
-      el("span", { style: "font-size:12px;color:var(--muted)", text: r.healthMessage || "—" }),
+      spanText(r.healthMessage || "—", "font-size:12px;color:var(--muted)"),
     ])) : callout("All managed resources are Synced and Healthy.", "ok"));
   }
   onlyIssues.addEventListener("change", paintRes);

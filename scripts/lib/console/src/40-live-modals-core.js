@@ -136,7 +136,7 @@ function _renderPodDetailMetricsSection(bodySlot, pod) {
 }
 
 function openLivePodDetailModal(pod) {
-  const bodySlot = el("div", { text: t("loading") });
+  const bodySlot = divText(t("loading"));
   openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [
     btnSm("Live Logs", () => { closeModal(); openLivePodLogsModal(pod); }),
     btn(t("close"), closeModal),
@@ -153,8 +153,8 @@ function openLivePodDetailModal(pod) {
     bodySlot.appendChild(subHeading("Containers & Hardening Posture", "margin:8px 0 6px"));
     bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map((c) => [
       el("div", null, cellStrong(c.name), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
-      el("div", null, el("div", { text: c.state }), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
-      el("div", { class: "mono" }, el("div", { text: `req: ${fmtRes(c.requests)}` }), el("div", { text: `lim: ${fmtRes(c.limits)}` })),
+      el("div", null, divText(c.state), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
+      el("div", { class: "mono" }, divText(`req: ${fmtRes(c.requests)}`), divText(`lim: ${fmtRes(c.limits)}`)),
       el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" },
         cellPill(c.runAsNonRoot ? "NonRoot" : "Root?", c.runAsNonRoot ? "ok" : "warn"),
         cellPill(c.readOnlyRootFilesystem ? "RO-FS" : "RW-FS", c.readOnlyRootFilesystem ? "ok" : "muted"),
@@ -257,14 +257,14 @@ function _openIamSecurityAuditModal() {
       aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
         cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
         cellMonoMd(f.control, true), f.detail,
-        el("span", { style: "font-size:12px;color:var(--muted)", text: f.remediation }),
+        spanText(f.remediation, "font-size:12px;color:var(--muted)"),
       ])));
     },
   );
 }
 
 function _openIamUserSessionsModal(u) {
-  const sSlot = el("div", { text: t("loading") });
+  const sSlot = divText(t("loading"));
   openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
     btn("Force Sign-Out All Sessions", async () => {
       try {
@@ -370,7 +370,7 @@ function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
 function _renderIamPrivNoMfaAlert(slot, privNoMfa, onReload) {
   if (!privNoMfa.length) return;
   slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
-    el("span", { text: `IAM Access Review Alert: ${privNoMfa.length} enabled privileged user(s) lack TOTP MFA (${privNoMfa.map((u) => u.username).join(", ")}).` }),
+    spanText(`IAM Access Review Alert: ${privNoMfa.length} enabled privileged user(s) lack TOTP MFA (${privNoMfa.map((u) => u.username).join(", ")}).`),
     btnSm("Enforce TOTP on Flagged", async () => {
       try {
         for (const pu of privNoMfa) await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(pu.id)}/actions`, { actions: ["CONFIGURE_TOTP"] });
@@ -384,7 +384,7 @@ function _renderIamPrivNoMfaAlert(slot, privNoMfa, onReload) {
 async function renderLiveIam(container) {
   const isLiveKc = Boolean(state.me && state.me.live_keycloak);
   const searchIn = el("input", { type: "search", placeholder: "Search username, email, or name…", style: "max-width:260px" });
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   let cachedGroups = [];
 
   container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
@@ -568,7 +568,7 @@ function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {
   }
   holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px" },
     cellStrong(`Env Key Drift vs ${df.compareNamespace}: `),
-    el("span", { text: `Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}` }),
+    spanText(`Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}`),
   ));
   const driftRows = [
     ...(df.onlyInPrimary || []).map((k) => [cellMono(k), cellPill(`Only in ${namespace}`, "warn")]),
@@ -745,7 +745,7 @@ function openClusterChangesModal() {
         formatDate(c.timestamp),
         cellPill(c.category, c.severity === "warning" ? "warn" : "muted"),
         cellMonoMd(`${c.namespace}/${c.resource}`, true),
-        el("span", { style: "font-size:12px", text: c.detail }),
+        spanText(c.detail, "font-size:12px"),
       ])) : callout(`No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.`, "ok"));
     } catch (e) {
       holder.textContent = "";
@@ -776,7 +776,7 @@ function openTerminationReasonsModal() {
       cellMonoSm(f.container),
       el("span", { class: `pill ${f.state === "waiting" || f.exitCode === 137 ? "pill-err" : "pill-warn"}`, text: `${f.reason}${f.exitCode != null ? ` (${f.exitCode})` : ""}` }),
       String(f.restartCount),
-      el("span", { style: "font-size:12px", text: f.hint }),
+      spanText(f.hint, "font-size:12px"),
   ], "Clean fleet! Zero container crash terminations or Waiting errors detected.", "ok", 50);
 }
 
@@ -1043,7 +1043,7 @@ function openPromTargetsHealthModal() {
       cellMonoSm(t.instance),
       cellPill(t.health, t.health === "up" ? "warn" : "err"),
       String(t.scrapeDurationMs),
-      el("span", { style: "font-size:11px", text: t.lastError || "slow scrape" }),
+      spanText(t.lastError || "slow scrape", "font-size:11px"),
     ], (sm, rows, res) => `100% Healthy! All ${sm.activeTargetsTotal || 0} Prometheus scrape targets are UP and under 2000 ms.`, "ok");
 }
 
@@ -1163,7 +1163,7 @@ function openEventsTimelineModal() {
         cellPill(e.type, e.type === "Warning" ? "warn" : "muted"),
         cellMonoSm(`${e.namespace}/${e.kind}/${e.object}`, true),
         `${e.reason} (×${e.count})`,
-        el("span", { style: "font-size:11px", text: e.message }),
+        spanText(e.message, "font-size:11px"),
       ])) : callout("No matching Kubernetes events.", "ok"));
     } catch (e) {
       holder.textContent = "";
@@ -1182,7 +1182,7 @@ function openImageAgesModal() {
       cellMonoSm(f.image),
       f.pullPolicy,
       `${f.ageDays}d`,
-      el("span", { style: "font-size:11px", text: f.issue }),
+      spanText(f.issue, "font-size:11px"),
   ], "Optimal imagePullPolicy across every running container.", "ok", 50);
 }
 
@@ -1290,7 +1290,7 @@ function openSilencesAuditModal() {
       cellMonoSm((s.matchers || []).join(", ")),
       cellPill(`${s.durationDays}d`, s.longTermRisk ? "warn" : "muted"),
       `${s.remainingHours}h`,
-      el("span", { style: "font-size:11px", text: s.comment }),
+      spanText(s.comment, "font-size:11px"),
     ], "Zero active Alertmanager silences — all alerts route unmuted.", "ok");
   });
 }
@@ -1477,7 +1477,7 @@ function openNodesDetailModal() {
   openTableAuditModal("Deep Kubernetes Node Conditions & Hardware Inspector", "Inspecting Kubernetes Node conditions, taints, kernel, runtime, and allocatable capacity…", "/v1/live/cluster/nodes/detail", "cluster-nodes-detail", "nodes", ["Node", "Kubelet / Kernel", "Runtime / OS", "Alloc / Cap CPU", "Alloc / Cap RAM", "Max Pods", "Taints"], (sm) => [kpiCard("Nodes Ready", `${sm.nodesReady || 0} / ${sm.nodesTotal || 0}`, `${sm.nodesWithPressure || 0} with pressure`), kpiCard("Tainted Nodes", String(sm.taintedNodes || 0), "Scheduling governance")], (n) => [
       cellMono(n.name, true),
       cellMonoSm(`${n.kubeletVersion} · ${n.kernelVersion}`),
-      el("span", { style: "font-size:11px", text: `${n.containerRuntime} · ${n.osImage}` }),
+      spanText(`${n.containerRuntime} · ${n.osImage}`, "font-size:11px"),
       `${n.allocatableCpu} / ${n.capacityCpu}c`,
       `${n.allocatableMemGiB} / ${n.capacityMemGiB} GiB`,
       String(n.maxPods),
@@ -1536,7 +1536,7 @@ function openEnvHygieneModal() {
       cellMonoSm(`${s.namespace}/${s.workload}`, true),
       cellMono(s.container),
       cellPill(s.keyName, "err", true),
-      el("span", { style: "font-size:11px", text: s.issue }),
+      spanText(s.issue, "font-size:11px"),
   ], (sm) => `Zero hardcoded secret-like env keys found across all ${sm.totalEnvKeys || 0} environment keys!`, "ok");
 }
 
@@ -1717,7 +1717,7 @@ function openPlatformScorecardModal() {
   openTableAuditModal("Swirl Cloud 8-Domain Executive Scorecard", "Computing 8-domain Swirl Cloud Platform Executive Scorecard…", "/v1/live/platform/domains-scorecard", "domains-scorecard", "domains", ["Domain", "Score", "Live Evidence"], (sm) => [kpiCard("Overall Grade", `${sm.grade || "A"} (${sm.overallScore ?? 0}/100)`, `Across ${sm.domainsCount || 8} live domains`), kpiCard("Control Plane Surface", `${sm.openapiPaths || 455} OpenAPI`, `${sm.liveMcpTools || 265} read-only live MCP tools`)], (d) => [
       cellStrong(d.domain),
       cellPill(`${d.score}/100`, d.score >= 90 ? "ok" : d.score >= 75 ? "warn" : "err", true),
-      el("span", { style: "font-size:12px", text: d.detail }),
+      spanText(d.detail, "font-size:12px"),
   ], "No domain scores available.");
 }
 

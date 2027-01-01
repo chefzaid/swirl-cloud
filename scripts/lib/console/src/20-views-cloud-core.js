@@ -55,7 +55,7 @@ async function openSovereigntyScorecardModal() {
             el("div", { style: `height:100%;width:${pct}%;background:${col}` }),
           ),
         ),
-        el("span", { style: "font-size:12px", text: p.detail || "—" }),
+        spanText(p.detail || "—", "font-size:12px"),
       ];
     })));
   } catch (e) {
@@ -268,7 +268,7 @@ function _renderOverviewLiveHero(container, me) {
       { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
       { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
     ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
-      el("div", { class: "choice-title" }, el("span", { text: c.title }), cellPill(c.tag, "ok")),
+      el("div", { class: "choice-title" }, spanText(c.title), cellPill(c.tag, "ok")),
       el("div", { class: "choice-desc", text: c.desc }),
     ))),
   ));
@@ -371,7 +371,7 @@ function _renderOverviewResourceAndActivityRow(container) {
       { onRowClick: (r) => openResourceDrawer(r) },
     ));
   }
-  const actBody = el("div", { text: t("loading") });
+  const actBody = divText(t("loading"));
   twoCol.appendChild(resCard);
   twoCol.appendChild(cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))), actBody));
   container.appendChild(twoCol);
@@ -414,7 +414,7 @@ function _renderOverviewQuotasAndLaunchers(container) {
       el("div", { class: "kpi-label", text: "Governance & Guardrails" }),
       el("div", { class: "kpi-value", style: "font-size:18px;display:flex;gap:6px;align-items:center" },
         statusPill(frozen ? "frozen" : "open"),
-        el("span", { style: "font-size:13px;font-weight:600;color:var(--muted)", text: `${pendingAppr} pending approvals` }),
+        spanText(`${pendingAppr} pending approvals`, "font-size:13px;font-weight:600;color:var(--muted)"),
       ),
       el("div", { class: "kpi-meta", text: "RBAC · Fixed EUR Lock · Audit Trail active" }),
     ),
@@ -425,7 +425,7 @@ function _renderOverviewQuotasAndLaunchers(container) {
     cardHeader("Quick Launch", "Pick a building block to preview its fixed EUR/mo cost and IaC output before ordering."),
     el("div", { class: "grid-3" }, launchers.map((r) =>
       el("button", { class: "launcher-card", type: "button", onclick: () => openCreateView(r.kind) },
-        el("div", { class: "choice-title" }, el("span", { text: loc(r.name) }), cellPill(r.icon)),
+        el("div", { class: "choice-title" }, spanText(loc(r.name)), cellPill(r.icon)),
         el("div", { class: "choice-desc", text: loc(r.desc) }),
       ),
     )),
@@ -459,7 +459,7 @@ function _renderOverviewChecklistAndObs(container) {
     meter(doneCnt, steps.length),
     el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:12px" }, steps.map((s) =>
       el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
-        el("div", { class: "check-row" }, cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), el("span", { text: s.label })),
+        el("div", { class: "check-row" }, cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)),
         btnSm(s.action, s.run),
       ),
     )),
@@ -569,7 +569,7 @@ function _buildCreateKindAndSizeGrids(card) {
       class: `choice-card${state.createKind === item.kind ? " selected" : ""}`, type: "button",
       onclick: () => { state.createKind = item.kind; state.createSize = ""; renderView(); },
     },
-      el("div", { class: "choice-title" }, el("span", { text: loc(item.name) }), kindCap(item.kind).available ? cellPill(item.icon) : cellPill("operator missing", "warn")),
+      el("div", { class: "choice-title" }, spanText(loc(item.name)), kindCap(item.kind).available ? cellPill(item.icon) : cellPill("operator missing", "warn")),
       el("div", { class: "choice-desc", text: loc(item.desc) }),
     ),
   )));
@@ -983,7 +983,7 @@ function renderDirectory(container) {
     const card = cardBox(el("div", { class: "card-header" },
         el("div", null,
           el("h3", { class: "card-title" },
-            el("span", { text: `Organization: ${org.org_id}` }),
+            spanText(`Organization: ${org.org_id}`),
             org.suspended ? statusPill("suspended") : statusPill("active"),
           ),
           cardSub(`${org.active_resources} active resources · ${formatEur(org.monthly_eur)}`),
@@ -1060,7 +1060,7 @@ function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
       ),
       cellMono(b.lastBackupName || "—"),
       el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
-        el("span", { text: formatDate(b.lastBackupAt) }),
+        spanText(formatDate(b.lastBackupAt)),
         b.ageHours != null ? cellPill(`${b.ageHours}h ago`, b.fresh ? "ok" : "warn") : null,
       ),
       sz ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MiB` : "—",
@@ -1072,7 +1072,7 @@ async function renderSnapshots(container) {
   container.appendChild(pageHeader(t("navSnapshots"), t("snapshotsDesc"), "resources", [
     btnSm("Open Longhorn Backup & Restore Studio", () => { state.liveTab = "backups"; navigate("live-cluster"); }, "btn btn-sm btn-primary"),
   ]));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [data, liveBk, drRes] = await Promise.all([
@@ -1299,7 +1299,7 @@ function _renderHostHardwareCard(slot, liveStor) {
     ]))) : null,
     nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
       cellMono(`/dev/${n.device}`, true),
-      el("div", null, el("div", { text: n.model || "—" }), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
+      el("div", null, divText(n.model || "—"), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
       cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
       n.wearPct != null ? cellPill(`${n.wearPct}% used (${n.remainingLifePct}% left)`, n.wearPct >= 80 ? "err" : (n.wearPct >= 50 ? "warn" : "ok"), true) : "—",
       cellMono(`R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s`),
@@ -1318,7 +1318,7 @@ function _buildEnrolledHostsCard(items) {
   }
   hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"], items.map((h) => [
     cellStrong(h.name), `${h.region}/${h.zone}`, cellMono(h.arch),
-    el("div", null, el("span", { text: `${h.used_vcpu ?? 0}/${h.total_vcpu}` }), meter(h.used_vcpu || 0, h.total_vcpu || 1)),
+    el("div", null, spanText(`${h.used_vcpu ?? 0}/${h.total_vcpu}`), meter(h.used_vcpu || 0, h.total_vcpu || 1)),
     `${h.used_memory_mib ?? 0}/${h.total_memory_mib}`, `${h.used_disk_gib ?? 0}/${h.total_disk_gib}`, statusPill(h.status),
     pageActions(
       btnSm(t("drain"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/drain`, {}); toast(`Drained ${h.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }),
@@ -1340,7 +1340,7 @@ async function renderHosts(container) {
     }),
     btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary"),
   ]));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [data, liveSum, liveCap, livePost, liveGov, liveStor] = await Promise.all([
@@ -1479,7 +1479,7 @@ function _buildRateCardMutationButtons(card, canEdit, changedPayload, submit) {
 
 async function renderRateCard(container) {
   const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   let card;
   try {
@@ -1609,7 +1609,7 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
     const savePct = awsAlloc > 0 ? Math.max(0, Math.round((1 - bareMetalEur / awsAlloc) * 100)) : 0;
     mSlot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:14px" },
       cellStrong("Live Hyperscaler Savings & Carbon Benchmark (Prometheus): "),
-      el("span", { text: `AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).` }),
+      spanText(`AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`),
     ));
   }
   mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
@@ -1632,7 +1632,7 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
 }
 
 async function _renderFinopsLiveMetering(container) {
-  const mSlot = el("div", { text: t("loading") });
+  const mSlot = divText(t("loading"));
   const cbSlot = el("div");
   const invSlot = el("div");
   const effSlot = cardStyled("margin-bottom:14px;display:none");
@@ -1721,7 +1721,7 @@ function _openFinopsWasteModal() {
           cellMonoMd(o.target, true),
           cellMonoMd(o.reclaimable),
           cellStrong(`€${o.estMonthlySavingsEur}/mo`),
-          el("span", { style: "font-size:12px;color:var(--muted)", text: o.action }),
+          spanText(o.action, "font-size:12px;color:var(--muted)"),
         ])));
       } else {
         wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
@@ -1770,7 +1770,7 @@ function _buildFinopsRightsizingTable(rows) {
     cellPill(x.namespace, "muted"), cellMono(`${x.pod} (${x.container})`, true), cellPill(x.status, statusTone(x.status)),
     cellMonoMd(`${x.actualMemoryMiB ?? "—"} / ${x.reqMemoryMiB} / ${x.limMemoryMiB} MiB${x.memLimitPct != null ? ` (${x.memLimitPct}%)` : ""}`),
     cellMonoMd(`${x.actualCpuMillicores ?? "—"} / ${x.reqCpuMillicores} / ${x.limCpuMillicores}m`),
-    el("span", { style: "font-size:12px", text: x.advice }),
+    spanText(x.advice, "font-size:12px"),
   ])) : callout("No containers match the selected filter.", "ok");
 }
 
@@ -1960,7 +1960,7 @@ function _renderFinopsOfficeHours(container) {
 }
 
 async function _renderFinopsQuotas(container) {
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [quota, pp, inv] = await Promise.all([

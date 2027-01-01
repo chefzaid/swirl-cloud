@@ -3,7 +3,7 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
   const orphaned = (drift && drift.orphaned_in_driver) || [];
   slot.appendChild(cardBox(el("div", { class: "card-header" },
     el("h3", { class: "card-title" },
-      el("span", { text: "Scheduled Control-Plane Drift Sweep" }),
+      spanText("Scheduled Control-Plane Drift Sweep"),
       statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
     ),
     monoSpan(`driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}`, "font-size:12px;color:var(--muted)"),
@@ -14,7 +14,7 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
   )));
   const reasonIn = textInput("Freeze reason", freeze.reason || "scheduled release freeze");
   slot.appendChild(cardBox(el("div", { class: "card-header" },
-    el("h3", { class: "card-title" }, el("span", { text: "Production Release Freeze" }), statusPill(freeze.frozen ? "frozen" : "open")),
+    el("h3", { class: "card-title" }, spanText("Production Release Freeze"), statusPill(freeze.frozen ? "frozen" : "open")),
     el("button", {
       class: `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`,
       type: "button",
@@ -40,7 +40,7 @@ async function renderApprovals(container) {
       } catch (e) { toast(e.message, "err"); }
     }),
   ]));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [appr, freeze, drift] = await Promise.all([
@@ -385,7 +385,7 @@ async function renderAudit(container) {
 
 async function renderTransparency(container) {
   container.appendChild(pageHeader(t("navTransparency"), t("transparencyDesc"), "transparency", []));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [doc, maint, liveAud] = await Promise.all([
@@ -441,7 +441,7 @@ function renderRegions(container) {
     liveRegSlot.appendChild(cardMb(cardHeader(`Live Sovereign Bare-Metal Cluster Footprint (${sum.nodes.length} Active Node${sum.nodes.length === 1 ? "" : "s"})`, `Nodes: ${sum.nodes.map((n) => `${n.name} (${n.kubeletVersion})`).join(", ")} · EU Jurisdiction · Zero US-cloud control-plane dependency.`, cellPill(`Headroom: ${ct.headroomStatus || "healthy"}`, "ok")), kpiGrid(kpiCard("Active Compute", `${ct.requestedCpuCores ?? "—"} / ${ct.allocatableCpuCores ?? "—"} CPU`, `${ct.requestedMemoryGiB ?? "—"} / ${ct.allocatableMemoryGiB ?? "—"} GiB RAM`), kpiCard("Grid Carbon Intensity", fc.gridCarbonGco2PerKwh != null ? `${Math.round(fc.gridCarbonGco2PerKwh)} gCO2/kWh` : "—", fc.gridCarbonSource || "EU low-carbon grid"), kpiCard("AWS eu-west-3 Equiv.", fc.awsEuWest3CapacityEur != null ? `${fc.awsEuWest3CapacityEur} EUR/mo` : "—", fc.awsEuWest3AllocatedEur != null ? `Allocated equiv: ${fc.awsEuWest3AllocatedEur} EUR/mo` : "Hyperscaler benchmark"), kpiCard("Active Pods", `${ct.activePods ?? "—"} / ${ct.allocatablePods ?? "—"}`, `${ct.podUsagePct ?? "—"}% of cluster slots`))));
   }).catch(() => {});
   const grid = el("div", { class: "grid-3" }, Object.entries(state.regions).map(([rid, r]) =>
-    cardBox(cardHeader(rid, null, cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info")), el("div", { style: "font-weight:600;margin-bottom:4px", text: `${r.name} (${r.country})` }), cardSub(`Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union`))
+    cardBox(cardHeader(rid, null, cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info")), divText(`${r.name} (${r.country})`, "font-weight:600;margin-bottom:4px"), cardSub(`Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union`))
   ));
   container.appendChild(grid);
 }
@@ -639,7 +639,7 @@ function _appendSafeMarkdownSingleLine(wrap, line, currentSection) {
   }
   const imgMatch = line.trim().match(/^<img\s+[^>]*alt="([^"]+)"[^>]*\/?>$/i);
   if (imgMatch) {
-    wrap.appendChild(el("div", { class: "doc-diagram-note" }, cellPill("Diagram"), el("span", { text: imgMatch[1] })));
+    wrap.appendChild(el("div", { class: "doc-diagram-note" }, cellPill("Diagram"), spanText(imgMatch[1])));
     return;
   }
   if (line.trim()) {
@@ -751,7 +751,7 @@ function _populateDocsList(listTitleEl, listBodyEl) {
   }
   state.docsArticles.forEach((a) => {
     listBodyEl.appendChild(el("button", { class: `nav-item${state.docsActiveId === a.id ? " active" : ""}`, type: "button", onclick: () => openDocArticle(a.id) },
-      el("div", null, el("div", { style: "font-weight:600", text: a.title }), monoDiv(a.section, "font-size:11px;color:var(--muted)")),
+      el("div", null, divText(a.title, "font-weight:600"), monoDiv(a.section, "font-size:11px;color:var(--muted)")),
     ));
   });
 }
@@ -947,7 +947,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
     formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)),
     formRow(formField("Runtime", rtSel), formField("Version (EOL checked)", verSel), formField("HTTP Port", portIn), formField("Health Path", healthIn)),
     el("div", { class: "check-row", style: "margin-bottom:12px" },
-      el("span", { style: "font-size:12px;font-weight:600;color:var(--text-soft)", text: "Attach Add-Ons:" }),
+      spanText("Attach Add-Ons:", "font-size:12px;font-weight:600;color:var(--text-soft)"),
       ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
     ),
     pageActions(btn("Generate swirl-app.yaml & CI Include", async () => {
@@ -985,7 +985,7 @@ function _renderMarketplaceAppsCard(slot, mktData) {
               const plan = await apiRequest("POST", `${scopeBase()}/marketplace/install-plan`, { app_id: a.id, release_name: `${a.id}-${state.project}`.slice(0, 48) });
               openModal(`Signed Marketplace Install — ${a.name}`, el("div", null,
                 actionRow("margin-bottom:10px", cellPill(`Namespace: ${plan.namespace}`, "ok"), cellPill(`${plan.resources.length} PSS-restricted resources`)),
-                el("div", { class: "callout info", style: "margin-bottom:10px" }, el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }), el("div", { text: `${plan.upgrade_policy} ${plan.uninstall_policy}` })),
+                el("div", { class: "callout info", style: "margin-bottom:10px" }, el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }), divText(`${plan.upgrade_policy} ${plan.uninstall_policy}`)),
                 renderCodeBox(plan.yaml, "yaml"),
               ), [
                 btnSm("Copy Install YAML", () => copyText(plan.yaml, `${a.name} install YAML`), "btn btn-sm btn-primary"),
@@ -1197,7 +1197,7 @@ async function renderAppsMarketplace(container) {
   container.appendChild(pageHeader(t("navApps"), t("appsDesc"), "resources", []));
   _renderMarketplacePackagesCard(container);
   _renderMarketplaceImportCard(container);
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [rtData, addonData, mktData, modData, modLive, depData, prvData] = await Promise.all([
@@ -1483,7 +1483,7 @@ function _renderAiGatewayTrainingAcl(slot, models) {
 
 async function renderAiHub(container) {
   container.appendChild(pageHeader(t("navAiHub"), t("aiHubDesc"), "overview", []));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const data = await apiGet("/catalog/ai-models");
@@ -1527,7 +1527,7 @@ async function openLiveAuditPackModal() {
     const pl = (pack.evidence && pack.evidence.pillars) || {};
     holder.textContent = "";
     holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px" },
-      el("div", { style: "font-weight:700", text: `Tamper-Evident Runtime Proof Generated · ${formatDate(pack.evidence && pack.evidence.generatedAt)}` }),
+      divText(`Tamper-Evident Runtime Proof Generated · ${formatDate(pack.evidence && pack.evidence.generatedAt)}`, "font-weight:700"),
       monoDiv(`SHA-256: ${pack.integritySha256 || "—"}`, "font-size:11px;word-break:break-all;margin-top:4px"),
     ));
     holder.appendChild(kpiRow(kpiCard("Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0}`, `${(pl.complianceChecks || {}).failing || 0} failing`),
@@ -1661,7 +1661,7 @@ function _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw) {
       class: `choice-card${state.complianceFw === fk ? " selected" : ""}`, type: "button",
       onclick: () => { state.complianceFw = state.complianceFw === fk ? "all" : fk; renderView(); },
     },
-      el("div", { class: "choice-title" }, el("span", { text: frameworks[fk] }), cellPill(fk.toUpperCase())),
+      el("div", { class: "choice-title" }, spanText(frameworks[fk]), cellPill(fk.toUpperCase())),
       el("div", { class: "kpi-value", style: "font-size:20px;margin:2px 0", text: passPct !== null ? `${passPct}% passing` : `${counts[fk] || 0} controls` }),
       passPct !== null ? meter(passPct, 100) : null,
       el("div", { class: "choice-desc", text: proofPct !== null ? `${counts[fk] || 0} controls · ${proofPct}% control-proved` : `${counts[fk] || 0} mapped controls` }),
@@ -1691,7 +1691,7 @@ async function renderCompliance(container) {
     btnSm("Drata JSON", () => _exportComplianceConnector("drata")),
     btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
   ]));
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [data, live, posture] = await Promise.all([

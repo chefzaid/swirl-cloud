@@ -455,7 +455,7 @@ function openEvictionsModal() {
   openTableAuditModal("Pod Evictions, Failed Pods & QoS Breakdown", "Checking Evicted/Failed pods and QoS class distribution across the cluster…", "/v1/live/workloads/evictions", "evictions", "evictedPods", ["Namespace / Pod", "Phase / Reason", "Message"], (sm) => [kpiCard("Evicted / Failed Pods", `${sm.evictedPodsCount || 0} / ${sm.failedPodsCount || 0}`, sm.zeroEvictions ? "Zero pressure evictions" : "Check eviction reasons"), kpiCard("QoS (Guar / Burst / Best)", `${sm.runningGuaranteedCount || 0} / ${sm.runningBurstableCount || 0} / ${sm.runningBestEffortCount || 0}`, "Running pod eviction priority")], (p) => [
       cellMonoSm(`${p.namespace}/${p.pod}`, true),
       cellPill(p.reason, "err"),
-      el("span", { style: "font-size:11px", text: p.message || "—" }),
+      spanText(p.message || "—", "font-size:11px"),
     ], "Zero evicted or failed pods in the cluster.", "ok");
 }
 
@@ -523,7 +523,7 @@ function openTerminatingPodsModal() {
   openTableAuditModal("Stuck Terminating & Pending Pods Detector", "Scanning cluster Pods for deletionTimestamp finalizer hangs and Pending scheduling blocks…", "/v1/live/workloads/terminating-pods", "terminating-pods", "stuckPods", ["Namespace / Pod", "Issue", "Detail"], (sm) => [kpiCard("Terminating / Pending", `${sm.terminatingCount || 0} / ${sm.pendingCount || 0}`, sm.clean ? "Zero stuck pods" : "Action needed"), kpiCard("Total Cluster Pods", String(sm.podsTotal || 0), "Live pod lifecycle audit")], (p) => [
       cellMonoSm(`${p.namespace}/${p.pod}`, true),
       cellPill(p.issue, "err"),
-      el("span", { style: "font-size:11px", text: p.detail }),
+      spanText(p.detail, "font-size:11px"),
     ], (sm) => `Zero stuck Terminating or Pending pods across all ${sm.podsTotal || 0} cluster pods.`, "ok");
 }
 
@@ -598,7 +598,7 @@ function openPullErrorsModal() {
       cellMonoSm(`${e.namespace}/${e.object}`, true),
       cellPill(e.reason, "err", true),
       String(e.count),
-      el("span", { style: "font-size:11px", text: e.message }),
+      spanText(e.message, "font-size:11px"),
     ], "Zero ImagePull, FailedScheduling, FailedMount, or CrashBackOff warning events.", "ok");
 }
 
@@ -1911,7 +1911,7 @@ function openKeyboardShortcutsModal() {
     cardSub("Power-user navigation chords work anywhere outside text inputs. Click Run to trigger any action immediately.", "margin-bottom:10px"),
     buildTable(["Shortcut", "Action", "Launch"], shortcuts.map(([keys, desc, fn]) => [
       cellMonoMd(keys, true),
-      el("span", { style: "font-size:12px", text: desc }),
+      spanText(desc, "font-size:12px"),
       fn ? btnSm("Run", fn) : cellPill("Active", "muted"),
     ])),
   );

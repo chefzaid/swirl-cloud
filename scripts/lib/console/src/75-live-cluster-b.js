@@ -67,7 +67,7 @@ function _openCvesRotationCalendarModal() {
     cSlot.appendChild(buildTable(["Type", "Target", "Days Left", "Urgency", "Action"], items.slice(0, 50).map((x) => [
       cellPill(x.kind, "muted"), cellMonoMd(x.target, true), cellMono(`${x.daysRemaining}d`),
       cellPill(x.urgency, x.urgency === "ok" ? "ok" : (x.urgency === "overdue" ? "err" : "warn")),
-      el("span", { style: "font-size:11.5px;color:var(--muted)", text: x.action }),
+      spanText(x.action, "font-size:11.5px;color:var(--muted)"),
     ])));
   });
 }
@@ -126,7 +126,7 @@ function _renderCvesHardeningCard(slot, hard) {
     hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
       cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true),
       cellPill(w.hardened ? "Hardened" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
-      w.gaps.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : el("span", { style: "color:var(--ok)", text: "PSS-Restricted + limits OK" }),
+      w.gaps.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : spanText("PSS-Restricted + limits OK", "color:var(--ok)"),
     ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
   }
   hNsSel.addEventListener("change", paintHardening);
@@ -159,7 +159,7 @@ function _renderCvesHygieneCard(slot, hygRes) {
     ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
       cellPill(w.namespace, "muted"), cellMono(`${w.kind}/${w.name}`, true),
       cellPill(`${w.scorePct}%`, w.scorePct >= 100 ? "ok" : (w.scorePct >= 75 ? "warn" : "err"), true),
-      w.issues.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => cellPillMono(g))) : el("span", { style: "color:var(--ok)", text: "Probes + Requests/Limits + Pinned OK" }),
+      w.issues.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => cellPillMono(g))) : spanText("Probes + Requests/Limits + Pinned OK", "color:var(--ok)"),
       btnSm("Inspect", () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name)),
     ])) : callout("100% of workloads pass all SRE production-readiness hygiene checks.", "ok"));
   }
@@ -342,7 +342,7 @@ function _openDatastoresSaturationModal() {
     sSlot.appendChild(buildTable(["Engine", "Signal", "Live Value", "Status", "Tuning Recommendation"], sigs.map((s) => [
       cellStrong(s.engine), s.metric, cellMonoMd(s.value),
       cellPill(s.status, s.status === "healthy" ? "ok" : (s.status === "watch" ? "warn" : "err")),
-      el("span", { style: "font-size:12px;color:var(--muted)", text: s.recommendation }),
+      spanText(s.recommendation, "font-size:12px;color:var(--muted)"),
     ])));
   });
 }
@@ -1248,7 +1248,7 @@ async function _openIncidentPostmortemModal() {
       bodyHolder.appendChild(tl.length ? buildTable(["Timestamp", "Source", "Severity", "Subject", "Detail"], tl.slice(0, 35).map((e) => [
         cellMonoSm(formatDate(e.timestamp)), cellPillMono(e.source),
         cellPill(e.severity, e.severity === "critical" ? "err" : (e.severity === "warn" ? "warn" : "info")),
-        cellMonoSm(e.subject, true), el("span", { style: "font-size:12px", text: e.summary }),
+        cellMonoSm(e.subject, true), spanText(e.summary, "font-size:12px"),
       ])) : callout(`Zero warning events or disruptions in the last ${hrs} hour(s).`, "ok"));
       if (pm.markdown) {
         bodyHolder.appendChild(el("details", { style: "margin-top:10px" },
@@ -1346,7 +1346,7 @@ function _openWarningEventsRadarModal() {
         ));
         wSlot.appendChild(buildTable(["Namespace / Object", "Category", "Reason", "Count", "Message"], rows.slice(0, 60).map((r) => [
           cellMonoMd(`${r.namespace}/${r.object}`, true), cellPill(r.category, "warn"), cellMono(r.reason),
-          String(r.occurrences), el("span", { style: "font-size:11.5px;color:var(--muted)", text: r.message }),
+          String(r.occurrences), spanText(r.message, "font-size:11.5px;color:var(--muted)"),
         ])));
       } else {
         wSlot.appendChild(callout("Zero active Kubernetes Warning events across all readable namespaces.", "ok"));
@@ -1695,7 +1695,7 @@ async function renderLiveCluster(container) {
     onclick: () => { state.liveTab = tb.id; syncUrlHash(); renderView(); },
   }))));
 
-  const slot = el("div", { text: t("loading") });
+  const slot = divText(t("loading"));
   container.appendChild(slot);
 
   try {
@@ -1710,7 +1710,7 @@ async function renderLiveCluster(container) {
     if (!summary.available) {
       slot.appendChild(el("div", { class: "callout warn" },
         el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }),
-        el("div", { text: summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations." }),
+        divText(summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations."),
       ));
       return;
     }

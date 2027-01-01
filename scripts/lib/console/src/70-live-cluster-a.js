@@ -47,7 +47,7 @@ function _openNonProdSleepWakeModal() {
 }
 
 function _renderApps360EnvCell(cell) {
-  if (!cell) return el("span", { style: "color:var(--muted)", text: "—" });
+  if (!cell) return spanText("—", "color:var(--muted)");
   const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
   const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
   return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
@@ -341,7 +341,7 @@ function _openWorkloadsProbesAuditModal() {
       cellPill(w.hasReadiness ? "Yes" : "No", w.hasReadiness ? "ok" : "err"),
       cellPill(w.hasLiveness ? "Yes" : "No", w.hasLiveness ? "ok" : "warn"),
       cellPill(w.hasPreStop ? "Yes" : "No", w.hasPreStop ? "ok" : "muted"),
-      el("span", { style: "font-size:11.5px;color:var(--muted)", text: (w.gaps || []).join(", ") || "Clean" }),
+      spanText((w.gaps || []).join(", ") || "Clean", "font-size:11.5px;color:var(--muted)"),
     ])));
   });
 }
@@ -355,7 +355,7 @@ function _renderWorkloadsStuckPodsCard(slot, stRes) {
     buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
       cellPillMono(p.namespace), cellMonoMd(p.pod, true),
       cellPill(p.category, p.severity === "critical" ? "err" : (p.severity === "warning" ? "warn" : "info")),
-      `${p.ageMinutes}m`, el("span", { style: "font-size:12px;color:var(--muted)", text: p.hint }),
+      `${p.ageMinutes}m`, spanText(p.hint, "font-size:12px;color:var(--muted)"),
       pageActions(btnSm("Logs", () => openLivePodLogsModal({ namespace: p.namespace, name: p.pod, containers: [] })), p.canRecreate ? btn("Recreate", async () => {
         try { await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.pod)}`); toast(`Recreated stuck pod ${p.namespace}/${p.pod}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
       }, "btn btn-sm btn-danger") : null),
@@ -1592,7 +1592,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
       cellPill(a.severity, a.severity === "critical" ? "err" : (a.severity === "warning" ? "warn" : "info")),
       cellMono(a.alertname, true),
       cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"),
-      el("span", { text: a.summary || a.description || "—" }),
+      spanText(a.summary || a.description || "—"),
       pageActions(
         silRes && silRes.available ? btnSm("Silence", () => _openAlertSilenceModal(a)) : null,
         a.runbookUrl && /^https:\/\//.test(a.runbookUrl) ? el("a", { href: a.runbookUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "Runbook" }) : null,
@@ -1708,7 +1708,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
         cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
         el("div", { style: "max-width:340px" },
           monoDiv(r.query.slice(0, 140) + (r.query.length > 140 ? "…" : ""), "font-size:11px;word-break:break-word"),
-          r.summary ? el("div", { style: "font-size:11px;color:var(--muted)", text: r.summary.slice(0, 100) }) : null,
+          r.summary ? divText(r.summary.slice(0, 100), "font-size:11px;color:var(--muted)") : null,
         ),
         btnSm("Test in PromQL", () => { pqIn.value = r.query; pqIn.scrollIntoView({ behavior: "smooth", block: "center" }); runPromql(); toast(`Executed PromQL for alert rule ${r.name}`, "ok"); }),
       ])) : cardSub("No Prometheus alert rules match this filter."));
