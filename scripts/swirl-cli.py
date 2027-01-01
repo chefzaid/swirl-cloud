@@ -223,6 +223,16 @@ def _validate_base_url(base_url):
     return clean
 
 
+def _format_remote_http_error(err: HTTPError) -> str:
+    with err:
+        raw = err.read(65536).decode("utf-8", errors="replace")
+        try:
+            detail = json.loads(raw).get("error", raw)
+        except json.JSONDecodeError:
+            detail = raw
+        return f"HTTP {err.code}: {detail}"
+
+
 def _remote_request(base_url, method, path, *, payload=None, query=None, idempotency_key=None):
     url = _validate_base_url(base_url) + path
     if query:
@@ -244,13 +254,7 @@ def _remote_request(base_url, method, path, *, payload=None, query=None, idempot
         with urlopen(req, timeout=30) as resp:
             return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
     except HTTPError as err:
-        with err:
-            raw = err.read(65536).decode("utf-8", errors="replace")
-            try:
-                detail = json.loads(raw).get("error", raw)
-            except json.JSONDecodeError:
-                detail = raw
-            raise RemoteApiError(f"HTTP {err.code}: {detail}") from None
+        raise RemoteApiError(_format_remote_http_error(err)) from None
     except URLError as err:
         raise RemoteApiError(f"Connection error: {err.reason}") from None
 
@@ -409,6 +413,23 @@ def _add_vm_kind_parsers(rsub):
     cn.add_argument("--connect", action="store_true", help="Open an interactive RFC 6455 WebSocket serial console immediately (requires --api-url)")
 
 
+def _add_kind_create_flags(c, kind):
+    if kind == "network":
+        c.add_argument("--cidr", default="10.240.0.0/24")
+    elif kind == "vm":
+        c.add_argument("--network", dest="network_id")
+        c.add_argument("--volume", dest="volume_ids", action="append", default=[])
+        c.add_argument("--image", default="ubuntu-24.04-lts")
+        c.add_argument("--ssh-public-key", default="")
+    elif kind == "firewall":
+        c.add_argument("--target", dest="target_id", required=True)
+        c.add_argument("--port", type=int, required=True)
+        c.add_argument("--protocol", default="TCP")
+        c.add_argument("--cidr", default="10.0.0.0/8")
+    elif kind == "postgres":
+        c.add_argument("--backup-s3")
+
+
 def _add_resource_kind_parsers(sub):
     resizable = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb")
     for cmd, kind in KIND_MAP.items():
@@ -422,20 +443,7 @@ def _add_resource_kind_parsers(sub):
         c.add_argument("--tag", action="append", default=[])
         c.add_argument("--idempotency-key")
         c.add_argument("--spec-json", default="{}")
-        if kind == "network":
-            c.add_argument("--cidr", default="10.240.0.0/24")
-        elif kind == "vm":
-            c.add_argument("--network", dest="network_id")
-            c.add_argument("--volume", dest="volume_ids", action="append", default=[])
-            c.add_argument("--image", default="ubuntu-24.04-lts")
-            c.add_argument("--ssh-public-key", default="")
-        elif kind == "firewall":
-            c.add_argument("--target", dest="target_id", required=True)
-            c.add_argument("--port", type=int, required=True)
-            c.add_argument("--protocol", default="TCP")
-            c.add_argument("--cidr", default="10.0.0.0/8")
-        elif kind == "postgres":
-            c.add_argument("--backup-s3")
+        _add_kind_create_flags(c, kind)
         rsub.add_parser("delete").add_argument("resource_id")
         if kind in resizable:
             rz = rsub.add_parser("resize")
@@ -1260,15 +1268,18 @@ def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
         return rp_rc
     if cmd == "sizes":
         return _print_json(_remote_request(base, "GET", "/v1/sizes", query={"category": args.category})["sizes"])
-    if cmd in ("price-promise", "driver-capabilities"):
-        path = "/v1/price-promise" if cmd == "price-promise" else "/v1/driver/capabilities"
-        return _print_json(_remote_request(base, "GET", path))
+    simple_get = {"price-promise": "/v1/price-promise", "driver-capabilities": "/v1/driver/capabilities"}
+    if cmd in simple_get:
+        return _print_json(_remote_request(base, "GET", simple_get[cmd]))
     if cmd == "image-manifests":
         res = _remote_request(base, "GET", "/v1/images/manifests", query={
             "arch": args.arch, "namespace": args.namespace,
             "storageClass": args.storage_class, "registryPrefix": args.registry_prefix,
         })
-        return (print(res["yaml"]), 0)[1] if args.yaml else _print_json(res)
+        if args.yaml:
+            print(res["yaml"])
+            return 0
+        return _print_json(res)
     if cmd == "rate-card":
         return _run_remote_rate_card(args, base)
     return None
@@ -1484,10 +1495,8 @@ def _run_local_key_command(plane, args):
     ))
 
 
-def _run_local(plane, args):
+def _run_local_project_ops(plane, args):
     cmd = args.command
-    if cmd == "rate-card":
-        return _run_local_rate_card(plane, args)
     if cmd == "render":
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in plane.render_resource_manifests(args.resource_id)))
         return 0
@@ -1510,12 +1519,34 @@ def _run_local(plane, args):
         resources = plane.list_resources(args.org, args.project, actor=args.actor, role=args.role)
         print(cloud_tofu.render_opentofu(args.org, args.project, resources, endpoint=args.endpoint))
         return 0
+    return None
+
+
+def _run_local(plane, args):
+    cmd = args.command
+    if cmd == "rate-card":
+        return _run_local_rate_card(plane, args)
+    proj_rc = _run_local_project_ops(plane, args)
+    if proj_rc is not None:
+        return proj_rc
     gov_rc = _run_local_governance(plane, args)
     if gov_rc is not None:
         return gov_rc
     if cmd == "key":
         return _run_local_key_command(plane, args)
     return _run_local_resource(plane, args, KIND_MAP[cmd])
+
+
+def _run_local_db_main(args):
+    driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
+    plane = cp.CloudControlPlane(args.db, driver=driver)
+    try:
+        return _run_local(plane, args)
+    except (cp.ControlPlaneError, cloud_placement.CapacityError, cloud_sizes.SizeCatalogueError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        plane.close()
 
 
 def _run_offline_catalog_command(args):
@@ -1548,9 +1579,7 @@ def main(argv=None):
         return 0
 
     if not args.db and not args.api_url:
-        saved = _load_saved_config()
-        if saved.get("api_url"):
-            args.api_url = saved["api_url"]
+        args.api_url = _load_saved_config().get("api_url") or args.api_url
 
     if args.api_url:
         try:
@@ -1568,16 +1597,7 @@ def main(argv=None):
     if not args.db:
         print("ERROR: specify either --db PATH or --api-url URL (or SWIRL_CLOUD_API_URL)", file=sys.stderr)
         return 1
-
-    driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
-    plane = cp.CloudControlPlane(args.db, driver=driver)
-    try:
-        return _run_local(plane, args)
-    except (cp.ControlPlaneError, cloud_placement.CapacityError, cloud_sizes.SizeCatalogueError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
-    finally:
-        plane.close()
+    return _run_local_db_main(args)
 
 
 if __name__ == "__main__":
