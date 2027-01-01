@@ -1517,6 +1517,25 @@ function _buildAlertsTriageAuditButtons() {
   ];
 }
 
+async function _openWeeklySlaDigestModal() {
+  const dSlot = cardSub("Compiling Weekly Operations & SLA Digest from live cluster telemetry…");
+  let cachedMd = "";
+  openModal("Swirl Cloud — Weekly SLA & Operations Digest", dSlot, [
+    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-weekly-sla-digest.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd, "weekly-sla-digest"); }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const dg = await apiGet("/v1/live/slo/weekly-digest");
+    cachedMd = dg.markdown || "";
+    dSlot.textContent = "";
+    dSlot.appendChild(renderSafeMarkdown(cachedMd));
+  } catch (e) {
+    dSlot.textContent = "";
+    dSlot.appendChild(callout(e.message || "Failed to generate digest", "err"));
+  }
+}
+
 function _renderAlertsSloBudgetCard(slot) {
   const sloCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(sloCard);
@@ -1526,24 +1545,7 @@ function _renderAlertsSloBudgetCard(slot) {
     const svcs = sloRes.services || [];
     sloCard.style.display = "";
     sloCard.appendChild(cardHeader(`Live SRE Multi-Window SLO & Error-Budget Burn Matrix (Target ${ss.objectivePct ?? 99.5}%)`, `${ss.healthyCount || 0}/${ss.servicesTotal || 0} healthy · ${ss.slowBurnCount || 0} slow-burn (>=2x) · ${ss.fastBurnCount || 0} fast-burn (>=6x)`, pageActions(
-      btnSm("Weekly SLA Digest", async () => {
-        const dSlot = cardSub("Compiling Weekly Operations & SLA Digest from live cluster telemetry…");
-        let cachedMd = "";
-        openModal("Swirl Cloud — Weekly SLA & Operations Digest", dSlot, [
-          btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-weekly-sla-digest.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
-          btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd, "weekly-sla-digest"); }),
-          btn(t("close"), closeModal),
-        ]);
-        try {
-          const dg = await apiGet("/v1/live/slo/weekly-digest");
-          cachedMd = dg.markdown || "";
-          dSlot.textContent = "";
-          dSlot.appendChild(renderSafeMarkdown(cachedMd));
-        } catch (e) {
-          dSlot.textContent = "";
-          dSlot.appendChild(callout(e.message || "Failed to generate digest", "err"));
-        }
-      }, "btn btn-sm btn-primary"),
+      btnSm("Weekly SLA Digest", _openWeeklySlaDigestModal, "btn btn-sm btn-primary"),
       btnSm("Export SLO CSV", () => downloadCsv("swirl-slo-burn-rates.csv", ["URL", "Rate5mPct", "Rate30mPct", "Rate1hPct", "Rate6hPct", "Burn1h", "Burn6h", "Status"], svcs.map((x) => [x.url, x.rate5mPct ?? "", x.rate30mPct ?? "", x.rate1hPct ?? "", x.rate6hPct ?? "", x.burnRate1h, x.burnRate6h, x.status]))),
     )));
     sloCard.appendChild(buildTable(["Service Endpoint", "5m", "30m", "1h", "6h", "1h / 6h Burn", "Budget State"], svcs.slice(0, 30).map((x) => {

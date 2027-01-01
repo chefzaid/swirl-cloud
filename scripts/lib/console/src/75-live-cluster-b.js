@@ -821,27 +821,8 @@ function _renderArgocdOpenMrsCard(slot) {
   }).catch((e) => { mrSlot.textContent = ""; mrSlot.appendChild(renderActionableError(e)); });
 }
 
-async function renderLiveTabArgocd(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const apps = argo.applications || [];
-  const argoMet = await apiGetLive("/v1/live/argocd/metrics", { summary: {} });
-  if (argoMet && argoMet.available && argoMet.summary) {
-    const am = argoMet.summary;
-    slot.appendChild(kpiRow(kpiCard("GitOps Reconcile P95", am.reconcileP95Seconds != null ? `${am.reconcileP95Seconds}s` : "—", `${am.reconcilePerSec ?? 0} reconciles/s`),
-      kpiCard("Git Fetch P95", am.gitFetchP95Ms != null ? `${am.gitFetchP95Ms} ms` : "—", `${am.gitFailures24h || 0} ls-remote failures (24h)`),
-      kpiCard("24h GitOps Syncs", `${am.syncsSucceeded24h || 0} OK / ${am.syncsFailed24h || 0} Fail`, "Argo CD controller sync ledger"),
-      kpiCard("Kube API P95", am.kubectlP95Ms != null ? `${am.kubectlP95Ms} ms` : "—", "Controller kubectl request latency"),
-    ));
-  }
-  const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
-  slot.appendChild(cardBox(cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(
-    cellPill(outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync`, outOfSyncApps.length === 0 ? "ok" : "warn"),
-    outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => _openArgocdBatchSyncModal(outOfSyncApps), "btn btn-sm btn-primary") : null,
-    btnSm("Deploy Velocity", _openArgocdVelocityModal),
-    btnSm("Fleet Drift Audit", _openArgocdDriftModal),
-    btnSm("Release Pre-Flight", openReleasePreflightModal),
-    btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))),
-  )), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
+function _buildArgocdFleetRow(a) {
+  return [
     cellStrong(a.name),
     cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
     cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
@@ -861,7 +842,30 @@ async function renderLiveTabArgocd(slot, ctx) {
       }, "btn btn-sm btn-primary"),
       (a.history && a.history.length > 1) ? btnSm("Rollback", () => _openArgocdRollbackModal(a)) : null,
     ),
-  ]))));
+  ];
+}
+
+async function renderLiveTabArgocd(slot, ctx) {
+  const { argo } = ctx;
+  const apps = argo.applications || [];
+  const argoMet = await apiGetLive("/v1/live/argocd/metrics", { summary: {} });
+  if (argoMet && argoMet.available && argoMet.summary) {
+    const am = argoMet.summary;
+    slot.appendChild(kpiRow(kpiCard("GitOps Reconcile P95", am.reconcileP95Seconds != null ? `${am.reconcileP95Seconds}s` : "—", `${am.reconcilePerSec ?? 0} reconciles/s`),
+      kpiCard("Git Fetch P95", am.gitFetchP95Ms != null ? `${am.gitFetchP95Ms} ms` : "—", `${am.gitFailures24h || 0} ls-remote failures (24h)`),
+      kpiCard("24h GitOps Syncs", `${am.syncsSucceeded24h || 0} OK / ${am.syncsFailed24h || 0} Fail`, "Argo CD controller sync ledger"),
+      kpiCard("Kube API P95", am.kubectlP95Ms != null ? `${am.kubectlP95Ms} ms` : "—", "Controller kubectl request latency"),
+    ));
+  }
+  const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
+  slot.appendChild(cardBox(cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(
+    cellPill(outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync`, outOfSyncApps.length === 0 ? "ok" : "warn"),
+    outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => _openArgocdBatchSyncModal(outOfSyncApps), "btn btn-sm btn-primary") : null,
+    btnSm("Deploy Velocity", _openArgocdVelocityModal),
+    btnSm("Fleet Drift Audit", _openArgocdDriftModal),
+    btnSm("Release Pre-Flight", openReleasePreflightModal),
+    btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))),
+  )), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map(_buildArgocdFleetRow))));
   _renderArgocdOpenMrsCard(slot);
 }
 
@@ -1701,21 +1705,13 @@ function _renderLiveClusterKpis(slot, summary, argo, backups, c) {
 
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
-  container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
-    buildAutoRefreshControl(),
-    btnSm(t("refresh"), renderView),
-  ]));
-
+  container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [buildAutoRefreshControl(), btnSm(t("refresh"), renderView)]));
   container.appendChild(el("div", { class: "tabs" }, _LIVE_CLUSTER_TABS.map((tb) => el("button", {
-    class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`,
-    type: "button",
-    text: tb.label,
+    class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`, type: "button", text: tb.label,
     onclick: () => { state.liveTab = tb.id; syncUrlHash(); renderView(); },
   }))));
-
   const slot = divText(t("loading"));
   container.appendChild(slot);
-
   try {
     const [summary, workloads, argo, backups] = await Promise.all([
       apiGetLive("/live/cluster/summary"),
@@ -1724,7 +1720,6 @@ async function renderLiveCluster(container) {
       apiGetLive("/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
     ]);
     slot.textContent = "";
-
     if (!summary.available) {
       slot.appendChild(el("div", { class: "callout warn" },
         el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }),
@@ -1732,7 +1727,6 @@ async function renderLiveCluster(container) {
       ));
       return;
     }
-
     const c = summary.counts || {};
     _renderLiveClusterKpis(slot, summary, argo, backups, c);
     const renderTab = _LIVE_CLUSTER_TAB_RENDERERS[state.liveTab] || renderLiveTabNodes;
