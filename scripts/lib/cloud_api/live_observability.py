@@ -241,31 +241,41 @@ def _am_get_silences_audit(ctx, self):
     return _am_guard(ctx, self, _run, summary={}, silences=[])
 
 
+def _parse_am_receiver_line(st_l: str, receivers: list[dict], cur_recv: dict | None) -> dict | None:
+    if st_l.startswith("- name:"):
+        cur_recv = {"name": st_l.split(":", 1)[1].strip().strip("'\""), "channels": []}
+        receivers.append(cur_recv)
+    elif cur_recv is not None and st_l.endswith("_configs:"):
+        ch = st_l.replace("_configs:", "")
+        if ch not in cur_recv["channels"]:
+            cur_recv["channels"].append(ch)
+    return cur_recv
+
+
+def _parse_am_routing_config(raw_cfg: str) -> tuple[list[dict], list[str], int]:
+    receivers, routes_info, inhibit_cnt, cur_section, cur_recv = [], [], 0, "", None
+    route_prefixes = ("receiver:", "- receiver:", "group_wait:", "group_interval:", "repeat_interval:", "matchers:", "group_by:")
+    for line in raw_cfg.splitlines():
+        st_l = line.strip()
+        if not st_l or st_l.startswith("#"):
+            continue
+        if not line.startswith(" ") and st_l.endswith(":"):
+            cur_section = st_l[:-1]
+            continue
+        if cur_section == "receivers":
+            cur_recv = _parse_am_receiver_line(st_l, receivers, cur_recv)
+        elif cur_section == "route" and st_l.startswith(route_prefixes):
+            routes_info.append(st_l)
+        elif cur_section == "inhibit_rules" and st_l.startswith("- "):
+            inhibit_cnt += 1
+    return receivers, routes_info, inhibit_cnt
+
+
 def _am_get_routing(ctx, self):
     def _run():
         am_st = _am_api_get(ctx, "/api/v2/status")
         raw_cfg = str((am_st.get("config") or {}).get("original") or "")
-        receivers, routes_info, inhibit_cnt, cur_section, cur_recv = [], [], 0, "", None
-        for line in raw_cfg.splitlines():
-            st_l = line.strip()
-            if not st_l or st_l.startswith("#"):
-                continue
-            if not line.startswith(" ") and st_l.endswith(":"):
-                cur_section = st_l[:-1]
-                continue
-            if cur_section == "receivers":
-                if st_l.startswith("- name:"):
-                    cur_recv = {"name": st_l.split(":", 1)[1].strip().strip("'\""), "channels": []}
-                    receivers.append(cur_recv)
-                elif cur_recv is not None and st_l.endswith("_configs:"):
-                    ch = st_l.replace("_configs:", "")
-                    if ch not in cur_recv["channels"]:
-                        cur_recv["channels"].append(ch)
-            elif cur_section == "route":
-                if any(st_l.startswith(k) for k in ("receiver:", "- receiver:", "group_wait:", "group_interval:", "repeat_interval:", "matchers:", "group_by:")):
-                    routes_info.append(st_l)
-            elif cur_section == "inhibit_rules" and st_l.startswith("- "):
-                inhibit_cnt += 1
+        receivers, routes_info, inhibit_cnt = _parse_am_routing_config(raw_cfg)
         return ctx.ok(self, {
             "version": str((am_st.get("versionInfo") or {}).get("version") or ""),
             "clusterStatus": str((am_st.get("cluster") or {}).get("status") or ""),
@@ -482,6 +492,18 @@ def _prom_format_value(raw) -> float | str:
         return str(raw)
 
 
+def _parse_prom_matrix_points(values: list) -> list[list]:
+    pts = []
+    for ts_v, vs in (values or []):
+        try:
+            fv = float(vs)
+            if math.isfinite(fv):
+                pts.append([int(float(ts_v)), round(fv, 4)])
+        except (TypeError, ValueError):
+            continue
+    return pts
+
+
 def _prom_query_range(prom_base: str, expr: str, win: str) -> tuple[int, dict]:
     win_cfg = {"1h": (60, 120), "6h": (360, 600), "24h": (1440, 1800), "7d": (10080, 10800)}
     mins, step = win_cfg.get(win, (360, 600))
@@ -493,14 +515,7 @@ def _prom_query_range(prom_base: str, expr: str, win: str) -> tuple[int, dict]:
         return 400, {"error": pl.get("error") or "Prometheus query_range failed"}
     rows_out = []
     for item in ((pl.get("data") or {}).get("result") or [])[:12]:
-        pts = []
-        for ts_v, vs in (item.get("values") or []):
-            try:
-                fv = float(vs)
-                if math.isfinite(fv):
-                    pts.append([int(float(ts_v)), round(fv, 4)])
-            except (TypeError, ValueError):
-                continue
+        pts = _parse_prom_matrix_points(item.get("values") or [])
         vals = [p[1] for p in pts]
         rows_out.append({
             "metric": item.get("metric") or {},
@@ -577,20 +592,7 @@ def _obs_coverage_payload(ctx) -> dict:
     }
 
 
-def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -> bool:
-    if method != "GET":
-        return False
-    if parsed.path == "/v1/live/observability/coverage":
-        return ctx.ok(self, _obs_coverage_payload(ctx))
-    if parsed.path != "/v1/live/prometheus/query":
-        return False
-    if not ctx.prom_base:
-        return ctx.prom_unavailable(self, resultType="vector", results=[])
-    q_params = parse_qs(parsed.query)
-    expr = (q_params.get("query") or [""])[0].strip()
-    if not expr or len(expr) > 600:
-        return self._send(400, {"error": "query parameter is required and must be <= 600 characters"})
-    mode = (q_params.get("mode") or ["instant"])[0].strip().lower()
+def _exec_prom_query(ctx, self, expr: str, mode: str, q_params: dict) -> bool:
     try:
         if mode == "range":
             win = (q_params.get("window") or ["6h"])[0].strip().lower()
@@ -609,12 +611,31 @@ def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -
         return ctx.prom_unavailable(self, str(exc), results=[])
 
 
+def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
+    if parsed.path == "/v1/live/observability/coverage":
+        return ctx.ok(self, _obs_coverage_payload(ctx))
+    if parsed.path != "/v1/live/prometheus/query":
+        return False
+    if not ctx.prom_base:
+        return ctx.prom_unavailable(self, resultType="vector", results=[])
+    q_params = parse_qs(parsed.query)
+    expr = (q_params.get("query") or [""])[0].strip()
+    if not expr or len(expr) > 600:
+        return self._send(400, {"error": "query parameter is required and must be <= 600 characters"})
+    mode = (q_params.get("mode") or ["instant"])[0].strip().lower()
+    return _exec_prom_query(ctx, self, expr, mode, q_params)
+
+
+def _clamp_pct(val: float | None) -> float | None:
+    return round(max(0.0, min(100.0, val)), 1) if val is not None else None
+
+
 def _score_capacity_dimension(did, label, unit, cur, p30, p90):
     days_to_85 = None
     if unit == "%":
-        cur = round(max(0.0, min(100.0, cur)), 1) if cur is not None else None
-        p30 = round(max(0.0, min(100.0, p30)), 1) if p30 is not None else None
-        p90 = round(max(0.0, min(100.0, p90)), 1) if p90 is not None else None
+        cur, p30, p90 = _clamp_pct(cur), _clamp_pct(p30), _clamp_pct(p90)
         if cur is not None and p30 is not None and p30 > cur + 0.1 and cur < 85.0:
             days_to_85 = round((85.0 - cur) / ((p30 - cur) / 30.0), 1)
         status = "critical" if (cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0) else (
@@ -1151,24 +1172,29 @@ def _count_recent_argo_deploys(argo_apps: list[dict], now_dt: datetime, days: in
     return count
 
 
+def _collect_weekly_slo_prom(ctx) -> tuple[list[float], int, int]:
+    slo_vals, comp_p, comp_t = [], 0, 0
+    if not ctx.prom_base:
+        return slo_vals, comp_p, comp_t
+    try:
+        slo_vals = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
+        for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
+            comp_t += 1
+            if int(round(prom_val(r))) == 2:
+                comp_p += 1
+    except Exception:
+        pass
+    return slo_vals, comp_p, comp_t
+
+
 def _obs_slo_weekly_digest(ctx, self) -> bool:
-    prom_base = ctx.prom_base
     now_dt = datetime.now(timezone.utc)
     ts_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     argo_w = (ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []
     dep_7d = _count_recent_argo_deploys(argo_w, now_dt, days=7)
     rst_w = ctx.k8s_summary("list_container_restarts")
     bk_w = (ctx.k8s_call("list_backups_and_snapshots", default={})).get("backupVolumes") or []
-    slo_vals, comp_p, comp_t = [], 0, 0
-    if prom_base:
-        try:
-            slo_vals = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
-            for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
-                comp_t += 1
-                if int(round(prom_val(r))) == 2:
-                    comp_p += 1
-        except Exception:
-            pass
+    slo_vals, comp_p, comp_t = _collect_weekly_slo_prom(ctx)
     avg_slo = round(sum(slo_vals) / len(slo_vals), 2) if slo_vals else None
     min_slo = round(min(slo_vals), 2) if slo_vals else None
     slo_ok = sum(1 for v in slo_vals if v >= 99.5)
@@ -1249,6 +1275,29 @@ def _collect_postmortem_audit_events(plane, in_win, timeline: list[dict]) -> int
     return aud_cnt
 
 
+def _collect_postmortem_restarts_and_deploys(ctx, in_win, now_iso: str, timeline: list[dict]) -> tuple[int, int]:
+    oom_cnt = 0
+    for r in ((ctx.k8s_call("list_container_restarts", default={})).get("items") or []):
+        ts_r = str(r.get("lastFinishedAt") or "")
+        if ts_r and not in_win(ts_r):
+            continue
+        oom_cnt += int(bool(r.get("oomKilled")))
+        timeline.append({
+            "timestamp": ts_r or now_iso, "source": "pod-restart",
+            "severity": "critical" if (r.get("oomKilled") or r.get("crashLoop")) else "warn",
+            "subject": f"{r.get('namespace')}/{r.get('pod')}",
+            "summary": f"Container {r.get('container')} restarted ({r.get('restarts')}x · {r.get('lastTerminatedReason') or r.get('waitingReason') or 'restart'})",
+        })
+    dep_cnt = 0
+    for a in ((ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []):
+        for h in (a.get("history") or []):
+            ts_d = str(h.get("deployedAt") or "")
+            if in_win(ts_d):
+                dep_cnt += 1
+                timeline.append({"timestamp": ts_d, "source": "argocd-deploy", "severity": "info", "subject": str(a.get("name") or ""), "summary": f"Synced revision {str(h.get('revision') or '')[:12]}"})
+    return oom_cnt, dep_cnt
+
+
 def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[list[dict], int, int, int, int]:
     plane = ctx.plane
     timeline = []
@@ -1271,25 +1320,7 @@ def _collect_postmortem_timeline(ctx, cutoff_ts: float, now_iso: str) -> tuple[l
             "timestamp": ts_e or now_iso, "source": "k8s-warning", "severity": "warn",
             "subject": f"{ev.get('namespace')}/{ev.get('object')}", "summary": f"[{ev.get('reason')}] {str(ev.get('message') or '')[:160]}",
         })
-    oom_cnt = 0
-    for r in ((ctx.k8s_call("list_container_restarts", default={})).get("items") or []):
-        ts_r = str(r.get("lastFinishedAt") or "")
-        if ts_r and not _in_win(ts_r):
-            continue
-        oom_cnt += int(bool(r.get("oomKilled")))
-        timeline.append({
-            "timestamp": ts_r or now_iso, "source": "pod-restart",
-            "severity": "critical" if (r.get("oomKilled") or r.get("crashLoop")) else "warn",
-            "subject": f"{r.get('namespace')}/{r.get('pod')}",
-            "summary": f"Container {r.get('container')} restarted ({r.get('restarts')}x · {r.get('lastTerminatedReason') or r.get('waitingReason') or 'restart'})",
-        })
-    dep_cnt = 0
-    for a in ((ctx.k8s_call("list_argocd_applications", default={})).get("applications") or []):
-        for h in (a.get("history") or []):
-            ts_d = str(h.get("deployedAt") or "")
-            if _in_win(ts_d):
-                dep_cnt += 1
-                timeline.append({"timestamp": ts_d, "source": "argocd-deploy", "severity": "info", "subject": str(a.get("name") or ""), "summary": f"Synced revision {str(h.get('revision') or '')[:12]}"})
+    oom_cnt, dep_cnt = _collect_postmortem_restarts_and_deploys(ctx, _in_win, now_iso, timeline)
     aud_cnt = _collect_postmortem_audit_events(plane, _in_win, timeline)
     timeline.sort(key=lambda x: x["timestamp"], reverse=True)
     return timeline[:120], warn_cnt, oom_cnt, dep_cnt, aud_cnt
