@@ -1056,27 +1056,28 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   ))));
 }
 
+function _buildDeploymentTimelineRow(d, onReload) {
+  return [
+    cellMono(`${d.app_name} (${d.env})`), `#${d.revision}`, cellMono(d.git_sha),
+    statusPill(d.trivy_status), statusPill(d.argocd_sync), statusPill(d.state),
+    pageActions(
+      btnSm("Rollback", async () => { try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/rollback`, {}); toast(`Rolled back ${d.app_name} to rev #${d.revision}`, "ok"); await onReload(); } catch (e) { toast(e.message, "err"); } }),
+      btnSm("Restart", async () => { try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: "restart" }); toast(`Restarted ${d.app_name}`, "ok"); await onReload(); } catch (e) { toast(e.message, "err"); } }),
+      d.env !== "prod" ? btnSm(d.state === "sleeping" ? "Wake" : "Sleep", async () => { try { const act = d.state === "sleeping" ? "wake" : "sleep"; await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: act }); toast(`${act}: ${d.app_name}`, "ok"); await onReload(); } catch (e) { toast(e.message, "err"); } }) : null,
+    ),
+  ];
+}
+
 function _renderMarketplaceDeploymentsCard(slot, depData) {
-  const depAppIn = textInput("app-name", "orders-api");
-  const depEnvSel = selBox(optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
-  const depShaIn = textInput("git SHA", "a91f4c2");
-  const depTblSlot = divBox();
-  const depErr = divBox();
+  const [depAppIn, depEnvSel, depShaIn] = [textInput("app-name", "orders-api"), selBox(optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod")), textInput("git SHA", "a91f4c2")];
+  const [depTblSlot, depErr, waveOut] = [divBox(), divBox(), divBox()];
+  const reloadDeployments = async () => paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []);
   function paintDeployments(rows) {
     depTblSlot.textContent = "";
     if (!rows.length) { depTblSlot.appendChild(cardSub("No signed deployment revisions recorded in this project yet.")); return; }
-    depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => [
-      cellMono(`${d.app_name} (${d.env})`), `#${d.revision}`, cellMono(d.git_sha),
-      statusPill(d.trivy_status), statusPill(d.argocd_sync), statusPill(d.state),
-      pageActions(
-        btnSm("Rollback", async () => { try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/rollback`, {}); toast(`Rolled back ${d.app_name} to rev #${d.revision}`, "ok"); paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []); } catch (e) { toast(e.message, "err"); } }),
-        btnSm("Restart", async () => { try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: "restart" }); toast(`Restarted ${d.app_name}`, "ok"); paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []); } catch (e) { toast(e.message, "err"); } }),
-        d.env !== "prod" ? btnSm(d.state === "sleeping" ? "Wake" : "Sleep", async () => { try { const act = d.state === "sleeping" ? "wake" : "sleep"; await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: act }); toast(`${act}: ${d.app_name}`, "ok"); paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []); } catch (e) { toast(e.message, "err"); } }) : null,
-      ),
-    ])));
+    depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => _buildDeploymentTimelineRow(d, reloadDeployments))));
   }
   paintDeployments(depData.items || []);
-  const waveOut = divBox();
   slot.appendChild(cardBox(cardHeader("Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG", "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves.", btnSm("Plan Staged Sync-Wave DAG", async () => {
     waveOut.textContent = "";
     try {
@@ -1090,7 +1091,7 @@ function _renderMarketplaceDeploymentsCard(slot, depData) {
     try {
       await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() });
       toast("Signed deployment revision recorded", "ok");
-      paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []);
+      await reloadDeployments();
     } catch (e) { depErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary btn-sm"))), depTblSlot, waveOut));
 }
@@ -1569,20 +1570,32 @@ function _openComplianceControlModal(c, liveOk, liveChks) {
   ), [btn(t("close"), closeModal)]);
 }
 
+function _buildComplianceControlRow(c, liveOk, liveCtrls) {
+  const noChecks = (c.checks || []).length === 0;
+  const toolOnly = !noChecks && (c.checks || []).every((k) => k.proves === "tool");
+  return {
+    raw: c,
+    cells: [
+      divBox(cellStrong(c.title), monoDiv(c.id, "color:var(--muted)")),
+      liveOk ? _complianceStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
+      String((c.checks || []).length),
+      noChecks ? cellPill("Manual / Duty", "muted") : (toolOnly ? cellPill("Tool Proof Only", "warn") : cellPill("Control Verified", "ok")),
+      Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
+    ],
+  };
+}
+
 function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk, liveCtrls, liveChks }) {
   const searchIn = el("input", { class: "search-input", type: "text", value: state.complianceSearch, placeholder: "Search controls, articles, checks..." });
   searchIn.addEventListener("input", () => { state.complianceSearch = searchIn.value; renderView(); });
-  const stFilter = state.complianceStatus || "all";
-  const term = state.complianceSearch.trim().toLowerCase();
+  const [stFilter, term] = [state.complianceStatus || "all", state.complianceSearch.trim().toLowerCase()];
   const filtered = controls.filter((c) => {
     if (state.complianceFw !== "all" && !(state.complianceFw in (c.frameworks || {}))) return false;
-    const isManual = (c.checks || []).length === 0;
     const cv = liveCtrls[c.id];
-    if ((stFilter === "failing" && cv !== 0) || (stFilter === "passing" && cv !== 2) || (stFilter === "manual" && !isManual)) return false;
+    if ((stFilter === "failing" && cv !== 0) || (stFilter === "passing" && cv !== 2) || (stFilter === "manual" && (c.checks || []).length > 0)) return false;
     return !term || `${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term);
   });
   const statusPillBtn = (key, label) => filterPill(label, stFilter === key, () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); });
-
   slot.appendChild(cardBox(
     toolbarRow("",
       filterPills("", filterPill(`All (${controls.length})`, state.complianceFw === "all" && stFilter === "all", () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); }),
@@ -1591,20 +1604,7 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
       ),
       searchIn,
     ),
-    buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => {
-      const noChecks = (c.checks || []).length === 0;
-      const toolOnly = !noChecks && (c.checks || []).every((k) => k.proves === "tool");
-      return {
-        raw: c,
-        cells: [
-          divBox(cellStrong(c.title), monoDiv(c.id, "color:var(--muted)")),
-          liveOk ? _complianceStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
-          String((c.checks || []).length),
-          noChecks ? cellPill("Manual / Duty", "muted") : (toolOnly ? cellPill("Tool Proof Only", "warn") : cellPill("Control Verified", "ok")),
-          Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
-        ],
-      };
-    }), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) }),
+    buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => _buildComplianceControlRow(c, liveOk, liveCtrls)), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) }),
   ));
 }
 

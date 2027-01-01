@@ -1458,20 +1458,12 @@ async function renderRateCard(container) {
   const slot = divText(t("loading"));
   container.appendChild(slot);
   let card;
-  try {
-    card = await apiGet("/pricing/rate-card");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(callout(`Rate card unavailable: ${e.message}`, "err"));
-    return;
-  }
+  try { card = await apiGet("/pricing/rate-card"); }
+  catch (e) { slot.textContent = ""; slot.appendChild(callout(`Rate card unavailable: ${e.message}`, "err")); return; }
   slot.textContent = "";
-
-  const priceInputs = new Map();
-  const meterInputs = new Map();
+  const [priceInputs, meterInputs] = [new Map(), new Map()];
   const currencyIn = el("input", { type: "text", value: card.currency, maxlength: "3", style: "width:90px;text-transform:uppercase", disabled: !canEdit, "aria-label": "Currency code" });
   const status = cardSub("", "margin-top:8px");
-
   const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
   const { saveBtn, resetBtn } = _buildRateCardMutationButtons(card, canEdit, changedPayload, _submitRateCardUpdate);
   const updateStatus = () => {
@@ -1481,13 +1473,10 @@ async function renderRateCard(container) {
     saveBtn.disabled = !canEdit || n === 0;
   };
   const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, _submitRateCardUpdate);
-
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), checkRowBox("margin-bottom:12px",
-    el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
-    subSpan("Labels every price; amounts are not converted."),
+    el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn, subSpan("Labels every price; amounts are not converted."),
   ), subHeading("Live metering unit rates", "margin:6px 0"), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
   currencyIn.addEventListener("input", updateStatus);
-
   container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus));
   updateStatus();
 }

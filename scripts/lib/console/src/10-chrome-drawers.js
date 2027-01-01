@@ -895,6 +895,16 @@ function _buildCommandPaletteEntries(goLiveTab) {
   ];
 }
 
+function _loadCachedLiveSearchCommands(goLiveTab) {
+  const cache = state._cmdLiveCache;
+  if (cache && (Date.now() - cache.at) < 30_000) return Promise.resolve(cache.items);
+  return apiGetOr("/v1/live/search?limit=220", { items: [] }).then((res) => {
+    const items = _mapLiveSearchItemsToCommands(res.items, goLiveTab);
+    state._cmdLiveCache = { at: Date.now(), items };
+    return items;
+  });
+}
+
 function openCommandPalette() {
   const goLiveTab = (tabId) => { state.liveTab = tabId; navigate("live-cluster"); };
   const commands = _buildCommandPaletteEntries(goLiveTab);
@@ -906,11 +916,7 @@ function openCommandPalette() {
     const term = q.trim().toLowerCase();
     const pool = term ? [...commands, ...liveCommands] : commands;
     pool.filter((c) => !term || c.label.toLowerCase().includes(term) || c.key.toLowerCase().includes(term)).slice(0, 40).forEach((c) => {
-      listEl.appendChild(el("button", {
-        class: "cmd-item",
-        type: "button",
-        onclick: () => { closeModal(); c.run(); },
-      }, spanText(c.label), el("kbd", { text: c.key })));
+      listEl.appendChild(el("button", { class: "cmd-item", type: "button", onclick: () => { closeModal(); c.run(); } }, spanText(c.label), el("kbd", { text: c.key })));
     });
   }
   input.addEventListener("input", () => paint(input.value));
@@ -918,19 +924,7 @@ function openCommandPalette() {
   openModal("Command Palette (Ctrl/Cmd + K)", divBox(input, listEl), []);
   setTimeout(() => input.focus(), 20);
   if (state.me && state.me.live_k8s) {
-    const nowMs = Date.now();
-    const cache = state._cmdLiveCache;
-    const loadLiveCmds = (cache && (nowMs - cache.at) < 30_000)
-      ? Promise.resolve(cache.items)
-      : apiGetOr("/v1/live/search?limit=220", { items: [] }).then((res) => {
-        const items = _mapLiveSearchItemsToCommands(res.items, goLiveTab);
-        state._cmdLiveCache = { at: Date.now(), items };
-        return items;
-      });
-    loadLiveCmds.then((items) => {
-      liveCommands = items;
-      if (input.value.trim()) paint(input.value);
-    });
+    _loadCachedLiveSearchCommands(goLiveTab).then((items) => { liveCommands = items; if (input.value.trim()) paint(input.value); });
   }
 }
 
@@ -1049,40 +1043,23 @@ function _paintTopbarPulseStatus(pulseBtn, rttBtn, al, a3, lat) {
 function _mountTopbarPulsePills(pill, badge) {
   if (!pill || !pill.parentNode || document.getElementById("live-pulse-pill")) return;
   const pulseBtn = el("button", {
-    id: "live-pulse-pill",
-    class: "pill pill-ok",
-    type: "button",
-    style: "cursor:pointer;border:none;font-size:11.5px",
-    text: "Cluster: Checking…",
-    onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); },
+    id: "live-pulse-pill", class: "pill pill-ok", type: "button", style: "cursor:pointer;border:none;font-size:11.5px",
+    text: "Cluster: Checking…", onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); },
   });
   const rttBtn = el("button", {
-    id: "live-rtt-pill",
-    class: "pill pill-info",
-    type: "button",
-    style: "cursor:pointer;border:none;font-size:11.5px",
-    title: "Click to open 6-Backend Live Latency Benchmark",
-    text: "Backends: …",
-    onclick: () => openBackendLatencyModal(),
+    id: "live-rtt-pill", class: "pill pill-info", type: "button", style: "cursor:pointer;border:none;font-size:11.5px",
+    title: "Click to open 6-Backend Live Latency Benchmark", text: "Backends: …", onclick: () => openBackendLatencyModal(),
   });
   pill.parentNode.insertBefore(pulseBtn, badge);
   pill.parentNode.insertBefore(rttBtn, badge);
   const updatePulse = async () => {
     try {
-      const [al, a3, lat] = await Promise.all([
-        apiGetOr("/v1/live/alerts"),
-        apiGetOr("/v1/live/apps"),
-        apiGetOr("/v1/live/status/latency"),
-      ]);
+      const [al, a3, lat] = await Promise.all([apiGetOr("/v1/live/alerts"), apiGetOr("/v1/live/apps"), apiGetOr("/v1/live/status/latency")]);
       _paintTopbarPulseStatus(pulseBtn, rttBtn, al, a3, lat);
-    } catch (_) {
-      pulseBtn.textContent = "Live K8s";
-    }
+    } catch (_) { pulseBtn.textContent = "Live K8s"; }
   };
   updatePulse();
-  if (!state._pulseInterval) {
-    state._pulseInterval = setInterval(updatePulse, 60_000);
-  }
+  if (!state._pulseInterval) state._pulseInterval = setInterval(updatePulse, 60_000);
 }
 
 function _renderTopbarModeBanner(driver, liveK8s) {
