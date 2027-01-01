@@ -22,7 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts/lib") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/lib"))
-from cloud_validation import safe_write_text  # noqa: E402
+from cloud_validation import safe_write_text, utc_now_iso  # noqa: E402
 CATALOG_PATH = ROOT / "k8s/files/compliance-controls.yaml"
 QUESTIONNAIRES_DIR = ROOT / "config/questionnaires/forms"
 LIVE_STATUS_MAP = {
@@ -145,7 +145,7 @@ def fill_questionnaire(form_path, *, evidence_map=None, catalog_path=CATALOG_PAT
         "schemaVersion": 1,
         "formId": form["formId"],
         "title": form["title"],
-        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generatedAt": utc_now_iso(),
         "scorePct": score_pct,
         "answeredYes": passing_questions,
         "totalQuestions": total,

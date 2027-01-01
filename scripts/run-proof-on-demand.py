@@ -27,7 +27,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_billing  # noqa: E402
-from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
+from cloud_validation import safe_write_text as _cv_safe_write_text, utc_now_iso  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_evidence as ev  # noqa: E402
 import cozystack_driver  # noqa: E402
@@ -203,7 +203,7 @@ def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=No
     all_passed = all(r["passed"] for r in results)
     bundle = {
         "schemaVersion": 1,
-        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generatedAt": utc_now_iso(),
         "auditor": auditor,
         "passed": all_passed,
         "total": len(results),

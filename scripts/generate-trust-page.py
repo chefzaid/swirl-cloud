@@ -24,7 +24,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
-from cloud_validation import EMAIL_RE, safe_write_text as _cv_safe_write_text  # noqa: E402
+from cloud_validation import EMAIL_RE, safe_write_text as _cv_safe_write_text, utc_now_iso  # noqa: E402
 
 CONTROLS_FILE = ROOT / "k8s/files/compliance-controls.yaml"
 EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
@@ -111,7 +111,7 @@ def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_
 
     frameworks, controls = _load_controls(controls_path)
     subprocessors = _load_subprocessors(external_services_doc)
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = utc_now_iso()
 
     trust_domain = str(config.get("trustDomain") or "trust.example.internal").strip()
     if not DOMAIN_RE.fullmatch(trust_domain):

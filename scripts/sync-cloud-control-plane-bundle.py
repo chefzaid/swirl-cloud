@@ -26,7 +26,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts/lib") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/lib"))
-from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
+from cloud_validation import safe_write_text as _cv_safe_write_text, sha256_canonical_json  # noqa: E402
 
 BUNDLE_SCRIPTS = (
     "scripts/cloud-api.py",
@@ -282,9 +282,7 @@ def _make_configmap(
     name: str,
     binary_data: dict[str, str] | None = None,
 ) -> dict:
-    digest = hashlib.sha256(
-        json.dumps({"data": data, "binaryData": binary_data or {}}, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    digest = sha256_canonical_json({"data": data, "binaryData": binary_data or {}})
     cm: dict = {
         "apiVersion": "v1",
         "kind": "ConfigMap",

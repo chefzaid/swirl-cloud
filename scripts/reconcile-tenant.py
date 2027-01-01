@@ -27,6 +27,7 @@ from cloud_validation import (  # noqa: E402
     DOMAIN_RE,
     safe_write_text as _cv_safe_write_text,
     strict_bool as _cv_strict_bool,
+    utc_now_iso,
 )
 
 try:
@@ -315,7 +316,7 @@ def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
 def render_suspend_quarantine(cfg, *, reason="operator-quarantine"):
     """Render quarantine NetworkPolicies blocking all ingress/egress while keeping PVCs untouched."""
     slug = cfg["slug"]
-    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = utc_now_iso()
     policies = []
     for env in cfg["environments"]:
         ns_name = f"tenant-{slug}-{env}"

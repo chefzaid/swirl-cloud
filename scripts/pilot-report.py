@@ -17,7 +17,7 @@ from urllib.parse import quote, urlencode
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts/lib") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/lib"))
-from cloud_validation import safe_write_text  # noqa: E402
+from cloud_validation import safe_write_text, sha256_canonical_json  # noqa: E402
 
 REQUIRED_MILESTONES = (
     "strict_verify_passed",
@@ -188,9 +188,7 @@ def evaluate_pilot_scorecard(
         },
         "markdown": md,
     }
-    doc["scorecardSha256"] = hashlib.sha256(
-        json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    doc["scorecardSha256"] = sha256_canonical_json(doc)
     return doc
 
 

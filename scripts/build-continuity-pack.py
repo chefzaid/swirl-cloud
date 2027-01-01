@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 from cloud_validation import (  # noqa: E402
     safe_write_text as _cv_safe_write_text,
     sha256_file,
+    utc_now_iso,
 )
 
 SIGN_NAMESPACE = "swirl-cloud-continuity-pack"
@@ -103,7 +104,7 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
         raise ContinuityPackError(f"Refusing to build continuity pack through symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     commit_sha = _git_head_sha(repo_root)
-    built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    built_at = utc_now_iso()
 
     # 1. Clean Git archive of HEAD (excludes untracked local files & credentials).
     source_tar = out / "source.tar.gz"

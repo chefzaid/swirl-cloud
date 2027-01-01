@@ -23,7 +23,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
-from cloud_validation import safe_write_text  # noqa: E402
+from cloud_validation import safe_write_text, utc_now_iso  # noqa: E402
 
 DEFAULT_THRESHOLDS = {
     "min_cpu_ops_per_sec": 5000.0,
@@ -125,7 +125,7 @@ def evaluate_benchmark(metrics, thresholds=None):
         )
     return {
         "schemaVersion": 1,
-        "measured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "measured_at": utc_now_iso(),
         "arch": platform.machine(),
         "metrics": metrics,
         "thresholds": th,
