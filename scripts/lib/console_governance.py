@@ -466,7 +466,7 @@ def build_webhook_test_ping(
         "actor": actor,
         "timestamp": cp.iso(None),
     }
-    body_bytes = json.dumps(event, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    body_bytes = cv.canonical_json(event).encode("utf-8")
     sig = dw.sign_payload(body_bytes, signing_secret)
     return {
         "webhook": row["name"],

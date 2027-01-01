@@ -13,6 +13,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+
+from cloud_validation import canonical_json
 import pathlib
 import subprocess
 import sys
@@ -87,7 +89,7 @@ def _compute_entry_hash(entry: dict) -> str:
         "emergency": bool(entry["emergency"]),
         "prev_hash": entry["prev_hash"],
     }
-    blob = json.dumps(canonical_fields, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    blob = canonical_json(canonical_fields).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
 
 
@@ -190,7 +192,7 @@ def record_operator_action(
 
 def _canonical_export_bytes(doc: dict) -> bytes:
     payload = {k: v for k, v in doc.items() if k != "signature"}
-    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return canonical_json(payload).encode("utf-8")
 
 
 def export_customer_log(

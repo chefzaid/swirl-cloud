@@ -183,7 +183,7 @@ def deliver_webhook_now(
     delivery_id = f"dlv-{uuid.uuid4().hex[:12]}"
     ts = cv.utc_now_iso()
     body_obj = {**payload, "delivery_id": delivery_id, "event": event, "timestamp": ts}
-    body_bytes = json.dumps(body_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    body_bytes = cv.canonical_json(body_obj).encode("utf-8")
     sig = deployment_webhooks.sign_payload(body_bytes, signing_secret)
     headers = {
         "Content-Type": "application/json",

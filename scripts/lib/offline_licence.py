@@ -12,6 +12,8 @@ import base64
 from datetime import date
 import json
 
+from cloud_validation import canonical_json
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
@@ -30,7 +32,7 @@ class OfflineLicenceError(ValueError):
 
 
 def _canonical_bytes(payload: dict) -> bytes:
-    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return canonical_json(payload).encode("utf-8")
 
 
 def sign_offline_licence(

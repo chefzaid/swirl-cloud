@@ -115,7 +115,7 @@ def render_sev_snp_vm_manifest(
 
 def canonical_report_bytes(report: dict) -> bytes:
     body = {k: v for k, v in report.items() if k != "signature_b64"}
-    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return cv.canonical_json(body).encode("utf-8")
 
 
 def sign_attestation_report(report: dict, vcek_private_key: ec.EllipticCurvePrivateKey) -> dict:

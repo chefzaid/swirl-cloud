@@ -32,7 +32,7 @@ class MarketplaceError(ValueError):
 
 def _canonical_pkg_bytes(pkg: dict) -> bytes:
     body = {k: v for k, v in pkg.items() if k != "signature"}
-    return json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return cv.canonical_json(body).encode("utf-8")
 
 
 def _parse_ver(v: str) -> tuple[int, int, int]:

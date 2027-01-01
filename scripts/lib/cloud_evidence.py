@@ -71,7 +71,7 @@ def _write_ndjson_gz(path, rows):
     # mtime=0 ensures deterministic gzip output for reproducible checksums.
     with _safe_open_write(path, 0o600) as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
         for row in rows:
-            line = json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
+            line = cv.canonical_json(row) + "\n"
             gz.write(line.encode("utf-8"))
             count += 1
     return count

@@ -2,6 +2,11 @@
 import copy
 import ipaddress
 import json
+
+try:
+    from .cloud_validation import canonical_json
+except ImportError:
+    from cloud_validation import canonical_json
 from pathlib import Path
 import re
 from urllib.parse import urlparse
@@ -390,4 +395,4 @@ def environment_context(inventory, name):
 
 
 def inventory_json(inventory):
-    return json.dumps(inventory, sort_keys=True, separators=(",", ":"))
+    return canonical_json(inventory)

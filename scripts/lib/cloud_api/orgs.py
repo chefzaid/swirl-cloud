@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-import hashlib as _hl
 import json
+
+from cloud_validation import sha256_canonical_json
 
 import auditor_room
 import cloud_control_plane as cp
@@ -292,9 +293,7 @@ def _build_auditor_room_bundle(ctx, target_org: str, actor: str, body: dict) -> 
         "frameworks": raw_ctrl.get("frameworks") or {},
         "live_compliance": ctx.fetch_live_compliance(),
     }
-    bundle["manifestSha256"] = _hl.sha256(
-        json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    bundle["manifestSha256"] = sha256_canonical_json(bundle)
     return bundle
 
 

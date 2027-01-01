@@ -179,7 +179,7 @@ class DeploymentEventDispatcher:
             "message": message,
             "recovered": recovered,
         }
-        body_bytes = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        body_bytes = cv.canonical_json(payload).encode("utf-8")
         annotation = build_grafana_annotation(payload)
         dispatched = [] if suppressed else self._dispatch_webhook_subscriptions(
             event_type=event_type, project=project, env=env, body_bytes=body_bytes,

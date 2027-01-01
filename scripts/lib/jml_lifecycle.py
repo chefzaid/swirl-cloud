@@ -85,7 +85,7 @@ def _validate_role(role: str) -> dict[str, list[str]]:
 
 
 def _audit_digest(record: dict) -> str:
-    canonical = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    canonical = cv.canonical_json(record).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
 
