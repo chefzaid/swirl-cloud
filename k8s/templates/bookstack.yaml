@@ -166,22 +166,7 @@ metadata:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
 spec:
-  ingressClassName: traefik
-  tls:
-    - secretName: {{ $tlsSecret }}
-      hosts:
-        - {{ $host }}
-  rules:
-    - host: {{ $host }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: bookstack
-                port:
-                  number: 8080
+{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" $host "tlsSecret" $tlsSecret "service" "bookstack" "port" 8080) | nindent 2 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

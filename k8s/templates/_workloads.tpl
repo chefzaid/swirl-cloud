@@ -76,3 +76,24 @@ target:
   name: {{ . }}
   creationPolicy: Owner
 {{- end -}}
+
+{{- /* Standard single-host Traefik Ingress spec (TLS + Prefix "/" route).
+Pass `(dict "host" $host "tlsSecret" $tlsSecret "service" "svc-name" "port" 8080)`. */ -}}
+{{- define "swirl-cloud.traefik-ingress-spec" -}}
+ingressClassName: traefik
+tls:
+  - secretName: {{ .tlsSecret }}
+    hosts:
+      - {{ .host }}
+rules:
+  - host: {{ .host }}
+    http:
+      paths:
+        - path: /
+          pathType: Prefix
+          backend:
+            service:
+              name: {{ .service }}
+              port:
+                number: {{ .port }}
+{{- end -}}
