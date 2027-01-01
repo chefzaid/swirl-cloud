@@ -5,7 +5,6 @@ and EU AI Act model provenance ledger (TODO §58).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import pathlib

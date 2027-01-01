@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timezone
-import hashlib
 import io
 import json
 import re

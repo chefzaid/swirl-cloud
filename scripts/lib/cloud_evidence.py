@@ -9,7 +9,6 @@ SQLite hot backups with SHA-256 verification and restore-drill validation.
 
 from datetime import date, datetime, timedelta, timezone
 import gzip
-import hashlib
 import hmac
 import json
 import os

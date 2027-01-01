@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import base64
 import gzip
-import hashlib
 import importlib.util
 import io
 import json

@@ -11,7 +11,6 @@ plaintext Vault exports, and verifies every file's SHA-256 checksum offline.
 from __future__ import annotations
 
 from datetime import datetime
-import hashlib
 import hmac
 import json
 from pathlib import Path

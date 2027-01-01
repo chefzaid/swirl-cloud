@@ -10,8 +10,6 @@ signing, qualifying, and upgrading Swirl Cloud independently if the vendor stops
 """
 
 import argparse
-from datetime import datetime, timezone
-import hashlib
 import hmac
 import json
 from pathlib import Path

@@ -5,7 +5,6 @@ and zero-internet manifest gate for SOVEREIGNTY_MODE=airgap (TODO §59).
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import pathlib

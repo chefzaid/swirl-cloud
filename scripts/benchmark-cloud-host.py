@@ -9,7 +9,6 @@ placement (status='maintenance') with an audit event.
 """
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 import math

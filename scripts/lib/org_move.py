@@ -12,7 +12,6 @@ self-hosted Swirl Cloud installation (or back) with:
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import pathlib
