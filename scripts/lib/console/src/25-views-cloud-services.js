@@ -856,7 +856,7 @@ function _renderContractGitlabOnboardBar(previewSlot, appNameIn, res) {
   }).catch(() => {});
   previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
     divBox(cellStrong("Live GitLab Onboarding MR"), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
-    el("div", { class: "check-row" }, glProjSel, btnSm("Open GitLab MR", async () => {
+    checkRowBox("", glProjSel, btnSm("Open GitLab MR", async () => {
       try {
         const mr = await apiRequest("POST", "/v1/live/gitlab/onboard-mr", {
           project: glProjSel.value, app_name: appNameIn.value.trim(), swirl_app_yaml: res.swirl_app_yaml, gitlab_ci_yaml: res.gitlab_ci_yaml,
@@ -922,7 +922,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
     cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."),
     formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)),
     formRow(formField("Runtime", rtSel), formField("Version (EOL checked)", verSel), formField("HTTP Port", portIn), formField("Health Path", healthIn)),
-    el("div", { class: "check-row", style: "margin-bottom:12px" },
+    checkRowBox("margin-bottom:12px",
       spanText("Attach Add-Ons:", "font-size:12px;font-weight:600;color:var(--text-soft)"),
       ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
     ),
@@ -1525,7 +1525,7 @@ function _renderComplianceDutiesCard(slot, posture) {
   const dutyBadge = (st) => (st === "ok" ? cellPill("On Track", "ok") : (st === "overdue" ? cellPill("Overdue", "err") : cellPill("Awaiting First Record", "warn")));
   slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      divBox(el("h3", { class: "card-title", text: `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)` }),
+      divBox(cardTitle(`Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)`),
         cardSub("Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics."),
       ),
       cellPill("Expand 14 Duties"),
@@ -1544,7 +1544,7 @@ function _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture) {
     const passChks = chkEntries.filter(([, v]) => v === 2);
     slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px", open: failChks.length > 0 ? "open" : null },
       el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-        divBox(el("h3", { class: "card-title", text: `Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)` }),
+        divBox(cardTitle(`Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)`),
           cardSub(failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing."),
         ),
         pageActions(
@@ -1667,7 +1667,7 @@ async function renderCompliance(container) {
     const [liveFw, liveCtrls, liveChks] = [(live && live.frameworks) || {}, (live && live.controls) || {}, (live && live.checks) || {}];
     slot.textContent = "";
     slot.appendChild(cardStyled("padding:12px 16px;margin-bottom:14px", el("div", { class: "toolbar", style: "margin-bottom:0" },
-        el("div", { class: "check-row" },
+        checkRowBox("",
           cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"),
           liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null,
         ),

@@ -329,7 +329,7 @@ function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
   grpFilter.addEventListener("change", renderUsersTable);
   mfaFilter.addEventListener("change", renderUsersTable);
   renderUsersTable();
-  slot.appendChild(cardMb(cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", el("div", { class: "check-row", style: "flex-wrap:wrap" },
+  slot.appendChild(cardMb(cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", checkRowBox("flex-wrap:wrap",
     grpFilter, mfaFilter, searchIn,
     btnSm("Search", onReload),
     btnSm("IAM Security Audit", _openIamSecurityAuditModal),
@@ -361,7 +361,7 @@ function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
     const jwks = oidcRes.keys || [];
     slot.appendChild(cardBox(
       el("div", { class: "card-header" },
-        divBox(el("h3", { class: "card-title", text: `OIDC Discovery & Active JWKS Keys (${jwks.length})` }), el("div", { class: "card-sub mono", text: oidcRes.issuer || `Realm: ${oidcRes.realm}` })),
+        divBox(cardTitle(`OIDC Discovery & Active JWKS Keys (${jwks.length})`), el("div", { class: "card-sub mono", text: oidcRes.issuer || `Realm: ${oidcRes.realm}` })),
         cellPill(`${oidcRes.signingKeyCount || 0} signing key(s)`),
       ),
       jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [cellMono(k.kid), cellPill(k.use || "—", k.use === "sig" ? "ok" : "muted"), cellMono(k.alg || "—", true), k.kty || "—"])) : cardSub("No public JWKS keys returned."),

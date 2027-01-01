@@ -1228,7 +1228,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
   const valIn = textInput("Value (auto-masked if secret)");
   const secCb = checkInput();
   slot.appendChild(cardBox(
-    cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
+    cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, checkRowBox("", envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
     cErr,
     formRow(formField("Scope", scopeSel), formField("Environment", envIn), formField("App (if app scope)", appIn)),
     formRow(formField("Key (UPPER_SNAKE_CASE)", keyIn), formField("Value", valIn)),
@@ -1686,7 +1686,7 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
   paintCreds();
   slot.appendChild(el("details", { class: "card" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      divBox(el("h3", { class: "card-title", text: `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)` }),
+      divBox(cardTitle(`Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)`),
         cardSub(`Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`),
       ),
       cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
@@ -1894,7 +1894,7 @@ function _renderDevTabExec(container, errSlot, outSlot) {
     cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")),
     errSlot,
     formRow(formField("Action", actSel), formField("Environment", envSel), formField("Target App / DB", tgtIn)),
-    el("div", { class: "check-row", style: "margin-bottom:10px" },
+    checkRowBox("margin-bottom:10px",
       checkRow(dbCb, "Target is a database"),
       checkRow(persCb, "Using personal short-lived DB login"),
     ),
@@ -2173,7 +2173,7 @@ function _renderPartnerFleetCard(container) {
   const pidIn = el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" });
   const instIn = el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" });
   const fOut = cardSub("Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health).");
-  container.appendChild(cardBox(cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, el("div", { class: "check-row" },
+  container.appendChild(cardBox(cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, checkRowBox("",
     pidIn,
     instIn,
     btnSm("Enroll Cluster", async () => {

@@ -160,7 +160,7 @@ function _buildApp360CardActions(a) {
 function _buildApp360Card(a, appTrf) {
   const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
   return cardStyled("margin-bottom:0", el("div", { class: "card-header" },
-      divBox(el("h3", { class: "card-title", text: a.name }),
+      divBox(cardTitle(a.name),
         monoDiv(`${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources`, "font-size:11.5px;color:var(--muted)"),
       ),
       divStyled("display:flex;gap:5px;flex-wrap:wrap",
@@ -514,7 +514,7 @@ function _appendWorkloadsHotspotsCard(slot) {
     const tc = hs.topCpu || [];
     hotSlot.appendChild(el("details", { class: "card" },
       el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-        divBox(el("h3", { class: "card-title", text: "Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)" }),
+        divBox(cardTitle("Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)"),
           cardSub(tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics"),
         ),
         cellPill("Expand Top 15"),
@@ -1386,7 +1386,7 @@ function _renderRoutingNetworkPoliciesCard(slot, nps) {
   paintNps();
   slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      divBox(el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
+      divBox(cardTitle(`All Live Kubernetes NetworkPolicies (${nps.length})`),
         cardSub("Expand to inspect pod selectors, policyTypes, and admitted ports."),
       ),
       cellPill("Expand Policies"),

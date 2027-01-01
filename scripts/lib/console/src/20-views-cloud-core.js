@@ -483,7 +483,7 @@ function _renderOverviewChecklistAndObs(container) {
     meter(doneCnt, steps.length),
     divStyled("display:flex;flex-direction:column;gap:8px;margin-top:12px", steps.map((s) =>
       el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
-        el("div", { class: "check-row" }, cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)),
+        checkRowBox("", cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)),
         btnSm(s.action, s.run),
       ),
     )),
@@ -658,7 +658,7 @@ function _buildCreatePostgresControls(row2) {
   row2.appendChild(formField("PostgreSQL Version", pgVerSel));
   row2.appendChild(formField("Maintenance Window", pgMaintSel));
   row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
-  const extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+  const extra = checkRowBox("margin-bottom:12px;gap:14px",
     checkRow(pgPoolCb, "Enable PgBouncer transaction pooler (30 conn/role cap)"),
     ...Object.entries(pgExtBoxes).map(([ext, cb]) => checkRow(cb, cellMono(ext))),
   );
@@ -681,7 +681,7 @@ function _buildCreateLoadBalancerControls(row2) {
   const lbDualCb = checkInput(true);
   row2.appendChild(formField("Load Balancer Mode", lbModeSel));
   row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
-  const extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+  const extra = checkRowBox("margin-bottom:12px;gap:14px",
     checkRow(lbStickyCb, "Enable sticky session cookies"),
     checkRow(lbDualCb, "Prefer Dual-Stack (IPv4 + IPv6)"),
   );
@@ -1515,7 +1515,7 @@ async function renderRateCard(container) {
   };
   const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, _submitRateCardUpdate);
 
-  container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), el("div", { class: "check-row", style: "margin-bottom:12px" },
+  container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), checkRowBox("margin-bottom:12px",
     el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
     subSpan("Labels every price; amounts are not converted."),
   ), subHeading("Live metering unit rates", "margin:6px 0"), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));

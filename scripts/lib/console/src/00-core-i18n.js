@@ -829,6 +829,16 @@ function errCallout(text = "") {
   return el("div", { class: "err-callout", text: String(text ?? "") });
 }
 
+function cardTitle(text = "") {
+  return el("h3", { class: "card-title", text: String(text ?? "") });
+}
+
+function checkRowBox(style = "", ...children) {
+  const attrs = { class: "check-row" };
+  if (style) attrs.style = style;
+  return el("div", attrs, ...children);
+}
+
 function cardBox(...children) {
   return el("div", { class: "card" }, ...children);
 }
