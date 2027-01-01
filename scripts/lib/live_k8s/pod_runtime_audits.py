@@ -574,45 +574,38 @@ class PodRuntimeAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
         if _err is not None:
             return _err
+        phase_keys = {"Running": "running", "Pending": "pending", "Succeeded": "succeeded", "Failed": "failed"}
+        totals = {"pods": 0, "running": 0, "pending": 0, "succeeded": 0, "failed": 0, "readyContainers": 0, "totalContainers": 0}
         ns_map: dict[str, dict[str, int]] = {}
-        tot_p = run_p = pend_p = succ_p = fail_p = rdy_c = tot_c = 0
         for p in (raw.get("items") or []):
-            tot_p += 1
+            totals["pods"] += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             st = p.get("status") or {}
             ph = str(st.get("phase") or "Unknown")
             b = ns_map.setdefault(ns, {"pods": 0, "running": 0, "pending": 0, "succeeded": 0, "failed": 0, "readyContainers": 0, "totalContainers": 0})
             b["pods"] += 1
-            if ph == "Running":
-                run_p += 1
-                b["running"] += 1
-            elif ph == "Pending":
-                pend_p += 1
-                b["pending"] += 1
-            elif ph == "Succeeded":
-                succ_p += 1
-                b["succeeded"] += 1
-            elif ph == "Failed":
-                fail_p += 1
-                b["failed"] += 1
+            pk = phase_keys.get(ph)
+            if pk:
+                totals[pk] += 1
+                b[pk] += 1
             if ph != "Succeeded":
                 for cs in (st.get("containerStatuses") or []):
-                    tot_c += 1
+                    totals["totalContainers"] += 1
                     b["totalContainers"] += 1
                     if cs.get("ready"):
-                        rdy_c += 1
+                        totals["readyContainers"] += 1
                         b["readyContainers"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["failed"] + kv[1]["pending"]), -kv[1]["pods"], kv[0]))]
         return _ok_resp({
             "summary": {
-                "podsTotal": tot_p,
-                "runningCount": run_p,
-                "pendingCount": pend_p,
-                "succeededCount": succ_p,
-                "failedCount": fail_p,
-                "readyContainers": rdy_c,
-                "totalContainers": tot_c,
-                "containerReadyPct": _pct(rdy_c, tot_c),
+                "podsTotal": totals["pods"],
+                "runningCount": totals["running"],
+                "pendingCount": totals["pending"],
+                "succeededCount": totals["succeeded"],
+                "failedCount": totals["failed"],
+                "readyContainers": totals["readyContainers"],
+                "totalContainers": totals["totalContainers"],
+                "containerReadyPct": _pct(totals["readyContainers"], totals["totalContainers"]),
             },
             "byNamespace": rows,
         })
@@ -1570,6 +1563,15 @@ class PodRuntimeAuditsMixin:
             "initContainers": rows[:50],
         })
 
+    @staticmethod
+    def _collect_pod_cm_refs(sp: dict[str, Any]) -> tuple[list[str], list[str]]:
+        vol_cms = [str((v.get("configMap") or {}).get("name")) for v in (sp.get("volumes") or []) if (v.get("configMap") or {}).get("name")]
+        env_cms: list[str] = []
+        for c in (sp.get("containers") or []):
+            env_cms.extend(str((ef.get("configMapRef") or {}).get("name")) for ef in (c.get("envFrom") or []) if (ef.get("configMapRef") or {}).get("name"))
+            env_cms.extend(str(((ev.get("valueFrom") or {}).get("configMapKeyRef") or {}).get("name")) for ev in (c.get("env") or []) if ((ev.get("valueFrom") or {}).get("configMapKeyRef") or {}).get("name"))
+        return vol_cms, env_cms
+
     def audit_pod_configmap_refs_audit(self) -> dict[str, Any]:
         """Inventory ConfigMap references across running pods (volume mounts, envFrom & configMapKeyRef) per namespace."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
@@ -1578,27 +1580,14 @@ class PodRuntimeAuditsMixin:
         ns_map: dict[str, dict[str, Any]] = {}
         tot_vol = tot_env = 0
         for ns, p in _iter_running_pods(raw):
-            sp = p.get("spec") or {}
+            vol_cms, env_cms = self._collect_pod_cm_refs(p.get("spec") or {})
             b = ns_map.setdefault(ns, {"namespace": ns, "volumeRefs": 0, "envRefs": 0, "uniqueCms": set()})
-            for v in (sp.get("volumes") or []):
-                cm = v.get("configMap") or {}
-                if cm.get("name"):
-                    tot_vol += 1
-                    b["volumeRefs"] += 1
-                    b["uniqueCms"].add(str(cm["name"]))
-            for c in (sp.get("containers") or []):
-                for ef in (c.get("envFrom") or []):
-                    cmr = ef.get("configMapRef") or {}
-                    if cmr.get("name"):
-                        tot_env += 1
-                        b["envRefs"] += 1
-                        b["uniqueCms"].add(str(cmr["name"]))
-                for ev in (c.get("env") or []):
-                    ckr = ((ev.get("valueFrom") or {}).get("configMapKeyRef") or {})
-                    if ckr.get("name"):
-                        tot_env += 1
-                        b["envRefs"] += 1
-                        b["uniqueCms"].add(str(ckr["name"]))
+            tot_vol += len(vol_cms)
+            tot_env += len(env_cms)
+            b["volumeRefs"] += len(vol_cms)
+            b["envRefs"] += len(env_cms)
+            b["uniqueCms"].update(vol_cms)
+            b["uniqueCms"].update(env_cms)
         rows = [
             {"namespace": v["namespace"], "volumeRefs": v["volumeRefs"], "envRefs": v["envRefs"], "uniqueConfigMaps": len(v["uniqueCms"])}
             for v in sorted(ns_map.values(), key=lambda x: (-(x["volumeRefs"] + x["envRefs"]), x["namespace"]))

@@ -783,6 +783,16 @@ class PodSecurityAuditsMixin:
             "pods": rows[:50],
         })
 
+    @staticmethod
+    def _pod_volume_readonly_map(spec: dict[str, Any]) -> dict[str, bool]:
+        ro_by_vol: dict[str, bool] = {}
+        for c in (spec.get("containers") or []):
+            for vm in (c.get("volumeMounts") or []):
+                vn = str(vm.get("name") or "")
+                if vn:
+                    ro_by_vol[vn] = ro_by_vol.get(vn, True) and bool(vm.get("readOnly") is True)
+        return ro_by_vol
+
     def audit_pod_hostpath_mount_gaps(self) -> dict[str, Any]:
         """CIS 5.2 hostPath mount punch-list: exact running pods mounting hostPath volumes with scope & path."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, mounts=[])
@@ -795,17 +805,12 @@ class PodSecurityAuditsMixin:
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             is_app = ns not in sys_ns
-            ro_by_vol: dict[str, bool] = {}
-            for c in ((p.get("spec") or {}).get("containers") or []):
-                for vm in (c.get("volumeMounts") or []):
-                    vn = str(vm.get("name") or "")
-                    if vn:
-                        ro_by_vol[vn] = ro_by_vol.get(vn, True) and bool(vm.get("readOnly") is True)
-            for v in ((p.get("spec") or {}).get("volumes") or []):
+            spec = p.get("spec") or {}
+            ro_by_vol = self._pod_volume_readonly_map(spec)
+            for v in (spec.get("volumes") or []):
                 hp = v.get("hostPath")
                 if hp is not None:
-                    if is_app:
-                        app_hp += 1
+                    app_hp += int(is_app)
                     vn = str(v.get("name") or "")
                     rows.append({
                         "namespace": ns,
@@ -1298,6 +1303,18 @@ class PodSecurityAuditsMixin:
             "byNamespace": rows,
         })
 
+    @staticmethod
+    def _collect_pod_apparmor_types(meta: dict[str, Any], spec: dict[str, Any]) -> list[str]:
+        ann = meta.get("annotations") or {}
+        psc_aa = ((spec.get("securityContext") or {}).get("appArmorProfile") or {}).get("type")
+        c_types = [str(psc_aa)] if psc_aa else []
+        for c in (spec.get("containers") or []):
+            caa = ((c.get("securityContext") or {}).get("appArmorProfile") or {}).get("type")
+            if caa:
+                c_types.append(str(caa))
+        c_types.extend(str(v) for k, v in ann.items() if str(k).startswith("container.apparmor.security.beta.kubernetes.io/"))
+        return c_types
+
     def audit_pod_apparmor_profile_matrix(self) -> dict[str, Any]:
         """Audit Running pods AppArmor confinement (securityContext.appArmorProfile & annotations)."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
@@ -1306,20 +1323,7 @@ class PodSecurityAuditsMixin:
         ns_map: dict[str, dict[str, int]] = {}
         tot = explicit = unconfined = default_impl = 0
         for ns, p in _iter_running_pods(raw):
-            meta = p.get("metadata") or {}
-            ann = meta.get("annotations") or {}
-            spec = p.get("spec") or {}
-            psc_aa = ((spec.get("securityContext") or {}).get("appArmorProfile") or {}).get("type")
-            c_types = []
-            if psc_aa:
-                c_types.append(str(psc_aa))
-            for c in (spec.get("containers") or []):
-                caa = ((c.get("securityContext") or {}).get("appArmorProfile") or {}).get("type")
-                if caa:
-                    c_types.append(str(caa))
-            for k, v in ann.items():
-                if str(k).startswith("container.apparmor.security.beta.kubernetes.io/"):
-                    c_types.append(str(v))
+            c_types = self._collect_pod_apparmor_types(p.get("metadata") or {}, p.get("spec") or {})
             b = ns_map.setdefault(ns, {"pods": 0, "explicitProfile": 0, "unconfined": 0, "runtimeDefaultImplicit": 0})
             tot += 1
             b["pods"] += 1
@@ -1583,40 +1587,38 @@ class PodSecurityAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
         if _err is not None:
             return _err
+        src_fields = (
+            ("serviceAccountToken", "saTokenSources"),
+            ("configMap", "configMapSources"),
+            ("secret", "secretSources"),
+            ("downwardAPI", "downwardApiSources"),
+        )
         ns_map: dict[str, dict[str, int]] = {}
-        tot_pv = sa_tok = cm_src = sec_src = dw_src = 0
+        totals = {"projectedVolumes": 0, "saTokenSources": 0, "configMapSources": 0, "secretSources": 0, "downwardApiSources": 0}
         for ns, p in _iter_running_pods(raw):
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 proj = v.get("projected")
                 if not proj:
                     continue
                 b = ns_map.setdefault(ns, {"projectedVolumes": 0, "saTokenSources": 0, "configMapSources": 0, "secretSources": 0, "downwardApiSources": 0})
-                tot_pv += 1
+                totals["projectedVolumes"] += 1
                 b["projectedVolumes"] += 1
                 for src in (proj.get("sources") or []):
-                    if src.get("serviceAccountToken"):
-                        sa_tok += 1
-                        b["saTokenSources"] += 1
-                    if src.get("configMap"):
-                        cm_src += 1
-                        b["configMapSources"] += 1
-                    if src.get("secret"):
-                        sec_src += 1
-                        b["secretSources"] += 1
-                    if src.get("downwardAPI"):
-                        dw_src += 1
-                        b["downwardApiSources"] += 1
+                    for src_key, field in src_fields:
+                        if src.get(src_key):
+                            totals[field] += 1
+                            b[field] += 1
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedVolumes"], kv[0]))
         ]
         return _ok_resp({
             "summary": {
-                "projectedVolumesTotal": tot_pv,
-                "boundSaTokenSources": sa_tok,
-                "configMapSources": cm_src,
-                "secretSources": sec_src,
-                "downwardApiSources": dw_src,
+                "projectedVolumesTotal": totals["projectedVolumes"],
+                "boundSaTokenSources": totals["saTokenSources"],
+                "configMapSources": totals["configMapSources"],
+                "secretSources": totals["secretSources"],
+                "downwardApiSources": totals["downwardApiSources"],
             },
             "byNamespace": rows,
         })
