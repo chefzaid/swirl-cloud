@@ -123,6 +123,35 @@ def load_data_file(path: str | Path) -> dict | list:
     return data
 
 
+def _validate_decision_entry(entry: object, by_control: dict[str, dict]) -> tuple[str, dict]:
+    if not isinstance(entry, dict):
+        raise SecureDefaultsError("Each recorded decision must be a mapping")
+    cid = str(entry.get("control") or "").strip()
+    if cid not in CONTROL_IDS:
+        raise SecureDefaultsError(f"Unknown control {cid!r}; expected one of {sorted(CONTROL_IDS)}")
+    if cid in by_control:
+        raise SecureDefaultsError(f"Duplicate recorded decision for control {cid!r}")
+    owner = str(entry.get("owner") or "").strip()
+    reason = str(entry.get("reason") or "").strip()
+    if not owner:
+        raise SecureDefaultsError(f"Recorded decision for {cid!r} requires a non-empty 'owner'")
+    if len(reason) < 10:
+        raise SecureDefaultsError(
+            f"Recorded decision for {cid!r} requires a substantive 'reason' (>= 10 characters)"
+        )
+    decided_at = _parse_iso_date(entry.get("decided_at", ""), f"{cid}.decided_at")
+    review_by = _parse_iso_date(entry.get("review_by", ""), f"{cid}.review_by")
+    if review_by < decided_at:
+        raise SecureDefaultsError(f"Recorded decision for {cid!r} has review_by before decided_at")
+    return cid, {
+        "control": cid,
+        "owner": owner,
+        "reason": reason,
+        "decided_at": decided_at.isoformat(),
+        "review_by": review_by.isoformat(),
+    }
+
+
 def validate_recorded_decisions(decisions: list[dict] | dict | None) -> dict[str, dict]:
     """Validate recorded-decision entries relaxing one or more secure defaults."""
     if decisions is None:
@@ -138,32 +167,8 @@ def validate_recorded_decisions(decisions: list[dict] | dict | None) -> dict[str
 
     by_control: dict[str, dict] = {}
     for entry in entries:
-        if not isinstance(entry, dict):
-            raise SecureDefaultsError("Each recorded decision must be a mapping")
-        cid = str(entry.get("control") or "").strip()
-        if cid not in CONTROL_IDS:
-            raise SecureDefaultsError(f"Unknown control {cid!r}; expected one of {sorted(CONTROL_IDS)}")
-        if cid in by_control:
-            raise SecureDefaultsError(f"Duplicate recorded decision for control {cid!r}")
-        owner = str(entry.get("owner") or "").strip()
-        reason = str(entry.get("reason") or "").strip()
-        if not owner:
-            raise SecureDefaultsError(f"Recorded decision for {cid!r} requires a non-empty 'owner'")
-        if len(reason) < 10:
-            raise SecureDefaultsError(
-                f"Recorded decision for {cid!r} requires a substantive 'reason' (>= 10 characters)"
-            )
-        decided_at = _parse_iso_date(entry.get("decided_at", ""), f"{cid}.decided_at")
-        review_by = _parse_iso_date(entry.get("review_by", ""), f"{cid}.review_by")
-        if review_by < decided_at:
-            raise SecureDefaultsError(f"Recorded decision for {cid!r} has review_by before decided_at")
-        by_control[cid] = {
-            "control": cid,
-            "owner": owner,
-            "reason": reason,
-            "decided_at": decided_at.isoformat(),
-            "review_by": review_by.isoformat(),
-        }
+        cid, validated = _validate_decision_entry(entry, by_control)
+        by_control[cid] = validated
     return by_control
 
 

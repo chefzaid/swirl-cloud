@@ -145,15 +145,13 @@ def build_signed_update_feed(
     }
 
 
-def verify_update_feed(
-    *,
+def _validate_feed_verify_inputs(
     feed_path: str | Path,
     signature_path: str | Path,
     allowed_signers_path: str | Path,
-    identity: str = "release-feed@swirl-cloud",
-    namespace: str = "swirl-cloud-update-feed",
-) -> dict[str, Any]:
-    """Verify `feed.json` offline and refuse unsigned/tampered feeds."""
+    identity: str,
+    namespace: str,
+) -> None:
     if not _SAFE_ARG_RE.fullmatch(str(identity or "")):
         raise ValueError(f"Invalid ssh-keygen signer identity {identity!r}")
     if not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
@@ -167,6 +165,18 @@ def verify_update_feed(
             raise ValueError(f"Invalid {label} {p!r}")
         if Path(p).is_symlink():
             raise PermissionError(f"Refusing symlinked {label}: {p}")
+
+
+def verify_update_feed(
+    *,
+    feed_path: str | Path,
+    signature_path: str | Path,
+    allowed_signers_path: str | Path,
+    identity: str = "release-feed@swirl-cloud",
+    namespace: str = "swirl-cloud-update-feed",
+) -> dict[str, Any]:
+    """Verify `feed.json` offline and refuse unsigned/tampered feeds."""
+    _validate_feed_verify_inputs(feed_path, signature_path, allowed_signers_path, identity, namespace)
     with Path(feed_path).open("rb") as fh:
         raw_bytes = fh.read(8 * 1024 * 1024 + 1)
     if len(raw_bytes) > 8 * 1024 * 1024:
