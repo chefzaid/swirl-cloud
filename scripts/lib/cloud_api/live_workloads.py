@@ -592,6 +592,19 @@ def _prom_first(rows, default=0.0):
         return default
 
 
+def _enrich_longhorn_pvc_stats(q, lh_vols: dict[str, dict]) -> None:
+    pvc_used_map = prom_rows_map(q("kubelet_volume_stats_used_bytes"), ("namespace", "persistentvolumeclaim"))
+    pvc_cap_map = prom_rows_map(q("kubelet_volume_stats_capacity_bytes"), ("namespace", "persistentvolumeclaim"))
+    pvc_days_map = prom_rows_map(q("swirl_cloud_capacity:volume_days_until_full"), ("namespace", "persistentvolumeclaim"), ndigits=1)
+    for v in lh_vols.values():
+        k_pvc = (v["namespace"], v["pvc"])
+        if k_pvc in pvc_used_map and k_pvc in pvc_cap_map and pvc_cap_map[k_pvc] > 0:
+            v["fsUsedGiB"] = round(pvc_used_map[k_pvc] / (1024 ** 3), 2)
+            v["fsUsedPct"] = round((pvc_used_map[k_pvc] / pvc_cap_map[k_pvc]) * 100.0, 1)
+        if k_pvc in pvc_days_map:
+            v["daysUntilFull"] = pvc_days_map[k_pvc]
+
+
 def _prom_ds_longhorn(q):
     lh_vols = {}
     for r in (q("longhorn_volume_capacity_bytes") or []):
@@ -614,23 +627,7 @@ def _prom_ds_longhorn(q):
         vname = str(m.get("volume") or "")
         if vname in lh_vols:
             lh_vols[vname]["robustness"] = str(m.get("state") or "unknown")
-
-    def _pvc_kv(expr, ndigits=None):
-        return {
-            (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): (round(prom_val(r), ndigits) if ndigits is not None else prom_val(r))
-            for r in (q(expr) or [])
-        }
-
-    pvc_used_map = _pvc_kv("kubelet_volume_stats_used_bytes")
-    pvc_cap_map = _pvc_kv("kubelet_volume_stats_capacity_bytes")
-    pvc_days_map = _pvc_kv("swirl_cloud_capacity:volume_days_until_full", 1)
-    for v in lh_vols.values():
-        k_pvc = (v["namespace"], v["pvc"])
-        if k_pvc in pvc_used_map and k_pvc in pvc_cap_map and pvc_cap_map[k_pvc] > 0:
-            v["fsUsedGiB"] = round(pvc_used_map[k_pvc] / (1024 ** 3), 2)
-            v["fsUsedPct"] = round((pvc_used_map[k_pvc] / pvc_cap_map[k_pvc]) * 100.0, 1)
-        if k_pvc in pvc_days_map:
-            v["daysUntilFull"] = pvc_days_map[k_pvc]
+    _enrich_longhorn_pvc_stats(q, lh_vols)
     lh_list = sorted(lh_vols.values(), key=lambda x: (x.get("daysUntilFull") if x.get("daysUntilFull") is not None else 999999, -x["actualGiB"], x["namespace"], x["pvc"]))
     disk_used = round(sum(prom_val(r) for r in (q("longhorn_disk_usage_bytes") or [])) / (1024 ** 3), 1)
     disk_cap = round(sum(prom_val(r) for r in (q("longhorn_disk_capacity_bytes") or [])) / (1024 ** 3), 1)
