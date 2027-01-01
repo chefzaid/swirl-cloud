@@ -1888,8 +1888,7 @@ function openPitrModal(res) {
     el("div", { class: "field", style: "margin-bottom:10px" },
       el("label", null, el("span", { text: "Recovery Timeline Slider (last 24h):" }), sliderLbl),
       slider,
-      el("div", { class: "filter-pills", style: "margin-top:6px" },
-        ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) =>
+      filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) =>
           el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => setPreset(m) })
         ),
       ),

@@ -455,8 +455,7 @@ function openLivePodExecModal(pod) {
       toast(`Executed audited command (exit ${res.exitCode})`, res.exitCode === 0 ? "ok" : "warn");
     } catch (e) { outPre.textContent = `Error: ${e.message}`; toast(e.message, "err"); }
   }, "btn btn-sm btn-primary");
-  const presetBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" },
-    ..._LIVE_POD_EXEC_PRESETS.map(([lbl, cmd]) => el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => { cmdIn.value = cmd; cmdIn.focus(); } })),
+  const presetBar = filterPills("margin-bottom:10px", ..._LIVE_POD_EXEC_PRESETS.map(([lbl, cmd]) => el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => { cmdIn.value = cmd; cmdIn.focus(); } })),
   );
   openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, el("div", null,
     metaSlot, presetBar, formRow(formField("Container", cSel), formField("Shell Command", cmdIn)),
@@ -695,7 +694,7 @@ function _buildProbeLatencySvg(targetUrl, vals) {
 function openProbeHistoryModal(targetUrl) {
   let win = "24h";
   const holder = cardSub(`Loading ${win} synthetic latency & uptime trend for ${targetUrl}…`);
-  const winBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  const winBar = filterPills("margin-bottom:10px");
   async function loadHist() {
     winBar.textContent = "";
     for (const opt of ["6h", "24h", "7d"]) {
@@ -721,7 +720,7 @@ function openProbeHistoryModal(targetUrl) {
 function openClusterChangesModal() {
   let hrs = 24;
   const holder = cardSub("Scanning recent Argo CD syncs, ReplicaSet rollouts, and Warning events…");
-  const winBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  const winBar = filterPills("margin-bottom:10px");
   async function loadChanges() {
     winBar.textContent = "";
     for (const hOpt of [6, 24, 72]) {
@@ -1139,7 +1138,7 @@ async function openWeeklyOpsModal() {
 function openEventsTimelineModal() {
   let evType = "";
   const holder = cardSub("Loading chronological Kubernetes events…");
-  const bar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  const bar = filterPills("margin-bottom:10px");
   async function loadEv() {
     bar.textContent = "";
     for (const [val, lbl] of [["", "All"], ["Warning", "Warnings Only"], ["Normal", "Normal Only"]]) {

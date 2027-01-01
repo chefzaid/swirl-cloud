@@ -319,7 +319,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
   const catSel = el("select", { style: "max-width:180px" }, optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c)));
   let resFilter = "all";
   let visibleRows = items;
-  const [resPills, tblSlot] = [el("div", { class: "filter-pills" }), el("div")];
+  const [resPills, tblSlot] = [filterPills(), el("div")];
   const allowedCnt = items.filter((e) => String(e.result || "").toLowerCase() === "allowed").length;
   const deniedCnt = items.length - allowedCnt;
   const uniqActors = new Set(items.map((e) => e.actor).filter(Boolean)).size;
@@ -699,8 +699,7 @@ function _renderDocsArticleReaderCard(art) {
     pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown"))),
   ));
   if (headings.length > 1) {
-    readerCard.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)" },
-      el("span", { class: "card-sub", style: "margin-right:4px;align-self:center", text: "On this page:" }),
+    readerCard.appendChild(filterPills("margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)", el("span", { class: "card-sub", style: "margin-right:4px;align-self:center", text: "On this page:" }),
       ...headings.map((h) => el("button", {
         class: "filter-pill",
         type: "button",
@@ -718,8 +717,7 @@ function _renderDocsArticleReaderCard(art) {
 }
 
 function _renderDocsSectionPills() {
-  return el("div", { class: "filter-pills" },
-    el("button", {
+  return filterPills("", el("button", {
       class: `filter-pill${!state.docsSection ? " active" : ""}`,
       type: "button",
       text: "All Sections",
@@ -1636,8 +1634,7 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
 
   slot.appendChild(cardBox(
     el("div", { class: "toolbar" },
-      el("div", { class: "filter-pills" },
-        el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
+      filterPills("", el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
         statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
         state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
       ),

@@ -1364,7 +1364,7 @@ async function renderConfigWebhooks(container) {
 function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
   let hMode = "gaps";
   const hNsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
-  const hPills = el("div", { class: "filter-pills" });
+  const hPills = filterPills();
   const hTblSlot = el("div");
   function paintHardening() {
     const nf = hNsSel.value;
@@ -1980,7 +1980,7 @@ function _renderDevTabApiExplorer(container) {
     const mSel = el("select", { style: "max-width:120px" }, optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm)));
     const qIn = el("input", { type: "search", placeholder: "Search path or summary (e.g. /v1/live/)…", style: "max-width:260px" });
     let domFilter = "all";
-    const domPills = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+    const domPills = filterPills("margin-bottom:10px");
     const tblSlot = el("div");
     const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
     function paintApi() {
@@ -2168,7 +2168,7 @@ function renderDevStudio(container) {
     ["runners", "Disposable CI Runners & Debug SSH"],
     ["api-explorer", "Live OpenAPI Explorer"],
   ];
-  container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
+  container.appendChild(filterPills("margin-bottom:14px", tabs.map(([id, lbl]) =>
     el("button", { class: `filter-pill${state.devTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.devTab = id; renderView(); } }),
   )));
   const renderTab = _DEV_STUDIO_TABS[state.devTab] || _renderDevTabJobs;

@@ -916,8 +916,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
     const ts = (data && data.summary) || {};
     const svcs = (data && data.services) || [];
     const win = data.window || "1h";
-    const wSel = el("div", { class: "filter-pills" },
-      ...["1h", "6h", "24h"].map((wopt) => el("button", {
+    const wSel = filterPills("", ...["1h", "6h", "24h"].map((wopt) => el("button", {
         class: `filter-pill${win === wopt ? " active" : ""}`,
         type: "button",
         text: wopt,
@@ -1275,7 +1274,7 @@ function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, cert
     const shown = allCerts.filter((c) => (tlFilter === "soon" ? c.days <= 90 : (tlFilter === "all" || c.cat === tlFilter)));
     tlWrap.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px" },
       el("strong", { style: "font-size:13px", text: `Chronological Renewal Timeline (Nearest-First · ${shown.length} shown)` }),
-      el("div", { class: "filter-pills" }, ...[
+      filterPills("", ...[
         ["all", `All (${allCerts.length})`], ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`],
         ["HTTPS", `HTTPS (${httpsCerts.length})`], ["Traefik", `Traefik (${trCerts.length})`], ["K3s PKI", `K3s PKI (${k3sCerts.length})`],
       ].map(([fid, flabel]) => el("button", { class: `filter-pill${tlFilter === fid ? " active" : ""}`, type: "button", text: flabel, onclick: () => { tlFilter = fid; paintCertTimeline(); } }))),
@@ -1697,7 +1696,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
     const gSel = el("select", { style: "max-width:200px" }, optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
     const rSearch = el("input", { type: "search", placeholder: "Search alert name or PromQL…", style: "max-width:220px" });
-    const stPills = el("div", { class: "filter-pills" });
+    const stPills = filterPills();
     const rSlot = el("div");
     function paintRules() {
       const gf = gSel.value;
@@ -1810,7 +1809,7 @@ function _renderPrometheusTargetsCard(slot) {
     const jobs = tg.jobs || [];
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
     const jSel = el("select", { style: "max-width:180px" }, optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)));
-    const fPills = el("div", { class: "filter-pills" });
+    const fPills = filterPills();
     const tSlot = el("div");
     function paintTargets() {
       const jf = jSel.value;

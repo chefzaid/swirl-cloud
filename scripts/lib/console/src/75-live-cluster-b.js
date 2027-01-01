@@ -1224,7 +1224,7 @@ async function _openLiveDrainReadinessModal() {
 async function _openIncidentPostmortemModal() {
   let winHours = 24;
   let cachedPm = null;
-  const winPills = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  const winPills = filterPills("margin-bottom:10px");
   const bodyHolder = cardSub("Building chronological multi-source post-mortem timeline…");
   async function loadPm(hrs) {
     winHours = hrs;
@@ -1590,7 +1590,7 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
   const evTypeSel = el("select", { style: "max-width:140px" }, optEl("", `All (${allEvents.length})`), optEl("Warning", `Warning (${allEvents.filter((e) => e.type === "Warning").length})`), optEl("Normal", `Normal (${allEvents.filter((e) => e.type !== "Warning").length})`));
   const evNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n)));
   const evSearch = el("input", { type: "search", placeholder: "Search object or message…", style: "max-width:210px" });
-  const reasonBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  const reasonBar = filterPills("margin-bottom:10px");
   const evSlot = el("div");
   function paintEvents() {
     const tf = evTypeSel.value;

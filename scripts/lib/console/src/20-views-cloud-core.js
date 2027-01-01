@@ -326,7 +326,7 @@ function _renderOverviewTopConsumersCard(container) {
       { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
     ];
     let activeMode = "topCpu";
-    const [tabsEl, bodyEl] = [el("div", { class: "filter-pills" }), el("div")];
+    const [tabsEl, bodyEl] = [filterPills(), el("div")];
     function paintTop() {
       const m = modes.find((x) => x.id === activeMode) || modes[0];
       tabsEl.textContent = "";
@@ -897,7 +897,7 @@ function _renderProjectResourcesCard(container) {
   const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
   searchIn.addEventListener("input", () => { state.resSearch = searchIn.value; renderView(); });
   card.appendChild(el("div", { class: "toolbar" },
-    el("div", { class: "filter-pills" }, kinds.map((k) => el("button", {
+    filterPills("", kinds.map((k) => el("button", {
       class: `filter-pill${state.resFilterKind === k ? " active" : ""}`, type: "button",
       text: k === "all" ? `All (${state.resources.length})` : k, onclick: () => { state.resFilterKind = k; renderView(); },
     }))),
@@ -2019,7 +2019,7 @@ async function renderFinops(container) {
     ["office-hours", "Office-Hours Non-Prod Scheduler"],
     ["rate-card", "Rate Card & Pricing"],
   ];
-  container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
+  container.appendChild(filterPills("margin-bottom:14px", tabs.map(([id, lbl]) =>
     el("button", {
       class: `filter-pill${state.finopsTab === id ? " active" : ""}`,
       type: "button",

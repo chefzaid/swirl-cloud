@@ -796,6 +796,12 @@ function actionRow(style, ...items) {
   return el("div", { class: "page-actions", style }, ...items);
 }
 
+function filterPills(style = "", ...items) {
+  const attrs = { class: "filter-pills" };
+  if (style) attrs.style = style;
+  return el("div", attrs, ...items);
+}
+
 function cardSub(text = "", style = "") {
   const attrs = { class: "card-sub", text: String(text ?? "") };
   if (style) attrs.style = style;
