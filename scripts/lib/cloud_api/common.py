@@ -86,6 +86,15 @@ def _normalize_host_port(host_header: str, default_port: int):
     return hostname, port
 
 
+def _ws_host_candidates(host_header: str, forwarded_host: str, default_port: int) -> list[tuple[str, int]]:
+    candidates: list[tuple[str, int]] = []
+    for hdr in (host_header, *(h.strip() for h in (forwarded_host or "").split(",") if h.strip())):
+        hp = _normalize_host_port(hdr, default_port)
+        if hp is not None:
+            candidates.append(hp)
+    return candidates
+
+
 def _ws_origin_allowed(origin_header: str, host_header: str, forwarded_host: str = "") -> bool:
     """Reject cross-site WebSocket hijacking while allowing same-origin and proxy-forwarded hosts."""
     origin = (origin_header or "").strip()
@@ -100,17 +109,8 @@ def _ws_origin_allowed(origin_header: str, host_header: str, forwarded_host: str
     except ValueError:
         return False
     o_host = op.hostname.lower()
-    candidates = []
-    for hdr in (host_header, *(h.strip() for h in (forwarded_host or "").split(",") if h.strip())):
-        hp = _normalize_host_port(hdr, o_default)
-        if hp is not None:
-            candidates.append(hp)
-    if not candidates:
-        return False
-    for c_host, c_port in candidates:
-        if o_host == c_host and (o_port == c_port or o_port in (80, 443)):
-            return True
-    return False
+    candidates = _ws_host_candidates(host_header, forwarded_host, o_default)
+    return any(o_host == c_host and (o_port == c_port or o_port in (80, 443)) for c_host, c_port in candidates)
 
 
 def _strict_bool(body, key, default=False):
@@ -178,6 +178,16 @@ def prom_val(row: Any, default: float = 0.0) -> float:
     return val if math.isfinite(val) else default
 
 
+def _prom_row_key(metric: dict[str, Any], label: str | tuple[str, ...], non_empty: bool, default_label: str) -> tuple[bool, Any]:
+    if isinstance(label, tuple):
+        key: Any = tuple(str(metric.get(lb) or default_label) for lb in label)
+        return (not non_empty or all(key)), key
+    raw_key = metric.get(label)
+    if non_empty and not raw_key:
+        return False, None
+    return True, str(raw_key or default_label)
+
+
 def prom_rows_map(
     rows: Any,
     label: str | tuple[str, ...],
@@ -193,18 +203,10 @@ def prom_rows_map(
 ) -> dict[Any, Any]:
     """Map Prometheus instant-vector rows by metric[label] (or tuple of labels) with optional scaling/rounding."""
     out: dict[Any, Any] = {}
-    multi = isinstance(label, tuple)
     for row in (rows or []):
-        metric = row.get("metric") or {}
-        if multi:
-            key: Any = tuple(str(metric.get(lb) or default_label) for lb in label)
-            if non_empty and not all(key):
-                continue
-        else:
-            raw_key = metric.get(label)
-            if non_empty and not raw_key:
-                continue
-            key = str(raw_key or default_label)
+        ok, key = _prom_row_key(row.get("metric") or {}, label, non_empty, default_label)
+        if not ok:
+            continue
         val = prom_val(row)
         if min_val is not None and val < min_val:
             val = min_val

@@ -220,6 +220,22 @@ def on_longhorn(spec):
     return (spec.get("storageClassName") or "longhorn").startswith("longhorn")
 
 
+def _collect_manifest_claims(document, templates, elsewhere):
+    if not isinstance(document, dict):
+        return
+    meta, spec = document.get("metadata") or {}, document.get("spec") or {}
+    namespace = meta.get("namespace", "infra")
+    if document.get("kind") == "PersistentVolumeClaim" and not on_longhorn(spec):
+        elsewhere.add(f"{meta.get('namespace', 'default')}/{meta.get('name')}")
+    if document.get("kind") != "StatefulSet" or not isinstance(spec.get("replicas", 1), int):
+        return
+    for template in spec.get("volumeClaimTemplates") or []:
+        storage = ((template.get("spec") or {}).get("resources") or {}).get("requests", {}).get("storage")
+        if storage and on_longhorn(template.get("spec") or {}):
+            for ordinal in range(spec.get("replicas", 1)):
+                templates[f"{namespace}/{template['metadata']['name']}-{meta.get('name')}-{ordinal}"] = storage
+
+
 def rendered_claim_details(root, apps_enabled=True):
     """({namespace/name: storage} of the StatefulSets' volume claim templates on Longhorn,
     one per replica, {namespace/name} of claims Longhorn does not hold), from DIR."""
@@ -232,19 +248,7 @@ def rendered_claim_details(root, apps_enabled=True):
         except yaml.YAMLError:
             continue
         for document in documents:
-            if not isinstance(document, dict):
-                continue
-            meta, spec = document.get("metadata") or {}, document.get("spec") or {}
-            namespace = meta.get("namespace", "infra")
-            if document.get("kind") == "PersistentVolumeClaim" and not on_longhorn(spec):
-                elsewhere.add(f"{meta.get('namespace', 'default')}/{meta.get('name')}")
-            if document.get("kind") != "StatefulSet" or not isinstance(spec.get("replicas", 1), int):
-                continue
-            for template in spec.get("volumeClaimTemplates") or []:
-                storage = ((template.get("spec") or {}).get("resources") or {}).get("requests", {}).get("storage")
-                if storage and on_longhorn(template.get("spec") or {}):
-                    for ordinal in range(spec.get("replicas", 1)):
-                        templates[f"{namespace}/{template['metadata']['name']}-{meta.get('name')}-{ordinal}"] = storage
+            _collect_manifest_claims(document, templates, elsewhere)
     return templates, elsewhere
 
 

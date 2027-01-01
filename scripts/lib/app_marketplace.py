@@ -72,6 +72,21 @@ def sign_marketplace_package(
     return out
 
 
+def _validate_package_addons(pkg: dict) -> None:
+    addons_map = addon_contract.load_and_validate_addons()
+    raw_addons = addons_map["addons"] if isinstance(addons_map, dict) and "addons" in addons_map else addons_map
+    if isinstance(raw_addons, dict):
+        valid_addons = set(raw_addons)
+    else:
+        valid_addons = {(a.get("id") or a.get("name")) if isinstance(a, dict) else str(a) for a in raw_addons}
+    pkg_addons = pkg.get("addons")
+    if pkg_addons is not None and not isinstance(pkg_addons, list):
+        raise MarketplaceError("Package addons must be a list of add-on names")
+    for addon in pkg_addons or []:
+        if addon not in valid_addons:
+            raise MarketplaceError(f"Unknown add-on claim {addon!r} in package {pkg['id']!r}")
+
+
 def _validate_package_security_and_addons(pkg: dict) -> None:
     """Enforce PSS-restricted policy and validate sovereign add-on claims for a marketplace package."""
     img = str(pkg["image"])
@@ -94,19 +109,7 @@ def _validate_package_security_and_addons(pkg: dict) -> None:
         or sec.get("allowPrivilegeEscalation") is True
     ):
         raise MarketplaceError("Package violates Pod Security Standards (restricted): privileged/root/host access refused")
-
-    addons_map = addon_contract.load_and_validate_addons()
-    raw_addons = addons_map["addons"] if isinstance(addons_map, dict) and "addons" in addons_map else addons_map
-    if isinstance(raw_addons, dict):
-        valid_addons = set(raw_addons)
-    else:
-        valid_addons = {(a.get("id") or a.get("name")) if isinstance(a, dict) else str(a) for a in raw_addons}
-    pkg_addons = pkg.get("addons")
-    if pkg_addons is not None and not isinstance(pkg_addons, list):
-        raise MarketplaceError("Package addons must be a list of add-on names")
-    for addon in pkg_addons or []:
-        if addon not in valid_addons:
-            raise MarketplaceError(f"Unknown add-on claim {addon!r} in package {pkg['id']!r}")
+    _validate_package_addons(pkg)
 
 
 def _verify_publisher_signature(

@@ -77,6 +77,28 @@ def ensure_training_schema(plane: cp.CloudControlPlane) -> None:
     plane.conn.executescript(TRAINING_SCHEMA_SQL)
 
 
+def _validate_training_model_and_quota(
+    plane: cp.CloudControlPlane,
+    org_id: str,
+    project_id: str,
+    base_model: str,
+    gpus: int,
+    commercial_project: bool,
+    models_path,
+) -> None:
+    catalogue = amc.load_and_validate_models(models_path)
+    model_entry = catalogue.get(base_model) if isinstance(catalogue, dict) else None
+    if model_entry is None:
+        raise TrainingQueueError(f"Base model {base_model!r} is not in the approved AI model catalogue")
+    if commercial_project and not model_entry["commercialUseAllowed"]:
+        raise TrainingQueueError(
+            f"Base model {base_model!r} ({model_entry['licence']}) is non-commercial and refused in a commercial project"
+        )
+    gpu_limit = int(plane.get_quota(org_id, project_id)["limits"].get("gpus", 0))
+    if gpus > gpu_limit:
+        raise cp.QuotaExceededError(f"Requested {gpus} GPUs exceeds project GPU quota ({gpu_limit})")
+
+
 def _validate_training_submission(
     plane: cp.CloudControlPlane,
     org_id: str,
@@ -107,17 +129,7 @@ def _validate_training_submission(
     ):
         raise TrainingQueueError("gpus must be an integer >= 1 and max_hours must be finite and > 0")
     _validate_s3_uri(dataset_uri, "dataset_uri")
-    catalogue = amc.load_and_validate_models(models_path)
-    model_entry = catalogue.get(base_model) if isinstance(catalogue, dict) else None
-    if model_entry is None:
-        raise TrainingQueueError(f"Base model {base_model!r} is not in the approved AI model catalogue")
-    if commercial_project and not model_entry["commercialUseAllowed"]:
-        raise TrainingQueueError(
-            f"Base model {base_model!r} ({model_entry['licence']}) is non-commercial and refused in a commercial project"
-        )
-    gpu_limit = int(plane.get_quota(org_id, project_id)["limits"].get("gpus", 0))
-    if gpus > gpu_limit:
-        raise cp.QuotaExceededError(f"Requested {gpus} GPUs exceeds project GPU quota ({gpu_limit})")
+    _validate_training_model_and_quota(plane, org_id, project_id, base_model, gpus, commercial_project, models_path)
 
 
 def submit_training_job(
