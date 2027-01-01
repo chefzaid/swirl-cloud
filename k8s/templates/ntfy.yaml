@@ -131,12 +131,7 @@ metadata:
   labels:
     app: ntfy
 spec:
-  podSelector:
-    matchLabels:
-      app: ntfy
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "ntfy" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

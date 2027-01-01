@@ -91,12 +91,7 @@ metadata:
   labels:
     app: victorialogs
 spec:
-  podSelector:
-    matchLabels:
-      app: victorialogs
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "victorialogs" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

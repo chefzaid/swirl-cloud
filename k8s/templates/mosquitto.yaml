@@ -129,12 +129,7 @@ metadata:
   labels:
     app: mosquitto
 spec:
-  podSelector:
-    matchLabels:
-      app: mosquitto
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "mosquitto" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

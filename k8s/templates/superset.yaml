@@ -171,12 +171,7 @@ metadata:
   labels:
     app: superset
 spec:
-  podSelector:
-    matchLabels:
-      app: superset
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "superset" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 8088 | nindent 4 }}
   egress:

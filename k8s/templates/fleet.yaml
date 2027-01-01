@@ -144,12 +144,7 @@ metadata:
   labels:
     app: fleet
 spec:
-  podSelector:
-    matchLabels:
-      app: fleet
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "fleet" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

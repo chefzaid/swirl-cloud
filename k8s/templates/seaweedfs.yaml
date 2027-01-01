@@ -171,12 +171,7 @@ metadata:
   labels:
     app: seaweedfs
 spec:
-  podSelector:
-    matchLabels:
-      app: seaweedfs
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "seaweedfs" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

@@ -193,12 +193,7 @@ metadata:
   labels:
     app: cosi-garage-provisioner
 spec:
-  podSelector:
-    matchLabels:
-      app: cosi-garage-provisioner
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "cosi-garage-provisioner" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

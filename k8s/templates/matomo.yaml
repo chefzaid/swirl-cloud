@@ -253,12 +253,7 @@ metadata:
   labels:
     app: matomo
 spec:
-  podSelector:
-    matchLabels:
-      app: matomo
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "matomo" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

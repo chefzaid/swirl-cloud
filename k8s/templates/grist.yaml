@@ -143,12 +143,7 @@ metadata:
   labels:
     app: grist
 spec:
-  podSelector:
-    matchLabels:
-      app: grist
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "grist" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 8484 | nindent 4 }}
   egress:

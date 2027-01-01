@@ -101,12 +101,7 @@ metadata:
   labels:
     app: opensearch
 spec:
-  podSelector:
-    matchLabels:
-      app: opensearch
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "opensearch" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

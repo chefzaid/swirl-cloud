@@ -135,3 +135,13 @@ spec:
       port: {{ .port }}
       targetPort: {{ $targetPort }}
 {{- end -}}
+
+{{- /* Standard NetworkPolicy podSelector (`app: <name>`) and Ingress+Egress policyTypes. */ -}}
+{{- define "swirl-cloud.app-netpol-header" -}}
+podSelector:
+  matchLabels:
+    app: {{ . }}
+policyTypes:
+  - Ingress
+  - Egress
+{{- end -}}

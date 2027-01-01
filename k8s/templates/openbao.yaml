@@ -146,12 +146,7 @@ metadata:
   labels:
     app: openbao
 spec:
-  podSelector:
-    matchLabels:
-      app: openbao
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "openbao" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

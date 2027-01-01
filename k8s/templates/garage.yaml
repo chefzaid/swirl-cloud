@@ -199,12 +199,7 @@ metadata:
   labels:
     app: garage
 spec:
-  podSelector:
-    matchLabels:
-      app: garage
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "garage" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

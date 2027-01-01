@@ -201,12 +201,7 @@ metadata:
   labels:
     app: nextcloud
 spec:
-  podSelector:
-    matchLabels:
-      app: nextcloud
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "nextcloud" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 8080 | nindent 4 }}
   egress:

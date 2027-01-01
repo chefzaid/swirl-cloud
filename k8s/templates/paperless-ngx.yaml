@@ -165,12 +165,7 @@ metadata:
   labels:
     app: paperless-ngx
 spec:
-  podSelector:
-    matchLabels:
-      app: paperless-ngx
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "paperless-ngx" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 8000 | nindent 4 }}
   egress:

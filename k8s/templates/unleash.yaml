@@ -129,12 +129,7 @@ metadata:
   labels:
     app: unleash
 spec:
-  podSelector:
-    matchLabels:
-      app: unleash
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "unleash" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

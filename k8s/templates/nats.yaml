@@ -121,12 +121,7 @@ metadata:
   labels:
     app: nats
 spec:
-  podSelector:
-    matchLabels:
-      app: nats
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "nats" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

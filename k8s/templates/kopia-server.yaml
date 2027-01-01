@@ -156,12 +156,7 @@ metadata:
   labels:
     app: kopia-server
 spec:
-  podSelector:
-    matchLabels:
-      app: kopia-server
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "kopia-server" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

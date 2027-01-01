@@ -101,12 +101,7 @@ metadata:
   labels:
     app: libretranslate
 spec:
-  podSelector:
-    matchLabels:
-      app: libretranslate
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "libretranslate" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

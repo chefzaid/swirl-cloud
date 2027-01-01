@@ -135,12 +135,7 @@ metadata:
   labels:
     app: nocodb
 spec:
-  podSelector:
-    matchLabels:
-      app: nocodb
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "nocodb" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 8080 | nindent 4 }}
   egress:

@@ -113,12 +113,7 @@ metadata:
   labels:
     app: ferretdb
 spec:
-  podSelector:
-    matchLabels:
-      app: ferretdb
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "ferretdb" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

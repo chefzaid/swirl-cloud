@@ -216,12 +216,7 @@ metadata:
     app: runner-broker
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  podSelector:
-    matchLabels:
-      app: runner-broker
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "runner-broker" | nindent 2 }}
   ingress:
     - from:
         - podSelector:

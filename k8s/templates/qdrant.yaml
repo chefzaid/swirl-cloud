@@ -124,12 +124,7 @@ metadata:
   labels:
     app: qdrant
 spec:
-  podSelector:
-    matchLabels:
-      app: qdrant
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "qdrant" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

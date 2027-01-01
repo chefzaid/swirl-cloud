@@ -154,12 +154,7 @@ metadata:
   labels:
     app: documenso
 spec:
-  podSelector:
-    matchLabels:
-      app: documenso
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "documenso" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 3000 | nindent 4 }}
   egress:

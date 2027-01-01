@@ -132,12 +132,7 @@ metadata:
   labels:
     app: rabbitmq
 spec:
-  podSelector:
-    matchLabels:
-      app: rabbitmq
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "rabbitmq" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

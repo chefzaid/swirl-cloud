@@ -135,12 +135,7 @@ metadata:
   labels:
     app: clickhouse
 spec:
-  podSelector:
-    matchLabels:
-      app: clickhouse
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "clickhouse" | nindent 2 }}
   ingress:
     - from:
         - namespaceSelector:

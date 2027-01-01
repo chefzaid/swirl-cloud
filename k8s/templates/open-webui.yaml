@@ -158,12 +158,7 @@ metadata:
   labels:
     app: open-webui
 spec:
-  podSelector:
-    matchLabels:
-      app: open-webui
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "open-webui" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 8080 | nindent 4 }}
   egress:

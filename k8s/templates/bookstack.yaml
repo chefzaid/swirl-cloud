@@ -162,12 +162,7 @@ metadata:
   labels:
     app: bookstack
 spec:
-  podSelector:
-    matchLabels:
-      app: bookstack
-  policyTypes:
-    - Ingress
-    - Egress
+{{- include "swirl-cloud.app-netpol-header" "bookstack" | nindent 2 }}
   ingress:
     {{- include "swirl-cloud.traefik-ingress-rule" 8080 | nindent 4 }}
   egress:
