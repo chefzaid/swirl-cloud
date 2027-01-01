@@ -191,6 +191,20 @@ def render_csv(filled):
     return buf.getvalue()
 
 
+def _load_cli_evidence_map(args):
+    if args.live:
+        return collect_live_evidence(prometheus_url=args.prometheus_url)
+    if not args.evidence_json:
+        return None
+    ev_path = Path(args.evidence_json)
+    if ev_path.is_symlink():
+        raise QuestionnaireError(f"Refusing symlinked evidence JSON: {ev_path}")
+    ev_map = json.loads(ev_path.read_text(encoding="utf-8"))
+    if not isinstance(ev_map, dict):
+        raise QuestionnaireError(f"Evidence JSON {ev_path} must be a JSON object")
+    return ev_map
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("form", help="Form name (cyber-insurance-fr, sig-lite) or path to YAML")
@@ -204,18 +218,7 @@ def main():
     args = parser.parse_args()
 
     try:
-        if args.live:
-            ev_map = collect_live_evidence(prometheus_url=args.prometheus_url)
-        elif args.evidence_json:
-            ev_path = Path(args.evidence_json)
-            if ev_path.is_symlink():
-                raise QuestionnaireError(f"Refusing symlinked evidence JSON: {ev_path}")
-            ev_map = json.loads(ev_path.read_text(encoding="utf-8"))
-            if not isinstance(ev_map, dict):
-                raise QuestionnaireError(f"Evidence JSON {ev_path} must be a JSON object")
-        else:
-            ev_map = None
-        filled = fill_questionnaire(args.form, evidence_map=ev_map)
+        filled = fill_questionnaire(args.form, evidence_map=_load_cli_evidence_map(args))
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1

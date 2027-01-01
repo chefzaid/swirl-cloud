@@ -178,6 +178,33 @@ def parse_heroku(src_dir):
     }
 
 
+def _map_addon_entries(entries, *, key_fields=("provider", "type"), unmapped_prefix=""):
+    mapped_data, unmapped = [], []
+    for entry in entries or []:
+        if isinstance(entry, dict):
+            kind = next((entry.get(k) for k in key_fields if entry.get(k)), None)
+        else:
+            kind = str(entry)
+        target = _normalize_addon(kind)
+        if target:
+            if target not in mapped_data:
+                mapped_data.append(target)
+        else:
+            unmapped.append(f"{unmapped_prefix}{kind}")
+    return mapped_data, unmapped
+
+
+def _parse_kv_env_block(env_block):
+    raw_env = {}
+    if isinstance(env_block, list):
+        for item in env_block:
+            if isinstance(item, dict) and item.get("key"):
+                raw_env[item["key"]] = item.get("value", "")
+    elif isinstance(env_block, dict):
+        raw_env = dict(env_block)
+    return raw_env
+
+
 def parse_clever(src_dir):
     root = Path(src_dir)
     cfg = {}
@@ -193,16 +220,7 @@ def parse_clever(src_dir):
     elif isinstance(app_entry.get("env"), dict):
         raw_env = app_entry["env"]
 
-    mapped_data, unmapped = [], []
-    for addon in app_entry.get("addons") or cfg.get("addons") or []:
-        kind = addon.get("provider") or addon.get("type") if isinstance(addon, dict) else str(addon)
-        target = _normalize_addon(kind)
-        if target:
-            if target not in mapped_data:
-                mapped_data.append(target)
-        else:
-            unmapped.append(str(kind))
-
+    mapped_data, unmapped = _map_addon_entries(app_entry.get("addons") or cfg.get("addons"))
     safe_env, secret_keys = _split_env(raw_env)
     port = _parse_port(safe_env.pop("PORT", safe_env.pop("CC_PORT", "8080")))
     return {
@@ -225,13 +243,9 @@ def parse_render(src_dir):
     services = data.get("services") or []
     web = next((s for s in services if s.get("type") == "web"), services[0] if services else {})
     name = _slugify(web.get("name") or root.name)
-    raw_env = {}
-    for item in web.get("envVars") or []:
-        if isinstance(item, dict) and item.get("key"):
-            raw_env[item["key"]] = item.get("value", "")
-    mapped_data, unmapped = [], []
-    if data.get("databases") and "postgres" not in mapped_data:
-        mapped_data.append("postgres")
+    raw_env = _parse_kv_env_block(web.get("envVars"))
+    mapped_data = ["postgres"] if data.get("databases") else []
+    unmapped = []
     for svc in services:
         stype = str(svc.get("type") or "")
         if stype in ("redis", "keyvalue"):
@@ -315,23 +329,8 @@ def parse_qovery(src_dir):
     data = _load_yaml_or_json(qfile) or {}
     app = data.get("application") or {}
     name = _slugify(app.get("name") or root.name)
-    mapped_data, unmapped = [], []
-    for db in data.get("databases") or []:
-        dtype = db.get("type") if isinstance(db, dict) else str(db)
-        hit = _normalize_addon(dtype)
-        if hit:
-            if hit not in mapped_data:
-                mapped_data.append(hit)
-        else:
-            unmapped.append(f"qovery-db:{dtype}")
-    raw_env = {}
-    env_block = app.get("environment_variables") or app.get("env") or {}
-    if isinstance(env_block, list):
-        for item in env_block:
-            if isinstance(item, dict) and item.get("key"):
-                raw_env[item["key"]] = item.get("value", "")
-    elif isinstance(env_block, dict):
-        raw_env = dict(env_block)
+    mapped_data, unmapped = _map_addon_entries(data.get("databases"), key_fields=("type",), unmapped_prefix="qovery-db:")
+    raw_env = _parse_kv_env_block(app.get("environment_variables") or app.get("env"))
     safe_env, secret_keys = _split_env(raw_env)
     port = _parse_port(app.get("port") or safe_env.pop("PORT", "8080"))
     return {

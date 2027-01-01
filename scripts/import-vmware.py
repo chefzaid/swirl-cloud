@@ -75,23 +75,25 @@ def _parse_bool(val: object) -> bool:
     return str(val).strip().lower() in ("1", "true", "yes", "y")
 
 
+def _load_json_inventory(p: pathlib.Path) -> list[dict]:
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise VmwareImportError(f"Malformed JSON inventory {p}: {exc}") from None
+    items = raw.get("vms", raw) if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        raise VmwareImportError("JSON inventory must be a list of VMs or {'vms': [...]}")
+    return [_normalize_vm(item) for item in items]
+
+
 def load_vsphere_inventory(path: str | pathlib.Path) -> list[dict]:
     """Load VMs from a vSphere CSV (RVTools-compatible), JSON list, or OVF XML file."""
     p = pathlib.Path(path)
     if p.is_symlink() or not p.is_file():
         raise VmwareImportError(f"Inventory file not found or is a symlink: {p}")
     suffix = p.suffix.lower()
-
     if suffix == ".json":
-        try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise VmwareImportError(f"Malformed JSON inventory {p}: {exc}") from None
-        items = raw.get("vms", raw) if isinstance(raw, dict) else raw
-        if not isinstance(items, list):
-            raise VmwareImportError("JSON inventory must be a list of VMs or {'vms': [...]}")
-        return [_normalize_vm(item) for item in items]
-
+        return _load_json_inventory(p)
     if suffix == ".csv":
         try:
             with p.open("r", encoding="utf-8", newline="") as fh:
@@ -99,10 +101,8 @@ def load_vsphere_inventory(path: str | pathlib.Path) -> list[dict]:
                 return [_normalize_vm(row) for row in reader if any((v or "").strip() for v in row.values())]
         except (OSError, csv.Error) as exc:
             raise VmwareImportError(f"Malformed CSV inventory {p}: {exc}") from None
-
     if suffix == ".ovf":
         return [_parse_ovf(p)]
-
     raise VmwareImportError(f"Unsupported inventory format {suffix!r}; use .csv, .json, or .ovf")
 
 
@@ -172,6 +172,16 @@ def _parse_ovf(path: pathlib.Path) -> dict:
     })
 
 
+def _parse_vm_disks(raw_disks) -> list[int]:
+    if raw_disks is None or raw_disks == "":
+        return [40]
+    if isinstance(raw_disks, list):
+        disks = [_parse_positive_int(d, "disks_gib", 40) for d in raw_disks]
+    else:
+        disks = [_parse_positive_int(x.strip(), "disks_gib", 40) for x in str(raw_disks).split(";") if x.strip()]
+    return disks or [40]
+
+
 def _normalize_vm(raw: dict) -> dict:
     name = str(raw.get("name") or raw.get("VM") or "").strip()
     if not name:
@@ -181,17 +191,7 @@ def _normalize_vm(raw: dict) -> dict:
     memory_mib = _parse_positive_int(
         raw.get("memory_mib") if "memory_mib" in raw else raw.get("Memory"), "memory_mib", 4096
     )
-
-    raw_disks = raw.get("disks_gib") if "disks_gib" in raw else raw.get("DisksGiB")
-    if raw_disks is None or raw_disks == "":
-        disks = [40]
-    elif isinstance(raw_disks, list):
-        disks = [_parse_positive_int(d, "disks_gib", 40) for d in raw_disks]
-    else:
-        disks = [_parse_positive_int(x.strip(), "disks_gib", 40) for x in str(raw_disks).split(";") if x.strip()]
-    if not disks:
-        disks = [40]
-
+    disks = _parse_vm_disks(raw.get("disks_gib") if "disks_gib" in raw else raw.get("DisksGiB"))
     return {
         "name": name,
         "slug": _slug(name),
