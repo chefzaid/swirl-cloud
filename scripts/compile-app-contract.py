@@ -267,6 +267,18 @@ def _validate_contract_quotas(raw_quotas, environments, env_meta):
     return quotas
 
 
+def _validate_single_custom_domain(raw_d, seen_domains):
+    d = str(raw_d or "").strip().lower()
+    if "*" in d:
+        raise AppContractError(f"Wildcard custom domain {d!r} is refused")
+    if not CUSTOM_DOMAIN_RE.fullmatch(d) or len(d) > 253 or d.endswith(FORBIDDEN_CUSTOM_SUFFIXES):
+        raise AppContractError(f"Invalid public custom domain {d!r}")
+    if d in seen_domains:
+        raise AppContractError(f"Duplicate custom domain {d!r}")
+    seen_domains.add(d)
+    return d
+
+
 def _validate_contract_custom_domains(raw_custom, environments, env_meta):
     custom_domains = {env: [] for env in environments}
     if raw_custom is None:
@@ -284,16 +296,7 @@ def _validate_contract_custom_domains(raw_custom, environments, env_meta):
             raise AppContractError(f"customDomains references undeclared environment {env_key!r}")
         if not isinstance(dom_list, list):
             raise AppContractError(f"customDomains.{env_key} must be a list of FQDNs")
-        for raw_d in dom_list:
-            d = str(raw_d or "").strip().lower()
-            if "*" in d:
-                raise AppContractError(f"Wildcard custom domain {d!r} is refused")
-            if not CUSTOM_DOMAIN_RE.fullmatch(d) or len(d) > 253 or d.endswith(FORBIDDEN_CUSTOM_SUFFIXES):
-                raise AppContractError(f"Invalid public custom domain {d!r}")
-            if d in seen_domains:
-                raise AppContractError(f"Duplicate custom domain {d!r}")
-            seen_domains.add(d)
-            custom_domains[env_key].append(d)
+        custom_domains[env_key] = [_validate_single_custom_domain(raw_d, seen_domains) for raw_d in dom_list]
     return custom_domains
 
 

@@ -489,52 +489,48 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             raise cp.ControlPlaneError("Request body must be a JSON object")
         return data
 
+    def _auth_forward_headers(self):
+        if not self._trust_forward_auth:
+            return None
+        user = (self.headers.get("X-Auth-Request-User") or self.headers.get("X-Auth-Request-Email") or "").strip()
+        if not user:
+            return None
+        raw_groups = self.headers.get("X-Auth-Request-Groups") or ""
+        groups = {g.strip().lstrip("/") for g in raw_groups.split(",") if g.strip()}
+        for grp, role in (("platform-admins", "admin"), ("access-cloud-console", "developer")):
+            if grp in groups:
+                return {"actor": user, "role": role, "org_id": None, "project_id": None, "auth_mode": "forward-auth"}
+        return None
+
+    def _auth_oidc_token(self, token, parts):
+        try:
+            claims = self._oidc_verifier.verify_jwt(token)
+        except cloud_oidc.OidcError:
+            return None
+        if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "projects":
+            org_id, project_id = parts[2], parts[3]
+        elif len(parts) >= 3 and parts[0] == "v1" and parts[1] == "orgs":
+            org_id, project_id = parts[2], "platform"
+        else:
+            org_id, project_id = "platform", "platform"
+        principal = cp.principal_from_oidc_claims(claims, org_id, project_id)
+        principal["auth_mode"] = "oidc"
+        raw_groups = {g.lstrip("/") for g in (claims.get("groups") or [])}
+        realm_roles = set((claims.get("realm_access") or {}).get("roles") or [])
+        if "platform-admins" in (raw_groups | realm_roles):
+            principal["org_id"] = None
+            principal["project_id"] = None
+        return principal
+
     def _auth(self, parts):
         header = self.headers.get("Authorization", "")
         if not header.startswith("Bearer "):
-            if self._trust_forward_auth:
-                user = (self.headers.get("X-Auth-Request-User") or self.headers.get("X-Auth-Request-Email") or "").strip()
-                raw_groups = self.headers.get("X-Auth-Request-Groups") or ""
-                groups = {g.strip().lstrip("/") for g in raw_groups.split(",") if g.strip()}
-                if user and "platform-admins" in groups:
-                    return {
-                        "actor": user,
-                        "role": "admin",
-                        "org_id": None,
-                        "project_id": None,
-                        "auth_mode": "forward-auth",
-                    }
-                if user and "access-cloud-console" in groups:
-                    return {
-                        "actor": user,
-                        "role": "developer",
-                        "org_id": None,
-                        "project_id": None,
-                        "auth_mode": "forward-auth",
-                    }
-            return None
+            return self._auth_forward_headers()
         token = header[len("Bearer "):].strip()
         if token in self._tokens:
             return {**self._tokens[token], "auth_mode": "token"}
         if self._oidc_verifier is not None and token.count(".") == 2:
-            try:
-                claims = self._oidc_verifier.verify_jwt(token)
-            except cloud_oidc.OidcError:
-                return None
-            if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "projects":
-                org_id, project_id = parts[2], parts[3]
-            elif len(parts) >= 3 and parts[0] == "v1" and parts[1] == "orgs":
-                org_id, project_id = parts[2], "platform"
-            else:
-                org_id, project_id = "platform", "platform"
-            principal = cp.principal_from_oidc_claims(claims, org_id, project_id)
-            principal["auth_mode"] = "oidc"
-            raw_groups = {g.lstrip("/") for g in (claims.get("groups") or [])}
-            realm_roles = set((claims.get("realm_access") or {}).get("roles") or [])
-            if "platform-admins" in (raw_groups | realm_roles):
-                principal["org_id"] = None
-                principal["project_id"] = None
-            return principal
+            return self._auth_oidc_token(token, parts)
         key_principal = self._route_ctx.plane.authenticate_api_key(token)
         if key_principal is not None:
             key_principal["auth_mode"] = "api-key"

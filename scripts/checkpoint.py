@@ -401,36 +401,37 @@ def _rebind_volume_to_restored_pv(vol):
     run("kubectl", REQUEST_TIMEOUT, "apply", "-f", "-", stdin=json.dumps(rebound))
 
 
+def _wait_for_claim_pods_stopped(volumes, timeout):
+    target_claims = {(v["namespace"], v["claim"]) for v in volumes}
+    for ns in sorted({v["namespace"] for v in volumes}):
+        claims_in_ns = {c for n, c in target_claims if n == ns}
+
+        def pods_stopped(n=ns, claims=claims_in_ns):
+            pods = kubectl_json("-n", n, "get", "pods").get("items", [])
+            return not any(
+                (pv.get("persistentVolumeClaim") or {}).get("claimName") in claims
+                for pod in pods
+                for pv in (pod.get("spec") or {}).get("volumes") or []
+            )
+
+        wait_for(f"Pods in {ns} mounting target claims to stop", pods_stopped, timeout)
+
+
 def execute_rollback(plan, timeout=900, resume_argocd=False):
     """Clone every checkpoint snapshot first, then pause Argo CD, scale down, swap PVs (Retain), and scale up."""
     _clone_snapshot_pvcs(plan, timeout)
 
-    paused_apps = []
-    for app in plan["argocdApps"]:
-        if app.get("automated") is not None:
-            run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "patch", "application", app["name"],
-                "--type=json", "-p", '[{"op":"remove","path":"/spec/syncPolicy/automated"}]')
-            paused_apps.append(app)
+    paused_apps = [app for app in plan["argocdApps"] if app.get("automated") is not None]
+    for app in paused_apps:
+        run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "patch", "application", app["name"],
+            "--type=json", "-p", '[{"op":"remove","path":"/spec/syncPolicy/automated"}]')
 
     scaled = [w for w in plan["workloads"] if w["replicas"] > 0]
     for w in scaled:
         run("kubectl", REQUEST_TIMEOUT, "-n", w["namespace"], "scale", w["kind"], w["name"], "--replicas=0")
 
     try:
-        target_claims = {(v["namespace"], v["claim"]) for v in plan["volumes"]}
-        for ns in sorted({v["namespace"] for v in plan["volumes"]}):
-            claims_in_ns = {c for n, c in target_claims if n == ns}
-
-            def pods_stopped(n=ns, claims=claims_in_ns):
-                pods = kubectl_json("-n", n, "get", "pods").get("items", [])
-                for pod in pods:
-                    for pv in (pod.get("spec") or {}).get("volumes") or []:
-                        if (pv.get("persistentVolumeClaim") or {}).get("claimName") in claims:
-                            return False
-                return True
-
-            wait_for(f"Pods in {ns} mounting target claims to stop", pods_stopped, timeout)
-
+        _wait_for_claim_pods_stopped(plan["volumes"], timeout)
         for vol in plan["volumes"]:
             _rebind_volume_to_restored_pv(vol)
     finally:
