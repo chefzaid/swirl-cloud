@@ -25,27 +25,7 @@ spec:
         key: infra/rabbitmq
         property: erlang_cookie
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: rabbitmq
-  namespace: infra
-  labels:
-    app: rabbitmq
-spec:
-  type: ClusterIP
-  selector:
-    app: rabbitmq
-  ports:
-    - name: amqp
-      port: 5672
-      targetPort: amqp
-    - name: management
-      port: 15672
-      targetPort: management
-    - name: metrics
-      port: 15692
-      targetPort: metrics
+{{ include "swirl-cloud.clusterip-service" (dict "name" "rabbitmq" "namespace" "infra" "ports" (list "amqp:5672" "management:15672" "metrics:15692")) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

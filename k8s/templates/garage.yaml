@@ -54,27 +54,7 @@ data:
     [admin]
     api_bind_addr = "[::]:3903"
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: garage
-  namespace: infra
-  labels:
-    app: garage
-spec:
-  type: ClusterIP
-  selector:
-    app: garage
-  ports:
-    - name: s3
-      port: 3900
-      targetPort: s3
-    - name: rpc
-      port: 3901
-      targetPort: rpc
-    - name: admin
-      port: 3903
-      targetPort: admin
+{{ include "swirl-cloud.clusterip-service" (dict "name" "garage" "namespace" "infra" "ports" (list "s3:3900" "rpc:3901" "admin:3903")) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

@@ -183,12 +183,12 @@ Pass `(dict "app" "prometheus" "port" 9095)` or include `"namespace" "infra"`. *
       port: {{ .port }}
 {{- end -}}
 
-{{- /* Standard single-port ClusterIP Service (`app: <name>` label & selector).
-Pass `(dict "name" "svc" "namespace" "corp" "port" 8080)` with optional `portName` (default "http")
-and `targetPort` (defaults to `portName`). */ -}}
+{{- /* Standard ClusterIP Service (`app: <name>` label & selector).
+Single-port: `(dict "name" "svc" "namespace" "corp" "port" 8080)` with optional `portName` (default "http")
+and `targetPort` (defaults to `portName`).
+Multi-port: `(dict "name" "svc" "namespace" "infra" "ports" (list "http:8123" "native:9000"))` where each
+item is `"name:port"` and `targetPort` equals `name`. */ -}}
 {{- define "swirl-cloud.clusterip-service" -}}
-{{- $portName := .portName | default "http" -}}
-{{- $targetPort := .targetPort | default $portName -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -201,9 +201,20 @@ spec:
   selector:
     app: {{ .name }}
   ports:
+{{- if .ports }}
+{{- range .ports }}
+{{- $p := splitList ":" . }}
+    - name: {{ index $p 0 }}
+      port: {{ index $p 1 }}
+      targetPort: {{ index $p 0 }}
+{{- end }}
+{{- else }}
+{{- $portName := .portName | default "http" }}
+{{- $targetPort := .targetPort | default $portName }}
     - name: {{ $portName }}
       port: {{ .port }}
       targetPort: {{ $targetPort }}
+{{- end }}
 {{- end -}}
 
 {{- /* Standard NetworkPolicy podSelector (`app: <name>`) and Ingress+Egress policyTypes. */ -}}

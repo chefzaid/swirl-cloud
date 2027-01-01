@@ -21,27 +21,7 @@ spec:
         key: infra/clickhouse
         property: password
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: clickhouse
-  namespace: infra
-  labels:
-    app: clickhouse
-spec:
-  type: ClusterIP
-  selector:
-    app: clickhouse
-  ports:
-    - name: http
-      port: 8123
-      targetPort: http
-    - name: native
-      port: 9000
-      targetPort: native
-    - name: metrics
-      port: 9363
-      targetPort: metrics
+{{ include "swirl-cloud.clusterip-service" (dict "name" "clickhouse" "namespace" "infra" "ports" (list "http:8123" "native:9000" "metrics:9363")) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

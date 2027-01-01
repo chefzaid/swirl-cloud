@@ -4,24 +4,7 @@
 # telemetry disabled, Longhorn persistence, and zero external egress.
 {{ include "swirl-cloud.vault-external-secret" (dict "name" "qdrant-credentials" "namespace" "infra" "app" "qdrant" "secretKey" "QDRANT__SERVICE__API_KEY" "remoteKey" "infra/qdrant" "property" "api_key") }}
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: qdrant
-  namespace: infra
-  labels:
-    app: qdrant
-spec:
-  type: ClusterIP
-  selector:
-    app: qdrant
-  ports:
-    - name: http
-      port: 6333
-      targetPort: http
-    - name: grpc
-      port: 6334
-      targetPort: grpc
+{{ include "swirl-cloud.clusterip-service" (dict "name" "qdrant" "namespace" "infra" "ports" (list "http:6333" "grpc:6334")) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

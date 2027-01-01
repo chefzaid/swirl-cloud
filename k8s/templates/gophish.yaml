@@ -34,24 +34,7 @@ data:
       "contact_address": {{ printf "security@%s" $domain | toJson }}
     }
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: gophish
-  namespace: infra
-  labels:
-    app: gophish
-spec:
-  type: ClusterIP
-  selector:
-    app: gophish
-  ports:
-    - name: admin
-      port: 3333
-      targetPort: admin
-    - name: phish
-      port: 8080
-      targetPort: phish
+{{ include "swirl-cloud.clusterip-service" (dict "name" "gophish" "namespace" "infra" "ports" (list "admin:3333" "phish:8080")) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

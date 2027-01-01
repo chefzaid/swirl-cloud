@@ -5,24 +5,7 @@
 # telemetry disabled, Prometheus metrics on :8088, and strict egress to DNS + PostgreSQL.
 {{ include "swirl-cloud.vault-external-secret" (dict "name" "ferretdb-credentials" "namespace" "infra" "app" "ferretdb" "secretKey" "FERRETDB_POSTGRESQL_URL" "remoteKey" "infra/ferretdb" "property" "postgresql_url") }}
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: ferretdb
-  namespace: infra
-  labels:
-    app: ferretdb
-spec:
-  type: ClusterIP
-  selector:
-    app: ferretdb
-  ports:
-    - name: mongodb
-      port: 27017
-      targetPort: mongodb
-    - name: debug
-      port: 8088
-      targetPort: debug
+{{ include "swirl-cloud.clusterip-service" (dict "name" "ferretdb" "namespace" "infra" "ports" (list "mongodb:27017" "debug:8088")) }}
 ---
 apiVersion: apps/v1
 kind: Deployment

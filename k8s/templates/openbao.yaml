@@ -31,24 +31,7 @@ data:
       disable_hostname = true
     }
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: openbao
-  namespace: infra
-  labels:
-    app: openbao
-spec:
-  type: ClusterIP
-  selector:
-    app: openbao
-  ports:
-    - name: http
-      port: 8200
-      targetPort: http
-    - name: cluster
-      port: 8201
-      targetPort: cluster
+{{ include "swirl-cloud.clusterip-service" (dict "name" "openbao" "namespace" "infra" "ports" (list "http:8200" "cluster:8201")) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

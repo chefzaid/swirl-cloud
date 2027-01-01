@@ -25,24 +25,7 @@ spec:
         key: infra/kopia
         property: control_password
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: kopia-server
-  namespace: infra
-  labels:
-    app: kopia-server
-spec:
-  type: ClusterIP
-  selector:
-    app: kopia-server
-  ports:
-    - name: http
-      port: 51515
-      targetPort: http
-    - name: metrics
-      port: 9095
-      targetPort: metrics
+{{ include "swirl-cloud.clusterip-service" (dict "name" "kopia-server" "namespace" "infra" "ports" (list "http:51515" "metrics:9095")) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
