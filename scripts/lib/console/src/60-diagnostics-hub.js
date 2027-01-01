@@ -1175,7 +1175,7 @@ function _createDeploymentLogsControls(handlers) {
     }),
   );
   const podFilter = el("select", { style: "max-width:210px" }, optEl("", "All pods (merged)"));
-  const filterIn = el("input", { type: "search", placeholder: "Filter merged logs…", style: "max-width:200px" });
+  const filterIn = searchInput("Filter merged logs…", "max-width:200px");
   const prevCb = checkInput(false);
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
@@ -1616,7 +1616,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
   const resources = d.resources || [];
   const conditions = d.conditions || [];
   const onlyIssues = checkInput((sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0);
-  const qIn = el("input", { type: "search", placeholder: "Filter Kind / Namespace / Name…", style: "max-width:240px" });
+  const qIn = searchInput("Filter Kind / Namespace / Name…", "max-width:240px");
   const tblSlot = divStyled("max-height:360px;overflow:auto;margin-top:8px");
   function paintRes() {
     const q = qIn.value.trim().toLowerCase();

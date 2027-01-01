@@ -232,7 +232,7 @@ function _renderHostCvesDetailsCard(hostV) {
 }
 
 function _buildCvesWorkloadTable(wks) {
-  const vSearch = el("input", { type: "search", placeholder: "Filter namespace, workload, image…", style: "max-width:250px" });
+  const vSearch = searchInput("Filter namespace, workload, image…", "max-width:250px");
   const wSlot = el("div");
   function paintWks() {
     const q = vSearch.value.trim().toLowerCase();
@@ -466,7 +466,7 @@ function _openPipelinesReleasesModal() {
     const sm = res.summary || {};
     rSlot.appendChild(kpiRow(kpiCard("Projects Scanned", String(sm.projectsScanned || 0), `${sm.taggedProjects || 0} tagged · ${sm.untaggedProjects || 0} untagged`)));
     rSlot.appendChild(buildTable(["Project", "Default Branch", "Latest Tag", "Tag Date", "Last Activity"], (res.projects || []).map((p) => [
-      /^https:\/\//.test(p.webUrl || "") ? el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", text: p.pathWithNamespace || p.name }) : cellStrong(p.pathWithNamespace || p.name),
+      /^https:\/\//.test(p.webUrl || "") ? extLink(p.webUrl, p.pathWithNamespace || p.name) : cellStrong(p.pathWithNamespace || p.name),
       cellMono(p.defaultBranch),
       cellPill(p.latestTag || "untagged", p.latestTag ? "ok" : "muted", true),
       p.latestTagDate ? formatDate(p.latestTagDate) : "—",
@@ -496,7 +496,7 @@ function _openPipelinesFailuresModal() {
     if (fails.length) {
       fSlot.appendChild(cardSub("Recent Failed Pipelines", "font-weight:600;margin:12px 0 6px"));
       fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
-        /^https:\/\//.test(f.webUrl || "") ? el("a", { href: f.webUrl, target: "_blank", rel: "noopener noreferrer", text: `#${f.id}` }) : `#${f.id}`,
+        /^https:\/\//.test(f.webUrl || "") ? extLink(f.webUrl, `#${f.id}`) : `#${f.id}`,
         cellMono(f.project, true), cellMono(`${f.ref} @ ${f.sha}`), formatDate(f.createdAt),
       ])));
     }
@@ -598,7 +598,7 @@ function _renderPipelinesMrRadarCard(slot) {
       mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null,
     )));
     mrRadarCard.appendChild(mrs.length ? buildTable(["MR", "Author", "Branch", "Age", "State"], mrs.slice(0, 15).map((m) => [
-      /^https:\/\//.test(m.webUrl || "") ? el("a", { href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: `!${m.iid} ${m.title}` }) : cellStrong(`!${m.iid} ${m.title}`),
+      /^https:\/\//.test(m.webUrl || "") ? extLink(m.webUrl, `!${m.iid} ${m.title}`) : cellStrong(`!${m.iid} ${m.title}`),
       cellMono(m.author), cellMonoSm(`${m.sourceBranch} -> ${m.targetBranch}`), m.ageDays != null ? `${m.ageDays}d` : "—",
       cellPill(m.stale ? "Stale >7d" : (m.draft ? "Draft" : "Active"), m.stale ? "warn" : (m.draft ? "muted" : "ok")),
     ])) : callout("Zero open Merge Requests across all GitLab repositories — clean review queue!", "ok"));
@@ -642,7 +642,7 @@ function _openPipelineJobsModal(p) {
             tPre.scrollTop = tPre.scrollHeight;
           } catch (err) { tPre.textContent = `Error: ${err.message}`; }
         }, "btn btn-sm btn-primary"),
-        j.webUrl && /^https:\/\//.test(j.webUrl) ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab" }) : null,
+        j.webUrl && /^https:\/\//.test(j.webUrl) ? extLink(j.webUrl, "GitLab", "btn btn-sm") : null,
       ),
     ])) : cardSub("No jobs reported for this pipeline."));
   });
@@ -653,13 +653,13 @@ function _renderPipelinesMergeRequestsCard(slot, mrRes) {
   const mrs = mrRes.mergeRequests || [];
   slot.appendChild(cardMb(cardHeader(`Open GitLab Merge Requests (${mrs.length})`, "Active GitOps & application change proposals across the platform group.", mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "SourceBranch", "TargetBranch", "Author", "URL"], mrs.map((m) => [m.iid, m.title, m.sourceBranch, m.targetBranch, m.author, m.webUrl]))) : null), mrs.length ? buildTable(["MR", "Title", "Branches", "Author", "Action"], mrs.map((m) => [
     cellMono(`!${m.iid}`), cellStrong(m.title), cellMonoMd(`${m.sourceBranch} → ${m.targetBranch}`), m.author || "—",
-    m.webUrl && /^https:\/\//.test(m.webUrl) ? el("a", { class: "btn btn-sm", href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: "Open MR ↗" }) : "—",
+    m.webUrl && /^https:\/\//.test(m.webUrl) ? extLink(m.webUrl, "Open MR ↗", "btn btn-sm") : "—",
   ])) : cardSub("Zero open Merge Requests in the group.")));
 }
 
 function _buildPipelineRow(p) {
   const acts = pageActions(btnSm("Jobs", () => _openPipelineJobsModal(p)));
-  if (p.webUrl && /^https:\/\//.test(p.webUrl)) acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
+  if (p.webUrl && /^https:\/\//.test(p.webUrl)) acts.appendChild(extLink(p.webUrl, "View", "btn btn-sm"));
   if (["running", "pending", "created"].includes(p.status)) {
     acts.appendChild(btn("Cancel", async () => {
       try { const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/cancel`, {}); toast(`Canceled pipeline #${r.pipelineId} (${r.status})`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
@@ -1286,7 +1286,7 @@ async function _openExternalSecretsAuditModal() {
     cachedEs = ea;
     const sm = ea.summary || {};
     const list = ea.externalSecrets || [];
-    const qIn = el("input", { type: "search", placeholder: "Filter namespace, name, store…", style: "max-width:240px;margin-bottom:8px" });
+    const qIn = searchInput("Filter namespace, name, store…", "max-width:240px;margin-bottom:8px");
     const tSlot = el("div");
     function paintEs() {
       const q = qIn.value.trim().toLowerCase();
@@ -1593,7 +1593,7 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
   let activeReason = "";
   const evTypeSel = el("select", { style: "max-width:140px" }, optEl("", `All (${allEvents.length})`), optEl("Warning", `Warning (${allEvents.filter((e) => e.type === "Warning").length})`), optEl("Normal", `Normal (${allEvents.filter((e) => e.type !== "Warning").length})`));
   const evNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n)));
-  const evSearch = el("input", { type: "search", placeholder: "Search object or message…", style: "max-width:210px" });
+  const evSearch = searchInput("Search object or message…", "max-width:210px");
   const reasonBar = filterPills("margin-bottom:10px");
   const evSlot = el("div");
   function paintEvents() {

@@ -318,7 +318,7 @@ function _filterAuditEvents(items, resFilter, cf, q) {
 function _renderAuditLogCardBody(slot, { data, mode }) {
   const items = data.items || [];
   slot.textContent = "";
-  const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:240px" });
+  const qIn = searchInput("Filter actor, action, resource…", "max-width:240px");
   const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
   const catSel = el("select", { style: "max-width:180px" }, optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c)));
   let resFilter = "all";
@@ -971,7 +971,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
 
 function _renderMarketplaceAppsCard(slot, mktData) {
   const mktApps = mktData.apps || [];
-  const mktSearchIn = el("input", { type: "search", placeholder: "Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", style: "max-width:340px" });
+  const mktSearchIn = searchInput("Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", "max-width:340px");
   const mktGridSlot = el("div");
   function paintMarketplaceGrid() {
     mktGridSlot.textContent = "";
@@ -1055,7 +1055,7 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
   const platMods = modData.modules || [];
   const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
   const modCatSel = el("select", { style: "max-width:170px" }, optEl("", `All Categories (${platMods.length})`), ...modCategories.map((c) => optEl(c, c)));
-  const modSearchIn = el("input", { type: "search", placeholder: "Filter modules, SPDX, toggle…", style: "max-width:240px" });
+  const modSearchIn = searchInput("Filter modules, SPDX, toggle…", "max-width:240px");
   const modGridSlot = el("div");
   function paintPlatformModules() {
     modGridSlot.textContent = "";

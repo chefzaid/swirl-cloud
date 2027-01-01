@@ -135,7 +135,7 @@ function _buildApp360CardActions(a) {
   const firstDep = (a.deployments && a.deployments[0]) || null;
   const cardActions = actionRow("margin-top:10px;flex-wrap:wrap");
   if (primaryUrl && /^https:\/\//.test(primaryUrl)) {
-    cardActions.appendChild(el("a", { class: "btn btn-sm btn-primary", href: primaryUrl, target: "_blank", rel: "noopener noreferrer", text: "Open App ↗" }));
+    cardActions.appendChild(extLink(primaryUrl, "Open App ↗", "btn btn-sm btn-primary"));
   }
   if (firstPod) cardActions.appendChild(btnSm("Live Logs", () => openLivePodLogsModal(firstPod)));
   if (firstDep) {
@@ -175,7 +175,7 @@ function _buildApp360Card(a, appTrf) {
     ),
     (a.urls && a.urls.length) ? divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px",
       ...a.urls.map((u) => (/^https:\/\//.test(String(u || ""))
-        ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer", class: "pill pill-muted mono", text: u.replace("https://", "") })
+        ? extLink(u, u.replace("https://", ""), "pill pill-muted mono")
         : cellPillMono(String(u || "")))),
     ) : null,
     (a.deployments && a.deployments.length) ? divStyled("display:flex;gap:6px;flex-wrap:wrap",
@@ -201,7 +201,7 @@ async function renderLiveTabApps360(slot, ctx) {
   const envSel = el("select", { style: "max-width:160px" },
     optEl("", `All envs (${list.length})`), optEl("prod", "Production"), optEl("uat", "UAT"), optEl("int", "Integration"), optEl("corp", "Corp"),
   );
-  const qIn = el("input", { type: "search", placeholder: "Search applications or URLs…", style: "max-width:240px" });
+  const qIn = searchInput("Search applications or URLs…", "max-width:240px");
   const cardsGrid = grid2();
   function paintApps360() {
     const ef = envSel.value;
@@ -568,7 +568,7 @@ function _renderWorkloadsInventoryCards(slot, workloads) {
   const pods = workloads.pods || [];
   const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...stss.map((s) => s.namespace), ...dss.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
   const nsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n)));
-  const qIn = el("input", { type: "search", placeholder: "Filter workloads & pods…", style: "max-width:240px" });
+  const qIn = searchInput("Filter workloads & pods…", "max-width:240px");
   const podSortSel = el("select", { style: "max-width:165px" }, optEl("name", "Sort: Namespace/Name"), optEl("ram", "Sort: Highest RAM"), optEl("cpu", "Sort: Highest CPU"), optEl("restarts", "Sort: Most Restarts"));
   const depSlot = el("div");
   const stsSlot = el("div");
@@ -712,7 +712,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
     optEl("", `All namespaces (${cjs.length})`),
     ...cjNsSet.map((n) => optEl(n, n)),
   );
-  const cjSearch = el("input", { type: "search", placeholder: "Search CronJobs…", style: "max-width:200px" });
+  const cjSearch = searchInput("Search CronJobs…", "max-width:200px");
   const cjTblSlot = el("div");
   function paintCronJobs() {
     const nf = cjNsSel.value;
@@ -1004,7 +1004,7 @@ function _renderRoutingProbesSection(slot, probeRes) {
     ]))) : null,
     avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
       /^https:\/\//.test(a.url)
-        ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", class: "mono", text: a.url })
+        ? extLink(a.url, a.url, "mono")
         : cellMono(a.url),
       cellPill(a.up ? "UP" : "DOWN", a.up ? "ok" : "err"),
       String(a.statusCode || "—"),
@@ -1200,7 +1200,7 @@ function _renderRoutingIngressesSection(slot, ings) {
     }
     return [
       r.ns,
-      r.host ? el("a", { href: `https://${r.host}${r.path || "/"}`, target: "_blank", rel: "noopener noreferrer", class: "mono", text: r.host }) : "—",
+      r.host ? extLink(`https://${r.host}${r.path || "/"}`, r.host, "mono") : "—",
       cellMono(r.path || "/"),
       cellMono(r.svc),
       cellPill(r.tls ? "HTTPS/TLS" : "HTTP", r.tls ? "ok" : "warn"),
@@ -1366,7 +1366,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
 
 function _renderRoutingNetworkPoliciesCard(slot, nps) {
   if (!nps.length) return;
-  const npSearch = el("input", { type: "search", placeholder: "Filter NetworkPolicy…", style: "max-width:220px" });
+  const npSearch = searchInput("Filter NetworkPolicy…", "max-width:220px");
   const npSlot = el("div");
   function paintNps() {
     const q = npSearch.value.trim().toLowerCase();
@@ -1612,7 +1612,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
       spanText(a.summary || a.description || "—"),
       pageActions(
         silRes && silRes.available ? btnSm("Silence", () => _openAlertSilenceModal(a)) : null,
-        a.runbookUrl && /^https:\/\//.test(a.runbookUrl) ? el("a", { href: a.runbookUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "Runbook" }) : null,
+        a.runbookUrl && /^https:\/\//.test(a.runbookUrl) ? extLink(a.runbookUrl, "Runbook", "btn btn-sm") : null,
       ),
     ])) : callout("Zero matching active Prometheus alerts.", "ok"));
   }
@@ -1691,7 +1691,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     const groups = ar.groups || [];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
     const gSel = el("select", { style: "max-width:200px" }, optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
-    const rSearch = el("input", { type: "search", placeholder: "Search alert name or PromQL…", style: "max-width:220px" });
+    const rSearch = searchInput("Search alert name or PromQL…", "max-width:220px");
     const stPills = filterPills();
     const rSlot = el("div");
     function paintRules() {

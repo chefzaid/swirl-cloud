@@ -1658,7 +1658,7 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
   if (!(credRes && credRes.available && (credRes.secrets || []).length)) return;
   const cSum = credRes.summary || {};
   const cList = credRes.secrets || [];
-  const cSearch = el("input", { type: "search", placeholder: "Filter Vault path…", style: "max-width:220px" });
+  const cSearch = searchInput("Filter Vault path…", "max-width:220px");
   const cSlot = el("div");
   function paintCreds() {
     const q = cSearch.value.trim().toLowerCase();
@@ -1968,7 +1968,7 @@ function _renderDevTabApiExplorer(container) {
     }
     entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
     const mSel = el("select", { style: "max-width:120px" }, optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm)));
-    const qIn = el("input", { type: "search", placeholder: "Search path or summary (e.g. /v1/live/)…", style: "max-width:260px" });
+    const qIn = searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px");
     let domFilter = "all";
     const domPills = filterPills("margin-bottom:10px");
     const tblSlot = el("div");

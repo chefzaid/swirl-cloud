@@ -930,6 +930,19 @@ function divStyled(style, ...children) {
   return el("div", { style }, ...children);
 }
 
+function extLink(href, text, cls = "") {
+  const attrs = { href, target: "_blank", rel: "noopener noreferrer", text: String(text ?? "") };
+  if (cls) attrs.class = cls;
+  return el("a", attrs);
+}
+
+function searchInput(placeholder = "", style = "") {
+  const attrs = { type: "search" };
+  if (placeholder) attrs.placeholder = placeholder;
+  if (style) attrs.style = style;
+  return el("input", attrs);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

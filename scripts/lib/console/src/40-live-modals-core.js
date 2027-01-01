@@ -10,7 +10,7 @@ function _createPodLogsControls(pod, handlers) {
       return o;
     }),
   );
-  const filterIn = el("input", { type: "search", placeholder: "Filter log lines…", style: "max-width:200px" });
+  const filterIn = searchInput("Filter log lines…", "max-width:200px");
   const prevCb = checkInput(false);
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" });
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
@@ -383,7 +383,7 @@ function _renderIamPrivNoMfaAlert(slot, privNoMfa, onReload) {
 
 async function renderLiveIam(container) {
   const isLiveKc = Boolean(state.me && state.me.live_keycloak);
-  const searchIn = el("input", { type: "search", placeholder: "Search username, email, or name…", style: "max-width:260px" });
+  const searchIn = searchInput("Search username, email, or name…", "max-width:260px");
   const slot = divText(t("loading"));
   let cachedGroups = [];
 

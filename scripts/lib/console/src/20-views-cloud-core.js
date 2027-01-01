@@ -826,7 +826,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     ];
     const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
     const nsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${rowsAll.length})`), ...nsSet.map((n) => optEl(n, n)));
-    const qLive = el("input", { type: "search", placeholder: "Search live workloads…", style: "max-width:220px" });
+    const qLive = searchInput("Search live workloads…", "max-width:220px");
     const tblHost = el("div");
     function paintLiveWorkloads() {
       const nf = nsSel.value;
