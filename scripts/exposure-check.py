@@ -159,6 +159,19 @@ def record_findings(records, addresses, fetcher=fetch):
     return findings
 
 
+def _check_gated_hosts(domain: str, fetcher, result: dict) -> None:
+    for host in gated_hosts(domain):
+        try:
+            status, location, _ = fetcher(f"https://{host}/")
+        except OSError as error:
+            result["gated_hosts"][host] = f"no answer ({error.__class__.__name__})"
+            continue
+        gated = gate_answer(status, location, domain=domain)
+        result["gated_hosts"][host] = f"HTTP {status}" + (" (sign-in gate)" if gated else "")
+        if not gated:
+            result["findings"].append(f"https://{host}/ answered HTTP {status} without the sign-in gate")
+
+
 def check(args, fetcher=fetch, scanner=None, records=None):
     domain = str(args.domain or "").strip().lower().rstrip(".")
     if not DOMAIN_RE.fullmatch(domain):
@@ -177,16 +190,7 @@ def check(args, fetcher=fetch, scanner=None, records=None):
         result["addresses"][address] = open_ports
         for port in sorted(set(open_ports) - allowed):
             result["findings"].append(f"{address}: TCP {port} accepts connections from outside (allowed: {sorted(allowed)})")
-    for host in gated_hosts(domain):
-        try:
-            status, location, _ = fetcher(f"https://{host}/")
-        except OSError as error:
-            result["gated_hosts"][host] = f"no answer ({error.__class__.__name__})"
-            continue
-        gated = gate_answer(status, location, domain=domain)
-        result["gated_hosts"][host] = f"HTTP {status}" + (" (sign-in gate)" if gated else "")
-        if not gated:
-            result["findings"].append(f"https://{host}/ answered HTTP {status} without the sign-in gate")
+    _check_gated_hosts(domain, fetcher, result)
     try:
         result["dnssec"] = dnssec(domain, fetcher)
         if not result["dnssec"]:
