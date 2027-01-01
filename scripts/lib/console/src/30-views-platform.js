@@ -1558,26 +1558,27 @@ function _openIssuedAuditorTokenModal(tk) {
   ]);
 }
 
+async function _loadAuditorTokensAndQa(audTokSlot, orgBase) {
+  try {
+    const [tokRes, qaRes] = await Promise.all([apiGet(`${orgBase}/tokens`), apiGet(`${orgBase}/qa`)]);
+    const toks = tokRes.items || [];
+    audTokSlot.textContent = "";
+    audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
+      cellStrong(tk.label), tk.auditor_email, cellPill(tk.status, tk.status === "active" ? "ok" : "muted"), formatDate(tk.expires_at),
+      tk.status === "active" ? btn("Revoke", async () => {
+        try { await apiRequest("DELETE", `${orgBase}/tokens/${encodeURIComponent(tk.id)}`); toast(`Revoked auditor token ${tk.label}`, "warn"); _loadAuditorTokensAndQa(audTokSlot, orgBase); } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger") : subSpan("—"),
+    ])) : cardSub("No external Auditor's Room access tokens issued yet."));
+    _renderAuditorQaTable(audTokSlot, orgBase, qaRes.items || [], () => _loadAuditorTokensAndQa(audTokSlot, orgBase));
+  } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderAuditorTokensAndQaCard(slot, orgBase) {
-  const audTokSlot = cardSub(t("loading"));
+  const [audTokSlot, aErr] = [cardSub(t("loading")), divBox()];
   const aLblIn = textInput("e.g. ISO 27001 Stage-2 Audit (2026)");
   const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
   const aTtlIn = numInput("14", { min: "1", max: "30" });
-  const aErr = divBox();
-  async function loadAuditorRoomLive() {
-    try {
-      const [tokRes, qaRes] = await Promise.all([apiGet(`${orgBase}/tokens`), apiGet(`${orgBase}/qa`)]);
-      const toks = tokRes.items || [];
-      audTokSlot.textContent = "";
-      audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
-        cellStrong(tk.label), tk.auditor_email, cellPill(tk.status, tk.status === "active" ? "ok" : "muted"), formatDate(tk.expires_at),
-        tk.status === "active" ? btn("Revoke", async () => {
-          try { await apiRequest("DELETE", `${orgBase}/tokens/${encodeURIComponent(tk.id)}`); toast(`Revoked auditor token ${tk.label}`, "warn"); loadAuditorRoomLive(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger") : subSpan("—"),
-      ])) : cardSub("No external Auditor's Room access tokens issued yet."));
-      _renderAuditorQaTable(audTokSlot, orgBase, qaRes.items || [], loadAuditorRoomLive);
-    } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }
-  }
+  const loadAuditorRoomLive = () => _loadAuditorTokensAndQa(audTokSlot, orgBase);
   slot.appendChild(cardBox(
     cardHeader("Live Token-Scoped Auditor's Room Portal & Q&A", "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A.", cellPill("LIVE · SHA-256 HASHED", "ok")),
     aErr,

@@ -469,11 +469,18 @@ function _renderOverviewChecklistAndObs(container) {
   }).catch(() => {});
 }
 
+function _openTofuProviderModal() {
+  const tofuSnippet = `terraform {\n  required_providers {\n    swirlcloud = { source = "registry.opentofu.org/swirl-cloud/swirlcloud", version = "~> 0.1" }\n  }\n}\nprovider "swirlcloud" {\n  endpoint = "${window.location ? window.location.origin : "https://console.example.eu"}/v1"\n  org      = "${state.org}"\n  project  = "${state.project}"\n}`;
+  openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", divBox(
+    callout("Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities.", "ok", "margin-bottom:8px"),
+    codeBox(tofuSnippet),
+  ), [btnSm("Copy HCL", () => copyText(tofuSnippet, "OpenTofu provider HCL"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
+}
+
 function _renderOverviewParityHub(container) {
   const capMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
   const liveReadyCnt = Object.values(capMap).filter((v) => v && v.available).length;
   const totalCapCnt = Object.keys(capMap).length || 17;
-  const tofuSnippet = `terraform {\n  required_providers {\n    swirlcloud = { source = "registry.opentofu.org/swirl-cloud/swirlcloud", version = "~> 0.1" }\n  }\n}\nprovider "swirlcloud" {\n  endpoint = "${window.location ? window.location.origin : "https://console.example.eu"}/v1"\n  org      = "${state.org}"\n  project  = "${state.project}"\n}`;
   const createKinds = [
     ["+ KVM VM", "vm", "btn btn-sm btn-primary"], ["+ Managed K8s (Kamaji)", "kubernetes", "btn btn-sm btn-primary"],
     ["+ PostgreSQL (CNPG)", "postgres"], ["+ MariaDB", "mariadb"], ["+ ClickHouse", "clickhouse"], ["+ Valkey", "valkey"],
@@ -491,12 +498,7 @@ function _renderOverviewParityHub(container) {
           renderView();
         } catch (e) { toast(String(e.message || e), "err"); }
       }),
-      btnSm("OpenTofu Provider HCL", () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", divBox(callout("Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities.", "ok", "margin-bottom:8px"),
-        codeBox(tofuSnippet),
-      ), [
-        btnSm("Copy HCL", () => copyText(tofuSnippet, "OpenTofu provider HCL"), "btn btn-sm btn-primary"),
-        btn(t("close"), closeModal),
-      ])),
+      btnSm("OpenTofu Provider HCL", _openTofuProviderModal),
     )),
     actionRow("flex-wrap:wrap;gap:8px",
       ...createKinds.map(([label, kind, cls]) => btnSm(label, () => openCreateView(kind), cls)),
@@ -802,6 +804,20 @@ function _buildLiveWorkloadsQuotaStrip(quotas) {
   }));
 }
 
+function _normalizeLiveWorkloadRows(wl) {
+  const deps = wl.deployments || [];
+  const stsList = wl.statefulSets || wl.statefulsets || [];
+  const dsList = wl.daemonSets || wl.daemonsets || [];
+  return {
+    deps, stsList, dsList,
+    rowsAll: [
+      ...deps.map((d) => ({ kind: "Deployment", namespace: d.namespace, name: d.name, ready: d.readyReplicas, desired: d.replicas, canRestart: d.canRestart, images: d.images || [] })),
+      ...stsList.map((s) => ({ kind: "StatefulSet", namespace: s.namespace, name: s.name, ready: s.readyReplicas, desired: s.replicas, canRestart: false, images: s.images || [] })),
+      ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.ready ?? d.numberReady ?? 0, desired: d.desired ?? d.desiredNumberScheduled ?? 0, canRestart: false, images: d.images || [] })),
+    ],
+  };
+}
+
 function _renderLiveWorkloadsCard(liveResSlot) {
   if (!(state.me && state.me.live_k8s)) return;
   liveResSlot.appendChild(cardMb(cardSub("Loading live Kubernetes workloads & namespace quotas…")));
@@ -811,21 +827,12 @@ function _renderLiveWorkloadsCard(liveResSlot) {
   ]).then(([wl, qt]) => {
     liveResSlot.textContent = "";
     if (!wl || !wl.available) return;
-    const deps = wl.deployments || [];
-    const stsList = wl.statefulSets || wl.statefulsets || [];
-    const dsList = wl.daemonSets || wl.daemonsets || [];
-    const rowsAll = [
-      ...deps.map((d) => ({ kind: "Deployment", namespace: d.namespace, name: d.name, ready: d.readyReplicas, desired: d.replicas, canRestart: d.canRestart, images: d.images || [] })),
-      ...stsList.map((s) => ({ kind: "StatefulSet", namespace: s.namespace, name: s.name, ready: s.readyReplicas, desired: s.replicas, canRestart: false, images: s.images || [] })),
-      ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.ready ?? d.numberReady ?? 0, desired: d.desired ?? d.desiredNumberScheduled ?? 0, canRestart: false, images: d.images || [] })),
-    ];
+    const { deps, stsList, dsList, rowsAll } = _normalizeLiveWorkloadRows(wl);
     const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
     const nsSel = selStyled("max-width:160px", optEl("", `All namespaces (${rowsAll.length})`), ...nsSet.map((n) => optEl(n, n)));
-    const qLive = searchInput("Search live workloads…", "max-width:220px");
-    const tblHost = divBox();
+    const [qLive, tblHost] = [searchInput("Search live workloads…", "max-width:220px"), divBox()];
     function paintLiveWorkloads() {
-      const nf = nsSel.value;
-      const ql = qLive.value.trim().toLowerCase();
+      const [nf, ql] = [nsSel.value, qLive.value.trim().toLowerCase()];
       const vis = rowsAll.filter((r) => (!nf || r.namespace === nf) && (!ql || `${r.namespace} ${r.kind} ${r.name}`.toLowerCase().includes(ql)));
       tblHost.textContent = "";
       tblHost.appendChild(vis.length ? buildTable(["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"], vis.slice(0, 60).map(_buildLiveWorkloadRow)) : cardSub("No live workloads match the filter."));
@@ -833,7 +840,6 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     nsSel.addEventListener("change", paintLiveWorkloads);
     qLive.addEventListener("input", paintLiveWorkloads);
     paintLiveWorkloads();
-
     liveResSlot.appendChild(cardMb(cardHeader(
       `Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`,
       "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.",

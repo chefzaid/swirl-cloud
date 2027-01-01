@@ -1304,12 +1304,25 @@ async function _loadAiRagDocuments(ragWbDocsSlot) {
   } catch (_e) { ragWbDocsSlot.textContent = ""; }
 }
 
+async function _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut) {
+  if (!ragWbQueryIn.value.trim()) { toast("Enter a RAG question first", "warn"); return; }
+  ragWbOut.textContent = "Retrieving chunks & synthesizing sovereign answer...";
+  try {
+    const r = await apiRequest("POST", `${scopeBase()}/rag/query`, { question: ragWbQueryIn.value.trim(), top_k: 3, model: pgModelSel.value });
+    ragWbOut.textContent = "";
+    if (r.answer) ragWbOut.appendChild(callout(r.answer, "ok"));
+    const matches = r.matches || [];
+    ragWbOut.appendChild(matches.length
+      ? buildTable(["Document", "Score", "Excerpt"], matches.map((m) => [m.title, String(m.score), m.content.slice(0, 140)]))
+      : callout("No documents indexed in this project yet."));
+  } catch (err) { ragWbOut.textContent = ""; ragWbOut.appendChild(renderActionableError(err)); }
+}
+
 function _renderAiRagWorkbench(slot, pgModelSel) {
   const ragWbTitleIn = textInput("Document title (e.g. Sovereign Runbook)");
   const ragWbContentIn = textArea("Paste confidential EU document text to chunk & embed locally...", { rows: "2" });
   const ragWbQueryIn = textInput("Ask a question grounded in this project's indexed documents...");
-  const ragWbOut = divStyled("margin-top:8px");
-  const ragWbDocsSlot = divStyled("margin-top:10px");
+  const [ragWbOut, ragWbDocsSlot] = [divStyled("margin-top:8px"), divStyled("margin-top:10px")];
   const loadRagDocs = () => _loadAiRagDocuments(ragWbDocsSlot);
   slot.appendChild(cardMt(
     cardHeader("Sovereign RAG Workbench (Zero-Egress Vector Retrieval)", null, cellPill("Project-Scoped · Auditable", "ok")),
@@ -1326,19 +1339,7 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
     })),
     ragWbDocsSlot,
     fieldStyled("margin-top:10px", "RAG Question", ragWbQueryIn),
-    el("div", { class: "btn-row" }, btnSm("Query & Synthesize", async () => {
-      if (!ragWbQueryIn.value.trim()) { toast("Enter a RAG question first", "warn"); return; }
-      ragWbOut.textContent = "Retrieving chunks & synthesizing sovereign answer...";
-      try {
-        const r = await apiRequest("POST", `${scopeBase()}/rag/query`, { question: ragWbQueryIn.value.trim(), top_k: 3, model: pgModelSel.value });
-        ragWbOut.textContent = "";
-        if (r.answer) ragWbOut.appendChild(callout(r.answer, "ok"));
-        const matches = r.matches || [];
-        ragWbOut.appendChild(matches.length
-          ? buildTable(["Document", "Score", "Excerpt"], matches.map((m) => [m.title, String(m.score), m.content.slice(0, 140)]))
-          : callout("No documents indexed in this project yet."));
-      } catch (err) { ragWbOut.textContent = ""; ragWbOut.appendChild(renderActionableError(err)); }
-    }, "btn btn-sm btn-primary")),
+    el("div", { class: "btn-row" }, btnSm("Query & Synthesize", () => _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut), "btn btn-sm btn-primary")),
     ragWbOut,
   ));
   loadRagDocs();
@@ -1632,16 +1633,18 @@ async function _exportComplianceConnector(tgt) {
   } catch (e) { toast(e.message, "err"); }
 }
 
+async function _exportComplianceOscal() {
+  try {
+    const pack = await apiGet("/compliance/oscal");
+    downloadFile("swirl-cloud-oscal-1.2.3.json", JSON.stringify(pack, null, 2), "application/json");
+    toast(`Exported NIST OSCAL 1.2.3 Catalog + SSP + Results (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function renderCompliance(container) {
   container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", [
     btnSm("Live Audit Pack (SHA-256)", openLiveAuditPackModal, "btn btn-primary btn-sm"),
-    btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", async () => {
-      try {
-        const pack = await apiGet("/compliance/oscal");
-        downloadFile("swirl-cloud-oscal-1.2.3.json", JSON.stringify(pack, null, 2), "application/json");
-        toast(`Exported NIST OSCAL 1.2.3 Catalog + SSP + Results (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
-      } catch (e) { toast(e.message, "err"); }
-    }),
+    btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", _exportComplianceOscal),
     btnSm("Vanta JSON", () => _exportComplianceConnector("vanta")),
     btnSm("Drata JSON", () => _exportComplianceConnector("drata")),
     btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
@@ -1659,13 +1662,9 @@ async function renderCompliance(container) {
     const [liveFw, liveCtrls, liveChks] = [(live && live.frameworks) || {}, (live && live.controls) || {}, (live && live.checks) || {}];
     slot.textContent = "";
     slot.appendChild(cardStyled("padding:12px 16px;margin-bottom:14px", toolbarRow("margin-bottom:0",
-        checkRowBox("",
-          cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"),
-          liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null,
-        ),
-        pageActions(subSpan(`${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks`), btnSm("Refresh Live Scores", renderView)),
-      ),
-    ));
+      checkRowBox("", cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"), liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null),
+      pageActions(subSpan(`${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks`), btnSm("Refresh Live Scores", renderView)),
+    )));
     _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw);
     _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture);
     _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk, liveCtrls, liveChks });

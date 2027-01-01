@@ -400,41 +400,27 @@ function meter(used, limit) {
   return el("div", { class: "meter" }, el("div", { class: `meter-fill ${cls}`, style: `width:${pct}%` }));
 }
 
+function _appendActionableErrorHint(actions, err, lower, contextPayload) {
+  if (lower.includes("dual approval") || lower.includes("approval")) {
+    if (contextPayload) {
+      actions.appendChild(btnSm(t("submitApprovalBtn"), async () => {
+        try { await apiRequest("POST", `${scopeBase()}/approvals`, contextPayload); toast("Submitted to Approval Inbox", "ok"); navigate("approvals"); }
+        catch (e2) { toast(e2.message, "err"); }
+      }, "btn btn-sm btn-primary"));
+    }
+    return t("errApprovalHint");
+  }
+  if (lower.includes("quota") || lower.includes("ceiling")) { actions.appendChild(btnSm(t("openQuotasBtn"), () => navigate("finops"))); return t("errQuotaHint"); }
+  if (lower.includes("freeze")) { actions.appendChild(btnSm(t("openFreezesBtn"), () => navigate("approvals"))); return t("errFreezeHint"); }
+  if (err.status === 403 || err.status === 401) { actions.appendChild(btnSm(t("navKeys"), () => navigate("keys"))); return t("errAuthHint"); }
+  return "";
+}
+
 function renderActionableError(err, contextPayload) {
   const msg = String(err.message || err);
-  const lower = msg.toLowerCase();
-  const box = el("div", { class: "callout err" },
-    el("div", { class: "callout-title", text: t("errBlockedTitle") }),
-    el("div", { text: msg }),
-  );
-  let hint = "";
+  const box = el("div", { class: "callout err" }, el("div", { class: "callout-title", text: t("errBlockedTitle") }), el("div", { text: msg }));
   const actions = actionRow("margin-top:8px");
-  if (lower.includes("dual approval") || lower.includes("approval")) {
-    hint = t("errApprovalHint");
-    if (contextPayload) {
-      actions.appendChild(el("button", {
-        class: "btn btn-sm btn-primary",
-        type: "button",
-        text: t("submitApprovalBtn"),
-        onclick: async () => {
-          try {
-            await apiRequest("POST", `${scopeBase()}/approvals`, contextPayload);
-            toast("Submitted to Approval Inbox", "ok");
-            navigate("approvals");
-          } catch (e2) { toast(e2.message, "err"); }
-        },
-      }));
-    }
-  } else if (lower.includes("quota") || lower.includes("ceiling")) {
-    hint = t("errQuotaHint");
-    actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("openQuotasBtn"), onclick: () => navigate("finops") }));
-  } else if (lower.includes("freeze")) {
-    hint = t("errFreezeHint");
-    actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("openFreezesBtn"), onclick: () => navigate("approvals") }));
-  } else if (err.status === 403 || err.status === 401) {
-    hint = t("errAuthHint");
-    actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("navKeys"), onclick: () => navigate("keys") }));
-  }
+  const hint = _appendActionableErrorHint(actions, err, msg.toLowerCase(), contextPayload);
   if (hint) box.appendChild(el("div", { class: "field-hint", style: "margin-top:4px", text: hint }));
   if (actions.childNodes.length) box.appendChild(actions);
   return box;
