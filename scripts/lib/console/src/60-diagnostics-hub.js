@@ -1110,7 +1110,7 @@ function _renderDeploymentErrorsBody(holder, res) {
   holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => {
     const pillCls = s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted");
     return [
-      el("span", { class: `pill ${pillCls}`, text: String(s.severity || "").toUpperCase() }),
+      cellPill(String(s.severity || "").toUpperCase(), pillCls),
       cellMono(`${s.count}×`, true),
       cellMonoSm(String((s.affectedPods || []).length)),
       divBox(monoDiv(s.signature, "font-size:12px;word-break:break-word"),
@@ -1352,7 +1352,7 @@ function _renderConsoleStatusMatrices(holder, hm, bk) {
       cardSub(`Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)`, "font-weight:600;margin-bottom:6px"),
       buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
         cellStrong(c.name),
-        el("span", { class: `pill ${c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))}`, text: c.status }),
+        cellPill(c.status, c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))),
         cellMonoMd(c.detail || "—"),
       ])),
     ));
@@ -1408,7 +1408,7 @@ function _renderRouteTraceHttpsGradeSlot(host) {
       }
       const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
       secSlot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px",
-        el("span", { class: `pill ${gCls}`, text: `Security Grade: ${chk.grade}` }),
+        cellPill(`Security Grade: ${chk.grade}`, gCls),
         cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`),
       ));
       secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
@@ -1506,7 +1506,7 @@ function _renderTriageFindingsSection(holder, tr) {
     }
     const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
     return [
-      el("span", { class: `pill ${sevCls}`, text: f.severity }),
+      cellPill(f.severity, sevCls),
       cellPill(f.category, "muted"),
       cellMonoMd(f.target, true),
       divBox(cellStrong(f.title), cardSub(f.detail)),

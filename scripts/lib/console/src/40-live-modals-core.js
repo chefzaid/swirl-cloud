@@ -500,7 +500,7 @@ function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
   const stCls = r.state === "complete" ? "pill-ok" : (r.state === "degraded" ? "pill-err" : (r.state === "scaled-to-zero" ? "pill-muted" : "pill-info"));
   const pct = r.replicas > 0 ? Math.min(100, Math.round((r.readyReplicas / r.replicas) * 100)) : 100;
   bodySlot.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;margin-bottom:10px",
-    el("span", { class: `pill ${stCls}`, text: `Rollout: ${(r.state || "unknown").toUpperCase()}` }),
+    cellPill(`Rollout: ${(r.state || "unknown").toUpperCase()}`, stCls),
     el("span", { class: "mono card-sub", text: `Gen ${r.observedGeneration}/${r.generation} · Checked ${formatDate(r.checkedAt)}` }),
   ));
   bodySlot.appendChild(divStyled("height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px",
@@ -774,7 +774,7 @@ function openTerminationReasonsModal() {
   openTableAuditModal("Container Termination & Exit-Code Forensics", "Scanning live container termination exit codes and active Waiting/CrashLoop states…", "/v1/live/workloads/termination-reasons", "workloads-termination-reasons", "findings", ["Namespace / Pod", "Container", "Reason / Code", "Restarts", "Remediation Hint"], (sm) => [kpiCard("Findings", String(sm.findingsTotal || 0), `${sm.distinctExitCodes || 0} distinct exit code(s)`), kpiCard("OOMKills (137)", String(sm.oomKills || 0), sm.oomKills ? "Inspect memory limits" : "Zero OOMKills"), kpiCard("Active Waiting Errors", String(sm.activeWaitingErrors || 0), "CrashLoop / ImagePull / ConfigErr")], (f) => [
       cellMonoSm(`${f.namespace}/${f.pod}`, true),
       cellMonoSm(f.container),
-      el("span", { class: `pill ${f.state === "waiting" || f.exitCode === 137 ? "pill-err" : "pill-warn"}`, text: `${f.reason}${f.exitCode != null ? ` (${f.exitCode})` : ""}` }),
+      cellPill(`${f.reason}${f.exitCode != null ? ` (${f.exitCode})` : ""}`, f.state === "waiting" || f.exitCode === 137 ? "pill-err" : "pill-warn"),
       String(f.restartCount),
       spanText(f.hint, "font-size:12px"),
   ], "Clean fleet! Zero container crash terminations or Waiting errors detected.", "ok", 50);
@@ -940,7 +940,7 @@ function openPromAlertsStateModal() {
 function openRoutingErrorsModal() {
   openTableAuditModal("6h Traefik Edge HTTP 4xx / 5xx Error Forensics", "Querying 6h Traefik HTTP 4xx/5xx error distribution per backend service…", "/v1/live/routing/errors", "routing-errors", "errors", ["Traefik Service", "HTTP Code", "6h Count", "Error Share %"], (sm) => [kpiCard("6h 5xx Errors", String(sm.total5xx6h || 0), `${sm.servicesWith5xx || 0} service(s) affected`), kpiCard("6h 4xx Errors", String(sm.total4xx6h || 0), `${sm.bucketsCount || 0} (service, code) buckets`)], (r) => [
       cellMonoSm(r.service, true),
-      el("span", { class: `pill ${r.severity === "critical" ? "pill-err" : "pill-warn"} mono`, text: r.code }),
+      cellPill(r.code, r.severity === "critical" ? "pill-err" : "pill-warn", true),
       String(r.count6h),
       `${r.errorSharePct}%`,
   ], "Zero HTTP 4xx/5xx errors observed across Traefik backends in the last 6 hours.", "ok", 50);
@@ -1599,7 +1599,7 @@ function openPdbSafetyModal() {
 function openStorageAttachmentsModal() {
   openTableAuditModal("Longhorn Volume Attachments & Backup Freshness", "Auditing Longhorn volume attachment states, robustness, and backup freshness…", "/v1/live/storage/attachments", "storage-attachments", "volumes", ["Namespace / PVC", "State / Robustness", "Actual / Size", "Last Backup"], (sm) => [kpiCard("Attached / Detached", `${sm.attachedCount || 0} / ${sm.detachedCount || 0}`, `of ${sm.volumesTotal || 0} volumes`), kpiCard("Degraded / No Backup", `${sm.degradedCount || 0} / ${sm.withoutBackupCount || 0}`, "Replica & backup posture")], (v) => [
       cellMonoSm(`${v.namespace || "-"}/${v.pvc || v.name}`, true),
-      el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-warn"}`, text: `${v.state} · ${v.robustness}` }),
+      cellPill(`${v.state} · ${v.robustness}`, v.robustness === "healthy" ? "pill-ok" : "pill-warn"),
       `${v.actualGiB} / ${v.sizeGiB} GiB`,
       cellMonoSm(v.lastBackupAt || "never"),
   ], "No Longhorn volumes reported.", "info", 40);

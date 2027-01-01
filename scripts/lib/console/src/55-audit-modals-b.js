@@ -377,7 +377,7 @@ function openPodVolumeTypesInventoryModal() {
   openTableAuditModal("Cluster-Wide Running Pod Volume Types Inventory", "Aggregating every mounted volume source type across Running pods…", "/v1/live/security/pod-volume-types-inventory", "pod-volume-types-inventory", "volumeTypes", ["Volume Type", "Mounts", "Share %"], (sm) => [kpiCard("Total Volumes Mounted", String(sm.totalVolumesMounted ?? 0), `across ${sm.runningPodsScanned ?? 0} Running pods (${sm.distinctVolumeTypes ?? 0} types)`), kpiCard("PVC / hostPath Volumes", `${sm.pvcVolumes ?? 0} / ${sm.hostPathVolumes ?? 0}`, "Persistent claims vs node hostPath mounts")], (v) => [
       cellMono(v.volumeType, true),
       cellMono(v.count),
-      el("span", { class: `pill ${v.volumeType === "hostPath" ? "pill-warn" : "pill-info"}`, text: `${v.sharePct}%` }),
+      cellPill(`${v.sharePct}%`, v.volumeType === "hostPath" ? "pill-warn" : "pill-info"),
     ], "No mounted volumes found.");
 }
 
@@ -434,7 +434,7 @@ function openPvcCapacityUtilizationTopModal() {
       cellMono(p.pvc, true),
       cellMono(`${p.usedGiB} GiB`),
       cellMono(`${p.capacityGiB} GiB`),
-      el("span", { class: `pill ${p.usedPct >= 80 ? "pill-danger" : p.usedPct >= 65 ? "pill-warn" : "pill-ok"}`, text: `${p.usedPct}%` }),
+      cellPill(`${p.usedPct}%`, p.usedPct >= 80 ? "pill-danger" : p.usedPct >= 65 ? "pill-warn" : "pill-ok"),
     ], "No kubelet PVC volume stats reported.");
 }
 
@@ -496,7 +496,7 @@ function openHostFilesystemSpacePressureTopModal() {
       cellMono(m.fstype),
       cellMono(`${m.sizeGiB} GiB`),
       cellMono(`${m.freeGiB} GiB`),
-      el("span", { class: `pill ${m.usedPct >= 80 ? "pill-danger" : m.usedPct >= 65 ? "pill-warn" : "pill-ok"}`, text: `${m.usedPct}%` }),
+      cellPill(`${m.usedPct}%`, m.usedPct >= 80 ? "pill-danger" : m.usedPct >= 65 ? "pill-warn" : "pill-ok"),
     ], "No physical host mounts reported.");
 }
 
@@ -522,7 +522,7 @@ function openIngressPathTypesAuditModal() {
   openTableAuditModal("Ingress HTTP Rule pathType Hygiene Distribution", "Auditing Prefix vs Exact vs ImplementationSpecific path rules across all Ingresses…", "/v1/live/network/ingress-path-types-audit", "ingress-path-types-audit", "pathTypes", ["pathType", "Rules Count", "Share %"], (sm) => [kpiCard("Explicit pathType %", `${sm.explicitPathTypePct ?? 100}%`, `${sm.prefixPathsCount ?? 0} Prefix · ${sm.exactPathsCount ?? 0} Exact`), kpiCard("ImplementationSpecific", String(sm.implementationSpecificCount ?? 0), `${sm.totalIngressPaths ?? 0} total HTTP path rules`)], (p) => [
       cellMono(p.pathType, true),
       cellMono(p.count),
-      el("span", { class: `pill ${p.pathType === "ImplementationSpecific" ? "pill-warn" : "pill-ok"}`, text: `${p.sharePct}%` }),
+      cellPill(`${p.sharePct}%`, p.pathType === "ImplementationSpecific" ? "pill-warn" : "pill-ok"),
     ], "No Ingress HTTP paths found.");
 }
 
@@ -567,7 +567,7 @@ function openPvcInodeUtilizationTopModal() {
       cellMono(p.pvc, true),
       cellMono(p.inodesUsed),
       cellMono(p.inodesTotal),
-      el("span", { class: `pill ${p.usedPct >= 70 ? "pill-danger" : p.usedPct >= 40 ? "pill-warn" : "pill-ok"}`, text: `${p.usedPct}%` }),
+      cellPill(`${p.usedPct}%`, p.usedPct >= 70 ? "pill-danger" : p.usedPct >= 40 ? "pill-warn" : "pill-ok"),
     ], "No PVC inode metrics reported.");
 }
 
@@ -843,7 +843,7 @@ function openPromTsdbRetentionWatchModal() {
 function openHostCpuPerCoreBalanceModal() {
   openTableAuditModal("Bare-Metal Per-CPU-Core 5m Utilization & Hot-Core Skew", "Querying per-logical-core 5m CPU busy % across all host CPU threads…", "/v1/live/host/cpu-per-core-balance", "host-cpu-per-core-balance", "cores", ["CPU Thread", "5m Busy %"], (sm) => [kpiCard("Avg / Hottest Core", `${sm.avgBusyPct ?? 0}% / ${sm.hottestCorePct ?? 0}%`, `${sm.coresSampled ?? 0} logical cores`), kpiCard("Core Imbalance Skew", `${sm.coreSkewPct ?? 0}%`, sm.healthy ? "Balanced multi-core scheduling" : "Hot-core bottleneck detected!")], (c) => [
       cellMono(c.cpu, true),
-      el("span", { class: `pill ${c.busyPct >= 85 ? "pill-danger" : c.busyPct >= 65 ? "pill-warn" : "pill-ok"}`, text: `${c.busyPct}%` }),
+      cellPill(`${c.busyPct}%`, c.busyPct >= 85 ? "pill-danger" : c.busyPct >= 65 ? "pill-warn" : "pill-ok"),
     ], "No per-core CPU telemetry reported.");
 }
 
@@ -974,7 +974,7 @@ function openPromTargetsByNamespaceModal() {
       cellMono(n.namespace, true),
       cellPill(n.targetsUp, "ok"),
       cellMono(n.targetsTotal),
-      el("span", { class: `pill ${n.availabilityPct < 100 ? "pill-danger" : "pill-ok"}`, text: `${n.availabilityPct}%` }),
+      cellPill(`${n.availabilityPct}%`, n.availabilityPct < 100 ? "pill-danger" : "pill-ok"),
     ], "No Prometheus target namespace metrics reported.");
 }
 

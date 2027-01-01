@@ -357,7 +357,7 @@ function _renderDatastoresLoggingCard(slot, logTel) {
   const es = logTel.elasticsearch || {};
   const fb = logTel.fluentbit || {};
   const esTone = es.color === "green" ? "pill-ok" : (es.color === "yellow" ? "pill-warn" : "pill-err");
-  slot.appendChild(cardMb(cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, pageActions(el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }), cellPill(`Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}`, (fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "ok" : "warn"))), kpiGridStyled("margin-bottom:10px",
+  slot.appendChild(cardMb(cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, pageActions(cellPill(`ES ${(es.color || "unknown").toUpperCase()}`, esTone), cellPill(`Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}`, (fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "ok" : "warn"))), kpiGridStyled("margin-bottom:10px",
     kpiCard("Indexed Documents", (es.totalDocs || 0).toLocaleString(), `${es.indexingDocsPerSec || 0} docs/s live indexing`),
     kpiCard("ES JVM Heap", es.jvmHeapPct != null ? `${es.jvmHeapPct}%` : "—", es.jvmHeapUsedMiB != null ? `${es.jvmHeapUsedMiB} / ${es.jvmHeapMaxMiB} MiB` : "JVM heap pool"),
     kpiCard("ES Data Volume", es.dataUsedPct != null ? `${es.dataUsedPct}%` : "—", es.dataUsedGiB != null ? `${es.dataUsedGiB} / ${es.dataSizeGiB} GiB (${es.dataAvailGiB} free)` : "Data filesystem"),
@@ -571,7 +571,7 @@ function _renderPipelinesDoraCard(slot, doraRes) {
   const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
   slot.appendChild(cardMb(
     cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(
-      el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }),
+      cellPill(`Overall DORA Tier: ${doraRes.overallTier || "—"}`, tierPill(doraRes.overallTier)),
       btnSm("Release Tags", _openPipelinesReleasesModal),
       btnSm("CI Failure Forensics", _openPipelinesFailuresModal),
       btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")),
@@ -985,7 +985,7 @@ function _renderBackupsLonghornHealth(slot) {
       `Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`,
       `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`,
       pageActions(
-        el("span", { class: `pill ${statusCls}`, text: statusText }),
+        cellPill(statusText, statusCls),
         btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"),
         btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
         btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))),
@@ -1209,7 +1209,7 @@ async function _openLiveDrainReadinessModal() {
     ));
     holder.appendChild(buildTable(["#", "Maintenance Step", "Status", "Detail"], (dr.checklist || []).map((st) => [
       String(st.step), cellStrong(st.action),
-      el("span", { class: `pill ${st.status === "pass" ? "pill-ok" : (st.status === "fail" ? "pill-err" : (st.status === "warn" ? "pill-warn" : "pill-muted"))}`, text: st.status }),
+      cellPill(st.status, st.status === "pass" ? "pill-ok" : (st.status === "fail" ? "pill-err" : (st.status === "warn" ? "pill-warn" : "pill-muted"))),
       st.detail || "—",
     ])));
     if ((dr.pdbBlockers || []).length) {
@@ -1475,7 +1475,7 @@ function _renderNodesCapacityAndForecastCards(slot, capRes) {
   if (capRes && capRes.available && capRes.totals) {
     const ct = capRes.totals;
     const pillCls = ct.headroomStatus === "healthy" ? "pill-ok" : (ct.headroomStatus === "watch" ? "pill-warn" : "pill-err");
-    slot.appendChild(cardBox(cardHeader("Live Server Capacity & Resource Headroom Budget", "Kubernetes allocatable node capacity vs active pod requests across all namespaces (70% watch / 85% tight).", el("span", { class: `pill ${pillCls}`, text: `Headroom: ${ct.headroomStatus}` })), kpiRow(
+    slot.appendChild(cardBox(cardHeader("Live Server Capacity & Resource Headroom Budget", "Kubernetes allocatable node capacity vs active pod requests across all namespaces (70% watch / 85% tight).", cellPill(`Headroom: ${ct.headroomStatus}`, pillCls)), kpiRow(
       kpiCard("CPU Requested", `${ct.requestedCpuCores} / ${ct.allocatableCpuCores} cores`, `${ct.cpuRequestPct}% of allocatable`),
       kpiCard("Memory Requested", `${ct.requestedMemoryGiB} / ${ct.allocatableMemoryGiB} GiB`, `${ct.memoryRequestPct}% of allocatable`),
       kpiCard("Active Pod Slots", `${ct.activePods} / ${ct.allocatablePods}`, `${ct.podUsagePct}% of node cap`),

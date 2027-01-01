@@ -734,7 +734,9 @@ function cellMonoSm(text, strong = false) {
 }
 
 function cellPill(text, tone = "info", mono = false) {
-  return el("span", { class: `pill pill-${tone}${mono ? " mono" : ""}`, text: String(text ?? "") });
+  const tn = String(tone || "info");
+  const cls = tn.startsWith("pill-") ? tn : `pill-${tn}`;
+  return el("span", { class: `pill ${cls}${mono ? " mono" : ""}`, text: String(text ?? "") });
 }
 
 function btn(text, onclick, cls = "btn") {

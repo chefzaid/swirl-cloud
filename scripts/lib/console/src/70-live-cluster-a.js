@@ -101,7 +101,7 @@ function _renderApps360EnvMatrix(slot, envMat) {
       return [
         cellMono(f.family, true), _renderApps360EnvCell(e.int), _renderApps360EnvCell(e.uat), _renderApps360EnvCell(e.prod), _renderApps360EnvCell(e.corp),
         divStyled("display:flex;flex-direction:column;gap:4px",
-          el("span", { class: `pill ${pillCls}`, text: parityLbl }),
+          cellPill(parityLbl, pillCls),
           ...(f.driftReasons || []).slice(0, 2).map((r) => monoSpan(r, "font-size:11px;color:var(--muted)")),
         ),
       ];
@@ -122,10 +122,7 @@ function _buildAppTrafficBadge(a, appTrf) {
     }
   }
   if (!matched) return null;
-  return el("span", {
-    class: `pill ${err5 > 0 ? "pill-err" : "pill-muted"} mono`,
-    text: `${rpsSum.toFixed(2)}/s${p95Max != null ? ` · P95 ${Math.round(p95Max)}ms` : ""}${err5 > 0 ? ` · ${err5}×5xx` : ""}`,
-  });
+  return cellPill(`${rpsSum.toFixed(2)}/s${p95Max != null ? ` · P95 ${Math.round(p95Max)}ms` : ""}${err5 > 0 ? ` · ${err5}×5xx` : ""}`, err5 > 0 ? "pill-err" : "pill-muted", true);
 }
 
 function _buildApp360CardActions(a) {
@@ -314,7 +311,7 @@ function _openWorkloadsRolloutsAuditModal() {
       divBox(cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(w.kind)),
       cellMono(`${w.desired} / ${w.updated} / ${w.ready}`),
       cellMono(`obs ${w.observedGeneration} / gen ${w.generation}`),
-      el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
+      cellPill(w.state, w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))),
       w.reason || "—",
     ])));
   });
@@ -377,7 +374,7 @@ function _renderWorkloadsThrottlingCard(slot, thrRes) {
         cellPillMono(x.namespace), divBox(cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
         cellPill(`${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)`, x.cpuThrottlePct >= 25 ? "err" : (x.cpuThrottlePct >= 10 ? "warn" : "ok"), true),
         cellPill(x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)`, x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "warn" : "muted"), true),
-        el("span", { class: `pill ${sCls}`, text: x.severity }),
+        cellPill(x.severity, sCls),
         btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
       ];
     })),
@@ -408,8 +405,8 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
         const cause = x.waitingReason || x.lastTerminatedReason || "Restarted";
         return [
           cellPillMono(x.namespace), divBox(cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
-          el("span", { class: `pill ${pillCls} mono`, text: String(x.restarts) }),
-          el("span", { class: `pill ${pillCls} mono`, text: x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause }),
+          cellPill(String(x.restarts), pillCls, true),
+          cellPill(x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause, pillCls, true),
           formatDate(x.lastFinishedAt),
           pageActions(btnSm("Logs", () => openLivePodLogsModal(pRef)), btnSm("Charts", () => openLivePodDetailModal(pRef))),
         ];
@@ -650,7 +647,7 @@ function _renderRecentJobsTableCard(slot, rJobs, allPods) {
       j.namespace,
       cellMono(j.name, true),
       cellMono(j.cronJob || "standalone"),
-      el("span", { class: `pill ${stCls}`, text: j.status }),
+      cellPill(j.status, stCls),
       formatDate(j.startTime),
       formatDate(j.completionTime),
       jobPod
@@ -669,7 +666,7 @@ function _buildCronJobRow(cj) {
     cellMono(cj.name, true),
     el("code", { class: "mono", text: cj.schedule }),
     cellPill(cj.suspend ? "Suspended" : "Active", cj.suspend ? "warn" : "ok"),
-    divBox(el("span", { class: `pill ${stClass}`, text: stText }),
+    divBox(cellPill(stText, stClass),
       cj.lastScheduleTime ? el("span", { class: "card-sub", style: "margin-left:6px", text: formatDate(cj.lastScheduleTime) }) : null,
     ),
     cj.canTrigger ? btnSm("Run Now", async () => {
@@ -1252,7 +1249,7 @@ function _buildCertCountdownCell(c, certPill) {
   const barColor = c.days < 14 ? "var(--err)" : (c.days < 30 ? "var(--warn)" : "var(--ok)");
   return divStyled("min-width:130px",
     divStyled("display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px",
-      cellMono(`${c.days}d`, true), el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+      cellMono(`${c.days}d`, true), cellPill(c.status, certPill(c.status)),
     ),
     divStyled("height:5px;border-radius:3px;background:var(--border);overflow:hidden",
       divStyled(`height:100%;width:${pct}%;background:${barColor}`)),
@@ -1288,7 +1285,7 @@ function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
       c.node || "—",
       formatDate(c.expiresAt),
       `${c.daysRemaining}d`,
-      el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+      cellPill(c.status, certPill(c.status)),
     ]))) : null,
     httpsCerts.length ? el("details", { style: "margin-top:8px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
@@ -1297,7 +1294,7 @@ function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
         cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"),
         formatDate(c.expiresAt),
         `${c.daysRemaining}d`,
-        el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+        cellPill(c.status, certPill(c.status)),
       ]))),
     ) : null,
     k3sCerts.length ? el("details", { style: "margin-top:8px" },
@@ -1308,7 +1305,7 @@ function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
         c.isCa ? "CA" : "Leaf",
         formatDate(c.expiresAt),
         `${c.daysRemaining}d`,
-        el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+        cellPill(c.status, certPill(c.status)),
       ]))),
     ) : null,
   ];
@@ -1410,10 +1407,7 @@ function _renderRoutingServicesCard(slot, svcRes) {
       cellMono(s.name, true),
       cellMono(`${s.type} · ${s.clusterIP || "Headless"}`),
       cellMonoMd((s.ports || []).slice(0, 4).join(", ") || "—"),
-      el("span", {
-        class: `pill ${s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")}`,
-        text: !s.hasSelector ? "External / Headless" : (s.standbyOptional && s.readyEndpoints === 0 ? "Standby (0 on single-node)" : `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}`),
-      }),
+      cellPill(!s.hasSelector ? "External / Headless" : (s.standbyOptional && s.readyEndpoints === 0 ? "Standby (0 on single-node)" : `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}`), s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")),
     ])) : callout("Zero matching unhealthy Services — all Service backends have Ready Endpoints.", "ok"));
   }
   sNsSel.addEventListener("change", paintSvcs);
@@ -1552,7 +1546,7 @@ function _renderAlertsSloBudgetCard(slot) {
         x.rate1hPct != null ? `${x.rate1hPct}%` : "—",
         x.rate6hPct != null ? `${x.rate6hPct}%` : "—",
         cellMono(`${x.burnRate1h}x / ${x.burnRate6h}x`),
-        el("span", { class: `pill ${bCls}`, text: String(x.status || "").toUpperCase() }),
+        cellPill(String(x.status || "").toUpperCase(), bCls),
       ];
     })));
   }).catch(() => {});

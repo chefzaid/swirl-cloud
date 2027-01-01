@@ -940,7 +940,7 @@ function _renderResourcesSyncBar(container) {
   const syncMeta = el("span", { class: "card-sub", text: "Checking live reconciler…" });
   syncBar.appendChild(divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
     divStyled("display:flex;align-items:center;gap:8px;flex-wrap:wrap",
-      el("span", { class: `pill ${state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"}`, text: `Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}` }),
+      cellPill(`Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}`, state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"),
       cellPill(totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready"),
       syncMeta,
     ),
@@ -1036,7 +1036,7 @@ function _renderSnapshotsDrScorecard(slot, drRes) {
     kpiCard("Local CSI Snapshots", String(ds.csiSnapshotsTotal || 0), `${ds.pvcsTotal || 0} live Longhorn PVCs`),
   ));
   slot.appendChild(cardMb(cardHeader("Live Disaster Recovery & RPO Readiness Scorecard", `Last evaluated ${formatDate(drRes.checkedAt)} — live Longhorn off-site backups, weekly restore drill proof, cryptographic audit seal, and host backup timers.`, pageActions(
-    el("span", { class: `pill ${drTone}`, text: `DR Score ${drRes.drScore}/100` }),
+    cellPill(`DR Score ${drRes.drScore}/100`, drTone),
     btnSm("Export DR Proof CSV", () => downloadCsv(
       "swirl-dr-readiness-proof.csv",
       ["ControlID", "Control", "TargetSLA", "Observed", "Status", "Detail"],
@@ -1696,7 +1696,7 @@ function _openLimitHeadroomModal() {
         cellMonoMd(`${c.namespace}/${c.pod}`, true),
         cellMono(c.container),
         `${c.usedMiB} / ${c.limitMiB}`,
-        el("span", { class: `pill ${c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok")} mono`, text: `${c.memLimitPct}%` }),
+        cellPill(`${c.memLimitPct}%`, c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok"), true),
         c.band,
       ])));
     },

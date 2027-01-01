@@ -1671,10 +1671,7 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
     cSlot.appendChild(buildTable(["Vault Path (Metadata Only)", "Version", "Last Rotated", "Age", "Status"], rows.map((s) => [
       cellMono(s.path), s.version != null ? `v${s.version}` : "—", s.lastRotatedIso ? formatDate(s.lastRotatedIso) : "—",
       s.ageDays != null ? `${s.ageDays}d` : "—",
-      el("span", {
-        class: `pill ${s.status === "fresh" ? "pill-ok" : (s.status === "aging" ? "pill-warn" : "pill-err")}`,
-        text: s.status === "fresh" ? "Fresh (<90d)" : (s.status === "aging" ? "Aging (90-300d)" : "Rotation Due"),
-      }),
+      cellPill(s.status === "fresh" ? "Fresh (<90d)" : (s.status === "aging" ? "Aging (90-300d)" : "Rotation Due"), s.status === "fresh" ? "pill-ok" : (s.status === "aging" ? "pill-warn" : "pill-err")),
     ])));
   }
   cSearch.addEventListener("input", paintCreds);
@@ -1985,7 +1982,7 @@ function _renderDevTabApiExplorer(container) {
       tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 150).map((e) => {
         const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
         return [
-          el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
+          cellPill(e.method, mPill(e.method), true),
           cellMonoMd(e.path, true),
           spanText(e.summary, "font-size:12.5px"),
           pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => _openDevApiTryGetModal(e.path), "btn btn-sm btn-primary") : null),

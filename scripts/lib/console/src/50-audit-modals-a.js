@@ -1260,7 +1260,7 @@ function openContainerProbesDetailModal() {
   openTableAuditModal("Container Probe Handler Mix & Aggressive Intervals", "Classifying health probes by httpGet, tcpSocket, exec & grpc and periodSeconds <= 5…", "/v1/live/workloads/container-probes-detail", "container-probes-detail", "probes", ["Namespace / Pod / Container", "Probe", "Handler", "Period / Tmo"], (sm) => [kpiCard("HTTP / TCP / Exec / gRPC", `${sm.httpGetCount || 0} / ${sm.tcpSocketCount || 0} / ${sm.execForkProbesCount || 0} / ${sm.grpcCount || 0}`, `${sm.probesTotal || 0} probes total`), kpiCard("Aggressive (<=5s) Probes", String(sm.aggressivePeriodLe5sCount || 0), "High-frequency probe overhead")], (p) => [
       cellMonoSm(`${p.namespace}/${p.pod}:${p.container}`, true),
       p.probe,
-      el("span", { class: `pill ${p.handler === "exec" ? "pill-warn" : "pill-info"} mono`, text: p.handler }),
+      cellPill(p.handler, p.handler === "exec" ? "pill-warn" : "pill-info", true),
       `${p.periodSec}s / ${p.timeoutSec}s`,
     ], "Zero exec-fork or aggressive <=5s probes detected.", "ok");
 }
