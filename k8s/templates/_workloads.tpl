@@ -97,3 +97,18 @@ rules:
               port:
                 number: {{ .port }}
 {{- end -}}
+
+{{- /* Standard cross-namespace Traefik NetworkPolicy ingress rule for a single TCP port.
+Pass the numeric target port (e.g. `8080`). */ -}}
+{{- define "swirl-cloud.traefik-ingress-rule" -}}
+- from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: infra
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+  ports:
+    - protocol: TCP
+      port: {{ . }}
+{{- end -}}

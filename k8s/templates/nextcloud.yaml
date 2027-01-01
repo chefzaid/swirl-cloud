@@ -222,16 +222,7 @@ spec:
     - Ingress
     - Egress
   ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: infra
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: traefik
-      ports:
-        - protocol: TCP
-          port: 8080
+    {{- include "swirl-cloud.traefik-ingress-rule" 8080 | nindent 4 }}
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     - to:
