@@ -415,21 +415,28 @@ function _renderDatastoresPvcInodesCard(slot) {
   }).catch(() => {});
 }
 
+function _buildDatastoresPgKafkaGrid(pgDbs, kfGroups, kfTopics, sm) {
+  return el("div", { class: "grid-2", style: "margin-bottom:14px" },
+    cardBox(
+      cardHeader(`PostgreSQL Live Databases (${pgDbs.length})`, `Pool: ${sm.postgresConnections || 0}/${sm.postgresMaxConnections || "?"} (${sm.postgresConnPct ?? "—"}%) · Cache Hit: ${sm.postgresCacheHitPct != null ? `${sm.postgresCacheHitPct}%` : "—"} · ${sm.postgresTxPerSec != null ? `${sm.postgresTxPerSec} tx/s` : "—"} · Deadlocks: ${sm.postgresDeadlocks ?? 0}`),
+      pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [cellMono(d.database, true), `${d.sizeMiB} MiB`, String(d.activeConnections)])) : cardSub("No PostgreSQL metrics reported."),
+    ),
+    cardBox(
+      cardHeader(`Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})`),
+      kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [cellMono(g.group), cellPill(String(g.lag), g.lag > 100 ? "warn" : "ok")])) : cardSub("No active Kafka consumer groups reported."),
+      kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [cellMono(tp.topic), String(tp.partitions)]))) : null,
+    ),
+  );
+}
+
 async function renderLiveTabDatastores(slot, ctx) {
   const [ds, logTel] = await Promise.all([
     apiGetLive("/v1/live/datastores", { summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} }),
     apiGetLive("/v1/live/observability/logging", { elasticsearch: {}, fluentbit: {} }),
   ]);
-  if (!ds.available) {
-    slot.appendChild(cardBox(callout(ds.reason || "Live Prometheus datastore telemetry unavailable.")));
-    return;
-  }
+  if (!ds.available) { slot.appendChild(cardBox(callout(ds.reason || "Live Prometheus datastore telemetry unavailable."))); return; }
   const sm = ds.summary || {};
   const svcs = ds.services || [];
-  const pgDbs = (ds.postgres && ds.postgres.databases) || [];
-  const kfGroups = (ds.kafka && ds.kafka.consumerGroups) || [];
-  const kfTopics = (ds.kafka && ds.kafka.topicList) || [];
-  const lhVols = (ds.longhorn && ds.longhorn.volumes) || [];
   slot.appendChild(kpiRow(kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
     kpiCard("PostgreSQL Fleet", `${sm.postgresDatabases || 0} DBs`, `${sm.postgresTotalMiB || 0} MiB · ${sm.postgresConnections || 0} conns`),
     kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
@@ -437,35 +444,14 @@ async function renderLiveTabDatastores(slot, ctx) {
   ));
   _renderDatastoresLoggingCard(slot, logTel);
   slot.appendChild(cardMb(cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(
-    btnSm("Backup Policies", openLonghornRecurringJobsModal),
-    btnSm("Pod Mounts Audit", openPodVolumeMountsModal),
-    btnSm("StorageClasses", openStorageClassesModal),
-    btnSm("Thin Replicas", openLonghornReplicasModal),
-    btnSm("Backup Footprint", openBackupFootprintModal),
-    btnSm("PVC Growth Runway", _openDatastoresForecastModal),
-    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal),
-    btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal),
+    btnSm("Backup Policies", openLonghornRecurringJobsModal), btnSm("Pod Mounts Audit", openPodVolumeMountsModal),
+    btnSm("StorageClasses", openStorageClassesModal), btnSm("Thin Replicas", openLonghornReplicasModal),
+    btnSm("Backup Footprint", openBackupFootprintModal), btnSm("PVC Growth Runway", _openDatastoresForecastModal),
+    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal), btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal),
     btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"),
-  )), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
-    cellStrong(s.name),
-    cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"),
-    cellMono(s.detail),
-  ]))));
-  slot.appendChild(el("div", { class: "grid-2", style: "margin-bottom:14px" },
-    cardBox(cardHeader(`PostgreSQL Live Databases (${pgDbs.length})`, `Pool: ${sm.postgresConnections || 0}/${sm.postgresMaxConnections || "?"} (${sm.postgresConnPct ?? "—"}%) · Cache Hit: ${sm.postgresCacheHitPct != null ? `${sm.postgresCacheHitPct}%` : "—"} · ${sm.postgresTxPerSec != null ? `${sm.postgresTxPerSec} tx/s` : "—"} · Deadlocks: ${sm.postgresDeadlocks ?? 0}`), pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [
-      cellMono(d.database, true),
-      `${d.sizeMiB} MiB`,
-      String(d.activeConnections),
-    ])) : cardSub("No PostgreSQL metrics reported.")),
-    cardBox(cardHeader(`Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})`), kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [
-      cellMono(g.group),
-      cellPill(String(g.lag), g.lag > 100 ? "warn" : "ok"),
-    ])) : cardSub("No active Kafka consumer groups reported."), kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [
-      cellMono(tp.topic),
-      String(tp.partitions),
-    ]))) : null),
-  ));
-  _renderDatastoresLonghornVolumesCard(slot, lhVols, sm);
+  )), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [cellStrong(s.name), cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"), cellMono(s.detail)]))));
+  slot.appendChild(_buildDatastoresPgKafkaGrid((ds.postgres && ds.postgres.databases) || [], (ds.kafka && ds.kafka.consumerGroups) || [], (ds.kafka && ds.kafka.topicList) || [], sm));
+  _renderDatastoresLonghornVolumesCard(slot, (ds.longhorn && ds.longhorn.volumes) || [], sm);
   _renderDatastoresPvcInodesCard(slot);
 }
 

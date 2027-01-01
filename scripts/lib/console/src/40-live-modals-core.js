@@ -700,6 +700,22 @@ function openPodVolumeMountsModal() {
   });
 }
 
+function _buildProbeLatencySvg(targetUrl, vals) {
+  const [w, h, pad] = [620, 130, 16];
+  const maxV = Math.max(...vals.map((p) => p.latencyMs), 10);
+  const minV = Math.min(...vals.map((p) => p.latencyMs), 0);
+  const span = Math.max(maxV - minV, 1);
+  const coords = vals.map((p, i) => {
+    const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((p.latencyMs - minV) / span) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:140px;display:block;border:1px solid var(--border);border-radius:8px;background:var(--bg-elev)", role: "img", "aria-label": `${targetUrl} latency trend` });
+  svg.appendChild(svgEl("polygon", { points: `${pad},${h - pad} ${coords} ${w - pad},${h - pad}`, fill: "#6a33a6", "fill-opacity": "0.18" }));
+  svg.appendChild(svgEl("polyline", { points: coords, fill: "none", stroke: "#e8650f", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  return svg;
+}
+
 function openProbeHistoryModal(targetUrl) {
   let win = "24h";
   const holder = cardSub(`Loading ${win} synthetic latency & uptime trend for ${targetUrl}…`);
@@ -707,50 +723,22 @@ function openProbeHistoryModal(targetUrl) {
   async function loadHist() {
     winBar.textContent = "";
     for (const opt of ["6h", "24h", "7d"]) {
-      winBar.appendChild(el("button", {
-        class: `filter-pill${win === opt ? " active" : ""}`,
-        type: "button",
-        text: opt,
-        onclick: () => { win = opt; loadHist(); },
-      }));
+      winBar.appendChild(el("button", { class: `filter-pill${win === opt ? " active" : ""}`, type: "button", text: opt, onclick: () => { win = opt; loadHist(); } }));
     }
     holder.textContent = `Querying Prometheus ${win} probe history…`;
     try {
       const res = await apiGet(`/v1/live/probes/history?target=${encodeURIComponent(targetUrl)}&window=${encodeURIComponent(win)}`);
       const sm = res.summary || {};
-      const pts = res.points || [];
+      const vals = (res.points || []).filter((p) => p.latencyMs != null);
       holder.textContent = "";
       holder.appendChild(kpiRow(kpiCard(`${win} Uptime`, `${sm.uptimePct ?? 100}%`, `${sm.outagesCount || 0} outage sample(s)`),
         kpiCard("Avg / P95 Latency", sm.avgLatencyMs != null ? `${sm.avgLatencyMs} ms` : "—", `P95: ${sm.p95LatencyMs ?? "—"} ms`),
         kpiCard("Peak Latency", sm.maxLatencyMs != null ? `${sm.maxLatencyMs} ms` : "—", `${sm.samples || 0} sample(s)`),
       ));
-      const vals = pts.filter((p) => p.latencyMs != null);
-      if (vals.length >= 2) {
-        const w = 620, h = 130, pad = 16;
-        const maxV = Math.max(...vals.map((p) => p.latencyMs), 10);
-        const minV = Math.min(...vals.map((p) => p.latencyMs), 0);
-        const span = Math.max(maxV - minV, 1);
-        const coords = vals.map((p, i) => {
-          const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
-          const y = h - pad - ((p.latencyMs - minV) / span) * (h - pad * 2);
-          return `${x.toFixed(1)},${y.toFixed(1)}`;
-        }).join(" ");
-        const area = `${pad},${h - pad} ${coords} ${w - pad},${h - pad}`;
-        const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:140px;display:block;border:1px solid var(--border);border-radius:8px;background:var(--bg-elev)", role: "img", "aria-label": `${targetUrl} latency trend` });
-        svg.appendChild(svgEl("polygon", { points: area, fill: "#6a33a6", "fill-opacity": "0.18" }));
-        svg.appendChild(svgEl("polyline", { points: coords, fill: "none", stroke: "#e8650f", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
-        holder.appendChild(svg);
-      } else {
-        holder.appendChild(callout("Insufficient time-series samples yet for this window."));
-      }
-    } catch (e) {
-      holder.textContent = "";
-      holder.appendChild(renderActionableError(e));
-    }
+      holder.appendChild(vals.length >= 2 ? _buildProbeLatencySvg(targetUrl, vals) : callout("Insufficient time-series samples yet for this window."));
+    } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
-  openModal(`Synthetic Probe Trend — ${targetUrl}`, el("div", {}, winBar, holder), [
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Synthetic Probe Trend — ${targetUrl}`, el("div", {}, winBar, holder), [btn(t("close"), closeModal)]);
   loadHist();
 }
 
