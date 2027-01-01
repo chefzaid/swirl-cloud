@@ -478,7 +478,7 @@ function _renderOverviewChecklistAndObs(container) {
     const argoApps = obs.argocd_apps || [];
     obsSlot.appendChild(cardBox(
       cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, cellPill(`${obs.targets_up} targets up · ${obs.targets_down} down`, obs.targets_down ? "err" : "ok")),
-      el("div", { class: "kpi-grid", style: "margin-bottom:0" },
+      kpiGridStyled("margin-bottom:0",
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), drawSpark(obs.cpu_series, "#b9a1de")),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), drawSpark(obs.memory_series, "#e8650f")),
         kpiCard("Firing Prometheus Alerts", String(alerts.length), alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear"),
@@ -737,7 +737,7 @@ function _renderCreateImpactBox(nameIn, regSel, deltaEur) {
   regSel.addEventListener("change", updateCli);
   updateCli();
   return el("div", { class: "impact-box" },
-    el("div", { class: "card-header", style: "margin-bottom:6px" },
+    miniHeader("margin-bottom:6px",
       cellStrong(`Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})`),
       pageActions(btnSm(`${t("copy")} CLI`, () => copyText(cliPre.textContent)), btnSm("Copy OpenTofu", () => copyText(tofuPre.textContent, "OpenTofu HCL"))),
     ),
@@ -1879,7 +1879,7 @@ function _renderFinopsBillQuote(container) {
     qOut.textContent = "";
     try {
       const res = await apiRequest("POST", "/finops/bill-quote", { csv_text: csvIn.value, usd_to_eur: Number(fxIn.value) || 0.90 });
-      qOut.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
+      qOut.appendChild(kpiGridStyled("margin-top:12px",
         kpiCard("Current Mapped Bill", formatEur(res.current_mapped_monthly_eur)),
         kpiCard("Swirl Fixed Price", formatEur(res.swirl_fixed_monthly_eur)),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Estimated Monthly Savings" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.estimated_monthly_savings_eur) })),
@@ -1988,7 +1988,7 @@ function _renderFinopsOfficeHours(container) {
         start_hour: Number(startIn.value), end_hour: Number(endIn.value), at_utc: atIn.value.trim() || undefined,
       });
       const rec = res.reclaimed_monthly || {};
-      ohOut.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
+      ohOut.appendChild(kpiGridStyled("margin-top:12px",
         kpiCard("Schedule State", res.within_office_hours ? "Active" : "Off-Hours"),
         kpiCard("Off-Hours / Month", `${rec.off_hours_per_month ?? 0}h`),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed vCPU-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_vcpu_hours ?? 0) })),

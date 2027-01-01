@@ -1415,7 +1415,7 @@ function _buildConnStringBox(res) {
     toggleBtn.textContent = shown ? "Mask" : "Show Vault URI";
   });
   return el("div", { class: "conn-box" },
-    el("div", { class: "card-header", style: "margin-bottom:4px" },
+    miniHeader("margin-bottom:4px",
       cellStrong("Connection String & Vault ExternalSecret Path"),
       pageActions(toggleBtn, btnSm(t("copy"), () => copyText(shown ? ct.revealed : ct.masked, "Connection string"))),
     ),
@@ -1435,7 +1435,7 @@ function _renderResourceDrawerOverview(body, res) {
   ));
   if (res.endpoints && Object.keys(res.endpoints).length) {
     body.appendChild(cardMb(
-      el("div", { class: "card-header" }, cellStrong("Live Synced Endpoints"), cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok")),
+      miniHeader("", cellStrong("Live Synced Endpoints"), cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok")),
       buildTable(["Endpoint Field", "Live Value"], Object.entries(res.endpoints).map(([k, v]) => [cellMono(k), cellMono(typeof v === "object" ? JSON.stringify(v) : String(v))])),
     ));
   }
@@ -1461,7 +1461,7 @@ async function _renderResourceDrawerTab(body, res, tab) {
       metricCard("Container Restarts", mv.restarts != null ? String(mv.restarts) : "0"),
     ));
     body.appendChild(cardBox(
-      el("div", { class: "card-header" }, cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`), cellPill(m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline", m.prometheusAvailable ? "ok" : "warn")),
+      miniHeader("", cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`), cellPill(m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline", m.prometheusAvailable ? "ok" : "warn")),
       renderCodeBox(JSON.stringify(m, null, 2), "json"),
     ));
   } else if (tab === "yaml") {

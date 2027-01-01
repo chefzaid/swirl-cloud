@@ -7,7 +7,7 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
       statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
     ),
     el("span", { class: "mono", style: "font-size:12px;color:var(--muted)", text: `driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}` }),
-  ), el("div", { class: "kpi-grid", style: "margin-top:8px" },
+  ), kpiGridStyled("margin-top:8px",
     kpiCard("Sync State", !drift || !drift.available ? "N/A" : (drift.in_sync ? "In Sync" : "Drift"), "5-minute background sweep"),
     kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
     kpiCard("Orphaned in Driver", String(orphaned.length), orphaned.length ? orphaned.slice(0, 3).join(", ") : "Zero unowned cluster objects"),
@@ -1036,7 +1036,7 @@ function _renderMarketplaceAppsCard(slot, mktData) {
     const visible = mktApps.filter((a) => !q || `${a.name} ${a.category} ${a.licence} ${a.desc}`.toLowerCase().includes(q));
     mktGridSlot.appendChild(el("div", { class: "grid-3" }, visible.map((a) =>
       el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-        el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(a.name), cellPill(a.licence, "ok")),
+        miniHeader("margin-bottom:6px", cellStrong(a.name), cellPill(a.licence, "ok")),
         actionRow("margin-bottom:6px", cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
         el("div", { class: "choice-desc", text: a.desc }),
         el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
@@ -1124,7 +1124,7 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
     modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) => {
       const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
       return el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-        el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
+        miniHeader("margin-bottom:6px", cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
         actionRow("margin-bottom:6px",
           (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted"),
           cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
@@ -1150,7 +1150,7 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   const addons = addonData.addons || [];
   slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
     el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-      el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(a.displayName || a.name), cellPill(a.licence || "OSS")),
+      miniHeader("margin-bottom:6px", cellStrong(a.displayName || a.name), cellPill(a.licence || "OSS")),
       actionRow("margin-bottom:8px", statusPill(a.status || "active"), cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted")),
       el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
       el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
@@ -1324,7 +1324,7 @@ function _renderAiUsageMeteringCard(slot) {
     try {
       const u = await apiGet(`/ai/usage?org_id=${encodeURIComponent(state.org)}`);
       aiUsageSlot.textContent = "";
-      aiUsageSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+      aiUsageSlot.appendChild(kpiGridStyled("margin-bottom:10px",
         kpiCard("Requests", String(u.total_requests || 0)),
         kpiCard("Total Tokens", String(u.total_tokens || 0)),
         kpiCard("Metered Spend", `${Number(u.total_cost_eur || 0).toFixed(6)} EUR`),

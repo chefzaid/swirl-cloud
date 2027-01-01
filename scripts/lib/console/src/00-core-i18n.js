@@ -788,6 +788,16 @@ function kpiRow(...cards) {
   return el("div", { class: "kpi-grid", style: "margin-bottom:12px" }, ...cards);
 }
 
+function kpiGridStyled(style, ...cards) {
+  return el("div", { class: "kpi-grid", style }, ...cards);
+}
+
+function miniHeader(style, ...children) {
+  const attrs = { class: "card-header" };
+  if (style) attrs.style = style;
+  return el("div", attrs, ...children);
+}
+
 function pageActions(...items) {
   return el("div", { class: "page-actions" }, ...items);
 }

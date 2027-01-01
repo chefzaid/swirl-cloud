@@ -1273,7 +1273,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
   try {
     const d = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(kind.toLowerCase())}/${encodeURIComponent(name)}`);
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+    holder.appendChild(kpiGridStyled("margin-bottom:10px",
       kpiCard("Replicas Ready", `${d.readyReplicas ?? 0} / ${d.replicas ?? 0}`, `Gen ${d.observedGeneration ?? 0}/${d.generation ?? 0}`),
       kpiCard("Rollout Strategy", d.strategy || "RollingUpdate", `SA: ${d.serviceAccount || "default"}`),
       kpiCard("Containers / Volumes", `${(d.containers || []).length} / ${(d.volumes || []).length}`, "Env values strictly redacted"),
@@ -1282,7 +1282,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
       const sc = c.securityContext || {};
       const pr = c.probes || {};
       holder.appendChild(cardMb(
-        el("div", { class: "card-header" },
+        miniHeader("",
           cellMono(`Container: ${c.name}`, true),
           cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),
         ),
@@ -1647,7 +1647,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
   onlyIssues.addEventListener("change", paintRes);
   qIn.addEventListener("input", paintRes);
   paintRes();
-  holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+  holder.appendChild(kpiGridStyled("margin-bottom:10px",
     kpiCard("Sync / Health", `${d.syncStatus} / ${d.healthStatus}`, `${d.targetRevision || "HEAD"} @ ${d.revision || "?"}`),
     kpiCard("Managed Resources", `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} Synced`, `${sm.resourcesOutOfSync || 0} OutOfSync · ${sm.resourcesUnhealthy || 0} Unhealthy`),
     kpiCard("Operation Phase", d.operationPhase || "—", formatDate(d.finishedAt)),

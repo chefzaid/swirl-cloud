@@ -383,10 +383,10 @@ function renderFirewalls(container) {
   _renderFirewallRuleList(egList, egressRules);
   const runCompile = (applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot);
 
-  container.appendChild(cardBox(cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot, formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)), el("div", { class: "card-header", style: "margin-top:10px" },
+  container.appendChild(cardBox(cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot, formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)), miniHeader("margin-top:10px",
     cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"),
     btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); _renderFirewallRuleList(ingList, ingressRules); }),
-  ), ingList, el("div", { class: "card-header", style: "margin-top:14px" },
+  ), ingList, miniHeader("margin-top:14px",
     cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"),
     btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); }),
   ), egList, el("div", { class: "form-row", style: "margin-top:12px" },
@@ -753,7 +753,7 @@ function renderVmwareMigration(container) {
         vcenter_thumbprint: vcThumbIn.value.trim() || undefined,
         apply: Boolean(applyLive),
       });
-      outSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
+      outSlot.appendChild(kpiGridStyled("margin-top:12px",
         kpiCard("Total VMs", String(res.vm_count), `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows`),
         kpiCard("Fixed Migration Quote", formatEur(res.fixed_migration_fee_eur), `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows`),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Monthly Hosting" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.monthly_hosting_eur) })),
