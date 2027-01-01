@@ -642,58 +642,38 @@ function _consumeMarkdownBlockquote(wrap, lines, startIdx, currentSection) {
   return i;
 }
 
+function _appendSafeMarkdownSingleLine(wrap, line, currentSection) {
+  if (line.trim() === "---") { wrap.appendChild(el("hr", { class: "doc-hr" })); return; }
+  const hMatch = line.match(/^(#{2,4})\s+(.*)$/);
+  if (hMatch) {
+    const heading = hMatch[2].trim();
+    wrap.appendChild(el(`h${hMatch[1].length}`, { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
+    return;
+  }
+  const imgMatch = line.trim().match(/^<img\s+[^>]*alt="([^"]+)"[^>]*\/?>$/i);
+  if (imgMatch) {
+    wrap.appendChild(el("div", { class: "doc-diagram-note" }, cellPill("Diagram"), el("span", { text: imgMatch[1] })));
+    return;
+  }
+  if (line.trim()) {
+    const p = el("p");
+    p.appendChild(renderInlineMarkdown(line, currentSection));
+    wrap.appendChild(p);
+  }
+}
+
 function renderSafeMarkdown(md, currentSection = "") {
   const wrap = el("div", { class: "docs-article" });
   const lines = String(md || "").split("\n");
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (line.startsWith("```")) {
-      i = _consumeMarkdownFencedCode(wrap, lines, i);
-      continue;
-    }
-    if (line.trim() === "---") {
-      wrap.appendChild(el("hr", { class: "doc-hr" }));
-      i += 1;
-      continue;
-    }
-    const hMatch = line.match(/^(#{2,4})\s+(.*)$/);
-    if (hMatch) {
-      const heading = hMatch[2].trim();
-      wrap.appendChild(el(`h${hMatch[1].length}`, { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
-      i += 1;
-      continue;
-    }
-    if (line.startsWith("> ")) {
-      i = _consumeMarkdownBlockquote(wrap, lines, i, currentSection);
-      continue;
-    }
-    const imgMatch = line.trim().match(/^<img\s+[^>]*alt="([^"]+)"[^>]*\/?>$/i);
-    if (imgMatch) {
-      wrap.appendChild(el("div", { class: "doc-diagram-note" },
-        cellPill("Diagram"),
-        el("span", { text: imgMatch[1] }),
-      ));
-      i += 1;
-      continue;
-    }
-    if (line.startsWith("| ") && i + 1 < lines.length && lines[i + 1].startsWith("| ---")) {
-      i = _consumeMarkdownTable(wrap, lines, i, currentSection);
-      continue;
-    }
-    if (line.startsWith("- ") || line.startsWith("* ")) {
-      i = _consumeMarkdownList(wrap, lines, i, currentSection, false);
-      continue;
-    }
-    if (/^\d+\.\s+/.test(line)) {
-      i = _consumeMarkdownList(wrap, lines, i, currentSection, true);
-      continue;
-    }
-    if (line.trim()) {
-      const p = el("p");
-      p.appendChild(renderInlineMarkdown(line, currentSection));
-      wrap.appendChild(p);
-    }
+    if (line.startsWith("```")) { i = _consumeMarkdownFencedCode(wrap, lines, i); continue; }
+    if (line.startsWith("> ")) { i = _consumeMarkdownBlockquote(wrap, lines, i, currentSection); continue; }
+    if (line.startsWith("| ") && i + 1 < lines.length && lines[i + 1].startsWith("| ---")) { i = _consumeMarkdownTable(wrap, lines, i, currentSection); continue; }
+    if (line.startsWith("- ") || line.startsWith("* ")) { i = _consumeMarkdownList(wrap, lines, i, currentSection, false); continue; }
+    if (/^\d+\.\s+/.test(line)) { i = _consumeMarkdownList(wrap, lines, i, currentSection, true); continue; }
+    _appendSafeMarkdownSingleLine(wrap, line, currentSection);
     i += 1;
   }
   return wrap;

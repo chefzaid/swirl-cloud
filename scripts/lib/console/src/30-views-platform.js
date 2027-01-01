@@ -81,36 +81,10 @@ function _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal) {
   });
 }
 
-function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal) {
-  if (!liveCap || !liveCap.available || !Array.isArray(liveCap.namespaces) || !liveCap.namespaces.length) return;
-  const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));
-  const svcByNs = {};
-  for (const s of (liveSvc.services || [])) {
-    svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1;
-  }
-  const routeCount = (liveRt.ingresses || []).reduce((acc, ing) => acc + ((ing.routes || []).length), 0);
-  const nsNodes = liveCap.namespaces.slice(0, 6);
-  const dsSummary = liveDs.summary || {};
-  const dsNodes = [
-    ...(liveDs.services || []).map((s) => ({ name: s.name, up: Boolean(s.up), detail: s.detail || (s.up ? "Healthy" : "Down") })),
-    { name: "Longhorn Storage", up: (dsSummary.longhornDegraded || 0) === 0, detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB` },
-  ];
-  const edgeItems = [
-    { name: "Cloudflare Edge", sub: "TLS 1.3 · Zero-Trust Tunnel", meta: `${routeCount} HTTPS routes`, ok: true },
-    { name: "Traefik Ingress", sub: `${(liveRt.ingresses || []).length} Ingresses · ${(liveSvc.services || []).length} Services`, meta: `${liveSvc.unhealthyCount || 0} unhealthy svcs`, ok: (liveSvc.unhealthyCount || 0) === 0 },
-    { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true },
-  ];
-
-  const colW = 186;
-  const gap = 16;
-  const maxCols = Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4);
-  const lSvgW = Math.max(920, maxCols * (colW + gap) + 56);
+function _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes, npByNs, svcByNs) {
   const lSvg = svgEl("svg", {
-    xmlns: "http://www.w3.org/2000/svg",
-    class: "topo-svg",
-    viewBox: `0 0 ${lSvgW} 446`,
-    role: "img",
-    "aria-label": "Live sovereign Kubernetes cluster network and datastore topology",
+    xmlns: "http://www.w3.org/2000/svg", class: "topo-svg", viewBox: `0 0 ${lSvgW} 446`,
+    role: "img", "aria-label": "Live sovereign Kubernetes cluster network and datastore topology",
   });
   const drawLane = (y, h, label) => {
     lSvg.appendChild(svgEl("rect", { x: 14, y, width: lSvgW - 28, height: h, rx: 10, fill: "none", stroke: pal.strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
@@ -129,7 +103,29 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
     name: d.name, sub: d.detail, meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED", ok: d.up, accent: d.up ? pal.okColor : pal.errColor,
   })), 326, pal.fillCard, pal.strokeMuted, () => { state.liveTab = "datastores"; navigate("live-cluster"); });
   _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal);
+  return lSvg;
+}
 
+function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal) {
+  if (!liveCap || !liveCap.available || !Array.isArray(liveCap.namespaces) || !liveCap.namespaces.length) return;
+  const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));
+  const svcByNs = {};
+  for (const s of (liveSvc.services || [])) svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1;
+  const routeCount = (liveRt.ingresses || []).reduce((acc, ing) => acc + ((ing.routes || []).length), 0);
+  const nsNodes = liveCap.namespaces.slice(0, 6);
+  const dsSummary = liveDs.summary || {};
+  const dsNodes = [
+    ...(liveDs.services || []).map((s) => ({ name: s.name, up: Boolean(s.up), detail: s.detail || (s.up ? "Healthy" : "Down") })),
+    { name: "Longhorn Storage", up: (dsSummary.longhornDegraded || 0) === 0, detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB` },
+  ];
+  const edgeItems = [
+    { name: "Cloudflare Edge", sub: "TLS 1.3 · Zero-Trust Tunnel", meta: `${routeCount} HTTPS routes`, ok: true },
+    { name: "Traefik Ingress", sub: `${(liveRt.ingresses || []).length} Ingresses · ${(liveSvc.services || []).length} Services`, meta: `${liveSvc.unhealthyCount || 0} unhealthy svcs`, ok: (liveSvc.unhealthyCount || 0) === 0 },
+    { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true },
+  ];
+  const [colW, gap] = [186, 16];
+  const lSvgW = Math.max(920, Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4) * (colW + gap) + 56);
+  const lSvg = _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes, npByNs, svcByNs);
   const ct = liveCap.totals || {};
   slot.appendChild(cardMb(cardHeader(
     "Live Sovereign Kubernetes Cluster Architecture Map",
@@ -1273,6 +1269,25 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
   ));
 }
 
+async function _openWebhookRetriesModal(w, whBase) {
+  try {
+    const q = (await apiGet(`${whBase}/retries`)).items || [];
+    openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
+      ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
+      q.map((x) => [cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")), cellMono(x.event), `${x.attempts}/${x.max_attempts}`, formatDate(x.next_attempt_at), x.last_error || "—"]),
+    ) : cardSub("No pending or historical retries for this webhook."), [
+      btnSm("Process Due Retries Now", async () => {
+        try {
+          const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
+          toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
+          closeModal();
+        } catch (err) { toast(err.message, "err"); }
+      }, "btn btn-sm btn-primary"),
+      btn(t("close"), closeModal),
+    ]);
+  } catch (e) { toast(e.message, "err"); }
+}
+
 function _buildWebhookRowActions(w, onChanged) {
   const whBase = `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`;
   return pageActions(
@@ -1287,8 +1302,7 @@ function _buildWebhookRowActions(w, onChanged) {
     }),
     btnSm("Send Live POST", async () => {
       try {
-        const res = await apiRequest("POST", `${whBase}/test`, { live: true });
-        const d = res.delivery || {};
+        const d = (await apiRequest("POST", `${whBase}/test`, { live: true })).delivery || {};
         toast(d.ok ? `Delivered HTTP ${d.http_status} in ${d.duration_ms}ms` : `Delivery failed (HTTP ${d.http_status}): ${d.error}`, d.ok ? "ok" : "warn");
         openModal(`Live Webhook Delivery Result: ${w.name}`, codeBox(JSON.stringify(d, null, 2)), [btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
@@ -1302,24 +1316,7 @@ function _buildWebhookRowActions(w, onChanged) {
         ) : cardSub("No live webhook deliveries recorded yet."), [btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }),
-    btnSm("Retries", async () => {
-      try {
-        const q = (await apiGet(`${whBase}/retries`)).items || [];
-        openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
-          ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
-          q.map((x) => [cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")), cellMono(x.event), `${x.attempts}/${x.max_attempts}`, formatDate(x.next_attempt_at), x.last_error || "—"]),
-        ) : cardSub("No pending or historical retries for this webhook."), [
-          btnSm("Process Due Retries Now", async () => {
-            try {
-              const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
-              toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
-              closeModal();
-            } catch (err) { toast(err.message, "err"); }
-          }, "btn btn-sm btn-primary"),
-          btn(t("close"), closeModal),
-        ]);
-      } catch (e) { toast(e.message, "err"); }
-    }),
+    btnSm("Retries", () => _openWebhookRetriesModal(w, whBase)),
     btn(t("delete"), async () => {
       try {
         await apiRequest("DELETE", whBase);
