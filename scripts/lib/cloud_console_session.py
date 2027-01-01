@@ -443,6 +443,13 @@ def _check_serial_loop_timeout(
     return None
 
 
+def _close_serial_ws_gracefully(sock: socket.socket) -> None:
+    try:
+        sock.sendall(encode_ws_client_frame(b"", opcode=0x8))
+    except OSError:
+        pass
+
+
 def _run_serial_console_loop(
     sock: socket.socket,
     buf: bytearray,
@@ -494,10 +501,7 @@ def _run_serial_console_loop(
                     break
                 bytes_in += sent
                 last_activity = time.monotonic()
-        try:
-            sock.sendall(encode_ws_client_frame(b"", opcode=0x8))
-        except OSError:
-            pass
+        _close_serial_ws_gracefully(sock)
     finally:
         _restore_tty(in_fd, saved_tty)
     return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
