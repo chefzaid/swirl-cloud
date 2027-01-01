@@ -106,6 +106,20 @@ def load_vsphere_inventory(path: str | pathlib.Path) -> list[dict]:
     raise VmwareImportError(f"Unsupported inventory format {suffix!r}; use .csv, .json, or .ovf")
 
 
+def _parse_ovf_item(el) -> tuple[str | None, int | None]:
+    rtype, qty = None, None
+    for child in el:
+        ctag = child.tag.split("}")[-1]
+        if ctag == "ResourceType" and child.text:
+            rtype = child.text.strip()
+        elif ctag == "VirtualQuantity" and child.text:
+            try:
+                qty = int(child.text.strip())
+            except ValueError as exc:
+                raise VmwareImportError(f"Malformed OVF VirtualQuantity {child.text!r}") from exc
+    return rtype, qty
+
+
 def _extract_ovf_hardware(vs) -> tuple[str, int, int]:
     guest_os = "linux"
     vcpus = 2
@@ -117,17 +131,7 @@ def _extract_ovf_hardware(vs) -> tuple[str, int, int]:
                 if child.tag.split("}")[-1] == "Description" and child.text:
                     guest_os = child.text.strip()
         elif tag == "Item":
-            rtype = None
-            qty = None
-            for child in el:
-                ctag = child.tag.split("}")[-1]
-                if ctag == "ResourceType" and child.text:
-                    rtype = child.text.strip()
-                elif ctag == "VirtualQuantity" and child.text:
-                    try:
-                        qty = int(child.text.strip())
-                    except ValueError as exc:
-                        raise VmwareImportError(f"Malformed OVF VirtualQuantity {child.text!r}") from exc
+            rtype, qty = _parse_ovf_item(el)
             if rtype == "3" and qty:
                 vcpus = qty
             elif rtype == "4" and qty:

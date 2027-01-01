@@ -20,6 +20,25 @@ from install_inputs import BY_NAME, INPUTS, SECRET_FILES, InputError, merge_secr
 ALIASES = ("CLOUDFLARE_TLS_SECRET_NAME", "GITHUB_OWNER", "CLOUDFLARE_ZONE")
 
 
+def _emit_pairs(path, secrets_text):
+    try:
+        input_path = Path(path)
+        if input_path.is_symlink() or not input_path.is_file():
+            return 1
+        values, _ = parse(input_path.read_text())
+    except (OSError, UnicodeError):
+        return 1
+    if secrets_text is not None:
+        values, _ = merge_secrets(values, secrets_text)
+    # Secret file references become values here; unreadable ones were reported by `check`.
+    values, _ = resolve(values)
+    output = sys.stdout.buffer
+    for name, value in values.items():
+        if name in BY_NAME and "\0" not in value:
+            output.write(name.encode() + b"\0" + value.encode() + b"\0")
+    return 0
+
+
 def main(argv):
     if argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
@@ -40,22 +59,7 @@ def main(argv):
             print("\n".join(error.problems))
             return 1
         return 0
-    try:
-        input_path = Path(path)
-        if input_path.is_symlink() or not input_path.is_file():
-            return 1
-        values, _ = parse(input_path.read_text())
-    except (OSError, UnicodeError):
-        return 1
-    if secrets_text is not None:
-        values, _ = merge_secrets(values, secrets_text)
-    # Secret file references become values here; unreadable ones were reported by `check`.
-    values, _ = resolve(values)
-    output = sys.stdout.buffer
-    for name, value in values.items():
-        if name in BY_NAME and "\0" not in value:
-            output.write(name.encode() + b"\0" + value.encode() + b"\0")
-    return 0
+    return _emit_pairs(path, secrets_text)
 
 
 if __name__ == "__main__":

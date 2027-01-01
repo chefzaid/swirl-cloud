@@ -72,6 +72,33 @@ def _validate_pct(val, field):
     return num
 
 
+def _build_trust_sections(config, allowed, frameworks, controls, subprocessors):
+    sections = {}
+    if "hosting" in allowed:
+        sections["hosting"] = {
+            "country": str(config.get("hostingCountry") or "France (EU)"),
+            "sovereigntyMode": str(config.get("sovereigntyMode") or "strict"),
+            "dataResidency": str(config.get("dataResidency") or "All primary data and encrypted backups remain inside the EU."),
+        }
+    if "availability" in allowed:
+        raw_12m = config.get("twelveMonthAvailabilityPct")
+        sections["availability"] = {
+            "twelveMonthPct": None if raw_12m is None else _validate_pct(raw_12m, "twelveMonthAvailabilityPct"),
+            "targetPct": _validate_pct(config.get("slaTargetPct", 99.5), "slaTargetPct"),
+        }
+    if "drills" in allowed:
+        sections["drills"] = {
+            "lastRestoreDrill": config.get("lastRestoreDrill"),
+            "lastPentest": config.get("lastPentest"),
+            "lastEvidenceSeal": config.get("lastEvidenceSeal"),
+        }
+    if "controls" in allowed:
+        sections["controls"] = {"frameworks": frameworks, "totalControls": len(controls), "items": controls}
+    if "subprocessors" in allowed:
+        sections["subprocessors"] = [{"service": s["service"], "provider": s["provider"], "purpose": s["used_for"]} for s in subprocessors]
+    return sections
+
+
 def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_doc=EXTERNAL_SERVICES_DOC):
     """Construct the filtered public trust data model from repository catalogs + admin config."""
     if config.get("enabled") is not True:
@@ -97,41 +124,7 @@ def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_
         "trustDomain": trust_domain,
         "publishedSections": sorted(allowed),
     }
-    if "hosting" in allowed:
-        model["hosting"] = {
-            "country": str(config.get("hostingCountry") or "France (EU)"),
-            "sovereigntyMode": str(config.get("sovereigntyMode") or "strict"),
-            "dataResidency": str(config.get("dataResidency") or "All primary data and encrypted backups remain inside the EU."),
-        }
-    if "availability" in allowed:
-        raw_12m = config.get("twelveMonthAvailabilityPct")
-        twelve_month_pct = None if raw_12m is None else _validate_pct(raw_12m, "twelveMonthAvailabilityPct")
-        target_pct = _validate_pct(config.get("slaTargetPct", 99.5), "slaTargetPct")
-        model["availability"] = {
-            "twelveMonthPct": twelve_month_pct,
-            "targetPct": target_pct,
-        }
-    if "drills" in allowed:
-        model["drills"] = {
-            "lastRestoreDrill": config.get("lastRestoreDrill"),
-            "lastPentest": config.get("lastPentest"),
-            "lastEvidenceSeal": config.get("lastEvidenceSeal"),
-        }
-    if "controls" in allowed:
-        model["controls"] = {
-            "frameworks": frameworks,
-            "totalControls": len(controls),
-            "items": controls,
-        }
-    if "subprocessors" in allowed:
-        model["subprocessors"] = [
-            {
-                "service": s["service"],
-                "provider": s["provider"],
-                "purpose": s["used_for"],
-            }
-            for s in subprocessors
-        ]
+    model.update(_build_trust_sections(config, allowed, frameworks, controls, subprocessors))
     if "assurance_pack" in allowed:
         contact_email = str(config.get("assuranceContactEmail") or "security@example.internal").strip()
         if not EMAIL_RE.fullmatch(contact_email):
@@ -425,6 +418,16 @@ def _load_trust_config(config_path: str) -> dict | None:
     return cfg
 
 
+def _run_verify_cli(args):
+    out = Path(args.output)
+    if not args.allowed_signers:
+        print("ERROR: --allowed-signers is required with --verify", file=sys.stderr)
+        return 1
+    ok = verify_trust_summary(out / "trust.json", out / "trust.json.sig", args.allowed_signers, identity=args.signer_identity)
+    print("OK: trust.json signature verified" if ok else "ERROR: trust.json signature invalid")
+    return 0 if ok else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", help="JSON or YAML trust page configuration file")
@@ -440,18 +443,7 @@ def main():
     args = parser.parse_args()
 
     if args.verify:
-        out = Path(args.output)
-        if not args.allowed_signers:
-            print("ERROR: --allowed-signers is required with --verify", file=sys.stderr)
-            return 1
-        ok = verify_trust_summary(
-            out / "trust.json",
-            out / "trust.json.sig",
-            args.allowed_signers,
-            identity=args.signer_identity,
-        )
-        print("OK: trust.json signature verified" if ok else "ERROR: trust.json signature invalid")
-        return 0 if ok else 1
+        return _run_verify_cli(args)
 
     cfg = {}
     if args.config:
