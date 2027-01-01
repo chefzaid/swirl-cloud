@@ -1109,18 +1109,27 @@ function _openLiveConfigMapModal(cm, onChanged) {
   ]);
 }
 
+function _buildConfigMapDriftFamilyDetails(f) {
+  if (!(f.diffs || []).length) return cellPill("Clean", "ok");
+  return el("details", null,
+    el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
+    el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
+      cellMonoSm(d.key, true), cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
+      el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
+        d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
+        ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
+      ),
+    ]))),
+  );
+}
+
 async function _openConfigMapDriftModal() {
   const holder = cardSub("Comparing non-secret ConfigMap keys and values across apps-int, apps-uat, apps (prod), and corp…");
   let cachedDiff = null;
   openModal("Live Multi-Environment ConfigMap Drift Matrix (INT / UAT / PROD)", holder, [
     btnSm("Export Drift CSV", () => {
       if (!cachedDiff) return;
-      const rows = [];
-      for (const f of (cachedDiff.families || [])) {
-        for (const d of (f.diffs || [])) {
-          rows.push([f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""]);
-        }
-      }
+      const rows = (cachedDiff.families || []).flatMap((f) => (f.diffs || []).map((d) => [f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""]));
       downloadCsv("swirl-configmap-drift.csv", ["Family", "Envs", "Key", "DiffKind", "MissingIn", "INT", "UAT", "PROD"], rows);
     }),
     btn(t("close"), closeModal),
@@ -1128,8 +1137,7 @@ async function _openConfigMapDriftModal() {
   try {
     const df = await apiGet("/v1/live/configmaps/diff");
     cachedDiff = df;
-    const sm = df.summary || {};
-    const fams = df.families || [];
+    const [sm, fams] = [df.summary || {}, df.families || []];
     holder.textContent = "";
     holder.appendChild(kpiRow(
       kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`),
@@ -1138,26 +1146,11 @@ async function _openConfigMapDriftModal() {
       kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
     ));
     holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
-      cellMono(f.family, true),
-      cellMono((f.environments || []).join(" · ")),
+      cellMono(f.family, true), cellMono((f.environments || []).join(" · ")),
       cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
-      `${f.inSyncKeys} / ${f.totalKeys}`,
-      (f.diffs || []).length ? el("details", null,
-        el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
-        el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
-          cellMonoSm(d.key, true),
-          cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
-          el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
-            d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
-            ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
-          ),
-        ]))),
-      ) : cellPill("Clean", "ok"),
+      `${f.inSyncKeys} / ${f.totalKeys}`, _buildConfigMapDriftFamilyDetails(f),
     ])) : cardSub("No application ConfigMaps found."));
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(callout(e.message || "Failed to diff ConfigMaps", "err"));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to diff ConfigMaps", "err")); }
 }
 
 async function _renderLiveAppConfigMapsCard(slot, onChanged) {
@@ -1212,18 +1205,13 @@ function _buildHierarchicalConfigTable(cfg, onChanged) {
 
 function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, onChanged) {
   const cErr = el("div");
-  const scopeSel = el("select", null,
-    optEl("project", "project (all envs)"),
-    el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }),
-    optEl("application", "application (overrides env)"),
-  );
+  const scopeSel = el("select", null, optEl("project", "project (all envs)"), el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }), optEl("application", "application (overrides env)"));
   const envIn = el("input", { type: "text", value: envVal, placeholder: "int / uat / prod" });
   const appIn = el("input", { type: "text", value: appVal, placeholder: "app name (for application scope)" });
   const keyIn = el("input", { type: "text", placeholder: "UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)" });
   const valIn = el("input", { type: "text", placeholder: "Value (auto-masked if secret)" });
   const secCb = el("input", { type: "checkbox" });
   const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
-
   slot.appendChild(cardBox(
     cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
     cErr,
@@ -1242,20 +1230,17 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
     ),
     el("details", { style: "margin-bottom:12px" },
       el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk import .env snippet into selected scope" }),
-      el("div", { style: "margin-top:8px" },
-        dotenvIn,
-        el("button", {
-          class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Import .env Lines",
-          onclick: async () => {
-            cErr.textContent = "";
-            try {
-              const res = await apiRequest("POST", `${scopeBase()}/config`, { dotenv_text: dotenvIn.value, scope: scopeSel.value, env: envIn.value.trim() || envVal, app: appIn.value.trim() });
-              toast(`Imported ${res.count} entries`, "ok");
-              onChanged();
-            } catch (e) { cErr.appendChild(renderActionableError(e)); }
-          },
-        }),
-      ),
+      el("div", { style: "margin-top:8px" }, dotenvIn, el("button", {
+        class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Import .env Lines",
+        onclick: async () => {
+          cErr.textContent = "";
+          try {
+            const res = await apiRequest("POST", `${scopeBase()}/config`, { dotenv_text: dotenvIn.value, scope: scopeSel.value, env: envIn.value.trim() || envVal, app: appIn.value.trim() });
+            toast(`Imported ${res.count} entries`, "ok");
+            onChanged();
+          } catch (e) { cErr.appendChild(renderActionableError(e)); }
+        },
+      })),
     ),
     _buildHierarchicalConfigTable(cfg, onChanged),
   ));
