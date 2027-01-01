@@ -112,6 +112,18 @@ def _validate_tenant_environments(slug, raw_envs_in):
     return envs
 
 
+def _validate_tenant_tier(raw_tier) -> int:
+    if isinstance(raw_tier, bool):
+        raise TenantContractError("Isolation tier must be 1, 2, or 3, not boolean")
+    try:
+        tier = int(raw_tier)
+    except (TypeError, ValueError) as exc:
+        raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {raw_tier!r}") from exc
+    if tier not in (1, 2, 3):
+        raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {tier}")
+    return tier
+
+
 def validate_tenant(spec):
     schema_ver = spec.get("schemaVersion", 1)
     if isinstance(schema_ver, bool) or schema_ver != 1:
@@ -126,16 +138,7 @@ def validate_tenant(spec):
     if len(legal_name) < 2:
         raise TenantContractError("Tenant contract must declare legalName")
 
-    raw_tier = spec.get("tier", 1)
-    if isinstance(raw_tier, bool):
-        raise TenantContractError("Isolation tier must be 1, 2, or 3, not boolean")
-    try:
-        tier = int(raw_tier)
-    except (TypeError, ValueError) as exc:
-        raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {raw_tier!r}") from exc
-    if tier not in (1, 2, 3):
-        raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {tier}")
-
+    tier = _validate_tenant_tier(spec.get("tier", 1))
     envs = _validate_tenant_environments(slug, spec.get("environments"))
     domains = _validate_optional_list(spec.get("domains"), [], "domains")
     for dom in domains:

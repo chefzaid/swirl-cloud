@@ -439,8 +439,7 @@ def write_file(path, content):
         handle.write(content)
 
 
-def bundle(ref, output_dir, sign_key):
-    # An annotated tag names a tag object; the bundle is of the commit it points to.
+def _prepare_bundle_metadata(ref):
     commit = git("rev-parse", f"{ref}^{{commit}}").strip()
     items = inventory(ref)
     try:
@@ -458,6 +457,12 @@ def bundle(ref, output_dir, sign_key):
         exceptions = git("show", f"{commit}:{EXCEPTIONS}")
     except subprocess.CalledProcessError:
         exceptions = ""
+    return commit, items, third_party, committed, exceptions
+
+
+def bundle(ref, output_dir, sign_key):
+    # An annotated tag names a tag object; the bundle is of the commit it points to.
+    commit, items, third_party, committed, exceptions = _prepare_bundle_metadata(ref)
     version = items["version"]
     timestamp = committed.isoformat()
     vex_document = json.dumps(vex(items, exceptions, timestamp), indent=2)

@@ -76,6 +76,18 @@ def parse_namespaces(raw):
     return set(items)
 
 
+def _report_publish_outcome(args, path, namespaces, runbook_url, published) -> None:
+    if args.dry_run:
+        source = path or f"default alerts ({', '.join(sorted(namespaces))})"
+        print(f"[DRY-RUN] Validated {source} for {args.application} with Prometheus promtool ({len(published or '')} bytes).")
+    elif path:
+        print(f"Published {path} as infra/application-alerts-{args.application}.")
+    elif runbook_url:
+        print(f"Published default alerts for {args.application} ({', '.join(sorted(namespaces))}) as infra/application-alerts-{args.application}.")
+    else:
+        print(f"No alerts declared: infra/application-alerts-{args.application} removed if it existed.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--application", required=True, help="the name onboarding gave it (its Argo CD Application)")
@@ -119,15 +131,7 @@ def main(argv=None):
         default_alerts_runbook_url=runbook_url,
         dry_run=args.dry_run,
     )
-    if args.dry_run:
-        source = path or f"default alerts ({', '.join(sorted(namespaces))})"
-        print(f"[DRY-RUN] Validated {source} for {args.application} with Prometheus promtool ({len(published or '')} bytes).")
-    elif path:
-        print(f"Published {path} as infra/application-alerts-{args.application}.")
-    elif runbook_url:
-        print(f"Published default alerts for {args.application} ({', '.join(sorted(namespaces))}) as infra/application-alerts-{args.application}.")
-    else:
-        print(f"No alerts declared: infra/application-alerts-{args.application} removed if it existed.")
+    _report_publish_outcome(args, path, namespaces, runbook_url, published)
 
 
 if __name__ == "__main__":

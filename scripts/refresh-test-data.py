@@ -200,6 +200,19 @@ def _write_refresh_record(application, target_env, started, record):
     return path
 
 
+def _load_refresh_vault_creds(data, args, target):
+    services = data.Services(None, data.kubectl, {"APPLICATION_NAME": args.application,
+                             "GITLAB_PROJECT_ID": "data", "GITLAB_PROJECT_PATH": "application-data"})
+    with services._vault() as api:
+        admin, _ = data.Services._kv_get(api, "infra/postgres")
+        # The refresh signs in as the test environment's own role, never as the administrator.
+        role, _ = data.Services._kv_get(api, f"apps/{args.application}/{args.target}/database")
+    if role.get("username") != target["username"] or not role.get("password"):
+        raise SystemExit(f"Vault apps/{args.application}/{args.target}/database holds no credential for "
+                         f"{target['username']}; run configure-application-data.py for {args.target} first")
+    return admin, role
+
+
 def main(argv=None, run=subprocess.run):
     args = _parse_refresh_args(argv)
     spec = importlib.util.spec_from_file_location("application_data", ROOT / "scripts/configure-application-data.py")
@@ -213,15 +226,7 @@ def main(argv=None, run=subprocess.run):
     source = data.identity(args.application, args.source, args.from_database)
     target = data.identity(args.application, args.target)
     confirm(args, source, target)
-    services = data.Services(None, data.kubectl, {"APPLICATION_NAME": args.application,
-                             "GITLAB_PROJECT_ID": "data", "GITLAB_PROJECT_PATH": "application-data"})
-    with services._vault() as api:
-        admin, _ = data.Services._kv_get(api, "infra/postgres")
-        # The refresh signs in as the test environment's own role, never as the administrator.
-        role, _ = data.Services._kv_get(api, f"apps/{args.application}/{args.target}/database")
-    if role.get("username") != target["username"] or not role.get("password"):
-        raise SystemExit(f"Vault apps/{args.application}/{args.target}/database holds no credential for "
-                         f"{target['username']}; run configure-application-data.py for {args.target} first")
+    admin, role = _load_refresh_vault_creds(data, args, target)
     pod = data.postgres_target()
     psql_env = 'IFS= read -r PGPASSWORD; export PGPASSWORD; export PGCONNECT_TIMEOUT=10;'
     dump = run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",

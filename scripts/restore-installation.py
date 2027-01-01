@@ -191,6 +191,16 @@ def build_installation_restore_plan(
     }
 
 
+def _apply_restore_steps(plan: dict) -> None:
+    started = time.monotonic()
+    for step in plan["steps"]:
+        res = subprocess.run(step["command"], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=600)
+        step["returncode"] = res.returncode
+        if res.returncode != 0:
+            raise RuntimeError(f"Step {step['phase']} failed: {res.stderr.strip()}")
+    plan["rto_seconds"] = round(time.monotonic() - started, 2)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--archive", required=True, help="Path to nightly recovery .tar.gz archive")
@@ -215,13 +225,7 @@ def main(argv=None) -> int:
         inv = inspect_archive(archive_path)
         plan = build_installation_restore_plan(inv, recovery_kit=kit_path, target_domain=args.target_domain)
         if args.apply:
-            started = time.monotonic()
-            for step in plan["steps"]:
-                res = subprocess.run(step["command"], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=600)
-                step["returncode"] = res.returncode
-                if res.returncode != 0:
-                    raise RuntimeError(f"Step {step['phase']} failed: {res.stderr.strip()}")
-            plan["rto_seconds"] = round(time.monotonic() - started, 2)
+            _apply_restore_steps(plan)
 
         if args.json:
             print(json.dumps(plan, indent=2))
