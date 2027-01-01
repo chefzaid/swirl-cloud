@@ -271,16 +271,20 @@ function _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto }
   ];
 }
 
-function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
-  let latestPayload = null;
-  let prevSummary = null;
+function _createLiveAuditChrome(apiPath, loadingText) {
   const metaBar = divStyled("display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)",
     cellMono(`GET ${apiPath}`), cellMono("fetching…"),
   );
   const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });
   const bodySlot = cardSub(loadingText);
   const rawPre = el("pre", { class: "mono", style: "display:none;max-height:55vh;overflow:auto;font-size:11px;padding:10px;border-radius:8px;background:rgba(0,0,0,0.28);white-space:pre-wrap;word-break:break-word" });
-  const wrap = el("div", {}, metaBar, deltaBar, bodySlot, rawPre);
+  return { metaBar, deltaBar, bodySlot, rawPre, wrap: el("div", {}, metaBar, deltaBar, bodySlot, rawPre) };
+}
+
+function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
+  let latestPayload = null;
+  let prevSummary = null;
+  const { metaBar, deltaBar, bodySlot, rawPre, wrap } = _createLiveAuditChrome(apiPath, loadingText);
   const load = async () => {
     const t0 = Date.now();
     bodySlot.textContent = loadingText;

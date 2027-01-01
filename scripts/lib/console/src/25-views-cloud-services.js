@@ -31,6 +31,14 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
   ), formField("Freeze Reason", reasonIn)));
 }
 
+function _buildApprovalRow(a) {
+  const decision = a.status === "pending" ? pageActions(
+    btnSm(t("approve"), async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/approve`, {}); await apiRequest("POST", `${scopeBase()}/reconcile`, {}); toast("Approved & provisioned", "ok"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-ok"),
+    btnSm(t("reject"), async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/reject`, { reason: "rejected in console" }); toast("Order rejected", "warn"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
+  ) : (a.approved_by || a.reason || "—");
+  return [cellMono(a.id), a.kind, a.name, a.size, formatEur(a.monthly_eur), a.requested_by, statusPill(a.status), decision];
+}
+
 async function renderApprovals(container) {
   container.appendChild(pageHeader(t("navApprovals"), t("approvalsDesc"), "approvals", [
     btnSm("Run Drift Check", async () => {
@@ -50,25 +58,11 @@ async function renderApprovals(container) {
     ]);
     slot.textContent = "";
     _renderApprovalsDriftAndFreezeCards(slot, drift, freeze);
-
     const items = appr.items || [];
     const apprCard = cardBox(cardHeader(`Dual-Approval Order Inbox (${items.length})`));
-    if (!items.length) {
-      apprCard.appendChild(emptyState("No pending or historical dual-approval requests."));
-    } else {
-      apprCard.appendChild(buildTable(["ID", "Kind", "Name", "Size", perMonthLabel(), "Requested By", "Status", "Decision"],
-        items.map((a) => [
-          cellMono(a.id),
-          a.kind,
-          a.name,
-          a.size,
-          formatEur(a.monthly_eur),
-          a.requested_by,
-          statusPill(a.status),
-          a.status === "pending" ? pageActions(btnSm(t("approve"), async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/approve`, {}); await apiRequest("POST", `${scopeBase()}/reconcile`, {}); toast("Approved & provisioned", "ok"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-ok"), btnSm(t("reject"), async () => { try { await apiRequest("POST", `${scopeBase()}/approvals/${encodeURIComponent(a.id)}/reject`, { reason: "rejected in console" }); toast("Order rejected", "warn"); await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger")) : (a.approved_by || a.reason || "—"),
-        ]),
-      ));
-    }
+    apprCard.appendChild(items.length
+      ? buildTable(["ID", "Kind", "Name", "Size", perMonthLabel(), "Requested By", "Status", "Decision"], items.map(_buildApprovalRow))
+      : emptyState("No pending or historical dual-approval requests."));
     slot.appendChild(apprCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }

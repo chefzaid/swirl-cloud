@@ -1052,6 +1052,14 @@ function _renderDiagnosticsHubList(listSlot, filtered, activeCat, { pinnedSet, t
   });
 }
 
+function _buildDiagnosticsHubFooter(catalog) {
+  return [
+    el("button", { class: "btn btn-sm", type: "button", text: "⌨ Keys", title: "Keyboard Shortcuts Cheat Sheet (Shift+K)", onclick: () => openKeyboardShortcutsModal() }),
+    btnSm("Export Catalog CSV", () => { downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc])); toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok"); }),
+    btnSm(t("close"), closeModal, "btn btn-sm btn-primary"),
+  ];
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = DIAGNOSTICS_HUB_CATALOG;
   const prefs = _loadDiagnosticsHubPrefs();
@@ -1086,11 +1094,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   });
   renderChips();
   renderList();
-  openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, [
-    el("button", { class: "btn btn-sm", type: "button", text: "⌨ Keys", title: "Keyboard Shortcuts Cheat Sheet (Shift+K)", onclick: () => openKeyboardShortcutsModal() }),
-    btnSm("Export Catalog CSV", () => { downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc])); toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok"); }),
-    btnSm(t("close"), closeModal, "btn btn-sm btn-primary"),
-  ]);
+  openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, _buildDiagnosticsHubFooter(catalog));
   setTimeout(() => searchInp.focus(), 20);
 }
 

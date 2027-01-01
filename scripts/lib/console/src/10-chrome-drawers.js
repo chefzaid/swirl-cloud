@@ -1757,12 +1757,26 @@ function _renderK8sNodePoolsTable(tblSlot, res, items, errSlot, onReload) {
   ])));
 }
 
+async function _saveK8sNodePool(res, { pNameIn, pSizeSel, pRepIn, pGpuIn }, errSlot, loadPools) {
+  errSlot.textContent = "";
+  try {
+    await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`, {
+      name: pNameIn.value.trim(),
+      vm_size: pSizeSel.value || "vm-standard-2",
+      replicas: Number(pRepIn.value) || 1,
+      gpus: Number(pGpuIn.value) || 0,
+    });
+    await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+    toast(`Saved node pool ${pNameIn.value.trim()}`, "ok");
+    await loadPools();
+  } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+}
+
 async function openK8sNodePoolsModal(res) {
   const body = divText("Loading worker node pools…");
   const errSlot = divBox();
   const pNameIn = textInput("pool-name", "workers-app");
-  const pSizeSel = selBox(...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
-  );
+  const pSizeSel = selBox(...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))));
   const pRepIn = numInput("2", { min: "1", max: "20" });
   const pGpuIn = numInput("0", { min: "0", max: "8" });
   const tblSlot = divBox();
@@ -1770,32 +1784,14 @@ async function openK8sNodePoolsModal(res) {
     const r = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`);
     _renderK8sNodePoolsTable(tblSlot, res, r.items || [], errSlot, loadPools);
   }
-  openModal(`Managed Kubernetes Node Pools — ${res.name}`, body, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Managed Kubernetes Node Pools — ${res.name}`, body, [btn(t("close"), closeModal)]);
   body.textContent = "";
   body.appendChild(errSlot);
   body.appendChild(tblSlot);
   body.appendChild(el("div", { class: "form-row", style: "margin-top:12px" },
-    formField("Pool Name", pNameIn),
-    formField("Worker VM Size", pSizeSel),
-    formField("Replicas", pRepIn),
-    formField("GPUs/Node", pGpuIn),
+    formField("Pool Name", pNameIn), formField("Worker VM Size", pSizeSel), formField("Replicas", pRepIn), formField("GPUs/Node", pGpuIn),
   ));
-  body.appendChild(btnSm("Add / Update Node Pool", async () => {
-      errSlot.textContent = "";
-      try {
-        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`, {
-          name: pNameIn.value.trim(),
-          vm_size: pSizeSel.value || "vm-standard-2",
-          replicas: Number(pRepIn.value) || 1,
-          gpus: Number(pGpuIn.value) || 0,
-        });
-        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-        toast(`Saved node pool ${pNameIn.value.trim()}`, "ok");
-        await loadPools();
-      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-    }, "btn btn-sm btn-primary"));
+  body.appendChild(btnSm("Add / Update Node Pool", () => _saveK8sNodePool(res, { pNameIn, pSizeSel, pRepIn, pGpuIn }, errSlot, loadPools), "btn btn-sm btn-primary"));
   loadPools().catch((err) => errSlot.appendChild(renderActionableError(err)));
 }
 
