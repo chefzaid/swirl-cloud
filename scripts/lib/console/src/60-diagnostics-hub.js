@@ -1206,6 +1206,14 @@ function _syncDeploymentLogsPodOptions(podFilter, podsScanned) {
   }
 }
 
+function _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn) {
+  const pf = podFilter.value;
+  const q = filterIn.value.trim().toLowerCase();
+  const lines = rawLogs ? rawLogs.split("\n") : [];
+  const filtered = lines.filter((l) => (!pf || l.startsWith(`[${pf}] `)) && (!q || l.toLowerCase().includes(q)));
+  pre.textContent = filtered.length ? filtered.join("\n") : "(no matching log lines)";
+}
+
 function openLiveDeploymentLogsModal(namespace, deployment) {
   const metaLine = cardSub("Merging logs across all pods…", "margin-bottom:8px");
   const pre = codeBox(t("loading"), "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
@@ -1213,19 +1221,11 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   let stopAuto = () => {};
 
   const controls = _createDeploymentLogsControls({
-    onFilter: () => paintMerged(),
+    onFilter: () => _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn),
     onRefresh: () => loadMerged(false),
     onPrevChange: () => { if (controls.prevCb.checked) stopAuto(); loadMerged(false); },
   });
   const { tailSel, podFilter, filterIn, prevCb, autoBtn, toolbar } = controls;
-
-  function paintMerged() {
-    const pf = podFilter.value;
-    const q = filterIn.value.trim().toLowerCase();
-    const lines = rawLogs ? rawLogs.split("\n") : [];
-    const filtered = lines.filter((l) => (!pf || l.startsWith(`[${pf}] `)) && (!q || l.toLowerCase().includes(q)));
-    pre.textContent = filtered.length ? filtered.join("\n") : "(no matching log lines)";
-  }
 
   async function loadMerged(silent = false) {
     if (!silent) pre.textContent = t("loading");
@@ -1237,7 +1237,7 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
       const podsScanned = r.podsScanned || [];
       _syncDeploymentLogsPodOptions(podFilter, podsScanned);
       metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${podsScanned.length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
-      paintMerged();
+      _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn);
       if (silent) pre.scrollTop = pre.scrollHeight;
     } catch (e) {
       if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`;
@@ -1253,11 +1253,29 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   loadMerged(false);
 }
 
+function _buildWorkloadContainerSpecCard(c) {
+  const sc = c.securityContext || {};
+  const pr = c.probes || {};
+  return cardMb(
+    miniHeader("",
+      cellMono(`Container: ${c.name}`, true),
+      cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),
+    ),
+    monoDiv(c.image || "—", "font-size:12px;margin-bottom:6px;word-break:break-all"),
+    cardSub(`Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}`, "margin-bottom:8px"),
+    (c.envFrom && c.envFrom.length) ? divStyled("margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap",
+      ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true)),
+    ) : null,
+    (c.envKeys && c.envKeys.length) ? el("details", null,
+      el("summary", { style: "cursor:pointer;font-size:12px;color:var(--muted)", text: `Environment Variable Key Sources (${c.envKeys.length} keys — values redacted)` }),
+      divStyled("margin-top:6px", buildTable(["Env Key", "Source"], c.envKeys.map((ek) => [cellMono(ek.name, true), cellMono(ek.source)]))),
+    ) : null,
+  );
+}
+
 async function openLiveWorkloadDetailModal(namespace, kind, name) {
   const holder = cardSub(`Loading ${kind} ${namespace}/${name}…`);
-  openModal(`Workload Spec Inspector — ${kind} ${namespace}/${name}`, holder, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Workload Spec Inspector — ${kind} ${namespace}/${name}`, holder, [btn(t("close"), closeModal)]);
   try {
     const d = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(kind.toLowerCase())}/${encodeURIComponent(name)}`);
     holder.textContent = "";
@@ -1266,33 +1284,9 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
       kpiCard("Rollout Strategy", d.strategy || "RollingUpdate", `SA: ${d.serviceAccount || "default"}`),
       kpiCard("Containers / Volumes", `${(d.containers || []).length} / ${(d.volumes || []).length}`, "Env values strictly redacted"),
     ));
-    for (const c of (d.containers || [])) {
-      const sc = c.securityContext || {};
-      const pr = c.probes || {};
-      holder.appendChild(cardMb(
-        miniHeader("",
-          cellMono(`Container: ${c.name}`, true),
-          cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),
-        ),
-        monoDiv(c.image || "—", "font-size:12px;margin-bottom:6px;word-break:break-all"),
-        cardSub(`Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}`, "margin-bottom:8px"),
-        (c.envFrom && c.envFrom.length) ? divStyled("margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap",
-          ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true)),
-        ) : null,
-        (c.envKeys && c.envKeys.length) ? el("details", null,
-          el("summary", { style: "cursor:pointer;font-size:12px;color:var(--muted)", text: `Environment Variable Key Sources (${c.envKeys.length} keys — values redacted)` }),
-          divStyled("margin-top:6px", buildTable(["Env Key", "Source"], c.envKeys.map((ek) => [
-            cellMono(ek.name, true),
-            cellMono(ek.source),
-          ]))),
-        ) : null,
-      ));
-    }
+    for (const c of (d.containers || [])) holder.appendChild(_buildWorkloadContainerSpecCard(c));
     if (d.volumes && d.volumes.length) {
-      holder.appendChild(buildTable(["Volume Name", "Source / Type"], d.volumes.map((v) => [
-        cellMono(v.name, true),
-        cellMono(v.type),
-      ])));
+      holder.appendChild(buildTable(["Volume Name", "Source / Type"], d.volumes.map((v) => [cellMono(v.name, true), cellMono(v.type)])));
     }
   } catch (e) {
     holder.textContent = "";
@@ -1562,47 +1556,41 @@ async function openLiveIncidentTriageModal() {
   }
 }
 
+function _renderAppTimelineBody(holder, appName, res) {
+  const sm = res.summary || {};
+  const items = res.items || [];
+  let catFilter = "";
+  const pills = actionRow("margin-bottom:10px;flex-wrap:wrap");
+  const tblSlot = divStyled("max-height:380px;overflow:auto");
+  function paintTl() {
+    pills.textContent = "";
+    for (const [k, lbl] of [["", `All (${items.length})`], ["gitops", `GitOps (${sm.gitops || 0})`], ["k8s-event", `K8s Events (${sm.k8sEvents || 0})`], ["audit", `Audit (${sm.audit || 0})`]]) {
+      pills.appendChild(el("button", { class: `filter-pill${catFilter === k ? " active" : ""}`, type: "button", text: lbl, onclick: () => { catFilter = k; paintTl(); } }));
+    }
+    pills.appendChild(btnSm("Export CSV", () => downloadCsv(`swirl-timeline-${appName}.csv`, ["Timestamp", "Category", "Severity", "Actor", "Title", "Detail"], items.map((x) => [x.timestamp, x.category, x.severity, x.actor, x.title, x.detail]))));
+    const rows = items.filter((x) => !catFilter || x.category === catFilter);
+    tblSlot.textContent = "";
+    tblSlot.appendChild(rows.length ? buildTable(["Timestamp", "Source", "Actor", "Event", "Detail"], rows.map((x) => [
+      formatDate(x.timestamp),
+      cellPill(x.category, x.severity === "warn" ? "warn" : (x.category === "gitops" ? "ok" : "info")),
+      cellMonoMd(x.actor || "—"),
+      cellStrong(x.title),
+      spanText(x.detail || "—", "font-size:12px;color:var(--muted)"),
+    ])) : callout("No timeline events recorded for this filter."));
+  }
+  paintTl();
+  holder.appendChild(pills);
+  holder.appendChild(tblSlot);
+}
+
 async function openLiveAppTimelineModal(appName) {
   const holder = cardSub(`Loading unified change & incident timeline for ${appName}…`);
-  openModal(`Change & Incident Timeline — ${appName}`, holder, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Change & Incident Timeline — ${appName}`, holder, [btn(t("close"), closeModal)]);
   try {
     const res = await apiGet(`/v1/live/apps/${encodeURIComponent(appName)}/timeline`);
     holder.textContent = "";
-    if (!res || !res.available) {
-      holder.appendChild(callout("Timeline unavailable.", "warn"));
-      return;
-    }
-    const sm = res.summary || {};
-    const items = res.items || [];
-    let catFilter = "";
-    const pills = actionRow("margin-bottom:10px;flex-wrap:wrap");
-    const tblSlot = divStyled("max-height:380px;overflow:auto");
-    function paintTl() {
-      pills.textContent = "";
-      for (const [k, lbl] of [["", `All (${items.length})`], ["gitops", `GitOps (${sm.gitops || 0})`], ["k8s-event", `K8s Events (${sm.k8sEvents || 0})`], ["audit", `Audit (${sm.audit || 0})`]]) {
-        pills.appendChild(el("button", {
-          class: `filter-pill${catFilter === k ? " active" : ""}`,
-          type: "button",
-          text: lbl,
-          onclick: () => { catFilter = k; paintTl(); },
-        }));
-      }
-      pills.appendChild(btnSm("Export CSV", () => downloadCsv(`swirl-timeline-${appName}.csv`, ["Timestamp", "Category", "Severity", "Actor", "Title", "Detail"], items.map((x) => [x.timestamp, x.category, x.severity, x.actor, x.title, x.detail]))));
-      const rows = items.filter((x) => !catFilter || x.category === catFilter);
-      tblSlot.textContent = "";
-      tblSlot.appendChild(rows.length ? buildTable(["Timestamp", "Source", "Actor", "Event", "Detail"], rows.map((x) => [
-        formatDate(x.timestamp),
-        cellPill(x.category, x.severity === "warn" ? "warn" : (x.category === "gitops" ? "ok" : "info")),
-        cellMonoMd(x.actor || "—"),
-        cellStrong(x.title),
-        spanText(x.detail || "—", "font-size:12px;color:var(--muted)"),
-      ])) : callout("No timeline events recorded for this filter."));
-    }
-    paintTl();
-    holder.appendChild(pills);
-    holder.appendChild(tblSlot);
+    if (!res || !res.available) { holder.appendChild(callout("Timeline unavailable.", "warn")); return; }
+    _renderAppTimelineBody(holder, appName, res);
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "err-callout", text: e.message }));

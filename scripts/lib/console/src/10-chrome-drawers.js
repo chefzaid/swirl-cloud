@@ -1842,22 +1842,33 @@ function openK8sUpgradeModal(res) {
   ]);
 }
 
+async function _submitPitrClone(res, nameIn, timeIn, errSlot) {
+  errSlot.textContent = "";
+  try {
+    await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/pitr`, {
+      name: nameIn.value.trim(),
+      target_time: timeIn.value.trim(),
+    });
+    await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+    closeModal();
+    toast(`PITR clone "${nameIn.value.trim()}" provisioned`, "ok");
+    await refreshCoreData();
+    renderView();
+  } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+}
+
 function openPitrModal(res) {
   const nameIn = textInput("", `${res.name}-pitr`);
   const fmtAgo = (mins) => new Date(Date.now() - mins * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
   const timeIn = textInput("", fmtAgo(5));
   const sliderLbl = monoSpan("5 min ago", "color:var(--primary-ink)");
   const slider = el("input", { type: "range", min: "1", max: "1440", value: "5" });
-  slider.addEventListener("input", () => {
-    const m = Number(slider.value);
-    timeIn.value = fmtAgo(m);
-    sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`;
-  });
-  const setPreset = (m) => {
+  const applyMins = (m) => {
     slider.value = String(m);
     timeIn.value = fmtAgo(m);
     sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`;
   };
+  slider.addEventListener("input", () => applyMins(Number(slider.value)));
   const errSlot = divBox();
   openModal(`PostgreSQL PITR Clone — ${res.name}`, divBox(errSlot,
     callout("Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary.", "ok"),
@@ -1865,27 +1876,13 @@ function openPitrModal(res) {
       el("label", null, spanText("Recovery Timeline Slider (last 24h):"), sliderLbl),
       slider,
       filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) =>
-          el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => setPreset(m) })
-        ),
-      ),
+        el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => applyMins(m) }),
+      )),
     ),
     formRow(formField("New Cloned Cluster Name", nameIn), formField("Target UTC Timestamp (ISO-8601)", timeIn)),
   ), [
     btn(t("cancel"), closeModal),
-    btn(t("pitr"), async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/pitr`, {
-            name: nameIn.value.trim(),
-            target_time: timeIn.value.trim(),
-          });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          closeModal();
-          toast(`PITR clone "${nameIn.value.trim()}" provisioned`, "ok");
-          await refreshCoreData();
-          renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+    btn(t("pitr"), () => _submitPitrClone(res, nameIn, timeIn, errSlot), "btn btn-primary"),
   ]);
 }
 

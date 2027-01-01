@@ -1313,6 +1313,14 @@ function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
   ];
 }
 
+function _buildCertManagerCertsCard(certs) {
+  return cardBox(cardHeader(`Live cert-manager TLS Certificates (${certs.length})`), buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
+    c.namespace, cellMono(c.name, true), c.issuer || "—", cellMono((c.dnsNames || []).join(", ")),
+    cellPill(c.ready ? "Ready" : (c.reason || "NotReady"), c.ready ? "ok" : "err"),
+    c.notAfter ? formatDate(c.notAfter) : "—",
+  ])));
+}
+
 function _renderRoutingCertificatesSection(slot, certInv, certs) {
   if (certInv && certInv.available) {
     const cs = certInv.summary || {};
@@ -1348,16 +1356,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
       ..._buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill),
     ));
   }
-  if (certs.length) {
-    slot.appendChild(cardBox(cardHeader(`Live cert-manager TLS Certificates (${certs.length})`), buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
-      c.namespace,
-      cellMono(c.name, true),
-      c.issuer || "—",
-      cellMono((c.dnsNames || []).join(", ")),
-      cellPill(c.ready ? "Ready" : (c.reason || "NotReady"), c.ready ? "ok" : "err"),
-      c.notAfter ? formatDate(c.notAfter) : "—",
-    ]))));
-  }
+  if (certs.length) slot.appendChild(_buildCertManagerCertsCard(certs));
 }
 
 function _renderRoutingNetworkPoliciesCard(slot, nps) {
@@ -1673,6 +1672,20 @@ function _renderAlertsPromqlWorkbench(slot) {
   return { pqIn, runPromql };
 }
 
+function _buildAlertRuleCatalogRow(r, pqIn, runPromql) {
+  return [
+    divBox(cellMonoMd(r.name, true), monoDiv(r.group, "font-size:11px;color:var(--muted)")),
+    cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
+    cellPill(r.severity, r.severity === "critical" ? "err" : (r.severity === "warning" ? "warn" : "muted")),
+    cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
+    divStyled("max-width:340px",
+      monoDiv(r.query.slice(0, 140) + (r.query.length > 140 ? "…" : ""), "font-size:11px;word-break:break-word"),
+      r.summary ? divText(r.summary.slice(0, 100), "font-size:11px;color:var(--muted)") : null,
+    ),
+    btnSm("Test in PromQL", () => { pqIn.value = r.query; pqIn.scrollIntoView({ behavior: "smooth", block: "center" }); runPromql(); toast(`Executed PromQL for alert rule ${r.name}`, "ok"); }),
+  ];
+}
+
 function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
   const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…"));
   slot.appendChild(arCard);
@@ -1696,17 +1709,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
         stPills.appendChild(el("button", { class: `filter-pill${stFilter === fid ? " active" : ""}`, type: "button", text: flbl, onclick: () => { stFilter = fid; paintRules(); } }));
       }
       rSlot.textContent = "";
-      rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => [
-        divBox(cellMonoMd(r.name, true), monoDiv(r.group, "font-size:11px;color:var(--muted)")),
-        cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
-        cellPill(r.severity, r.severity === "critical" ? "err" : (r.severity === "warning" ? "warn" : "muted")),
-        cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
-        divStyled("max-width:340px",
-          monoDiv(r.query.slice(0, 140) + (r.query.length > 140 ? "…" : ""), "font-size:11px;word-break:break-word"),
-          r.summary ? divText(r.summary.slice(0, 100), "font-size:11px;color:var(--muted)") : null,
-        ),
-        btnSm("Test in PromQL", () => { pqIn.value = r.query; pqIn.scrollIntoView({ behavior: "smooth", block: "center" }); runPromql(); toast(`Executed PromQL for alert rule ${r.name}`, "ok"); }),
-      ])) : cardSub("No Prometheus alert rules match this filter."));
+      rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => _buildAlertRuleCatalogRow(r, pqIn, runPromql))) : cardSub("No Prometheus alert rules match this filter."));
     }
     gSel.addEventListener("change", paintRules);
     rSearch.addEventListener("input", paintRules);

@@ -1455,6 +1455,24 @@ function _renderSupportAccessCard(slot, supRes) {
   ));
 }
 
+function _buildHyokHeaderActions(bind, hyokBase) {
+  if (!bind) return null;
+  return pageActions(bind.status === "active"
+    ? btn("Trigger HYOK Kill-Switch (Withdraw Key)", () => openConfirmModal(
+      `Withdraw HYOK Key for ${state.org}`,
+      `Type "${bind.key_ref}" to trigger the real Vault Transit kill-switch (rotates hyok-${state.org} and raises min_decryption_version so prior ciphertexts cannot decrypt until restored).`,
+      bind.key_ref,
+      async () => {
+        await apiRequest("POST", `${hyokBase}/withdraw`, { reason: "customer kill-switch" });
+        toast("HYOK key WITHDRAWN — live Vault Transit kill-switch active", "warn");
+        renderView();
+      },
+    ), "btn btn-sm btn-danger")
+    : btnSm("Restore HYOK Key", async () => {
+      try { await apiRequest("POST", `${hyokBase}/restore`, { reason: "customer restore" }); toast("HYOK Vault Transit key restored (min_decryption_version=1)", "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-ok"));
+}
+
 function _renderHyokKmsCard(slot, hyokRes) {
   const bind = hyokRes.binding;
   const liveVk = hyokRes.live_vault_key;
@@ -1464,30 +1482,15 @@ function _renderHyokKmsCard(slot, hyokRes) {
   const keyRefIn = textInput("", (bind && bind.key_ref) || `kek-${state.org}-prod`);
   const hyokBase = `/orgs/${encodeURIComponent(state.org)}/hyok`;
   const vkBanner = liveVk && liveVk.available && liveVk.exists
-    ? el("div", {
-      class: `callout ${liveVk.cryptographicallyLocked ? "err" : "ok"}`, style: "margin-bottom:10px",
-      text: liveVk.cryptographicallyLocked
-        ? `LIVE Vault Transit ${liveVk.keyName}: CRYPTOGRAPHICALLY LOCKED (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, exportable=${liveVk.exportable}). Prior ciphertexts are undecryptable until restored.`
-        : `LIVE Vault Transit ${liveVk.keyName}: ACTIVE (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, type=${liveVk.type || "aes256-gcm96"}, exportable=${liveVk.exportable}).`,
-    })
+    ? callout(liveVk.cryptographicallyLocked
+      ? `LIVE Vault Transit ${liveVk.keyName}: CRYPTOGRAPHICALLY LOCKED (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, exportable=${liveVk.exportable}). Prior ciphertexts are undecryptable until restored.`
+      : `LIVE Vault Transit ${liveVk.keyName}: ACTIVE (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, type=${liveVk.type || "aes256-gcm96"}, exportable=${liveVk.exportable}).`,
+      liveVk.cryptographicallyLocked ? "err" : "ok", "margin-bottom:10px")
     : null;
   slot.appendChild(cardBox(
     el("div", { class: "card-header" },
       el("h3", { class: "card-title" }, spanText(`HYOK External KMS Custody (${state.org})`), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
-      bind ? pageActions(bind.status === "active"
-        ? btn("Trigger HYOK Kill-Switch (Withdraw Key)", () => openConfirmModal(
-          `Withdraw HYOK Key for ${state.org}`,
-          `Type "${bind.key_ref}" to trigger the real Vault Transit kill-switch (rotates hyok-${state.org} and raises min_decryption_version so prior ciphertexts cannot decrypt until restored).`,
-          bind.key_ref,
-          async () => {
-            await apiRequest("POST", `${hyokBase}/withdraw`, { reason: "customer kill-switch" });
-            toast("HYOK key WITHDRAWN — live Vault Transit kill-switch active", "warn");
-            renderView();
-          },
-        ), "btn btn-sm btn-danger")
-        : btnSm("Restore HYOK Key", async () => {
-          try { await apiRequest("POST", `${hyokBase}/restore`, { reason: "customer restore" }); toast("HYOK Vault Transit key restored (min_decryption_version=1)", "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-ok")) : null,
+      _buildHyokHeaderActions(bind, hyokBase),
     ),
     vkBanner, hErr,
     formRow(formField("External KMS Provider", provSel), formField("Customer KMS HTTPS Endpoint", kmsUrlIn), formField("Customer KEK Key Reference", keyRefIn)),
