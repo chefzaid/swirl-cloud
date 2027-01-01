@@ -220,6 +220,16 @@ class NetworkMixin:
             "unprotectedPods": unprotected[:40],
         })
 
+    @staticmethod
+    def _build_namespace_endpoint_map(ep_items: list[dict[str, Any]]) -> dict[str, tuple[int, int]]:
+        ep_map: dict[str, tuple[int, int]] = {}
+        for ep in ep_items:
+            ename = (ep.get("metadata") or {}).get("name", "")
+            ready = sum(len(sub.get("addresses") or []) for sub in (ep.get("subsets") or []))
+            not_ready = sum(len(sub.get("notReadyAddresses") or []) for sub in (ep.get("subsets") or []))
+            ep_map[ename] = (ready, not_ready)
+        return ep_map
+
     @_require_k8s(reason='in-cluster ServiceAccount token not mounted', count=0, unhealthyCount=0, services=[])
     def list_services(self, *, namespace: str | None = None) -> dict[str, Any]:
         """List live Kubernetes Services joined with live ready/not-ready Endpoints across readable namespaces."""
@@ -231,15 +241,9 @@ class NetworkMixin:
             svc_items = self._safe_list_raw(f"/api/v1/namespaces/{quote(ns_name)}/services").get("items") or []
             if not svc_items:
                 continue
-            ep_map: dict[str, tuple[int, int]] = {}
-            for ep in self._safe_list_raw(f"/api/v1/namespaces/{quote(ns_name)}/endpoints").get("items") or []:
-                ename = (ep.get("metadata") or {}).get("name", "")
-                ready = 0
-                not_ready = 0
-                for sub in (ep.get("subsets") or []):
-                    ready += len(sub.get("addresses") or [])
-                    not_ready += len(sub.get("notReadyAddresses") or [])
-                ep_map[ename] = (ready, not_ready)
+            ep_map = self._build_namespace_endpoint_map(
+                self._safe_list_raw(f"/api/v1/namespaces/{quote(ns_name)}/endpoints").get("items") or []
+            )
             for s in svc_items:
                 meta = s.get("metadata") or {}
                 spec = s.get("spec") or {}

@@ -102,15 +102,15 @@ class PlatformMixin:
         quotas.sort(key=lambda x: (x["namespace"], x["name"]))
         return {"available": True, "quotas": quotas, "count": len(quotas)}
 
-    def _parse_quota_pair(self, rname: str, u_s: str, h_s: str) -> tuple[float, float]:
+    def _parse_quota_pair(self, rname: str, u_s: Any, h_s: Any, *, allow_none: bool = False) -> tuple[float, float] | None:
         if "cpu" in rname:
-            return self._parse_cpu_cores(u_s), self._parse_cpu_cores(h_s)
+            return self._parse_cpu_cores(str(u_s)), self._parse_cpu_cores(str(h_s))
         if "memory" in rname or "storage" in rname:
-            return self._parse_mem_gib(u_s), self._parse_mem_gib(h_s)
+            return self._parse_mem_gib(str(u_s)), self._parse_mem_gib(str(h_s))
         try:
             return float(u_s), float(h_s)
-        except ValueError:
-            return 0.0, 0.0
+        except (TypeError, ValueError):
+            return None if allow_none else (0.0, 0.0)
 
     @_require_k8s(summary={}, hotDimensions=[], namespacesWithoutQuota=[])
     def audit_quotas_and_limits(self) -> dict[str, Any]:
@@ -186,21 +186,24 @@ class PlatformMixin:
         return {"available": True, "count": len(cms), "configMaps": cms}
 
     @staticmethod
-    def _diff_configmap_family(fam: str, envs: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], int, int]:
+    def _collect_cm_key_env_values(k: str, env_order: list[str], envs: dict[str, dict[str, Any]]) -> tuple[dict[str, str], list[str]]:
+        present_vals, missing_in = {}, []
+        for e in env_order:
+            d = envs[e].get("data") or {}
+            if k in d:
+                present_vals[e] = "***REDACTED***" if _CM_DIFF_SECRET_KEY_RE.search(k) else str(d[k])[:240]
+            else:
+                missing_in.append(e)
+        return present_vals, missing_in
+
+    @classmethod
+    def _diff_configmap_family(cls, fam: str, envs: dict[str, dict[str, Any]]) -> tuple[dict[str, Any], int, int]:
         env_order = [e for e in ("int", "uat", "prod", "corp") if e in envs]
         all_keys = sorted({k for cm in envs.values() for k in (cm.get("data") or {}).keys()})
         diffs = []
         in_sync_keys = missing_cnt = val_diff_cnt = 0
         for k in all_keys:
-            present_vals = {}
-            missing_in = []
-            for e in env_order:
-                d = envs[e].get("data") or {}
-                if k in d:
-                    val = str(d[k])
-                    present_vals[e] = "***REDACTED***" if _CM_DIFF_SECRET_KEY_RE.search(k) else val[:240]
-                else:
-                    missing_in.append(e)
+            present_vals, missing_in = cls._collect_cm_key_env_values(k, env_order, envs)
             if len(env_order) == 1:
                 in_sync_keys += 1
             elif missing_in:
@@ -1292,14 +1295,8 @@ class PlatformMixin:
             pvcs_out.append({"name": pname, "phase": (p.get("status") or {}).get("phase", ""), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage", "")})
         return pvcs_out
 
-    @_require_k8s(summary={}, exposedHosts=[], workloads=[], pvcs=[])
-    def analyze_blast_radius(self, namespace: str, service: str = "") -> dict[str, Any]:
-        """Compute dependency & blast-radius impact for a namespace or service across Ingresses, Services, Workloads, PVCs, and Argo CD."""
-        ns = _require_readable_ns(namespace, required=True)
-        svc_filter = _valid_name(service, "service") if service else ""
-        rt = self.list_ingresses_and_certs()
-        wl = self.list_workloads(namespace=ns)
-        argo = self.list_argocd_applications()
+    @staticmethod
+    def _collect_blast_radius_hosts(rt: dict[str, Any], ns: str, svc_filter: str) -> list[dict[str, Any]]:
         hosts = []
         for ing in (rt.get("ingresses") or []):
             if ing.get("namespace") != ns:
@@ -1309,6 +1306,17 @@ class PlatformMixin:
                     continue
                 if r.get("host"):
                     hosts.append({"host": r["host"], "path": r.get("path", "/"), "service": r.get("service", ""), "tls": bool(r.get("tls"))})
+        return hosts
+
+    @_require_k8s(summary={}, exposedHosts=[], workloads=[], pvcs=[])
+    def analyze_blast_radius(self, namespace: str, service: str = "") -> dict[str, Any]:
+        """Compute dependency & blast-radius impact for a namespace or service across Ingresses, Services, Workloads, PVCs, and Argo CD."""
+        ns = _require_readable_ns(namespace, required=True)
+        svc_filter = _valid_name(service, "service") if service else ""
+        rt = self.list_ingresses_and_certs()
+        wl = self.list_workloads(namespace=ns)
+        argo = self.list_argocd_applications()
+        hosts = self._collect_blast_radius_hosts(rt, ns, svc_filter)
         deps = [
             {"kind": "Deployment", "name": d["name"], "replicas": d.get("replicas", 0), "ready": d.get("readyReplicas", 0)}
             for d in (wl.get("deployments") or [])
@@ -1546,6 +1554,24 @@ class PlatformMixin:
             "families": rows,
         })
 
+    @staticmethod
+    def _count_argocd_history_windows(history: list[dict[str, Any]], now_dt: dt.datetime) -> tuple[int, int, int, str]:
+        c24 = c7 = c30 = 0
+        last_dt = ""
+        for h in history:
+            ts = str(h.get("deployedAt") or "")
+            if not ts:
+                continue
+            if not last_dt or ts > last_dt:
+                last_dt = ts
+            parsed_ts = _parse_iso_dt(ts)
+            if parsed_ts is not None:
+                age_h = (now_dt - parsed_ts).total_seconds() / 3600.0
+                c24 += int(age_h <= 24.0)
+                c7 += int(age_h <= 168.0)
+                c30 += int(age_h <= 720.0)
+        return c24, c7, c30, last_dt
+
     @_require_k8s(summary={}, applications=[])
     def audit_argocd_velocity(self) -> dict[str, Any]:
         """Compute per-application GitOps deployment velocity (24h, 7d, 30d counts and last deploy) from Argo CD history."""
@@ -1556,23 +1582,7 @@ class PlatformMixin:
         rows = []
         tot_24 = tot_7 = tot_30 = 0
         for a in (argo.get("applications") or []):
-            c24 = c7 = c30 = 0
-            last_dt = ""
-            for h in (a.get("history") or []):
-                ts = str(h.get("deployedAt") or "")
-                if not ts:
-                    continue
-                if not last_dt or ts > last_dt:
-                    last_dt = ts
-                parsed_ts = _parse_iso_dt(ts)
-                if parsed_ts is not None:
-                    age_h = (now_dt - parsed_ts).total_seconds() / 3600.0
-                    if age_h <= 24.0:
-                        c24 += 1
-                    if age_h <= 168.0:
-                        c7 += 1
-                    if age_h <= 720.0:
-                        c30 += 1
+            c24, c7, c30, last_dt = self._count_argocd_history_windows(a.get("history") or [], now_dt)
             tot_24 += c24
             tot_7 += c7
             tot_30 += c30
@@ -1998,23 +2008,16 @@ class PlatformMixin:
 
     @staticmethod
     def _record_pod_cm_refs(ns: str, pname: str, spec: dict[str, Any], used: dict[tuple[str, str], set[str]]) -> None:
+        names: list[str] = []
         for v in (spec.get("volumes") or []):
-            cm = (v.get("configMap") or {}).get("name")
-            if cm:
-                used.setdefault((ns, str(cm)), set()).add(pname)
-            for src in ((v.get("projected") or {}).get("sources") or []):
-                pcm = (src.get("configMap") or {}).get("name")
-                if pcm:
-                    used.setdefault((ns, str(pcm)), set()).add(pname)
+            names.append(str((v.get("configMap") or {}).get("name") or ""))
+            names.extend(str((src.get("configMap") or {}).get("name") or "") for src in ((v.get("projected") or {}).get("sources") or []))
         for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
-            for ef in (c.get("envFrom") or []):
-                cm = (ef.get("configMapRef") or {}).get("name")
-                if cm:
-                    used.setdefault((ns, str(cm)), set()).add(pname)
-            for e in (c.get("env") or []):
-                cm = ((e.get("valueFrom") or {}).get("configMapKeyRef") or {}).get("name")
-                if cm:
-                    used.setdefault((ns, str(cm)), set()).add(pname)
+            names.extend(str((ef.get("configMapRef") or {}).get("name") or "") for ef in (c.get("envFrom") or []))
+            names.extend(str(((e.get("valueFrom") or {}).get("configMapKeyRef") or {}).get("name") or "") for e in (c.get("env") or []))
+        for cm in names:
+            if cm:
+                used.setdefault((ns, cm), set()).add(pname)
 
     def _collect_pod_configmap_refs(self) -> dict[tuple[str, str], set[str]]:
         used: dict[tuple[str, str], set[str]] = {}
@@ -2184,14 +2187,7 @@ class PlatformMixin:
             "targets": targets[:100],
         })
 
-    @_require_k8s(overcommit={})
-    def audit_cluster_overcommit(self) -> dict[str, Any]:
-        """Compute cluster CPU & RAM request/limit overcommit percentages against live node allocatable capacity."""
-        alloc_cpu = alloc_mem = 0.0
-        for n in self._safe_list_raw("/api/v1/nodes").get("items") or []:
-            al = (n.get("status") or {}).get("allocatable") or {}
-            alloc_cpu += self._parse_cpu_cores(al.get("cpu") or "0")
-            alloc_mem += self._parse_mem_gib(al.get("memory") or "0")
+    def _sum_active_pod_resources(self) -> tuple[int, float, float, float, float]:
         req_cpu = lim_cpu = req_mem = lim_mem = 0.0
         pods_counted = 0
         for p in self._safe_list_raw("/api/v1/pods").get("items") or []:
@@ -2200,12 +2196,22 @@ class PlatformMixin:
             pods_counted += 1
             for c in ((p.get("spec") or {}).get("containers") or []):
                 res = c.get("resources") or {}
-                rq = res.get("requests") or {}
-                lm = res.get("limits") or {}
+                rq, lm = res.get("requests") or {}, res.get("limits") or {}
                 req_cpu += self._parse_cpu_cores(rq.get("cpu") or "0")
                 lim_cpu += self._parse_cpu_cores(lm.get("cpu") or "0")
                 req_mem += self._parse_mem_gib(rq.get("memory") or "0")
                 lim_mem += self._parse_mem_gib(lm.get("memory") or "0")
+        return pods_counted, req_cpu, lim_cpu, req_mem, lim_mem
+
+    @_require_k8s(overcommit={})
+    def audit_cluster_overcommit(self) -> dict[str, Any]:
+        """Compute cluster CPU & RAM request/limit overcommit percentages against live node allocatable capacity."""
+        alloc_cpu = alloc_mem = 0.0
+        for n in self._safe_list_raw("/api/v1/nodes").get("items") or []:
+            al = (n.get("status") or {}).get("allocatable") or {}
+            alloc_cpu += self._parse_cpu_cores(al.get("cpu") or "0")
+            alloc_mem += self._parse_mem_gib(al.get("memory") or "0")
+        pods_counted, req_cpu, lim_cpu, req_mem, lim_mem = self._sum_active_pod_resources()
         cpu_req_pct = round(100.0 * req_cpu / alloc_cpu, 1) if alloc_cpu > 0 else 0.0
         cpu_lim_pct = round(100.0 * lim_cpu / alloc_cpu, 1) if alloc_cpu > 0 else 0.0
         mem_req_pct = round(100.0 * req_mem / alloc_mem, 1) if alloc_mem > 0 else 0.0
@@ -2876,27 +2882,17 @@ class PlatformMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, evictedPods=[])
         if _err is not None:
             return _err
-        items = list(raw.get("items") or [])
-        evicted_cnt = failed_cnt = best_effort_cnt = guaranteed_cnt = burstable_cnt = 0
+        qos_counts = {"BestEffort": 0, "Guaranteed": 0, "Burstable": 0}
+        evicted_cnt = failed_cnt = 0
         evicted: list[dict[str, Any]] = []
-        for p in items:
-            meta = p.get("metadata") or {}
-            st = p.get("status") or {}
-            phase = str(st.get("phase") or "")
-            reason = str(st.get("reason") or "")
-            qos = str(st.get("qosClass") or "")
-            if phase == "Running":
-                if qos == "BestEffort":
-                    best_effort_cnt += 1
-                elif qos == "Guaranteed":
-                    guaranteed_cnt += 1
-                elif qos == "Burstable":
-                    burstable_cnt += 1
+        for p in (raw.get("items") or []):
+            meta, st = p.get("metadata") or {}, p.get("status") or {}
+            phase, reason, qos = str(st.get("phase") or ""), str(st.get("reason") or ""), str(st.get("qosClass") or "")
+            if phase == "Running" and qos in qos_counts:
+                qos_counts[qos] += 1
             if reason == "Evicted" or phase == "Failed":
-                if reason == "Evicted":
-                    evicted_cnt += 1
-                if phase == "Failed":
-                    failed_cnt += 1
+                evicted_cnt += int(reason == "Evicted")
+                failed_cnt += int(phase == "Failed")
                 evicted.append({
                     "namespace": str(meta.get("namespace") or ""),
                     "pod": str(meta.get("name") or ""),
@@ -2908,9 +2904,9 @@ class PlatformMixin:
             "summary": {
                 "evictedPodsCount": evicted_cnt,
                 "failedPodsCount": failed_cnt,
-                "runningBestEffortCount": best_effort_cnt,
-                "runningBurstableCount": burstable_cnt,
-                "runningGuaranteedCount": guaranteed_cnt,
+                "runningBestEffortCount": qos_counts["BestEffort"],
+                "runningBurstableCount": qos_counts["Burstable"],
+                "runningGuaranteedCount": qos_counts["Guaranteed"],
                 "zeroEvictions": evicted_cnt == 0,
             },
             "evictedPods": evicted[:50],
@@ -2955,37 +2951,18 @@ class PlatformMixin:
         dims: list[dict[str, Any]] = []
         hot = 0
         for rq in items:
-            meta = rq.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            qname = str(meta.get("name") or "")
-            st = rq.get("status") or {}
-            hard = st.get("hard") or {}
-            used = st.get("used") or {}
+            meta, st = rq.get("metadata") or {}, rq.get("status") or {}
+            ns, qname = str(meta.get("namespace") or ""), str(meta.get("name") or "")
+            hard, used = st.get("hard") or {}, st.get("used") or {}
             for k, hv in hard.items():
                 uv = used.get(k, "0")
-                if "memory" in k or "storage" in k:
-                    h_num = self._parse_mem_gib(str(hv))
-                    u_num = self._parse_mem_gib(str(uv))
-                elif "cpu" in k:
-                    h_num = self._parse_cpu_cores(str(hv))
-                    u_num = self._parse_cpu_cores(str(uv))
-                else:
-                    try:
-                        h_num = float(hv)
-                        u_num = float(uv)
-                    except Exception:
-                        continue
+                parsed = self._parse_quota_pair(k, uv, hv, allow_none=True)
+                if parsed is None:
+                    continue
+                u_num, h_num = parsed
                 pct = round((u_num / h_num) * 100.0, 1) if h_num > 0 else 0.0
-                if pct >= 80.0:
-                    hot += 1
-                dims.append({
-                    "namespace": ns,
-                    "quota": qname,
-                    "resource": k,
-                    "used": str(uv),
-                    "hard": str(hv),
-                    "usedPct": pct,
-                })
+                hot += int(pct >= 80.0)
+                dims.append({"namespace": ns, "quota": qname, "resource": k, "used": str(uv), "hard": str(hv), "usedPct": pct})
         dims.sort(key=lambda x: (-x["usedPct"], x["namespace"], x["resource"]))
         return _ok_resp({
             "summary": {
