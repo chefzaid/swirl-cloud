@@ -1614,9 +1614,9 @@ vm.runInContext(`(async () => {
             for node in _ast.walk(tree):
                 if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
                     br = sum(1 for n in _ast.walk(node) if isinstance(n, branch_nodes))
-                    if br >= 12:
+                    if br >= 11:
                         complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br})")
-        self.assertEqual([], complex_py, f"Python functions with br >= 12: {complex_py}")
+        self.assertEqual([], complex_py, f"Python functions with br >= 11: {complex_py}")
 
 
 if __name__ == "__main__":
