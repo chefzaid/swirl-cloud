@@ -982,6 +982,17 @@ function _renderRoutingNetworkTelemetrySection(slot) {
   }).catch(() => {});
 }
 
+function _buildRoutingPageProbesDetails(pgs) {
+  return el("details", { style: "margin-top:10px" },
+    el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
+    divStyled("margin-top:8px", buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
+      cellMono(`${p.host}${p.path}`), p.namespace || "—",
+      cellPill(p.up ? "OK" : "FAIL", p.up ? "ok" : "err"),
+      String(p.statusCode || "—"), `${p.latencyMs} ms`, `${p.bodyBytes} B`,
+    ]))),
+  );
+}
+
 function _renderRoutingProbesSection(slot, probeRes) {
   if (!probeRes || !probeRes.available) return;
   const ps = probeRes.summary || {};
@@ -1012,17 +1023,7 @@ function _renderRoutingProbesSection(slot, probeRes) {
       a.slo6hPct != null ? `${a.slo6hPct}%` : "—",
       btnSm("24h Trend", () => openProbeHistoryModal(a.url)),
     ])) : null,
-    pgs.length ? el("details", { style: "margin-top:10px" },
-      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
-      divStyled("margin-top:8px", buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
-        cellMono(`${p.host}${p.path}`),
-        p.namespace || "—",
-        cellPill(p.up ? "OK" : "FAIL", p.up ? "ok" : "err"),
-        String(p.statusCode || "—"),
-        `${p.latencyMs} ms`,
-        `${p.bodyBytes} B`,
-      ]))),
-    ) : null,
+    pgs.length ? _buildRoutingPageProbesDetails(pgs) : null,
   ));
 }
 

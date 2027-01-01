@@ -802,41 +802,17 @@ function _mapLiveSearchItemsToCommands(rawItems, goLiveTab) {
   const items = [];
   for (const it of (rawItems || [])) {
     if (it.kind === "ArgoCDApp") {
-      items.push({
-        label: `Argo CD Timeline: ${it.name} (${it.status})`,
-        key: `argo:${it.name}`,
-        run: () => openLiveAppTimelineModal(it.name),
-      });
+      items.push({ label: `Argo CD Timeline: ${it.name} (${it.status})`, key: `argo:${it.name}`, run: () => openLiveAppTimelineModal(it.name) });
     } else if (it.kind === "Ingress") {
-      items.push({
-        label: `Trace HTTPS Route: ${it.name} (${it.namespace})`,
-        key: `route:${it.namespace}`,
-        run: () => openLiveRouteTraceModal(it.namespace, it.name, it.serviceName || ""),
-      });
+      items.push({ label: `Trace HTTPS Route: ${it.name} (${it.namespace})`, key: `route:${it.namespace}`, run: () => openLiveRouteTraceModal(it.namespace, it.name, it.serviceName || "") });
     } else if (it.kind === "Deployment" || it.kind === "StatefulSet" || it.kind === "DaemonSet") {
-      items.push({
-        label: `${it.kind} Spec: ${it.namespace}/${it.name} (${it.status})`,
-        key: `${it.kind.toLowerCase()}:${it.namespace}`,
-        run: () => openLiveWorkloadDetailModal(it.namespace, it.kind.toLowerCase(), it.name),
-      });
+      items.push({ label: `${it.kind} Spec: ${it.namespace}/${it.name} (${it.status})`, key: `${it.kind.toLowerCase()}:${it.namespace}`, run: () => openLiveWorkloadDetailModal(it.namespace, it.kind.toLowerCase(), it.name) });
     } else if (it.kind === "CronJob") {
-      items.push({
-        label: `CronJob: ${it.namespace}/${it.name} (${it.status})`,
-        key: `cron:${it.namespace}`,
-        run: () => goLiveTab("cronjobs"),
-      });
+      items.push({ label: `CronJob: ${it.namespace}/${it.name} (${it.status})`, key: `cron:${it.namespace}`, run: () => goLiveTab("cronjobs") });
     } else if (it.kind === "Pod") {
       const pRef = { namespace: it.namespace, name: it.name, phase: it.status };
-      items.push({
-        label: `Pod Inspector + Charts: ${it.namespace}/${it.name} (${it.status})`,
-        key: `pod:${it.namespace}`,
-        run: () => openLivePodDetailModal(pRef),
-      });
-      items.push({
-        label: `Pod Logs: ${it.namespace}/${it.name}`,
-        key: `logs:${it.namespace}`,
-        run: () => openLivePodLogsModal(pRef),
-      });
+      items.push({ label: `Pod Inspector + Charts: ${it.namespace}/${it.name} (${it.status})`, key: `pod:${it.namespace}`, run: () => openLivePodDetailModal(pRef) });
+      items.push({ label: `Pod Logs: ${it.namespace}/${it.name}`, key: `logs:${it.namespace}`, run: () => openLivePodLogsModal(pRef) });
     }
   }
   return items;

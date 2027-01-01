@@ -448,6 +448,27 @@ function _drawOverviewSparkline(series, stroke) {
   return s;
 }
 
+function _renderOverviewLiveObsCard(obsSlot, obs) {
+  const alerts = obs.firing_alerts || [];
+  const argoApps = obs.argocd_apps || [];
+  obsSlot.appendChild(cardBox(
+    cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, cellPill(`${obs.targets_up} targets up · ${obs.targets_down} down`, obs.targets_down ? "err" : "ok")),
+    kpiGridStyled("margin-bottom:0",
+      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), _drawOverviewSparkline(obs.cpu_series, "#b9a1de")),
+      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), _drawOverviewSparkline(obs.memory_series, "#e8650f")),
+      kpiCard("Firing Prometheus Alerts", String(alerts.length), alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear"),
+    ),
+    argoApps.length ? divStyled("margin-top:14px;padding-top:12px;border-top:1px solid var(--border)",
+      el("div", { class: "kpi-label", style: "margin-bottom:8px", text: `Live Argo CD GitOps Applications (${argoApps.length})` }),
+      pageActions(argoApps.map((app) => {
+        const ok = app.sync_status === "Synced" && app.health_status === "Healthy";
+        const warn = app.health_status === "Progressing";
+        return el("span", { class: `pill ${ok ? "pill-ok" : warn ? "pill-warn" : "pill-err"}`, title: `${app.sync_status} / ${app.health_status}`, text: `${app.name}: ${app.sync_status} · ${app.health_status}` });
+      })),
+    ) : null,
+  ));
+}
+
 function _renderOverviewChecklistAndObs(container) {
   const steps = [
     { done: state.resources.some((r) => r.kind === "network"), label: "Create an isolated Private VPC (Kube-OVN)", action: "Launch VPC", run: () => openCreateView("network") },
@@ -470,25 +491,7 @@ function _renderOverviewChecklistAndObs(container) {
   const obsSlot = divBox();
   container.appendChild(obsSlot);
   apiGet("/observability/cluster").then((obs) => {
-    if (!obs || !obs.available) return;
-    const alerts = obs.firing_alerts || [];
-    const argoApps = obs.argocd_apps || [];
-    obsSlot.appendChild(cardBox(
-      cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, cellPill(`${obs.targets_up} targets up · ${obs.targets_down} down`, obs.targets_down ? "err" : "ok")),
-      kpiGridStyled("margin-bottom:0",
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), _drawOverviewSparkline(obs.cpu_series, "#b9a1de")),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), _drawOverviewSparkline(obs.memory_series, "#e8650f")),
-        kpiCard("Firing Prometheus Alerts", String(alerts.length), alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear"),
-      ),
-      argoApps.length ? divStyled("margin-top:14px;padding-top:12px;border-top:1px solid var(--border)",
-        el("div", { class: "kpi-label", style: "margin-bottom:8px", text: `Live Argo CD GitOps Applications (${argoApps.length})` }),
-        pageActions(argoApps.map((app) => {
-          const ok = app.sync_status === "Synced" && app.health_status === "Healthy";
-          const warn = app.health_status === "Progressing";
-          return el("span", { class: `pill ${ok ? "pill-ok" : warn ? "pill-warn" : "pill-err"}`, title: `${app.sync_status} / ${app.health_status}`, text: `${app.name}: ${app.sync_status} · ${app.health_status}` });
-        })),
-      ) : null,
-    ));
+    if (obs && obs.available) _renderOverviewLiveObsCard(obsSlot, obs);
   }).catch(() => {});
 }
 
@@ -932,22 +935,7 @@ function _renderProjectResourcesCard(container) {
   container.appendChild(card);
 }
 
-function renderResources(container) {
-  container.appendChild(pageHeader(t("navResources"), t("resourcesDesc"), "resources", [
-    btnSm("Sync Live State", async () => {
-      try {
-        const s = await apiRequest("POST", "/sync/run", {});
-        const r = s.resources || {};
-        toast(`Synced ${r.synced || 0} live resource(s) via ${s.driver || "driver"} (${r.errors || 0} errors)`, "ok");
-        await refreshCoreData();
-        renderView();
-      } catch (e) { toast(String(e.message || e), "err"); }
-    }),
-    btnSm(t("exportJson"), () => downloadBlob(`${state.org}-${state.project}-resources.json`, JSON.stringify(state.resources, null, 2), "application/json")),
-    btnSm(t("exportCsv"), () => downloadCsv(`${state.org}-${state.project}-resources.csv`, ["id", "kind", "name", "size", "region", "state", "monthly_eur"], state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur]))),
-    btn(t("newResource"), () => { state.createOpen = !state.createOpen; renderView(); }, "btn btn-primary"),
-  ]));
-
+function _renderResourcesSyncBar(container) {
   const syncBar = cardStyled("margin-bottom:14px;padding:10px 14px");
   const capsMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
   const readyKinds = Object.entries(capsMap).filter(([, v]) => v && v.available).map(([k]) => k);
@@ -968,7 +956,24 @@ function renderResources(container) {
       ? `Last live sync: ${formatDate(lr.checkedAt)} · ${lr.synced || 0} synced · ${lr.errors || 0} errors`
       : `Background sync active (${st.driver || "kubectl"})`;
   }).catch(() => { syncMeta.textContent = "On-demand sync available"; });
+}
 
+function renderResources(container) {
+  container.appendChild(pageHeader(t("navResources"), t("resourcesDesc"), "resources", [
+    btnSm("Sync Live State", async () => {
+      try {
+        const s = await apiRequest("POST", "/sync/run", {});
+        const r = s.resources || {};
+        toast(`Synced ${r.synced || 0} live resource(s) via ${s.driver || "driver"} (${r.errors || 0} errors)`, "ok");
+        await refreshCoreData();
+        renderView();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }),
+    btnSm(t("exportJson"), () => downloadBlob(`${state.org}-${state.project}-resources.json`, JSON.stringify(state.resources, null, 2), "application/json")),
+    btnSm(t("exportCsv"), () => downloadCsv(`${state.org}-${state.project}-resources.csv`, ["id", "kind", "name", "size", "region", "state", "monthly_eur"], state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur]))),
+    btn(t("newResource"), () => { state.createOpen = !state.createOpen; renderView(); }, "btn btn-primary"),
+  ]));
+  _renderResourcesSyncBar(container);
   if (state.createOpen) renderCreatePanel(container);
   const liveResSlot = divBox();
   container.appendChild(liveResSlot);
