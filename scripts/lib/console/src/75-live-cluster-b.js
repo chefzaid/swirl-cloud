@@ -180,26 +180,26 @@ function _renderCvesHygieneCard(slot, hygRes) {
   ));
 }
 
+function _buildCvesImagesTable(rows) {
+  return rows.length ? buildTable(["Registry", "Repository : Tag", "Digest Pinning", "Runtime Digest", "Namespaces", "Pods"], rows.map((x) => [
+    cellPill(x.registry, x.sovereignRegistry ? "ok" : "muted"), cellMono(`${x.repository}:${x.tag}`, true),
+    cellPill(x.digestPinned ? "@sha256 Pinned" : "Tag Only", x.digestPinned ? "ok" : "warn"),
+    cellMonoMd((x.runtimeDigests && x.runtimeDigests[0]) || "—"), (x.namespaces || []).join(", "), String(x.podCount || 0),
+  ])) : callout("No images match the selected filter.", "ok");
+}
+
 function _renderCvesImagesCard(slot, imgRes) {
   if (!imgRes || !imgRes.available) return;
-  const isum = imgRes.summary || {};
-  const imgs = imgRes.images || [];
+  const [isum, imgs] = [imgRes.summary || {}, imgRes.images || []];
   const imgFilter = selStyled("max-width:190px",
-    optEl("all", `All images (${imgs.length})`),
-    optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`),
-    optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`),
-    optEl("external", `External registry (${isum.externalRegistry || 0})`),
+    optEl("all", `All images (${imgs.length})`), optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`),
+    optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`), optEl("external", `External registry (${isum.externalRegistry || 0})`),
   );
   const imgSlot = divBox();
   function paintImages() {
     const f = imgFilter.value;
-    const rows = imgs.filter((x) => f === "all" || (f === "tag" && !x.digestPinned) || (f === "sovereign" && x.sovereignRegistry) || (f === "external" && !x.sovereignRegistry));
     imgSlot.textContent = "";
-    imgSlot.appendChild(rows.length ? buildTable(["Registry", "Repository : Tag", "Digest Pinning", "Runtime Digest", "Namespaces", "Pods"], rows.map((x) => [
-      cellPill(x.registry, x.sovereignRegistry ? "ok" : "muted"), cellMono(`${x.repository}:${x.tag}`, true),
-      cellPill(x.digestPinned ? "@sha256 Pinned" : "Tag Only", x.digestPinned ? "ok" : "warn"),
-      cellMonoMd((x.runtimeDigests && x.runtimeDigests[0]) || "—"), (x.namespaces || []).join(", "), String(x.podCount || 0),
-    ])) : callout("No images match the selected filter.", "ok"));
+    imgSlot.appendChild(_buildCvesImagesTable(imgs.filter((x) => f === "all" || (f === "tag" && !x.digestPinned) || (f === "sovereign" && x.sovereignRegistry) || (f === "external" && !x.sovereignRegistry))));
   }
   imgFilter.addEventListener("change", paintImages);
   paintImages();

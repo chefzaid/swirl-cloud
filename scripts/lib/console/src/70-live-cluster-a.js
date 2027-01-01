@@ -1315,29 +1315,24 @@ function _buildCertManagerCertsCard(certs) {
   ])));
 }
 
+function _collectSortedCerts(trCerts, httpsCerts, k3sCerts) {
+  return [
+    ...trCerts.map((c) => ({ cat: "Traefik", target: `${c.cn || "origin"}${c.sans ? ` (${c.sans})` : ""}`, type: "Origin", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
+    ...httpsCerts.map((c) => ({ cat: "HTTPS", target: c.url, type: c.tlsVersion || "TLS", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
+    ...k3sCerts.map((c) => ({ cat: "K3s PKI", target: `${c.scope}/${c.file}`, type: c.isCa ? "CA" : "Leaf", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
+  ].filter((c) => Number.isFinite(c.days)).sort((a, b) => a.days - b.days);
+}
+
 function _renderRoutingCertificatesSection(slot, certInv, certs) {
   if (certInv && certInv.available) {
     const cs = certInv.summary || {};
-    const trCerts = certInv.traefikCerts || [];
-    const httpsCerts = certInv.httpsEndpoints || [];
-    const k3sCerts = certInv.k3sCerts || [];
+    const [trCerts, httpsCerts, k3sCerts] = [certInv.traefikCerts || [], certInv.httpsEndpoints || [], certInv.k3sCerts || []];
     const certPill = (st) => st === "ok" ? "pill-ok" : (st === "warning" ? "pill-warn" : "pill-err");
-    const allCerts = [
-      ...trCerts.map((c) => ({ cat: "Traefik", target: `${c.cn || "origin"}${c.sans ? ` (${c.sans})` : ""}`, type: "Origin", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
-      ...httpsCerts.map((c) => ({ cat: "HTTPS", target: c.url, type: c.tlsVersion || "TLS", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
-      ...k3sCerts.map((c) => ({ cat: "K3s PKI", target: `${c.scope}/${c.file}`, type: c.isCa ? "CA" : "Leaf", expiresAt: c.expiresAt, days: Number(c.daysRemaining), status: c.status })),
-    ].filter((c) => Number.isFinite(c.days)).sort((a, b) => a.days - b.days);
-
-    const tlWrap = _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill);
-
+    const allCerts = _collectSortedCerts(trCerts, httpsCerts, k3sCerts);
     slot.appendChild(cardMb(
       cardHeader("Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)", `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).`, pageActions(
         btnSm("Export .ics Calendar", () => _exportCertsIcs(allCerts)),
-        btnSm("Export CSV", () => downloadCsv(
-          "swirl-live-certificates.csv",
-          ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
-          allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]),
-        )),
+        btnSm("Export CSV", () => downloadCsv("swirl-live-certificates.csv", ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"], allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]))),
         cellPill((cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid"), (cs.expiredCount || 0) > 0 ? "err" : ((cs.expiringSoonCount || 0) > 0 ? "warn" : "ok")),
       )),
       kpiRow(
@@ -1346,7 +1341,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
         kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
         kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
       ),
-      tlWrap,
+      _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill),
       ..._buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill),
     ));
   }

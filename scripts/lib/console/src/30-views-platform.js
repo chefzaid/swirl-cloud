@@ -776,30 +776,34 @@ async function _openExitProofModal() {
   } catch (e) { eSlot.textContent = ""; eSlot.appendChild(renderActionableError(e)); }
 }
 
+function _orgKillSwitchActions() {
+  return pageActions(
+    btn("Suspend Org", () => openConfirmModal(
+      `Suspend Organization ${state.org}`,
+      `Type "${state.org}" to trigger the abuse kill-switch (stops workloads and revokes org keys).`,
+      state.org,
+      async () => {
+        await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/suspend`, { reason: "console operator kill-switch" });
+        toast(`Organization ${state.org} SUSPENDED`, "warn");
+        renderView();
+      },
+    ), "btn btn-sm btn-danger"),
+    btnSm("Unsuspend Org", async () => {
+      try {
+        await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/unsuspend`, { reason: "console operator lift" });
+        toast(`Organization ${state.org} unsuspended`, "ok");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-ok"),
+  );
+}
+
 function _renderOrgPolicyCard(orgPolicy) {
   const polErr = divBox();
   const orgCeilIn = numInput(String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000));
   const dualIn = numInput(String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250));
   return cardBox(
-    cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, pageActions(
-      btn("Suspend Org", () => openConfirmModal(
-        `Suspend Organization ${state.org}`,
-        `Type "${state.org}" to trigger the abuse kill-switch (stops workloads and revokes org keys).`,
-        state.org,
-        async () => {
-          await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/suspend`, { reason: "console operator kill-switch" });
-          toast(`Organization ${state.org} SUSPENDED`, "warn");
-          renderView();
-        },
-      ), "btn btn-sm btn-danger"),
-      btnSm("Unsuspend Org", async () => {
-        try {
-          await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/unsuspend`, { reason: "console operator lift" });
-          toast(`Organization ${state.org} unsuspended`, "ok");
-          renderView();
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-ok"),
-    )),
+    cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, _orgKillSwitchActions()),
     polErr,
     formRow(formField(`Org Monthly Spending Ceiling (${activeCurrency()})`, orgCeilIn), formField(`Dual-Approval Order Threshold (${activeCurrency()})`, dualIn)),
     btnSm("Save Org Policy", async () => {
@@ -1340,11 +1344,26 @@ async function renderConfigWebhooks(container) {
 }
 
 /* ---------- Zero-Trust Support Access, HYOK KMS & Auditor's Room Studio ---------- */
+function _buildPssHardeningTable(vis) {
+  return vis.length ? buildTable(
+    ["Namespace", "Workload", "Containers", "Posture", "Specific Hardening Gaps", "Inspect"],
+    vis.slice(0, 50).map((w) => [
+      cellPillMono(w.namespace),
+      divBox(cellMono(w.name, true), cardSub(w.kind)),
+      String(w.containerCount || 0),
+      cellPill(w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
+      w.hardened
+        ? subSpan("NonRoot · RO-FS · Drop ALL · Seccomp · Limits")
+        : divStyled("display:flex;gap:4px;flex-wrap:wrap", ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
+      ["Deployment", "StatefulSet", "DaemonSet"].includes(w.kind) ? btnSm("Spec", () => openLiveWorkloadDetailModal(w.namespace, w.kind.toLowerCase(), w.name)) : "—",
+    ]),
+  ) : cardSub("No workloads match the selected PSS filter.");
+}
+
 function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
   let hMode = "gaps";
   const hNsSel = selStyled("max-width:160px", optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
-  const hPills = filterPills();
-  const hTblSlot = divBox();
+  const [hPills, hTblSlot] = [filterPills(), divBox()];
   function paintHardening() {
     const nf = hNsSel.value;
     const vis = hardList.filter((w) => (!nf || w.namespace === nf) && (hMode === "all" || (hMode === "gaps" ? !w.hardened : Boolean(w.hardened))));
@@ -1353,19 +1372,7 @@ function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
       hPills.appendChild(filterPill(lbl, hMode === id, () => { hMode = id; paintHardening(); }));
     }
     hTblSlot.textContent = "";
-    hTblSlot.appendChild(vis.length ? buildTable(
-      ["Namespace", "Workload", "Containers", "Posture", "Specific Hardening Gaps", "Inspect"],
-      vis.slice(0, 50).map((w) => [
-        cellPillMono(w.namespace),
-        divBox(cellMono(w.name, true), cardSub(w.kind)),
-        String(w.containerCount || 0),
-        cellPill(w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
-        w.hardened
-          ? subSpan("NonRoot · RO-FS · Drop ALL · Seccomp · Limits")
-          : divStyled("display:flex;gap:4px;flex-wrap:wrap", ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
-        ["Deployment", "StatefulSet", "DaemonSet"].includes(w.kind) ? btnSm("Spec", () => openLiveWorkloadDetailModal(w.namespace, w.kind.toLowerCase(), w.name)) : "—",
-      ]),
-    ) : cardSub("No workloads match the selected PSS filter."));
+    hTblSlot.appendChild(_buildPssHardeningTable(vis));
   }
   hNsSel.addEventListener("change", paintHardening);
   paintHardening();

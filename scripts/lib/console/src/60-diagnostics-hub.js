@@ -848,31 +848,29 @@ async function _runDiagnosticsDomainSweep(sweepBanner, kind) {
   }
 }
 
+function _summarizeAll7Sweep([sec, sto, net, fin, obs, git, hst]) {
+  return [
+    ["Security", Boolean((sec.summary || {}).zeroAppLeaks), `${(sec.summary || {}).appNamespaceLeaks ?? 0} app host leaks`],
+    ["Storage", Boolean((sto.summary || {}).allSizesConverged), `${(sto.summary || {}).pvcsTotal ?? 0} PVCs converged`],
+    ["Network", ((net.summary || {}).plaintextUncoveredCount || 0) === 0, `${(net.summary || {}).tlsHostCoveragePct ?? 0}% TLS`],
+    ["FinOps", ((fin.summary || {}).totalHeadroomGiB || 0) > 0, `${(fin.summary || {}).totalHeadroomGiB ?? 0} GiB mem headroom`],
+    ["Obs", ((obs.summary || {}).targetsDown || 0) === 0, `${(obs.summary || {}).targetsUp ?? 0} UP / ${(obs.summary || {}).targetsDown ?? 0} dn`],
+    ["GitOps", ((git.summary || {}).avgGovernanceScore || 0) >= 90, `Gov ${(git.summary || {}).avgGovernanceScore ?? 0}/100`],
+    ["Host", Boolean((hst.summary || {}).healthy), `${(hst.summary || {}).memFreePct ?? 0}% RAM free`],
+  ];
+}
+
 async function _runDiagnosticsAll7Sweep(sweepBanner) {
   sweepBanner.textContent = "";
   sweepBanner.appendChild(callout("Running consolidated All-7 Domain Executive Sweep in parallel…"));
   const t0 = Date.now();
   try {
-    const [sec, sto, net, fin, obs, git, hst] = await Promise.all([
-      apiGet("/v1/live/security/pod-host-pid-ipc-net-summary"),
-      apiGet("/v1/live/storage/pvc-resize-conditions"),
-      apiGet("/v1/live/network/ingress-tls-hosts-matrix"),
-      apiGet("/v1/live/finops/namespace-memory-limits-slack"),
-      apiGet("/v1/live/observability/prom-targets-by-job-health"),
-      apiGet("/v1/live/argocd/governance"),
-      apiGet("/v1/live/host/memory-swap-and-zram"),
-    ]);
-    const items = [
-      ["Security", Boolean((sec.summary || {}).zeroAppLeaks), `${(sec.summary || {}).appNamespaceLeaks ?? 0} app host leaks`],
-      ["Storage", Boolean((sto.summary || {}).allSizesConverged), `${(sto.summary || {}).pvcsTotal ?? 0} PVCs converged`],
-      ["Network", ((net.summary || {}).plaintextUncoveredCount || 0) === 0, `${(net.summary || {}).tlsHostCoveragePct ?? 0}% TLS`],
-      ["FinOps", ((fin.summary || {}).totalHeadroomGiB || 0) > 0, `${(fin.summary || {}).totalHeadroomGiB ?? 0} GiB mem headroom`],
-      ["Obs", ((obs.summary || {}).targetsDown || 0) === 0, `${(obs.summary || {}).targetsUp ?? 0} UP / ${(obs.summary || {}).targetsDown ?? 0} dn`],
-      ["GitOps", ((git.summary || {}).avgGovernanceScore || 0) >= 90, `Gov ${(git.summary || {}).avgGovernanceScore ?? 0}/100`],
-      ["Host", Boolean((hst.summary || {}).healthy), `${(hst.summary || {}).memFreePct ?? 0}% RAM free`],
-    ];
-    const passCnt = items.filter((x) => x[1]).length;
-    const ms = Date.now() - t0;
+    const items = _summarizeAll7Sweep(await Promise.all([
+      "/v1/live/security/pod-host-pid-ipc-net-summary", "/v1/live/storage/pvc-resize-conditions",
+      "/v1/live/network/ingress-tls-hosts-matrix", "/v1/live/finops/namespace-memory-limits-slack",
+      "/v1/live/observability/prom-targets-by-job-health", "/v1/live/argocd/governance", "/v1/live/host/memory-swap-and-zram",
+    ].map((u) => apiGet(u))));
+    const [passCnt, ms] = [items.filter((x) => x[1]).length, Date.now() - t0];
     const mdLines = [`### Swirl Cloud All-7 Domain Executive Sweep (${passCnt}/7 GREEN · ${ms}ms)`, ...items.map(([k, ok, txt]) => `- **${k}**: ${ok ? "GREEN" : "REVIEW"} — ${txt}`)].join("\n");
     sweepBanner.textContent = "";
     sweepBanner.appendChild(el("div", { class: `callout ${passCnt === 7 ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between" },
@@ -1072,10 +1070,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
   const listSlot = el("div", { class: "hub-grid" });
   const launchItem = (item) => { recordRecent(item.title); closeModal(); item.run(); };
-  const togglePin = (title) => {
-    if (pinnedSet.has(title)) pinnedSet.delete(title); else pinnedSet.add(title);
-    savePins(); renderChips(); renderList();
-  };
+  const togglePin = (title) => { pinnedSet.has(title) ? pinnedSet.delete(title) : pinnedSet.add(title); savePins(); renderChips(); renderList(); };
   const renderChips = () => _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, prefs.getRecent().length, (c) => { activeCat = c; renderChips(); renderList(); });
   const renderList = () => {
     const recentList = prefs.getRecent();
@@ -1092,8 +1087,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     onQuery: (q) => { query = q; renderList(); }, onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); },
     getFirstFiltered: () => lastFiltered[0] || null, onLaunch: launchItem,
   });
-  renderChips();
-  renderList();
+  renderChips(); renderList();
   openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, _buildDiagnosticsHubFooter(catalog));
   setTimeout(() => searchInp.focus(), 20);
 }
