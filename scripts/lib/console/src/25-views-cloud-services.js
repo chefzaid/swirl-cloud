@@ -746,6 +746,20 @@ function _renderDocsSectionPills() {
   );
 }
 
+function _populateDocsList(listTitleEl, listBodyEl) {
+  listTitleEl.textContent = `Articles (${state.docsArticles.length})`;
+  listBodyEl.textContent = "";
+  if (!state.docsArticles.length) {
+    listBodyEl.appendChild(el("div", { class: "empty-state", text: "No help articles match your filter." }));
+    return;
+  }
+  state.docsArticles.forEach((a) => {
+    listBodyEl.appendChild(el("button", { class: `nav-item${state.docsActiveId === a.id ? " active" : ""}`, type: "button", onclick: () => openDocArticle(a.id) },
+      el("div", null, el("div", { style: "font-weight:600", text: a.title }), el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: a.section })),
+    ));
+  });
+}
+
 async function renderDocs(container) {
   container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
   if (!state.docsArticles.length && !state.docsQuery && !state.docsSection) {
@@ -753,51 +767,24 @@ async function renderDocs(container) {
     state.docsSections = d.sections || [];
     state.docsArticles = d.articles || [];
   }
-
   const totalArticles = state.docsSections.reduce((acc, s) => acc + Number(s.count || 0), 0) || state.docsArticles.length;
   const listTitleEl = el("div", { class: "card-title", style: "margin-bottom:10px", text: `Articles (${state.docsArticles.length})` });
   const listBodyEl = el("div", { class: "docs-list" });
-  const populateDocsList = () => {
-    listTitleEl.textContent = `Articles (${state.docsArticles.length})`;
-    listBodyEl.textContent = "";
-    if (!state.docsArticles.length) {
-      listBodyEl.appendChild(el("div", { class: "empty-state", text: "No help articles match your filter." }));
-      return;
-    }
-    state.docsArticles.forEach((a) => {
-      listBodyEl.appendChild(el("button", {
-        class: `nav-item${state.docsActiveId === a.id ? " active" : ""}`,
-        type: "button",
-        onclick: () => openDocArticle(a.id),
-      }, el("div", null,
-        el("div", { style: "font-weight:600", text: a.title }),
-        el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: a.section }),
-      )));
-    });
-  };
-  populateDocsList();
+  _populateDocsList(listTitleEl, listBodyEl);
 
   let docsSearchSeq = 0;
   const searchIn = el("input", { class: "search-input", type: "search", value: state.docsQuery, placeholder: `Search all ${totalArticles} help pages...` });
   searchIn.addEventListener("input", async () => {
     const seq = ++docsSearchSeq;
     state.docsQuery = searchIn.value;
-    const q = state.docsQuery.trim();
-    const res = await apiGetOr(`/docs?q=${encodeURIComponent(q)}&section=${encodeURIComponent(state.docsSection)}`, { articles: [] });
+    const res = await apiGetOr(`/docs?q=${encodeURIComponent(state.docsQuery.trim())}&section=${encodeURIComponent(state.docsSection)}`, { articles: [] });
     if (seq !== docsSearchSeq) return;
     state.docsArticles = res.articles || [];
-    populateDocsList();
+    _populateDocsList(listTitleEl, listBodyEl);
   });
-
   container.appendChild(el("div", { class: "toolbar" }, _renderDocsSectionPills(), searchIn));
-
-  const listCard = cardBox(listTitleEl, listBodyEl);
-  if (!state.docsActiveArticle && state.docsArticles.length) {
-    openDocArticle(state.docsArticles[0].id);
-    return;
-  }
-  const readerCard = _renderDocsArticleReaderCard(state.docsActiveArticle);
-  container.appendChild(el("div", { class: "docs-layout" }, listCard, readerCard));
+  if (!state.docsActiveArticle && state.docsArticles.length) { openDocArticle(state.docsArticles[0].id); return; }
+  container.appendChild(el("div", { class: "docs-layout" }, cardBox(listTitleEl, listBodyEl), _renderDocsArticleReaderCard(state.docsActiveArticle)));
 }
 
 function _openRegisterMarketplacePackageModal(onChanged) {
@@ -831,6 +818,28 @@ function _openRegisterMarketplacePackageModal(onChanged) {
   ]);
 }
 
+function _renderMarketplacePackagesTables(pkgBody, pkgs, installs, onChanged) {
+  if (pkgs.length) {
+    pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
+      cellMono(p.slug, true), cellPill(p.spdx_licence || p.spdxLicence || "OSI", "ok"),
+      el("span", { class: "mono", style: "font-size:11.5px", text: `${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}` }),
+      btnSm("Install", async () => {
+        try { await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug }); toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok"); await onChanged(); }
+        catch (err) { toast(String(err.message || err), "err"); }
+      }, "btn btn-sm btn-primary"),
+    ])));
+  }
+  if (installs.length) {
+    pkgBody.appendChild(el("div", { style: "margin-top:10px" }, buildTable(["Release", "Package", "Status", "Action"], installs.map((ins) => [
+      cellMono(ins.release_name, true), cellMono(ins.package_slug || ins.slug || ""), statusPill(ins.status || "installed"),
+      btn("Uninstall", async () => {
+        try { await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`); toast(`Uninstalled ${ins.release_name}`, "ok"); await onChanged(); }
+        catch (err) { toast(String(err.message || err), "err"); }
+      }, "btn btn-sm btn-danger"),
+    ]))));
+  }
+}
+
 function _renderMarketplacePackagesCard(container) {
   const pkgSlot = cardMb(cardHeader("Extensible Service Packages (SwirlCatalogPackage)", null, cellPill("Digest-Pinned · SPDX Validated", "ok")));
   const pkgBody = cardSub("Loading catalog packages & project releases…");
@@ -838,48 +847,14 @@ function _renderMarketplacePackagesCard(container) {
   container.appendChild(pkgSlot);
   async function loadCatalogPackages() {
     try {
-      const [pkgsRes, instRes] = await Promise.all([
-        apiGetOr("/catalog/packages", { items: [] }),
-        apiGetOr(`${scopeBase()}/packages`, { items: [] }),
-      ]);
-      const pkgs = pkgsRes.items || [];
-      const installs = instRes.items || [];
+      const [pkgsRes, instRes] = await Promise.all([apiGetOr("/catalog/packages", { items: [] }), apiGetOr(`${scopeBase()}/packages`, { items: [] })]);
+      const [pkgs, installs] = [pkgsRes.items || [], instRes.items || []];
       pkgBody.textContent = "";
       pkgBody.appendChild(actionRow("margin-bottom:10px",
-        cellPill(`${pkgs.length} Registered Package(s)`),
-        cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
+        cellPill(`${pkgs.length} Registered Package(s)`), cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
         btnSm("+ Register Package", () => _openRegisterMarketplacePackageModal(loadCatalogPackages), "btn btn-sm btn-primary"),
       ));
-      if (pkgs.length) {
-        pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
-          cellMono(p.slug, true),
-          cellPill(p.spdx_licence || p.spdxLicence || "OSI", "ok"),
-          el("span", { class: "mono", style: "font-size:11.5px", text: `${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}` }),
-          btnSm("Install", async () => {
-            try {
-              await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug });
-              toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok");
-              await loadCatalogPackages();
-            } catch (err) { toast(String(err.message || err), "err"); }
-          }, "btn btn-sm btn-primary"),
-        ])));
-      }
-      if (installs.length) {
-        pkgBody.appendChild(el("div", { style: "margin-top:10px" },
-          buildTable(["Release", "Package", "Status", "Action"], installs.map((ins) => [
-            cellMono(ins.release_name, true),
-            cellMono(ins.package_slug || ins.slug || ""),
-            statusPill(ins.status || "installed"),
-            btn("Uninstall", async () => {
-              try {
-                await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`);
-                toast(`Uninstalled ${ins.release_name}`, "ok");
-                await loadCatalogPackages();
-              } catch (err) { toast(String(err.message || err), "err"); }
-            }, "btn btn-sm btn-danger"),
-          ])),
-        ));
-      }
+      _renderMarketplacePackagesTables(pkgBody, pkgs, installs, loadCatalogPackages);
     } catch (_e) { pkgBody.textContent = "Catalog package API unavailable."; }
   }
   loadCatalogPackages();
@@ -1706,14 +1681,15 @@ function _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw) {
   })));
 }
 
+async function _exportComplianceConnector(tgt) {
+  try {
+    const p = await apiGet(`/compliance/connector?target=${encodeURIComponent(tgt)}`);
+    downloadFile(`swirl-cloud-${tgt}-evidence.json`, JSON.stringify(p, null, 2), "application/json");
+    toast(`Exported ${tgt.toUpperCase()} evidence (${p.passing_controls}/${p.total_controls} passing, SHA-256 ${String(p.payloadSha256 || "").slice(0, 12)}...)`, "ok");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function renderCompliance(container) {
-  const exportConnector = async (tgt) => {
-    try {
-      const p = await apiGet(`/compliance/connector?target=${encodeURIComponent(tgt)}`);
-      downloadFile(`swirl-cloud-${tgt}-evidence.json`, JSON.stringify(p, null, 2), "application/json");
-      toast(`Exported ${tgt.toUpperCase()} evidence (${p.passing_controls}/${p.total_controls} passing, SHA-256 ${String(p.payloadSha256 || "").slice(0, 12)}...)`, "ok");
-    } catch (e) { toast(e.message, "err"); }
-  };
   container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", [
     btnSm("Live Audit Pack (SHA-256)", openLiveAuditPackModal, "btn btn-primary btn-sm"),
     btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", async () => {
@@ -1723,9 +1699,9 @@ async function renderCompliance(container) {
         toast(`Exported NIST OSCAL 1.2.3 Catalog + SSP + Results (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
       } catch (e) { toast(e.message, "err"); }
     }),
-    btnSm("Vanta JSON", () => exportConnector("vanta")),
-    btnSm("Drata JSON", () => exportConnector("drata")),
-    btnSm("Copla JSON", () => exportConnector("copla")),
+    btnSm("Vanta JSON", () => _exportComplianceConnector("vanta")),
+    btnSm("Drata JSON", () => _exportComplianceConnector("drata")),
+    btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -1735,15 +1711,10 @@ async function renderCompliance(container) {
       apiGetLive("/compliance/live", { frameworks: {}, controls: {}, checks: {} }),
       apiGetLive("/v1/live/telemetry/posture", { duties: [] }),
     ]);
-    const frameworks = data.frameworks || {};
-    const counts = data.framework_counts || {};
-    const controls = data.controls || [];
+    const [frameworks, counts, controls] = [data.frameworks || {}, data.framework_counts || {}, data.controls || []];
     const liveOk = Boolean(live && live.available);
-    const liveFw = (live && live.frameworks) || {};
-    const liveCtrls = (live && live.controls) || {};
-    const liveChks = (live && live.checks) || {};
+    const [liveFw, liveCtrls, liveChks] = [(live && live.frameworks) || {}, (live && live.controls) || {}, (live && live.checks) || {}];
     slot.textContent = "";
-
     slot.appendChild(el("div", { class: "card", style: "padding:12px 16px;margin-bottom:14px" },
       el("div", { class: "toolbar", style: "margin-bottom:0" },
         el("div", { class: "check-row" },
@@ -1753,7 +1724,6 @@ async function renderCompliance(container) {
         pageActions(el("span", { class: "card-sub", text: `${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks` }), btnSm("Refresh Live Scores", renderView)),
       ),
     ));
-
     _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw);
     _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture);
     _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk, liveCtrls, liveChks });
