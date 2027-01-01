@@ -102,7 +102,7 @@ function openLivePodLogsModal(pod) {
 
 function _renderPodDetailMetricsSection(bodySlot, pod) {
   const metricsGrid = el("div", { class: "grid-3", style: "margin-bottom:12px" }, cardSub("Loading live pod CPU, memory & network telemetry…"));
-  const winBar = el("div", { style: "display:flex;gap:4px" });
+  const winBar = divStyled("display:flex;gap:4px");
   let podWin = "1h";
   async function loadPodMetrics(win) {
     podWin = win;
@@ -127,7 +127,7 @@ function _renderPodDetailMetricsSection(bodySlot, pod) {
     winBtn.dataset.win = w;
     winBar.appendChild(winBtn);
   }
-  bodySlot.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px" },
+  bodySlot.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px",
     subHeading("Live Resource Telemetry (Prometheus)", "margin:0"),
     winBar,
   ));
@@ -155,7 +155,7 @@ function openLivePodDetailModal(pod) {
       el("div", null, cellStrong(c.name), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
       el("div", null, divText(c.state), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
       el("div", { class: "mono" }, divText(`req: ${fmtRes(c.requests)}`), divText(`lim: ${fmtRes(c.limits)}`)),
-      el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" },
+      divStyled("display:flex;gap:4px;flex-wrap:wrap",
         cellPill(c.runAsNonRoot ? "NonRoot" : "Root?", c.runAsNonRoot ? "ok" : "warn"),
         cellPill(c.readOnlyRootFilesystem ? "RO-FS" : "RW-FS", c.readOnlyRootFilesystem ? "ok" : "muted"),
         c.allowPrivilegeEscalation === false ? cellPill("NoPrivEsc", "ok") : null,
@@ -193,7 +193,7 @@ function _openIamInviteModal(cachedGroups, onDone) {
     formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
     checkRow(totpCb, "Require MFA (TOTP Authenticator) on first login", "margin:8px 0"),
     checkRow(mailCb, "Send Keycloak invite & password setup email", "margin-bottom:10px"),
-    gChecks.length ? formField("Assign Realm Groups", el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
+    gChecks.length ? formField("Assign Realm Groups", divStyled("max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px", ...gChecks.map((x) => x.row))) : null,
   ), [
     btn(t("cancel"), closeModal),
     btn("Create & Invite User", async () => {
@@ -251,7 +251,7 @@ function _openIamSecurityAuditModal() {
         aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok"));
         return;
       }
-      aSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      aSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
         btnSm("Export CSV", () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation]))),
       ));
       aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
@@ -303,7 +303,7 @@ function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
         cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
         (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
       ),
-      el("div", { style: "display:flex;flex-wrap:wrap;gap:4px" }, ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null),
+      divStyled("display:flex;flex-wrap:wrap;gap:4px", ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null),
       pageActions(
         btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)),
         btnSm("Sessions", () => _openIamUserSessionsModal(u)),
@@ -494,19 +494,19 @@ function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
   bodySlot.textContent = "";
   const stCls = r.state === "complete" ? "pill-ok" : (r.state === "degraded" ? "pill-err" : (r.state === "scaled-to-zero" ? "pill-muted" : "pill-info"));
   const pct = r.replicas > 0 ? Math.min(100, Math.round((r.readyReplicas / r.replicas) * 100)) : 100;
-  bodySlot.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:10px" },
+  bodySlot.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;margin-bottom:10px",
     el("span", { class: `pill ${stCls}`, text: `Rollout: ${(r.state || "unknown").toUpperCase()}` }),
     el("span", { class: "mono card-sub", text: `Gen ${r.observedGeneration}/${r.generation} · Checked ${formatDate(r.checkedAt)}` }),
   ));
-  bodySlot.appendChild(el("div", { style: "height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px" },
-    el("div", { style: `height:100%;width:${pct}%;background:${r.state === "complete" ? "#16a34a" : (r.state === "degraded" ? "#ef4444" : "#e8650f")}` }),
+  bodySlot.appendChild(divStyled("height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px",
+    divStyled(`height:100%;width:${pct}%;background:${r.state === "complete" ? "#16a34a" : (r.state === "degraded" ? "#ef4444" : "#e8650f")}`),
   ));
   bodySlot.appendChild(kpiRow(kpiCard("Desired / Updated", `${r.updatedReplicas} / ${r.replicas}`, "Updated replica template"),
     kpiCard("Ready / Available", `${r.readyReplicas} / ${r.availableReplicas}`, `${r.unavailableReplicas || 0} unavailable`),
     kpiCard("Backing Pods", String((r.pods || []).length), "Live pod instances"),
   ));
   if ((r.conditions || []).length) {
-    bodySlot.appendChild(el("div", { style: "margin-bottom:12px" },
+    bodySlot.appendChild(divStyled("margin-bottom:12px",
       buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
         cellStrong(c.type),
         cellPill(c.status, c.status === "True" ? "ok" : "warn"),
@@ -575,13 +575,13 @@ function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {
     ...(df.onlyInCompare || []).map((k) => [cellMono(k), cellPill(`Missing (only in ${df.compareNamespace})`, "err")]),
     ...(df.sourceChanged || []).map((s) => [cellMono(s.key), cellPill(`${s.primarySource} -> ${s.compareSource}`, "warn")]),
   ];
-  if (driftRows.length) holder.appendChild(el("div", { style: "margin-bottom:12px" }, buildTable(["Container:Key", "Cross-Env Drift"], driftRows)));
+  if (driftRows.length) holder.appendChild(divStyled("margin-bottom:12px", buildTable(["Container:Key", "Cross-Env Drift"], driftRows)));
 }
 
 function _appendEnvKeysContainerSection(holder, c) {
   holder.appendChild(cardSub(`${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)`, "font-weight:600;margin:8px 0 4px"));
   if ((c.envFrom || []).length) {
-    holder.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" }, ...c.envFrom.map((ef) => cellPillMono(`${ef.source}:${ef.refName}`))));
+    holder.appendChild(divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px", ...c.envFrom.map((ef) => cellPillMono(`${ef.source}:${ef.refName}`))));
   }
   if ((c.keys || []).length) {
     holder.appendChild(buildTable(["Key Name", "Source", "Reference"], c.keys.map((k) => [
@@ -614,7 +614,7 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
   }
   cmpSel.addEventListener("change", loadKeys);
   openModal(`Zero-Secret Env Keys — ${namespace}/${deployment}`, el("div", {},
-    el("div", { style: "display:flex;gap:8px;align-items:center;margin-bottom:10px" }, el("span", { class: "card-sub", text: "Cross-env parity:" }), cmpSel),
+    divStyled("display:flex;gap:8px;align-items:center;margin-bottom:10px", el("span", { class: "card-sub", text: "Cross-env parity:" }), cmpSel),
     holder,
   ), [btn(t("close"), closeModal)]);
   loadKeys();

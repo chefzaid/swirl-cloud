@@ -61,7 +61,7 @@ function _openCvesRotationCalendarModal() {
       kpiCard("Due Within 30d", String(sm.due30d || 0), "TLS certs + Vault KV secrets"),
     ));
     if (!items.length) { cSlot.appendChild(callout("No TLS certificates or Vault credentials tracked in Prometheus yet.")); return; }
-    cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    cSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export CSV", () => downloadCsv("swirl-rotation-calendar.csv", ["Kind", "Target", "DaysRemaining", "Urgency", "Action"], items.map((x) => [x.kind, x.target, x.daysRemaining, x.urgency, x.action]))),
     ));
     cSlot.appendChild(buildTable(["Type", "Target", "Days Left", "Urgency", "Action"], items.slice(0, 50).map((x) => [
@@ -82,7 +82,7 @@ function _openCvesServiceAccountsModal() {
       kpiCard("Default SA w/ Token", String(sSm.defaultSaWithTokenPods || 0), "CIS 5.1.5 / 5.1.6 risk"),
       kpiCard("Token Disabled", String(sSm.tokenDisabledPods || 0), `${sSm.customSaWithTokenPods || 0} dedicated SA`),
     ));
-    sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    sSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export CSV", () => downloadCsv("swirl-serviceaccounts-audit.csv", ["Namespace", "ServiceAccount", "IsDefault", "Pods", "MountingToken", "TokenDisabled"], accs.map((a) => [a.namespace, a.serviceAccount, a.isDefault ? "yes" : "no", a.podsCount, a.podsMountingToken, a.podsTokenDisabled]))),
     ));
     sSlot.appendChild(buildTable(["Namespace", "ServiceAccount", "Pods", "Mounting Token", "Token Disabled"], accs.slice(0, 60).map((a) => [
@@ -104,7 +104,7 @@ function _openCvesImagePolicyModal() {
       kpiCard("Mutable Tag Violations", String(iSm.mutableTagViolations || 0), `${iSm.digestPinned || 0} @sha256 digest-pinned`),
       kpiCard("Sovereign Registry", String(iSm.sovereignRegistryContainers || 0), `Always: ${iSm.pullPolicyAlways || 0} · IfNotPresent: ${iSm.pullPolicyIfNotPresent || 0}`),
     ));
-    if (regs.length) iSlot.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ...regs.map((r) => cellPillMono(`${r.registry}: ${r.containers}`))));
+    if (regs.length) iSlot.appendChild(divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px", ...regs.map((r) => cellPillMono(`${r.registry}: ${r.containers}`))));
     iSlot.appendChild(viols.length ? buildTable(["Namespace / Pod", "Container", "Image", "Violation"], viols.map((v) => [
       cellMonoMd(`${v.namespace}/${v.pod}`, true), cellMono(v.container),
       monoSpan(v.image, "font-size:11.5px"), cellPill(v.issue, "warn"),
@@ -126,7 +126,7 @@ function _renderCvesHardeningCard(slot, hard) {
     hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
       cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true),
       cellPill(w.hardened ? "Hardened" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
-      w.gaps.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : spanText("PSS-Restricted + limits OK", "color:var(--ok)"),
+      w.gaps.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : spanText("PSS-Restricted + limits OK", "color:var(--ok)"),
     ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
   }
   hNsSel.addEventListener("change", paintHardening);
@@ -159,7 +159,7 @@ function _renderCvesHygieneCard(slot, hygRes) {
     ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
       cellPill(w.namespace, "muted"), cellMono(`${w.kind}/${w.name}`, true),
       cellPill(`${w.scorePct}%`, w.scorePct >= 100 ? "ok" : (w.scorePct >= 75 ? "warn" : "err"), true),
-      w.issues.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => cellPillMono(g))) : spanText("Probes + Requests/Limits + Pinned OK", "color:var(--ok)"),
+      w.issues.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.issues.slice(0, 6).map((g) => cellPillMono(g))) : spanText("Probes + Requests/Limits + Pinned OK", "color:var(--ok)"),
       btnSm("Inspect", () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name)),
     ])) : callout("100% of workloads pass all SRE production-readiness hygiene checks.", "ok"));
   }
@@ -336,7 +336,7 @@ function _openDatastoresSaturationModal() {
       kpiCard("Overall Posture", (res.overallStatus || "healthy").toUpperCase(), `${smS.signalsTotal || 0} datastore signals`),
       kpiCard("Healthy Signals", String(smS.healthyCount || 0), `${smS.watchCount || 0} watch · ${smS.criticalCount || 0} critical`),
     ));
-    sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    sSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export CSV", () => downloadCsv("swirl-datastores-saturation.csv", ["Engine", "Metric", "Value", "Status", "Recommendation"], sigs.map((s) => [s.engine, s.metric, s.value, s.status, s.recommendation]))),
     ));
     sSlot.appendChild(buildTable(["Engine", "Signal", "Live Value", "Status", "Tuning Recommendation"], sigs.map((s) => [
@@ -357,7 +357,7 @@ function _renderDatastoresLoggingCard(slot, logTel) {
     kpiCard("ES JVM Heap", es.jvmHeapPct != null ? `${es.jvmHeapPct}%` : "—", es.jvmHeapUsedMiB != null ? `${es.jvmHeapUsedMiB} / ${es.jvmHeapMaxMiB} MiB` : "JVM heap pool"),
     kpiCard("ES Data Volume", es.dataUsedPct != null ? `${es.dataUsedPct}%` : "—", es.dataUsedGiB != null ? `${es.dataUsedGiB} / ${es.dataSizeGiB} GiB (${es.dataAvailGiB} free)` : "Data filesystem"),
     kpiCard("Fluent Bit Pipeline", `${fb.recordsPerSec || 0} rec/s`, `${fb.throughputKiBs || 0} KiB/s · ${(fb.outputs || []).length} output(s)`),
-  ), (fb.outputs && fb.outputs.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+  ), (fb.outputs && fb.outputs.length) ? divStyled("display:flex;gap:6px;flex-wrap:wrap",
     ...fb.outputs.map((o) => cellPillMono(`${o.output}: ${o.recordsPerSec} rec/s`)),
   ) : null));
 }
@@ -382,7 +382,7 @@ function _renderDatastoresLonghornVolumesCard(slot, lhVols, sm) {
         cellMono(v.pvc || v.volume, true),
         cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
         `${v.actualGiB} / ${v.capacityGiB} GiB`,
-        el("div", { style: "min-width:130px" },
+        divStyled("min-width:130px",
           meter(v.fsUsedGiB != null ? v.fsUsedGiB : v.actualGiB, v.capacityGiB || 1),
           el("div", { class: `mono ${hotVol ? "pill pill-warn" : ""}`, style: "font-size:11px;margin-top:2px", text: `${fsPct}%${rwDays != null ? ` · ${rwDays}d runway` : ""}` }),
         ),
@@ -424,7 +424,7 @@ function _buildDatastoresPgKafkaGrid(pgDbs, kfGroups, kfTopics, sm) {
     cardBox(
       cardHeader(`Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})`),
       kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [cellMono(g.group), cellPill(String(g.lag), g.lag > 100 ? "warn" : "ok")])) : cardSub("No active Kafka consumer groups reported."),
-      kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [cellMono(tp.topic), String(tp.partitions)]))) : null,
+      kfTopics.length ? divStyled("margin-top:12px", buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [cellMono(tp.topic), String(tp.partitions)]))) : null,
     ),
   );
 }
@@ -739,7 +739,7 @@ function _openArgocdDriftModal() {
       dSlot.appendChild(callout(`100% GitOps convergence — all ${sm.resourcesTotal || 0} Kubernetes resources across ${sm.applicationsTotal || 0} Applications are Synced and Healthy.`, "ok"));
       return;
     }
-    dSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    dSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export Drift CSV", () => downloadCsv("swirl-argocd-fleet-drift.csv", ["Application", "Kind", "Namespace", "Name", "SyncStatus", "HealthStatus", "Message"], rows.map((r) => [r.application, r.kind, r.namespace, r.name, r.syncStatus, r.healthStatus, r.healthMessage]))),
     ));
     dSlot.appendChild(buildTable(["Application", "Kind", "Namespace / Name", "Sync", "Health", "Tree"], rows.slice(0, 60).map((r) => [
@@ -839,7 +839,7 @@ async function renderLiveTabArgocd(slot, ctx) {
     cellStrong(a.name),
     cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
     cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
-    el("div", { style: "display:flex;gap:6px;align-items:center" },
+    divStyled("display:flex;gap:6px;align-items:center",
       cellMono(`${a.targetRevision || "HEAD"} @ ${a.revision || "?"}`),
       a.revision ? btnSm("Copy", () => copyText(a.revision)) : null,
     ),
@@ -944,7 +944,7 @@ function _openBackupRpoAuditModal() {
         kpiCard("Fresh (<=26h)", String(sm.freshUnder26h || 0), `${sm.staleOver24h || 0} >24h · ${sm.staleOver72h || 0} >72h`),
         kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`),
       ));
-      bSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      bSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
         btnSm("Export CSV", () => downloadCsv(
           "swirl-backup-rpo-audit.csv",
           ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"],
@@ -1015,7 +1015,7 @@ function _renderBackupsPlatformPosture(slot) {
       ])));
     }
     if ((pb.systemdUnits || []).length) {
-      platBkSlot.appendChild(el("div", { style: "margin-top:10px" }, buildTable(["Host Timer / Service", "Node", "Last Run", "Last Success"], pb.systemdUnits.map((u) => [
+      platBkSlot.appendChild(divStyled("margin-top:10px", buildTable(["Host Timer / Service", "Node", "Last Run", "Last Success"], pb.systemdUnits.map((u) => [
         cellMono(u.unit), u.node || "—", cellPill(u.lastRunSuccess ? "OK" : "Failed", u.lastRunSuccess ? "ok" : "err"), formatDate(u.lastSuccessIso),
       ]))));
     }
@@ -1033,7 +1033,7 @@ function _buildDbRestoreJobsTable(jobs, onChanged) {
       j.mode,
       cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")),
       j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
-      el("div", { style: "display:flex;gap:6px" },
+      divStyled("display:flex;gap:6px",
         j.podName ? btnSm("Logs", async () => {
           try {
             const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
@@ -1071,7 +1071,7 @@ function _renderBackupsDbRestoreCard(slot) {
   const dbNameIn = textInput("e.g. keycloak or app_db");
   const dbModeSel = selBox(optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"));
   const dbErr = el("div");
-  const dbChips = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" });
+  const dbChips = divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px");
 
   async function loadDbRestoreJobs() {
     try {
@@ -1215,7 +1215,7 @@ async function _openLiveDrainReadinessModal() {
     if ((dr.statefulImpacts || []).length) {
       holder.appendChild(el("details", { style: "margin-top:10px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `StatefulSets requiring graceful unmount (${dr.statefulImpacts.length})` }),
-        el("div", { style: "margin-top:6px" }, buildTable(["Namespace", "StatefulSet", "Ready / Replicas"], dr.statefulImpacts.map((s) => [cellMono(s.namespace), cellMono(s.name, true), `${s.ready} / ${s.replicas}`]))),
+        divStyled("margin-top:6px", buildTable(["Namespace", "StatefulSet", "Ready / Replicas"], dr.statefulImpacts.map((s) => [cellMono(s.namespace), cellMono(s.name, true), `${s.ready} / ${s.replicas}`]))),
       ));
     }
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to simulate drain readiness", "err")); }
@@ -1253,7 +1253,7 @@ async function _openIncidentPostmortemModal() {
       if (pm.markdown) {
         bodyHolder.appendChild(el("details", { style: "margin-top:10px" },
           el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Post-Mortem Markdown Template" }),
-          el("div", { style: "margin-top:8px" }, renderSafeMarkdown(pm.markdown)),
+          divStyled("margin-top:8px", renderSafeMarkdown(pm.markdown)),
         ));
       }
     } catch (e) { bodyHolder.textContent = ""; bodyHolder.appendChild(callout(e.message || "Failed to build post-mortem", "err")); }
@@ -1341,7 +1341,7 @@ function _openWarningEventsRadarModal() {
         kpiCard("Affected Namespaces", String(sm.affectedNamespaces || 0), "Scoped readable cluster"),
       ));
       if (rows.length) {
-        wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+        wSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
           btnSm("Export CSV", () => downloadCsv("swirl-warning-events.csv", ["Namespace", "Object", "Category", "Reason", "Occurrences", "LastSeen", "Message"], rows.map((r) => [r.namespace, r.object, r.category, r.reason, r.occurrences, r.lastSeen, r.message]))),
         ));
         wSlot.appendChild(buildTable(["Namespace / Object", "Category", "Reason", "Count", "Message"], rows.slice(0, 60).map((r) => [
@@ -1367,7 +1367,7 @@ function _openNamespaceDirectoryModal() {
         kpiCard("Active Namespaces", String(sm.namespacesActive || 0), `${sm.totalPods || 0} pods · ${sm.totalDeployments || 0} deployments`),
         kpiCard("Services / Ingresses", `${sm.totalServices || 0} / ${sm.totalIngresses || 0}`, "Scoped cluster view"),
       ));
-      nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      nSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
         btnSm("Export CSV", () => downloadCsv("swirl-namespaces-summary.csv", ["Namespace", "PodsRunning", "PodsTotal", "Deployments", "StatefulSets", "Services", "Ingresses", "NetworkPolicies"], rows.map((r) => [r.namespace, r.podsRunning, r.podsTotal, r.deployments, r.statefulSets, r.services, r.ingresses, r.networkPolicies]))),
       ));
       nSlot.appendChild(buildTable(["Namespace", "Pods (Run/Tot)", "Deploy / STS", "Services", "Ingresses", "NetPols"], rows.map((r) => [
@@ -1556,9 +1556,9 @@ function _renderNodesResourceQuotasCard(slot, quotasRes) {
       rqFlat.push([rq.namespace, rq.name, r.resource, r.used, r.hard, pct != null ? `${pct}%` : ""]);
       rqRows.push([
         cellPillMono(rq.namespace), cellMono(rq.name, true), cellMono(r.resource), cellMono(`${r.used} / ${r.hard}`),
-        pct != null ? el("div", { style: "min-width:130px" },
+        pct != null ? divStyled("min-width:130px",
           monoDiv(`${pct}%`, "font-size:11.5px;margin-bottom:3px"),
-          el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" }, el("div", { style: `height:100%;width:${pct}%;background:${barColor}` })),
+          divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden", divStyled(`height:100%;width:${pct}%;background:${barColor}`)),
         ) : "—",
       ]);
     }

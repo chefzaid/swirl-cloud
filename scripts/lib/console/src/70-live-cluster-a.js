@@ -50,13 +50,13 @@ function _renderApps360EnvCell(cell) {
   if (!cell) return spanText("—", "color:var(--muted)");
   const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
   const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
-  return el("div", { style: "display:flex;flex-direction:column;gap:3px" },
-    el("div", { style: "display:flex;gap:4px;align-items:center;flex-wrap:wrap" },
+  return divStyled("display:flex;flex-direction:column;gap:3px",
+    divStyled("display:flex;gap:4px;align-items:center;flex-wrap:wrap",
       cellPill(`${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}`, ok ? "ok" : "warn"),
       monoSpan(`rev ${cell.revision || "?"}`, "font-size:11px;color:var(--muted)"),
     ),
     tagsTxt ? monoDiv(tagsTxt, "font-size:11px;color:var(--muted)") : null,
-    el("div", { style: "display:flex;gap:4px;margin-top:2px" },
+    divStyled("display:flex;gap:4px;margin-top:2px",
       btnSm("Timeline", () => openLiveAppTimelineModal(cell.appName)),
       btnSm("Sync", async () => {
         try {
@@ -101,7 +101,7 @@ function _renderApps360EnvMatrix(slot, envMat) {
       const parityLbl = f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env");
       return [
         cellMono(f.family, true), _renderApps360EnvCell(e.int), _renderApps360EnvCell(e.uat), _renderApps360EnvCell(e.prod), _renderApps360EnvCell(e.corp),
-        el("div", { style: "display:flex;flex-direction:column;gap:4px" },
+        divStyled("display:flex;flex-direction:column;gap:4px",
           el("span", { class: `pill ${pillCls}`, text: parityLbl }),
           ...(f.driftReasons || []).slice(0, 2).map((r) => monoSpan(r, "font-size:11px;color:var(--muted)")),
         ),
@@ -163,7 +163,7 @@ function _buildApp360Card(a, appTrf) {
         el("h3", { class: "card-title", text: a.name }),
         monoDiv(`${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources`, "font-size:11.5px;color:var(--muted)"),
       ),
-      el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
+      divStyled("display:flex;gap:5px;flex-wrap:wrap",
         cellPill(String(a.environment || "").toUpperCase(), a.environment === "prod" ? "info" : "muted"),
         _buildAppTrafficBadge(a, appTrf),
         cellPill(`${a.syncStatus} / ${a.healthStatus}`, isSynced ? "ok" : "warn"),
@@ -173,12 +173,12 @@ function _buildApp360Card(a, appTrf) {
     el("div", { class: "mono", style: "font-size:12px;margin-bottom:8px;color:var(--muted)" },
       `Pods: ${a.podsReady}/${a.podsTotal} Ready (${a.restartsTotal || 0} restarts) · CPU: ${a.cpuMillicores != null ? `${a.cpuMillicores}m` : "—"} · RAM: ${a.memoryMiB != null ? `${a.memoryMiB} MiB` : "—"} · Vault ES: ${a.externalSecretsReady}/${a.externalSecretsTotal}`,
     ),
-    (a.urls && a.urls.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
+    (a.urls && a.urls.length) ? divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px",
       ...a.urls.map((u) => (/^https:\/\//.test(String(u || ""))
         ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer", class: "pill pill-muted mono", text: u.replace("https://", "") })
         : cellPillMono(String(u || "")))),
     ) : null,
-    (a.deployments && a.deployments.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+    (a.deployments && a.deployments.length) ? divStyled("display:flex;gap:6px;flex-wrap:wrap",
       ...a.deployments.map((d) => cellPill(`${d.name} (${d.readyReplicas}/${d.replicas})`, d.readyReplicas >= d.replicas && d.replicas > 0 ? "ok" : "warn", true)),
     ) : null,
     _buildApp360CardActions(a),
@@ -294,7 +294,7 @@ function _openWorkloadsLimitsAuditModal() {
       lSlot.appendChild(callout("100/100 — Every running container defines bounded CPU/Memory requests and limits.", "ok"));
       return;
     }
-    lSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    lSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export CSV", () => downloadCsv("swirl-limits-audit.csv", ["Namespace", "Pod", "Container", "Severity", "CpuReq", "CpuLim", "MemReqMiB", "MemLimMiB", "Gaps"], fRows.map((x) => [x.namespace, x.pod, x.container, x.severity, x.cpuRequestCores, x.cpuLimitCores, x.memRequestMiB, x.memLimitMiB, (x.gaps || []).join(";")]))),
     ));
     lSlot.appendChild(buildTable(["Namespace / Pod", "Container", "CPU Req/Lim", "RAM Req/Lim", "Gaps"], fRows.slice(0, 60).map((x) => [
@@ -332,7 +332,7 @@ function _openWorkloadsProbesAuditModal() {
       kpiCard("Full Probe Coverage", `${sm.fullyProbeCovered || 0} / ${sm.workloadsAudited || 0}`, "Readiness + Liveness"),
       kpiCard("Missing Readiness / Liveness", `${sm.missingReadiness || 0} / ${sm.missingLiveness || 0}`, `${sm.singleReplicaProd || 0} single-replica prod`),
     ));
-    pSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    pSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export CSV", () => downloadCsv("swirl-probes-audit.csv", ["Namespace", "Kind", "Name", "Replicas", "Readiness", "Liveness", "PreStop", "Score", "Gaps"], rows.map((w) => [w.namespace, w.kind, w.name, w.replicas, w.hasReadiness ? "yes" : "no", w.hasLiveness ? "yes" : "no", w.hasPreStop ? "yes" : "no", w.reliabilityScore, (w.gaps || []).join("; ")]))),
     ));
     pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
@@ -868,7 +868,7 @@ function _openRoutingEdgeAuditModal() {
         kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
         kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
       ));
-      rSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      rSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
         btnSm("Export CSV", () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")]))),
       ));
       rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
@@ -893,7 +893,7 @@ function _buildRoutingTrafficTable(svcs, win) {
       cellMono(`${s.rps5m}/s`),
       cellMono(String(s.requestsWindow)),
       cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
-      el("div", { style: "display:flex;gap:4px;align-items:center" },
+      divStyled("display:flex;gap:4px;align-items:center",
         cellPill(`4xx:${s.count4xx}`, s.count4xx > 0 ? "muted" : "ok", true),
         cellPill(`5xx:${s.count5xx}`, s.count5xx > 0 ? "err" : "ok", true),
       ),
@@ -996,7 +996,7 @@ function _renderRoutingProbesSection(slot, probeRes) {
       kpiCard("Keycloak SSO Probe", `${ps.signinProbesUp || 0} / ${ps.signinProbesTotal || 0}`, `${ps.signinUnexpectedAccess || 0} unexpected access`),
       kpiCard("CI Runner Queue p90", ps.ciQueueP90Seconds != null ? `${ps.ciQueueP90Seconds}s` : "—", "6h delivery SLI"),
     ),
-    sis.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
+    sis.length ? divStyled("margin-bottom:10px", buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
       cellMono(s.target, true),
       cellPill(s.up ? "PASS" : "FAIL", s.up ? "ok" : "err"),
       `${s.durationSeconds}s`,
@@ -1014,7 +1014,7 @@ function _renderRoutingProbesSection(slot, probeRes) {
     ])) : null,
     pgs.length ? el("details", { style: "margin-top:10px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
-      el("div", { style: "margin-top:8px" }, buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
+      divStyled("margin-top:8px", buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
         cellMono(`${p.host}${p.path}`),
         p.namespace || "—",
         cellPill(p.up ? "OK" : "FAIL", p.up ? "ok" : "err"),
@@ -1253,22 +1253,22 @@ function _exportCertsIcs(allCerts) {
 function _buildCertCountdownCell(c, certPill) {
   const pct = Math.max(4, Math.min(100, Math.round((c.days / 365) * 100)));
   const barColor = c.days < 14 ? "var(--err)" : (c.days < 30 ? "var(--warn)" : "var(--ok)");
-  return el("div", { style: "min-width:130px" },
-    el("div", { style: "display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px" },
+  return divStyled("min-width:130px",
+    divStyled("display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px",
       cellMono(`${c.days}d`, true), el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
     ),
-    el("div", { style: "height:5px;border-radius:3px;background:var(--border);overflow:hidden" },
-      el("div", { style: `height:100%;width:${pct}%;background:${barColor}` })),
+    divStyled("height:5px;border-radius:3px;background:var(--border);overflow:hidden",
+      divStyled(`height:100%;width:${pct}%;background:${barColor}`)),
   );
 }
 
 function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill) {
-  const tlWrap = el("div", { style: "margin-bottom:12px" });
+  const tlWrap = divStyled("margin-bottom:12px");
   let tlFilter = "all";
   function paintCertTimeline() {
     tlWrap.textContent = "";
     const shown = allCerts.filter((c) => (tlFilter === "soon" ? c.days <= 90 : (tlFilter === "all" || c.cat === tlFilter)));
-    tlWrap.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px" },
+    tlWrap.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px",
       el("strong", { style: "font-size:13px", text: `Chronological Renewal Timeline (Nearest-First · ${shown.length} shown)` }),
       filterPills("", ...[
         ["all", `All (${allCerts.length})`], ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`],
@@ -1285,7 +1285,7 @@ function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, cert
 
 function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
   return [
-    trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
+    trCerts.length ? divStyled("margin-bottom:10px", buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
       cellStrong(c.cn || "—"),
       cellMono(c.sans || "—"),
       c.node || "—",
@@ -1295,7 +1295,7 @@ function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
     ]))) : null,
     httpsCerts.length ? el("details", { style: "margin-top:8px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
-      el("div", { style: "margin-top:8px" }, buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
+      divStyled("margin-top:8px", buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
         cellMono(c.url),
         cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"),
         formatDate(c.expiresAt),
@@ -1305,7 +1305,7 @@ function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
     ) : null,
     k3sCerts.length ? el("details", { style: "margin-top:8px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
-      el("div", { style: "margin-top:8px" }, buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
+      divStyled("margin-top:8px", buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
         c.scope || "—",
         cellMono(c.file),
         c.isCa ? "CA" : "Leaf",
@@ -1390,7 +1390,7 @@ function _renderRoutingNetworkPoliciesCard(slot, nps) {
       ),
       cellPill("Expand Policies"),
     ),
-    el("div", { style: "margin:8px 0" }, npSearch),
+    divStyled("margin:8px 0", npSearch),
     npSlot,
   ));
 }
@@ -1491,7 +1491,7 @@ function _openAlertFatigueAuditModal() {
       kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
     ));
     if (!aRows.length) { nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok")); return; }
-    nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+    nSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status]))),
     ));
     nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
@@ -1671,7 +1671,7 @@ function _renderAlertsPromqlWorkbench(slot) {
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
   slot.appendChild(cardMt(
     cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))),
-    el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ..._PROMQL_WORKBENCH_PRESETS.map((pr) => el("button", { class: "filter-pill", type: "button", text: pr.label, onclick: () => { pqIn.value = pr.expr; runPromql(); } }))),
+    divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px", ..._PROMQL_WORKBENCH_PRESETS.map((pr) => el("button", { class: "filter-pill", type: "button", text: pr.label, onclick: () => { pqIn.value = pr.expr; runPromql(); } }))),
     actionRow("flex-wrap:wrap", pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")),
     pqOut,
   ));
@@ -1706,7 +1706,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
         cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
         cellPill(r.severity, r.severity === "critical" ? "err" : (r.severity === "warning" ? "warn" : "muted")),
         cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
-        el("div", { style: "max-width:340px" },
+        divStyled("max-width:340px",
           monoDiv(r.query.slice(0, 140) + (r.query.length > 140 ? "…" : ""), "font-size:11px;word-break:break-word"),
           r.summary ? divText(r.summary.slice(0, 100), "font-size:11px;color:var(--muted)") : null,
         ),
@@ -1720,7 +1720,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
       btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))),
       cellPill((rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors`, (rs.unhealthyRules || 0) === 0 ? "ok" : "err"),
     )));
-    arCard.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, stPills, gSel, rSearch));
+    arCard.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px", stPills, gSel, rSearch));
     arCard.appendChild(rSlot);
   }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
 }
@@ -1735,7 +1735,7 @@ function _renderTsdbCardinalityModal(cSlot, res) {
     kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
     kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
   ));
-  cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+  cSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
     btnSm("Export CSV", () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value]))),
   ));
   cSlot.appendChild(cardSub("Top 15 Highest-Cardinality Metrics", "font-weight:600;margin-bottom:6px"));

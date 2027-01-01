@@ -49,10 +49,10 @@ async function openSovereigntyScorecardModal() {
       const col = pct >= 90 ? "var(--ok)" : (pct >= 75 ? "var(--warn)" : "var(--err)");
       return [
         cellStrong(p.label),
-        el("div", { style: "min-width:130px" },
+        divStyled("min-width:130px",
           monoDiv(`${p.score}%`, "font-size:12px;font-weight:700;margin-bottom:2px"),
-          el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
-            el("div", { style: `height:100%;width:${pct}%;background:${col}` }),
+          divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden",
+            divStyled(`height:100%;width:${pct}%;background:${col}`),
           ),
         ),
         spanText(p.detail || "—", "font-size:12px"),
@@ -251,7 +251,7 @@ function _renderOverviewLiveHero(container, me) {
     kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
   );
   container.appendChild(cardMb(
-    cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
+    cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", divStyled("display:flex;gap:6px;flex-wrap:wrap;align-items:center",
       btnSm("Incident Triage", openLiveIncidentTriageModal),
       buildAutoRefreshControl(),
       cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
@@ -305,10 +305,10 @@ function _buildTopConsumerRow(r, idx, maxVal, m) {
   return [
     monoSpan(String(idx + 1), "color:var(--muted)"),
     cellPillMono(r.namespace), cellMono(r.pod, true),
-    el("div", { style: "min-width:160px" },
+    divStyled("min-width:160px",
       monoDiv(`${val} ${m.unit}`, "font-size:12px;margin-bottom:3px"),
-      el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
-        el("div", { style: `height:100%;width:${pct}%;background:${m.color}` })),
+      divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden",
+        divStyled(`height:100%;width:${pct}%;background:${m.color}`)),
     ),
     pageActions(btnSm("Inspect + Charts", () => openLivePodDetailModal(podRef)), btnSm("Logs", () => openLivePodLogsModal(podRef))),
   ];
@@ -457,7 +457,7 @@ function _renderOverviewChecklistAndObs(container) {
   container.appendChild(cardBox(
     cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })),
     meter(doneCnt, steps.length),
-    el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:12px" }, steps.map((s) =>
+    divStyled("display:flex;flex-direction:column;gap:8px;margin-top:12px", steps.map((s) =>
       el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
         el("div", { class: "check-row" }, cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)),
         btnSm(s.action, s.run),
@@ -477,7 +477,7 @@ function _renderOverviewChecklistAndObs(container) {
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), _drawOverviewSparkline(obs.memory_series, "#e8650f")),
         kpiCard("Firing Prometheus Alerts", String(alerts.length), alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear"),
       ),
-      argoApps.length ? el("div", { style: "margin-top:14px;padding-top:12px;border-top:1px solid var(--border)" },
+      argoApps.length ? divStyled("margin-top:14px;padding-top:12px;border-top:1px solid var(--border)",
         el("div", { class: "kpi-label", style: "margin-bottom:8px", text: `Live Argo CD GitOps Applications (${argoApps.length})` }),
         pageActions(argoApps.map((app) => {
           const ok = app.sync_status === "Synced" && app.health_status === "Healthy";
@@ -611,8 +611,8 @@ function _buildCreateVmControls(row2) {
   row2.appendChild(formField("Verified OS Image", imgSel));
   row2.appendChild(formField("Attach to Private VPC", vpcSel));
   row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
-  const extra = el("div", { style: "margin-bottom:12px" },
-    el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px" },
+  const extra = divStyled("margin-bottom:12px",
+    divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px",
       checkRow(sevSnpCb, "Enable AMD SEV-SNP Confidential VM hardware memory encryption"),
       btnSm("CDI Golden Image Manifests", async () => {
         try {
@@ -839,7 +839,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     qLive.addEventListener("input", paintLiveWorkloads);
     paintLiveWorkloads();
 
-    const quotaStrip = quotas.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" }, ...quotas.map((q) => {
+    const quotaStrip = quotas.length ? divStyled("display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px", ...quotas.map((q) => {
       const usedPods = (q.used && q.used.pods) || "0";
       const hardPods = (q.hard && q.hard.pods) || "∞";
       const pct = Number(hardPods) > 0 ? Math.round((Number(usedPods) / Number(hardPods)) * 100) : 0;
@@ -944,8 +944,8 @@ function renderResources(container) {
   const readyKinds = Object.entries(capsMap).filter(([, v]) => v && v.available).map(([k]) => k);
   const totalKinds = Object.keys(capsMap).length;
   const syncMeta = el("span", { class: "card-sub", text: "Checking live reconciler…" });
-  syncBar.appendChild(el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap" },
-    el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+  syncBar.appendChild(divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
+    divStyled("display:flex;align-items:center;gap:8px;flex-wrap:wrap",
       el("span", { class: `pill ${state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"}`, text: `Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}` }),
       cellPill(totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready"),
       syncMeta,
@@ -1059,7 +1059,7 @@ function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
         b.pvcRef ? el("div", { class: "mono card-sub", text: b.name }) : null,
       ),
       cellMono(b.lastBackupName || "—"),
-      el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" },
+      divStyled("display:flex;gap:6px;align-items:center;flex-wrap:wrap",
         spanText(formatDate(b.lastBackupAt)),
         b.ageHours != null ? cellPill(`${b.ageHours}h ago`, b.fresh ? "ok" : "warn") : null,
       ),
@@ -1236,7 +1236,7 @@ function _renderLiveNodesCard(slot, liveSum, liveCap, livePost) {
 }
 
 function _buildClusterLimitRangesStrip(lrs) {
-  return lrs.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, ...lrs.map((lr) => {
+  return lrs.length ? divStyled("display:flex;gap:8px;flex-wrap:wrap", ...lrs.map((lr) => {
     const first = (lr.limits && lr.limits[0]) || {};
     const defLim = Object.entries(first.default || {}).map(([k, v]) => `${k}=${v}`).join(", ");
     const defReq = Object.entries(first.defaultRequest || {}).map(([k, v]) => `${k}=${v}`).join(", ");
@@ -1259,15 +1259,15 @@ function _renderClusterGovernanceCard(slot, liveGov) {
         ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
       ])),
     ),
-    pcs.length ? el("div", { style: "margin-bottom:12px" }, subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
+    pcs.length ? divStyled("margin-bottom:12px", subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
       cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods)),
     ]))) : null,
-    pdbs.length ? el("div", { style: "margin-bottom:12px" }, subHeading(`PodDisruptionBudgets (${pdbs.length})`), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
+    pdbs.length ? divStyled("margin-bottom:12px", subHeading(`PodDisruptionBudgets (${pdbs.length})`), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
       cellPillMono(p.namespace), cellMono(p.name, true), cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
       `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
     ]))) : null,
-    scs.length ? el("div", { style: "margin-bottom:10px" }, subHeading(`StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})`), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
-      el("div", { style: "display:flex;gap:6px;align-items:center" }, cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
+    scs.length ? divStyled("margin-bottom:10px", subHeading(`StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})`), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
+      divStyled("display:flex;gap:6px;align-items:center", cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
       cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
       cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
       cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
@@ -1292,7 +1292,7 @@ function _renderHostHardwareCard(slot, liveStor) {
         ...nvs.map((n) => ["NVMe", n.node, n.device, `${n.model} fw=${n.firmware}`, String(n.wearPct ?? ""), `R=${n.readMBs}MB/s W=${n.writeMBs}MB/s`]),
       ])),
     ),
-    fss.length ? el("div", { style: "margin-bottom:12px" }, buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
+    fss.length ? divStyled("margin-bottom:12px", buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
       cellMono(f.node), cellMono(f.mountpoint, true), cellMonoMd(`${f.device} (${f.fstype})`),
       cellMono(`${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)`),
       cellPill(`${f.usedPct}%`, f.usedPct >= 85 ? "err" : (f.usedPct >= 70 ? "warn" : "ok"), true),
@@ -1555,10 +1555,10 @@ async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
     cellMono(r.namespace, true),
     String(r.pods),
     cellMonoMd(`${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB`),
-    el("div", { style: "min-width:120px" },
+    divStyled("min-width:120px",
       monoDiv(`${r.sharePct}%`, "font-size:11.5px;margin-bottom:3px"),
-      el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
-        el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)` }),
+      divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden",
+        divStyled(`height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)`),
       ),
     ),
     cellMono(fmtCur(r.monthlyEur), true),
@@ -1581,7 +1581,7 @@ async function _loadFinopsSealedInvoicesCard(invSlot) {
         cellPill(`${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}`),
         el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
         `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
-        el("div", { style: "display:flex;gap:6px" },
+        divStyled("display:flex;gap:6px",
           btnSm("CSV", () => downloadCsv(
             `${inv.invoice_id}.csv`,
             ["InvoiceId", "BillingPeriod", "Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "MonthlyEur", "Sha256Seal"],
@@ -1612,7 +1612,7 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
       spanText(`AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`),
     ));
   }
-  mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+  mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap",
     periodIn,
     btnSm("Seal & Issue Monthly Invoice", async () => {
       try {
@@ -1713,7 +1713,7 @@ function _openFinopsWasteModal() {
         kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
       ));
       if (opps.length) {
-        wSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+        wSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
           btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
         ));
         wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
@@ -1880,7 +1880,7 @@ function _renderLiveOfficeHoursTable(ohLiveTableSlot, items, onReload) {
 }
 
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
-  const liveOhSlot = el("div", { style: "margin-top:14px" });
+  const liveOhSlot = divStyled("margin-top:14px");
   const ohNsSel = selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
   const ohDepIn = textInput("e.g. storefront-web");
   const ohRepIn = numInput("1", { min: "1", max: "10" });

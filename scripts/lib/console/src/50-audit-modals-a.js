@@ -129,7 +129,7 @@ function _attachAuditTableFilter(tbl, tbody, exportSlug) {
       toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
     },
   });
-  const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount, fCsvBtn);
+  const fBar = divStyled("display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px", fInp, fCount, fCsvBtn);
   if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
 }
 
@@ -274,7 +274,7 @@ function _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto }
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
   let latestPayload = null;
   let prevSummary = null;
-  const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)" },
+  const metaBar = divStyled("display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)",
     cellMono(`GET ${apiPath}`), cellMono("fetching…"),
   );
   const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });

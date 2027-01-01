@@ -934,7 +934,7 @@ function _buildDiagnosticsHubCard(item, { isPinned, onTogglePin, onLaunch }) {
     onclick: () => onLaunch(item),
     onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onLaunch(item); } },
   },
-    el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:6px" },
+    divStyled("display:flex;justify-content:space-between;align-items:center;gap:6px",
       el("strong", { style: "font-size:12px;flex:1", text: item.title }),
       el("span", { class: "pill pill-info", style: "font-size:10px", text: item.cat }),
       pinBtn,
@@ -979,7 +979,7 @@ function _renderDiagnosticsHubStatusLine(statusLine, { filteredCount, totalCount
 }
 
 function _buildDiagnosticsHubTopRow(catalogLength, sweepBanner) {
-  const topRow = el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" });
+  const topRow = divStyled("display:flex;gap:6px;align-items:center;flex-wrap:wrap");
   const searchInp = el("input", { class: "input", type: "search", style: "flex:1;min-width:220px", placeholder: `Search ${catalogLength} live enterprise diagnostics (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom, Vault)…` });
   topRow.appendChild(searchInp);
   topRow.appendChild(btnSm("All-7 Sweep", () => _runDiagnosticsAll7Sweep(sweepBanner), "btn btn-sm btn-primary"));
@@ -1058,9 +1058,9 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const { pinnedSet, savePins, recordRecent } = prefs;
   const cats = ["All", "Pinned", "Recent", ...Array.from(new Set(catalog.map((c) => c.cat)))];
   let [activeCat, query, lastFiltered] = [initialCat || "All", "", []];
-  const sweepBanner = el("div", { style: "margin-bottom:10px" });
+  const sweepBanner = divStyled("margin-bottom:10px");
   const { topRow, searchInp } = _buildDiagnosticsHubTopRow(catalog.length, sweepBanner);
-  const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px" });
+  const chipBar = divStyled("display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px");
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
   const listSlot = el("div", { class: "hub-grid" });
   const launchItem = (item) => { recordRecent(item.title); closeModal(); item.run(); };
@@ -1149,7 +1149,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
     }
   }
 
-  const controls = el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px" },
+  const controls = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px",
     tailSel,
     el("label", { style: "display:inline-flex;gap:4px;align-items:center;font-size:12px" }, prevCb, "Previous container"),
     btnSm("Rescan", loadErrors, "btn btn-sm btn-primary"),
@@ -1277,12 +1277,12 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
         ),
         monoDiv(c.image || "—", "font-size:12px;margin-bottom:6px;word-break:break-all"),
         cardSub(`Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}`, "margin-bottom:8px"),
-        (c.envFrom && c.envFrom.length) ? el("div", { style: "margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap" },
+        (c.envFrom && c.envFrom.length) ? divStyled("margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap",
           ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true)),
         ) : null,
         (c.envKeys && c.envKeys.length) ? el("details", null,
           el("summary", { style: "cursor:pointer;font-size:12px;color:var(--muted)", text: `Environment Variable Key Sources (${c.envKeys.length} keys — values redacted)` }),
-          el("div", { style: "margin-top:6px" }, buildTable(["Env Key", "Source"], c.envKeys.map((ek) => [
+          divStyled("margin-top:6px", buildTable(["Env Key", "Source"], c.envKeys.map((ek) => [
             cellMono(ek.name, true),
             cellMono(ek.source),
           ]))),
@@ -1319,7 +1319,7 @@ function _renderConsoleStatusReadinessBanner(holder, rdy) {
       divText(`Executive Platform Readiness — ${rOk ? "OPERATIONAL" : "DEGRADED"} (${rsf.openapiPaths ?? 0} OpenAPI · ${rsf.liveMcpTools ?? 0} Live MCP Tools)`, "font-weight:700;font-size:14px"),
       el("div", { class: "card-sub mono", style: "font-size:12px", text: `Nodes ${rm.nodesReady ?? 0}/${rm.nodesTotal ?? 0} · Pods ${rm.podsRunning ?? 0} · ESO ${rm.externalSecretsReady ?? 0}/${rm.externalSecretsTotal ?? 0} · Argo CD ${rm.argocdAppsSynced ?? 0}/${rm.argocdAppsTotal ?? 0} · Rollouts ${rm.rolloutsReadyPct ?? 100}% · NetPol ${rm.netpolIngressPct ?? 100}% · Img ${rm.imagePolicyScore ?? 100} · Longhorn ${rm.longhornHealthyVolumes ?? 0}/${rm.longhornTotalVolumes ?? 0}` }),
     ),
-    el("div", { style: "display:flex;gap:8px;align-items:center" },
+    divStyled("display:flex;gap:8px;align-items:center",
       cellPill(rdy.overallStatus || "unknown", rOk ? "ok" : "warn"),
       btnSm("Copy Readiness JSON", () => copyText(JSON.stringify(rdy, null, 2), "Executive Readiness JSON")),
     ),
@@ -1330,7 +1330,7 @@ function _renderConsoleStatusDetails(holder, apiM, capM) {
   if (apiM && apiM.available && (apiM.topSlowest || []).length) {
     holder.appendChild(el("details", { style: "margin-bottom:14px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Console API Runtime Profiler (${apiM.routesTracked || 0} routes · uptime ${Math.round((apiM.uptimeSeconds || 0) / 60)}m)` }),
-      el("div", { style: "margin-top:8px" }, buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
+      divStyled("margin-top:8px", buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
         cellMonoSm(r.route),
         String(r.requests),
         cellPill(r.errors, r.errors > 0 ? "warn" : "ok", true),
@@ -1342,9 +1342,9 @@ function _renderConsoleStatusDetails(holder, apiM, capM) {
   }
   if (capM && capM.available && capM.permissions) {
     const perms = Object.entries(capM.permissions);
-    holder.appendChild(el("div", { style: "margin-bottom:12px" },
+    holder.appendChild(divStyled("margin-bottom:12px",
       cardSub(`Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})`, "font-weight:600;margin-bottom:6px"),
-      el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
+      divStyled("display:flex;gap:5px;flex-wrap:wrap",
         ...perms.map(([pk, pv]) => cellPill(`${pv ? "✓" : "×"} ${pk}`, pv ? "ok" : "muted", true)),
       ),
     ));
@@ -1376,7 +1376,7 @@ async function openConsoleStatusModal() {
       apiM && apiM.available ? kpiCard("API Requests / Gzip Saved", `${apiM.requestsTotal || 0} reqs`, `${apiM.gzipSavedKiB ?? 0} KiB saved · ${apiM.cache304Total || 0}× 304`) : null,
     ));
     if (hm && hm.available && (hm.components || []).length) {
-      holder.appendChild(el("div", { style: "margin-bottom:14px" },
+      holder.appendChild(divStyled("margin-bottom:14px",
         cardSub(`Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)`, "font-weight:600;margin-bottom:6px"),
         buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
           cellStrong(c.name),
@@ -1385,7 +1385,7 @@ async function openConsoleStatusModal() {
         ])),
       ));
     }
-    holder.appendChild(el("div", { style: "margin-bottom:14px" }, buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
+    holder.appendChild(divStyled("margin-bottom:14px", buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
       cellMono(k, true),
       cellPill(v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured"), v.healthy ? "ok" : (v.configured ? "err" : "muted")),
       v.latencyMs != null ? `${v.latencyMs} ms` : "—",
@@ -1399,7 +1399,7 @@ async function openConsoleStatusModal() {
 }
 
 function _renderRouteTraceHttpsGradeSlot(host) {
-  const secSlot = el("div", { style: "margin-bottom:12px" });
+  const secSlot = divStyled("margin-bottom:12px");
   secSlot.appendChild(btnSm(`Run Live HTTPS & Security-Headers Grade on ${host}`, async () => {
     secSlot.textContent = `Probing live TLS & security headers on https://${host}/…`;
     try {
@@ -1410,7 +1410,7 @@ function _renderRouteTraceHttpsGradeSlot(host) {
         return;
       }
       const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
-      secSlot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px" },
+      secSlot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px",
         el("span", { class: `pill ${gCls}`, text: `Security Grade: ${chk.grade}` }),
         cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`),
       ));
@@ -1428,7 +1428,7 @@ function _renderRouteTraceHttpsGradeSlot(host) {
 }
 
 function _renderRouteTraceBlastRadiusSlot(namespace, serviceName) {
-  const brSlot = el("div", { style: "margin-bottom:10px" });
+  const brSlot = divStyled("margin-bottom:10px");
   brSlot.appendChild(btnSm(`Analyze Blast Radius (${namespace}/${serviceName || "all"})`, async () => {
     brSlot.textContent = "Computing blast-radius impact across Ingresses, Workloads, PVCs, and Argo CD…";
     try {
@@ -1463,7 +1463,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
       kpiCard("4. Zero-Trust NetPol", `${np.policyCount || 0} Policies`, np.defaultDenyIngress ? "Default-Deny Ingress Enforced" : "Open Ingress"),
     ));
     if ((tr.ingresses || []).length) {
-      holder.appendChild(el("div", { style: "margin-bottom:10px" }, buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [
+      holder.appendChild(divStyled("margin-bottom:10px", buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [
         cellMono(r.ingress, true),
         r.ingressClass,
         cellMono(`${r.host}${r.path}`),
@@ -1492,7 +1492,7 @@ function _renderTriageFindingsSection(holder, tr) {
     holder.appendChild(callout("Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates.", "ok", "margin-bottom:12px"));
     return;
   }
-  holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
+  holder.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px",
     btnSm("Export Triage CSV", () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail]))),
     btnSm("Export JSON", () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json")),
   ));
@@ -1520,7 +1520,7 @@ function _renderTriageFindingsSection(holder, tr) {
 
 function _renderTriagePlaybooksSection(holder, rb) {
   if (!rb || !rb.available || !(rb.playbooks || []).length) return;
-  holder.appendChild(el("div", { style: "margin-top:14px" },
+  holder.appendChild(divStyled("margin-top:14px",
     cardSub("Contextual SRE Remediation Playbooks", "font-weight:600;margin-bottom:6px"),
     buildTable(["Severity", "Playbook & Steps", "Targets", "Action"], (rb.playbooks || []).map((pb) => [
       cellPill(pb.severity, pb.severity === "critical" ? "err" : (pb.severity === "warning" ? "warn" : "ok")),
@@ -1580,7 +1580,7 @@ async function openLiveAppTimelineModal(appName) {
     const items = res.items || [];
     let catFilter = "";
     const pills = actionRow("margin-bottom:10px;flex-wrap:wrap");
-    const tblSlot = el("div", { style: "max-height:380px;overflow:auto" });
+    const tblSlot = divStyled("max-height:380px;overflow:auto");
     function paintTl() {
       pills.textContent = "";
       for (const [k, lbl] of [["", `All (${items.length})`], ["gitops", `GitOps (${sm.gitops || 0})`], ["k8s-event", `K8s Events (${sm.k8sEvents || 0})`], ["audit", `Audit (${sm.audit || 0})`]]) {
@@ -1617,7 +1617,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
   const conditions = d.conditions || [];
   const onlyIssues = checkInput((sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0);
   const qIn = el("input", { type: "search", placeholder: "Filter Kind / Namespace / Name…", style: "max-width:240px" });
-  const tblSlot = el("div", { style: "max-height:360px;overflow:auto;margin-top:8px" });
+  const tblSlot = divStyled("max-height:360px;overflow:auto;margin-top:8px");
   function paintRes() {
     const q = qIn.value.trim().toLowerCase();
     const io = onlyIssues.checked;

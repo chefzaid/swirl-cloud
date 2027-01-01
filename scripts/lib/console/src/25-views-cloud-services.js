@@ -131,11 +131,11 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
         kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"),
         kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
       ),
-      jwks.length ? el("div", { style: "margin-bottom:12px" }, buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
+      jwks.length ? divStyled("margin-bottom:12px", buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
         cellMono(String(k.kid || "—").slice(0, 24)), cellPill(k.alg || "—"), cellMono(k.kty || "—"), k.use || "—",
       ]))) : null,
       esList.length ? el("div", null,
-        el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px" },
+        divStyled("display:flex;justify-content:space-between;align-items:center;margin-bottom:6px",
           subHeading(`Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)`, "margin:0"),
           btnSm("Export CSV", () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"]))),
         ),
@@ -189,7 +189,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
             principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean),
             ttl_seconds: Number(caTtlIn.value) || 28800,
           });
-          caOut.appendChild(el("div", { style: "margin-top:10px" },
+          caOut.appendChild(divStyled("margin-top:10px",
             actionRow("margin-bottom:6px", cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
             codeBox(r.vault_cli),
           ));
@@ -209,7 +209,7 @@ async function renderKeys(container) {
     cardHeader("Current Session & Authentication"),
     formRow(
       formField("Active Identity (/v1/me)", monoDiv(state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated")),
-      formField("Bearer Token Override (Optional)", el("div", { style: "display:flex;gap:6px" }, tokIn, btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }))),
+      formField("Bearer Token Override (Optional)", divStyled("display:flex;gap:6px", tokIn, btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }))),
     ),
   ));
 
@@ -343,7 +343,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
     btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))),
   )));
   slot.appendChild(kpiRow(kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`), kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`), kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"), kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`)));
-  slot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px" }, resPills, catSel, qIn));
+  slot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px", resPills, catSel, qIn));
   slot.appendChild(tblSlot);
 }
 
@@ -826,7 +826,7 @@ function _renderMarketplacePackagesTables(pkgBody, pkgs, installs, onChanged) {
     ])));
   }
   if (installs.length) {
-    pkgBody.appendChild(el("div", { style: "margin-top:10px" }, buildTable(["Release", "Package", "Status", "Action"], installs.map((ins) => [
+    pkgBody.appendChild(divStyled("margin-top:10px", buildTable(["Release", "Package", "Status", "Action"], installs.map((ins) => [
       cellMono(ins.release_name, true), cellMono(ins.package_slug || ins.slug || ""), statusPill(ins.status || "installed"),
       btn("Uninstall", async () => {
         try { await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`); toast(`Uninstalled ${ins.release_name}`, "ok"); await onChanged(); }
@@ -869,7 +869,7 @@ function _renderMarketplaceImportCard(container) {
     out.textContent = "";
     try {
       const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
-      out.appendChild(el("div", { style: "margin-top:10px" },
+      out.appendChild(divStyled("margin-top:10px",
         actionRow("margin-bottom:8px",
           cellPill(`Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}`, "ok"),
           cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"),
@@ -1034,7 +1034,7 @@ async function _openPlatformModuleInstallPlanModal(m) {
 function _openPlatformModuleUninstallModal(m) {
   const retSel = selBox(optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"), optEl("retain-pvc", "retain-pvc (Keep data volumes)"), optEl("purge-immediately", "purge-immediately (Type slug to confirm)"));
   const confIn = textInput(`Confirm ${m.slug} for purge-immediately`);
-  const outSlot = el("div", { style: "margin-top:10px" });
+  const outSlot = divStyled("margin-top:10px");
   openModal(`Safe Module Uninstall — ${m.name}`, el("div", null, formField("Data Retention Policy", retSel), formField("Confirmation Slug (purge-immediately only)", confIn), outSlot), [
     btnSm("Validate Uninstall Plan", async () => {
       outSlot.textContent = "";
@@ -1280,7 +1280,7 @@ function _renderAiPlaygroundAndUsage(slot, models) {
   const pgTempIn = numInput("0.2", { min: "0", max: "2", step: "0.1" });
   const pgMaxTokIn = numInput("256", { min: "16", max: "4096" });
   const pgPromptIn = el("textarea", { rows: "3", placeholder: "Ask the sovereign EU model anything (zero external egress, metered in EUR)..." });
-  const pgReplyBox = el("div", { style: "margin-top:10px" });
+  const pgReplyBox = divStyled("margin-top:10px");
   const pgMetaPill = cellPill("OpenAI-compatible · Zero Egress");
   apiGet("/ai/openai/models").then((liveResp) => {
     const liveItems = (liveResp && liveResp.data) || [];
@@ -1345,8 +1345,8 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
   const ragWbTitleIn = textInput("Document title (e.g. Sovereign Runbook)");
   const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
   const ragWbQueryIn = textInput("Ask a question grounded in this project's indexed documents...");
-  const ragWbOut = el("div", { style: "margin-top:8px" });
-  const ragWbDocsSlot = el("div", { style: "margin-top:10px" });
+  const ragWbOut = divStyled("margin-top:8px");
+  const ragWbDocsSlot = divStyled("margin-top:10px");
   const loadRagDocs = () => _loadAiRagDocuments(ragWbDocsSlot);
   slot.appendChild(cardMt(
     cardHeader("Sovereign RAG Workbench (Zero-Egress Vector Retrieval)", null, cellPill("Project-Scoped · Auditable", "ok")),
@@ -1404,7 +1404,7 @@ function _renderAiGatewayEvaluatorCard(models) {
           project: state.project, model_id: gwModelSel.value, data_class: gwClassSel.value, use_case: gwUseIn.value.trim(),
           oversight_owner: gwOwnerIn.value.trim() || null, risk_assessment_ref: gwRefIn.value.trim() || null,
         });
-        gwOut.appendChild(el("div", { style: "margin-top:10px" },
+        gwOut.appendChild(divStyled("margin-top:10px",
           callout(`Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached`, "ok"),
           codeBox(JSON.stringify(r, null, 2)),
         ));
@@ -1428,7 +1428,7 @@ function _renderAiTrainingCompilerCard(models) {
       if (apply) payload.apply = true;
       const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, payload);
       if (apply) toast(`Submitted ${r.applied_count} Kueue tenant manifest(s) live`, "ok");
-      trOut.appendChild(el("div", { style: "margin-top:10px" },
+      trOut.appendChild(divStyled("margin-top:10px",
         apply
           ? el("div", { class: "pill pill-ok", text: `Applied ${r.applied_count} tenant manifest(s) live${(r.skipped_cluster_scoped || []).length ? ` (platform-managed skipped: ${r.skipped_cluster_scoped.join(", ")})` : ""}` })
           : btnSm("Copy Kueue YAML", () => copyText(r.yaml, "Kueue training YAML")),
@@ -1461,7 +1461,7 @@ function _renderAiRagAclWorkbenchCard() {
           caller_groups: ragGrpIn.value.split(",").map((s) => s.trim()).filter(Boolean),
           query: ragQIn.value.trim(),
         });
-        ragOut.appendChild(el("div", { style: "margin-top:10px" },
+        ragOut.appendChild(divStyled("margin-top:10px",
           cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`),
           codeBox(JSON.stringify(r.hits, null, 2)),
           el("details", { style: "margin-top:8px" },
@@ -1539,7 +1539,7 @@ async function openLiveAuditPackModal() {
     if (pack.markdown) {
       holder.appendChild(el("details", { style: "margin-top:10px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Auditor Markdown Attestation" }),
-        el("div", { style: "margin-top:8px" }, renderSafeMarkdown(pack.markdown)),
+        divStyled("margin-top:8px", renderSafeMarkdown(pack.markdown)),
       ));
     }
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate live audit pack", "err")); }

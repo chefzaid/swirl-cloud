@@ -1274,12 +1274,12 @@ async function _openVmSerialConsoleModal(res, errSlot) {
         cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`),
         codeBox(cmd, "margin-top:8px"),
       ),
-      el("div", { style: "display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px" },
+      divStyled("display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px",
         cellStrong("Live KubeVirt Serial WebSocket Stream"),
         protoBadge,
       ),
       termOut,
-      el("div", { style: "display:flex;gap:8px;margin-top:8px" }, inputEl, btnSm("Send", wsCtrl.sendLine)),
+      divStyled("display:flex;gap:8px;margin-top:8px", inputEl, btnSm("Send", wsCtrl.sendLine)),
     );
     openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
       btnSm("Connect Live Serial", () => { wsCtrl.connect().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
@@ -1653,7 +1653,7 @@ function openVmVolumesModal(res) {
   const attached = (res.spec && (res.spec.volumeIds || res.spec.attachedVolumes)) || [];
   const volSel = selBox(...(volumes.length ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`)) : [optEl("", "(No project block volumes — create a volume first)")]),
   );
-  const attachList = el("div", { style: "margin-top:10px" });
+  const attachList = divStyled("margin-top:10px");
   function paintAttached(list) {
     attachList.textContent = "";
     if (!list.length) { attachList.appendChild(cardSub("No additional block volumes hot-attached to this VM.")); return; }

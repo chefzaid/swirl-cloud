@@ -503,7 +503,7 @@ function _renderS3PolicyAndWormCards(buckets) {
           lifecycle_rules: [{ id: "expire-old", prefix: "", expiration_days: Number(expireDaysIn.value) || 90, abort_incomplete_multipart_days: 7 }],
         });
         const txt = JSON.stringify({ policy: res.policy, lifecycle: res.lifecycle }, null, 2);
-        polOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy JSON", () => copyText(txt, "Bucket policy JSON")), codeBox(txt, "margin-top:6px")));
+        polOut.appendChild(divStyled("margin-top:10px", btnSm("Copy JSON", () => copyText(txt, "Bucket policy JSON")), codeBox(txt, "margin-top:6px")));
       } catch (e) { polOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     polOut,
@@ -523,7 +523,7 @@ function _renderS3PolicyAndWormCards(buckets) {
       try {
         const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, { bucket_name: wBktIn.value.trim(), retention_days: Number(wDaysIn.value), legal_archive: wLegalCb.checked });
         const txt = JSON.stringify(r, null, 2);
-        wOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), codeBox(txt, "margin-top:6px")));
+        wOut.appendChild(divStyled("margin-top:10px", btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), codeBox(txt, "margin-top:6px")));
       } catch (e) { wOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     wOut,
@@ -581,7 +581,7 @@ function _renderTelemetryDrainsCard(drains) {
         renderView();
       } catch (e) { dErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
-    drains.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"], drains.map((d) => [
+    drains.length ? divStyled("margin-top:12px", buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"], drains.map((d) => [
       cellStrong(d.name), cellMono(d.drain_type), cellMono(d.endpoint_url), (d.signals || []).join(", "), cellMono(d.vault_secret_path),
       btnSm("View YAML", () => _openDrainManifestsModal(d)),
     ]))) : cardSub("No external telemetry drains configured for this project.", "margin-top:10px"),
@@ -607,7 +607,7 @@ function _renderS3PresignCard(buckets) {
           bucket_name: psBktIn.value.trim(), object_key: psKeyIn.value.trim(), method: psMethSel.value,
           expires_seconds: Number(psExpIn.value) || 900, access_key_id: psAkIn.value.trim(), secret_access_key: psSkIn.value,
         });
-        psOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy URL", () => copyText(r.url, "Presigned URL")), codeBox(r.url, "margin-top:6px")));
+        psOut.appendChild(divStyled("margin-top:10px", btnSm("Copy URL", () => copyText(r.url, "Presigned URL")), codeBox(r.url, "margin-top:6px")));
       } catch (e) { psOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     psOut,
@@ -632,7 +632,7 @@ function _renderTenantAlertsCard() {
             postgres_lag_seconds: Number(alPgIn.value), bucket_used_ratio: Number(alBktIn.value),
           },
         });
-        alOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy PrometheusRule YAML", () => copyText(r.yaml, "PrometheusRule YAML")), codeBox(r.yaml, "margin-top:6px")));
+        alOut.appendChild(divStyled("margin-top:10px", btnSm("Copy PrometheusRule YAML", () => copyText(r.yaml, "PrometheusRule YAML")), codeBox(r.yaml, "margin-top:6px")));
       } catch (e) { alOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     alOut,
@@ -653,7 +653,7 @@ function _renderSharedRwxCard() {
       rwxOut.textContent = "";
       try {
         const r = await apiRequest("POST", `${scopeBase()}/volumes/shared-rwx`, { name: rwxNameIn.value.trim(), size_gib: Number(rwxSizeIn.value) || 25, storage_class: rwxScSel.value });
-        rwxOut.appendChild(el("div", { style: "margin-top:10px" },
+        rwxOut.appendChild(divStyled("margin-top:10px",
           actionRow("margin-bottom:8px",
             cellPill(`Protocol: ${r.protocol}`, "ok"),
             cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`),
@@ -864,7 +864,7 @@ function _renderDataActExitCard() {
       try {
         const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/data-act/exit`, exitPayload());
         const sch = res.schedule;
-        exitOut.appendChild(el("div", { style: "margin-top:12px" },
+        exitOut.appendChild(divStyled("margin-top:12px",
           actionRow("margin-bottom:10px",
             btnSm("Download Exit Schedule JSON", () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json"), "btn btn-sm btn-ok"),
             btnSm("Download Signed Exit Bundle (.tar.gz)", () => _downloadDataActExitBundle(exitPayload()), "btn btn-sm btn-primary"),
@@ -971,7 +971,7 @@ function _renderVaultBulkDotenvSection(vaultUrl, vSubIn, vErr, loadVaultMeta) {
   const vDotenvIn = el("textarea", { rows: "2", placeholder: "KEY_A=value1\nKEY_B=value2" });
   return el("details", { style: "margin-top:8px" },
     el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk write .env secrets directly into Live Vault" }),
-    el("div", { style: "margin-top:8px" },
+    divStyled("margin-top:8px",
       vDotenvIn,
       el("button", {
         class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Write .env Lines to Vault",
@@ -1074,7 +1074,7 @@ function _openLiveConfigMapModal(cm, onChanged) {
   openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, el("div", null,
     cmErr,
     callout("Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above).", "info", "margin-bottom:10px"),
-    el("div", { style: "max-height:200px;overflow:auto;margin-bottom:10px" }, previewTbl),
+    divStyled("max-height:200px;overflow:auto;margin-bottom:10px", previewTbl),
     formField("Key Name", keySel),
     formField("New Value", valIn),
     diffPre,
@@ -1109,7 +1109,7 @@ function _buildConfigMapDriftFamilyDetails(f) {
   if (!(f.diffs || []).length) return cellPill("Clean", "ok");
   return el("details", null,
     el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
-    el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
+    divStyled("margin-top:6px", buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
       cellMonoSm(d.key, true), cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
       el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
         d.missingIn && d.missingIn.length ? divText(`Missing in: ${d.missingIn.join(", ")}`, "color:var(--err)") : null,
@@ -1163,7 +1163,7 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
     cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
       cellPill(c.namespace, "muted"),
       cellMono(c.name, true),
-      el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, (c.keys || []).slice(0, 6).map((k) => cellPill(k, "info", true))),
+      divStyled("display:flex;gap:4px;flex-wrap:wrap", (c.keys || []).slice(0, 6).map((k) => cellPill(k, "info", true))),
       btnSm("Inspect / Edit", () => _openLiveConfigMapModal(c, onChanged)),
     ])) : cardSub("No application ConfigMaps found in this namespace."));
   }
@@ -1226,7 +1226,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
     ),
     el("details", { style: "margin-bottom:12px" },
       el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk import .env snippet into selected scope" }),
-      el("div", { style: "margin-top:8px" }, dotenvIn, el("button", {
+      divStyled("margin-top:8px", dotenvIn, el("button", {
         class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Import .env Lines",
         onclick: async () => {
           cErr.textContent = "";
@@ -1318,7 +1318,7 @@ function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
         onChanged();
       } catch (e) { wErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
-    items.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"], items.map((w) => [
+    items.length ? divStyled("margin-top:12px", buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"], items.map((w) => [
       cellStrong(w.name),
       cellMono(w.url),
       `${(w.events || []).length} events`,
@@ -1380,7 +1380,7 @@ function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
         cellPill(w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
         w.hardened
           ? el("span", { class: "card-sub", text: "NonRoot · RO-FS · Drop ALL · Seccomp · Limits" })
-          : el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
+          : divStyled("display:flex;gap:4px;flex-wrap:wrap", ...(w.gaps || []).slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", style: "font-size:11px", text: g }))),
         ["Deployment", "StatefulSet", "DaemonSet"].includes(w.kind) ? btnSm("Spec", () => openLiveWorkloadDetailModal(w.namespace, w.kind.toLowerCase(), w.name)) : "—",
       ]),
     ) : cardSub("No workloads match the selected PSS filter."));
@@ -1438,7 +1438,7 @@ function _renderSupportAccessCard(slot, supRes) {
         renderView();
       } catch (e) { sErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
-    grants.length ? el("div", { style: "margin-top:12px" }, buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"], grants.map((g) => [
+    grants.length ? divStyled("margin-top:12px", buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"], grants.map((g) => [
       cellMono(g.ticket_ref), g.vendor_engineer, cellMono(g.scope), `${g.ttl_minutes}m`, statusPill(g.status), g.expires_at ? formatDate(g.expires_at) : "—",
       pageActions(
         g.status === "pending_customer_approval" ? btnSm(t("approve"), async () => {
@@ -1510,7 +1510,7 @@ function _renderAuditorBundleCard(slot, orgBase) {
         const b = await apiRequest("POST", orgBase, {});
         audOut.textContent = "";
         const findings = (b.governance && b.governance.findings) || [];
-        audOut.appendChild(el("div", { style: "margin-top:12px" },
+        audOut.appendChild(divStyled("margin-top:12px",
           actionRow("margin-bottom:10px",
             cellPill(findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)", findings.length ? "warn" : "ok"),
             btnSm("Download Auditor's Room JSON", () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json"), "btn btn-sm btn-ok"),
@@ -1638,7 +1638,7 @@ function _renderJmlLifecycleCard(slot) {
           if (ev === "mover") { body.old_role = jmlRoleSel.value; body.new_role = jmlNewRoleSel.value; }
           if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
           const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
-          jmlOut.appendChild(el("div", { style: "margin-top:10px" },
+          jmlOut.appendChild(divStyled("margin-top:10px",
             actionRow("margin-bottom:6px",
               cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"),
               monoSpan(`SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...`, "color:var(--muted)"),
@@ -1683,7 +1683,7 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
       ),
       cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
     ),
-    el("div", { style: "margin:8px 0" }, cSearch),
+    divStyled("margin:8px 0", cSearch),
     cSlot,
   ));
 }
@@ -1911,7 +1911,7 @@ function _renderDevTabExec(container, errSlot, outSlot) {
 function _openDevApiTryGetModal(pathTemplate) {
   const paramNames = Array.from(pathTemplate.matchAll(/\{([^}]+)\}/g)).map((m) => m[1]);
   const paramInputs = {};
-  const paramRow = el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" });
+  const paramRow = divStyled("display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px");
   for (const pn of paramNames) {
     const inp = el("input", { type: "text", class: "mono", placeholder: pn, value: pn === "namespace" ? "apps" : "", style: "max-width:160px" });
     paramInputs[pn] = inp;
@@ -1939,7 +1939,7 @@ function _openDevApiTryGetModal(pathTemplate) {
     }
   }
   openModal(`Live API Explorer — GET ${pathTemplate}`, el("div", null,
-    paramNames.length ? el("div", { style: "display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap" }, paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null,
+    paramNames.length ? divStyled("display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap", paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null,
     metaBar, resSlot,
   ), [btnSm("Copy JSON", () => copyText(resSlot.textContent, pathTemplate)), btn(t("close"), closeModal)]);
   if (!paramNames.length) execGet();
@@ -2023,7 +2023,7 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
       }),
     )),
     outSlot,
-    runners.length ? el("div", { style: "margin-top:12px" }, buildTable(["Runner", "Size", "Region", "State", "Debug SSH"], runners.map((rn) => [
+    runners.length ? divStyled("margin-top:12px", buildTable(["Runner", "Size", "Region", "State", "Debug SSH"], runners.map((rn) => [
       cellStrong(rn.name), cellMono(rn.size), rn.region, statusPill(rn.actual_state),
       btnSm("Grant 30m Debug SSH", async () => {
         try {
@@ -2199,7 +2199,7 @@ function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
     bOut.textContent = "";
     try {
       const res = await apiRequest("POST", "/partner/branding/compile", readBrandingPayload());
-      bOut.appendChild(el("div", { style: "margin-top:12px" },
+      bOut.appendChild(divStyled("margin-top:12px",
         actionRow("margin-bottom:8px",
           cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"),
           cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"),

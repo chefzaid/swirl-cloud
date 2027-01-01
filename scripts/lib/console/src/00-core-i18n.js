@@ -926,6 +926,10 @@ function divText(text = "", style = "") {
   return el("div", attrs);
 }
 
+function divStyled(style, ...children) {
+  return el("div", { style }, ...children);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);
