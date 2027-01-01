@@ -180,6 +180,23 @@ def _strict_int(val, label):
     return _cv_strict_int(val, label, error_cls=AppContractError)
 
 
+def _build_env_meta_from_kinds(environments, raw_kinds) -> dict:
+    if raw_kinds is None:
+        return {
+            env: {"kind": INFERRED_ENV_KINDS.get(env, "development"), "order": idx, **_custom_envs.behavior_for_kind(INFERRED_ENV_KINDS.get(env, "development"))}
+            for idx, env in enumerate(environments)
+        }
+    entries = [
+        {"name": env, "kind": str(raw_kinds.get(env, INFERRED_ENV_KINDS.get(env, ""))).strip().lower()}
+        for env in environments
+    ]
+    try:
+        validated_topo = _custom_envs.validate_environment_topology(entries)
+    except _custom_envs.CustomEnvironmentError as exc:
+        raise AppContractError(str(exc)) from exc
+    return {entry["name"]: {"kind": entry["kind"], "order": entry["order"], **entry["behavior"]} for entry in validated_topo}
+
+
 def _validate_contract_environments(contract, topology):
     environments = list(contract.get("environments") or ([e["name"] for e in topology] if topology else ["int", "uat", "prod"]))
     if not environments:
@@ -192,32 +209,15 @@ def _validate_contract_environments(contract, topology):
     if raw_kinds is not None and not isinstance(raw_kinds, dict):
         raise AppContractError("environmentKinds must be a mapping of {env: kind}")
 
-    env_meta = {}
     if topology is not None:
         topo_by_name = {e["name"]: e for e in topology}
         unknown = [e for e in environments if e not in topo_by_name]
         if unknown:
             raise AppContractError(f"Contract environment(s) {', '.join(unknown)} not declared in installation topology")
         environments = [e["name"] for e in topology if e["name"] in set(environments)]
-        for env in environments:
-            entry = topo_by_name[env]
-            env_meta[env] = {"kind": entry["kind"], "order": entry["order"], **entry["behavior"]}
-    elif raw_kinds is not None:
-        entries = [
-            {"name": env, "kind": str(raw_kinds.get(env, INFERRED_ENV_KINDS.get(env, ""))).strip().lower()}
-            for env in environments
-        ]
-        try:
-            validated_topo = _custom_envs.validate_environment_topology(entries)
-        except _custom_envs.CustomEnvironmentError as exc:
-            raise AppContractError(str(exc)) from exc
-        for entry in validated_topo:
-            env_meta[entry["name"]] = {"kind": entry["kind"], "order": entry["order"], **entry["behavior"]}
-    else:
-        for idx, env in enumerate(environments):
-            kind = INFERRED_ENV_KINDS.get(env, "development")
-            env_meta[env] = {"kind": kind, "order": idx, **_custom_envs.behavior_for_kind(kind)}
-    return environments, env_meta
+        env_meta = {env: {"kind": topo_by_name[env]["kind"], "order": topo_by_name[env]["order"], **topo_by_name[env]["behavior"]} for env in environments}
+        return environments, env_meta
+    return environments, _build_env_meta_from_kinds(environments, raw_kinds)
 
 
 def _validate_contract_autoscaling(raw_as, resources):
