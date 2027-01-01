@@ -39,6 +39,17 @@ def ensure_drain_schema(plane):
     plane.conn.executescript(DRAIN_SCHEMA_SQL)
 
 
+def _parse_drain_port(parsed, drain_type: str) -> int:
+    default_port = 6514 if drain_type == "syslog-tls" else 443
+    try:
+        port = parsed.port if parsed.port is not None else default_port
+    except ValueError as exc:
+        raise DrainPolicyError(f"Invalid drain endpoint port: {exc}") from None
+    if not (1 <= int(port) <= 65535):
+        raise DrainPolicyError(f"Drain endpoint port {port} must be 1..65535")
+    return int(port)
+
+
 def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
     raw_url = str(endpoint_url or "").strip()
     if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_url):
@@ -64,14 +75,7 @@ def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
         raise DrainPolicyError(
             f"Drain destination {host!r} is not on the project's outbound egress allowlist"
         )
-    default_port = 6514 if drain_type == "syslog-tls" else 443
-    try:
-        port = parsed.port if parsed.port is not None else default_port
-    except ValueError as exc:
-        raise DrainPolicyError(f"Invalid drain endpoint port: {exc}") from None
-    if not (1 <= int(port) <= 65535):
-        raise DrainPolicyError(f"Drain endpoint port {port} must be 1..65535")
-    return raw_url, host, int(port)
+    return raw_url, host, _parse_drain_port(parsed, drain_type)
 
 
 def create_project_drain(plane, *, org_id, project_id, name, drain_type, endpoint_url,

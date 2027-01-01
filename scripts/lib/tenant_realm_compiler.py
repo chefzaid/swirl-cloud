@@ -78,6 +78,14 @@ DELEGATED_ROLE_PERMISSIONS: dict[str, dict[str, Any]] = {
 }
 
 
+def _validate_pattern_list(items, pattern, empty_msg: str, item_label: str) -> None:
+    if isinstance(items, (str, bytes)) or not isinstance(items, (list, tuple, set)) or not items:
+        raise ValueError(empty_msg)
+    for item in items:
+        if not isinstance(item, str) or not pattern.fullmatch(item):
+            raise ValueError(f"Invalid {item_label}: {item!r}")
+
+
 def compile_client_realm(
     *,
     tenant_slug: str,
@@ -93,13 +101,13 @@ def compile_client_realm(
         raise ValueError(f"Invalid tenant_slug: {tenant_slug!r}")
     if not isinstance(public_domain, str) or not _DOMAIN_RE.fullmatch(public_domain):
         raise ValueError(f"Invalid public_domain: {public_domain!r}")
-    if isinstance(entitled_apps, (str, bytes)) or not isinstance(entitled_apps, (list, tuple, set)) or not entitled_apps:
-        raise ValueError("Client realm must declare a non-empty list of entitled applications")
+    _validate_pattern_list(
+        entitled_apps, _SLUG_RE,
+        "Client realm must declare a non-empty list of entitled applications",
+        "entitled application slug",
+    )
     if not isinstance(require_mfa, bool):
         raise ValueError("require_mfa must be a boolean")
-    for app in entitled_apps:
-        if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
-            raise ValueError(f"Invalid entitled application slug: {app!r}")
     if isinstance(session_idle_seconds, bool) or isinstance(session_max_seconds, bool):
         raise ValueError("Session timeouts must be integers, not booleans")
     if int(session_idle_seconds) < 60 or int(session_max_seconds) < int(session_idle_seconds):
@@ -183,16 +191,16 @@ def _validate_byo_idp_inputs(
     clean_issuer = cv.validate_https_url_no_ssrf(
         str(issuer_url or "").strip(), label="BYO-IdP issuer_url", error_cls=ValueError
     )
-    if isinstance(email_domains, (str, bytes)) or not isinstance(email_domains, (list, tuple, set)) or not email_domains:
-        raise ValueError("At least one verified email domain list is required for home-realm discovery")
-    for dom in email_domains:
-        if not isinstance(dom, str) or not _DOMAIN_RE.fullmatch(dom):
-            raise ValueError(f"Invalid home-realm discovery domain: {dom!r}")
-    if isinstance(entitled_apps, (str, bytes)) or not isinstance(entitled_apps, (list, tuple, set)) or not entitled_apps:
-        raise ValueError("entitled_apps must be a non-empty list of application slugs")
-    for app in entitled_apps:
-        if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
-            raise ValueError(f"Invalid entitled application slug: {app!r}")
+    _validate_pattern_list(
+        email_domains, _DOMAIN_RE,
+        "At least one verified email domain list is required for home-realm discovery",
+        "home-realm discovery domain",
+    )
+    _validate_pattern_list(
+        entitled_apps, _SLUG_RE,
+        "entitled_apps must be a non-empty list of application slugs",
+        "entitled application slug",
+    )
     if not isinstance(scim_enabled, bool):
         raise ValueError("scim_enabled must be a boolean")
     if not isinstance(group_role_map, dict):

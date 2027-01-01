@@ -48,12 +48,16 @@ class HTTP:
         self.base, self.headers = base.rstrip("/"), headers or {}
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
+    @staticmethod
+    def _encode_body(data, form, headers):
+        if data is None:
+            return None
+        headers["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
+        return (urlencode(data) if form else json.dumps(data)).encode()
+
     def request(self, method, path, data=None, *, missing=False, form=False, raw=False):
         headers = dict(self.headers)
-        body = None
-        if data is not None:
-            body = (urlencode(data) if form else json.dumps(data)).encode()
-            headers["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
+        body = self._encode_body(data, form, headers)
         try:
             request = Request(self.base + path, data=body, headers=headers, method=method)
             with self.opener.open(request, timeout=30) as response:

@@ -288,6 +288,25 @@ def _verify_transparency_signature(
             errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
 
 
+def _verify_transparency_entry(idx: int, entry, org_id, expected_prev: str, errors: list[str]) -> str:
+    if not isinstance(entry, dict):
+        errors.append(f"position {idx}: entry must be an object")
+        return expected_prev
+    if entry.get("org_id") != org_id:
+        errors.append(f"seq {idx}: cross-org contamination ({entry.get('org_id')!r} != {org_id!r})")
+    raw_seq = entry.get("seq", -1)
+    if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or raw_seq != idx:
+        errors.append(f"position {idx}: sequence gap/reordering (got seq={raw_seq!r})")
+    prev_val = entry.get("prev_hash")
+    if not isinstance(prev_val, str) or not hmac.compare_digest(prev_val, expected_prev):
+        errors.append(f"seq {idx}: prev_hash chain break")
+    computed = _compute_entry_hash(entry)
+    entry_val = entry.get("entry_hash")
+    if not isinstance(entry_val, str) or not hmac.compare_digest(entry_val, computed):
+        errors.append(f"seq {idx}: entry_hash tampering detected")
+    return str(entry_val or "")
+
+
 def verify_transparency_log(
     export_doc: dict,
     *,
@@ -308,22 +327,7 @@ def verify_transparency_log(
 
     expected_prev = GENESIS_HASH
     for idx, entry in enumerate(entries, start=1):
-        if not isinstance(entry, dict):
-            errors.append(f"position {idx}: entry must be an object")
-            continue
-        if entry.get("org_id") != org_id:
-            errors.append(f"seq {idx}: cross-org contamination ({entry.get('org_id')!r} != {org_id!r})")
-        raw_seq = entry.get("seq", -1)
-        if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or raw_seq != idx:
-            errors.append(f"position {idx}: sequence gap/reordering (got seq={raw_seq!r})")
-        prev_val = entry.get("prev_hash")
-        if not isinstance(prev_val, str) or not hmac.compare_digest(prev_val, expected_prev):
-            errors.append(f"seq {idx}: prev_hash chain break")
-        computed = _compute_entry_hash(entry)
-        entry_val = entry.get("entry_hash")
-        if not isinstance(entry_val, str) or not hmac.compare_digest(entry_val, computed):
-            errors.append(f"seq {idx}: entry_hash tampering detected")
-        expected_prev = str(entry_val or "")
+        expected_prev = _verify_transparency_entry(idx, entry, org_id, expected_prev, errors)
 
     head_val = export_doc.get("head_hash")
     if not isinstance(head_val, str) or not hmac.compare_digest(head_val, expected_prev):

@@ -41,12 +41,7 @@ def _strict_bool(capabilities: dict, key: str, default: bool) -> bool:
     return _cv_strict_bool(capabilities[key], f"Capability {key!r}", allow_none=False, error_cls=TargetClusterError)
 
 
-def evaluate_external_target_cluster(
-    capabilities: dict,
-    *,
-    allow_stateless_only: bool = False,
-) -> dict:
-    """Evaluate an existing Kubernetes cluster against ADR 0066 mandatory capabilities."""
+def _parse_target_cluster_identity(capabilities: dict, allow_stateless_only: bool) -> tuple[str, str]:
     if not isinstance(capabilities, dict):
         raise TargetClusterError("capabilities must be a mapping")
     if not isinstance(allow_stateless_only, bool):
@@ -54,7 +49,16 @@ def evaluate_external_target_cluster(
     cluster_name = str(capabilities.get("name") or "").strip()
     if not cluster_name:
         raise TargetClusterError("Cluster name is required")
-    provider = str(capabilities.get("provider") or "external-k8s").strip()
+    return cluster_name, str(capabilities.get("provider") or "external-k8s").strip()
+
+
+def evaluate_external_target_cluster(
+    capabilities: dict,
+    *,
+    allow_stateless_only: bool = False,
+) -> dict:
+    """Evaluate an existing Kubernetes cluster against ADR 0066 mandatory capabilities."""
+    cluster_name, provider = _parse_target_cluster_identity(capabilities, allow_stateless_only)
     major, minor = parse_k8s_minor(capabilities.get("kubernetes_version", ""))
     cni = str(capabilities.get("cni") or "").strip().lower()
     has_default_sc = _strict_bool(capabilities, "has_default_storage_class", False)

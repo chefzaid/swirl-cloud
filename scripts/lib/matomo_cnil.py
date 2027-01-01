@@ -52,6 +52,20 @@ def _parse_int(value: object, default: int) -> int:
         return default
 
 
+def _check_cnil_plugins(config: dict, violations: list[str]) -> None:
+    forbidden_lower = {p.lower(): p for p in PAID_OR_NON_EXEMPT_PLUGINS}
+    raw_plugins = config.get("enabled_plugins")
+    if raw_plugins is not None and (
+        isinstance(raw_plugins, (str, bytes)) or not isinstance(raw_plugins, (list, tuple, set))
+    ):
+        violations.append("enabled_plugins must be a list of plugin names")
+        return
+    plugins = {str(p or "").strip().lower() for p in (raw_plugins or [])}
+    forbidden = sorted(forbidden_lower[p] for p in plugins if p in forbidden_lower)
+    if forbidden:
+        violations.append(f"Non-exempt or paid Matomo plugin(s) must not be installed: {', '.join(forbidden)}")
+
+
 def validate_cnil_exemption(config: dict) -> dict:
     """Evaluate a Matomo configuration against all seven CNIL consent-exemption rules."""
     violations: list[str] = []
@@ -77,18 +91,7 @@ def validate_cnil_exemption(config: dict) -> dict:
         violations.append("Visitor opt-out mechanism (opt_out_enabled) must be active")
     if config.get("browser_archiving_disabled") is not True:
         violations.append("browser_archiving_disabled must be true (archive reports via CronJob, not page views)")
-
-    forbidden_lower = {p.lower(): p for p in PAID_OR_NON_EXEMPT_PLUGINS}
-    raw_plugins = config.get("enabled_plugins")
-    if raw_plugins is not None and (
-        isinstance(raw_plugins, (str, bytes)) or not isinstance(raw_plugins, (list, tuple, set))
-    ):
-        violations.append("enabled_plugins must be a list of plugin names")
-    else:
-        plugins = {str(p or "").strip().lower() for p in (raw_plugins or [])}
-        forbidden = sorted(forbidden_lower[p] for p in plugins if p in forbidden_lower)
-        if forbidden:
-            violations.append(f"Non-exempt or paid Matomo plugin(s) must not be installed: {', '.join(forbidden)}")
+    _check_cnil_plugins(config, violations)
 
     return {
         "cnil_reference": "CNIL audience measurement consent exemption (2025-07-04)",
