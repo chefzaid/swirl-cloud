@@ -947,25 +947,33 @@ def _print_pg_export_env(res: dict) -> int:
     return 0
 
 
+def _emit_raw_or_json(res: dict, key: str, raw: bool, *, ensure_nl: bool = False) -> int:
+    if not raw:
+        return _print_json(res)
+    text = str(res.get(key, ""))
+    if ensure_nl:
+        print(text, end="" if text.endswith("\n") else "\n")
+    else:
+        print(text)
+    return 0
+
+
 def _run_remote_live_raw_or_export(act, args, base):
     if act == "deployment-logs":
         res = _remote_request(
             base, "GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/logs",
             query={"tail": args.tail, "previous": "true" if args.previous else None},
         )
-        return (print(res.get("logs", "")), 0)[1] if args.raw else _print_json(res)
+        return _emit_raw_or_json(res, "logs", args.raw)
     if act == "logs":
         res = _remote_request(
             base, "GET", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}/logs",
             query={"tail": args.tail, "container": args.container, "previous": "true" if args.previous else None},
         )
-        if args.raw:
-            print(res.get("logs", ""), end="" if str(res.get("logs", "")).endswith("\n") else "\n")
-            return 0
-        return _print_json(res)
+        return _emit_raw_or_json(res, "logs", args.raw, ensure_nl=True)
     if act == "job-trace":
         res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
-        return (print(res.get("trace", "")), 0)[1] if args.raw else _print_json(res)
+        return _emit_raw_or_json(res, "trace", args.raw)
     if act == "db-creds":
         res = _remote_request(base, "POST", "/v1/live/db-access/issue", payload={"role": args.role})
         return _print_pg_export_env(res) if args.export_env else _print_json(res)
@@ -1064,33 +1072,21 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
 
 def _run_remote_resource_lifecycle(args, base, proj_prefix, kind, act):
     if act == "rebuild":
-        payload = {"image": args.image}
-        if args.ssh_key:
-            payload["ssh_public_key"] = args.ssh_key
+        payload = {"image": args.image, **({"ssh_public_key": args.ssh_key} if args.ssh_key else {})}
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/rebuild", payload=payload))
     if act == "reboot":
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/reboot", payload={"force": args.force}))
     if act in ("attach-volume", "detach-volume"):
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}", payload={"volume_id": args.volume_id}))
     if act == "replicas":
-        payload = {"standalone": args.standalone}
-        if args.count is not None:
-            payload["count"] = args.count
-        if args.name:
-            payload["name"] = args.name
+        payload = {"standalone": args.standalone, **{k: v for k, v in (("count", args.count), ("name", args.name)) if v is not None and v != ""}}
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/replicas", payload=payload))
     if act == "upgrade":
-        if kind == "kubernetes":
-            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/k8s-upgrade", payload={"target_version": args.target_version})
-        else:
-            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/upgrade", payload={"target_version": args.target_version, "dry_run": args.dry_run})
-        return _print_json(res)
+        path_suffix = "k8s-upgrade" if kind == "kubernetes" else "upgrade"
+        payload = {"target_version": args.target_version} if kind == "kubernetes" else {"target_version": args.target_version, "dry_run": args.dry_run}
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{path_suffix}", payload=payload))
     if act == "fork":
-        payload = {"name": args.name}
-        if args.snapshot:
-            payload["snapshot_name"] = args.snapshot
-        if args.target_time:
-            payload["target_time"] = args.target_time
+        payload = {"name": args.name, **{k: v for k, v in (("snapshot_name", args.snapshot), ("target_time", args.target_time)) if v}}
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/fork", payload=payload))
     return None
 
@@ -1251,28 +1247,33 @@ def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
             "model": args.model, "temperature": args.temperature, "messages": [{"role": "user", "content": args.prompt}],
         }))
     if cmd == "sync":
-        return _print_json(_remote_request(base, "POST" if args.run else "GET", "/v1/sync/run" if args.run else "/v1/sync/status", payload={} if args.run else None))
+        method, path, payload = ("POST", "/v1/sync/run", {}) if args.run else ("GET", "/v1/sync/status", None)
+        return _print_json(_remote_request(base, method, path, payload=payload))
     rp_rc = _run_remote_rag_or_pkg(cmd, args, base, proj_prefix)
     if rp_rc is not None:
         return rp_rc
     if cmd == "sizes":
         return _print_json(_remote_request(base, "GET", "/v1/sizes", query={"category": args.category})["sizes"])
-    if cmd == "price-promise":
-        return _print_json(_remote_request(base, "GET", "/v1/price-promise"))
-    if cmd == "driver-capabilities":
-        return _print_json(_remote_request(base, "GET", "/v1/driver/capabilities"))
+    if cmd in ("price-promise", "driver-capabilities"):
+        path = "/v1/price-promise" if cmd == "price-promise" else "/v1/driver/capabilities"
+        return _print_json(_remote_request(base, "GET", path))
     if cmd == "image-manifests":
         res = _remote_request(base, "GET", "/v1/images/manifests", query={
             "arch": args.arch, "namespace": args.namespace,
             "storageClass": args.storage_class, "registryPrefix": args.registry_prefix,
         })
-        if args.yaml:
-            print(res["yaml"])
-            return 0
-        return _print_json(res)
+        return (print(res["yaml"]), 0)[1] if args.yaml else _print_json(res)
     if cmd == "rate-card":
         return _run_remote_rate_card(args, base)
     return None
+
+
+def _run_remote_invoice(args, base, proj_prefix):
+    query = {"country": args.country, "eu_vat_valid": "true" if args.eu_vat_valid else "false"}
+    for k, v in (("year", args.year), ("month", args.month)):
+        if v:
+            query[k] = str(v)
+    return _print_json(_remote_request(base, "GET", f"{proj_prefix}/invoice", query=query))
 
 
 def _run_remote_project_ops(cmd, args, base, proj_prefix):
@@ -1283,16 +1284,12 @@ def _run_remote_project_ops(cmd, args, base, proj_prefix):
     if cmd == "reconcile":
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/reconcile"))
     if cmd == "drift":
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/drift") if getattr(args, "refresh", False) else _remote_request(base, "GET", "/v1/drift/status"))
+        req = ("POST", f"{proj_prefix}/drift") if getattr(args, "refresh", False) else ("GET", "/v1/drift/status")
+        return _print_json(_remote_request(base, req[0], req[1]))
     if cmd == "meter":
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/metering"))
     if cmd == "invoice":
-        query = {"country": args.country, "eu_vat_valid": "true" if args.eu_vat_valid else "false"}
-        if args.year:
-            query["year"] = str(args.year)
-        if args.month:
-            query["month"] = str(args.month)
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/invoice", query=query))
+        return _run_remote_invoice(args, base, proj_prefix)
     if cmd == "events":
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/events", query={"role": args.role_filter} if args.role_filter else None)["items"])
     if cmd == "export-tofu":
