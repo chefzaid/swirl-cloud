@@ -1168,24 +1168,18 @@ async function renderPeerings(container) {
     }
     slot.appendChild(buildTable(["ID", "Direction", "Source VPC", "Target VPC", "Status", "Action"],
       items.map((p) => [
-        cellMono(p.id),
-        cellPill(p.direction),
+        cellMono(p.id), cellPill(p.direction),
         `${p.source_org_id}/${p.source_project_id} (${p.source_network_id})`,
         `${p.target_org_id}/${p.target_project_id} (${p.target_network_id})`,
         statusPill(p.status),
         (p.status === "pending" && p.direction !== "outgoing")
-          ? el("button", {
-            class: "btn btn-sm btn-ok",
-            type: "button",
-            text: t("approve"),
-            onclick: async () => {
-              try {
-                await apiRequest("POST", `${scopeBase()}/peerings/${encodeURIComponent(p.id)}/approve`, {});
-                toast("VPC peering approved & NetworkPolicy reconciled", "ok");
-                renderView();
-              } catch (e) { toast(e.message, "err"); }
-            },
-          })
+          ? btnSm(t("approve"), async () => {
+            try {
+              await apiRequest("POST", `${scopeBase()}/peerings/${encodeURIComponent(p.id)}/approve`, {});
+              toast("VPC peering approved & NetworkPolicy reconciled", "ok");
+              renderView();
+            } catch (e) { toast(e.message, "err"); }
+          }, "btn btn-sm btn-ok")
           : "—",
       ]),
     ));
@@ -1972,27 +1966,27 @@ function _renderFinopsOfficeHours(container) {
   runSim();
 }
 
+function _quotaMeterCard(label, valText, used, limit) {
+  return el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: label }), el("div", { class: "kpi-value", text: valText }), meter(used || 0, limit || 1));
+}
+
 async function _renderFinopsQuotas(container) {
   const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [quota, pp, inv] = await Promise.all([
-      apiGet(`${scopeBase()}/quotas`),
-      apiGet("/price-promise"),
-      apiGetOr(`${scopeBase()}/invoice`),
+      apiGet(`${scopeBase()}/quotas`), apiGet("/price-promise"), apiGetOr(`${scopeBase()}/invoice`),
     ]);
     slot.textContent = "";
-    const u = quota.used || {};
-    const l = quota.limits || {};
+    const [u, l, qErr] = [quota.used || {}, quota.limits || {}, divBox()];
     const ceilIn = numInput(String(l.monthly_ceiling_eur ?? 500));
     const vcpuIn = numInput(String(l.vcpu ?? 16));
     const ramIn = numInput(String(l.memory_mib ?? 32768));
-    const qErr = divBox();
     slot.appendChild(cardBox(cardHeader(`Project Quotas & Spending Ceiling (${state.org}/${state.project})`), qErr, kpiGrid(
-      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Monthly Spend" }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) }), meter(u.monthly_eur || 0, l.monthly_ceiling_eur || 1)),
-      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "vCPU" }), el("div", { class: "kpi-value", text: `${u.vcpu ?? 0} / ${l.vcpu ?? 0}` }), meter(u.vcpu || 0, l.vcpu || 1)),
-      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Memory (MiB)" }), el("div", { class: "kpi-value", text: `${u.memory_mib ?? 0} / ${l.memory_mib ?? 0}` }), meter(u.memory_mib || 0, l.memory_mib || 1)),
-      el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Block Storage (GiB)" }), el("div", { class: "kpi-value", text: `${u.volume_gib ?? 0} / ${l.volume_gib ?? 0}` }), meter(u.volume_gib || 0, l.volume_gib || 1)),
+      _quotaMeterCard("Monthly Spend", formatEur(u.monthly_eur), u.monthly_eur, l.monthly_ceiling_eur),
+      _quotaMeterCard("vCPU", `${u.vcpu ?? 0} / ${l.vcpu ?? 0}`, u.vcpu, l.vcpu),
+      _quotaMeterCard("Memory (MiB)", `${u.memory_mib ?? 0} / ${l.memory_mib ?? 0}`, u.memory_mib, l.memory_mib),
+      _quotaMeterCard("Block Storage (GiB)", `${u.volume_gib ?? 0} / ${l.volume_gib ?? 0}`, u.volume_gib, l.volume_gib),
     ), formRow(formField(`Monthly Ceiling (${activeCurrency()})`, ceilIn), formField("Max vCPU", vcpuIn), formField("Max RAM (MiB)", ramIn)), btnSm("Save Project Limits", async () => {
       qErr.textContent = "";
       try {

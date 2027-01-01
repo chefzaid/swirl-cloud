@@ -1442,39 +1442,30 @@ async function _renderResourceDrawerTab(body, res, tab) {
   }
 }
 
+const _RESOURCE_DRAWER_TABS = [
+  ["overview", "Overview & Actions"], ["metrics", "Live Metrics"], ["yaml", "Manifests (YAML)"],
+  ["tofu", "OpenTofu & CLI"], ["ops", "Operations"], ["audit", "Audit Timeline"],
+];
+
 async function openResourceDrawer(res, tab = "overview") {
   state.selectedResource = res;
   state.drawerTab = tab;
   const root = document.getElementById("drawer-root");
   root.textContent = "";
-
   const body = el("div", { class: "drawer-body" }, divText(t("loading")));
-  const tabsBar = el("div", { class: "drawer-tabs" });
-  const tabs = [
-    ["overview", "Overview & Actions"], ["metrics", "Live Metrics"], ["yaml", "Manifests (YAML)"],
-    ["tofu", "OpenTofu & CLI"], ["ops", "Operations"], ["audit", "Audit Timeline"],
-  ];
-  tabs.forEach(([tid, label]) => {
-    tabsBar.appendChild(el("button", {
-      class: `drawer-tab${tab === tid ? " active" : ""}`, type: "button", text: label,
-      onclick: () => openResourceDrawer(res, tid),
-    }));
-  });
-
+  const tabsBar = el("div", { class: "drawer-tabs" }, _RESOURCE_DRAWER_TABS.map(([tid, label]) => el("button", {
+    class: `drawer-tab${tab === tid ? " active" : ""}`, type: "button", text: label,
+    onclick: () => openResourceDrawer(res, tid),
+  })));
   const closeDrawer = () => { root.textContent = ""; state.selectedResource = null; };
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
     el("div", { class: "drawer-header" },
-      divBox(cellStrong(`${res.name} `),
-        statusPill(res.actual_state),
-        monoDiv(`${res.id} · ${res.kind} · ${res.size} · ${res.region}`, "color:var(--muted)"),
-      ),
+      divBox(cellStrong(`${res.name} `), statusPill(res.actual_state), monoDiv(`${res.id} · ${res.kind} · ${res.size} · ${res.region}`, "color:var(--muted)")),
       btn(t("close"), closeDrawer, "btn btn-ghost btn-sm"),
     ),
-    tabsBar,
-    body,
+    tabsBar, body,
   );
   root.appendChild(el("div", { class: "backdrop", onclick: closeDrawer }, drawer));
-
   try {
     await _renderResourceDrawerTab(body, res, tab);
   } catch (err) {

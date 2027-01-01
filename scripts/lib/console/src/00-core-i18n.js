@@ -455,6 +455,18 @@ function _compareTableRows(a, b, sortCol, sortDir) {
   return ta.localeCompare(tb) * sortDir;
 }
 
+function _buildTableRow(rowObj, onRowClick) {
+  const cells = Array.isArray(rowObj) ? rowObj : rowObj.cells;
+  const raw = Array.isArray(rowObj) ? null : rowObj.raw;
+  return el("tr", {
+    class: onRowClick && raw ? "clickable" : "",
+    onclick: onRowClick && raw ? (ev) => {
+      if (ev.target.closest("button, a, input, select")) return;
+      onRowClick(raw);
+    } : null,
+  }, cells.map((c) => el("td", null, c instanceof Node ? c : document.createTextNode(String(c ?? "")))));
+}
+
 function buildTable(headers, rows, { onRowClick } = {}) {
   const wrap = el("div", { class: "table-wrap" });
   let sortCol = -1;
@@ -479,18 +491,7 @@ function buildTable(headers, rows, { onRowClick } = {}) {
         } : null,
       });
     })));
-    const tbody = el("tbody", null, ordered.map((rowObj) => {
-      const cells = Array.isArray(rowObj) ? rowObj : rowObj.cells;
-      const raw = Array.isArray(rowObj) ? null : rowObj.raw;
-      return el("tr", {
-        class: onRowClick && raw ? "clickable" : "",
-        onclick: onRowClick && raw ? (ev) => {
-          if (ev.target.closest("button, a, input, select")) return;
-          onRowClick(raw);
-        } : null,
-      }, cells.map((c) => el("td", null, c instanceof Node ? c : document.createTextNode(String(c ?? "")))));
-    }));
-    wrap.appendChild(el("table", null, thead, tbody));
+    wrap.appendChild(el("table", null, thead, el("tbody", null, ordered.map((r) => _buildTableRow(r, onRowClick)))));
   };
   renderInner();
   return wrap;
