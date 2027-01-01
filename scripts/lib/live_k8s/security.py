@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_mutable_ns, _require_readable_ns, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp, _require_k8s
 
 _ENV_SECRET_KEY_RE = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
 _ENV_BENIGN_KEY_RE = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
@@ -201,10 +201,9 @@ class SecurityMixin:
             deleted.append(f"{ns}/{rb_name}")
         return {"deleted": deleted, "grantId": grant_id}
 
+    @_require_k8s(summary={}, accounts=[])
     def audit_serviceaccounts(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running Pods for ServiceAccount token exposure (CIS K8s 5.1.5 / 5.1.6: default SA & automountServiceAccountToken)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "accounts": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, accounts=[])
         if err is not None:
@@ -292,10 +291,9 @@ class SecurityMixin:
                 sev = "critical"
         return risks, sev, priv_cnt, host_ns, host_path, root_cnt
 
+    @_require_k8s(summary={}, findings=[])
     def audit_runtime_privileges(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath volumes, and dangerous capabilities."""
-        if not self.available:
-            return {"available": False, "summary": {}, "findings": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, findings=[])
         if err is not None:
@@ -365,10 +363,9 @@ class SecurityMixin:
         }
         return record, store_label
 
+    @_require_k8s(summary={}, mappings=[], byVaultPath=[])
     def map_externalsecrets_to_vault(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Map every ExternalSecret across readable namespaces to its Vault KV remoteRef.key paths (ZERO secret values)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "mappings": [], "byVaultPath": []}
         ns_filter = _require_readable_ns(namespace)
         es_raw, err = self._fetch_externalsecrets_raw(
             namespace=ns_filter, error_key="error", summary={}, mappings=[], byVaultPath=[],
@@ -406,10 +403,9 @@ class SecurityMixin:
             "mappings": mappings[:120],
         })
 
+    @_require_k8s(summary={}, workloads=[], sharedServiceAccounts=[])
     def audit_workload_serviceaccounts(self) -> dict[str, Any]:
         """Audit Deployments, StatefulSets, and DaemonSets for CIS 5.1.5 default ServiceAccount token automount and SA sharing."""
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": [], "sharedServiceAccounts": []}
         rows = []
         sa_usage: dict[tuple[str, str], list[str]] = {}
         default_auto = 0
@@ -497,10 +493,9 @@ class SecurityMixin:
             "namespaces": rows,
         })
 
+    @_require_k8s(summary={}, workloads=[], suspiciousLiterals=[])
     def audit_env_secret_hygiene(self) -> dict[str, Any]:
         """Scan Deployments & StatefulSets for secret-like literal env key names (NEVER reads or returns values)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": [], "suspiciousLiterals": []}
         suspicious = []
         workloads = []
         tot_keys = tot_secret_refs = tot_cm_refs = 0

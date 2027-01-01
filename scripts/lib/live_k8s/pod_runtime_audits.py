@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import MUTABLE_WORKLOAD_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import MUTABLE_WORKLOAD_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _require_readable_ns, _iter_running_pods, _pct, _ok_resp, _require_k8s
 
 
 class PodRuntimeAuditsMixin:
@@ -133,10 +133,9 @@ class PodRuntimeAuditsMixin:
         sec = round(max(0.0, (dt_ready - dt_sched).total_seconds()), 1)
         return None if sec > 3600 else sec
 
+    @_require_k8s(summary={}, slowestPods=[])
     def audit_pod_boot_times(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Compute container cold-start / boot durations (PodScheduled -> Ready seconds) across running pods."""
-        if not self.available:
-            return {"available": False, "summary": {}, "slowestPods": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, slowestPods=[])
         if err is not None:
@@ -215,10 +214,9 @@ class PodRuntimeAuditsMixin:
             "risk": risk,
         }
 
+    @_require_k8s(summary={}, mounts=[], riskFindings=[])
     def audit_pod_volume_mounts(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit every live Pod volume and container volumeMount across readable namespaces."""
-        if not self.available:
-            return {"available": False, "summary": {}, "mounts": [], "riskFindings": []}
         ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         mounts = []

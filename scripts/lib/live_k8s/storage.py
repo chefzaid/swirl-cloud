@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, SNAPSHOTTABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, SNAPSHOTTABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _parse_mem_gib, _require_mutable_ns, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp, _require_k8s
 
 
 class StorageMixin:
@@ -139,9 +139,8 @@ class StorageMixin:
         pvcs.sort(key=lambda x: (x["namespace"], x["name"]))
         return pvcs
 
+    @_require_k8s(volumes=[], snapshots=[], pvcs=[])
     def list_backups_and_snapshots(self) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "volumes": [], "snapshots": [], "pvcs": []}
         return _ok_resp({
             "backupVolumes": self._list_longhorn_backup_volumes(),
             "snapshots": self._list_volume_snapshots(),
@@ -315,10 +314,9 @@ class StorageMixin:
         self._request("DELETE", f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}")
         return {"deleted": True, "namespace": ns, "pvc": pvc}
 
+    @_require_k8s(jobs=[])
     def list_database_restore_jobs(self) -> dict[str, Any]:
         """List Console-managed PostgreSQL/MongoDB sandboxed restore verification Jobs."""
-        if not self.available:
-            return {"available": False, "jobs": []}
         raw = self._request(
             "GET",
             "/apis/batch/v1/namespaces/infra/jobs?labelSelector=swirl-cloud.io%2Fdb-restore-job%3Dtrue",
@@ -578,9 +576,8 @@ class StorageMixin:
         self._request("DELETE", f"{path}?propagationPolicy=Background")
         return {"deleted": True, "namespace": "infra", "name": job_name}
 
+    @_require_k8s(previews=[])
     def list_ephemeral_preview_namespaces(self) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "previews": []}
         raw = self._request("GET", "/api/v1/namespaces?labelSelector=swirl-cloud.io%2Fephemeral-preview%3Dtrue")
         items = []
         for ns in raw.get("items") or []:
@@ -690,10 +687,9 @@ class StorageMixin:
         self._request("DELETE", f"/api/v1/namespaces/{ns}")
         return {"deleted": True, "namespace": ns}
 
+    @_require_k8s(summary={}, volumes=[])
     def audit_backup_freshness(self) -> dict[str, Any]:
         """Join live Longhorn volumes with off-site BackupVolumes & VolumeSnapshots to audit RPO freshness per volume."""
-        if not self.available:
-            return {"available": False, "summary": {}, "volumes": []}
         lh = self.list_longhorn_volumes_health()
         bk = self.list_backups_and_snapshots()
         if not lh.get("available"):

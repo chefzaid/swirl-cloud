@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import cloud_validation
-from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _iter_active_readable_pods, _iter_readable_items, _require_mutable_ns, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
+from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _iter_active_readable_pods, _iter_readable_items, _require_mutable_ns, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp, _require_k8s
 
 
 _LOG_FATAL_RE = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
@@ -211,9 +211,8 @@ class WorkloadsMixin:
         all_jobs.reverse()
         return recent_jobs, all_jobs
 
+    @_require_k8s(reason='in-cluster credentials not mounted', cronJobs=[])
     def list_cronjobs(self, *, namespace: str | None = None) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "in-cluster credentials not mounted", "cronJobs": []}
         ns = _require_readable_ns(namespace)
         if ns:
             cj_raw = self._request("GET", f"/apis/batch/v1/namespaces/{ns}/cronjobs")
@@ -258,9 +257,8 @@ class WorkloadsMixin:
             repo, tag = rest, ("pinned" if digest_pinned else "latest")
         return reg, repo, tag, digest_pinned
 
+    @_require_k8s(reason='in-cluster credentials not mounted', summary={}, images=[])
     def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}
         ns = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns}/pods" if ns else "/api/v1/pods", reason="in-cluster credentials not mounted", summary={}, images=[])
         if err is not None:
@@ -1171,10 +1169,9 @@ class WorkloadsMixin:
         self._request("DELETE", path)
         return {"deleted": True, "kind": kind_key, "namespace": ns, "name": obj_name}
 
+    @_require_k8s(items=[])
     def list_office_hours_cronjobs(self) -> dict[str, Any]:
         """List Console-managed office-hours sleep/wake CronJobs in non-prod namespaces."""
-        if not self.available:
-            return {"available": False, "items": []}
         items: list[dict[str, Any]] = []
         for ns in sorted(SLEEPABLE_NAMESPACES):
             try:
@@ -1752,6 +1749,7 @@ class WorkloadsMixin:
             return "over-provisioned", advice, mem_lim_pct, cpu_lim_pct, save_m, save_c
         return "right-sized", "Balanced request/limit headroom", mem_lim_pct, cpu_lim_pct, 0.0, 0.0
 
+    @_require_k8s(summary={}, containers=[])
     def analyze_pod_rightsizing(
         self,
         *,
@@ -1759,8 +1757,6 @@ class WorkloadsMixin:
         actual_mem_mib_map: dict[tuple[str, str, str], float] | None = None,
     ) -> dict[str, Any]:
         """Compare live Prometheus container CPU/RAM usage against K8s requests & limits to flag OOM-risk, throttling, and over-provisioned containers."""
-        if not self.available:
-            return {"available": False, "summary": {}, "containers": []}
         cpu_m = actual_cpu_map or {}
         mem_m = actual_mem_mib_map or {}
         pods_raw = self._request("GET", "/api/v1/pods")
@@ -1837,10 +1833,9 @@ class WorkloadsMixin:
             "deletedAt": _utc_now_iso(),
         }
 
+    @_require_k8s(summary={}, items=[])
     def list_container_restarts(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit live container restarts, OOMKills (exit 137), CrashLoopBackOff, and waiting anomalies across readable namespaces."""
-        if not self.available:
-            return {"available": False, "summary": {}, "items": []}
         ns_clean = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns_clean}/pods" if ns_clean else "/api/v1/pods", reason="", summary={}, items=[])
         if err is not None:
@@ -2033,6 +2028,7 @@ class WorkloadsMixin:
             "sourceChanged": src_changed,
         }
 
+    @_require_k8s(containers=[], diff=None)
     def inspect_deployment_env_keys(
         self,
         namespace: str,
@@ -2041,8 +2037,6 @@ class WorkloadsMixin:
         compare_namespace: str | None = None,
     ) -> dict[str, Any]:
         """Inspect Deployment env key names and ConfigMap/SecretRef sources (ZERO secret or literal values)."""
-        if not self.available:
-            return {"available": False, "containers": [], "diff": None}
         dep = _valid_name(deployment, "deployment")
         ns = _require_readable_ns(namespace, required=True)
 

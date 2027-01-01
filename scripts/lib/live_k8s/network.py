@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _utc_now_iso, _pct, _ok_resp, _require_k8s
 
 
 def _matches_label_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
@@ -46,9 +46,8 @@ def _index_network_policies_by_namespace(
 class NetworkMixin:
     """Ingress, Service, NetworkPolicy, TLS, DNS, and routing audits."""
 
+    @_require_k8s(reason='in-cluster credentials not mounted', ingresses=[], certificates=[])
     def list_ingresses_and_certs(self) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "in-cluster credentials not mounted", "ingresses": [], "certificates": []}
         ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
         ingresses = []
         for i_ns, ing in _iter_readable_items(ing_raw):
@@ -103,9 +102,8 @@ class NetworkMixin:
         certs.sort(key=lambda x: (x["namespace"], x["name"]))
         return {"available": True, "ingresses": ingresses, "certificates": certs}
 
+    @_require_k8s(reason='in-cluster credentials not mounted', policies=[], namespaceSummary=[])
     def list_network_policies(self, *, namespace: str | None = None) -> dict[str, Any]:
-        if not self.available:
-            return {"available": False, "reason": "in-cluster credentials not mounted", "policies": [], "namespaceSummary": []}
         ns = _require_readable_ns(namespace)
         if ns:
             raw = self._request("GET", f"/apis/networking.k8s.io/v1/namespaces/{ns}/networkpolicies")
@@ -222,10 +220,9 @@ class NetworkMixin:
             "unprotectedPods": unprotected[:40],
         })
 
+    @_require_k8s(reason='in-cluster ServiceAccount token not mounted', count=0, unhealthyCount=0, services=[])
     def list_services(self, *, namespace: str | None = None) -> dict[str, Any]:
         """List live Kubernetes Services joined with live ready/not-ready Endpoints across readable namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "count": 0, "unhealthyCount": 0, "services": []}
         ns_clean = _require_readable_ns(namespace)
         namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
 
@@ -280,10 +277,9 @@ class NetworkMixin:
             "services": services,
         })
 
+    @_require_k8s(summary={}, routes=[])
     def audit_routing_posture(self) -> dict[str, Any]:
         """Audit every Kubernetes Ingress route for TLS enablement, backing Service existence, and Ready Endpoints."""
-        if not self.available:
-            return {"available": False, "summary": {}, "routes": []}
         rt = self.list_ingresses_and_certs()
         svcs = self.list_services()
         if not rt.get("available"):
@@ -346,10 +342,9 @@ class NetworkMixin:
             "routes": rows[:150],
         })
 
+    @_require_k8s(summary={}, conflicts=[], certificates=[])
     def audit_tls_and_host_conflicts(self) -> dict[str, Any]:
         """Detect duplicate Ingress (host, path) collisions and cert-manager Certificate readiness gaps."""
-        if not self.available:
-            return {"available": False, "summary": {}, "conflicts": [], "certificates": []}
         rt = self.list_ingresses_and_certs()
         if not rt.get("available"):
             return {"available": False, "summary": {}, "conflicts": [], "certificates": []}
@@ -447,10 +442,9 @@ class NetworkMixin:
             "emptyServices": empty_svcs[:60],
         })
 
+    @_require_k8s(summary={}, exposedServices=[], services=[])
     def audit_service_exposure(self) -> dict[str, Any]:
         """Audit Kubernetes Services for unintended NodePort, LoadBalancer, or externalIPs exposure outside ingress edge."""
-        if not self.available:
-            return {"available": False, "summary": {}, "exposedServices": [], "services": []}
         rows = []
         exposed = []
         by_type: dict[str, int] = {}
@@ -532,10 +526,9 @@ class NetworkMixin:
             "certificates": certs_fb[:80],
         }
 
+    @_require_k8s(summary={}, issuers=[], certificates=[])
     def audit_certificate_issuers(self) -> dict[str, Any]:
         """Group cert-manager Certificates by ClusterIssuer/Issuer (with Ingress TLS Secret fallback when cert-manager CRDs are absent)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "issuers": [], "certificates": []}
         try:
             raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
         except LiveK8sError:

@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp, _require_k8s
 
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
 _PULLED_IMAGE_RE = re.compile(r'image "([^"]+)"')
@@ -70,13 +70,12 @@ class WorkloadAuditsMixin:
                 for item in (self._safe_list_raw(path).get("items") or []):
                     yield ns_name, kind, item
 
+    @_require_k8s(reason='in-cluster ServiceAccount token not mounted', summary={}, workloads=[])
     def audit_workload_hardening(self, namespace: str | None = None) -> dict[str, Any]:
         """Inspect live Deployments, StatefulSets, and DaemonSets against PSS-Restricted & resource-limit controls.
 
         Pure read-only metadata/PodSpec inspection — never reads Secret objects or container env values.
         """
-        if not self.available:
-            return {"available": False, "reason": "in-cluster ServiceAccount token not mounted", "summary": {}, "workloads": []}
         ns_clean = _require_readable_ns(namespace)
         namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
 
@@ -151,12 +150,11 @@ class WorkloadAuditsMixin:
             "issues": issues,
         }, counts
 
+    @_require_k8s(summary={}, workloads=[])
     def audit_workload_hygiene(self, namespace: str | None = None) -> dict[str, Any]:
         """Audit live Deployments, StatefulSets, and DaemonSets for SRE production-readiness hygiene:
         livenessProbe, readinessProbe, CPU/Memory requests & limits, and non-:latest / digest-pinned images.
         """
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": []}
         ns_clean = _require_readable_ns(namespace)
         namespaces = [ns_clean] if ns_clean else sorted(READABLE_NAMESPACES)
 
@@ -237,10 +235,9 @@ class WorkloadAuditsMixin:
             "hint": hint,
         }
 
+    @_require_k8s(summary={}, byCategory={}, pods=[])
     def audit_stuck_pods(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods."""
-        if not self.available:
-            return {"available": False, "summary": {}, "byCategory": {}, "pods": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, byCategory={}, pods=[])
         if err is not None:
@@ -318,10 +315,9 @@ class WorkloadAuditsMixin:
         }
         return record, not has_readiness, not has_liveness, not has_prestop, is_single_prod
 
+    @_require_k8s(summary={}, workloads=[])
     def audit_workload_probes(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica prod risk."""
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": []}
         ns_filter = _require_readable_ns(namespace)
         rows: list[dict[str, Any]] = []
         miss_readiness = miss_liveness = miss_prestop = single_prod = 0
@@ -373,10 +369,9 @@ class WorkloadAuditsMixin:
             }
         return pp, reg, is_sovereign, has_digest, violation
 
+    @_require_k8s(summary={}, violations=[], registries=[])
     def audit_image_policy(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running container images for mutable tags (:latest/:main), digest pinning, pullPolicy, and sovereign registry usage."""
-        if not self.available:
-            return {"available": False, "summary": {}, "violations": [], "registries": []}
         ns_filter = _require_readable_ns(namespace)
         raw, err = self._fetch_k8s_raw("/api/v1/pods", reason="", summary={}, violations=[], registries=[])
         if err is not None:
@@ -463,10 +458,9 @@ class WorkloadAuditsMixin:
             "reason": stalled_reason,
         }
 
+    @_require_k8s(summary={}, workloads=[])
     def audit_rollouts_health(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit Deployment, StatefulSet, and DaemonSet rollout health (stalled, partial availability, observedGeneration lag, scaled-to-zero)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": []}
         ns_filter = _require_readable_ns(namespace)
         rows: list[dict[str, Any]] = []
         counts = {"healthy": 0, "stalled": 0, "progressing": 0, "scaled-to-zero": 0}
@@ -539,10 +533,9 @@ class WorkloadAuditsMixin:
             "cronJobs": rows,
         })
 
+    @_require_k8s(summary={}, registries=[])
     def audit_image_registries(self) -> dict[str, Any]:
         """Group running container images by upstream registry host with digest-pinning % and sovereign vs external pull ratio."""
-        if not self.available:
-            return {"available": False, "summary": {}, "registries": []}
         imgs = self.list_running_images()
         if not imgs.get("available"):
             return {"available": False, "summary": {}, "registries": []}
@@ -585,10 +578,9 @@ class WorkloadAuditsMixin:
             "registries": rows,
         })
 
+    @_require_k8s(summary={}, unreadyPods=[])
     def audit_unready_pods(self, *, namespace: str | None = None) -> dict[str, Any]:
         """List all non-Completed Pods across readable namespaces whose Ready condition is False or have unready containers."""
-        if not self.available:
-            return {"available": False, "summary": {}, "unreadyPods": []}
         ns_filter = _require_readable_ns(namespace)
         raw = self._request("GET", f"/api/v1/namespaces/{ns_filter}/pods" if ns_filter else "/api/v1/pods")
         unready = []
@@ -789,10 +781,9 @@ class WorkloadAuditsMixin:
             "cronjobs": rows,
         })
 
+    @_require_k8s(summary={}, workloads=[])
     def audit_workload_stability(self) -> dict[str, Any]:
         """Rank Deployments, StatefulSets, and DaemonSets by live stability score (0-100) using replica readiness and pod restarts."""
-        if not self.available:
-            return {"available": False, "summary": {}, "workloads": []}
         wl = self.list_workloads()
         pods = wl.get("pods") or []
         # Map (ns, workload_prefix) -> restarts across pods
@@ -888,10 +879,9 @@ class WorkloadAuditsMixin:
             "initContainers": rows[:80],
         })
 
+    @_require_k8s(summary={}, unmanaged=[])
     def audit_argocd_unmanaged_workloads(self) -> dict[str, Any]:
         """Detect Deployments, StatefulSets, and DaemonSets lacking Argo CD tracking annotations (Shadow-IT / drift detector)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "unmanaged": []}
         unmanaged = []
         tot = managed = 0
         for kind_lbl, ns, item in self._iter_apps_workloads(include_daemonsets=True):
@@ -921,10 +911,9 @@ class WorkloadAuditsMixin:
             "unmanaged": unmanaged[:80],
         })
 
+    @_require_k8s(summary={}, images=[])
     def audit_image_tags(self) -> dict[str, Any]:
         """Classify running container image tags into digest-pinned, semver-tagged, commit/date-tagged, or mutable floating tags."""
-        if not self.available:
-            return {"available": False, "summary": {}, "images": []}
         imgs = self.list_running_images()
         if not imgs.get("available"):
             return {"available": False, "summary": {}, "images": []}
@@ -1000,10 +989,9 @@ class WorkloadAuditsMixin:
             "ports": all_ports[:120],
         })
 
+    @_require_k8s(summary={}, missingLabels=[])
     def audit_workload_labels(self) -> dict[str, Any]:
         """Audit Deployments, StatefulSets, and DaemonSets for standard ownership/app identification labels."""
-        if not self.available:
-            return {"available": False, "summary": {}, "missingLabels": []}
         missing = []
         tot = labeled = part_of = 0
         for kind_lbl, ns, item in self._iter_apps_workloads(include_daemonsets=True):
