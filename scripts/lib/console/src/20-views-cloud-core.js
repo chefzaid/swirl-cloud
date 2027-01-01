@@ -298,6 +298,22 @@ function _renderOverviewLiveTrendsCard(container) {
   loadTrends(state.trendWindow);
 }
 
+function _buildTopConsumerRow(r, idx, maxVal, m) {
+  const val = Number(r[m.field] || 0);
+  const pct = Math.min(100, Math.round((val / maxVal) * 100));
+  const podRef = { namespace: r.namespace, name: r.pod };
+  return [
+    el("span", { class: "mono", style: "color:var(--muted)", text: String(idx + 1) }),
+    cellPillMono(r.namespace), cellMono(r.pod, true),
+    el("div", { style: "min-width:160px" },
+      el("div", { class: "mono", style: "font-size:12px;margin-bottom:3px", text: `${val} ${m.unit}` }),
+      el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
+        el("div", { style: `height:100%;width:${pct}%;background:${m.color}` })),
+    ),
+    pageActions(btnSm("Inspect + Charts", () => openLivePodDetailModal(podRef)), btnSm("Logs", () => openLivePodLogsModal(podRef))),
+  ];
+}
+
 function _renderOverviewTopConsumersCard(container) {
   const topCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   container.appendChild(topCard);
@@ -310,38 +326,17 @@ function _renderOverviewTopConsumersCard(container) {
       { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
     ];
     let activeMode = "topCpu";
-    const tabsEl = el("div", { class: "filter-pills" });
-    const bodyEl = el("div");
+    const [tabsEl, bodyEl] = [el("div", { class: "filter-pills" }), el("div")];
     function paintTop() {
       const m = modes.find((x) => x.id === activeMode) || modes[0];
       tabsEl.textContent = "";
       for (const opt of modes) {
-        tabsEl.appendChild(el("button", {
-          class: `filter-pill${activeMode === opt.id ? " active" : ""}`, type: "button",
-          text: `${opt.label} (${(topData[opt.id] || []).length})`,
-          onclick: () => { activeMode = opt.id; paintTop(); },
-        }));
+        tabsEl.appendChild(el("button", { class: `filter-pill${activeMode === opt.id ? " active" : ""}`, type: "button", text: `${opt.label} (${(topData[opt.id] || []).length})`, onclick: () => { activeMode = opt.id; paintTop(); } }));
       }
       const rows = topData[m.id] || [];
       const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0)));
       bodyEl.textContent = "";
-      if (!rows.length) { bodyEl.appendChild(cardSub(`No pods reported for ${m.label}.`)); return; }
-      bodyEl.appendChild(buildTable(["#", "Namespace", "Pod", m.label, "Actions"], rows.map((r, idx) => {
-        const val = Number(r[m.field] || 0);
-        const pct = Math.min(100, Math.round((val / maxVal) * 100));
-        const podRef = { namespace: r.namespace, name: r.pod };
-        return [
-          el("span", { class: "mono", style: "color:var(--muted)", text: String(idx + 1) }),
-          cellPillMono(r.namespace),
-          cellMono(r.pod, true),
-          el("div", { style: "min-width:160px" },
-            el("div", { class: "mono", style: "font-size:12px;margin-bottom:3px", text: `${val} ${m.unit}` }),
-            el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
-              el("div", { style: `height:100%;width:${pct}%;background:${m.color}` })),
-          ),
-          pageActions(btnSm("Inspect + Charts", () => openLivePodDetailModal(podRef)), btnSm("Logs", () => openLivePodLogsModal(podRef))),
-        ];
-      })));
+      bodyEl.appendChild(rows.length ? buildTable(["#", "Namespace", "Pod", m.label, "Actions"], rows.map((r, idx) => _buildTopConsumerRow(r, idx, maxVal, m))) : cardSub(`No pods reported for ${m.label}.`));
     }
     paintTop();
     topCard.style.display = "";
@@ -439,6 +434,17 @@ function _renderOverviewQuotasAndLaunchers(container) {
   _renderOverviewResourceAndActivityRow(container);
 }
 
+function _drawOverviewSparkline(series, stroke) {
+  const pts = (series && series.length >= 2) ? series : [0, 0];
+  const [w, h] = [160, 34];
+  const minV = Math.min(...pts, 0);
+  const span = (Math.max(...pts, 100) - minV) || 1;
+  const coords = pts.map((v, i) => `${((i / (pts.length - 1)) * w).toFixed(1)},${(h - ((v - minV) / span) * (h - 6) - 3).toFixed(1)}`).join(" ");
+  const s = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, width: w, height: h, style: "display:block;margin-top:6px" });
+  s.appendChild(svgEl("polyline", { fill: "none", stroke, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", points: coords }));
+  return s;
+}
+
 function _renderOverviewChecklistAndObs(container) {
   const steps = [
     { done: state.resources.some((r) => r.kind === "network"), label: "Create an isolated Private VPC (Kube-OVN)", action: "Launch VPC", run: () => openCreateView("network") },
@@ -458,20 +464,8 @@ function _renderOverviewChecklistAndObs(container) {
       ),
     )),
   ));
-
   const obsSlot = el("div");
   container.appendChild(obsSlot);
-  const drawSpark = (series, stroke) => {
-    const pts = (series && series.length >= 2) ? series : [0, 0];
-    const w = 160; const h = 34;
-    const minV = Math.min(...pts, 0);
-    const maxV = Math.max(...pts, 100);
-    const span = (maxV - minV) || 1;
-    const coords = pts.map((v, i) => `${((i / (pts.length - 1)) * w).toFixed(1)},${(h - ((v - minV) / span) * (h - 6) - 3).toFixed(1)}`).join(" ");
-    const s = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, width: w, height: h, style: "display:block;margin-top:6px" });
-    s.appendChild(svgEl("polyline", { fill: "none", stroke, "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", points: coords }));
-    return s;
-  };
   apiGet("/observability/cluster").then((obs) => {
     if (!obs || !obs.available) return;
     const alerts = obs.firing_alerts || [];
@@ -479,8 +473,8 @@ function _renderOverviewChecklistAndObs(container) {
     obsSlot.appendChild(cardBox(
       cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, cellPill(`${obs.targets_up} targets up · ${obs.targets_down} down`, obs.targets_down ? "err" : "ok")),
       kpiGridStyled("margin-bottom:0",
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), drawSpark(obs.cpu_series, "#b9a1de")),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), drawSpark(obs.memory_series, "#e8650f")),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster CPU Load" }), el("div", { class: "kpi-value", text: obs.cpu_pct !== null ? `${obs.cpu_pct}%` : "—" }), _drawOverviewSparkline(obs.cpu_series, "#b9a1de")),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Cluster Memory Used" }), el("div", { class: "kpi-value", text: obs.memory_pct !== null ? `${obs.memory_pct}%` : "—" }), _drawOverviewSparkline(obs.memory_series, "#e8650f")),
         kpiCard("Firing Prometheus Alerts", String(alerts.length), alerts.length ? alerts.slice(0, 2).map((a) => a.name).join(", ") : "All alerts clear"),
       ),
       argoApps.length ? el("div", { style: "margin-top:14px;padding-top:12px;border-top:1px solid var(--border)" },
@@ -1803,50 +1797,42 @@ function _buildFinopsRightsizingAuditButtons() {
   ];
 }
 
+function _buildFinopsRightsizingTable(rows) {
+  const statusTone = (st) => st === "right-sized" ? "ok" : (st === "oom-risk" ? "err" : (st === "over-provisioned" ? "info" : "warn"));
+  return rows.length ? buildTable(["Namespace", "Pod / Container", "Status", "RAM (Act / Req / Lim)", "CPU (Act / Req / Lim)", "Advice"], rows.map((x) => [
+    cellPill(x.namespace, "muted"), cellMono(`${x.pod} (${x.container})`, true), cellPill(x.status, statusTone(x.status)),
+    cellMonoMd(`${x.actualMemoryMiB ?? "—"} / ${x.reqMemoryMiB} / ${x.limMemoryMiB} MiB${x.memLimitPct != null ? ` (${x.memLimitPct}%)` : ""}`),
+    cellMonoMd(`${x.actualCpuMillicores ?? "—"} / ${x.reqCpuMillicores} / ${x.limCpuMillicores}m`),
+    el("span", { style: "font-size:12px", text: x.advice }),
+  ])) : callout("No containers match the selected filter.", "ok");
+}
+
 async function _renderFinopsRightsizing(container) {
   const rSlot = el("div", { class: "card", text: t("loading") });
   container.appendChild(rSlot);
   try {
     const rs = await apiGet("/v1/live/finops/rightsizing");
     rSlot.textContent = "";
-    if (!rs || !rs.available) {
-      rSlot.appendChild(callout("Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics."));
-      return;
-    }
+    if (!rs || !rs.available) { rSlot.appendChild(callout("Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics.")); return; }
     const sm = rs.summary || {};
     const list = rs.containers || [];
     const stSel = el("select", { style: "max-width:190px" },
-      optEl("", `All containers (${list.length})`),
-      optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`),
-      optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`),
-      optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`),
-      optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`),
-      optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`),
+      optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`),
+      optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`),
+      optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`),
     );
-    const nsSet = Array.from(new Set(list.map((x) => x.namespace))).sort();
-    const nsSel = el("select", { style: "max-width:160px" }, optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n)));
+    const nsSel = el("select", { style: "max-width:160px" }, optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n)));
     const tblSlot = el("div");
-    const statusCls = (st) => st === "right-sized" ? "pill-ok" : (st === "oom-risk" ? "pill-err" : (st === "over-provisioned" ? "pill-info" : "pill-warn"));
     function paintRs() {
-      const sf = stSel.value;
-      const nf = nsSel.value;
-      const rows = list.filter((x) => (!sf || x.status === sf) && (!nf || x.namespace === nf));
+      const [sf, nf] = [stSel.value, nsSel.value];
       tblSlot.textContent = "";
-      tblSlot.appendChild(rows.length ? buildTable(["Namespace", "Pod / Container", "Status", "RAM (Act / Req / Lim)", "CPU (Act / Req / Lim)", "Advice"], rows.map((x) => [
-        cellPill(x.namespace, "muted"),
-        cellMono(`${x.pod} (${x.container})`, true),
-        el("span", { class: `pill ${statusCls(x.status)}`, text: x.status }),
-        cellMonoMd(`${x.actualMemoryMiB ?? "—"} / ${x.reqMemoryMiB} / ${x.limMemoryMiB} MiB${x.memLimitPct != null ? ` (${x.memLimitPct}%)` : ""}`),
-        cellMonoMd(`${x.actualCpuMillicores ?? "—"} / ${x.reqCpuMillicores} / ${x.limCpuMillicores}m`),
-        el("span", { style: "font-size:12px", text: x.advice }),
-      ])) : callout("No containers match the selected filter.", "ok"));
+      tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!sf || x.status === sf) && (!nf || x.namespace === nf))));
     }
     stSel.addEventListener("change", paintRs);
     nsSel.addEventListener("change", paintRs);
     paintRs();
     rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(
-      ..._buildFinopsRightsizingAuditButtons(),
-      stSel, nsSel,
+      ..._buildFinopsRightsizingAuditButtons(), stSel, nsSel,
       btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))),
     )));
     rSlot.appendChild(kpiRow(
