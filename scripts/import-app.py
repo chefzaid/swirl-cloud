@@ -134,6 +134,16 @@ def detect_source(src_dir):
     )
 
 
+def _parse_procfile_web(root: Path) -> str | None:
+    procfile = root / "Procfile"
+    if not procfile.exists():
+        return None
+    for line in procfile.read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("web:"):
+            return line.split(":", 1)[1].strip()
+    return None
+
+
 def parse_heroku(src_dir):
     root = Path(src_dir)
     manifest = {}
@@ -142,11 +152,7 @@ def parse_heroku(src_dir):
             manifest = json.loads((root / fname).read_text(encoding="utf-8"))
             break
     name = _slugify(manifest.get("name") or root.name)
-    proc_web = None
-    if (root / "Procfile").exists():
-        for line in (root / "Procfile").read_text(encoding="utf-8").splitlines():
-            if line.strip().startswith("web:"):
-                proc_web = line.split(":", 1)[1].strip()
+    proc_web = _parse_procfile_web(root)
     mapped_data, unmapped = [], []
     for item in manifest.get("addons") or []:
         plan = item.get("plan") if isinstance(item, dict) else str(item)

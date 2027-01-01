@@ -310,6 +310,18 @@ def secret_values(values):
 REDACT = []
 
 
+def _cleanup_logged_process(process):
+    if process.stdout is not None:
+        process.stdout.close()
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
 def run_logged(title, command, env=None, stdin_data=None):
     """Run a command on the terminal; its output is also saved to a private log.
 
@@ -338,21 +350,11 @@ def run_logged(title, command, env=None, stdin_data=None):
                 sys.stdout.buffer.write(chunk)
                 sys.stdout.flush()
                 log.write(redactor.feed(ANSI.sub("", chunk.decode(errors="replace"))).encode())
-                # Keep the log current: it can be followed during a long run, and the
-                # last lines (usually the error) survive if the hub itself is killed.
                 log.flush()
             log.write(redactor.feed("", final=True).encode())
             code = process.wait()
         finally:
-            if process.stdout is not None:
-                process.stdout.close()
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+            _cleanup_logged_process(process)
     record = {"title": title, "code": code, "log": str(log_path), "finished": f"{datetime.now():%Y-%m-%d %H:%M}"}
     last_run = STATE / "last-run.json"
     if not last_run.is_symlink():

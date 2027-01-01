@@ -172,8 +172,7 @@ def _is_node_ready(node):
                for c in node.get("status", {}).get("conditions", []))
 
 
-def drill_node_loss(args):
-    """Cordon and drain a non-control-plane worker on a disposable cluster, then uncordon."""
+def _select_worker_node_for_drain(args) -> str:
     nodes = kubectl_json("get", "nodes")["items"]
     if len(nodes) < 2:
         raise SystemExit("Refusing node-loss: cluster has fewer than 2 nodes; node-loss requires a multi-node disposable cluster.")
@@ -184,11 +183,15 @@ def drill_node_loss(args):
             raise SystemExit(f"Refusing node-loss: node {args.node!r} not found.")
         if _is_control_plane(match[0]):
             raise SystemExit(f"Refusing node-loss: {args.node} is a control-plane node; only worker nodes may be drained.")
-        target = match[0]["metadata"]["name"]
-    else:
-        if not workers:
-            raise SystemExit("Refusing node-loss: no Ready non-control-plane worker node found.")
-        target = min(n["metadata"]["name"] for n in workers)
+        return match[0]["metadata"]["name"]
+    if not workers:
+        raise SystemExit("Refusing node-loss: no Ready non-control-plane worker node found.")
+    return min(n["metadata"]["name"] for n in workers)
+
+
+def drill_node_loss(args):
+    """Cordon and drain a non-control-plane worker on a disposable cluster, then uncordon."""
+    target = _select_worker_node_for_drain(args)
     deployments = [d["metadata"]["name"] for d in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
     if args.plan:
         print(f"[PLAN] Would cordon & drain worker node {target}, verify {len(deployments)} deployment(s) in "
@@ -330,6 +333,19 @@ def _run_game_day_scenario(args):
     return drill_storage_degradation(args)
 
 
+def _finalize_game_day(args, hosts, samples, results, started) -> int:
+    availability = sum(samples) / len(samples) if samples else None
+    summary = {"@timestamp": started.isoformat(), "kind": "game_day", "namespace": args.namespace, "scenario": args.scenario,
+               "endpoints": hosts, "endpoint_availability": availability, "results": results,
+               "passed": all(r["outcome"] != "not recovered" for r in results)}
+    print(f"\nEndpoint availability during the drill: "
+          f"{'n/a' if availability is None else f'{availability:.1%}'} over {len(samples)} probes of {', '.join(hosts) or 'no endpoint'}")
+    print("Drill passed." if summary["passed"] else "Drill FAILED: a target did not recover in time.")
+    if args.record:
+        record_drill(args, summary, started)
+    return 0 if summary["passed"] else 1
+
+
 def main():
     args = _build_game_day_parser().parse_args()
     refuse_production(args)
@@ -358,16 +374,7 @@ def main():
     if args.plan:
         print(f"Plan ready for scenario={args.scenario} in {args.namespace} (endpoints: {', '.join(hosts) or 'none'}). No changes made.")
         return 0
-    availability = sum(samples) / len(samples) if samples else None
-    summary = {"@timestamp": started.isoformat(), "kind": "game_day", "namespace": args.namespace, "scenario": args.scenario,
-               "endpoints": hosts, "endpoint_availability": availability, "results": results,
-               "passed": all(r["outcome"] != "not recovered" for r in results)}
-    print(f"\nEndpoint availability during the drill: "
-          f"{'n/a' if availability is None else f'{availability:.1%}'} over {len(samples)} probes of {', '.join(hosts) or 'no endpoint'}")
-    print("Drill passed." if summary["passed"] else "Drill FAILED: a target did not recover in time.")
-    if args.record:
-        record_drill(args, summary, started)
-    return 0 if summary["passed"] else 1
+    return _finalize_game_day(args, hosts, samples, results, started)
 
 
 if __name__ == "__main__":

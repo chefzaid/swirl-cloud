@@ -351,6 +351,27 @@ def _query_live_prom_metric(kctl, expr):
         return None
 
 
+def _collect_live_identity_and_duties(_kctl) -> dict:
+    meta = {}
+    rc_id, out_id = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
+    if rc_id == 0 and out_id.strip():
+        data = json.loads(out_id).get("data") or {}
+        if data.get("ORGANIZATION_NAME"):
+            meta["organizationName"] = str(data["ORGANIZATION_NAME"]).strip()
+        if data.get("PLATFORM_DOMAIN"):
+            dom = str(data["PLATFORM_DOMAIN"]).strip().lower()
+            if DOMAIN_RE.fullmatch(dom):
+                meta["trustDomain"] = f"trust.{dom}"
+                meta["assuranceContactEmail"] = f"security@{dom}"
+    rc_du, out_du = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
+    if rc_du == 0 and out_du.strip():
+        completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
+        rd = (completions.get("restore-drill") or {}).get("done")
+        if rd:
+            meta["lastRestoreDrill"] = str(rd)[:10]
+    return meta
+
+
 def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
     """Collect strictly non-sensitive public Trust Page aggregates from the live cluster.
 
@@ -365,25 +386,7 @@ def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
 
     _kctl = kubectl_runner or _default_kubectl
     _prom = prom_query or (lambda expr: _query_live_prom_metric(_kctl, expr))
-    meta = {}
-
-    rc_id, out_id = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
-    if rc_id == 0 and out_id.strip():
-        data = json.loads(out_id).get("data") or {}
-        if data.get("ORGANIZATION_NAME"):
-            meta["organizationName"] = str(data["ORGANIZATION_NAME"]).strip()
-        if data.get("PLATFORM_DOMAIN"):
-            dom = str(data["PLATFORM_DOMAIN"]).strip().lower()
-            if DOMAIN_RE.fullmatch(dom):
-                meta["trustDomain"] = f"trust.{dom}"
-                meta["assuranceContactEmail"] = f"security@{dom}"
-
-    rc_du, out_du = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
-    if rc_du == 0 and out_du.strip():
-        completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
-        rd = (completions.get("restore-drill") or {}).get("done")
-        if rd:
-            meta["lastRestoreDrill"] = str(rd)[:10]
+    meta = _collect_live_identity_and_duties(_kctl)
 
     if "lastRestoreDrill" not in meta:
         ts_restore = _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")

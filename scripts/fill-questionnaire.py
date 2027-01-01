@@ -66,6 +66,24 @@ def load_form(form_path):
     return data
 
 
+def _collect_question_control_statuses(q_controls, controls, evidence_map, default_date):
+    per_ctrl, missing_or_failing, dates = [], [], []
+    for cid in q_controls:
+        c = controls[cid]
+        ev = evidence_map.get(cid)
+        if ev is not None:
+            status = str(ev.get("status", "no_evidence"))
+            ev_date = str(ev.get("date") or default_date)
+        else:
+            status = "passing" if c.get("checks") else "manual"
+            ev_date = default_date
+        dates.append(ev_date)
+        per_ctrl.append({"control": cid, "title": c["title"], "status": status, "date": ev_date})
+        if status not in ("passing", "attested"):
+            missing_or_failing.append(cid)
+    return per_ctrl, missing_or_failing, dates
+
+
 def _evaluate_questionnaire_item(q, controls, evidence_map, default_date):
     q_controls = list(q.get("controls") or [])
     if not q_controls:
@@ -74,24 +92,7 @@ def _evaluate_questionnaire_item(q, controls, evidence_map, default_date):
         if cid not in controls:
             raise QuestionnaireError(f"Question {q.get('id')!r} references unknown control {cid!r}")
 
-    per_ctrl = []
-    missing_or_failing = []
-    dates = []
-    for cid in q_controls:
-        c = controls[cid]
-        ev = evidence_map.get(cid)
-        if ev is not None:
-            status = str(ev.get("status", "no_evidence"))
-            ev_date = str(ev.get("date") or default_date)
-        else:
-            # Offline catalog baseline: automated checks count as configured, manual as attestation_needed.
-            status = "passing" if c.get("checks") else "manual"
-            ev_date = default_date
-        dates.append(ev_date)
-        per_ctrl.append({"control": cid, "title": c["title"], "status": status, "date": ev_date})
-        if status not in ("passing", "attested"):
-            missing_or_failing.append(cid)
-
+    per_ctrl, missing_or_failing, dates = _collect_question_control_statuses(q_controls, controls, evidence_map, default_date)
     if not missing_or_failing:
         verdict = "Yes"
     elif len(missing_or_failing) < len(q_controls):
