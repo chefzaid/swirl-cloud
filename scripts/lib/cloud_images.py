@@ -77,12 +77,7 @@ def load_and_validate_images(path=DEFAULT_VM_IMAGES_PATH):
     return images
 
 
-def register_custom_image(plane, *, org_id, project_id, name, image_format, arch, sha256,
-                          source_uri, share_with_org=False, actor="developer", role="developer",
-                          allowed_actions=None, now=None):
-    """Register a checksum-verified project or org-shared custom VM image (qcow2/raw)."""
-    ensure_vm_image_schema(plane)
-    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions, now=now)
+def _validate_custom_image_inputs(image_format, arch, sha256, source_uri, share_with_org) -> str:
     if not isinstance(share_with_org, bool):
         raise VmImageError("share_with_org must be a boolean")
     if image_format not in ("qcow2", "raw"):
@@ -101,6 +96,16 @@ def register_custom_image(plane, *, org_id, project_id, name, image_format, arch
         cv.validate_https_url_no_ssrf(clean_uri, label="source_uri", error_cls=VmImageError)
     else:
         raise VmImageError("source_uri must use 's3://' or external 'https://'")
+    return clean_uri
+
+
+def register_custom_image(plane, *, org_id, project_id, name, image_format, arch, sha256,
+                          source_uri, share_with_org=False, actor="developer", role="developer",
+                          allowed_actions=None, now=None):
+    """Register a checksum-verified project or org-shared custom VM image (qcow2/raw)."""
+    ensure_vm_image_schema(plane)
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions, now=now)
+    clean_uri = _validate_custom_image_inputs(image_format, arch, sha256, source_uri, share_with_org)
 
     img_id = cp.new_id("img")
     ts = cp.iso(now)

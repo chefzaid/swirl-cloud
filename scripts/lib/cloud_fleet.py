@@ -139,6 +139,27 @@ def _parse_float_field(payload: dict, key: str, default: float) -> float:
     return val
 
 
+def _validate_heartbeat_metrics(payload: dict) -> tuple:
+    node_count = _parse_int_field(payload, "node_count", 1)
+    if node_count < 1:
+        raise FleetError("node_count must be >= 1")
+    ratio = _parse_float_field(payload, "compliance_pass_ratio", 0.0)
+    if not (0.0 <= ratio <= 1.0):
+        raise FleetError("compliance_pass_ratio must be between 0.0 and 1.0")
+    active_alerts = _parse_int_field(payload, "active_alerts", 0)
+    eol_warnings = _parse_int_field(payload, "eol_warnings", 0)
+    if active_alerts < 0 or eol_warnings < 0:
+        raise FleetError("active_alerts and eol_warnings must be non-negative")
+    last_backup_at = str(payload.get("last_backup_at", ""))
+    last_restore_drill_at = str(payload.get("last_restore_drill_at", ""))
+    _parse_iso(last_backup_at)
+    _parse_iso(last_restore_drill_at)
+    metadata = payload.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        raise FleetError("metadata must be an object")
+    return node_count, ratio, active_alerts, eol_warnings, last_backup_at, last_restore_drill_at, metadata
+
+
 def _validate_heartbeat_payload(payload: dict) -> tuple:
     if not isinstance(payload, dict):
         raise FleetError("Heartbeat payload must be a JSON object")
@@ -168,27 +189,7 @@ def _validate_heartbeat_payload(payload: dict) -> tuple:
     if not COUNTRY_RE.fullmatch(country_code):
         raise FleetError(f"Invalid ISO-3166 country_code {country_code!r}")
 
-    node_count = _parse_int_field(payload, "node_count", 1)
-    if node_count < 1:
-        raise FleetError("node_count must be >= 1")
-
-    ratio = _parse_float_field(payload, "compliance_pass_ratio", 0.0)
-    if not (0.0 <= ratio <= 1.0):
-        raise FleetError("compliance_pass_ratio must be between 0.0 and 1.0")
-
-    active_alerts = _parse_int_field(payload, "active_alerts", 0)
-    eol_warnings = _parse_int_field(payload, "eol_warnings", 0)
-    if active_alerts < 0 or eol_warnings < 0:
-        raise FleetError("active_alerts and eol_warnings must be non-negative")
-
-    last_backup_at = str(payload.get("last_backup_at", ""))
-    last_restore_drill_at = str(payload.get("last_restore_drill_at", ""))
-    _parse_iso(last_backup_at)
-    _parse_iso(last_restore_drill_at)
-
-    metadata = payload.get("metadata") or {}
-    if not isinstance(metadata, dict):
-        raise FleetError("metadata must be an object")
+    node_count, ratio, active_alerts, eol_warnings, last_backup_at, last_restore_drill_at, metadata = _validate_heartbeat_metrics(payload)
 
     return (
         inst_id, partner_id, release_version, sizing_profile, sector_profile,

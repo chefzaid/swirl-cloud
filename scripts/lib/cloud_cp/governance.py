@@ -626,13 +626,7 @@ class GovernanceMixin:
             self.conn.execute("ROLLBACK")
             raise
 
-    def list_directory(self, *, org_id=None, project_id=None, actor="system", role="viewer",
-                       allowed_actions=None, now=None):
-        """Return known organizations and projects with resource counts and monthly spend."""
-        scope_org = org_id or "platform"
-        scope_proj = project_id or "platform"
-        self._enforce(actor, role, "resource.list", scope_org, scope_proj,
-                      allowed_actions=allowed_actions, now=now)
+    def _discover_directory_entries(self):
         entries = {}
         for row in self.conn.execute("SELECT * FROM projects_directory").fetchall():
             rec = dict(row)
@@ -659,6 +653,16 @@ class GovernanceMixin:
                     "created_at": "",
                     "updated_at": "",
                 }
+        return entries
+
+    def list_directory(self, *, org_id=None, project_id=None, actor="system", role="viewer",
+                       allowed_actions=None, now=None):
+        """Return known organizations and projects with resource counts and monthly spend."""
+        scope_org = org_id or "platform"
+        scope_proj = project_id or "platform"
+        self._enforce(actor, role, "resource.list", scope_org, scope_proj,
+                      allowed_actions=allowed_actions, now=now)
+        entries = self._discover_directory_entries()
 
         suspended = {
             row["org_id"]: dict(row)

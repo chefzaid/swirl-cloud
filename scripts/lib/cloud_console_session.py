@@ -103,6 +103,25 @@ def _close_ws_pair(client_sock: socket.socket, upstream_sock: socket.socket) -> 
     _send_ws_close_frame(upstream_sock, masked=True)
 
 
+def _relay_ws_one_socket(src: socket.socket, dst: socket.socket, is_client: bool) -> tuple[int, str | None]:
+    try:
+        chunk = src.recv(16384)
+    except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+        return 0, None
+    except OSError:
+        return 0, ("client_error" if is_client else "upstream_error")
+    if not chunk:
+        return 0, ("client_closed" if is_client else "upstream_closed")
+    try:
+        dst.setblocking(True)
+        dst.settimeout(5.0)
+        dst.sendall(chunk)
+        dst.setblocking(False)
+    except OSError:
+        return 0, ("upstream_error" if is_client else "client_error")
+    return len(chunk), None
+
+
 def _relay_ws_ready_sockets(
     ready: list[socket.socket],
     client_sock: socket.socket,
@@ -111,26 +130,15 @@ def _relay_ws_ready_sockets(
     """Forward one readable batch between client and upstream sockets."""
     bytes_in = bytes_out = 0
     for src in ready:
-        dst = upstream_sock if src is client_sock else client_sock
-        try:
-            chunk = src.recv(16384)
-        except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
-            continue
-        except OSError:
-            return bytes_in, bytes_out, ("client_error" if src is client_sock else "upstream_error")
-        if not chunk:
-            return bytes_in, bytes_out, ("client_closed" if src is client_sock else "upstream_closed")
-        try:
-            dst.setblocking(True)
-            dst.settimeout(5.0)
-            dst.sendall(chunk)
-            dst.setblocking(False)
-        except OSError:
-            return bytes_in, bytes_out, ("upstream_error" if src is client_sock else "client_error")
-        if src is client_sock:
-            bytes_in += len(chunk)
+        is_client = src is client_sock
+        dst = upstream_sock if is_client else client_sock
+        nbytes, err = _relay_ws_one_socket(src, dst, is_client)
+        if err is not None:
+            return bytes_in, bytes_out, err
+        if is_client:
+            bytes_in += nbytes
         else:
-            bytes_out += len(chunk)
+            bytes_out += nbytes
     return bytes_in, bytes_out, None
 
 
@@ -223,27 +231,30 @@ def encode_ws_client_frame(payload: bytes, *, opcode: int = 0x2) -> bytes:
     return bytes(header) + mask + masked
 
 
+def _parse_ws_frame_header(buf: bytearray) -> tuple[int, bool, int, int] | None:
+    b1, b2 = buf[0], buf[1]
+    opcode, masked, plen, pos = b1 & 0x0F, bool(b2 & 0x80), b2 & 0x7F, 2
+    if plen == 126:
+        if len(buf) < 4:
+            return None
+        plen, pos = struct.unpack("!H", buf[2:4])[0], 4
+    elif plen == 127:
+        if len(buf) < 10:
+            return None
+        plen, pos = struct.unpack("!Q", buf[2:10])[0], 10
+    if plen > MAX_WS_FRAME_BYTES:
+        raise cp.ControlPlaneError(f"Console WebSocket frame exceeds {MAX_WS_FRAME_BYTES} byte limit")
+    return opcode, masked, plen, pos
+
+
 def decode_ws_frames(buf: bytearray) -> list[tuple[int, bytes]]:
     """Decode zero or more complete RFC 6455 frames from buf, consuming them in place."""
     frames: list[tuple[int, bytes]] = []
     while len(buf) >= 2:
-        b1, b2 = buf[0], buf[1]
-        opcode = b1 & 0x0F
-        masked = bool(b2 & 0x80)
-        plen = b2 & 0x7F
-        pos = 2
-        if plen == 126:
-            if len(buf) < pos + 2:
-                break
-            plen = struct.unpack("!H", buf[pos:pos + 2])[0]
-            pos += 2
-        elif plen == 127:
-            if len(buf) < pos + 8:
-                break
-            plen = struct.unpack("!Q", buf[pos:pos + 8])[0]
-            pos += 8
-        if plen > MAX_WS_FRAME_BYTES:
-            raise cp.ControlPlaneError(f"Console WebSocket frame exceeds {MAX_WS_FRAME_BYTES} byte limit")
+        hdr = _parse_ws_frame_header(buf)
+        if hdr is None:
+            break
+        opcode, masked, plen, pos = hdr
         mask_len = 4 if masked else 0
         if len(buf) < pos + mask_len + plen:
             break

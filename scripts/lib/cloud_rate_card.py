@@ -253,6 +253,13 @@ def _persist_rate_card(conn, prices, new_currency, new_metering, *, actor, ts):
         raise
 
 
+def _parse_currency_override(raw_currency) -> str | None:
+    code = str(raw_currency or "").strip().upper()
+    if not CURRENCY_RE.fullmatch(code):
+        raise RateCardError("currency must be a three-letter ISO 4217 code, for example EUR or CHF")
+    return None if code == DEFAULT_CURRENCY else code
+
+
 def apply_changes(conn, catalogue_path, body, *, actor):
     """Validate and persist a rate-card change atomically; return (before, after) snapshots.
 
@@ -279,10 +286,7 @@ def apply_changes(conn, catalogue_path, body, *, actor):
     new_metering = dict(stored.get("metering") or {})
 
     if "currency" in body:
-        code = str(body["currency"] or "").strip().upper()
-        if not CURRENCY_RE.fullmatch(code):
-            raise RateCardError("currency must be a three-letter ISO 4217 code, for example EUR or CHF")
-        new_currency = None if code == DEFAULT_CURRENCY else code
+        new_currency = _parse_currency_override(body["currency"])
 
     if "metering" in body:
         _apply_metering_overrides(new_metering, body["metering"])

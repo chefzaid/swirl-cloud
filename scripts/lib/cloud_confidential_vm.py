@@ -126,6 +126,21 @@ def sign_attestation_report(report: dict, vcek_private_key: ec.EllipticCurvePriv
     return signed
 
 
+def _check_sev_snp_tcb_floor(report: dict, min_tcb: dict[str, int] | None, errors: list[str]) -> dict | None:
+    tcb_floor = min_tcb if min_tcb is not None else DEFAULT_MIN_TCB
+    reported_tcb = report.get("reported_tcb")
+    if not isinstance(reported_tcb, dict):
+        errors.append("Attestation report missing reported_tcb mapping")
+        return reported_tcb
+    for field, minimum in tcb_floor.items():
+        raw_val = reported_tcb.get(field, -1)
+        if isinstance(raw_val, bool) or not isinstance(raw_val, int):
+            errors.append(f"Invalid TCB field {field}: {raw_val!r}")
+        elif raw_val < minimum:
+            errors.append(f"TCB rollback/below floor for {field}: {raw_val} < {minimum}")
+    return reported_tcb
+
+
 def _check_sev_snp_policy_and_tcb(
     report: dict,
     valid_measurements: set[str],
@@ -146,19 +161,7 @@ def _check_sev_snp_policy_and_tcb(
     measurement = str(report.get("measurement_sha384", ""))
     if not measurement or measurement not in valid_measurements:
         errors.append(f"Unexpected guest launch measurement {measurement!r}")
-
-    tcb_floor = min_tcb if min_tcb is not None else DEFAULT_MIN_TCB
-    reported_tcb = report.get("reported_tcb")
-    if not isinstance(reported_tcb, dict):
-        errors.append("Attestation report missing reported_tcb mapping")
-    else:
-        for field, minimum in tcb_floor.items():
-            raw_val = reported_tcb.get(field, -1)
-            if isinstance(raw_val, bool) or not isinstance(raw_val, int):
-                errors.append(f"Invalid TCB field {field}: {raw_val!r}")
-                continue
-            if raw_val < minimum:
-                errors.append(f"TCB rollback/below floor for {field}: {raw_val} < {minimum}")
+    reported_tcb = _check_sev_snp_tcb_floor(report, min_tcb, errors)
     return measurement, reported_tcb, errors
 
 
