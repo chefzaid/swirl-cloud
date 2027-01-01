@@ -184,6 +184,19 @@ def _verify_airgap_feed_artifact(adir: pathlib.Path, adir_root: pathlib.Path, fe
     return None
 
 
+def _load_airgap_manifest_feeds(mpath: pathlib.Path) -> tuple[dict | None, str | None]:
+    try:
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"Manifest is unreadable or malformed JSON: {exc}"
+    if not isinstance(manifest, dict):
+        return None, "Manifest root must be a JSON object"
+    feeds = manifest.get("feeds")
+    if not isinstance(feeds, dict):
+        return None, "Manifest 'feeds' must be a mapping"
+    return feeds, None
+
+
 def verify_airgap_transfer_bundle(
     *,
     manifest_path: str | pathlib.Path,
@@ -204,15 +217,9 @@ def verify_airgap_transfer_bundle(
     if allowed_signers_file is not None:
         errors.extend(_verify_airgap_signature(mpath, allowed_signers_file, signer_identity, namespace))
 
-    try:
-        manifest = json.loads(mpath.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return False, errors + [f"Manifest is unreadable or malformed JSON: {exc}"]
-    if not isinstance(manifest, dict):
-        return False, errors + ["Manifest root must be a JSON object"]
-    feeds = manifest.get("feeds")
-    if not isinstance(feeds, dict):
-        return False, errors + ["Manifest 'feeds' must be a mapping"]
+    feeds, manifest_err = _load_airgap_manifest_feeds(mpath)
+    if manifest_err is not None or feeds is None:
+        return False, errors + [manifest_err or "Manifest 'feeds' must be a mapping"]
     missing = sorted(REQUIRED_FEED_TYPES - set(feeds))
     if missing:
         errors.append(f"Manifest missing required feeds: {', '.join(missing)}")

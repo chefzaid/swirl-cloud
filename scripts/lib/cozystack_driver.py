@@ -1071,6 +1071,20 @@ def _render_loadbalancer_ingress(ns, name, spec, labels, backend_port):
     }
 
 
+def _build_loadbalancer_annotations(spec, mode):
+    annotations = {
+        "swirl-cloud.io/lb-mode": mode,
+        "swirl-cloud.io/health-check-path": str(spec.get("healthCheckPath", "/healthz")),
+    }
+    if spec.get("stickySessions") is True:
+        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie"] = "true"
+        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.httponly"] = "true"
+        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.secure"] = "true"
+    if spec.get("floatingIpId"):
+        annotations["ovn.kubernetes.io/eip"] = _k8s_name(spec["floatingIpId"])
+    return annotations
+
+
 def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels):
     visibility = str(spec.get("visibility", "public")).strip().lower()
     if visibility not in ("public", "private", "internal"):
@@ -1091,20 +1105,15 @@ def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels)
         svc_spec["ipFamilyPolicy"] = "PreferDualStack"
     if svc_spec["type"] == "LoadBalancer":
         svc_spec["externalTrafficPolicy"] = "Local"
-    annotations = {
-        "swirl-cloud.io/lb-mode": mode,
-        "swirl-cloud.io/health-check-path": str(spec.get("healthCheckPath", "/healthz")),
-    }
-    if spec.get("stickySessions") is True:
-        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie"] = "true"
-        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.httponly"] = "true"
-        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.secure"] = "true"
-    if spec.get("floatingIpId"):
-        annotations["ovn.kubernetes.io/eip"] = _k8s_name(spec["floatingIpId"])
     docs = [{
         "apiVersion": "v1",
         "kind": "Service",
-        "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
+        "metadata": {
+            "name": name,
+            "namespace": ns,
+            "labels": labels,
+            "annotations": _build_loadbalancer_annotations(spec, mode),
+        },
         "spec": svc_spec,
     }]
     if mode == "l7" and spec.get("hostname"):

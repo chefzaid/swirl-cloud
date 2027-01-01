@@ -126,6 +126,37 @@ def _validate_clean_https_url(url_val: object, url_lbl: str) -> None:
         raise ValueError(f"{url_lbl} must use https:// without embedded credentials")
 
 
+def _validate_helm_chart_allowlist_and_files(
+    *,
+    chart_repo_url: str,
+    chart_version: str,
+    values_file: str,
+    allowed_chart_repos: set[str],
+    images: list[dict[str, str]],
+) -> str:
+    if isinstance(allowed_chart_repos, (str, bytes)):
+        raise ValueError("allowed_chart_repos must be a collection of repository URLs, not a string")
+    if isinstance(images, (str, bytes)):
+        raise ValueError("images must be a list of image specs, not a string")
+    normalized_repo = chart_repo_url.rstrip("/")
+    if normalized_repo not in {u.rstrip("/") for u in allowed_chart_repos}:
+        raise ValueError(f"Helm repository {normalized_repo!r} is not on the administrator allowlist")
+    if not isinstance(chart_version, str) or not _SEMVER_RE.fullmatch(chart_version):
+        raise ValueError(f"chart_version must be pinned semver, got {chart_version!r}")
+    if (
+        not isinstance(values_file, str)
+        or not values_file.strip()
+        or ".." in values_file.split("/")
+        or "\\" in values_file
+        or values_file.startswith("/")
+        or any(ch.isspace() or ord(ch) < 32 for ch in values_file)
+    ):
+        raise ValueError(f"values_file must be a clean repository-relative path, got {values_file!r}")
+    if not images:
+        raise ValueError("Helm chart source must declare all container images to mirror by digest")
+    return normalized_repo
+
+
 def _validate_helm_chart_source(
     *,
     app_name: str,
@@ -147,26 +178,13 @@ def _validate_helm_chart_source(
         raise ValueError(f"Invalid chart_name: {chart_name!r}")
     _validate_clean_https_url(project_repo_url, "project_repo_url")
     _validate_clean_https_url(chart_repo_url, "chart_repo_url")
-    if isinstance(allowed_chart_repos, (str, bytes)):
-        raise ValueError("allowed_chart_repos must be a collection of repository URLs, not a string")
-    if isinstance(images, (str, bytes)):
-        raise ValueError("images must be a list of image specs, not a string")
-    normalized_repo = chart_repo_url.rstrip("/")
-    if normalized_repo not in {u.rstrip("/") for u in allowed_chart_repos}:
-        raise ValueError(f"Helm repository {normalized_repo!r} is not on the administrator allowlist")
-    if not isinstance(chart_version, str) or not _SEMVER_RE.fullmatch(chart_version):
-        raise ValueError(f"chart_version must be pinned semver, got {chart_version!r}")
-    if (
-        not isinstance(values_file, str)
-        or not values_file.strip()
-        or ".." in values_file.split("/")
-        or "\\" in values_file
-        or values_file.startswith("/")
-        or any(ch.isspace() or ord(ch) < 32 for ch in values_file)
-    ):
-        raise ValueError(f"values_file must be a clean repository-relative path, got {values_file!r}")
-    if not images:
-        raise ValueError("Helm chart source must declare all container images to mirror by digest")
+    normalized_repo = _validate_helm_chart_allowlist_and_files(
+        chart_repo_url=chart_repo_url,
+        chart_version=chart_version,
+        values_file=values_file,
+        allowed_chart_repos=allowed_chart_repos,
+        images=images,
+    )
     return ns_clean, normalized_repo
 
 

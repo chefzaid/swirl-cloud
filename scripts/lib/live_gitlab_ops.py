@@ -153,6 +153,12 @@ class LiveGitLabClient:
             except Exception:
                 return err_body[:240]
 
+    def _api_via_transport(self, method: str, path: str, body: dict[str, Any] | None, headers: dict[str, str]) -> Any:
+        status, text = self._transport(method, path, body, headers)
+        if status >= 400:
+            raise LiveGitLabError(f"GitLab API {method} {path} failed ({status}): {text[:240]}", status_code=status)
+        return json.loads(text) if text else {}
+
     def _api(self, method: str, path: str, body: dict[str, Any] | None = None) -> Any:
         if not self.available:
             raise LiveGitLabError("GitLab API credentials are not configured", status_code=503)
@@ -163,10 +169,7 @@ class LiveGitLabClient:
             headers["Content-Type"] = "application/json"
 
         if self._transport is not None:
-            status, text = self._transport(method, path, body, headers)
-            if status >= 400:
-                raise LiveGitLabError(f"GitLab API {method} {path} failed ({status}): {text[:240]}", status_code=status)
-            return json.loads(text) if text else {}
+            return self._api_via_transport(method, path, body, headers)
 
         url = f"{self.base_url}/api/v4{path}"
         req = Request(url, data=data, headers=headers, method=method)
