@@ -148,7 +148,7 @@ def collect_live_observed(*, runner=subprocess.run) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--default-profile", action="store_true", help="Evaluate the normative default product profile")
@@ -158,17 +158,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--date", help="Reference ISO date (YYYY-MM-DD) for decision expiry checks")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     parser.add_argument("--markdown", action="store_true", help="Emit Markdown evidence-pack section")
-    args = parser.parse_args(argv)
+    return parser
 
+
+def _load_observed(args) -> dict:
+    if args.default_profile:
+        observed = sd.default_product_config()
+    elif args.live:
+        observed = collect_live_observed()
+    else:
+        observed = sd.load_data_file(args.config)
+    if not isinstance(observed, dict):
+        raise sd.SecureDefaultsError("--config file must contain a mapping")
+    return observed
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
     try:
-        if args.default_profile:
-            observed = sd.default_product_config()
-        elif args.live:
-            observed = collect_live_observed()
-        else:
-            observed = sd.load_data_file(args.config)
-        if not isinstance(observed, dict):
-            raise sd.SecureDefaultsError("--config file must contain a mapping")
+        observed = _load_observed(args)
         decisions = sd.load_data_file(args.decisions) if args.decisions else None
         ref_day = date.fromisoformat(args.date) if args.date else None
         result = sd.evaluate_secure_defaults(observed, decisions, today=ref_day)

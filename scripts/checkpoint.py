@@ -456,9 +456,7 @@ def execute_rollback(plan, timeout=900, resume_argocd=False):
     return plan
 
 
-def _print_rollback_plan(plan):
-    mode = "Rolled back" if plan["applied"] else "Dry-run rollback plan for"
-    print(f"{mode} checkpoint {plan['checkpoint']} ({len(plan['volumes'])} volume(s), {len(plan['workloads'])} workload(s)).")
+def _print_rollback_items(plan):
     for vol in plan["volumes"]:
         suffix = f" -> PV {vol['restoredVolume']}" if vol.get("restoredVolume") else ""
         print(f"  volume    {vol['namespace']}/{vol['claim']} <- snapshot {vol['snapshot']} (old PV {vol['oldVolume']} kept Retain){suffix}")
@@ -467,6 +465,12 @@ def _print_rollback_plan(plan):
     for app in plan["argocdApps"]:
         state = "automated sync" if app.get("automated") is not None else "manual sync"
         print(f"  argocd    {app['name']} ({state})")
+
+
+def _print_rollback_plan(plan):
+    mode = "Rolled back" if plan["applied"] else "Dry-run rollback plan for"
+    print(f"{mode} checkpoint {plan['checkpoint']} ({len(plan['volumes'])} volume(s), {len(plan['workloads'])} workload(s)).")
+    _print_rollback_items(plan)
     if plan["argocd"].get("revision"):
         print(f"Recorded Git revision: {plan['argocd']['revision']}")
     if not plan["applied"]:

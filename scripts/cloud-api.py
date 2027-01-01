@@ -536,13 +536,7 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             key_principal["auth_mode"] = "api-key"
         return key_principal
 
-    def _send_console_asset(self, filename):
-        console_root = self._console_root
-        if console_root is None or filename not in _CONSOLE_FILES:
-            return self._send(404, {"error": "Not found"})
-        target = (console_root / filename).resolve()
-        if target.parent != console_root or not target.is_file():
-            return self._send(404, {"error": "Not found"})
+    def _load_cached_console_asset(self, filename, target):
         st = target.stat()
         cache_key = (filename, st.st_mtime_ns, st.st_size)
         cached = self._console_asset_cache.get(filename)
@@ -552,7 +546,16 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             gz_bytes = gzip.compress(raw_bytes, compresslevel=6)
             cached = (cache_key, raw_bytes, gz_bytes, etag)
             self._console_asset_cache[filename] = cached
-        _, raw_bytes, gz_bytes, etag = cached
+        return cached[1], cached[2], cached[3]
+
+    def _send_console_asset(self, filename):
+        console_root = self._console_root
+        if console_root is None or filename not in _CONSOLE_FILES:
+            return self._send(404, {"error": "Not found"})
+        target = (console_root / filename).resolve()
+        if target.parent != console_root or not target.is_file():
+            return self._send(404, {"error": "Not found"})
+        raw_bytes, gz_bytes, etag = self._load_cached_console_asset(filename, target)
         ctx = self._route_ctx
         inm = (self.headers.get("If-None-Match") or "").strip()
         if inm and any(tok.strip().removeprefix("W/") == etag for tok in inm.split(",")):
@@ -786,23 +789,24 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         plane.conn.commit()
         return self._send(200, after)
 
+    def _handle_drift_status_route(self, plane, principal, drv_name) -> bool:
+        if principal.get("org_id"):
+            raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
+        plane._enforce(principal["actor"], principal["role"], "host.list", "platform", "platform", allowed_actions=principal.get("allowed_actions"))
+        snap = plane.last_drift_status()
+        if snap is None:
+            try:
+                plane.reconcile_drift(actor="system:drift-sweep", role="owner")
+                snap = plane.last_drift_status()
+            except Exception as exc:  # noqa: BLE001
+                return self._send(200, {"driver": drv_name, "available": False, "reason": str(exc)[:240]})
+        return self._send(200, {"driver": drv_name, "available": True, **(snap or {})})
+
     def _handle_platform_sync_or_drift_route(self, method, path, principal, live_driver, drv_name) -> bool:
         plane = self._route_ctx.plane
-        actor = principal["actor"]
-        role = principal["role"]
-        allowed_actions = principal.get("allowed_actions")
+        actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
         if path == "/v1/drift/status" and method == "GET":
-            if principal.get("org_id"):
-                raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
-            plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
-            snap = plane.last_drift_status()
-            if snap is None:
-                try:
-                    plane.reconcile_drift(actor="system:drift-sweep", role="owner")
-                    snap = plane.last_drift_status()
-                except Exception as exc:  # noqa: BLE001
-                    return self._send(200, {"driver": drv_name, "available": False, "reason": str(exc)[:240]})
-            return self._send(200, {"driver": drv_name, "available": True, **(snap or {})})
+            return self._handle_drift_status_route(plane, principal, drv_name)
         if path == "/v1/sync/status" and method == "GET":
             if principal.get("org_id"):
                 raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide sync status")

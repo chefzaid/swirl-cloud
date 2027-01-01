@@ -242,6 +242,21 @@ def _validate_contract_autoscaling(raw_as, resources):
     }
 
 
+def _apply_env_quota_overrides(base_q, override, env):
+    if not isinstance(override, dict):
+        raise AppContractError(f"quotas.{env} must be a mapping")
+    for qk, qv in override.items():
+        if qk not in base_q:
+            raise AppContractError(f"Unsupported quota key {qk!r} for environment {env!r}")
+        qvs = str(qv).strip()
+        if qk in ("pods", "persistentvolumeclaims"):
+            if not qvs.isdigit() or int(qvs) < 1:
+                raise AppContractError(f"Quota {qk} for {env} must be a positive integer")
+        elif not K8S_QUANTITY_RE.fullmatch(qvs):
+            raise AppContractError(f"Invalid Kubernetes quantity {qvs!r} for quota {qk} in {env}")
+        base_q[qk] = qvs
+
+
 def _validate_contract_quotas(raw_quotas, environments, env_meta):
     if not isinstance(raw_quotas, dict):
         raise AppContractError("quotas must be a mapping keyed by environment name")
@@ -251,18 +266,7 @@ def _validate_contract_quotas(raw_quotas, environments, env_meta):
         base_q = dict(DEFAULT_ENV_QUOTAS.get(env, DEFAULT_KIND_QUOTAS.get(kind, DEFAULT_CUSTOM_ENV_QUOTA)))
         override = raw_quotas.get(env)
         if override is not None:
-            if not isinstance(override, dict):
-                raise AppContractError(f"quotas.{env} must be a mapping")
-            for qk, qv in override.items():
-                if qk not in base_q:
-                    raise AppContractError(f"Unsupported quota key {qk!r} for environment {env!r}")
-                qvs = str(qv).strip()
-                if qk in ("pods", "persistentvolumeclaims"):
-                    if not qvs.isdigit() or int(qvs) < 1:
-                        raise AppContractError(f"Quota {qk} for {env} must be a positive integer")
-                elif not K8S_QUANTITY_RE.fullmatch(qvs):
-                    raise AppContractError(f"Invalid Kubernetes quantity {qvs!r} for quota {qk} in {env}")
-                base_q[qk] = qvs
+            _apply_env_quota_overrides(base_q, override, env)
         quotas[env] = base_q
     return quotas
 

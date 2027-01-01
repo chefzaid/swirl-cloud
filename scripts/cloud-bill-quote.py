@@ -81,28 +81,26 @@ def _match_size(category, *, vcpu=0, mem_gib=0, storage_gib=0, ha=False, catalog
     return min(fits, key=lambda e: float(e["monthlyEur"]))
 
 
+_BILL_ROW_RULES = (
+    ("postgres", ("rds", "postgres", "cloud sql", "database for postgresql")),
+    ("valkey", ("elasticache", "redis", "valkey", "memorystore")),
+    ("clickhouse", ("clickhouse",)),
+    ("kubernetes", ("eks", "gke", "aks", "kapsule", "mks", "kubernetes")),
+    ("bucket", ("s3", "object storage", "blob", "cloud storage", "cellar")),
+    ("volume", ("ebs", "persistent disk", "block storage", "volume")),
+    ("loadbalancer", ("elb", "alb", "nlb", "load balancer")),
+    ("public_ip", ("elastic ip", "floating ip", "public ip", "ipv4")),
+    ("vm", ("ec2", "compute engine", "virtual machine", "droplet", "instance")),
+)
+
+
 def _classify_row(row):
     svc = str(row.get("ServiceName") or row.get("service") or "").lower()
     cat = str(row.get("ServiceCategory") or row.get("category") or "").lower()
-    if any(k in svc for k in ("rds", "postgres", "cloud sql", "database for postgresql")):
-        return "postgres"
-    if any(k in svc for k in ("elasticache", "redis", "valkey", "memorystore")):
-        return "valkey"
-    if "clickhouse" in svc:
-        return "clickhouse"
-    if any(k in svc for k in ("eks", "gke", "aks", "kapsule", "mks", "kubernetes")):
-        return "kubernetes"
-    if any(k in svc for k in ("s3", "object storage", "blob", "cloud storage", "cellar")):
-        return "bucket"
-    if any(k in svc for k in ("ebs", "persistent disk", "block storage", "volume")):
-        return "volume"
-    if any(k in svc for k in ("elb", "alb", "nlb", "load balancer")):
-        return "loadbalancer"
-    if any(k in svc for k in ("elastic ip", "floating ip", "public ip", "ipv4")):
-        return "public_ip"
-    if any(k in svc for k in ("ec2", "compute engine", "virtual machine", "droplet", "instance")) or cat == "compute":
-        return "vm"
-    return None
+    for kind, tokens in _BILL_ROW_RULES:
+        if any(tok in svc for tok in tokens):
+            return kind
+    return "vm" if cat == "compute" else None
 
 
 def _finite_non_neg(val, name):
