@@ -344,6 +344,19 @@ async function _compileFirewallRules(payload, applyLive, errSlot, outSlot) {
 }
 
 /* ---------- Stateful Cloud Firewall Rule Builder ---------- */
+function _buildFirewallFormFields() {
+  const vpcs = state.resources.filter((r) => r.kind === "network");
+  const vms = state.resources.filter((r) => r.kind === "vm");
+  return {
+    nameIn: el("input", { type: "text", value: "web-ingress-sg" }),
+    targetTypeSel: el("select", null, optEl("network", "Private VPC (network)"), optEl("vm", "Single Virtual Machine (vm)"), optEl("tag", "Label Tag (key=value)")),
+    targetValIn: el("input", { type: "text", value: (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core", placeholder: "Resource ID or env=prod" }),
+    allowWorldCb: el("input", { type: "checkbox" }),
+    justIn: el("input", { type: "text", placeholder: "Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)" }),
+    allowSmtpCb: el("input", { type: "checkbox" }),
+  };
+}
+
 function renderFirewalls(container) {
   container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [
     btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
@@ -351,54 +364,34 @@ function renderFirewalls(container) {
   const liveFwSlot = el("div");
   container.appendChild(liveFwSlot);
   _renderLiveFirewallSummaryCard(liveFwSlot);
-  const vpcs = state.resources.filter((r) => r.kind === "network");
-  const vms = state.resources.filter((r) => r.kind === "vm");
 
-  const ingressRules = [
-    { protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" },
-    { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" },
-  ];
-  const egressRules = [
-    { protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" },
-  ];
-
-  const fields = {
-    nameIn: el("input", { type: "text", value: "web-ingress-sg" }),
-    targetTypeSel: el("select", null,
-      optEl("network", "Private VPC (network)"),
-      optEl("vm", "Single Virtual Machine (vm)"),
-      optEl("tag", "Label Tag (key=value)"),
-    ),
-    targetValIn: el("input", { type: "text", value: (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core", placeholder: "Resource ID or env=prod" }),
-    allowWorldCb: el("input", { type: "checkbox" }),
-    justIn: el("input", { type: "text", placeholder: "Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)" }),
-    allowSmtpCb: el("input", { type: "checkbox" }),
-  };
-
-  const ingList = el("div");
-  const egList = el("div");
-  const errSlot = el("div");
-  const outSlot = el("div");
+  const ingressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }, { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" }];
+  const egressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }];
+  const fields = _buildFirewallFormFields();
+  const [ingList, egList, errSlot, outSlot] = [el("div"), el("div"), el("div"), el("div")];
   _renderFirewallRuleList(ingList, ingressRules);
   _renderFirewallRuleList(egList, egressRules);
   const runCompile = (applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot);
 
-  container.appendChild(cardBox(cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot, formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)), miniHeader("margin-top:10px",
-    cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"),
-    btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); _renderFirewallRuleList(ingList, ingressRules); }),
-  ), ingList, miniHeader("margin-top:14px",
-    cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"),
-    btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); }),
-  ), egList, el("div", { class: "form-row", style: "margin-top:12px" },
-    el("label", { class: "check-row" }, fields.allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
-    el("label", { class: "check-row" }, fields.allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
-  ), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), fields.justIn), pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", {
-    class: "btn",
-    type: "button",
-    text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
-    disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
-    onclick: () => runCompile(true),
-  }))));
+  container.appendChild(cardBox(
+    cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot,
+    formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)),
+    miniHeader("margin-top:10px", cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"), btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); _renderFirewallRuleList(ingList, ingressRules); })),
+    ingList,
+    miniHeader("margin-top:14px", cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"), btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); })),
+    egList,
+    el("div", { class: "form-row", style: "margin-top:12px" },
+      el("label", { class: "check-row" }, fields.allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
+      el("label", { class: "check-row" }, fields.allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
+    ),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), fields.justIn),
+    pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", {
+      class: "btn", type: "button",
+      text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
+      disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
+      onclick: () => runCompile(true),
+    })),
+  ));
   container.appendChild(outSlot);
 }
 
@@ -722,61 +715,68 @@ async function renderStorageDrains(container) {
 }
 
 /* ---------- VMware vSphere / RVTools Migration Studio ---------- */
+function _renderVmwareMigrationResult(outSlot, res) {
+  outSlot.appendChild(kpiGridStyled("margin-top:12px",
+    kpiCard("Total VMs", String(res.vm_count), `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows`),
+    kpiCard("Fixed Migration Quote", formatEur(res.fixed_migration_fee_eur), `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows`),
+    el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Monthly Hosting" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.monthly_hosting_eur) })),
+    kpiCard("Blockers / Warnings", `${(res.blockers || []).length} / ${(res.warnings || []).length}`),
+  ));
+  if ((res.blockers || []).length || (res.warnings || []).length) {
+    outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"),
+      ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), el("div", { text: b }))),
+      ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), el("span", { text: w }))),
+    ));
+  }
+  outSlot.appendChild(cardBox(cardHeader("VM Size Mapping & Fixed Quote"), buildTable(
+    ["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"],
+    (res.vms || []).map((v) => [
+      cellStrong(v.name), cellPill(`${v.os_family}: ${v.guest_os}`, v.os_family === "windows" ? "warn" : "info"),
+      `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
+      cellMono(v.target_size), formatEur(v.monthly_hosting_eur), formatEur(v.fixed_migration_fee_eur),
+    ]),
+  )));
+  outSlot.appendChild(cardBox(cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, pageActions(
+    btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")),
+    btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")),
+  )), codeBox(res.yaml || "")));
+}
+
 function renderVmwareMigration(container) {
   container.appendChild(pageHeader(t("navVmware"), t("vmwareDesc"), "vmware", []));
-  const sampleCsv = [
+  const csvIn = el("textarea", { rows: "7" });
+  csvIn.value = [
     "VM,OS,CPUs,Memory,DisksGiB,firmware,network,has_snapshots,has_rdm",
     "erp-app-01,Ubuntu 24.04 LTS,4,8192,80;200,efi,corp-vlan,false,false",
     "ad-dc-01,Windows Server 2022,4,16384,120,efi,corp-vlan,true,false",
     "legacy-san-db,RHEL 9,8,32768,100;500,efi,db-vlan,false,true",
   ].join("\n");
-  const csvIn = el("textarea", { rows: "7" });
-  csvIn.value = sampleCsv;
   const nsIn = el("input", { type: "text", value: `tenant-${state.org}-${state.project}` });
   const vcUrlIn = el("input", { type: "text", placeholder: "https://vcenter.corp.example (optional for CDI VDDK)" });
   const vcSecIn = el("input", { type: "text", placeholder: "vcenter-creds (optional Secret ref)" });
   const vcThumbIn = el("input", { type: "text", placeholder: "AA:BB:CC:... (optional SHA-1 thumbprint)" });
-  const errSlot = el("div");
-  const outSlot = el("div");
-
+  const [errSlot, outSlot] = [el("div"), el("div")];
   async function runPlan(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
     try {
       const res = await apiRequest("POST", "/migrations/vmware/plan", {
-        org_id: state.org,
-        project_id: state.project,
-        csv_text: csvIn.value,
+        org_id: state.org, project_id: state.project, csv_text: csvIn.value,
         namespace: nsIn.value.trim() || `tenant-${state.org}-${state.project}`,
-        vcenter_url: vcUrlIn.value.trim() || undefined,
-        vcenter_secret_ref: vcSecIn.value.trim() || undefined,
-        vcenter_thumbprint: vcThumbIn.value.trim() || undefined,
-        apply: Boolean(applyLive),
+        vcenter_url: vcUrlIn.value.trim() || undefined, vcenter_secret_ref: vcSecIn.value.trim() || undefined,
+        vcenter_thumbprint: vcThumbIn.value.trim() || undefined, apply: Boolean(applyLive),
       });
-      outSlot.appendChild(kpiGridStyled("margin-top:12px",
-        kpiCard("Total VMs", String(res.vm_count), `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows`),
-        kpiCard("Fixed Migration Quote", formatEur(res.fixed_migration_fee_eur), `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows`),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Monthly Hosting" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.monthly_hosting_eur) })),
-        kpiCard("Blockers / Warnings", `${(res.blockers || []).length} / ${(res.warnings || []).length}`),
-      ));
-      if ((res.blockers || []).length || (res.warnings || []).length) {
-        outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"), ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), el("div", { text: b }))), ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), el("span", { text: w })))));
-      }
-      outSlot.appendChild(cardBox(cardHeader("VM Size Mapping & Fixed Quote"), buildTable(["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"],
-          (res.vms || []).map((v) => [
-            cellStrong(v.name),
-            el("span", { class: `pill ${v.os_family === "windows" ? "pill-warn" : "pill-info"}`, text: `${v.os_family}: ${v.guest_os}` }),
-            `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
-            cellMono(v.target_size),
-            formatEur(v.monthly_hosting_eur),
-            formatEur(v.fixed_migration_fee_eur),
-          ]))));
-      outSlot.appendChild(cardBox(cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")), btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")))), codeBox(res.yaml || "")));
+      _renderVmwareMigrationResult(outSlot, res);
       toast(res.applied ? `Applied ${res.applied_count} CDI/KubeVirt migration objects live` : `Planned migration for ${res.vm_count} VMware VMs`, "ok");
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
-
-  container.appendChild(cardBox(cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")), errSlot, formRow(formField("Target Kubernetes Namespace", nsIn), formField("vCenter HTTPS URL (optional)", vcUrlIn)), formRow(formField("vCenter Credentials Secret Ref", vcSecIn), formField("vCenter TLS Thumbprint", vcThumbIn)), el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn), pageActions(btn("Analyze Estate & Generate KubeVirt Manifests", () => runPlan(false), "btn btn-primary"), btn("Apply CDI/KubeVirt Live (kubectl)", () => runPlan(true)))));
+  container.appendChild(cardBox(
+    cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")), errSlot,
+    formRow(formField("Target Kubernetes Namespace", nsIn), formField("vCenter HTTPS URL (optional)", vcUrlIn)),
+    formRow(formField("vCenter Credentials Secret Ref", vcSecIn), formField("vCenter TLS Thumbprint", vcThumbIn)),
+    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn),
+    pageActions(btn("Analyze Estate & Generate KubeVirt Manifests", () => runPlan(false), "btn btn-primary"), btn("Apply CDI/KubeVirt Live (kubectl)", () => runPlan(true))),
+  ));
   container.appendChild(outSlot);
 }
 
