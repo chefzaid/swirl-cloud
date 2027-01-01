@@ -1815,6 +1815,25 @@ async function _renderFinopsRightsizing(container) {
   } catch (err) { rSlot.textContent = ""; rSlot.appendChild(renderActionableError(err)); }
 }
 
+function _renderFinopsBillQuoteResult(qOut, res) {
+  qOut.appendChild(kpiGridStyled("margin-top:12px",
+    kpiCard("Current Mapped Bill", formatEur(res.current_mapped_monthly_eur)),
+    kpiCard("Swirl Fixed Price", formatEur(res.swirl_fixed_monthly_eur)),
+    el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Estimated Monthly Savings" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.estimated_monthly_savings_eur) })),
+    kpiCard("Bare-Metal Footprint", `${res.estimated_servers_16c_128g}x 16c/128G`),
+  ));
+  qOut.appendChild(cardBox(cardHeader(`Mapped Services (${(res.mapped || []).length})`), buildTable(["Source Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Swirl Target", `Swirl ${res.currency || activeCurrency()}`, "Savings"],
+    (res.mapped || []).map((m) => [
+      m.source_service, cellMono(m.source_resource), formatEur(m.current_monthly_eur),
+      cellMono(`${m.swirl_kind}/${m.swirl_size}`), formatEur(m.swirl_monthly_eur),
+      cellPill(formatEur(m.monthly_savings_eur), m.monthly_savings_eur >= 0 ? "ok" : "warn"),
+    ]))));
+  if ((res.unmapped || []).length) {
+    qOut.appendChild(cardBox(cardHeader(`Unmapped Proprietary Services (${res.unmapped.length})`), buildTable(["Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Note"],
+      res.unmapped.map((u) => [u.service, u.resource, formatEur(u.current_monthly_eur), u.reason]))));
+  }
+}
+
 function _renderFinopsBillQuote(container) {
   const csvIn = textArea("Paste AWS/GCP/Azure CSV bill rows...", { rows: "7" });
   csvIn.value = [
@@ -1835,22 +1854,7 @@ function _renderFinopsBillQuote(container) {
     qOut.textContent = "";
     try {
       const res = await apiRequest("POST", "/finops/bill-quote", { csv_text: csvIn.value, usd_to_eur: Number(fxIn.value) || 0.90 });
-      qOut.appendChild(kpiGridStyled("margin-top:12px",
-        kpiCard("Current Mapped Bill", formatEur(res.current_mapped_monthly_eur)),
-        kpiCard("Swirl Fixed Price", formatEur(res.swirl_fixed_monthly_eur)),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Estimated Monthly Savings" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.estimated_monthly_savings_eur) })),
-        kpiCard("Bare-Metal Footprint", `${res.estimated_servers_16c_128g}x 16c/128G`),
-      ));
-      qOut.appendChild(cardBox(cardHeader(`Mapped Services (${(res.mapped || []).length})`), buildTable(["Source Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Swirl Target", `Swirl ${res.currency || activeCurrency()}`, "Savings"],
-        (res.mapped || []).map((m) => [
-          m.source_service, cellMono(m.source_resource), formatEur(m.current_monthly_eur),
-          cellMono(`${m.swirl_kind}/${m.swirl_size}`), formatEur(m.swirl_monthly_eur),
-          cellPill(formatEur(m.monthly_savings_eur), m.monthly_savings_eur >= 0 ? "ok" : "warn"),
-        ]))));
-      if ((res.unmapped || []).length) {
-        qOut.appendChild(cardBox(cardHeader(`Unmapped Proprietary Services (${res.unmapped.length})`), buildTable(["Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Note"],
-          res.unmapped.map((u) => [u.service, u.resource, formatEur(u.current_monthly_eur), u.reason]))));
-      }
+      _renderFinopsBillQuoteResult(qOut, res);
       toast("Hyperscaler bill mapped to fixed Swirl Cloud prices", "ok");
     } catch (e) { qErr.appendChild(renderActionableError(e)); }
   }

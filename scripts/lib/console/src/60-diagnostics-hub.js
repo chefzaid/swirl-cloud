@@ -1346,6 +1346,25 @@ function _renderConsoleStatusDetails(holder, apiM, capM) {
   holder.appendChild(buildTable(["Shortcut", "Action"], _CONSOLE_STATUS_SHORTCUTS.map(([k, d]) => [el("kbd", { text: k }), d])));
 }
 
+function _renderConsoleStatusMatrices(holder, hm, bk) {
+  if (hm && hm.available && (hm.components || []).length) {
+    holder.appendChild(divStyled("margin-bottom:14px",
+      cardSub(`Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)`, "font-weight:600;margin-bottom:6px"),
+      buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
+        cellStrong(c.name),
+        el("span", { class: `pill ${c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))}`, text: c.status }),
+        cellMonoMd(c.detail || "—"),
+      ])),
+    ));
+  }
+  holder.appendChild(divStyled("margin-bottom:14px", buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
+    cellMono(k, true),
+    cellPill(v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured"), v.healthy ? "ok" : (v.configured ? "err" : "muted")),
+    v.latencyMs != null ? `${v.latencyMs} ms` : "—",
+    cellMonoMd(v.detail || v.error || "—"),
+  ]))));
+}
+
 async function openConsoleStatusModal() {
   const holder = cardSub("Probing live control plane backend integrations…");
   openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [
@@ -1368,22 +1387,7 @@ async function openConsoleStatusModal() {
       hm && hm.available ? kpiCard("Platform Subsystems", `${hm.operationalCount ?? 0} / ${hm.totalComponents ?? 0}`, `Overall: ${hm.overallStatus || "unknown"}`) : null,
       apiM && apiM.available ? kpiCard("API Requests / Gzip Saved", `${apiM.requestsTotal || 0} reqs`, `${apiM.gzipSavedKiB ?? 0} KiB saved · ${apiM.cache304Total || 0}× 304`) : null,
     ));
-    if (hm && hm.available && (hm.components || []).length) {
-      holder.appendChild(divStyled("margin-bottom:14px",
-        cardSub(`Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)`, "font-weight:600;margin-bottom:6px"),
-        buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
-          cellStrong(c.name),
-          el("span", { class: `pill ${c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))}`, text: c.status }),
-          cellMonoMd(c.detail || "—"),
-        ])),
-      ));
-    }
-    holder.appendChild(divStyled("margin-bottom:14px", buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
-      cellMono(k, true),
-      cellPill(v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured"), v.healthy ? "ok" : (v.configured ? "err" : "muted")),
-      v.latencyMs != null ? `${v.latencyMs} ms` : "—",
-      cellMonoMd(v.detail || v.error || "—"),
-    ]))));
+    _renderConsoleStatusMatrices(holder, hm, bk);
     _renderConsoleStatusDetails(holder, apiM, capM);
   } catch (e) {
     holder.textContent = "";

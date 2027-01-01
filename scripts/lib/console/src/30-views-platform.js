@@ -1544,6 +1544,16 @@ function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
   ])));
 }
 
+function _openIssuedAuditorTokenModal(tk) {
+  openModal("Read-Only Auditor's Room Token (Shown Once)", divBox(
+    callout(`Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.`, "ok", "margin-bottom:8px"),
+    codeBox(`${window.location.origin}${tk.portal_path}`),
+  ), [
+    btnSm("Copy Portal URL", () => copyText(`${window.location.origin}${tk.portal_path}`, "Auditor Portal URL"), "btn btn-sm btn-primary"),
+    btn(t("close"), closeModal),
+  ]);
+}
+
 function _renderAuditorTokensAndQaCard(slot, orgBase) {
   const audTokSlot = cardSub(t("loading"));
   const aLblIn = textInput("e.g. ISO 27001 Stage-2 Audit (2026)");
@@ -1574,12 +1584,7 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
         aErr.textContent = "";
         try {
           const tk = (await apiRequest("POST", `${orgBase}/tokens`, { label: aLblIn.value.trim(), auditor_email: aMailIn.value.trim(), ttl_days: Number(aTtlIn.value) || 14 })).token;
-          openModal("Read-Only Auditor's Room Token (Shown Once)", divBox(callout(`Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.`, "ok", "margin-bottom:8px"),
-            codeBox(`${window.location.origin}${tk.portal_path}`),
-          ), [
-            btnSm("Copy Portal URL", () => copyText(`${window.location.origin}${tk.portal_path}`, "Auditor Portal URL"), "btn btn-sm btn-primary"),
-            btn(t("close"), closeModal),
-          ]);
+          _openIssuedAuditorTokenModal(tk);
           loadAuditorRoomLive();
         } catch (e) { aErr.appendChild(renderActionableError(e)); }
       },
