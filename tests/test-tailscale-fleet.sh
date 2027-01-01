@@ -15,7 +15,7 @@ trap 'rm -rf "$STATE"' EXIT
 BIN="$STATE/bin" COPY="$STATE/scripts"
 mkdir -p "$BIN" "$COPY/lib"
 cp "$ROOT/scripts/configure-tailscale-fleet.sh" "$COPY/"
-cp "$ROOT/scripts/lib/transport-guide.sh" "$ROOT/scripts/lib/installer-prompts.sh" "$COPY/lib/"
+cp "$ROOT/scripts/lib/transport-guide.sh" "$ROOT/scripts/lib/installer-prompts.sh" "$ROOT/scripts/lib/network.sh" "$COPY/lib/"
 
 # The node configurator, locally (verify, create a key, tag) and on a server
 # (join with the key on stdin, then print the node's address last).

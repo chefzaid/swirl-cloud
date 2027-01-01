@@ -13,6 +13,13 @@ if [[ ! -r "$TRANSPORT_GUIDE_LIBRARY" ]]; then
 fi
 # shellcheck source=lib/transport-guide.sh
 source "$TRANSPORT_GUIDE_LIBRARY"
+NETWORK_LIBRARY="$SCRIPT_DIR/lib/network.sh"
+if [[ ! -r "$NETWORK_LIBRARY" ]]; then
+    echo "[ERROR] Shared network library not found: $NETWORK_LIBRARY" >&2
+    exit 1
+fi
+# shellcheck source=lib/network.sh
+source "$NETWORK_LIBRARY"
 PLATFORM_CONFIG="$SCRIPT_DIR/../config/platform.env"
 if [[ -r "$PLATFORM_CONFIG" ]]; then
     # shellcheck source=../config/platform.env
@@ -68,13 +75,6 @@ normalize_role() {
         worker|agent) printf 'worker\n' ;;
         *) return 1 ;;
     esac
-}
-
-tailscale_ipv4() {
-    local ip="$1" a b c d
-    [[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
-    IFS='.' read -r a b c d <<< "$ip"
-    (( 10#$a == 100 && 10#$b >= 64 && 10#$b <= 127 && 10#$c <= 255 && 10#$d <= 255 ))
 }
 
 build_target() {
