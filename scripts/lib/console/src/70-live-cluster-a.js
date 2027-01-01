@@ -40,7 +40,7 @@ function _openNonProdSleepWakeModal() {
       try {
         const r = await apiRequest("POST", "/v1/live/apps/sleep-env", { namespace: nsSel.value, action: actSel.value });
         closeModal();
-        toast(`${r.action.toUpperCase()} applied to ${r.scaledCount} Deployment(s) in ${r.namespace}`, "ok");
+        toast(`${String(r.action || "").toUpperCase()} applied to ${r.scaledCount} Deployment(s) in ${r.namespace}`, "ok");
         renderView();
       } catch (e) { errEl.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
@@ -162,7 +162,7 @@ function _buildApp360Card(a, appTrf) {
         el("div", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: `${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources` }),
       ),
       el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
-        cellPill(a.environment.toUpperCase(), a.environment === "prod" ? "info" : "muted"),
+        cellPill(String(a.environment || "").toUpperCase(), a.environment === "prod" ? "info" : "muted"),
         _buildAppTrafficBadge(a, appTrf),
         cellPill(`${a.syncStatus} / ${a.healthStatus}`, isSynced ? "ok" : "warn"),
         a.slo6hPct != null ? cellPill(`${a.slo6hPct}% SLO`, a.slo6hPct >= 99.5 ? "ok" : "warn") : null,
@@ -1599,7 +1599,7 @@ function _renderAlertsSloBudgetCard(slot) {
         x.rate1hPct != null ? `${x.rate1hPct}%` : "—",
         x.rate6hPct != null ? `${x.rate6hPct}%` : "—",
         cellMono(`${x.burnRate1h}x / ${x.burnRate6h}x`),
-        el("span", { class: `pill ${bCls}`, text: x.status.toUpperCase() }),
+        el("span", { class: `pill ${bCls}`, text: String(x.status || "").toUpperCase() }),
       ];
     })));
   }).catch(() => {});
@@ -1859,7 +1859,7 @@ function _renderPrometheusTargetsCard(slot) {
       tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], vis.slice(0, 60).map((t) => [
         cellMono(t.job, true),
         cellMonoMd(t.instance),
-        cellPill(t.health.toUpperCase(), t.health === "up" ? "ok" : "err"),
+        cellPill(String(t.health || "").toUpperCase(), t.health === "up" ? "ok" : "err"),
         cellPill(`${t.scrapeDurationMs} ms`, t.scrapeDurationMs >= 500 ? "warn" : "muted", true),
         t.lastError ? el("span", { class: "mono", style: "font-size:11.5px;color:var(--err)", text: t.lastError }) : "—",
       ])) : cardSub("No Prometheus scrape targets match this filter."));

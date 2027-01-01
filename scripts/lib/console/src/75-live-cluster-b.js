@@ -1446,7 +1446,7 @@ function _openHostSecurityAuditModal() {
       ));
       hsSlot.appendChild(buildTable(["Security Check", "Live Value", "Status"], (res.checks || []).map((c) => [
         cellStrong(c.name), cellMono(c.value),
-        cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
+        cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
       ])));
     },
   );

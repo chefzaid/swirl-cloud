@@ -123,7 +123,7 @@ async function openReleasePreflightModal() {
     holder.appendChild(buildTable(["Gate", "Type", "Status", "Live Evidence"], (pf.checks || []).map((c) => [
       cellStrong(c.label),
       cellPill(c.blocking ? "Blocking" : "Advisory", "muted"),
-      cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
+      cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
       c.detail || "—",
     ])));
   } catch (e) {
@@ -1051,7 +1051,7 @@ function _renderSnapshotsDrScorecard(slot, drRes) {
       cellStrong(c.label),
       cellMonoMd(c.target),
       cellMonoMd(c.observed),
-      cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
+      cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
       c.detail || "—",
     ]),
   )));

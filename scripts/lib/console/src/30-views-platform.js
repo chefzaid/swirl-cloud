@@ -161,7 +161,7 @@ function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, po
     peerings.slice(0, 4).forEach((p, i) => {
       const px = 26 + i * 240;
       svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange }));
-      svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${p.direction.toUpperCase()} · ${p.status} · ${String(p.target_project_id || p.source_project_id).slice(0, 14)}` }));
+      svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${String(p.direction || "").toUpperCase()} · ${p.status || ""} · ${String(p.target_project_id || p.source_project_id || "").slice(0, 14)}` }));
     });
   }
 }
@@ -177,8 +177,8 @@ function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor
     g.appendChild(svgEl("rect", { x, y, width: colW, height: 72, rx: 9, fill, stroke: borderColor, "stroke-width": 1.4 }));
     const statusCol = r.actual_state === "running" ? pal.okColor : (r.actual_state === "stopped" ? pal.inkSub : pal.orange);
     g.appendChild(svgEl("circle", { cx: x + 16, cy: y + 20, r: 4.5, fill: statusCol }));
-    g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: pal.inkMain, "font-size": 13, "font-weight": 700, text: r.name.slice(0, 20) }));
-    const sub = r.kind === "network" ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region}` : `${r.kind.toUpperCase()} · ${r.size || "standard"}`;
+    g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: pal.inkMain, "font-size": 13, "font-weight": 700, text: String(r.name || "").slice(0, 20) }));
+    const sub = r.kind === "network" ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region || ""}` : `${String(r.kind || "").toUpperCase()} · ${r.size || "standard"}`;
     g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: pal.inkSub, "font-size": 11, text: sub.slice(0, 28) }));
     const rate = r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state;
     g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? pal.plum : pal.okColor, "font-size": 11, "font-weight": 600, text: rate }));
@@ -799,7 +799,7 @@ async function _openExitProofModal() {
       kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
     ));
     eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
-      cellStrong(c.control), cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : "warn"), cellMonoMd(c.evidence),
+      cellStrong(c.control), cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : "warn"), cellMonoMd(c.evidence),
     ])));
   } catch (e) { eSlot.textContent = ""; eSlot.appendChild(renderActionableError(e)); }
 }
