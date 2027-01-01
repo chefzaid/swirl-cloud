@@ -31,6 +31,23 @@ def _require_no_project_scope(principal, message: str) -> None:
         raise cp.AuthorizationError(message)
 
 
+def _resolve_export_projects(plane, target_org: str, principal, proj_filter) -> tuple[str | None, list[str]]:
+    actor, role = principal["actor"], principal["role"]
+    scoped_proj = principal.get("project_id")
+    if scoped_proj and proj_filter and proj_filter != scoped_proj:
+        raise cp.AuthorizationError("API key is scoped to another project")
+    directory = plane.list_directory(org_id=target_org, project_id=scoped_proj, actor=actor, role=role)
+    projects = []
+    for o in directory.get("organizations") or []:
+        if o["org_id"] == target_org:
+            projects = [p["project_id"] for p in o.get("projects") or []]
+    if scoped_proj:
+        return scoped_proj, [scoped_proj]
+    if proj_filter and proj_filter not in projects:
+        projects.append(proj_filter)
+    return scoped_proj, projects
+
+
 def _collect_data_act_export(plane, target_org: str, principal, body: dict, *, include_manifests: bool = False):
     actor, role = principal["actor"], principal["role"]
     eff_raw = body.get("effective_date")
@@ -45,19 +62,7 @@ def _collect_data_act_export(plane, target_org: str, principal, body: dict, *, i
         egress_fee_eur=_strict_float(body, "egress_fee_eur", 0.0),
         effective_date=eff_date,
     )
-    proj_filter = body.get("project_id")
-    scoped_proj = principal.get("project_id")
-    if scoped_proj and proj_filter and proj_filter != scoped_proj:
-        raise cp.AuthorizationError("API key is scoped to another project")
-    directory = plane.list_directory(org_id=target_org, project_id=scoped_proj, actor=actor, role=role)
-    projects = []
-    for o in directory.get("organizations") or []:
-        if o["org_id"] == target_org:
-            projects = [p["project_id"] for p in o.get("projects") or []]
-    if scoped_proj:
-        projects = [scoped_proj]
-    elif proj_filter and proj_filter not in projects:
-        projects.append(proj_filter)
+    scoped_proj, projects = _resolve_export_projects(plane, target_org, principal, body.get("project_id"))
     exported_resources, hcl_blocks, manifest_docs, quotas_map = [], [], [], {}
     for pid in projects:
         if include_manifests:
@@ -69,8 +74,7 @@ def _collect_data_act_export(plane, target_org: str, principal, body: dict, *, i
             if include_manifests:
                 for r in res_list:
                     sz = plane._size_entry(r["kind"], r["size"])
-                    for doc in cozystack_driver.render_manifests(r, sz):
-                        manifest_docs.append(cozystack_driver._dump_doc(doc))
+                    manifest_docs.extend(cozystack_driver._dump_doc(doc) for doc in cozystack_driver.render_manifests(r, sz))
     return eff_date, schedule, scoped_proj, projects, exported_resources, hcl_blocks, manifest_docs, quotas_map
 
 
