@@ -962,61 +962,38 @@ function openCommandPalette() {
 /* ---------- Sidebar, Topbar & Scope Controls ---------- */
 function _sidebarNavGroups() {
   const pendingAppr = state.approvals.filter((a) => a.status === "pending").length;
+  const item = (id, icon, key, extra) => Object.assign({ id, icon, label: t(key) }, extra || {});
+  const grp = (key, items) => ({ label: t(key), items });
   return [
-    {
-      label: t("grpPlatform"),
-      items: [
-        { id: "overview", icon: "OV", label: t("navOverview") },
-        { id: "live-cluster", icon: "K8", label: t("navLiveCluster"), badge: (state.me && state.me.live_k8s) ? "LIVE" : null },
-        { id: "live-iam", icon: "ID", label: t("navLiveIam"), badge: (state.me && state.me.live_keycloak) ? "LIVE" : null },
-        { id: "directory", icon: "PR", label: t("navDirectory"), badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null },
-      ],
-    },
-    {
-      label: t("grpInfra"),
-      items: [
-        { id: "resources", icon: "RS", label: t("navResources"), badge: state.resources.length || null },
-        { id: "topology", icon: "TP", label: t("navTopology") },
-        { id: "firewalls", icon: "FW", label: t("navFirewalls") },
-        { id: "vpn", icon: "WG", label: t("navVpn") },
-        { id: "peerings", icon: "VP", label: t("navPeerings") },
-        { id: "storage-drains", icon: "S3", label: t("navStorageDrains") },
-        { id: "vmware", icon: "VW", label: t("navVmware") },
-        { id: "snapshots", icon: "SN", label: t("navSnapshots") },
-        { id: "hosts", icon: "HV", label: t("navHosts") },
-      ],
-    },
-    {
-      label: t("grpApps"),
-      items: [
-        { id: "apps", icon: "AP", label: t("navApps") },
-        { id: "config-webhooks", icon: "CF", label: t("navConfigWebhooks") },
-        { id: "dev-studio", icon: "DW", label: t("navDevStudio") },
-        { id: "ai-hub", icon: "AI", label: t("navAiHub") },
-      ],
-    },
-    {
-      label: t("grpFinops"),
-      items: [
-        { id: "finops", icon: "EU", label: t("navFinops") },
-        { id: "approvals", icon: "OK", label: t("navApprovals"), badge: pendingAppr || null, warn: pendingAppr > 0 },
-        { id: "org-exit", icon: "EX", label: t("navOrgExit") },
-        { id: "keys", icon: "KY", label: t("navKeys") },
-      ],
-    },
-    {
-      label: t("grpSecurity"),
-      items: [
-        { id: "compliance", icon: "CM", label: t("navCompliance") },
-        { id: "security-trust", icon: "ZT", label: t("navSecurityTrust") },
-        { id: "partner", icon: "PT", label: t("navPartner") },
-        { id: "audit", icon: "AU", label: t("navAudit") },
-        { id: "transparency", icon: "TL", label: t("navTransparency") },
-        { id: "regions", icon: "RG", label: t("navRegions") },
-        { id: "docs", icon: "DC", label: t("navDocs"), badge: state.docsArticles.length || null },
-        { id: "recycle", icon: "RB", label: t("navRecycle"), badge: state.deletedResources.length || null },
-      ],
-    },
+    grp("grpPlatform", [
+      item("overview", "OV", "navOverview"),
+      item("live-cluster", "K8", "navLiveCluster", { badge: (state.me && state.me.live_k8s) ? "LIVE" : null }),
+      item("live-iam", "ID", "navLiveIam", { badge: (state.me && state.me.live_keycloak) ? "LIVE" : null }),
+      item("directory", "PR", "navDirectory", { badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null }),
+    ]),
+    grp("grpInfra", [
+      item("resources", "RS", "navResources", { badge: state.resources.length || null }),
+      item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"),
+      item("vpn", "WG", "navVpn"), item("peerings", "VP", "navPeerings"),
+      item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"),
+      item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"),
+    ]),
+    grp("grpApps", [
+      item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"),
+      item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub"),
+    ]),
+    grp("grpFinops", [
+      item("finops", "EU", "navFinops"),
+      item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }),
+      item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys"),
+    ]),
+    grp("grpSecurity", [
+      item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"),
+      item("partner", "PT", "navPartner"), item("audit", "AU", "navAudit"),
+      item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"),
+      item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }),
+      item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
+    ]),
   ];
 }
 

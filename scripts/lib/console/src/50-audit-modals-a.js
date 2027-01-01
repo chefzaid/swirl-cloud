@@ -287,12 +287,20 @@ function _createAuditAutoRefreshToggle(wrap, load) {
   return { autoBtn, stopAuto };
 }
 
+function _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto }) {
+  return [
+    el("button", { class: "btn btn-sm", type: "button", text: "← Hub (H)", title: "Return to Diagnostics Hub (keyboard shortcut: H)", onclick: backHub }),
+    el("button", { class: "btn btn-sm", type: "button", text: "Refresh (R)", title: "Refresh live audit data (keyboard shortcut: R)", onclick: () => load() }),
+    autoBtn, btns.rawBtn, btns.copyCurlBtn, btns.copyMdBtn, btns.copyJsonBtn, btns.exportCsvBtn, btns.exportJsonBtn,
+    btnSm(t("close"), () => { stopAuto(); closeModal(); }, "btn btn-sm btn-primary"),
+  ];
+}
+
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
   let latestPayload = null;
   let prevSummary = null;
   const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)" },
-    cellMono(`GET ${apiPath}`),
-    cellMono("fetching…"),
+    cellMono(`GET ${apiPath}`), cellMono("fetching…"),
   );
   const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });
   const bodySlot = cardSub(loadingText);
@@ -304,7 +312,6 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     if (metaBar.lastChild) metaBar.lastChild.textContent = "fetching…";
     try {
       const res = await apiGet(apiPath);
-      const rttMs = Date.now() - t0;
       const nextSummary = (res && typeof res.summary === "object" && res.summary) ? res.summary : null;
       if (prevSummary && nextSummary) {
         deltaBar.style.display = "block";
@@ -313,7 +320,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       if (nextSummary) prevSummary = Object.assign({}, nextSummary);
       latestPayload = res;
       rawPre.textContent = JSON.stringify(res, null, 2);
-      if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${rttMs}ms`;
+      if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${Date.now() - t0}ms`;
       bodySlot.textContent = "";
       renderBody(bodySlot, res);
       _attachAuditTableControls(bodySlot, exportSlug);
@@ -324,25 +331,10 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     }
   };
   const { autoBtn, stopAuto } = _createAuditAutoRefreshToggle(wrap, load);
-  const btns = _buildAuditModalActionButtons({
-    title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre,
-  });
+  const btns = _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre });
   const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); };
-  _bindAuditModalShortcuts(wrap, bodySlot, {
-    reload: load, ...btns, backHub, autoBtn,
-  });
-  openModal(title, wrap, [
-    el("button", { class: "btn btn-sm", type: "button", text: "← Hub (H)", title: "Return to Diagnostics Hub (keyboard shortcut: H)", onclick: backHub }),
-    el("button", { class: "btn btn-sm", type: "button", text: "Refresh (R)", title: "Refresh live audit data (keyboard shortcut: R)", onclick: () => load() }),
-    autoBtn,
-    btns.rawBtn,
-    btns.copyCurlBtn,
-    btns.copyMdBtn,
-    btns.copyJsonBtn,
-    btns.exportCsvBtn,
-    btns.exportJsonBtn,
-    btnSm(t("close"), () => { stopAuto(); closeModal(); }, "btn btn-sm btn-primary"),
-  ]);
+  _bindAuditModalShortcuts(wrap, bodySlot, { reload: load, ...btns, backHub, autoBtn });
+  openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto }));
   load();
 }
 
