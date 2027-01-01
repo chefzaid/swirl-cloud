@@ -128,6 +128,31 @@ def _validate_restore_targets(
     return app_clean, dbs, clean_from, argo_apps, valid_pvcs
 
 
+def _gitops_sync_step(phase: str, argo_app: str, patch_json: str) -> dict:
+    return {
+        "phase": phase,
+        "target": argo_app,
+        "command": ["kubectl", "-n", "infra", "patch", "application.argoproj.io", argo_app, "--type=merge", "-p", patch_json],
+    }
+
+
+def _execute_restore_steps(app: str, steps: list[dict]) -> None:
+    if not steps:
+        raise ValueError(f"No databases or bound PVCs discovered for {app!r}; pass --database DB or --namespace NS")
+    paused_argo: list[str] = []
+    for step in steps:
+        res = subprocess.run(step["command"], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=600)
+        step["returncode"] = res.returncode
+        if res.returncode == 0 and step["phase"] == "pause-gitops":
+            paused_argo.append(step["target"])
+        if res.returncode != 0:
+            note = (
+                f" (Argo CD auto-sync remains paused for {', '.join(paused_argo)}; resume manually after resolving)"
+                if paused_argo else ""
+            )
+            raise RuntimeError(f"Step {step['phase']} ({step['target']}) failed: {res.stderr.strip()}{note}")
+
+
 def build_restore_plan(
     app: str,
     *,
@@ -139,18 +164,9 @@ def build_restore_plan(
     """Build deterministic ordered recovery steps for an application."""
     app_clean, dbs, from_time, argo_apps, valid_pvcs = _validate_restore_targets(app, assets, databases, from_time)
     steps: list[dict] = []
-
     has_targets = bool(dbs or valid_pvcs)
     if in_place and has_targets:
-        for argo_app in argo_apps:
-            steps.append({
-                "phase": "pause-gitops",
-                "target": argo_app,
-                "command": [
-                    "kubectl", "-n", "infra", "patch", "application.argoproj.io", argo_app,
-                    "--type=merge", "-p", '{"spec":{"syncPolicy":{"automated":null}}}',
-                ],
-            })
+        steps.extend(_gitops_sync_step("pause-gitops", a, '{"spec":{"syncPolicy":{"automated":null}}}') for a in argo_apps)
 
     for db in dbs:
         cmd = ["sudo", str(ROOT / "scripts/restore-database.sh"), db]
@@ -169,15 +185,10 @@ def build_restore_plan(
         steps.append({"phase": "restore-volume", "target": pvc, "command": cmd})
 
     if in_place and has_targets:
-        for argo_app in argo_apps:
-            steps.append({
-                "phase": "resume-gitops",
-                "target": argo_app,
-                "command": [
-                    "kubectl", "-n", "infra", "patch", "application.argoproj.io", argo_app,
-                    "--type=merge", "-p", '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}',
-                ],
-            })
+        steps.extend(
+            _gitops_sync_step("resume-gitops", a, '{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}')
+            for a in argo_apps
+        )
 
     return {
         "application": app_clean,
@@ -207,30 +218,10 @@ def main(argv=None) -> int:
             raise ValueError(f"--in-place requires --confirm {app} to prevent accidental live overwrites")
         assets = discover_application_assets(app, namespace=args.namespace)
         plan = build_restore_plan(
-            app,
-            assets=assets,
-            databases=args.database,
-            from_time=args.from_time,
-            in_place=args.in_place,
+            app, assets=assets, databases=args.database, from_time=args.from_time, in_place=args.in_place,
         )
         if args.apply:
-            if not plan["steps"]:
-                raise ValueError(
-                    f"No databases or bound PVCs discovered for {app!r}; pass --database DB or --namespace NS"
-                )
-            paused_argo: list[str] = []
-            for step in plan["steps"]:
-                res = subprocess.run(step["command"], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=600)
-                step["returncode"] = res.returncode
-                if res.returncode == 0 and step["phase"] == "pause-gitops":
-                    paused_argo.append(step["target"])
-                if res.returncode != 0:
-                    note = (
-                        f" (Argo CD auto-sync remains paused for {', '.join(paused_argo)}; resume manually after resolving)"
-                        if paused_argo
-                        else ""
-                    )
-                    raise RuntimeError(f"Step {step['phase']} ({step['target']}) failed: {res.stderr.strip()}{note}")
+            _execute_restore_steps(app, plan["steps"])
         if args.json:
             print(json.dumps(plan, indent=2))
         else:

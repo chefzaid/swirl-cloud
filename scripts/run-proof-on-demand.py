@@ -299,35 +299,36 @@ def _verify_proof_signature(root, root_resolved, manifest, report_path, allowed_
     return None
 
 
+def _load_proof_manifest(root: Path) -> tuple[dict | None, str | None]:
+    manifest_path = root / "PROOF_MANIFEST.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        return None, "missing or invalid PROOF_MANIFEST.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"malformed PROOF_MANIFEST.json: {exc}"
+    if not isinstance(manifest, dict):
+        return None, "malformed PROOF_MANIFEST.json"
+    file_name, expected_sha = manifest.get("file"), manifest.get("sha256")
+    if not _is_safe_bundle_filename(file_name) or not isinstance(expected_sha, str) or not _SHA256_HEX_RE.fullmatch(expected_sha):
+        return None, "unsafe or malformed manifest file/sha256"
+    return manifest, None
+
+
 def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
     root = Path(bundle_dir)
     if root.is_symlink() or not root.is_dir():
         return {"valid": False, "error": "missing or invalid proof bundle directory"}
     root_resolved = root.resolve()
-    manifest_path = root / "PROOF_MANIFEST.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        return {"valid": False, "error": "missing or invalid PROOF_MANIFEST.json"}
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return {"valid": False, "error": f"malformed PROOF_MANIFEST.json: {exc}"}
-    if not isinstance(manifest, dict):
-        return {"valid": False, "error": "malformed PROOF_MANIFEST.json"}
+    manifest, err = _load_proof_manifest(root)
+    if err is not None:
+        return {"valid": False, "error": err}
 
-    file_name = manifest.get("file")
-    expected_sha = manifest.get("sha256")
-    if (
-        not _is_safe_bundle_filename(file_name)
-        or not isinstance(expected_sha, str)
-        or not _SHA256_HEX_RE.fullmatch(expected_sha)
-    ):
-        return {"valid": False, "error": "unsafe or malformed manifest file/sha256"}
-
-    report_path = root / file_name
+    report_path = root / manifest["file"]
     if report_path.is_symlink() or not report_path.is_file() or not report_path.resolve().is_relative_to(root_resolved):
         return {"valid": False, "error": "invalid or symlinked proof report path"}
     actual_sha = hashlib.sha256(report_path.read_bytes()).hexdigest()
-    if not hmac.compare_digest(actual_sha, expected_sha):
+    if not hmac.compare_digest(actual_sha, manifest["sha256"]):
         return {"valid": False, "error": "proof-report.json sha256 mismatch"}
 
     if allowed_signers:
