@@ -132,6 +132,19 @@ def collect_live_custody_state(*, runner=subprocess.run) -> dict:
     }
 
 
+def _print_custody_report(report: dict, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return
+    status = "PASS" if report["fully_hardened"] else ("PARTIAL" if report["disk_and_archive_cannot_open_vault"] else "FAIL")
+    print(
+        f"[{status}] Vault custody: disk_and_archive_cannot_open_vault={report['disk_and_archive_cannot_open_vault']} "
+        f"fully_hardened={report['fully_hardened']} findings={len(report['findings'])}"
+    )
+    for f in report["findings"]:
+        print(f"  - {f}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -146,10 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.render_signer_policy:
             bundle = vkc.render_evidence_signer_bundle()
-            if args.json:
-                print(json.dumps(bundle, indent=2, sort_keys=True))
-            else:
-                print(bundle["policy_hcl"], end="")
+            print(json.dumps(bundle, indent=2, sort_keys=True) if args.json else bundle["policy_hcl"], end="" if not args.json else "\n")
             return 0
         if args.render_autounseal_hcl:
             print(vkc.render_transit_autounseal_hcl(kms_address=args.kms_address or ""), end="")
@@ -160,16 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    if args.json:
-        print(json.dumps(report, indent=2, sort_keys=True))
-    else:
-        status = "PASS" if report["fully_hardened"] else ("PARTIAL" if report["disk_and_archive_cannot_open_vault"] else "FAIL")
-        print(
-            f"[{status}] Vault custody: disk_and_archive_cannot_open_vault={report['disk_and_archive_cannot_open_vault']} "
-            f"fully_hardened={report['fully_hardened']} findings={len(report['findings'])}"
-        )
-        for f in report["findings"]:
-            print(f"  - {f}")
+    _print_custody_report(report, args.json)
     return 0 if report["fully_hardened"] else 1
 
 

@@ -1134,6 +1134,16 @@ def _strict_int(value, default, label):
     return cloud_validation.strict_int(value, label, default=default, allow_none=True)
 
 
+def _format_live_api_http_error(err: HTTPError) -> str:
+    with err:
+        raw = err.read(65536).decode("utf-8", errors="replace")
+        try:
+            detail = json.loads(raw).get("error", raw)
+        except json.JSONDecodeError:
+            detail = raw
+        return f"Live API HTTP {err.code}: {detail}"
+
+
 def _live_api_get(api_url, path, *, token="", query=None):
     if not api_url:
         raise cp.ControlPlaneError("Live MCP tools require --api-url (or SWIRL_CLOUD_API_URL)")
@@ -1154,13 +1164,7 @@ def _live_api_get(api_url, path, *, token="", query=None):
         with urlopen(req, timeout=20) as resp:
             return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
     except HTTPError as err:
-        with err:
-            raw = err.read(65536).decode("utf-8", errors="replace")
-            try:
-                detail = json.loads(raw).get("error", raw)
-            except json.JSONDecodeError:
-                detail = raw
-            raise cp.ControlPlaneError(f"Live API HTTP {err.code}: {detail}") from None
+        raise cp.ControlPlaneError(_format_live_api_http_error(err)) from None
     except URLError as err:
         raise cp.ControlPlaneError(f"Live API connection error: {err.reason}") from None
 

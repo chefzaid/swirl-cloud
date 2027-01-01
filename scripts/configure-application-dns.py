@@ -202,7 +202,7 @@ def publish_record(api, record_path, hostname, addresses, desired):
         raise ServiceError("Cloudflare DNS did not converge")
 
 
-def reconcile(args):
+def _prepare_reconcile_context(args):
     inventory = load_inventory(args.config, allow_partial=True)
     target = environment_context(inventory, args.environment)
     label = args.host_label
@@ -219,6 +219,11 @@ def reconcile(args):
     verify_target(args, target, kube, platform_kube)
     if target.get("mode", "remote") == "local" and not args.certificate_only:
         verify_hostname_owner(platform_kube, target, hostname, getattr(args, "application_name", None))
+    return inventory, target, label, hostname, token, kube, platform_kube
+
+
+def reconcile(args):
+    inventory, target, label, hostname, token, kube, platform_kube = _prepare_reconcile_context(args)
     certificate_kube, certificate_namespace = certificate_store(target, kube, platform_kube)
     api = HTTP("https://api.cloudflare.com/client/v4", {"Authorization": "Bearer " + token})
     zone_id = parent_zone(api, inventory["platform"]["domain"])

@@ -148,6 +148,25 @@ def load(checkpoint):
     return json.loads(json.loads(result.stdout)["data"][RECORD_FILE])
 
 
+def _stream_pg_dump_gzip(process, path):
+    tail = b""
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
+            for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
+                out.write(chunk)
+                tail = (tail + chunk)[-512:]
+    except BaseException:
+        process.kill()
+        process.wait()
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        if process.stdout:
+            process.stdout.close()
+    return tail
+
+
 def database_dump(directory, checkpoint):
     """pg_dumpall of the platform PostgreSQL into directory; returns its path and digest."""
     if directory.is_symlink():
@@ -158,26 +177,12 @@ def database_dump(directory, checkpoint):
     path = directory / f"{checkpoint}-postgresql.sql.gz"
     digest = hashlib.sha256()
     env = dict(os.environ, KUBECTL_REMOTE_COMMAND_WEBSOCKETS="false")
-    tail = b""
     with tempfile.TemporaryFile() as stderr_file:
         process = subprocess.Popen(
             ["kubectl", "-n", "infra", "exec", target, "-c", "postgres", "--", "sh", "-c",
              'exec pg_dumpall -U "${POSTGRES_USER:-postgres}" --clean --if-exists'],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr_file, env=env)
-        try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
-                for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
-                    out.write(chunk)
-                    tail = (tail + chunk)[-512:]
-        except BaseException:
-            process.kill()
-            process.wait()
-            path.unlink(missing_ok=True)
-            raise
-        finally:
-            if process.stdout:
-                process.stdout.close()
+        tail = _stream_pg_dump_gzip(process, path)
         if process.wait() != 0:
             path.unlink(missing_ok=True)
             stderr_file.seek(0)

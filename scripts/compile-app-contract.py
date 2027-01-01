@@ -343,28 +343,29 @@ def _validate_contract_resources(res_cfg):
     return resources
 
 
-def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
-    """Validate and normalize a single-file app contract."""
+def _validate_contract_core_fields(contract, *, allow_mutable_tag=False):
     if contract.get("schemaVersion", 1) != 1:
         raise AppContractError(f"Unsupported schemaVersion {contract.get('schemaVersion')!r}")
     name = str(contract.get("name") or "").strip()
     if not DNS_LABEL_RE.fullmatch(name) or len(name) > 40:
         raise AppContractError(f"Invalid application name {name!r}: must be lowercase DNS-1123 <= 40 chars")
-
     image = str(contract.get("image") or "").strip()
     if not image or any(c.isspace() or ord(c) < 32 for c in image):
         raise AppContractError("Contract must specify a valid container image reference")
     if not allow_mutable_tag and (image.lower().endswith(":latest") or (":" not in image.split("/")[-1] and "@" not in image)):
         raise AppContractError(f"Mutable or untagged image {image!r} is refused; pin a tag or @sha256 digest")
-
     port = _strict_int(contract.get("port") if contract.get("port") is not None else 0, "port")
     if port < 1024 or port > 65535:
         raise AppContractError(f"Container port {port} must be unprivileged (1024..65535) for PSS restricted")
-
     health_path = str(contract.get("healthPath") or "/healthz").strip()
     if not health_path.startswith("/") or any(c.isspace() or ord(c) < 32 for c in health_path):
         raise AppContractError(f"Invalid healthPath {health_path!r}")
+    return name, image, port, health_path
 
+
+def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
+    """Validate and normalize a single-file app contract."""
+    name, image, port, health_path = _validate_contract_core_fields(contract, allow_mutable_tag=allow_mutable_tag)
     environments, env_meta = _validate_contract_environments(contract, topology)
     replicas = _validate_contract_replicas(contract.get("replicas", 1), environments)
 

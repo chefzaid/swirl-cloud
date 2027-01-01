@@ -87,25 +87,30 @@ def _probe_live_alertmanager(*, runner) -> bool:
         return False
 
 
-def _probe_live_k8s_policies(*, runner) -> tuple[str, bool]:
+def _probe_vapb_prod_action(*, runner) -> str:
     vapb_res = _run(
         ["kubectl", "--request-timeout=20s", "get", "validatingadmissionpolicybindings.admissionregistration.k8s.io", "-o", "json"],
         runner=runner, timeout=45,
     )
+    if vapb_res.returncode != 0:
+        return "Warn"
     prod_action = "Warn"
-    if vapb_res.returncode == 0:
-        try:
-            for item in json.loads(vapb_res.stdout).get("items", []):
-                spec = item.get("spec") or {}
-                if spec.get("policyName") == "swirl-cloud-application-workloads":
-                    actions = spec.get("validationActions") or []
-                    if "Deny" in actions:
-                        prod_action = "Deny"
-                    elif actions:
-                        prod_action = str(actions[0])
-        except ValueError:
-            pass
+    try:
+        for item in json.loads(vapb_res.stdout).get("items", []):
+            spec = item.get("spec") or {}
+            if spec.get("policyName") == "swirl-cloud-application-workloads":
+                actions = spec.get("validationActions") or []
+                if "Deny" in actions:
+                    prod_action = "Deny"
+                elif actions:
+                    prod_action = str(actions[0])
+    except ValueError:
+        pass
+    return prod_action
 
+
+def _probe_live_k8s_policies(*, runner) -> tuple[str, bool]:
+    prod_action = _probe_vapb_prod_action(runner=runner)
     np_res = _run(
         ["kubectl", "--request-timeout=20s", "-n", "apps", "get", "networkpolicies.networking.k8s.io", "-o", "json"],
         runner=runner, timeout=45,
