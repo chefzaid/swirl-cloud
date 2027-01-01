@@ -145,6 +145,29 @@ def verify_origins(namespace, domain):
     print('All ready tunnel origins passed CA, hostname and HTTPS verification.')
 
 
+def _ensure_ha_tunnel(cf, domain, configured_account):
+    zones = cf.request("GET", "/zones?" + urllib.parse.urlencode({"name": domain}))
+    if len(zones) != 1:
+        raise RuntimeError("Create the public Cloudflare zone first, using configure-cloudflare.sh")
+    account = zones[0]["account"]["id"]
+    if configured_account and account != configured_account:
+        raise RuntimeError("CLOUDFLARE_ACCOUNT_ID does not own the selected zone")
+    name = "swirl-cloud-" + domain.replace(".", "-")
+    base = f"/accounts/{account}/cfd_tunnel"
+    matches = cf.request("GET", base + "?" + urllib.parse.urlencode({"name": name, "is_deleted": "false"}))
+    if len(matches) > 1:
+        raise RuntimeError("Multiple managed tunnels match; resolve the duplicate names")
+    tunnel = matches[0] if matches else cf.request("POST", base, {"name": name, "config_src": "cloudflare"})
+    if tunnel.get("config_src") != "cloudflare":
+        raise RuntimeError("The existing named tunnel is locally managed; refusing to replace it")
+    tunnel_id = tunnel["id"]
+    cf.request("PUT", base + f"/{tunnel_id}/configurations", tunnel_configuration(domain))
+    tunnel_token = cf.request("GET", base + f"/{tunnel_id}/token")
+    if not isinstance(tunnel_token, str) or not tunnel_token:
+        raise RuntimeError("Cloudflare returned no tunnel token")
+    return tunnel_id, tunnel_token
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--domain", default=os.environ.get("PLATFORM_DOMAIN", ""))
@@ -168,27 +191,7 @@ def main():
              for c in node.get("status", {}).get("conditions", []))]
     if len(ready) < 3:
         raise RuntimeError("HA ingress needs at least three Ready control planes; no Cloudflare changes made")
-    cf = Cloudflare(token)
-    zones = cf.request("GET", "/zones?" + urllib.parse.urlencode({"name": args.domain}))
-    if len(zones) != 1:
-        raise RuntimeError("Create the public Cloudflare zone first, using configure-cloudflare.sh")
-    account = zones[0]["account"]["id"]
-    configured_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
-    if configured_account and account != configured_account:
-        raise RuntimeError("CLOUDFLARE_ACCOUNT_ID does not own the selected zone")
-    name = "swirl-cloud-" + args.domain.replace(".", "-")
-    base = f"/accounts/{account}/cfd_tunnel"
-    matches = cf.request("GET", base + "?" + urllib.parse.urlencode({"name": name, "is_deleted": "false"}))
-    if len(matches) > 1:
-        raise RuntimeError("Multiple managed tunnels match; resolve the duplicate names")
-    tunnel = matches[0] if matches else cf.request("POST", base, {"name": name, "config_src": "cloudflare"})
-    if tunnel.get("config_src") != "cloudflare":
-        raise RuntimeError("The existing named tunnel is locally managed; refusing to replace it")
-    tunnel_id = tunnel["id"]
-    cf.request("PUT", base + f"/{tunnel_id}/configurations", tunnel_configuration(args.domain))
-    tunnel_token = cf.request("GET", base + f"/{tunnel_id}/token")
-    if not isinstance(tunnel_token, str) or not tunnel_token:
-        raise RuntimeError("Cloudflare returned no tunnel token")
+    tunnel_id, tunnel_token = _ensure_ha_tunnel(Cloudflare(token), args.domain, os.environ.get("CLOUDFLARE_ACCOUNT_ID", ""))
     secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "cloudflare-tunnel", "namespace": args.namespace},
               "type": "Opaque", "stringData": {"token": tunnel_token, "ca.pem": (ROOT / "config/cloudflare-origin-ca.pem").read_text()}}
     kubectl("apply", "-f", "-", data=json.dumps(secret))

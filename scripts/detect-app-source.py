@@ -97,24 +97,23 @@ def _detect_python_version(root: Path):
     return None
 
 
+_RUNTIME_DETECTORS = (
+    ("java", ("pom.xml", "build.gradle", "build.gradle.kts"), _detect_java_version),
+    ("nodejs", ("package.json",), _detect_node_version),
+    ("python", ("pyproject.toml", "requirements.txt"), _detect_python_version),
+    ("go", ("go.mod",), lambda r: (m.group(1) if (m := _GO_VER_RE.search((r / "go.mod").read_text(encoding="utf-8"))) else None)),
+    ("rust", ("Cargo.toml",), None),
+    ("php", ("composer.json",), None),
+    ("ruby", ("Gemfile",), None),
+)
+
+
 def detect_runtime(src_dir):
     """Inspect a source directory and return (runtime_id, detected_version_or_None)."""
     root = Path(src_dir)
-    if (root / "pom.xml").exists() or (root / "build.gradle").exists() or (root / "build.gradle.kts").exists():
-        return "java", _detect_java_version(root)
-    if (root / "package.json").exists():
-        return "nodejs", _detect_node_version(root)
-    if (root / "pyproject.toml").exists() or (root / "requirements.txt").exists():
-        return "python", _detect_python_version(root)
-    if (root / "go.mod").exists():
-        m = _GO_VER_RE.search((root / "go.mod").read_text(encoding="utf-8"))
-        return "go", (m.group(1) if m else None)
-    if (root / "Cargo.toml").exists():
-        return "rust", None
-    if (root / "composer.json").exists():
-        return "php", None
-    if (root / "Gemfile").exists():
-        return "ruby", None
+    for rt_id, markers, ver_fn in _RUNTIME_DETECTORS:
+        if any((root / name).exists() for name in markers):
+            return rt_id, (ver_fn(root) if ver_fn is not None else None)
     csproj = next(root.glob("*.csproj"), None)
     if csproj is not None:
         m = _CSPROJ_NET_RE.search(csproj.read_text(encoding="utf-8"))

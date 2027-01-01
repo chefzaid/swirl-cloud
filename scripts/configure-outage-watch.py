@@ -52,6 +52,14 @@ def kubectl(*args):
         raise ServiceError("A Kubernetes API call returned invalid JSON") from None
 
 
+def _parse_http_error_json(error):
+    try:
+        parsed = json.loads(error.read(65_536))
+        return parsed if isinstance(parsed, dict) else {}
+    except ValueError:
+        return {}
+
+
 def call_once(request, missing, last):
     """Cloudflare's answer, MISSING for a 404 the caller allows, or RETRY."""
     # Cloudflare's API occasionally answers 5xx or an empty body; retry those.
@@ -66,11 +74,7 @@ def call_once(request, missing, last):
         with error:
             if missing and error.code == 404:
                 return MISSING
-            try:
-                parsed = json.loads(error.read(65_536))
-                result = parsed if isinstance(parsed, dict) else {}
-            except ValueError:
-                result = {}
+            result = _parse_http_error_json(error)
             return result if error.code < 500 or last else RETRY
     except (OSError, ValueError):
         if last:
