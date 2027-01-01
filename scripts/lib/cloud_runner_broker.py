@@ -101,6 +101,48 @@ class RunnerBrokerStore:
         with self._lock:
             self.conn.close()
 
+    def _handle_queued_job(self, job_id, repo, labels, now_iso, org_id, project_id, provision_fn) -> dict:
+        matched = resolve_runner_size(labels)
+        if matched is None:
+            return {"handled": False, "reason": "no matching swirl-* label"}
+        lbl, size = matched
+        with self._lock:
+            existing = self.conn.execute("SELECT * FROM runner_leases WHERE job_id=?", (job_id,)).fetchone()
+            if existing is not None:
+                return {"handled": True, "action": "duplicate", "job_id": job_id, "resource_id": existing["resource_id"]}
+        res_id = provision_fn(
+            org_id=org_id,
+            project_id=project_id,
+            name=f"gh-runner-{job_id}",
+            size=size,
+            spec={"githubRunsOnLabel": lbl, "githubJobId": job_id, "githubRepo": repo, "ephemeral": True},
+        )
+        with self._lock:
+            self.conn.execute(
+                """INSERT INTO runner_leases
+                   (job_id, repository, org_id, project_id, runner_label, size, resource_id, status, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?)""",
+                (job_id, repo, org_id, project_id, lbl, size, res_id, now_iso),
+            )
+            self.conn.commit()
+        return {"handled": True, "action": "provisioned", "job_id": job_id, "size": size, "resource_id": res_id}
+
+    def _handle_completed_job(self, job_id, now_iso, destroy_fn) -> dict:
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM runner_leases WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                return {"handled": False, "reason": "unknown job_id"}
+            res_id = row["resource_id"]
+        if res_id:
+            destroy_fn(org_id=row["org_id"], project_id=row["project_id"], resource_id=res_id)
+        with self._lock:
+            self.conn.execute(
+                "UPDATE runner_leases SET status='completed', completed_at=? WHERE job_id=?",
+                (now_iso, job_id),
+            )
+            self.conn.commit()
+        return {"handled": True, "action": "destroyed", "job_id": job_id, "resource_id": res_id}
+
     def handle_workflow_job(
         self,
         payload: dict,
@@ -118,51 +160,11 @@ class RunnerBrokerStore:
         labels = [str(x) for x in (job.get("labels") or [])]
         if not job_id:
             return {"handled": False, "reason": "missing workflow_job.id"}
-
-        matched = resolve_runner_size(labels)
         now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
         if action == "queued":
-            if matched is None:
-                return {"handled": False, "reason": "no matching swirl-* label"}
-            lbl, size = matched
-            with self._lock:
-                existing = self.conn.execute("SELECT * FROM runner_leases WHERE job_id=?", (job_id,)).fetchone()
-                if existing is not None:
-                    return {"handled": True, "action": "duplicate", "job_id": job_id, "resource_id": existing["resource_id"]}
-            res_id = provision_fn(
-                org_id=org_id,
-                project_id=project_id,
-                name=f"gh-runner-{job_id}",
-                size=size,
-                spec={"githubRunsOnLabel": lbl, "githubJobId": job_id, "githubRepo": repo, "ephemeral": True},
-            )
-            with self._lock:
-                self.conn.execute(
-                    """INSERT INTO runner_leases
-                       (job_id, repository, org_id, project_id, runner_label, size, resource_id, status, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?)""",
-                    (job_id, repo, org_id, project_id, lbl, size, res_id, now_iso),
-                )
-                self.conn.commit()
-            return {"handled": True, "action": "provisioned", "job_id": job_id, "size": size, "resource_id": res_id}
-
+            return self._handle_queued_job(job_id, repo, labels, now_iso, org_id, project_id, provision_fn)
         if action == "completed":
-            with self._lock:
-                row = self.conn.execute("SELECT * FROM runner_leases WHERE job_id=?", (job_id,)).fetchone()
-                if row is None:
-                    return {"handled": False, "reason": "unknown job_id"}
-                res_id = row["resource_id"]
-            if res_id:
-                destroy_fn(org_id=row["org_id"], project_id=row["project_id"], resource_id=res_id)
-            with self._lock:
-                self.conn.execute(
-                    "UPDATE runner_leases SET status='completed', completed_at=? WHERE job_id=?",
-                    (now_iso, job_id),
-                )
-                self.conn.commit()
-            return {"handled": True, "action": "destroyed", "job_id": job_id, "resource_id": res_id}
-
+            return self._handle_completed_job(job_id, now_iso, destroy_fn)
         return {"handled": False, "reason": f"ignored action {action!r}"}
 
     def list_leases(self, *, limit: int = 50) -> list[dict]:

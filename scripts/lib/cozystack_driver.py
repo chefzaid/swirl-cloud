@@ -278,38 +278,46 @@ def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
     }]
 
 
+def _compile_fw_port_spec(rule: dict) -> dict:
+    proto = str(rule.get("protocol", "TCP")).upper()
+    if proto not in ALLOWED_FIREWALL_PROTOCOLS:
+        raise ValueError(f"Unsupported firewall protocol {proto!r}")
+    raw_port = rule["port"]
+    if isinstance(raw_port, bool):
+        raise ValueError("Firewall port must be an integer, not bool")
+    port = int(raw_port)
+    if not (1 <= port <= 65535):
+        raise ValueError(f"Firewall port out of range: {port}")
+    port_obj = {"protocol": proto, "port": port}
+    if rule.get("endPort") is not None:
+        raw_end = rule["endPort"]
+        if isinstance(raw_end, bool):
+            raise ValueError("Firewall endPort must be an integer, not bool")
+        end_port = int(raw_end)
+        if not (port <= end_port <= 65535):
+            raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
+        port_obj["endPort"] = end_port
+    return port_obj
+
+
+def _compile_fw_ip_block(rule: dict) -> dict:
+    net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
+    ip_block: dict = {"cidr": str(net)}
+    if rule.get("except") is not None:
+        raw_exc = rule["except"]
+        if isinstance(raw_exc, (str, bytes)) or not isinstance(raw_exc, (list, tuple, set)):
+            raise ValueError("Firewall rule 'except' must be a list of CIDRs")
+        if raw_exc:
+            ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in raw_exc]
+    return ip_block
+
+
 def _compile_fw_rules(raw_rules, peer_key):
     entries = []
     for rule in raw_rules:
-        proto = str(rule.get("protocol", "TCP")).upper()
-        if proto not in ALLOWED_FIREWALL_PROTOCOLS:
-            raise ValueError(f"Unsupported firewall protocol {proto!r}")
-        raw_port = rule["port"]
-        if isinstance(raw_port, bool):
-            raise ValueError("Firewall port must be an integer, not bool")
-        port = int(raw_port)
-        if not (1 <= port <= 65535):
-            raise ValueError(f"Firewall port out of range: {port}")
-        port_obj = {"protocol": proto, "port": port}
-        if rule.get("endPort") is not None:
-            raw_end = rule["endPort"]
-            if isinstance(raw_end, bool):
-                raise ValueError("Firewall endPort must be an integer, not bool")
-            end_port = int(raw_end)
-            if not (port <= end_port <= 65535):
-                raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
-            port_obj["endPort"] = end_port
-        entry = {"ports": [port_obj]}
+        entry = {"ports": [_compile_fw_port_spec(rule)]}
         if rule.get("cidr"):
-            net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
-            ip_block = {"cidr": str(net)}
-            if rule.get("except") is not None:
-                raw_exc = rule["except"]
-                if isinstance(raw_exc, (str, bytes)) or not isinstance(raw_exc, (list, tuple, set)):
-                    raise ValueError("Firewall rule 'except' must be a list of CIDRs")
-                if raw_exc:
-                    ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in raw_exc]
-            entry[peer_key] = [{"ipBlock": ip_block}]
+            entry[peer_key] = [{"ipBlock": _compile_fw_ip_block(rule)}]
         entries.append(entry)
     return entries
 
@@ -418,7 +426,7 @@ def _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec):
         }
 
 
-def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
+def _validate_pg_spec_inputs(spec: dict) -> tuple[list[str], str, int]:
     raw_exts = spec.get("extensions")
     if raw_exts is not None and (isinstance(raw_exts, (str, bytes)) or not isinstance(raw_exts, (list, tuple, set))):
         raise ValueError("PostgreSQL extensions must be a list of extension names")
@@ -432,7 +440,11 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
     raw_rr = spec.get("readReplicas")
     if raw_rr is not None and (isinstance(raw_rr, bool) or not isinstance(raw_rr, int) or raw_rr < 0 or raw_rr > 5):
         raise ValueError(f"PostgreSQL readReplicas must be an integer 0..5, got {raw_rr!r}")
-    read_replicas = int(raw_rr or 0)
+    return extensions, pg_image, int(raw_rr or 0)
+
+
+def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
+    extensions, pg_image, read_replicas = _validate_pg_spec_inputs(spec)
     total_instances = max(1, int(size_entry["instances"]) + read_replicas)
     pg_spec = {
         "instances": total_instances,

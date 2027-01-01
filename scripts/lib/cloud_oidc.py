@@ -270,6 +270,12 @@ class OidcJwtVerifier:
         self._validate_claims(payload)
         return payload
 
+    @staticmethod
+    def _finite_timestamp(val, name: str) -> float:
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+            raise OidcError(f"JWT {name} claim must be a finite numeric timestamp")
+        return float(val)
+
     def _validate_claims(self, claims: dict) -> None:
         now = self._clock()
         iss = str(claims.get("iss", "")).rstrip("/")
@@ -282,26 +288,16 @@ class OidcJwtVerifier:
         if self.audience not in aud_list and azp != self.audience:
             raise OidcError(f"JWT audience mismatch: expected {self.audience!r}")
 
-        def _finite_timestamp(val, name: str) -> float:
-            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
-                raise OidcError(f"JWT {name} claim must be a finite numeric timestamp")
-            return float(val)
-
         exp = claims.get("exp")
         if exp is None:
             raise OidcError("JWT missing numeric exp claim")
-        exp_f = _finite_timestamp(exp, "exp")
-        if now > exp_f + self.clock_skew_seconds:
+        if now > self._finite_timestamp(exp, "exp") + self.clock_skew_seconds:
             raise OidcError("JWT has expired")
 
         nbf = claims.get("nbf")
-        if nbf is not None:
-            nbf_f = _finite_timestamp(nbf, "nbf")
-            if now + self.clock_skew_seconds < nbf_f:
-                raise OidcError("JWT is not yet valid (nbf)")
+        if nbf is not None and now + self.clock_skew_seconds < self._finite_timestamp(nbf, "nbf"):
+            raise OidcError("JWT is not yet valid (nbf)")
 
         iat = claims.get("iat")
-        if iat is not None:
-            iat_f = _finite_timestamp(iat, "iat")
-            if iat_f > now + self.clock_skew_seconds:
-                raise OidcError("JWT iat is in the future")
+        if iat is not None and self._finite_timestamp(iat, "iat") > now + self.clock_skew_seconds:
+            raise OidcError("JWT iat is in the future")

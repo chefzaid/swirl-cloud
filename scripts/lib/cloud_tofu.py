@@ -81,28 +81,45 @@ def _render_postgres_tofu_lines(spec):
     return lines
 
 
-def _render_edge_tofu_lines(kind, spec, id_to_ref):
+def _render_firewall_tofu_lines(spec, id_to_ref):
     lines = []
-    if kind == "network":
-        lines.append(f"  cidr   = {_hcl_string(spec.get('cidr', '10.240.0.0/24'))}")
-    elif kind == "firewall":
-        if spec.get("targetResourceId"):
-            lines.append(f"  target_resource_id = {_hcl_ref(spec['targetResourceId'], id_to_ref)}")
-        if spec.get("ingress"):
-            lines.append(f"  ingress_rules_json = {_hcl_string(json.dumps(spec['ingress'], sort_keys=True))}")
-        if spec.get("egress"):
-            lines.append(f"  egress_rules_json = {_hcl_string(json.dumps(spec['egress'], sort_keys=True))}")
-    elif kind == "loadbalancer":
-        if spec.get("visibility"):
-            lines.append(f"  visibility = {_hcl_string(spec['visibility'])}")
-        if spec.get("floatingIpId"):
-            lines.append(f"  floating_ip_id = {_hcl_ref(spec['floatingIpId'], id_to_ref)}")
-    elif kind == "public_ip":
-        if spec.get("reverseDns"):
-            lines.append(f"  reverse_dns = {_hcl_string(spec['reverseDns'])}")
-        if spec.get("allowSmtpPort25") is True:
-            lines.append("  allow_smtp_port_25 = true")
+    if spec.get("targetResourceId"):
+        lines.append(f"  target_resource_id = {_hcl_ref(spec['targetResourceId'], id_to_ref)}")
+    if spec.get("ingress"):
+        lines.append(f"  ingress_rules_json = {_hcl_string(json.dumps(spec['ingress'], sort_keys=True))}")
+    if spec.get("egress"):
+        lines.append(f"  egress_rules_json = {_hcl_string(json.dumps(spec['egress'], sort_keys=True))}")
     return lines
+
+
+def _render_loadbalancer_tofu_lines(spec, id_to_ref):
+    lines = []
+    if spec.get("visibility"):
+        lines.append(f"  visibility = {_hcl_string(spec['visibility'])}")
+    if spec.get("floatingIpId"):
+        lines.append(f"  floating_ip_id = {_hcl_ref(spec['floatingIpId'], id_to_ref)}")
+    return lines
+
+
+def _render_public_ip_tofu_lines(spec):
+    lines = []
+    if spec.get("reverseDns"):
+        lines.append(f"  reverse_dns = {_hcl_string(spec['reverseDns'])}")
+    if spec.get("allowSmtpPort25") is True:
+        lines.append("  allow_smtp_port_25 = true")
+    return lines
+
+
+def _render_edge_tofu_lines(kind, spec, id_to_ref):
+    if kind == "network":
+        return [f"  cidr   = {_hcl_string(spec.get('cidr', '10.240.0.0/24'))}"]
+    if kind == "firewall":
+        return _render_firewall_tofu_lines(spec, id_to_ref)
+    if kind == "loadbalancer":
+        return _render_loadbalancer_tofu_lines(spec, id_to_ref)
+    if kind == "public_ip":
+        return _render_public_ip_tofu_lines(spec)
+    return []
 
 
 def _render_kind_tofu_lines(kind, spec, id_to_ref):
