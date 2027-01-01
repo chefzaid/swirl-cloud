@@ -879,6 +879,18 @@ function _renderProjectResourcesBulkBar(selectedList) {
   );
 }
 
+function _buildProjectResourceRow(r) {
+  const cb = el("input", { type: "checkbox", checked: state.selectedIds.has(r.id), "aria-label": `Select ${r.name}` });
+  cb.addEventListener("change", () => { if (cb.checked) state.selectedIds.add(r.id); else state.selectedIds.delete(r.id); renderView(); });
+  return {
+    raw: r,
+    cells: [
+      cb, cellStrong(r.name), cellMono(r.id), cellPill(r.kind), cellMono(r.size), r.region, statusPill(r.actual_state), formatEur(r.monthly_eur),
+      pageActions(btnSm("Details", () => openResourceDrawer(r, "overview")), btnSm("YAML", () => openResourceDrawer(r, "yaml")), btn(t("delete"), () => openConfirmDeleteModal(r), "btn btn-sm btn-danger")),
+    ],
+  };
+}
+
 function _renderProjectResourcesCard(container) {
   const card = cardBox(cardHeader(`Project IaaS Resources & Blueprints (${state.resources.length})`, "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project."));
   const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
@@ -887,18 +899,15 @@ function _renderProjectResourcesCard(container) {
   card.appendChild(el("div", { class: "toolbar" },
     el("div", { class: "filter-pills" }, kinds.map((k) => el("button", {
       class: `filter-pill${state.resFilterKind === k ? " active" : ""}`, type: "button",
-      text: k === "all" ? `All (${state.resources.length})` : k,
-      onclick: () => { state.resFilterKind = k; renderView(); },
+      text: k === "all" ? `All (${state.resources.length})` : k, onclick: () => { state.resFilterKind = k; renderView(); },
     }))),
     searchIn,
   ));
-
   const term = state.resSearch.trim().toLowerCase();
   const filtered = state.resources.filter((r) => (state.resFilterKind === "all" || r.kind === state.resFilterKind) && (!term || `${r.name} ${r.id} ${r.kind} ${r.size} ${r.region}`.toLowerCase().includes(term)));
   if (!filtered.length) {
     card.appendChild(el("div", { class: "empty-state" },
-      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
-      el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
+      el("div", { class: "empty-title", text: t("emptyResourcesTitle") }), el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
       btn(t("newResource"), () => { state.createOpen = true; renderView(); }, "btn btn-primary"),
     ));
     container.appendChild(card);
@@ -908,25 +917,10 @@ function _renderProjectResourcesCard(container) {
   if (selectedList.length) card.appendChild(_renderProjectResourcesBulkBar(selectedList));
   const selAllCb = el("input", { type: "checkbox", checked: filtered.every((r) => state.selectedIds.has(r.id)), "aria-label": "Select all visible resources" });
   selAllCb.addEventListener("change", () => {
-    if (selAllCb.checked) filtered.forEach((r) => state.selectedIds.add(r.id));
-    else filtered.forEach((r) => state.selectedIds.delete(r.id));
+    if (selAllCb.checked) filtered.forEach((r) => state.selectedIds.add(r.id)); else filtered.forEach((r) => state.selectedIds.delete(r.id));
     renderView();
   });
-  card.appendChild(buildTable(
-    [selAllCb, "Name", "ID", "Kind", "Size", "Region", "State", "Fixed Price", "Actions"],
-    filtered.map((r) => {
-      const cb = el("input", { type: "checkbox", checked: state.selectedIds.has(r.id), "aria-label": `Select ${r.name}` });
-      cb.addEventListener("change", () => { if (cb.checked) state.selectedIds.add(r.id); else state.selectedIds.delete(r.id); renderView(); });
-      return {
-        raw: r,
-        cells: [
-          cb, cellStrong(r.name), cellMono(r.id), cellPill(r.kind), cellMono(r.size), r.region, statusPill(r.actual_state), formatEur(r.monthly_eur),
-          pageActions(btnSm("Details", () => openResourceDrawer(r, "overview")), btnSm("YAML", () => openResourceDrawer(r, "yaml")), btn(t("delete"), () => openConfirmDeleteModal(r), "btn btn-sm btn-danger")),
-        ],
-      };
-    }),
-    { onRowClick: (r) => openResourceDrawer(r, "overview") },
-  ));
+  card.appendChild(buildTable([selAllCb, "Name", "ID", "Kind", "Size", "Region", "State", "Fixed Price", "Actions"], filtered.map(_buildProjectResourceRow), { onRowClick: (r) => openResourceDrawer(r, "overview") }));
   container.appendChild(card);
 }
 
@@ -1242,12 +1236,18 @@ function _renderLiveNodesCard(slot, liveSum, liveCap, livePost) {
   ));
 }
 
+function _buildClusterLimitRangesStrip(lrs) {
+  return lrs.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, ...lrs.map((lr) => {
+    const first = (lr.limits && lr.limits[0]) || {};
+    const defLim = Object.entries(first.default || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+    const defReq = Object.entries(first.defaultRequest || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+    return cellPillMono(`LimitRange ${lr.namespace}/${lr.name}: req(${defReq || "—"}) lim(${defLim || "—"})`);
+  })) : null;
+}
+
 function _renderClusterGovernanceCard(slot, liveGov) {
   if (!(liveGov && liveGov.available)) return;
-  const pcs = liveGov.priorityClasses || [];
-  const pdbs = liveGov.podDisruptionBudgets || [];
-  const lrs = liveGov.limitRanges || [];
-  const scs = liveGov.storageClasses || [];
+  const [pcs, pdbs, lrs, scs] = [liveGov.priorityClasses || [], liveGov.podDisruptionBudgets || [], liveGov.limitRanges || [], liveGov.storageClasses || []];
   if (!pcs.length && !pdbs.length && !scs.length) return;
   const gs = liveGov.summary || {};
   slot.appendChild(cardMb(
@@ -1260,37 +1260,20 @@ function _renderClusterGovernanceCard(slot, liveGov) {
         ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
       ])),
     ),
-    pcs.length ? el("div", { style: "margin-bottom:12px" },
-      el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }),
-      buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
-        cellMono(p.name, true),
-        cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true),
-        p.preemptionPolicy, cellMono(String(p.activePods)),
-      ])),
-    ) : null,
-    pdbs.length ? el("div", { style: "margin-bottom:12px" },
-      el("h4", { style: "margin:0 0 6px", text: `PodDisruptionBudgets (${pdbs.length})` }),
-      buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
-        cellPillMono(p.namespace), cellMono(p.name, true),
-        cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
-        `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
-      ])),
-    ) : null,
-    scs.length ? el("div", { style: "margin-bottom:10px" },
-      el("h4", { style: "margin:0 0 6px", text: `StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})` }),
-      buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
-        el("div", { style: "display:flex;gap:6px;align-items:center" }, cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
-        cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
-        cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
-        cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
-      ])),
-    ) : null,
-    lrs.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, ...lrs.map((lr) => {
-      const first = (lr.limits && lr.limits[0]) || {};
-      const defLim = Object.entries(first.default || {}).map(([k, v]) => `${k}=${v}`).join(", ");
-      const defReq = Object.entries(first.defaultRequest || {}).map(([k, v]) => `${k}=${v}`).join(", ");
-      return cellPillMono(`LimitRange ${lr.namespace}/${lr.name}: req(${defReq || "—"}) lim(${defLim || "—"})`);
-    })) : null,
+    pcs.length ? el("div", { style: "margin-bottom:12px" }, el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
+      cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods)),
+    ]))) : null,
+    pdbs.length ? el("div", { style: "margin-bottom:12px" }, el("h4", { style: "margin:0 0 6px", text: `PodDisruptionBudgets (${pdbs.length})` }), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
+      cellPillMono(p.namespace), cellMono(p.name, true), cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
+      `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
+    ]))) : null,
+    scs.length ? el("div", { style: "margin-bottom:10px" }, el("h4", { style: "margin:0 0 6px", text: `StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})` }), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
+      el("div", { style: "display:flex;gap:6px;align-items:center" }, cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
+      cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
+      cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
+      cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
+    ]))) : null,
+    _buildClusterLimitRangesStrip(lrs),
   ));
 }
 
@@ -1613,8 +1596,7 @@ async function _loadFinopsSealedInvoicesCard(invSlot) {
 }
 
 function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
-  const tot = m.totals || {};
-  const rows = m.namespaces || [];
+  const [tot, rows] = [m.totals || {}, m.namespaces || []];
   const fc = (posture && posture.available && posture.finopsComparison) || {};
   const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
   mSlot.appendChild(kpiRow(kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
@@ -1628,39 +1610,25 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
     const savePct = awsAlloc > 0 ? Math.max(0, Math.round((1 - bareMetalEur / awsAlloc) * 100)) : 0;
     mSlot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:14px" },
       cellStrong("Live Hyperscaler Savings & Carbon Benchmark (Prometheus): "),
-      el("span", {
-        text: `AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`,
-      }),
+      el("span", { text: `AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).` }),
     ));
   }
   mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
     periodIn,
     btnSm("Seal & Issue Monthly Invoice", async () => {
       try {
-        const res = await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() });
-        const inv = res.invoice || {};
+        const inv = (await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() })).invoice || {};
         toast(`Issued ${inv.invoice_id} (${formatEur(inv.total_eur)}) · SHA-256 ${String(inv.sha256 || "").slice(0, 10)}…`, "ok");
         await _loadFinopsSealedInvoicesCard(invSlot);
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-primary btn-sm"),
     btnSm("Export Metering CSV", () => {
-      downloadCsv(
-        "swirl-live-namespace-metering.csv",
-        ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"],
-        rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur]),
-      );
+      downloadCsv("swirl-live-namespace-metering.csv", ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur]));
       toast("Downloaded live namespace metering CSV", "ok");
     }),
   )), buildTable(
     ["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"],
-    rows.map((r) => [
-      cellMono(r.namespace, true),
-      String(r.pods),
-      `${r.cpuCores} vCPU`,
-      `${r.memoryGiB} GiB`,
-      `${r.storageGiB} GiB`,
-      cellPill(formatEur(r.estimatedMonthlyEur)),
-    ]),
+    rows.map((r) => [cellMono(r.namespace, true), String(r.pods), `${r.cpuCores} vCPU`, `${r.memoryGiB} GiB`, `${r.storageGiB} GiB`, cellPill(formatEur(r.estimatedMonthlyEur))]),
   )));
 }
 
