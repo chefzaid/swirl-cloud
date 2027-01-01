@@ -673,25 +673,7 @@ function _buildPipelineRow(p) {
   return [cellStrong(p.projectPath), cellMono(`#${p.pipelineId}`), _pipelineStatusBadge(p.status), cellMono(`${p.ref} · ${p.sha}`), formatDate(p.updatedAt || p.createdAt), acts];
 }
 
-async function renderLiveTabPipelines(slot, ctx) {
-  const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
-    apiGetLive("/v1/live/gitlab/pipelines", { pipelines: [], summary: {} }),
-    apiGetLive("/v1/live/gitlab/runners", { summary: {}, runners: [] }),
-    apiGetLive("/v1/live/dora/metrics"),
-    apiGetLive("/v1/live/gitlab/merge-requests", { mergeRequests: [] }),
-    apiGetLive("/v1/live/gitlab/registry", { repositories: [] }),
-  ]);
-  _renderPipelinesDoraCard(slot, doraRes);
-  _renderPipelinesMrRadarCard(slot);
-  if (runRes && runRes.available && runRes.summary) {
-    const rs = runRes.summary;
-    slot.appendChild(kpiRow(kpiCard("CI Runner Capacity", `${rs.activeJobs || 0} / ${rs.totalSlots || 0} busy`, `${rs.runnerPools || 0} active runner pool(s)`),
-      kpiCard("24h CI Jobs", String(rs.jobs24h || 0), `${rs.passRate24hPct ?? 100}% pass · ${rs.failedJobs24h || 0} failed`),
-      kpiCard("Runner Queue P90", rs.queueP90Seconds != null ? `${rs.queueP90Seconds}s` : "—", "6h CI job wait SLI"),
-      kpiCard("Live Pipelines", String((plRes.pipelines || []).length), "Recent across platform repos"),
-    ));
-  }
-  if (!plRes.available) { slot.appendChild(cardBox(callout("Live GitLab API credentials not configured."))); return; }
+function _renderPipelinesListCard(slot, plRes) {
   const sm = plRes.summary || {};
   const pls = plRes.pipelines || [];
   const pSel = selStyled("max-width:220px", optEl("", "All repositories"), ...Array.from(new Set(pls.map((p) => p.projectPath))).sort().map((n) => optEl(n, n)));
@@ -714,7 +696,28 @@ async function renderLiveTabPipelines(slot, ctx) {
   for (const p of pls) { if (p.projectId && p.projectPath && !projMap.has(p.projectId)) projMap.set(p.projectId, p.projectPath); }
   const runPipeBtn = btnSm("+ Run Pipeline", () => _openPipelineTriggerModal(projMap), "btn btn-sm btn-primary");
   slot.appendChild(cardMb(cardHeader(`Live GitLab CI/CD Pipelines (${pls.length})`, "Real-time CI pipeline runs across all platform & application repositories in GitLab.", pageActions(pSel, projMap.size ? runPipeBtn : null)), pSlot));
+}
 
+async function renderLiveTabPipelines(slot, ctx) {
+  const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
+    apiGetLive("/v1/live/gitlab/pipelines", { pipelines: [], summary: {} }),
+    apiGetLive("/v1/live/gitlab/runners", { summary: {}, runners: [] }),
+    apiGetLive("/v1/live/dora/metrics"),
+    apiGetLive("/v1/live/gitlab/merge-requests", { mergeRequests: [] }),
+    apiGetLive("/v1/live/gitlab/registry", { repositories: [] }),
+  ]);
+  _renderPipelinesDoraCard(slot, doraRes);
+  _renderPipelinesMrRadarCard(slot);
+  if (runRes && runRes.available && runRes.summary) {
+    const rs = runRes.summary;
+    slot.appendChild(kpiRow(kpiCard("CI Runner Capacity", `${rs.activeJobs || 0} / ${rs.totalSlots || 0} busy`, `${rs.runnerPools || 0} active runner pool(s)`),
+      kpiCard("24h CI Jobs", String(rs.jobs24h || 0), `${rs.passRate24hPct ?? 100}% pass · ${rs.failedJobs24h || 0} failed`),
+      kpiCard("Runner Queue P90", rs.queueP90Seconds != null ? `${rs.queueP90Seconds}s` : "—", "6h CI job wait SLI"),
+      kpiCard("Live Pipelines", String((plRes.pipelines || []).length), "Recent across platform repos"),
+    ));
+  }
+  if (!plRes.available) { slot.appendChild(cardBox(callout("Live GitLab API credentials not configured."))); return; }
+  _renderPipelinesListCard(slot, plRes);
   _renderPipelinesMergeRequestsCard(slot, mrRes);
   _renderPipelinesRegistryCard(slot, regRes);
 }
@@ -1221,6 +1224,29 @@ async function _openLiveDrainReadinessModal() {
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to simulate drain readiness", "err")); }
 }
 
+function _renderIncidentPostmortemBody(bodyHolder, pm, hrs) {
+  const sm = pm.summary || {};
+  const tl = pm.timeline || [];
+  bodyHolder.textContent = "";
+  bodyHolder.appendChild(kpiRow(
+    kpiCard("Timeline Events", String(sm.eventsTotal || 0), `Last ${pm.windowHours || hrs}h`),
+    kpiCard("K8s Warnings", String(sm.k8sWarnings || 0), `${sm.oomKills || 0} OOMKill(s)`),
+    kpiCard("Argo CD Deploys", String(sm.argocdDeployments || 0), "GitOps sync history"),
+    kpiCard("Operator Mutations", String(sm.operatorMutations || 0), "Audited actions"),
+  ));
+  bodyHolder.appendChild(tl.length ? buildTable(["Timestamp", "Source", "Severity", "Subject", "Detail"], tl.slice(0, 35).map((e) => [
+    cellMonoSm(formatDate(e.timestamp)), cellPillMono(e.source),
+    cellPill(e.severity, e.severity === "critical" ? "err" : (e.severity === "warn" ? "warn" : "info")),
+    cellMonoSm(e.subject, true), spanText(e.summary, "font-size:12px"),
+  ])) : callout(`Zero warning events or disruptions in the last ${hrs} hour(s).`, "ok"));
+  if (pm.markdown) {
+    bodyHolder.appendChild(el("details", { style: "margin-top:10px" },
+      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Post-Mortem Markdown Template" }),
+      divStyled("margin-top:8px", renderSafeMarkdown(pm.markdown)),
+    ));
+  }
+}
+
 async function _openIncidentPostmortemModal() {
   let winHours = 24;
   let cachedPm = null;
@@ -1236,26 +1262,7 @@ async function _openIncidentPostmortemModal() {
     try {
       const pm = await apiGet(`/v1/live/incidents/postmortem?hours=${hrs}`);
       cachedPm = pm;
-      const sm = pm.summary || {};
-      const tl = pm.timeline || [];
-      bodyHolder.textContent = "";
-      bodyHolder.appendChild(kpiRow(
-        kpiCard("Timeline Events", String(sm.eventsTotal || 0), `Last ${pm.windowHours || hrs}h`),
-        kpiCard("K8s Warnings", String(sm.k8sWarnings || 0), `${sm.oomKills || 0} OOMKill(s)`),
-        kpiCard("Argo CD Deploys", String(sm.argocdDeployments || 0), "GitOps sync history"),
-        kpiCard("Operator Mutations", String(sm.operatorMutations || 0), "Audited actions"),
-      ));
-      bodyHolder.appendChild(tl.length ? buildTable(["Timestamp", "Source", "Severity", "Subject", "Detail"], tl.slice(0, 35).map((e) => [
-        cellMonoSm(formatDate(e.timestamp)), cellPillMono(e.source),
-        cellPill(e.severity, e.severity === "critical" ? "err" : (e.severity === "warn" ? "warn" : "info")),
-        cellMonoSm(e.subject, true), spanText(e.summary, "font-size:12px"),
-      ])) : callout(`Zero warning events or disruptions in the last ${hrs} hour(s).`, "ok"));
-      if (pm.markdown) {
-        bodyHolder.appendChild(el("details", { style: "margin-top:10px" },
-          el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Post-Mortem Markdown Template" }),
-          divStyled("margin-top:8px", renderSafeMarkdown(pm.markdown)),
-        ));
-      }
+      _renderIncidentPostmortemBody(bodyHolder, pm, hrs);
     } catch (e) { bodyHolder.textContent = ""; bodyHolder.appendChild(callout(e.message || "Failed to build post-mortem", "err")); }
   }
   openModal("Live Incident Post-Mortem & Operations Timeline", divBox(winPills, bodyHolder), [
@@ -1681,6 +1688,17 @@ const _LIVE_CLUSTER_TAB_RENDERERS = {
   nodes: renderLiveTabNodes,
 };
 
+function _renderLiveClusterKpis(slot, summary, argo, backups, c) {
+  const k8sVer = (summary.nodes || []).map((n) => n.kubeletVersion).filter(Boolean)[0] || "K3s";
+  const argoHealthy = (argo.applications || []).filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length;
+  slot.appendChild(kpiGrid(
+    kpiCard("Cluster Nodes", `${c.nodesReady || 0} / ${c.nodesTotal || 0}`, k8sVer),
+    kpiCard("Deployments Ready", `${c.deploymentsReady || 0} / ${c.deploymentsTotal || 0}`, `${c.podsRunning || 0} / ${c.podsTotal || 0} pods running`),
+    kpiCard("Argo CD Apps", `${argoHealthy} / ${(argo.applications || []).length}`, "Synced & Healthy"),
+    kpiCard("ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, `${(backups.backupVolumes || []).length} Longhorn backups`),
+  ));
+}
+
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [
@@ -1716,11 +1734,9 @@ async function renderLiveCluster(container) {
     }
 
     const c = summary.counts || {};
-    slot.appendChild(kpiGrid(kpiCard("Cluster Nodes", `${c.nodesReady || 0} / ${c.nodesTotal || 0}`, (summary.nodes || []).map((n) => n.kubeletVersion).filter(Boolean)[0] || "K3s"), kpiCard("Deployments Ready", `${c.deploymentsReady || 0} / ${c.deploymentsTotal || 0}`, `${c.podsRunning || 0} / ${c.podsTotal || 0} pods running`), kpiCard("Argo CD Apps", `${(argo.applications || []).filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length} / ${(argo.applications || []).length}`, "Synced & Healthy"), kpiCard("ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, `${(backups.backupVolumes || []).length} Longhorn backups`)));
-
-    const liveTabCtx = { summary, workloads, argo, backups, c };
+    _renderLiveClusterKpis(slot, summary, argo, backups, c);
     const renderTab = _LIVE_CLUSTER_TAB_RENDERERS[state.liveTab] || renderLiveTabNodes;
-    await renderTab(slot, liveTabCtx);
+    await renderTab(slot, { summary, workloads, argo, backups, c });
   } catch (err) {
     slot.textContent = "";
     slot.appendChild(renderActionableError(err));
