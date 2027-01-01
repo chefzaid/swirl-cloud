@@ -796,25 +796,25 @@ _LIVE_ENDPOINT_SPECS = (
 )
 
 
+_FIELD_CASTERS = {
+    "int": lambda v: int(v or 0),
+    "float": lambda v: float(v or 0.0),
+    "bool": bool,
+    "str": lambda v: str(v or ""),
+    "sha12": lambda v: str(v or "")[:12],
+    "len": lambda v: len(v or []),
+    "raw": lambda v: v,
+}
+
+
 def _extract_field(payload: dict, cast_mode: str, field_path: str):
     val = payload
     for part in field_path.split("."):
         val = (val or {}).get(part) if isinstance(val, dict) else None
-    if cast_mode == "int":
-        return int(val or 0)
-    if cast_mode == "float":
-        return float(val or 0.0)
-    if cast_mode == "bool":
-        return bool(val)
-    if cast_mode == "str":
-        return str(val or "")
-    if cast_mode == "sha12":
-        return str(val or "")[:12]
-    if cast_mode == "len":
-        return len(val or [])
-    if cast_mode == "raw":
-        return val
-    raise ValueError(f"Unsupported cast_mode: {cast_mode!r}")
+    caster = _FIELD_CASTERS.get(cast_mode)
+    if caster is None:
+        raise ValueError(f"Unsupported cast_mode: {cast_mode!r}")
+    return caster(val)
 
 
 def _verify_ws_security(base: str, hdr: dict) -> bool:

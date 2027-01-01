@@ -724,6 +724,18 @@ def first_steps_only(report, as_json):
     return 0 if published else 1
 
 
+def _run_cluster_checks(report, *, skip_endpoints: bool):
+    checks = [check_nodes, check_pods, check_external_secrets, check_applications, check_vault, check_cloud_control_plane,
+              check_longhorn, check_storage_profile, check_tls_secrets, check_mail]
+    if not skip_endpoints:
+        checks.append(check_ingress)
+    for check in checks:
+        try:
+            check(report)
+        except (RuntimeError, subprocess.SubprocessError, KeyError, ValueError) as error:
+            report.add(FAIL, check.__name__.removeprefix("check_").replace("_", " ").title(), f"check failed: {error}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true", help="print machine-readable results")
@@ -741,13 +753,7 @@ def main():
     report = Report()
     if args.first_steps:
         return first_steps_only(report, args.json)
-    checks = [check_nodes, check_pods, check_external_secrets, check_applications, check_vault, check_cloud_control_plane, check_longhorn, check_storage_profile,
-              check_tls_secrets, check_mail] + ([] if args.skip_endpoints else [check_ingress])
-    for check in checks:
-        try:
-            check(report)
-        except (RuntimeError, subprocess.SubprocessError, KeyError, ValueError) as error:
-            report.add(FAIL, check.__name__.removeprefix("check_").replace("_", " ").title(), f"check failed: {error}")
+    _run_cluster_checks(report, skip_endpoints=args.skip_endpoints)
     check_disk(report)
     check_firewall(report)
     check_audit(report)

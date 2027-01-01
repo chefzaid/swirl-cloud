@@ -159,7 +159,7 @@ def _score_sov_governance_pillars(*, strict_clean, secnumcloud_iaas, iaas, in_eu
     ]
 
 
-def _score_sov_technical_pillars(*, strict_clean, in_eu, image_mirror, component_summary, non_eu_paths, energy_metering):
+def _score_sov5_supply_chain(*, strict_clean, in_eu, image_mirror, component_summary):
     sc_gaps = []
     if not image_mirror:
         sc_gaps.append("IMAGE_MIRROR_REGISTRY is unset (container images pull from global upstream registries)")
@@ -168,12 +168,14 @@ def _score_sov_technical_pillars(*, strict_clean, in_eu, image_mirror, component
             f"{component_summary['nonEuCommercial']}/{component_summary['total']} registered components have non-EU commercial maintainers"
         )
     if image_mirror and strict_clean:
-        sov5 = (3, f"Local pull-through/offline image mirror configured ({image_mirror}) with pinned digests and SBOM/VEX register ({component_summary['total']} components); capped at SEAL-3 due to global server silicon and upstream OSS maintainers.", sc_gaps)
-    elif image_mirror:
-        sov5 = (2, f"Image mirror configured ({image_mirror}) with pinned digests and SBOM register.", sc_gaps)
-    else:
-        sov5 = (2 if in_eu else 1, f"Pinned image digests and SBOM/VEX register ({component_summary['total']} components) are active, but runtime pulls rely on external upstream registries.", sc_gaps)
+        return (3, f"Local pull-through/offline image mirror configured ({image_mirror}) with pinned digests and SBOM/VEX register ({component_summary['total']} components); capped at SEAL-3 due to global server silicon and upstream OSS maintainers.", sc_gaps)
+    if image_mirror:
+        return (2, f"Image mirror configured ({image_mirror}) with pinned digests and SBOM register.", sc_gaps)
+    return (2 if in_eu else 1, f"Pinned image digests and SBOM/VEX register ({component_summary['total']} components) are active, but runtime pulls rely on external upstream registries.", sc_gaps)
 
+
+def _score_sov_technical_pillars(*, strict_clean, in_eu, image_mirror, component_summary, non_eu_paths, energy_metering):
+    sov5 = _score_sov5_supply_chain(strict_clean=strict_clean, in_eu=in_eu, image_mirror=image_mirror, component_summary=component_summary)
     non_osi_count = len(component_summary["nonOsiLicences"])
     tech_gaps = (
         [f"{non_osi_count} component(s) use non-OSI source-available licences (tracked in config/third-party-licences.yaml)"]
@@ -185,17 +187,14 @@ def _score_sov_technical_pillars(*, strict_clean, in_eu, image_mirror, component
         "Open-standards Kubernetes, OpenTofu HCL export, NIST OSCAL evidence, and EU Data Act exit tooling eliminate hyperscaler lock-in.",
         tech_gaps,
     )
-
     if strict_clean:
         sov7 = (3, "Self-hosted SIEM, Prometheus compliance checks, Vault KMS, Trivy scanning, and hash-chained signed audit seals operate entirely inside EU control.", [])
     else:
         sov7 = (2, "Security tooling and compliance evidence pack are self-hosted, while non-strict mode permits external edge/outage integrations.", [p for p in non_eu_paths if any(k in p.lower() for k in ("outage", "status", "acme"))])
-
     if energy_metering:
         sov8 = (3, "Bare-metal consolidation, right-sized light/standard profiles, office-hours non-prod scheduling, and active per-node energy/carbon metering.", [])
     else:
         sov8 = (2, "Bare-metal consolidation, right-sized profiles, and office-hours non-prod scheduling reduce idle waste; hardware RAPL/BMC carbon metering is not yet enabled.", ["Enable ENERGY_METERING_ENABLED=true once per-node RAPL/BMC carbon showback (§34) is deployed"])
-
     return [
         ("SOV-5", "Supply Chain Sovereignty", sov5),
         ("SOV-6", "Technological Sovereignty", sov6),
