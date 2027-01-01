@@ -173,6 +173,25 @@ class _BrokerHandler(http.server.BaseHTTPRequestHandler):
             return
         return self._send(404, {"error": "Not found"})
 
+    def _handle_github_webhook(self, raw: bytes):
+        sig = self.headers.get("X-Hub-Signature-256", "")
+        if not rb.verify_github_signature(self._webhook_secret, raw, sig):
+            return self._send(401, {"error": "Invalid X-Hub-Signature-256"})
+        event = self.headers.get("X-GitHub-Event", "")
+        if event != "workflow_job":
+            return self._send(200, {"handled": False, "reason": f"ignored event {event!r}"})
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return self._send(400, {"error": "Invalid JSON payload"})
+        if not isinstance(payload, dict):
+            return self._send(400, {"error": "Webhook payload must be a JSON object"})
+        out = self._store.handle_workflow_job(
+            payload, org_id=self._org_id, project_id=self._project_id,
+            provision_fn=self._provision_fn, destroy_fn=self._destroy_fn,
+        )
+        return self._send(200, out)
+
     def do_POST(self):  # noqa: N802
         parsed = urlparse(self.path)
         length = self._parse_content_length(MAX_JSON_BODY_BYTES)
@@ -180,23 +199,7 @@ class _BrokerHandler(http.server.BaseHTTPRequestHandler):
             return
         raw = self.rfile.read(length) if length > 0 else b"{}"
         if parsed.path == "/webhooks/github":
-            sig = self.headers.get("X-Hub-Signature-256", "")
-            if not rb.verify_github_signature(self._webhook_secret, raw, sig):
-                return self._send(401, {"error": "Invalid X-Hub-Signature-256"})
-            event = self.headers.get("X-GitHub-Event", "")
-            if event != "workflow_job":
-                return self._send(200, {"handled": False, "reason": f"ignored event {event!r}"})
-            try:
-                payload = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return self._send(400, {"error": "Invalid JSON payload"})
-            if not isinstance(payload, dict):
-                return self._send(400, {"error": "Webhook payload must be a JSON object"})
-            out = self._store.handle_workflow_job(
-                payload, org_id=self._org_id, project_id=self._project_id,
-                provision_fn=self._provision_fn, destroy_fn=self._destroy_fn,
-            )
-            return self._send(200, out)
+            return self._handle_github_webhook(raw)
         if parsed.path == "/_apis/artifactcache/caches":
             try:
                 body = json.loads(raw.decode("utf-8"))
