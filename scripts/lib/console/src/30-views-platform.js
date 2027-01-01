@@ -380,7 +380,7 @@ function renderFirewalls(container) {
       el("label", { class: "check-row" }, fields.allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
       el("label", { class: "check-row" }, fields.allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
     ),
-    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), fields.justIn),
+    fieldStyled("margin-bottom:12px", "Security Justification (audited)", fields.justIn),
     pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", {
       class: "btn", type: "button",
       text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
@@ -436,7 +436,7 @@ function renderVpn(container) {
     errSlot,
     formRow(formField("Tunnel Name", nameIn), formField("Project VPC CIDR", projCidrIn), formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn)),
     formRow(formField("Peer Endpoint (host:port)", endpointIn), formField("Tunnel /30 CIDR", tunnelCidrIn), formField("Listen UDP Port", listenPortIn), formField("MTU (1280-1420)", mtuIn)),
-    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn),
+    fieldStyled("margin-bottom:12px", "Remote Peer X25519 Public Key (44-char base64)", peerKeyIn),
     pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true))),
   ));
   container.appendChild(outSlot);
@@ -463,8 +463,7 @@ function _renderS3KeysCard(buckets, keys) {
   const keysCard = cardBox(
     cardHeader(`Project-Scoped S3 Access Keys (${keys.length})`, null, cellPill(`${buckets.length} Active S3 Buckets`)),
     secretBanner, keyErr,
-    formRow(formField("Bucket Name", bNameIn), formField("Permissions", permSel), el("div", { class: "field", style: "justify-content:flex-end" },
-      btn("Mint S3 Access Key", async () => {
+    formRow(formField("Bucket Name", bNameIn), formField("Permissions", permSel), fieldEnd(btn("Mint S3 Access Key", async () => {
         keyErr.textContent = "";
         secretBanner.textContent = "";
         try {
@@ -762,7 +761,7 @@ function renderVmwareMigration(container) {
     cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")), errSlot,
     formRow(formField("Target Kubernetes Namespace", nsIn), formField("vCenter HTTPS URL (optional)", vcUrlIn)),
     formRow(formField("vCenter Credentials Secret Ref", vcSecIn), formField("vCenter TLS Thumbprint", vcThumbIn)),
-    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn),
+    fieldStyled("margin-bottom:10px", "RVTools CSV Rows", csvIn),
     pageActions(btn("Analyze Estate & Generate KubeVirt Manifests", () => runPlan(false), "btn btn-primary"), btn("Apply CDI/KubeVirt Live (kubectl)", () => runPlan(true))),
   ));
   container.appendChild(outSlot);
@@ -1027,7 +1026,7 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
   slot.appendChild(cardBox(
     cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
     vErr,
-    formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), el("div", { class: "field", style: "justify-content:flex-end" }, btnSm("Load Vault Metadata", loadVaultMeta))),
+    formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), fieldEnd(btnSm("Load Vault Metadata", loadVaultMeta))),
     vMetaSlot,
     formRow(formField("Secret Key Name", vKeyIn), formField("Secret Value (Write-Only)", vValIn)),
     el("div", { class: "toolbar" },
@@ -1632,7 +1631,7 @@ function _renderJmlLifecycleCard(slot) {
   slot.appendChild(cardBox(
     cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
     formRow(formField("Lifecycle Event", jmlEvSel), formField("Employee Email", jmlEmailIn), formField("Role (or Old Role)", jmlRoleSel), formField("New Role (Mover)", jmlNewRoleSel)),
-    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Successor Email (for Leaver ownership transfer)" }), jmlSuccIn),
+    fieldStyled("margin-bottom:10px", "Successor Email (for Leaver ownership transfer)", jmlSuccIn),
     pageActions(
       btnSm("Generate Audited JML Action Plan", async () => {
         jmlOut.textContent = "";
@@ -1748,7 +1747,7 @@ function _renderDevTabWorkspaces(container, errSlot, outSlot) {
     cardHeader("PSS-Restricted Cloud Dev Workspace Compiler", null, cellPill("Keycloak OIDC · Idle Auto-Stop", "ok")),
     errSlot,
     formRow(formField("Developer Slug", devIn), formField("Workspace Size", sizeSel), formField("Idle Auto-Stop (minutes)", idleIn)),
-    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Git Repository HTTPS URL" }), repoIn),
+    fieldStyled("margin-bottom:12px", "Git Repository HTTPS URL", repoIn),
     pageActions(btn("Compile Dev Workspace Manifests", () => runWorkspace(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => runWorkspace(true))),
   ));
   container.appendChild(outSlot);
@@ -1844,7 +1843,7 @@ function _renderDevTabClones(container, errSlot, outSlot) {
     cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")),
     errSlot,
     formRow(formField("Source Environment", srcSel), formField("Clone Name", cnameIn), formField("TTL Days (1-30)", ttlIn)),
-    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Anonymization SQL Path (GDPR Art. 5(1)(c) — mandatory for prod)" }), anonIn),
+    fieldStyled("margin-bottom:12px", "Anonymization SQL Path (GDPR Art. 5(1)(c) — mandatory for prod)", anonIn),
     btn("Build Environment Clone Plan", async () => {
       errSlot.textContent = "";
       outSlot.textContent = "";
@@ -2024,8 +2023,7 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
     )),
     callout("Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py).", "ok", "margin-bottom:10px"),
     errSlot,
-    formRow(formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn), el("div", { class: "field", style: "justify-content:flex-end" },
-      btnSm("Resolve Runner Size & Arch", async () => {
+    formRow(formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn), fieldEnd(btnSm("Resolve Runner Size & Arch", async () => {
         errSlot.textContent = "";
         outSlot.textContent = "";
         try {
@@ -2122,8 +2120,8 @@ function _renderDevTabJobs(container, errSlot, outSlot) {
     cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")),
     errSlot,
     formRow(formField("App Name", jAppIn), formField("Live Namespace", jNsSel), formField("Job Name", jNameIn), formField("5-Field Cron", jSchedIn), formField("IANA Timezone", jTzIn)),
-    el("div", { class: "field", style: "margin-bottom:8px" }, el("label", { text: "Digest-Pinned Image (@sha256:...)" }), jImgIn),
-    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Command" }), jCmdIn),
+    fieldStyled("margin-bottom:8px", "Digest-Pinned Image (@sha256:...)", jImgIn),
+    fieldStyled("margin-bottom:12px", "Command", jCmdIn),
     btn("Compile CronJob & PrometheusRule", async () => {
       errSlot.textContent = "";
       outSlot.textContent = "";

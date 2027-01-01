@@ -1124,7 +1124,7 @@ function _openRequestPeeringModal(vpcs) {
   const errSlot = el("div");
   openModal("Request VPC Peering", el("div", null,
     errSlot,
-    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Source VPC (this project)" }), srcSel),
+    fieldStyled("margin-bottom:10px", "Source VPC (this project)", srcSel),
     formField("Target VPC ID", dstIn),
   ), [
     el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
@@ -1853,8 +1853,7 @@ function _renderFinopsBillQuote(container) {
     } catch (e) { qErr.appendChild(renderActionableError(e)); }
   }
 
-  container.appendChild(cardBox(cardHeader("Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote", null, cellPill("100% Local · Zero External Calls", "ok")), qErr, el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Bill CSV (ServiceName, ResourceId, vCPU, MemoryGiB, StorageGiB, HA, BilledCost, BillingCurrency)" }), csvIn), formRow(formField("USD -> EUR Exchange Rate", fxIn), el("div", { class: "field", style: "justify-content:flex-end" },
-    btn("Calculate Fixed-Price Quote", runQuote, "btn btn-primary"),
+  container.appendChild(cardBox(cardHeader("Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote", null, cellPill("100% Local · Zero External Calls", "ok")), qErr, fieldStyled("margin-bottom:10px", "Bill CSV (ServiceName, ResourceId, vCPU, MemoryGiB, StorageGiB, HA, BilledCost, BillingCurrency)", csvIn), formRow(formField("USD -> EUR Exchange Rate", fxIn), fieldEnd(btn("Calculate Fixed-Price Quote", runQuote, "btn btn-primary"),
   ))));
   container.appendChild(qOut);
 }
@@ -1908,8 +1907,7 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
     }).catch(() => {});
   }
 
-  liveOhSlot.appendChild(cardBox(cardHeader("Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)", "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked.", cellPill("Live K8s Mutation", "ok")), ohLiveErr, formRow(formField("Non-Prod Namespace", ohNsSel), formField("Deployment Name", ohDepIn), formField("Wake Replicas (1-10)", ohRepIn), el("div", { class: "field", style: "justify-content:flex-end" },
-    btn("Apply Live Sleep/Wake CronJobs", async () => {
+  liveOhSlot.appendChild(cardBox(cardHeader("Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)", "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked.", cellPill("Live K8s Mutation", "ok")), ohLiveErr, formRow(formField("Non-Prod Namespace", ohNsSel), formField("Deployment Name", ohDepIn), formField("Wake Replicas (1-10)", ohRepIn), fieldEnd(btn("Apply Live Sleep/Wake CronJobs", async () => {
       ohLiveErr.textContent = "";
       try {
         const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", {

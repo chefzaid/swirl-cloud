@@ -1092,7 +1092,7 @@ function _renderBackupsDbRestoreCard(slot) {
       formField("Database Engine", dbEngSel),
       formField("Target Database Name", dbNameIn),
       formField("Execution Mode", dbModeSel),
-      el("div", { class: "field", style: "justify-content:flex-end" }, btn("Run Live Restore Job", () => _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, loadDbRestoreJobs), "btn btn-primary")),
+      fieldEnd(btn("Run Live Restore Job", () => _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, loadDbRestoreJobs), "btn btn-primary")),
     ),
     dbJobsSlot,
   ));

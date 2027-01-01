@@ -1594,7 +1594,7 @@ function openRebuildModal(res) {
   openModal(`Rebuild VM ${res.name}`, el("div", null,
     errSlot,
     callout("Replaces the root disk from a verified checksum image while keeping attached data volumes and VPC networking intact.", "warn"),
-    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Official Verified Image" }), sel),
+    fieldStyled("margin-bottom:10px", "Official Verified Image", sel),
     formField("SSH Public Key Override (optional)", sshIn),
   ), [
     btn(t("cancel"), closeModal),
@@ -1671,8 +1671,7 @@ function openVmVolumesModal(res) {
   paintAttached(attached);
   openModal(`VM Block Volumes — ${res.name}`, el("div", null,
     errSlot,
-    formRow(formField("Select Block Volume to Hot-Attach", volSel), el("div", { class: "field", style: "justify-content:flex-end" },
-      btnSm("Attach Volume", () => { if (volSel.value) _mutateVmVolume(res, "/attach-volume", "Attached", volSel.value, errSlot, paintAttached); }, "btn btn-sm btn-primary"),
+    formRow(formField("Select Block Volume to Hot-Attach", volSel), fieldEnd(btnSm("Attach Volume", () => { if (volSel.value) _mutateVmVolume(res, "/attach-volume", "Attached", volSel.value, errSlot, paintAttached); }, "btn btn-sm btn-primary"),
     )),
     attachList,
   ), [btn(t("close"), closeModal)]);
@@ -1744,7 +1743,7 @@ function openPgForkModal(res) {
   openModal(`Instant CoW PostgreSQL Fork — ${res.name}`, el("div", null,
     errSlot,
     callout("Creates an isolated copy-on-write VolumeSnapshot database fork for staging or PR testing without affecting production.", "ok"),
-    el("div", { class: "field", style: "margin-top:8px" }, el("label", { text: "New Forked Cluster Name" }), nameIn),
+    fieldStyled("margin-top:8px", "New Forked Cluster Name", nameIn),
   ), [
     btn(t("cancel"), closeModal),
     btn("Create Instant Fork", async () => {
@@ -1849,7 +1848,7 @@ function openK8sUpgradeModal(res) {
   openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, el("div", null,
     errSlot,
     callout("Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools."),
-    el("div", { class: "field", style: "margin-top:8px" }, el("label", { text: "Target Kubernetes Version" }), verIn),
+    fieldStyled("margin-top:8px", "Target Kubernetes Version", verIn),
   ), [
     btn(t("cancel"), closeModal),
     btn("Start Rolling Upgrade", async () => {

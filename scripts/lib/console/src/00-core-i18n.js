@@ -762,6 +762,14 @@ function formField(label, ...children) {
   return el("div", { class: "field" }, el("label", { text: label }), ...children);
 }
 
+function fieldStyled(style, label, ...children) {
+  return el("div", { class: "field", style }, el("label", { text: label }), ...children);
+}
+
+function fieldEnd(...children) {
+  return el("div", { class: "field", style: "justify-content:flex-end" }, ...children);
+}
+
 function kpiGrid(...cards) {
   return el("div", { class: "kpi-grid" }, ...cards);
 }

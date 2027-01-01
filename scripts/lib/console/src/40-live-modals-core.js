@@ -460,7 +460,7 @@ function openLivePodExecModal(pod) {
   );
   openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, el("div", null,
     metaSlot, presetBar, formRow(formField("Container", cSel), formField("Shell Command", cmdIn)),
-    isProd ? el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Prod JIT Grant ID (Dual-Person Approved)" }), jitIn) : null,
+    isProd ? fieldStyled("margin-bottom:10px", "Prod JIT Grant ID (Dual-Person Approved)", jitIn) : null,
     outPre,
   ), [runBtn, btnSm("Copy Output", () => copyText(outPre.textContent || "")), btn(t("close"), closeModal)]);
 }

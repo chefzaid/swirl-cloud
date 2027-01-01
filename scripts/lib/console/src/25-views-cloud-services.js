@@ -160,8 +160,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   const sshPubIn = el("input", { type: "text", placeholder: "ssh-ed25519 AAAA... user@host" });
   sshSlot.appendChild(cardHeader(`Personal OpenSSH Public Keys (${sshKeys.length})`, null, cellPill("ssh_pwauth: false Enforced on VMs", "ok")));
   sshSlot.appendChild(sshErr);
-  sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), el("div", { class: "field", style: "justify-content:flex-end" },
-    btn("+ Add SSH Key", async () => {
+  sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), fieldEnd(btn("+ Add SSH Key", async () => {
       sshErr.textContent = "";
       try {
         await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
@@ -183,8 +182,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   const caOut = el("div");
   container.appendChild(cardBox(
     cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")),
-    formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), el("div", { class: "field", style: "justify-content:flex-end" },
-      btnSm("Validate & Generate Vault Sign CLI", async () => {
+    formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), fieldEnd(btnSm("Validate & Generate Vault Sign CLI", async () => {
         caOut.textContent = "";
         try {
           const r = await apiRequest("POST", "/me/ssh-ca/validate", {
@@ -868,7 +866,7 @@ function _renderMarketplaceImportCard(container) {
   srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
   const out = el("div");
   wrap.appendChild(formRow(formField("Source Format", fmtSel), formField("Target App Name", nameIn)));
-  wrap.appendChild(el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Paste Source Manifest" }), srcIn));
+  wrap.appendChild(fieldStyled("margin-bottom:10px", "Paste Source Manifest", srcIn));
   wrap.appendChild(btnSm("Convert to swirl-app.yaml & Vault Secret Checklist", async () => {
     out.textContent = "";
     try {
@@ -1132,7 +1130,7 @@ function _renderMarketplaceDeploymentsCard(slot, depData) {
       });
       waveOut.appendChild(renderCodeBox(JSON.stringify(w.plan, null, 2), "json"));
     } catch (e) { waveOut.appendChild(renderActionableError(e)); }
-  })), depErr, formRow(formField("App", depAppIn), formField("Environment", depEnvSel), formField("Git SHA", depShaIn), el("div", { class: "field", style: "justify-content:flex-end" }, btnSm("Record Signed Release", async () => {
+  })), depErr, formRow(formField("App", depAppIn), formField("Environment", depEnvSel), formField("Git SHA", depShaIn), fieldEnd(btnSm("Record Signed Release", async () => {
     depErr.textContent = "";
     try {
       await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() });
@@ -1159,7 +1157,7 @@ function _renderMarketplacePreviewsCard(slot, prvData) {
     ])));
   }
   paintPreviews(prvData.items || []);
-  slot.appendChild(cardBox(cardHeader("Ephemeral MR Previews (Auto-Expiring)", null, cellPill("Max 168h TTL · Auto-Cleanup", "ok")), formRow(formField("App", prvAppIn), formField("MR #", prvMrIn), formField("Branch", prvBrIn), formField("TTL (hours)", prvTtlIn), el("div", { class: "field", style: "justify-content:flex-end" }, btnSm("+ Launch MR Preview", async () => {
+  slot.appendChild(cardBox(cardHeader("Ephemeral MR Previews (Auto-Expiring)", null, cellPill("Max 168h TTL · Auto-Cleanup", "ok")), formRow(formField("App", prvAppIn), formField("MR #", prvMrIn), formField("Branch", prvBrIn), formField("TTL (hours)", prvTtlIn), fieldEnd(btnSm("+ Launch MR Preview", async () => {
     try {
       await apiRequest("POST", `${scopeBase()}/previews`, { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value), branch: prvBrIn.value.trim(), ttl_hours: Number(prvTtlIn.value) || 48 });
       toast(`Launched MR !${prvMrIn.value} preview`, "ok");
@@ -1370,7 +1368,7 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
       } catch (err) { toast(err.message, "err"); }
     })),
     ragWbDocsSlot,
-    el("div", { class: "field", style: "margin-top:10px" }, el("label", { text: "RAG Question" }), ragWbQueryIn),
+    fieldStyled("margin-top:10px", "RAG Question", ragWbQueryIn),
     el("div", { class: "btn-row" }, btnSm("Query & Synthesize", async () => {
       if (!ragWbQueryIn.value.trim()) { toast("Enter a RAG question first", "warn"); return; }
       ragWbOut.textContent = "Retrieving chunks & synthesizing sovereign answer...";
