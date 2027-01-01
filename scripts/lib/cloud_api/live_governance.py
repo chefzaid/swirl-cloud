@@ -104,15 +104,20 @@ def _exec_drain_readiness(ctx, self):
     })
 
 
+def _fetch_critical_firing_alerts(prom_base: str) -> list[str]:
+    crit_alerts: list[str] = []
+    with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as r_pa:
+        for a_it in ((_read_http_json(r_pa).get("data") or {}).get("alerts") or []):
+            if a_it.get("state") == "firing" and str((a_it.get("labels") or {}).get("severity") or "").lower() == "critical":
+                crit_alerts.append(str((a_it.get("labels") or {}).get("alertname") or "alert"))
+    return crit_alerts
+
+
 def _preflight_prom_gates(ctx, gate_fn) -> None:
     if not ctx.prom_base:
         return
     try:
-        crit_alerts = []
-        with urlopen(Request(f"{ctx.prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as r_pa:
-            for a_it in ((_read_http_json(r_pa).get("data") or {}).get("alerts") or []):
-                if a_it.get("state") == "firing" and str((a_it.get("labels") or {}).get("severity") or "").lower() == "critical":
-                    crit_alerts.append(str((a_it.get("labels") or {}).get("alertname") or "alert"))
+        crit_alerts = _fetch_critical_firing_alerts(ctx.prom_base)
         gate_fn("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, "0 critical alerts firing" if not crit_alerts else f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")
 
         min_cd_v = ctx.prom_scalar("min((probe_ssl_earliest_cert_expiry - time()) / 86400)")
@@ -694,6 +699,14 @@ def _parse_pipeline_durations(pls: list[dict]) -> list[float]:
     return durs
 
 
+def _dora_cfr_tier(cfr_pct: float) -> str:
+    if cfr_pct <= 5.0:
+        return "Elite"
+    if cfr_pct <= 15.0:
+        return "High"
+    return "Medium" if cfr_pct <= 30.0 else "Low"
+
+
 def _compute_dora_ci_metrics(gl_client):
     pls = []
     if gl_client.available:
@@ -705,7 +718,7 @@ def _compute_dora_ci_metrics(gl_client):
     pl_fail = sum(1 for p in pls if p.get("status") == "failed")
     pl_done = pl_ok + pl_fail
     cfr_pct = round((pl_fail / pl_done) * 100.0, 1) if pl_done > 0 else 0.0
-    cfr_tier = "Elite" if cfr_pct <= 5.0 else ("High" if cfr_pct <= 15.0 else ("Medium" if cfr_pct <= 30.0 else "Low"))
+    cfr_tier = _dora_cfr_tier(cfr_pct)
 
     durs = _parse_pipeline_durations(pls)
     avg_ci_s = round(sum(durs) / len(durs), 1) if durs else None
@@ -991,6 +1004,18 @@ def _sec_export_readiness(ctx, self, parsed):
     })
 
 
+def _digest_pillar(label: str, score: float, threshold: float = 95.0) -> dict[str, Any]:
+    return {"pillar": label, "scorePct": score, "status": "pass" if score >= threshold else "warn"}
+
+
+def _digest_grade(avg_sc: float) -> str:
+    if avg_sc >= 95.0:
+        return "A+"
+    if avg_sc >= 90.0:
+        return "A"
+    return "B" if avg_sc >= 80.0 else "C"
+
+
 def _sec_executive_digest(ctx, self, parsed):
     now_ed = utc_now_iso()
     np_ed = ctx.k8s_summary("audit_network_policy_coverage")
@@ -1001,15 +1026,15 @@ def _sec_executive_digest(ctx, self, parsed):
     ar_ed = ctx.k8s_summary("audit_argocd_drift")
     bk_cov = float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0
     pillars = [
-        {"pillar": "Zero-Trust NetworkPolicy Coverage", "scorePct": float(np_ed.get("ingressCoveragePct", 100.0)), "status": "pass" if float(np_ed.get("ingressCoveragePct", 100.0)) >= 95.0 else "warn"},
-        {"pillar": "Digest-Pinned Supply Chain", "scorePct": float(ip_ed.get("policyScore", 100.0)), "status": "pass" if float(ip_ed.get("policyScore", 100.0)) >= 95.0 else "warn"},
-        {"pillar": "Fleet Rollout Readiness", "scorePct": float(ro_ed.get("readyPct", 100.0)), "status": "pass" if float(ro_ed.get("readyPct", 100.0)) >= 95.0 else "warn"},
-        {"pillar": "Ingress Routing Integrity", "scorePct": float(or_ed.get("routingIntegrityPct", 100.0)), "status": "pass" if float(or_ed.get("routingIntegrityPct", 100.0)) >= 95.0 else "warn"},
-        {"pillar": "Argo CD GitOps Convergence", "scorePct": float(ar_ed.get("fleetSyncPct", 100.0)), "status": "pass" if float(ar_ed.get("fleetSyncPct", 100.0)) >= 95.0 else "warn"},
-        {"pillar": "Longhorn Off-Site Backup Policy", "scorePct": bk_cov, "status": "pass" if bk_cov >= 70.0 else "warn"},
+        _digest_pillar("Zero-Trust NetworkPolicy Coverage", float(np_ed.get("ingressCoveragePct", 100.0))),
+        _digest_pillar("Digest-Pinned Supply Chain", float(ip_ed.get("policyScore", 100.0))),
+        _digest_pillar("Fleet Rollout Readiness", float(ro_ed.get("readyPct", 100.0))),
+        _digest_pillar("Ingress Routing Integrity", float(or_ed.get("routingIntegrityPct", 100.0))),
+        _digest_pillar("Argo CD GitOps Convergence", float(ar_ed.get("fleetSyncPct", 100.0))),
+        _digest_pillar("Longhorn Off-Site Backup Policy", bk_cov, 70.0),
     ]
     avg_sc = round(sum(p["scorePct"] for p in pillars) / len(pillars), 1)
-    grade = "A+" if avg_sc >= 95.0 else ("A" if avg_sc >= 90.0 else ("B" if avg_sc >= 80.0 else "C"))
+    grade = _digest_grade(avg_sc)
     md_text = "\n".join([
         "# Swirl Sovereign Cloud — Executive Compliance & SRE Certification Digest", "",
         f"- **Generated (UTC):** `{now_ed}`",
@@ -1165,19 +1190,34 @@ def _stat_health_matrix(ctx, self, parsed, principal):
     return ctx.ok(self, {"overallStatus": overall_st, "operationalCount": sum(1 for c in components if c["status"] == "operational"), "totalComponents": len(components), "components": components})
 
 
+def _probe_live_backend(configured: bool, fn) -> dict[str, Any]:
+    if not configured:
+        return {"configured": False, "healthy": False, "latencyMs": None, "detail": "Not configured"}
+    t0 = time.monotonic()
+    try:
+        return {"configured": True, "healthy": True, "latencyMs": round((time.monotonic() - t0) * 1000.0, 1), "detail": fn()}
+    except Exception as exc:
+        return {"configured": True, "healthy": False, "latencyMs": round((time.monotonic() - t0) * 1000.0, 1), "error": str(exc)[:180]}
+
+
+def _probe_vault_health(vault_client) -> str:
+    status_code, data = vault_client._raw_request("GET", "/v1/sys/health")
+    if status_code not in (200, 429, 472, 473):
+        raise RuntimeError(f"Vault HTTP {status_code} (sealed={data.get('sealed')})")
+    ver, sealed = data.get("version") or "", ("sealed" if data.get("sealed") else "unsealed")
+    return f"v{ver} · {sealed}" if ver else sealed
+
+
+def _probe_alertmanager_health(am_base: str) -> str:
+    with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
+        data = _read_http_json(resp)
+        ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
+        st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
+        return f"v{ver} · {st_str}" if ver else st_str
+
+
 def _stat_live_status(ctx, self, parsed, principal):
     plane, k8s_client, prom_base, am_base = ctx.plane, ctx.k8s_client, ctx.prom_base, ctx.am_base
-    backends = {}
-
-    def _probe_backend(name, configured, fn):
-        if not configured:
-            backends[name] = {"configured": False, "healthy": False, "latencyMs": None, "detail": "Not configured"}
-            return
-        t0 = time.monotonic()
-        try:
-            backends[name] = {"configured": True, "healthy": True, "latencyMs": round((time.monotonic() - t0) * 1000.0, 1), "detail": fn()}
-        except Exception as exc:
-            backends[name] = {"configured": True, "healthy": False, "latencyMs": round((time.monotonic() - t0) * 1000.0, 1), "error": str(exc)[:180]}
 
     def _probe_k8s():
         cnts = (k8s_client.get_cluster_summary() or {}).get("counts") or {}
@@ -1187,26 +1227,14 @@ def _stat_live_status(ctx, self, parsed, principal):
         with urlopen(Request(f"{prom_base}/-/ready", headers={"Accept": "text/plain"}), timeout=4) as resp:
             return _read_http_bytes(resp, 4096).decode("utf-8", errors="replace").strip()[:80] or f"HTTP {resp.status}"
 
-    def _probe_am():
-        with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
-            data = _read_http_json(resp)
-            ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
-            st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
-            return f"v{ver} · {st_str}" if ver else st_str
-
-    def _probe_vault():
-        status_code, data = ctx.vault_client._raw_request("GET", "/v1/sys/health")
-        if status_code not in (200, 429, 472, 473):
-            raise RuntimeError(f"Vault HTTP {status_code} (sealed={data.get('sealed')})")
-        ver, sealed = data.get("version") or "", ("sealed" if data.get("sealed") else "unsealed")
-        return f"v{ver} · {sealed}" if ver else sealed
-
-    _probe_backend("kubernetes", k8s_client.available, _probe_k8s)
-    _probe_backend("prometheus", bool(prom_base), _probe_prom)
-    _probe_backend("alertmanager", bool(am_base), _probe_am)
-    _probe_backend("vault", ctx.vault_client.available, _probe_vault)
-    _probe_backend("keycloak", ctx.kc_client.available, lambda: f"{len((ctx.kc_client.list_groups() or {}).get('groups') or [])} realm groups")
-    _probe_backend("gitlab", ctx.gl_client.available, lambda: f"{len((ctx.gl_client.list_projects() or {}).get('projects') or [])} projects")
+    backends = {
+        "kubernetes": _probe_live_backend(k8s_client.available, _probe_k8s),
+        "prometheus": _probe_live_backend(bool(prom_base), _probe_prom),
+        "alertmanager": _probe_live_backend(bool(am_base), lambda: _probe_alertmanager_health(am_base)),
+        "vault": _probe_live_backend(ctx.vault_client.available, lambda: _probe_vault_health(ctx.vault_client)),
+        "keycloak": _probe_live_backend(ctx.kc_client.available, lambda: f"{len((ctx.kc_client.list_groups() or {}).get('groups') or [])} realm groups"),
+        "gitlab": _probe_live_backend(ctx.gl_client.available, lambda: f"{len((ctx.gl_client.list_projects() or {}).get('projects') or [])} projects"),
+    }
 
     audit_row = plane.conn.execute("SELECT COUNT(*) AS cnt FROM audit_events").fetchone()
     return self._send(200, {
@@ -1243,35 +1271,35 @@ def _stat_capabilities(ctx, self, parsed, principal):
     })
 
 
+def _fetch_diag_alerts(prom_base: str) -> dict[str, Any]:
+    if not prom_base:
+        return {"available": False, "alerts": []}
+    try:
+        with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
+            al_list = ((_read_http_json(r_al).get("data") or {}).get("alerts") or [])
+        return {
+            "available": True, "count": len(al_list),
+            "critical": sum(1 for a in al_list if str((a.get("labels") or {}).get("severity", "")).lower() == "critical"),
+            "alerts": [{"alertname": (a.get("labels") or {}).get("alertname", ""), "severity": (a.get("labels") or {}).get("severity", ""), "state": a.get("state", ""), "namespace": (a.get("labels") or {}).get("namespace", ""), "summary": (a.get("annotations") or {}).get("summary", "")} for a in al_list],
+        }
+    except Exception:
+        return {"available": False, "alerts": []}
+
+
 def _stat_diagnostics_snapshot(ctx, self, parsed, principal):
-    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
+    plane = ctx.plane
     actor, role = principal["actor"], principal["role"]
-
-    def _diag_safe(fn, default):
-        try:
-            return fn()
-        except Exception:
-            return default
-
-    summary_d = _diag_safe(k8s_client.get_cluster_summary, {"available": False}) if k8s_client.available else {"available": False}
-    cap_d = _diag_safe(k8s_client.get_cluster_capacity, {"available": False}) if k8s_client.available else {"available": False}
-    argo_d = _diag_safe(k8s_client.list_argocd_applications, {"available": False, "applications": []}) if k8s_client.available else {"available": False, "applications": []}
-    svcs_d = _diag_safe(k8s_client.list_services, {"available": False, "services": []}) if k8s_client.available else {"available": False, "services": []}
-    hard_d = _diag_safe(k8s_client.audit_workload_hardening, {"available": False, "summary": {}}) if k8s_client.available else {"available": False, "summary": {}}
-    ev_d = _diag_safe(lambda: k8s_client.list_events(event_type="Warning", limit=50), {"available": False, "events": []}) if k8s_client.available else {"available": False, "events": []}
-    comp_d = _diag_safe(ctx.fetch_live_compliance, {"available": False})
-    alerts_d = {"available": False, "alerts": []}
-    if prom_base:
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
-                al_list = ((_read_http_json(r_al).get("data") or {}).get("alerts") or [])
-            alerts_d = {
-                "available": True, "count": len(al_list),
-                "critical": sum(1 for a in al_list if str((a.get("labels") or {}).get("severity", "")).lower() == "critical"),
-                "alerts": [{"alertname": (a.get("labels") or {}).get("alertname", ""), "severity": (a.get("labels") or {}).get("severity", ""), "state": a.get("state", ""), "namespace": (a.get("labels") or {}).get("namespace", ""), "summary": (a.get("annotations") or {}).get("summary", "")} for a in al_list],
-            }
-        except Exception:
-            alerts_d = {"available": False, "alerts": []}
+    summary_d = ctx.k8s_call("get_cluster_summary", default={"available": False})
+    cap_d = ctx.k8s_call("get_cluster_capacity", default={"available": False})
+    argo_d = ctx.k8s_call("list_argocd_applications", default={"available": False, "applications": []})
+    svcs_d = ctx.k8s_call("list_services", default={"available": False, "services": []})
+    hard_d = ctx.k8s_call("audit_workload_hardening", default={"available": False, "summary": {}})
+    ev_d = ctx.k8s_call("list_events", event_type="Warning", limit=50, default={"available": False, "events": []})
+    try:
+        comp_d = ctx.fetch_live_compliance()
+    except Exception:
+        comp_d = {"available": False}
+    alerts_d = _fetch_diag_alerts(ctx.prom_base)
     snap_payload = {
         "schemaVersion": 1, "redacted": True, "generatedAt": utc_now_iso(), "generatedBy": actor,
         "cluster": {
