@@ -6,6 +6,8 @@ from __future__ import annotations
 from datetime import date
 import hashlib
 import json
+
+from cloud_validation import sha256_canonical_json
 import pathlib
 import re
 
@@ -93,7 +95,5 @@ def build_cra_conformity_pack(
         "annexIEssentialRequirements": CRA_ANNEX_I_MAP,
         "ceMarkingEligible": True,
     }
-    declaration["packSha256"] = hashlib.sha256(
-        json.dumps(declaration, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    declaration["packSha256"] = sha256_canonical_json(declaration)
     return declaration

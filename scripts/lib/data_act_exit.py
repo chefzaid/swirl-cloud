@@ -8,6 +8,8 @@ import gzip
 import hashlib
 import io
 import json
+
+from cloud_validation import sha256_canonical_json
 import math
 import tarfile
 
@@ -119,9 +121,7 @@ def validate_and_render_switching_schedule(
         },
         "exportableDataInventory": list(EXPORTABLE_DATA_CLASSES),
     }
-    doc["manifestSha256"] = hashlib.sha256(
-        json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    doc["manifestSha256"] = sha256_canonical_json(doc)
     return doc
 
 
@@ -179,9 +179,7 @@ def build_org_exit_tarball(
         "files": checksums,
         "verifyCommand": "sha256sum -c SHA256SUMS",
     }
-    manifest["bundleSha256"] = hashlib.sha256(
-        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    manifest["bundleSha256"] = sha256_canonical_json(manifest)
     files["MANIFEST.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
     buf = io.BytesIO()

@@ -83,9 +83,7 @@ def run_dsr_export(
         "totalRecords": total_records,
         "systems": per_system,
     }
-    bundle["bundleSha256"] = hashlib.sha256(
-        json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    bundle["bundleSha256"] = cv.sha256_canonical_json(bundle)
     return bundle
 
 
@@ -127,7 +125,5 @@ def run_dsr_erasure(
         "residualSystems": residual_systems,
         "systems": outcomes,
     }
-    receipt["receiptSha256"] = hashlib.sha256(
-        json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    receipt["receiptSha256"] = cv.sha256_canonical_json(receipt)
     return receipt

@@ -25,7 +25,7 @@ if str(LIB_DIR) not in sys.path:
 
 import cloud_control_plane as cp  # noqa: E402
 import cloud_tofu  # noqa: E402
-from cloud_validation import SHA256_RE as _SHA256_RE  # noqa: E402
+from cloud_validation import SHA256_RE as _SHA256_RE, sha256_canonical_json  # noqa: E402
 
 KIND_ORDER = {
     "network": 0, "volume": 1, "public_ip": 2, "vm": 3, "firewall": 4,
@@ -40,9 +40,7 @@ class OrgMoveError(RuntimeError):
 
 def _canonical_bundle_sha(bundle: dict) -> str:
     payload = {k: v for k, v in bundle.items() if k != "bundle_sha256"}
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    return sha256_canonical_json(payload)
 
 
 def export_organization_bundle(

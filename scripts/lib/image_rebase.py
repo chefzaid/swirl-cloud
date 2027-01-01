@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+
+from cloud_validation import sha256_canonical_json
 import re
 
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
@@ -55,9 +57,7 @@ def plan_oci_rebase(
         "baseDigest": new_base_digest,
         "layers": rebased_layers,
     }
-    rebased_digest = "sha256:" + hashlib.sha256(
-        json.dumps(rebased_manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    rebased_digest = "sha256:" + sha256_canonical_json(rebased_manifest)
 
     repo = app_image_ref.split("@")[0]
     if ":" in repo.rsplit("/", 1)[-1]:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode
 from urllib.request import Request, urlopen
-from cloud_validation import utc_now_iso
+from cloud_validation import sha256_canonical_json, utc_now_iso
 import hashlib
 import json
 import math
@@ -896,7 +896,7 @@ def _sec_audit_pack(ctx, self, parsed):
             "supplyChain": {"uniqueImages": imgs_s.get("uniqueImages", 0), "digestPinned": imgs_s.get("digestPinned", 0), "sovereignRegistry": imgs_s.get("sovereignRegistry", 0)},
         },
     }
-    integrity_sha = hashlib.sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    integrity_sha = sha256_canonical_json(evidence)
     p = evidence["pillars"]
     md_pack = "\n".join([
         "# Swirl Cloud — Live Compliance & Sovereignty Audit Evidence Package",

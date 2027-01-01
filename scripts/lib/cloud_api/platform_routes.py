@@ -170,9 +170,7 @@ def _plat_compliance(ctx: RouteContext, handler, method: str, parsed, parts: lis
             tgt = (parse_qs(parsed.query).get("target") or ["vanta"])[0]
             payload = oscal.connector_payload(eval_rows, now_dt, target=tgt, platform={"revision": "live"})
             payload["live_prometheus_used"] = bool(live.get("available"))
-            payload["payloadSha256"] = hashlib.sha256(
-                json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-            ).hexdigest()
+            payload["payloadSha256"] = cv.sha256_canonical_json(payload)
             return bool(handler._send(200, payload))
         oscal_cat = oscal.catalog(raw_ctrl, now_dt, "v1.1")
         oscal_ssp = oscal.system_security_plan(raw_ctrl, now_dt, "v1.1", platform={"revision": "live"})
@@ -185,9 +183,7 @@ def _plat_compliance(ctx: RouteContext, handler, method: str, parsed, parts: lis
             "system-security-plan": oscal_ssp["system-security-plan"],
             "assessment-results": oscal_res["assessment-results"],
         }
-        pack["packSha256"] = hashlib.sha256(
-            json.dumps(pack, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
+        pack["packSha256"] = cv.sha256_canonical_json(pack)
         return bool(handler._send(200, pack))
     return False
 

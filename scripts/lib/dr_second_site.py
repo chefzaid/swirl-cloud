@@ -140,7 +140,5 @@ def run_isolated_dr_drill(
         "recovered_payload_sha256": actual_sha,
         "passed": passed,
     }
-    record["evidence_sha256"] = hashlib.sha256(
-        json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    record["evidence_sha256"] = cv.sha256_canonical_json(record)
     return record

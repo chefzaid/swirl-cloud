@@ -14,7 +14,7 @@ import hashlib
 import json
 import secrets
 
-from cloud_validation import utc_datetime as _utc, utc_now_iso as _iso
+from cloud_validation import sha256_canonical_json, utc_datetime as _utc, utc_now_iso as _iso
 
 ALLOWED_SCOPES = frozenset({"read-only-diagnostics", "cluster-maintenance", "database-recovery"})
 FORBIDDEN_SCOPES = frozenset({"vault-recovery-keys", "vault-unseal-keys", "customer-hyok-keys"})
@@ -203,7 +203,5 @@ def plan_vendor_to_self_handover(
         "vendor_access_remaining": 0,
         "steps": steps,
     }
-    record["handover_sha256"] = hashlib.sha256(
-        json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    record["handover_sha256"] = sha256_canonical_json(record)
     return record

@@ -250,9 +250,7 @@ def complete_training_job(
         "outputSha256": output_sha256,
         "completedAt": ts,
     }
-    provenance["lineageDigestSha256"] = hashlib.sha256(
-        json.dumps(provenance, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    provenance["lineageDigestSha256"] = cv.sha256_canonical_json(provenance)
 
     cur = plane.conn.execute(
         """UPDATE ai_training_jobs
