@@ -1066,17 +1066,24 @@ function _buildDbRestoreJobsTable(jobs, onChanged) {
   );
 }
 
+async function _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, onLaunched) {
+  dbErr.textContent = "";
+  try {
+    const r = await apiRequest("POST", "/v1/live/backups/database-restore", {
+      engine: dbEngSel.value,
+      database: dbNameIn.value.trim(),
+      mode: dbModeSel.value,
+    });
+    toast(`Launched live ${r.engine} ${r.mode} job ${r.name}`, "ok");
+    onLaunched();
+  } catch (e) { dbErr.appendChild(renderActionableError(e)); }
+}
+
 function _renderBackupsDbRestoreCard(slot) {
   const dbJobsSlot = cardSub(t("loading"));
-  const dbEngSel = el("select", null,
-    optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"),
-    optEl("mongodb", "MongoDB (mongodump -> mongorestore)"),
-  );
+  const dbEngSel = el("select", null, optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)"));
   const dbNameIn = el("input", { type: "text", placeholder: "e.g. keycloak or app_db" });
-  const dbModeSel = el("select", null,
-    optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"),
-    optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"),
-  );
+  const dbModeSel = el("select", null, optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"));
   const dbErr = el("div");
   const dbChips = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" });
 
@@ -1085,12 +1092,7 @@ function _renderBackupsDbRestoreCard(slot) {
       const res = await apiGet("/v1/live/backups/database-jobs");
       dbChips.textContent = "";
       for (const d of (res.discoveredPostgresDatabases || [])) {
-        dbChips.appendChild(el("button", {
-          class: "filter-pill",
-          type: "button",
-          text: d,
-          onclick: () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; },
-        }));
+        dbChips.appendChild(el("button", { class: "filter-pill", type: "button", text: d, onclick: () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; } }));
       }
       dbJobsSlot.textContent = "";
       dbJobsSlot.appendChild(_buildDbRestoreJobsTable(res.jobs || [], loadDbRestoreJobs));
@@ -1099,26 +1101,12 @@ function _renderBackupsDbRestoreCard(slot) {
 
   slot.appendChild(cardBox(
     cardHeader("1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)", "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live.", btnSm("Refresh Jobs", loadDbRestoreJobs)),
-    dbErr,
-    dbChips,
+    dbErr, dbChips,
     formRow(
       formField("Database Engine", dbEngSel),
       formField("Target Database Name", dbNameIn),
       formField("Execution Mode", dbModeSel),
-      el("div", { class: "field", style: "justify-content:flex-end" },
-        btn("Run Live Restore Job", async () => {
-          dbErr.textContent = "";
-          try {
-            const r = await apiRequest("POST", "/v1/live/backups/database-restore", {
-              engine: dbEngSel.value,
-              database: dbNameIn.value.trim(),
-              mode: dbModeSel.value,
-            });
-            toast(`Launched live ${r.engine} ${r.mode} job ${r.name}`, "ok");
-            loadDbRestoreJobs();
-          } catch (e) { dbErr.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary"),
-      ),
+      el("div", { class: "field", style: "justify-content:flex-end" }, btn("Run Live Restore Job", () => _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, loadDbRestoreJobs), "btn btn-primary")),
     ),
     dbJobsSlot,
   ));

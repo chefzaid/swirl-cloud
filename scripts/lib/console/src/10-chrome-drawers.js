@@ -1327,6 +1327,42 @@ async function _openVmSerialConsoleModal(res, errSlot) {
   } catch (e) { errSlot.appendChild(renderActionableError(e)); }
 }
 
+async function _openVmImdsModal(res, errSlot) {
+  errSlot.textContent = "";
+  try {
+    const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
+    openModal(`VM Instance Metadata (IMDS) — ${res.name}`, el("div", null,
+      callout(`Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false`, "ok", "margin-bottom:8px"),
+      renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
+    ), [btnSm("Copy JSON", () => copyText(doc.json || "", "IMDS metadata"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
+async function _downloadK8sKubeconfig(res, errSlot) {
+  errSlot.textContent = "";
+  try {
+    const k = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/kubeconfig`);
+    downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml || k.yaml || "", "text/yaml");
+    toast(`Downloaded zero-static-cert Keycloak OIDC kubeconfig for ${res.name}`, "ok");
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
+async function _openK8sTenantAddonsModal(res, errSlot) {
+  errSlot.textContent = "";
+  try {
+    const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
+    openModal(`Tenant Cluster Add-ons — ${res.name}`, el("div", null,
+      callout(`Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.`, "ok", "margin-bottom:8px"),
+      el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
+      codeBox(ad.yaml || "", "max-height:320px;overflow:auto"),
+    ), [
+      btnSm("Download YAML", () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml"), "btn btn-sm btn-primary"),
+      btnSm("Copy YAML", () => copyText(ad.yaml || "", "Tenant add-ons YAML")),
+      btn(t("close"), closeModal),
+    ]);
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
 function _buildResourceDrawerActions(res, errSlot) {
   const actions = actionRow("margin-bottom:14px");
   if (res.kind === "vm") {
@@ -1334,16 +1370,7 @@ function _buildResourceDrawerActions(res, errSlot) {
     actions.appendChild(btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)));
     actions.appendChild(btnSm("Reboot", () => openVmRebootModal(res)));
     actions.appendChild(btnSm("Volumes", () => openVmVolumesModal(res)));
-    actions.appendChild(btnSm("IMDS", async () => {
-      errSlot.textContent = "";
-      try {
-        const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
-        openModal(`VM Instance Metadata (IMDS) — ${res.name}`, el("div", null,
-          callout(`Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false`, "ok", "margin-bottom:8px"),
-          renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
-        ), [btnSm("Copy JSON", () => copyText(doc.json || "", "IMDS metadata"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    }));
+    actions.appendChild(btnSm("IMDS", () => _openVmImdsModal(res, errSlot)));
     actions.appendChild(btnSm(t("rebuild"), () => openRebuildModal(res)));
     actions.appendChild(btnSm("Console", () => _openVmSerialConsoleModal(res, errSlot), "btn btn-sm btn-primary"));
   }
@@ -1357,31 +1384,10 @@ function _buildResourceDrawerActions(res, errSlot) {
     actions.appendChild(btnSm("Live Metrics", () => openPgMetricsModal(res)));
   }
   if (res.kind === "kubernetes") {
-    actions.appendChild(btnSm("OIDC kubeconfig", async () => {
-      errSlot.textContent = "";
-      try {
-        const k = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/kubeconfig`);
-        downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml || k.yaml || "", "text/yaml");
-        toast(`Downloaded zero-static-cert Keycloak OIDC kubeconfig for ${res.name}`, "ok");
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"));
+    actions.appendChild(btnSm("OIDC kubeconfig", () => _downloadK8sKubeconfig(res, errSlot), "btn btn-sm btn-primary"));
     actions.appendChild(btnSm("Node Pools", () => openK8sNodePoolsModal(res)));
     actions.appendChild(btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)));
-    actions.appendChild(btnSm("Tenant Add-ons (CCM/CSI)", async () => {
-      errSlot.textContent = "";
-      try {
-        const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
-        openModal(`Tenant Cluster Add-ons — ${res.name}`, el("div", null,
-          callout(`Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.`, "ok", "margin-bottom:8px"),
-          el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
-          codeBox(ad.yaml || "", "max-height:320px;overflow:auto"),
-        ), [
-          btnSm("Download YAML", () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml"), "btn btn-sm btn-primary"),
-          btnSm("Copy YAML", () => copyText(ad.yaml || "", "Tenant add-ons YAML")),
-          btn(t("close"), closeModal),
-        ]);
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    }));
+    actions.appendChild(btnSm("Tenant Add-ons (CCM/CSI)", () => _openK8sTenantAddonsModal(res, errSlot)));
   }
   actions.appendChild(btn(t("delete"), () => openConfirmDeleteModal(res), "btn btn-sm btn-danger"));
   return actions;
