@@ -614,7 +614,7 @@ function _buildCreateVmControls(row2) {
   row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
   const extra = el("div", { style: "margin-bottom:12px" },
     el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px" },
-      el("label", { class: "check-row" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
+      checkRow(sevSnpCb, "Enable AMD SEV-SNP Confidential VM hardware memory encryption"),
       btnSm("CDI Golden Image Manifests", async () => {
         try {
           const res = await apiGet("/images/manifests");
@@ -654,8 +654,8 @@ function _buildCreatePostgresControls(row2) {
   row2.appendChild(formField("Maintenance Window", pgMaintSel));
   row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
   const extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
-    el("label", { class: "check-row" }, pgPoolCb, el("span", { text: "Enable PgBouncer transaction pooler (30 conn/role cap)" })),
-    ...Object.entries(pgExtBoxes).map(([ext, cb]) => el("label", { class: "check-row" }, cb, cellMono(ext))),
+    checkRow(pgPoolCb, "Enable PgBouncer transaction pooler (30 conn/role cap)"),
+    ...Object.entries(pgExtBoxes).map(([ext, cb]) => checkRow(cb, cellMono(ext))),
   );
   const buildSpec = () => {
     const s = {
@@ -692,8 +692,8 @@ function _buildCreateKindControls(kind) {
     row2.appendChild(formField("Load Balancer Mode", lbModeSel));
     row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
     extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
-      el("label", { class: "check-row" }, lbStickyCb, el("span", { text: "Enable sticky session cookies" })),
-      el("label", { class: "check-row" }, lbDualCb, el("span", { text: "Prefer Dual-Stack (IPv4 + IPv6)" })),
+      checkRow(lbStickyCb, "Enable sticky session cookies"),
+      checkRow(lbDualCb, "Prefer Dual-Stack (IPv4 + IPv6)"),
     );
     buildSpec = () => {
       const s = { mode: lbModeSel.value };

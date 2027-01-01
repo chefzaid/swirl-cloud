@@ -1623,7 +1623,7 @@ function openVmRebootModal(res) {
   openModal(`Reboot Virtual Machine — ${res.name}`, el("div", null,
     errSlot,
     callout("Issues a KubeVirt ACPI reboot (or forced power-cycle when checked) while keeping attached disks and IP addresses intact."),
-    el("label", { class: "check-row", style: "margin-top:8px" }, forceCb, el("span", { text: "Force hard power-cycle (use only if guest ACPI is unresponsive)" })),
+    checkRow(forceCb, "Force hard power-cycle (use only if guest ACPI is unresponsive)", "margin-top:8px"),
   ), [
     btn(t("cancel"), closeModal),
     btn("Reboot VM", async () => {
@@ -1717,7 +1717,7 @@ function openPgUpgradeModal(res) {
   const outSlot = el("div");
   openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, el("div", null,
     formRow(formField("Target Major Version", verSel)),
-    el("label", { class: "check-row", style: "margin-bottom:10px" }, dryCb, el("span", { text: "Preflight dry-run only (check extension & version skew safety)" })),
+    checkRow(dryCb, "Preflight dry-run only (check extension & version skew safety)", "margin-bottom:10px"),
     outSlot,
   ), [
     btn(t("close"), closeModal),

@@ -377,8 +377,8 @@ function renderFirewalls(container) {
     miniHeader("margin-top:14px", cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"), btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); })),
     egList,
     el("div", { class: "form-row", style: "margin-top:12px" },
-      el("label", { class: "check-row" }, fields.allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
-      el("label", { class: "check-row" }, fields.allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
+      checkRow(fields.allowWorldCb, "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)"),
+      checkRow(fields.allowSmtpCb, "Override outbound SMTP port 25 abuse block"),
     ),
     fieldStyled("margin-bottom:12px", "Security Justification (audited)", fields.justIn),
     pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", {
@@ -495,7 +495,7 @@ function _renderS3PolicyAndWormCards(buckets) {
   const policyCard = cardBox(
     cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")),
     formRow(formField("Bucket Name", polBucketIn), formField("Auto-Expire Objects After (days)", expireDaysIn)),
-    el("label", { class: "check-row", style: "margin-bottom:10px" }, pubReadCb, el("span", { text: "Allow explicit anonymous s3:GetObject (public static assets only)" })),
+    checkRow(pubReadCb, "Allow explicit anonymous s3:GetObject (public static assets only)", "margin-bottom:10px"),
     btnSm("Compile Policy & Lifecycle JSON", async () => {
       polOut.textContent = "";
       try {
@@ -519,7 +519,7 @@ function _renderS3PolicyAndWormCards(buckets) {
   const wormCard = cardBox(
     cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")),
     formRow(formField("Off-Site Backup Bucket", wBktIn), formField("Retention Days (>=30 operational / >=3650 legal)", wDaysIn)),
-    el("label", { class: "check-row", style: "margin-bottom:10px" }, wLegalCb, el("span", { text: "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)" })),
+    checkRow(wLegalCb, "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)", "margin-bottom:10px"),
     btnSm("Compile WORM Object-Lock & Append-Only Writer Policy", async () => {
       wOut.textContent = "";
       try {
@@ -1217,7 +1217,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
     formRow(formField("Scope", scopeSel), formField("Environment", envIn), formField("App (if app scope)", appIn)),
     formRow(formField("Key (UPPER_SNAKE_CASE)", keyIn), formField("Value", valIn)),
     el("div", { class: "toolbar" },
-      el("label", { class: "check-row" }, secCb, el("span", { text: "Write-only secret (stored as SHA-256 only, never shown again)" })),
+      checkRow(secCb, "Write-only secret (stored as SHA-256 only, never shown again)"),
       btnSm("Save Config Entry", async () => {
         cErr.textContent = "";
         try {
@@ -1812,7 +1812,7 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
     errSlot,
     formRow(formField("App Name", appIn), formField("Environment", envSel), formField("Live Cluster Namespace", nsSel), formField("IP Allowlist CIDRs", ipIn)),
     formRow(formField("Rate Limit Average (/s)", avgIn), formField("Rate Limit Burst", burstIn)),
-    el("label", { class: "check-row", style: "margin-bottom:10px" }, staffCb, el("span", { text: "Require Keycloak staff sign-in gate (oauth2-proxy-staff)" })),
+    checkRow(staffCb, "Require Keycloak staff sign-in gate (oauth2-proxy-staff)", "margin-bottom:10px"),
     btn("Compile Traefik Middlewares", async () => {
       errSlot.textContent = "";
       outSlot.textContent = "";
@@ -1896,8 +1896,8 @@ function _renderDevTabExec(container, errSlot, outSlot) {
     errSlot,
     formRow(formField("Action", actSel), formField("Environment", envSel), formField("Target App / DB", tgtIn)),
     el("div", { class: "check-row", style: "margin-bottom:10px" },
-      el("label", { class: "check-row" }, dbCb, el("span", { text: "Target is a database" })),
-      el("label", { class: "check-row" }, persCb, el("span", { text: "Using personal short-lived DB login" })),
+      checkRow(dbCb, "Target is a database"),
+      checkRow(persCb, "Using personal short-lived DB login"),
     ),
     btn("Authorize Session & Generate CLI Command", async () => {
       errSlot.textContent = "";

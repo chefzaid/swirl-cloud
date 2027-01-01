@@ -858,6 +858,13 @@ function monoDiv(text = "", style = "") {
   return el("div", attrs);
 }
 
+function checkRow(input, label, style = "") {
+  const attrs = { class: "check-row" };
+  if (style) attrs.style = style;
+  const lbl = typeof label === "string" ? el("span", { text: label }) : label;
+  return el("label", attrs, input, lbl);
+}
+
 function cellPillMono(text) {
   return el("span", { class: "pill pill-muted mono", text: String(text ?? "") });
 }

@@ -184,15 +184,15 @@ function _openIamInviteModal(cachedGroups, onDone) {
   const mailCb = el("input", { type: "checkbox", checked: "checked" });
   const gChecks = cachedGroups.map((g) => {
     const cb = el("input", { type: "checkbox", value: g.id });
-    return { cb, row: el("label", { class: "check-row" }, cb, el("span", { text: `${g.name} (${g.memberCount})` })) };
+    return { cb, row: checkRow(cb, `${g.name} (${g.memberCount})`) };
   });
   const mErr = el("div");
   openModal("Invite User to Live Keycloak Realm", el("div", null,
     mErr,
     formRow(formField("Username", uIn), formField("Email", eIn)),
     formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
-    el("label", { class: "check-row", style: "margin:8px 0" }, totpCb, el("span", { text: "Require MFA (TOTP Authenticator) on first login" })),
-    el("label", { class: "check-row", style: "margin-bottom:10px" }, mailCb, el("span", { text: "Send Keycloak invite & password setup email" })),
+    checkRow(totpCb, "Require MFA (TOTP Authenticator) on first login", "margin:8px 0"),
+    checkRow(mailCb, "Send Keycloak invite & password setup email", "margin-bottom:10px"),
     gChecks.length ? formField("Assign Realm Groups", el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
   ), [
     btn(t("cancel"), closeModal),
