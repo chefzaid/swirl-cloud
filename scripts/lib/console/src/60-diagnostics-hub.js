@@ -1315,8 +1315,7 @@ function _renderConsoleStatusReadinessBanner(holder, rdy) {
   const rm = rdy.metrics || {};
   const rsf = rdy.surface || {};
   const rOk = rdy.overallStatus === "operational";
-  holder.appendChild(el("div", { class: "card", style: "margin-bottom:12px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" },
-    el("div", {},
+  holder.appendChild(cardStyled("margin-bottom:12px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap", el("div", {},
       el("div", { style: "font-weight:700;font-size:14px", text: `Executive Platform Readiness — ${rOk ? "OPERATIONAL" : "DEGRADED"} (${rsf.openapiPaths ?? 0} OpenAPI · ${rsf.liveMcpTools ?? 0} Live MCP Tools)` }),
       el("div", { class: "card-sub mono", style: "font-size:12px", text: `Nodes ${rm.nodesReady ?? 0}/${rm.nodesTotal ?? 0} · Pods ${rm.podsRunning ?? 0} · ESO ${rm.externalSecretsReady ?? 0}/${rm.externalSecretsTotal ?? 0} · Argo CD ${rm.argocdAppsSynced ?? 0}/${rm.argocdAppsTotal ?? 0} · Rollouts ${rm.rolloutsReadyPct ?? 100}% · NetPol ${rm.netpolIngressPct ?? 100}% · Img ${rm.imagePolicyScore ?? 100} · Longhorn ${rm.longhornHealthyVolumes ?? 0}/${rm.longhornTotalVolumes ?? 0}` }),
     ),

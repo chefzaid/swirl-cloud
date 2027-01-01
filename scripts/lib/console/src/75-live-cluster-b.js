@@ -396,7 +396,7 @@ function _renderDatastoresLonghornVolumesCard(slot, lhVols, sm) {
 }
 
 function _renderDatastoresPvcInodesCard(slot) {
-  const pvcCard = el("div", { class: "card", style: "margin-top:14px;display:none" });
+  const pvcCard = cardStyled("margin-top:14px;display:none");
   slot.appendChild(pvcCard);
   apiGet("/v1/live/storage/pvcs").then((pvcRes) => {
     if (!pvcRes || !pvcRes.available || !(pvcRes.pvcs || []).length) return;
@@ -581,7 +581,7 @@ function _renderPipelinesDoraCard(slot, doraRes) {
 }
 
 function _renderPipelinesMrRadarCard(slot) {
-  const mrRadarCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const mrRadarCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(mrRadarCard);
   apiGet("/v1/live/gitlab/mrs/audit").then((mra) => {
     if (!mra || !mra.available) return;
@@ -963,7 +963,7 @@ function _openBackupRpoAuditModal() {
 }
 
 function _renderBackupsLonghornHealth(slot) {
-  const lhCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const lhCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(lhCard);
   apiGet("/v1/live/storage/health").then((sh) => {
     if (!sh || !sh.available || !(sh.volumes || []).length) return;
@@ -1473,7 +1473,7 @@ function _renderNodesCapacityAndForecastCards(slot, capRes) {
       cellMono(ns.namespace, true), String(ns.activePods), `${ns.requestedCpuCores}c / ${ns.limitCpuCores}c`, `${ns.requestedMemoryGiB} / ${ns.limitMemoryGiB} GiB`,
     ])) : null));
   }
-  const fcCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const fcCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(fcCard);
   apiGet("/v1/live/observability/capacity-forecast").then((fc) => {
     if (!fc || !fc.available || !(fc.dimensions || []).length) return;

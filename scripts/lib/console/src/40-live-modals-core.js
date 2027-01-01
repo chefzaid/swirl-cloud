@@ -336,7 +336,7 @@ function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
 }
 
 function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
-  const sessCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const sessCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(sessCard);
   apiGet("/v1/live/iam/sessions/summary").then((ss) => {
     if (!ss || !ss.available) return;

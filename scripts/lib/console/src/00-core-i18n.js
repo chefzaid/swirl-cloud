@@ -877,6 +877,18 @@ function cardMt(...children) {
   return el("div", { class: "card", style: "margin-top:14px" }, ...children);
 }
 
+function cardStyled(style, ...children) {
+  return el("div", { class: "card", style }, ...children);
+}
+
+function loadingCard() {
+  return el("div", { class: "card", text: t("loading") });
+}
+
+function grid2(...children) {
+  return el("div", { class: "grid-2" }, ...children);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

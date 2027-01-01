@@ -315,7 +315,7 @@ function _buildTopConsumerRow(r, idx, maxVal, m) {
 }
 
 function _renderOverviewTopConsumersCard(container) {
-  const topCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const topCard = cardStyled("margin-bottom:14px;display:none");
   container.appendChild(topCard);
   apiGet("/v1/live/metrics/top?limit=8").then((topData) => {
     if (!topData || !topData.available) return;
@@ -354,7 +354,7 @@ function _renderOverviewLiveTrendsAndTop(container) {
 }
 
 function _renderOverviewResourceAndActivityRow(container) {
-  const twoCol = el("div", { class: "grid-2" });
+  const twoCol = grid2();
   const resCard = cardBox(cardHeader("Project Resources", null, btnSm("View All", () => navigate("resources"))));
   if (!state.resources.length) {
     resCard.appendChild(el("div", { class: "empty-state" },
@@ -940,7 +940,7 @@ function renderResources(container) {
     btn(t("newResource"), () => { state.createOpen = !state.createOpen; renderView(); }, "btn btn-primary"),
   ]));
 
-  const syncBar = el("div", { class: "card", style: "margin-bottom:14px;padding:10px 14px" });
+  const syncBar = cardStyled("margin-bottom:14px;padding:10px 14px");
   const capsMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
   const readyKinds = Object.entries(capsMap).filter(([, v]) => v && v.available).map(([k]) => k);
   const totalKinds = Object.keys(capsMap).length;
@@ -1150,7 +1150,7 @@ async function renderPeerings(container) {
   container.appendChild(pageHeader(t("navPeerings"), t("peeringsDesc"), "resources", [
     btn("+ Request Peering", () => _openRequestPeeringModal(vpcs), "btn btn-primary"),
   ]));
-  const slot = el("div", { class: "card", text: t("loading") });
+  const slot = loadingCard();
   container.appendChild(slot);
   try {
     const data = await apiGet(`${scopeBase()}/peerings`);
@@ -1636,7 +1636,7 @@ async function _renderFinopsLiveMetering(container) {
   const mSlot = el("div", { text: t("loading") });
   const cbSlot = el("div");
   const invSlot = el("div");
-  const effSlot = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const effSlot = cardStyled("margin-bottom:14px;display:none");
   container.appendChild(mSlot);
   container.appendChild(cbSlot);
   container.appendChild(effSlot);
@@ -1776,7 +1776,7 @@ function _buildFinopsRightsizingTable(rows) {
 }
 
 async function _renderFinopsRightsizing(container) {
-  const rSlot = el("div", { class: "card", text: t("loading") });
+  const rSlot = loadingCard();
   container.appendChild(rSlot);
   try {
     const rs = await apiGet("/v1/live/finops/rightsizing");

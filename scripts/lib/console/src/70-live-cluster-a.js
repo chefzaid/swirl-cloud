@@ -159,8 +159,7 @@ function _buildApp360CardActions(a) {
 
 function _buildApp360Card(a, appTrf) {
   const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
-  return el("div", { class: "card", style: "margin-bottom:0" },
-    el("div", { class: "card-header" },
+  return cardStyled("margin-bottom:0", el("div", { class: "card-header" },
       el("div", null,
         el("h3", { class: "card-title", text: a.name }),
         monoDiv(`${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources`, "font-size:11.5px;color:var(--muted)"),
@@ -204,7 +203,7 @@ async function renderLiveTabApps360(slot, ctx) {
     optEl("", `All envs (${list.length})`), optEl("prod", "Production"), optEl("uat", "UAT"), optEl("int", "Integration"), optEl("corp", "Corp"),
   );
   const qIn = el("input", { type: "search", placeholder: "Search applications or URLs…", style: "max-width:240px" });
-  const cardsGrid = el("div", { class: "grid-2" });
+  const cardsGrid = grid2();
   function paintApps360() {
     const ef = envSel.value;
     const q = qIn.value.trim().toLowerCase();
@@ -524,8 +523,7 @@ function _appendWorkloadsHotspotsCard(slot) {
         ),
         cellPill("Expand Top 15"),
       ),
-      el("div", { class: "grid-2" },
-        el("div", null, cardSub("Top Memory Working Set (MiB)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
+      grid2(el("div", null, cardSub("Top Memory Working Set (MiB)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
         el("div", null, cardSub("Top 5m CPU Usage (millicores)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`]))),
       ),
     ));
@@ -954,7 +952,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
 }
 
 function _renderRoutingNetworkTelemetrySection(slot) {
-  const netTelCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const netTelCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(netTelCard);
   apiGet("/v1/live/network/telemetry").then((nt) => {
     if (!nt || !nt.available) return;
@@ -963,8 +961,7 @@ function _renderRoutingNetworkTelemetrySection(slot) {
     const nss = nt.namespaces || [];
     netTelCard.style.display = "";
     netTelCard.appendChild(cardHeader("Live Bare-Metal Network Interfaces, TCP Sockets & Namespace Pod Bandwidth", `Host NICs: RX ${ns.totalRxMbps ?? 0} Mbps · TX ${ns.totalTxMbps ?? 0} Mbps · TCP Established: ${ns.tcpEstablished || 0} (TIME_WAIT: ${ns.tcpTimeWait || 0}) · Drops (1h): ${ns.totalDrops1h || 0}`, btnSm("Export CSV", () => downloadCsv("swirl-network-bandwidth.csv", ["Namespace", "RxKiBs", "TxKiBs", "TotalKiBs"], nss.map((x) => [x.namespace, x.rxKiBs, x.txKiBs, x.totalKiBs])))));
-    netTelCard.appendChild(el("div", { class: "grid-2" },
-      el("div", null,
+    netTelCard.appendChild(grid2(el("div", null,
         el("h4", { style: "margin:0 0 6px", text: "Host Physical NICs (5m avg)" }),
         buildTable(["Interface", "RX Mbps", "TX Mbps", "Drops (1h)"], ifs.map((i) => [
           cellMono(i.device, true),
@@ -1524,7 +1521,7 @@ function _buildAlertsTriageAuditButtons() {
 }
 
 function _renderAlertsSloBudgetCard(slot) {
-  const sloCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+  const sloCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(sloCard);
   apiGet("/v1/live/slo/budgets").then((sloRes) => {
     if (!sloRes || !sloRes.available || !(sloRes.services || []).length) return;
@@ -1568,8 +1565,7 @@ function _renderAlertsSloBudgetCard(slot) {
 }
 
 function _renderAlertsTriageAndSlo(slot) {
-  slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
-    el("div", null,
+  slot.appendChild(cardStyled("margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap", el("div", null,
       cellStrong("Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?"),
       cardSub("Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns."),
     ),
@@ -1662,7 +1658,7 @@ function _renderAlertsPromqlWorkbench(slot) {
       if (!rows.length) { pqOut.appendChild(callout("Query succeeded with 0 matching series.")); return; }
       if (res.mode === "range") {
         const palette = ["#e8650f", "#6a33a6", "#22c55e", "#38bdf8", "#a855f7", "#f59e0b"];
-        pqOut.appendChild(el("div", { class: "grid-2" }, rows.slice(0, 8).map((r, idx) => {
+        pqOut.appendChild(grid2(rows.slice(0, 8).map((r, idx) => {
           const lbl = Object.entries(r.metric || {}).filter(([k]) => k !== "__name__").map(([k, v]) => `${k}=${v}`).join(", ") || expr.slice(0, 40);
           return renderTrendChartCard({ label: lbl, unit: "", color: palette[idx % palette.length], current: r.current, min: r.min, max: r.max, avg: r.avg, points: r.points });
         })));

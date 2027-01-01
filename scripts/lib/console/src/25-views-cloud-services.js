@@ -217,8 +217,8 @@ async function renderKeys(container) {
   container.appendChild(liveKeySlot);
   _renderLiveIdentityVaultCard(liveKeySlot);
 
-  const slot = el("div", { class: "card", text: t("loading") });
-  const sshSlot = el("div", { class: "card", text: t("loading") });
+  const slot = loadingCard();
+  const sshSlot = loadingCard();
   container.appendChild(slot);
   container.appendChild(sshSlot);
   const [keysRes, sshRes] = await Promise.allSettled([
@@ -370,7 +370,7 @@ async function renderAudit(container) {
       onclick: () => { state.auditMode = "agents"; state.auditOnlyAgents = true; renderView(); },
     }),
   ]));
-  const slot = el("div", { class: "card", text: t("loading") });
+  const slot = loadingCard();
   container.appendChild(slot);
   try {
     const url = mode === "live"
@@ -913,8 +913,7 @@ function _renderContractPreviewResult(previewSlot, appNameIn, res) {
     el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
   ));
   _renderContractGitlabOnboardBar(previewSlot, appNameIn, res);
-  previewSlot.appendChild(el("div", { class: "grid-2" },
-    el("div", null, el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
+  previewSlot.appendChild(grid2(el("div", null, el("div", { class: "code-header" }, cellStrong("swirl-app.yaml"), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))), codeBox(res.swirl_app_yaml)),
     el("div", null, el("div", { class: "code-header" }, cellStrong(".gitlab-ci.yml"), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))), codeBox(res.gitlab_ci_yaml)),
   ));
 }
@@ -975,8 +974,7 @@ function _renderMarketplaceAppsCard(slot, mktData) {
     const q = mktSearchIn.value.trim().toLowerCase();
     const visible = mktApps.filter((a) => !q || `${a.name} ${a.category} ${a.licence} ${a.desc}`.toLowerCase().includes(q));
     mktGridSlot.appendChild(el("div", { class: "grid-3" }, visible.map((a) =>
-      el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-        miniHeader("margin-bottom:6px", cellStrong(a.name), cellPill(a.licence, "ok")),
+      cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(a.name), cellPill(a.licence, "ok")),
         actionRow("margin-bottom:6px", cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
         el("div", { class: "choice-desc", text: a.desc }),
         el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
@@ -1063,8 +1061,7 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
     if (!filtered.length) { modGridSlot.appendChild(cardSub("No platform modules match your filter.")); return; }
     modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) => {
       const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
-      return el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-        miniHeader("margin-bottom:6px", cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
+      return cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
         actionRow("margin-bottom:6px",
           (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted"),
           cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
@@ -1089,8 +1086,7 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   _renderPlatformModulesCatalogCard(slot, modData, modLive);
   const addons = addonData.addons || [];
   slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
-    el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
-      miniHeader("margin-bottom:6px", cellStrong(a.displayName || a.name), cellPill(a.licence || "OSS")),
+    cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(a.displayName || a.name), cellPill(a.licence || "OSS")),
       actionRow("margin-bottom:8px", statusPill(a.status || "active"), cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted")),
       el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
       el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
@@ -1221,7 +1217,7 @@ async function renderAppsMarketplace(container) {
 }
 
 function _renderAiModelsGrid(models) {
-  return el("div", { class: "grid-2" }, models.map((m) => {
+  return grid2(models.map((m) => {
     const quants = Object.entries(m.quantizations || {});
     return cardBox(
       cardHeader(m.displayName || m.id, `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params`, cellPill(m.licence || "Open-Weight", "ok")),
@@ -1708,8 +1704,7 @@ async function renderCompliance(container) {
     const liveOk = Boolean(live && live.available);
     const [liveFw, liveCtrls, liveChks] = [(live && live.frameworks) || {}, (live && live.controls) || {}, (live && live.checks) || {}];
     slot.textContent = "";
-    slot.appendChild(el("div", { class: "card", style: "padding:12px 16px;margin-bottom:14px" },
-      el("div", { class: "toolbar", style: "margin-bottom:0" },
+    slot.appendChild(cardStyled("padding:12px 16px;margin-bottom:14px", el("div", { class: "toolbar", style: "margin-bottom:0" },
         el("div", { class: "check-row" },
           cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"),
           liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null,

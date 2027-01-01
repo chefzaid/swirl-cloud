@@ -331,8 +331,7 @@ async function _compileFirewallRules(payload, applyLive, errSlot, outSlot) {
   outSlot.textContent = "";
   try {
     const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, { ...payload, apply: Boolean(applyLive) });
-    outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-      cardHeader(`Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml, "NetworkPolicy YAML")))),
+    outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml, "NetworkPolicy YAML")))),
       codeBox(res.yaml),
     ));
     toast(res.applied ? `Firewall NetworkPolicy ${res.manifest.metadata.name} applied live` : "Firewall rules validated & compiled", "ok");
@@ -1736,8 +1735,7 @@ function _renderDevTabWorkspaces(container, errSlot, outSlot) {
         developer: devIn.value.trim(), repo_url: repoIn.value.trim(),
         size: sizeSel.value, idle_timeout_minutes: Number(idleIn.value) || 30, apply: Boolean(applyLive),
       });
-      outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-        cardHeader(`Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests"))),
+      outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests"))),
         codeBox(r.yaml),
       ));
       toast(r.applied ? `Cloud Dev Workspace applied live (${r.applied_count} objects)` : "Cloud Dev Workspace manifests compiled", "ok");
@@ -1757,8 +1755,7 @@ async function _loadManagedTraefikMiddlewares(nsSel, liveSlot) {
   liveSlot.textContent = "";
   try {
     const items = (await apiRequest("GET", `/v1/live/apply/middleware?namespace=${encodeURIComponent(nsSel.value)}`)).items || [];
-    liveSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-      cardHeader(`Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
+    liveSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
       items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
         cellMono(m.name), (m.specKeys || []).join(", ") || "—", formatDate(m.createdAt),
         btn("Delete Live", async () => {
@@ -1789,8 +1786,7 @@ function _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns, onApplied 
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary"));
   }
-  outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-    cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
+  outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
     codeBox(r.yaml || JSON.stringify(r, null, 2)),
   ));
 }
@@ -1852,8 +1848,7 @@ function _renderDevTabClones(container, errSlot, outSlot) {
           source_env: srcSel.value, clone_name: cnameIn.value.trim(),
           ttl_days: Number(ttlIn.value) || 7, anonymize_sql_path: anonIn.value.trim() || null,
         });
-        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          cardHeader(`Clone Plan: ${r.target_namespace} (expires ${r.expires_at})`, null, cellPill(r.clone_hostname)),
+        outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Clone Plan: ${r.target_namespace} (expires ${r.expires_at})`, null, cellPill(r.clone_hostname)),
           codeBox(JSON.stringify(r, null, 2)),
         ));
         toast("Environment clone plan generated", "ok");
@@ -1907,8 +1902,7 @@ function _renderDevTabExec(container, errSlot, outSlot) {
           action: actSel.value, env: envSel.value, target: tgtIn.value.trim(),
           is_database: dbCb.checked, personal_db_login: persCb.checked, jit_grant: envSel.value === "prod" ? lastJitGrant : null,
         });
-        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          cardHeader(`Session Authorized: ${r.session.session_id}`, null, btnSm("Copy Command", () => copyText(r.cli, "Session CLI"))),
+        outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Session Authorized: ${r.session.session_id}`, null, btnSm("Copy Command", () => copyText(r.cli, "Session CLI"))),
           codeBox(r.cli),
         ));
         toast(`Authorized ${r.session.action} session ${r.session.session_id}`, "ok");
@@ -1967,7 +1961,7 @@ function _filterDevApiEntries(entries, mf, domFilter, q) {
 }
 
 function _renderDevTabApiExplorer(container) {
-  const expCard = el("div", { class: "card", text: t("loading") });
+  const expCard = loadingCard();
   container.appendChild(expCard);
   apiGet("/openapi.json").then((spec) => {
     expCard.textContent = "";
@@ -2086,8 +2080,7 @@ async function _loadLiveManagedCronJobs(nsVal, liveJobsSlot, onRefresh) {
   liveJobsSlot.textContent = "";
   try {
     const items = (await apiRequest("GET", `/v1/live/apply/cronjob?namespace=${encodeURIComponent(nsVal)}`)).items || [];
-    liveJobsSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-      cardHeader(`Live Console-Managed CronJobs in ${nsVal} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
+    liveJobsSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Live Console-Managed CronJobs in ${nsVal} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
       items.length ? buildTable(["CronJob", "Schedule", "Last Schedule", "Actions"], items.map((j) => [
         cellMono(j.name), cellMono(j.schedule), j.lastScheduleTime ? formatDate(j.lastScheduleTime) : "Not yet run",
         btn("Delete Live", async () => {
@@ -2134,8 +2127,7 @@ function _renderDevTabJobs(container, errSlot, outSlot) {
         const actions = _buildCompiledCronJobActions(r, {
           isLive, namespace: jNsSel.value, appName: jAppIn.value.trim(), jobName: jNameIn.value.trim(), onApplied: loadManagedCronJobs,
         });
-        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
+        outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
           codeBox(r.yaml),
         ));
         toast("Scheduled CronJob & PrometheusRule compiled", "ok");
