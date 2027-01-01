@@ -1325,12 +1325,32 @@ function _renderHostHardwareCard(slot, liveStor) {
   ));
 }
 
+function _buildEnrolledHostsCard(items) {
+  const hvCard = cardBox(cardHeader(`Enrolled KVM / Cozystack Hypervisor Hosts (${items.length})`));
+  if (!items.length) {
+    hvCard.appendChild(el("div", { class: "empty-state" },
+      el("div", { class: "empty-title", text: "No additional KVM/Cozystack hypervisor hosts enrolled yet" }),
+      el("div", { class: "empty-desc", text: "Enroll a KVM/Cozystack hypervisor node to schedule live bare-metal VMs alongside the active K3s cluster nodes above." }),
+    ));
+    return hvCard;
+  }
+  hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"], items.map((h) => [
+    cellStrong(h.name), `${h.region}/${h.zone}`, cellMono(h.arch),
+    el("div", null, el("span", { text: `${h.used_vcpu ?? 0}/${h.total_vcpu}` }), meter(h.used_vcpu || 0, h.total_vcpu || 1)),
+    `${h.used_memory_mib ?? 0}/${h.total_memory_mib}`, `${h.used_disk_gib ?? 0}/${h.total_disk_gib}`, statusPill(h.status),
+    pageActions(
+      btnSm(t("drain"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/drain`, {}); toast(`Drained ${h.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }),
+      btn(t("retire"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/retire`, {}); toast(`Retired ${h.name}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
+    ),
+  ])));
+  return hvCard;
+}
+
 async function renderHosts(container) {
   container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [
     btnSm("Sync Cluster Nodes", async () => {
       try {
-        const s = await apiRequest("POST", "/sync/run", {});
-        const n = s.nodes || {};
+        const n = (await apiRequest("POST", "/sync/run", {})).nodes || {};
         toast(`Synced ${n.nodes || 0} Kubernetes node(s) (${n.enrolled || 0} enrolled, ${n.updated || 0} updated)`, "ok");
         await refreshCoreData();
         renderView();
@@ -1342,14 +1362,11 @@ async function renderHosts(container) {
   container.appendChild(slot);
   try {
     const [data, liveSum, liveCap, livePost, liveGov, liveStor] = await Promise.all([
-      apiGetOr("/hosts", { items: [] }),
-      apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
-      apiGetLive("/v1/live/capacity"),
-      apiGetLive("/v1/live/telemetry/posture"),
+      apiGetOr("/hosts", { items: [] }), apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
+      apiGetLive("/v1/live/capacity"), apiGetLive("/v1/live/telemetry/posture"),
       apiGetLive("/v1/live/governance", { summary: {}, priorityClasses: [], podDisruptionBudgets: [], limitRanges: [], storageClasses: [] }),
       apiGetLive("/v1/live/host/storage", { summary: {}, filesystems: [], nvmeDrives: [], thermals: {} }),
     ]);
-    const items = data.items || [];
     slot.textContent = "";
     _renderLiveNodesCard(slot, liveSum, liveCap, livePost);
     slot.appendChild(cardMb(cardHeader("Multi-Node Production Cutover & Operator Substrate Kits", null, cellPill("Declarative · Idempotent · Flannel-Safe")), buildTable(["Kit", "Enables", "Command"], [
@@ -1358,24 +1375,7 @@ async function renderHosts(container) {
     ])));
     _renderClusterGovernanceCard(slot, liveGov);
     _renderHostHardwareCard(slot, liveStor);
-    const hvCard = cardBox(cardHeader(`Enrolled KVM / Cozystack Hypervisor Hosts (${items.length})`));
-    if (!items.length) {
-      hvCard.appendChild(el("div", { class: "empty-state" },
-        el("div", { class: "empty-title", text: "No additional KVM/Cozystack hypervisor hosts enrolled yet" }),
-        el("div", { class: "empty-desc", text: "Enroll a KVM/Cozystack hypervisor node to schedule live bare-metal VMs alongside the active K3s cluster nodes above." }),
-      ));
-    } else {
-      hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"], items.map((h) => [
-        cellStrong(h.name), `${h.region}/${h.zone}`, cellMono(h.arch),
-        el("div", null, el("span", { text: `${h.used_vcpu ?? 0}/${h.total_vcpu}` }), meter(h.used_vcpu || 0, h.total_vcpu || 1)),
-        `${h.used_memory_mib ?? 0}/${h.total_memory_mib}`, `${h.used_disk_gib ?? 0}/${h.total_disk_gib}`, statusPill(h.status),
-        pageActions(
-          btnSm(t("drain"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/drain`, {}); toast(`Drained ${h.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }),
-          btn(t("retire"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/retire`, {}); toast(`Retired ${h.name}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
-        ),
-      ])));
-    }
-    slot.appendChild(hvCard);
+    slot.appendChild(_buildEnrolledHostsCard(data.items || []));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
