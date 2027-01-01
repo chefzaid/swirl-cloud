@@ -77,6 +77,20 @@ class LiveK8sClient(
 ):
     """In-cluster HTTPS Kubernetes API client using stdlib urllib only."""
 
+    @staticmethod
+    def _resolve_api_base(api_base: str | None) -> str:
+        if api_base:
+            parsed_api = urlparse(api_base.rstrip("/"))
+            if parsed_api.scheme not in ("https", "http") or not parsed_api.hostname:
+                raise LiveK8sError(f"Invalid Kubernetes api_base {api_base!r}", status_code=400)
+            return api_base.rstrip("/")
+        host = os.environ.get("KUBERNETES_SERVICE_HOST", "").strip()
+        if not host:
+            return ""
+        port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443"
+        bracketed = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        return f"https://{bracketed}:{port}"
+
     def __init__(
         self,
         *,
@@ -105,19 +119,7 @@ class LiveK8sClient(
             self._ssl_ctx = None
             return
 
-        host = os.environ.get("KUBERNETES_SERVICE_HOST", "").strip()
-        port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443"
-        if api_base:
-            parsed_api = urlparse(api_base.rstrip("/"))
-            if parsed_api.scheme not in ("https", "http") or not parsed_api.hostname:
-                raise LiveK8sError(f"Invalid Kubernetes api_base {api_base!r}", status_code=400)
-            self.api_base = api_base.rstrip("/")
-        elif host:
-            bracketed = f"[{host}]" if ":" in host and not host.startswith("[") else host
-            self.api_base = f"https://{bracketed}:{port}"
-        else:
-            self.api_base = ""
-
+        self.api_base = self._resolve_api_base(api_base)
         if token is not None:
             self._token = token
         elif SA_TOKEN_PATH.is_file():
@@ -235,23 +237,7 @@ class LiveK8sClient(
                 err_msg = err_body[:240]
             return LiveK8sError(f"Kubernetes API {exc.code}: {err_msg}", status_code=exc.code)
 
-    def _request(
-        self,
-        method: str,
-        path: str,
-        body: dict[str, Any] | None = None,
-        *,
-        content_type: str = "application/json",
-        expect_json: bool = True,
-    ) -> Any:
-        if not self.available:
-            raise LiveK8sError("In-cluster Kubernetes API credentials are not mounted", status_code=503)
-        if self._transport is not None:
-            status, text = self._transport(method, path, body, content_type)
-            if status >= 400:
-                raise LiveK8sError(f"Kubernetes API {method} {path} failed ({status}): {text[:240]}", status_code=status)
-            return json.loads(text) if expect_json and text else text
-
+    def _execute_http_request(self, method: str, path: str, body: dict[str, Any] | None, content_type: str, expect_json: bool) -> Any:
         headers = {
             "Authorization": f"Bearer {self._token}",
             "Accept": "application/json" if expect_json else "text/plain, */*",
@@ -269,3 +255,21 @@ class LiveK8sClient(
             raise self._parse_http_error(exc) from exc
         except URLError as exc:
             raise LiveK8sError(f"Kubernetes API unreachable: {exc.reason}", status_code=503) from exc
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        content_type: str = "application/json",
+        expect_json: bool = True,
+    ) -> Any:
+        if not self.available:
+            raise LiveK8sError("In-cluster Kubernetes API credentials are not mounted", status_code=503)
+        if self._transport is not None:
+            status, text = self._transport(method, path, body, content_type)
+            if status >= 400:
+                raise LiveK8sError(f"Kubernetes API {method} {path} failed ({status}): {text[:240]}", status_code=status)
+            return json.loads(text) if expect_json and text else text
+        return self._execute_http_request(method, path, body, content_type, expect_json)

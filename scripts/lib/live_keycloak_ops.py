@@ -230,6 +230,24 @@ class LiveKeycloakClient:
         users.sort(key=lambda x: (x["username"] or "").lower())
         return {"available": True, "realm": self.realm, "users": users}
 
+    def _assign_groups_and_send_invite(
+        self, uid: str, group_ids: list[str] | None, req_actions: list[str], send_email: bool
+    ) -> tuple[list[str], bool, str]:
+        assigned = []
+        for gid in group_ids or []:
+            g = str(gid).strip()
+            if g and UUID_RE.fullmatch(g):
+                self._admin_json("PUT", f"/users/{quote(uid, safe='')}/groups/{quote(g, safe='')}", {})
+                assigned.append(g)
+        email_sent, email_note = False, ""
+        if send_email:
+            try:
+                self._admin_json("PUT", f"/users/{quote(uid, safe='')}/execute-actions-email", req_actions)
+                email_sent = True
+            except LiveKeycloakError as exc:
+                email_note = f"User created with required actions {req_actions}; invite email skipped ({exc})"
+        return assigned, email_sent, email_note
+
     def invite_user(
         self,
         *,
@@ -269,20 +287,7 @@ class LiveKeycloakClient:
         if not found:
             raise LiveKeycloakError("User created in Keycloak but could not be resolved by username", status_code=502)
         uid = found[0]["id"]
-        assigned = []
-        for gid in group_ids or []:
-            g = str(gid).strip()
-            if g and UUID_RE.fullmatch(g):
-                self._admin_json("PUT", f"/users/{quote(uid, safe='')}/groups/{quote(g, safe='')}", {})
-                assigned.append(g)
-        email_sent = False
-        email_note = ""
-        if send_email:
-            try:
-                self._admin_json("PUT", f"/users/{quote(uid, safe='')}/execute-actions-email", req_actions)
-                email_sent = True
-            except LiveKeycloakError as exc:
-                email_note = f"User created with required actions {req_actions}; invite email skipped ({exc})"
+        assigned, email_sent, email_note = self._assign_groups_and_send_invite(uid, group_ids, req_actions, send_email)
         return {
             "id": uid,
             "username": uname,
