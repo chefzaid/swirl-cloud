@@ -579,9 +579,22 @@ function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {
   if (driftRows.length) holder.appendChild(el("div", { style: "margin-bottom:12px" }, buildTable(["Container:Key", "Cross-Env Drift"], driftRows)));
 }
 
+function _appendEnvKeysContainerSection(holder, c) {
+  holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:8px 0 4px", text: `${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)` }));
+  if ((c.envFrom || []).length) {
+    holder.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" }, ...c.envFrom.map((ef) => cellPillMono(`${ef.source}:${ef.refName}`))));
+  }
+  if ((c.keys || []).length) {
+    holder.appendChild(buildTable(["Key Name", "Source", "Reference"], c.keys.map((k) => [
+      cellMonoMd(k.name, true),
+      cellPill(k.source, k.source === "secretKeyRef" ? "ok" : (k.source === "configMapKeyRef" ? "muted" : "warn")),
+      cellMonoSm(k.refName ? `${k.refName}${k.refKey ? `/${k.refKey}` : ""}` : (k.refKey || "(redacted)")),
+    ])));
+  }
+}
+
 function openLiveDeploymentEnvKeysModal(namespace, deployment) {
-  const cmpSel = el("select", { style: "max-width:200px" },
-    optEl("", "No cross-env comparison"),
+  const cmpSel = el("select", { style: "max-width:200px" }, optEl("", "No cross-env comparison"),
     ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => optEl(n, `Compare vs ${n}`)),
   );
   const holder = cardSub(`Inspecting zero-secret env keys for ${namespace}/${deployment}…`);
@@ -597,36 +610,14 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
         kpiCard("ConfigMap Refs", String(sm.configMapKeyRefs || 0), `Literal keys: ${sm.literalKeys || 0}`),
       ));
       _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, res.diff);
-      for (const c of (res.containers || [])) {
-        holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:8px 0 4px", text: `${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)` }));
-        if ((c.envFrom || []).length) {
-          holder.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
-            ...c.envFrom.map((ef) => cellPillMono(`${ef.source}:${ef.refName}`)),
-          ));
-        }
-        if ((c.keys || []).length) {
-          holder.appendChild(buildTable(["Key Name", "Source", "Reference"], c.keys.map((k) => [
-            cellMonoMd(k.name, true),
-            cellPill(k.source, k.source === "secretKeyRef" ? "ok" : (k.source === "configMapKeyRef" ? "muted" : "warn")),
-            cellMonoSm(k.refName ? `${k.refName}${k.refKey ? `/${k.refKey}` : ""}` : (k.refKey || "(redacted)")),
-          ])));
-        }
-      }
-    } catch (e) {
-      holder.textContent = "";
-      holder.appendChild(renderActionableError(e));
-    }
+      for (const c of (res.containers || [])) _appendEnvKeysContainerSection(holder, c);
+    } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
   cmpSel.addEventListener("change", loadKeys);
   openModal(`Zero-Secret Env Keys — ${namespace}/${deployment}`, el("div", {},
-    el("div", { style: "display:flex;gap:8px;align-items:center;margin-bottom:10px" },
-      el("span", { class: "card-sub", text: "Cross-env parity:" }),
-      cmpSel,
-    ),
+    el("div", { style: "display:flex;gap:8px;align-items:center;margin-bottom:10px" }, el("span", { class: "card-sub", text: "Cross-env parity:" }), cmpSel),
     holder,
-  ), [
-    btn(t("close"), closeModal),
-  ]);
+  ), [btn(t("close"), closeModal)]);
   loadKeys();
 }
 

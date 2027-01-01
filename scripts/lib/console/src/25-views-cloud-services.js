@@ -1505,19 +1505,28 @@ async function renderAiHub(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+function _buildAuditPackEvidenceRows(pl) {
+  return [
+    ["1. Automated Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0} passing (${(pl.complianceChecks || {}).noEvidence || 0} no-evidence, ${(pl.complianceChecks || {}).failing || 0} failing)`],
+    ["2. PSS-Restricted Hardening", `${(pl.pssWorkloadHardening || {}).complianceScorePct ?? "—"}% compliance across ${(pl.pssWorkloadHardening || {}).workloadsAudited || 0} workloads`],
+    ["3. Zero-Trust NetworkPolicies", `${(pl.zeroTrustNetwork || {}).networkPoliciesTotal || 0} policies · ${(pl.zeroTrustNetwork || {}).defaultDenyIngressNamespaces || 0}/${(pl.zeroTrustNetwork || {}).namespacesEvaluated || 0} namespaces default-deny ingress`],
+    ["4. Encryption in Transit & PKI", `${(pl.encryptionAndTls || {}).tls13Endpoints || 0}/${(pl.encryptionAndTls || {}).httpsEndpointsTotal || 0} TLS 1.3 · earliest cert ${(pl.encryptionAndTls || {}).earliestCertDaysRemaining ?? "—"}d`],
+    ["5. Identity & Privileged MFA", `${(pl.identityAndMfa || {}).mfaEnrolledUsers || 0}/${(pl.identityAndMfa || {}).enabledUsers || 0} enabled users (${(pl.identityAndMfa || {}).privilegedAdminsWithMfa || 0}/${(pl.identityAndMfa || {}).privilegedAdmins || 0} privileged admins)`],
+    ["6. Off-Site Disaster Recovery", `${(pl.disasterRecovery || {}).offsiteBackupVolumes || 0} volumes backed up off-site (${(pl.disasterRecovery || {}).offsiteStoredMiB || 0} MiB)`],
+    ["7. Supply-Chain Provenance", `${(pl.supplyChain || {}).digestPinned || 0}/${(pl.supplyChain || {}).uniqueImages || 0} digest-pinned (@sha256:) · ${(pl.supplyChain || {}).sovereignRegistry || 0} sovereign registry`],
+  ];
+}
+
 async function openLiveAuditPackModal() {
   const holder = cardSub("Assembling SHA-256 checksummed Live Compliance & Sovereignty Audit Evidence Package across 7 live runtime pillars…");
   let cachedPack = null;
   openModal("Live Compliance & Sovereignty Audit Evidence Package (SHA-256)", holder, [
     btnSm("Download JSON Evidence", () => {
-        if (!cachedPack) return;
-        downloadFile("swirl-live-audit-evidence-pack.json", JSON.stringify(cachedPack, null, 2), "application/json");
-        toast(`Downloaded audit pack (SHA-256 ${String(cachedPack.integritySha256 || "").slice(0, 12)}…)`, "ok");
-      }, "btn btn-sm btn-primary"),
-    btnSm("Download Markdown Attestation", () => {
-        if (!cachedPack) return;
-        downloadFile("swirl-live-audit-attestation.md", cachedPack.markdown || "", "text/markdown");
-      }),
+      if (!cachedPack) return;
+      downloadFile("swirl-live-audit-evidence-pack.json", JSON.stringify(cachedPack, null, 2), "application/json");
+      toast(`Downloaded audit pack (SHA-256 ${String(cachedPack.integritySha256 || "").slice(0, 12)}…)`, "ok");
+    }, "btn btn-sm btn-primary"),
+    btnSm("Download Markdown Attestation", () => { if (cachedPack) downloadFile("swirl-live-audit-attestation.md", cachedPack.markdown || "", "text/markdown"); }),
     btnSm("Copy SHA-256", () => { if (cachedPack && cachedPack.integritySha256) copyText(cachedPack.integritySha256); }),
     btn(t("close"), closeModal),
   ]);
@@ -1535,25 +1544,14 @@ async function openLiveAuditPackModal() {
       kpiCard("TLS 1.3 Coverage", `${(pl.encryptionAndTls || {}).tls13Endpoints || 0}/${(pl.encryptionAndTls || {}).httpsEndpointsTotal || 0}`, (pl.encryptionAndTls || {}).earliestCertDaysRemaining != null ? `Earliest cert: ${pl.encryptionAndTls.earliestCertDaysRemaining}d` : "—"),
       kpiCard("Privileged MFA", `${(pl.identityAndMfa || {}).privilegedAdminsWithMfa || 0}/${(pl.identityAndMfa || {}).privilegedAdmins || 0}`, `${(pl.identityAndMfa || {}).mfaEnrolledUsers || 0}/${(pl.identityAndMfa || {}).enabledUsers || 0} users`),
     ));
-    holder.appendChild(buildTable(["Audit Pillar", "Live Runtime Evidence"], [
-      ["1. Automated Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0} passing (${(pl.complianceChecks || {}).noEvidence || 0} no-evidence, ${(pl.complianceChecks || {}).failing || 0} failing)`],
-      ["2. PSS-Restricted Hardening", `${(pl.pssWorkloadHardening || {}).complianceScorePct ?? "—"}% compliance across ${(pl.pssWorkloadHardening || {}).workloadsAudited || 0} workloads`],
-      ["3. Zero-Trust NetworkPolicies", `${(pl.zeroTrustNetwork || {}).networkPoliciesTotal || 0} policies · ${(pl.zeroTrustNetwork || {}).defaultDenyIngressNamespaces || 0}/${(pl.zeroTrustNetwork || {}).namespacesEvaluated || 0} namespaces default-deny ingress`],
-      ["4. Encryption in Transit & PKI", `${(pl.encryptionAndTls || {}).tls13Endpoints || 0}/${(pl.encryptionAndTls || {}).httpsEndpointsTotal || 0} TLS 1.3 · earliest cert ${(pl.encryptionAndTls || {}).earliestCertDaysRemaining ?? "—"}d`],
-      ["5. Identity & Privileged MFA", `${(pl.identityAndMfa || {}).mfaEnrolledUsers || 0}/${(pl.identityAndMfa || {}).enabledUsers || 0} enabled users (${(pl.identityAndMfa || {}).privilegedAdminsWithMfa || 0}/${(pl.identityAndMfa || {}).privilegedAdmins || 0} privileged admins)`],
-      ["6. Off-Site Disaster Recovery", `${(pl.disasterRecovery || {}).offsiteBackupVolumes || 0} volumes backed up off-site (${(pl.disasterRecovery || {}).offsiteStoredMiB || 0} MiB)`],
-      ["7. Supply-Chain Provenance", `${(pl.supplyChain || {}).digestPinned || 0}/${(pl.supplyChain || {}).uniqueImages || 0} digest-pinned (@sha256:) · ${(pl.supplyChain || {}).sovereignRegistry || 0} sovereign registry`],
-    ]));
+    holder.appendChild(buildTable(["Audit Pillar", "Live Runtime Evidence"], _buildAuditPackEvidenceRows(pl)));
     if (pack.markdown) {
       holder.appendChild(el("details", { style: "margin-top:10px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Auditor Markdown Attestation" }),
         el("div", { style: "margin-top:8px" }, renderSafeMarkdown(pack.markdown)),
       ));
     }
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(callout(e.message || "Failed to generate live audit pack", "err"));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate live audit pack", "err")); }
 }
 
 function _complianceStatusPill(val) {

@@ -564,10 +564,7 @@ function buildAutoRefreshControl() {
 function renderTrendChartCard(s) {
   const pts = Array.isArray(s.points) ? s.points : [];
   const color = s.color || "#6a33a6";
-  const w = 320;
-  const h = 86;
-  const padX = 6;
-  const padY = 10;
+  const [w, h, padX, padY] = [320, 86, 6, 10];
   const isLight = state.theme === "light";
   const gridColor = isLight ? "#e5e0f0" : "#2d293a";
   const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:86px;display:block", role: "img", "aria-label": `${s.label} trend` });
@@ -577,23 +574,13 @@ function renderTrendChartCard(s) {
   }
   if (pts.length >= 2) {
     const vals = pts.map((p) => Number(p[1]));
-    let lo = Math.min(...vals);
-    let hi = Math.max(...vals);
-    if (hi - lo < 0.01) {
-      lo = Math.max(0, lo - 1);
-      hi = hi + 1;
-    }
-    const coords = pts.map((p, idx) => {
-      const x = padX + (idx / (pts.length - 1)) * (w - padX * 2);
-      const y = (h - padY) - ((Number(p[1]) - lo) / (hi - lo)) * (h - padY * 2);
-      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
-    });
+    let [lo, hi] = [Math.min(...vals), Math.max(...vals)];
+    if (hi - lo < 0.01) { lo = Math.max(0, lo - 1); hi += 1; }
+    const coords = pts.map((p, idx) => [Number((padX + (idx / (pts.length - 1)) * (w - padX * 2)).toFixed(1)), Number(((h - padY) - ((Number(p[1]) - lo) / (hi - lo)) * (h - padY * 2)).toFixed(1))]);
     const linePts = coords.map((c) => `${c[0]},${c[1]}`).join(" ");
-    const areaPts = `${coords[0][0]},${h - padY} ${linePts} ${coords[coords.length - 1][0]},${h - padY}`;
-    svg.appendChild(svgEl("polygon", { points: areaPts, fill: color, "fill-opacity": isLight ? "0.14" : "0.18" }));
+    svg.appendChild(svgEl("polygon", { points: `${coords[0][0]},${h - padY} ${linePts} ${coords[coords.length - 1][0]},${h - padY}`, fill: color, "fill-opacity": isLight ? "0.14" : "0.18" }));
     svg.appendChild(svgEl("polyline", { points: linePts, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
-    const last = coords[coords.length - 1];
-    svg.appendChild(svgEl("circle", { cx: last[0], cy: last[1], r: 3.5, fill: color }));
+    svg.appendChild(svgEl("circle", { cx: coords[coords.length - 1][0], cy: coords[coords.length - 1][1], r: 3.5, fill: color }));
   } else {
     svg.appendChild(svgEl("text", { x: w / 2, y: h / 2 + 4, "text-anchor": "middle", fill: "#888", "font-size": 11, text: "Collecting samples…" }));
   }
@@ -605,9 +592,7 @@ function renderTrendChartCard(s) {
     ),
     svg,
     el("div", { class: "mono", style: "display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px" },
-      el("span", { text: `Min ${fmt(s.min)}` }),
-      el("span", { text: `Avg ${fmt(s.avg)}` }),
-      el("span", { text: `Max ${fmt(s.max)}` }),
+      el("span", { text: `Min ${fmt(s.min)}` }), el("span", { text: `Avg ${fmt(s.avg)}` }), el("span", { text: `Max ${fmt(s.max)}` }),
     ),
   );
 }
