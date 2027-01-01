@@ -15,7 +15,7 @@ import json
 import re
 import subprocess
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -124,7 +124,7 @@ def build_signed_update_feed(
         "schemaVersion": 1,
         "feedUrl": feed_url,
         "hostingCountry": hosting_country.upper(),
-        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generatedAt": cv.utc_now_iso(),
         "releases": entries,
     }
     out = Path(output_dir)

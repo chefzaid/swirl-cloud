@@ -9,7 +9,6 @@ for every flag toggle.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import re
 from urllib.parse import urlparse
 
@@ -114,7 +113,7 @@ def record_flag_change(
     return {
         "kind": "change_record",
         "action": "feature_flag.toggle",
-        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "timestamp": cv.utc_now_iso(),
         "actor": str(actor).strip(),
         "project": str(project).strip(),
         "environment": str(environment).strip(),

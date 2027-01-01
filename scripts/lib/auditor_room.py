@@ -10,6 +10,7 @@ HTML-escaped read-only Auditor's Room bundle with a SHA-256 manifest.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from cloud_validation import utc_now_iso
 import hashlib
 import html
 import json
@@ -376,7 +377,7 @@ _AUDITOR_EMAIL_RE = re.compile(r"[^@\s]+@[^@\s.]+\.[^@\s]+")
 
 
 def _utc_now_str() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_now_iso()
 
 
 def ensure_auditor_schema(plane) -> None:
@@ -400,8 +401,8 @@ def create_auditor_token(plane, *, org_id: str, label: str, auditor_email: str, 
     raw_token = f"swirl_aud_{secrets.token_hex(24)}"
     tok_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
     tok_id = f"audtok-{uuid.uuid4().hex[:10]}"
-    now_s = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    exp_s = exp.strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_s = utc_now_iso(now)
+    exp_s = utc_now_iso(exp)
     plane.conn.execute(
         """
         INSERT INTO auditor_room_tokens (id, org_id, label, auditor_email, token_sha256, expires_at, revoked_at, created_by, created_at)
