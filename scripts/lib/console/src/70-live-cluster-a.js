@@ -422,6 +422,25 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
   }
 }
 
+function _openNonProdScaleModal(d) {
+  const repIn = el("input", { type: "number", min: "0", max: "5", value: String(d.replicas || 1) });
+  openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
+    callout(`Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.`, "info", "margin-bottom:10px"),
+    formField("Target Replicas (0 = sleep, 1..5 = active)", repIn),
+  ), [
+    btn(t("cancel"), closeModal),
+    btn("Apply Scale", async () => {
+      try {
+        const targetRep = Math.max(0, Math.min(5, Number(repIn.value)));
+        await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
+        closeModal();
+        toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-primary"),
+  ]);
+}
+
 function _buildLiveDeploymentRow(d) {
   const isSleeping = d.replicas === 0;
   const repPill = cellPill(isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`, isSleeping ? "muted" : (d.readyReplicas >= d.replicas ? "ok" : "warn"));
@@ -450,24 +469,7 @@ function _buildLiveDeploymentRow(d) {
         renderView();
       } catch (e) { toast(e.message, "err"); }
     }, `btn btn-sm ${isSleeping ? "btn-primary" : ""}`));
-    actions.appendChild(btnSm("Scale…", () => {
-      const repIn = el("input", { type: "number", min: "0", max: "5", value: String(d.replicas || 1) });
-      openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
-        callout(`Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.`, "info", "margin-bottom:10px"),
-        formField("Target Replicas (0 = sleep, 1..5 = active)", repIn),
-      ), [
-        btn(t("cancel"), closeModal),
-        btn("Apply Scale", async () => {
-          try {
-            const targetRep = Math.max(0, Math.min(5, Number(repIn.value)));
-            await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
-            closeModal();
-            toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
-            renderView();
-          } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-primary"),
-      ]);
-    }));
+    actions.appendChild(btnSm("Scale…", () => _openNonProdScaleModal(d)));
   } else if (!d.canRestart) {
     actions.appendChild(cellPill("Protected (read-only)", "muted"));
   }
@@ -1029,56 +1031,50 @@ function _renderRoutingProbesSection(slot, probeRes) {
   ));
 }
 
+async function _openNetpolPodCoverageModal() {
+  const holder = cardSub("Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…");
+  let cachedNp = null;
+  openModal("Zero-Trust NetworkPolicy Pod Coverage Audit", holder, [
+    btnSm("Export CSV", () => {
+      if (!cachedNp) return;
+      downloadCsv("swirl-netpol-pod-coverage.csv", ["Namespace", "Pods", "IngressProtected", "EgressProtected", "Unprotected", "Policies"], (cachedNp.namespaces || []).map((n) => [n.namespace, n.pods, n.ingressProtected, n.egressProtected, n.unprotected, n.policies]));
+    }),
+    btn(t("close"), closeModal),
+  ]);
+  try {
+    const npa = await apiGet("/v1/live/networkpolicies/audit");
+    cachedNp = npa;
+    const sm = npa.summary || {};
+    holder.textContent = "";
+    holder.appendChild(kpiRow(
+      kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
+      kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+      kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+      kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
+    ));
+    holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
+      cellMono(n.namespace, true), String(n.pods),
+      cellPill(`${n.ingressProtected}/${n.pods}`, n.ingressProtected === n.pods ? "ok" : "warn", true),
+      cellPill(`${n.egressProtected}/${n.pods}`, n.egressProtected === n.pods ? "ok" : "muted", true),
+      cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true), String(n.policies),
+    ])));
+    if ((npa.unprotectedPods || []).length) {
+      holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Unprotected Running Pods (${npa.unprotectedPods.length})` }));
+      holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [cellMono(p.namespace), cellMono(p.pod, true), cellMonoSm(p.labels || "—")])));
+    }
+  } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit NetworkPolicies", "err")); }
+}
+
 function _renderRoutingNetpolSummaryCard(slot, npSum, nps) {
   if (!npSum.length) return;
-  async function openNetpolAuditModal() {
-    const holder = cardSub("Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…");
-    let cachedNp = null;
-    openModal("Zero-Trust NetworkPolicy Pod Coverage Audit", holder, [
-      btnSm("Export CSV", () => {
-        if (!cachedNp) return;
-        downloadCsv("swirl-netpol-pod-coverage.csv", ["Namespace", "Pods", "IngressProtected", "EgressProtected", "Unprotected", "Policies"], (cachedNp.namespaces || []).map((n) => [n.namespace, n.pods, n.ingressProtected, n.egressProtected, n.unprotected, n.policies]));
-      }),
-      btn(t("close"), closeModal),
-    ]);
-    try {
-      const npa = await apiGet("/v1/live/networkpolicies/audit");
-      cachedNp = npa;
-      const sm = npa.summary || {};
-      holder.textContent = "";
-      holder.appendChild(kpiRow(
-        kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
-        kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
-        kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
-        kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
-      ));
-      holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
-        cellMono(n.namespace, true),
-        String(n.pods),
-        cellPill(`${n.ingressProtected}/${n.pods}`, n.ingressProtected === n.pods ? "ok" : "warn", true),
-        cellPill(`${n.egressProtected}/${n.pods}`, n.egressProtected === n.pods ? "ok" : "muted", true),
-        cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true),
-        String(n.policies),
-      ])));
-      if ((npa.unprotectedPods || []).length) {
-        holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Unprotected Running Pods (${npa.unprotectedPods.length})` }));
-        holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [
-          cellMono(p.namespace),
-          cellMono(p.pod, true),
-          cellMonoSm(p.labels || "—"),
-        ])));
-      }
-    } catch (e) {
-      holder.textContent = "";
-      holder.appendChild(callout(e.message || "Failed to audit NetworkPolicies", "err"));
-    }
-  }
-  slot.appendChild(cardBox(cardHeader(`Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)`, "Verified live from networking.k8s.io/v1 NetworkPolicy objects.", btnSm("Audit Pod Coverage", openNetpolAuditModal, "btn btn-sm btn-primary")), buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
-    cellStrong(s.namespace),
-    String(s.policyCount),
-    cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
-    cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
-  ]))));
+  slot.appendChild(cardBox(
+    cardHeader(`Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)`, "Verified live from networking.k8s.io/v1 NetworkPolicy objects.", btnSm("Audit Pod Coverage", _openNetpolPodCoverageModal, "btn btn-sm btn-primary")),
+    buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
+      cellStrong(s.namespace), String(s.policyCount),
+      cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
+      cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
+    ])),
+  ));
 }
 
 function _openTlsGradeDetailModal(host, g) {
@@ -1636,18 +1632,19 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
   }
 }
 
+const _PROMQL_WORKBENCH_PRESETS = [
+  { label: "Top 10 RAM Pods (MiB)", expr: 'topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}) / 1048576)' },
+  { label: "Top 10 CPU Pods (cores)", expr: 'topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))' },
+  { label: "PVC Fill % (desc)", expr: 'sort_desc((kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100)' },
+  { label: "Traefik RPS by Service", expr: 'topk(10, sum by (service) (rate(traefik_service_requests_total[5m])))' },
+  { label: "Traefik 5xx Rate", expr: 'sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m]))' },
+  { label: "PostgreSQL Conns by DB", expr: 'pg_stat_database_numbackends{datname!=""}' },
+  { label: "Kafka Consumer Lag", expr: 'sum by (consumergroup) (kafka_consumergroup_lag)' },
+  { label: "Node CPU Utilization %", expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)' },
+];
+
 function _renderAlertsPromqlWorkbench(slot) {
-  const presets = [
-    { label: "Top 10 RAM Pods (MiB)", expr: 'topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}) / 1048576)' },
-    { label: "Top 10 CPU Pods (cores)", expr: 'topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))' },
-    { label: "PVC Fill % (desc)", expr: 'sort_desc((kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes) * 100)' },
-    { label: "Traefik RPS by Service", expr: 'topk(10, sum by (service) (rate(traefik_service_requests_total[5m])))' },
-    { label: "Traefik 5xx Rate", expr: 'sum by (service) (rate(traefik_service_requests_total{code=~"5.."}[5m]))' },
-    { label: "PostgreSQL Conns by DB", expr: 'pg_stat_database_numbackends{datname!=""}' },
-    { label: "Kafka Consumer Lag", expr: 'sum by (consumergroup) (kafka_consumergroup_lag)' },
-    { label: "Node CPU Utilization %", expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)' },
-  ];
-  const pqIn = el("input", { type: "text", class: "mono", value: presets[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
+  const pqIn = el("input", { type: "text", class: "mono", value: _PROMQL_WORKBENCH_PRESETS[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
   const pqMode = el("select", { style: "max-width:130px" }, optEl("instant", "Instant Table"), optEl("range", "Range Chart"));
   const pqWin = el("select", { style: "max-width:95px" }, ...["1h", "6h", "24h", "7d"].map((wopt) => { const o = optEl(wopt, wopt); if (wopt === "6h") o.selected = true; return o; }));
   const pqOut = el("div", { class: "card-sub", style: "margin-top:10px", text: "Click Run Query or select any curated SRE preset above." });
@@ -1681,7 +1678,7 @@ function _renderAlertsPromqlWorkbench(slot) {
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
   slot.appendChild(cardMt(
     cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))),
-    el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ...presets.map((pr) => el("button", { class: "filter-pill", type: "button", text: pr.label, onclick: () => { pqIn.value = pr.expr; runPromql(); } }))),
+    el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ..._PROMQL_WORKBENCH_PRESETS.map((pr) => el("button", { class: "filter-pill", type: "button", text: pr.label, onclick: () => { pqIn.value = pr.expr; runPromql(); } }))),
     actionRow("flex-wrap:wrap", pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")),
     pqOut,
   ));
