@@ -376,13 +376,9 @@ def _authorize_write(role, action, tags, tag_scope, allowed_actions, release_fro
             return False, "Agent tokens are read-only by default"
         if (tags or {}).get("env") == "prod":
             return False, "Agent tokens cannot mutate prod-tagged resources"
-        if release_frozen:
-            env_name = (tags or {}).get("env", "prod")
-            return False, f"Release freeze active for env={env_name}: {freeze_reason or 'frozen'}"
-        return True, "allowed"
-    if role not in MUTATING_ROLES:
+    elif role not in MUTATING_ROLES:
         return False, f"Role {role!r} is not permitted to mutate resources"
-    if tag_scope:
+    elif tag_scope:
         resource_tags = tags or {}
         for key, expected in tag_scope.items():
             if resource_tags.get(key) != expected:

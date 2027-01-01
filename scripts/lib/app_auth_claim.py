@@ -161,6 +161,20 @@ def _build_auth_k8s_manifests(
     return configmap, external_secret
 
 
+def _validate_keycloak_base_url(keycloak_base_url: str) -> str:
+    kc_base = str(keycloak_base_url or "").strip()
+    kc_parsed = urlparse(kc_base)
+    if (
+        not kc_base.startswith("https://")
+        or not kc_parsed.hostname
+        or kc_parsed.username
+        or kc_parsed.password
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in kc_base)
+    ):
+        raise AuthClaimError("keycloak_base_url must be a credential-free https:// URL without whitespace")
+    return kc_base
+
+
 def _validate_auth_claim_inputs(
     *,
     org_id: str,
@@ -177,16 +191,7 @@ def _validate_auth_claim_inputs(
         raise AuthClaimError(f"Invalid or reserved platform namespace {namespace!r}")
     if not REALM_RE.fullmatch(str(customer_realm_name or "")) or str(customer_realm_name).lower() == "master":
         raise AuthClaimError(f"Invalid or reserved customer_realm_name {customer_realm_name!r}")
-    kc_base = str(keycloak_base_url or "").strip()
-    kc_parsed = urlparse(kc_base)
-    if (
-        not kc_base.startswith("https://")
-        or not kc_parsed.hostname
-        or kc_parsed.username
-        or kc_parsed.password
-        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in kc_base)
-    ):
-        raise AuthClaimError("keycloak_base_url must be a credential-free https:// URL without whitespace")
+    kc_base = _validate_keycloak_base_url(keycloak_base_url)
     mode = str(claim.get("mode", "customer-realm"))
     if mode not in ALLOWED_MODES:
         raise AuthClaimError(f"Unsupported auth mode {mode!r}; expected {sorted(ALLOWED_MODES)}")

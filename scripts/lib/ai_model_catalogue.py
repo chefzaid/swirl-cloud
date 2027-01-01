@@ -124,6 +124,24 @@ def _validate_model_vram(model_id: str, quantization: str, qcfg: dict, available
         )
 
 
+def _validate_model_selection(model_id, catalogue, allowed_models, commercial_project, quantization):
+    if model_id not in catalogue:
+        raise ModelPolicyError(f"Model {model_id!r} is not in the approved catalogue")
+    if allowed_models is not None:
+        if isinstance(allowed_models, (str, bytes)) or not isinstance(allowed_models, (list, tuple, set)):
+            raise ModelPolicyError("allowed_models must be a list or set of model IDs")
+        if model_id not in set(allowed_models):
+            raise ModelPolicyError(f"Model {model_id!r} is not enabled by installation/client allowlist")
+    model = catalogue[model_id]
+    if commercial_project and not model["commercialUseAllowed"]:
+        raise ModelPolicyError(f"Refusing model {model_id!r} ({model['licence']}) in a commercial project")
+    if quantization not in model["quantizations"]:
+        raise ModelPolicyError(
+            f"Quantization {quantization!r} unavailable for {model_id!r}; choose from {sorted(model['quantizations'])}"
+        )
+    return model, model["quantizations"][quantization]
+
+
 def _validate_airgap_model_request(
     model_id,
     *,
@@ -143,25 +161,7 @@ def _validate_airgap_model_request(
     if not isinstance(commercial_project, bool) or not isinstance(air_gapped, bool):
         raise ModelPolicyError("commercial_project and air_gapped must be booleans")
     catalogue = load_and_validate_models(path)
-    if model_id not in catalogue:
-        raise ModelPolicyError(f"Model {model_id!r} is not in the approved catalogue")
-    if allowed_models is not None:
-        if isinstance(allowed_models, (str, bytes)) or not isinstance(allowed_models, (list, tuple, set)):
-            raise ModelPolicyError("allowed_models must be a list or set of model IDs")
-        if model_id not in set(allowed_models):
-            raise ModelPolicyError(f"Model {model_id!r} is not enabled by installation/client allowlist")
-
-    model = catalogue[model_id]
-    if commercial_project and not model["commercialUseAllowed"]:
-        raise ModelPolicyError(
-            f"Refusing model {model_id!r} ({model['licence']}) in a commercial project"
-        )
-    if quantization not in model["quantizations"]:
-        raise ModelPolicyError(
-            f"Quantization {quantization!r} unavailable for {model_id!r}; "
-            f"choose from {sorted(model['quantizations'])}"
-        )
-    qcfg = model["quantizations"][quantization]
+    model, qcfg = _validate_model_selection(model_id, catalogue, allowed_models, commercial_project, quantization)
     _validate_model_vram(model_id, quantization, qcfg, available_vram_gib)
     mirror_uri = _validate_airgap_mirror_uri(model_id, quantization, air_gapped, local_mirror_s3_uri)
     return model, qcfg, mirror_uri

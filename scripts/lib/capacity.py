@@ -141,12 +141,7 @@ def take_daemon_set_pod(hosts, pod, requests):
             host[key] -= requests[key]
 
 
-def compute_budget(workloads, nodes, pods, replica_sets, quantity):
-    """{"need": {...}, "nodes": {node: usable}, "after_loss": {...}, "lost": node} in cores and bytes."""
-    hosts = {n["metadata"]["name"]: {"cpu": cpu(n["status"]["allocatable"]["cpu"]),
-                                     "memory": quantity(n["status"]["allocatable"]["memory"])}
-             for n in nodes if schedulable(n)}
-    need = {"cpu": 0.0, "memory": 0.0}
+def _account_live_pods(workloads, hosts, pods, replica_sets, quantity, need):
     live = {}
     for pod in pods:
         if pod.get("status", {}).get("phase") not in ("Running", "Pending"):
@@ -163,6 +158,16 @@ def compute_budget(workloads, nodes, pods, replica_sets, quantity):
             continue
         for key in need:
             need[key] += requests[key]
+    return live
+
+
+def compute_budget(workloads, nodes, pods, replica_sets, quantity):
+    """{"need": {...}, "nodes": {node: usable}, "after_loss": {...}, "lost": node} in cores and bytes."""
+    hosts = {n["metadata"]["name"]: {"cpu": cpu(n["status"]["allocatable"]["cpu"]),
+                                     "memory": quantity(n["status"]["allocatable"]["memory"])}
+             for n in nodes if schedulable(n)}
+    need = {"cpu": 0.0, "memory": 0.0}
+    live = _account_live_pods(workloads, hosts, pods, replica_sets, quantity, need)
     # The rendered replicas, or more where a profile or HA scaled the workload live.
     for workload, (replicas, requests) in workloads.items():
         for key in need:

@@ -142,6 +142,17 @@ def _relay_ws_ready_sockets(
     return bytes_in, bytes_out, None
 
 
+def _wait_ws_ready(client_sock, upstream_sock, timeout_s: float):
+    ready = [s for s in (client_sock, upstream_sock) if _has_ssl_pending(s)]
+    if ready:
+        return ready, None
+    try:
+        ready, _, _ = select.select([client_sock, upstream_sock], [], [], max(0.05, timeout_s))
+        return ready, None
+    except (OSError, ValueError):
+        return [], "socket_error"
+
+
 def proxy_websocket_streams(
     client_sock: socket.socket,
     upstream_sock: socket.socket,
@@ -172,23 +183,15 @@ def proxy_websocket_streams(
 
     while True:
         now_m = time.monotonic()
-        if now_m >= deadline:
-            reason = "ttl_expired"
-            _close_ws_pair(client_sock, upstream_sock)
-            break
-        if now_m - last_activity >= idle_limit:
-            reason = "idle_timeout"
+        if now_m >= deadline or now_m - last_activity >= idle_limit:
+            reason = "ttl_expired" if now_m >= deadline else "idle_timeout"
             _close_ws_pair(client_sock, upstream_sock)
             break
 
-        ready = [s for s in (client_sock, upstream_sock) if _has_ssl_pending(s)]
-        if not ready:
-            wait = min(0.5, deadline - now_m, idle_limit - (now_m - last_activity))
-            try:
-                ready, _, _ = select.select([client_sock, upstream_sock], [], [], max(0.05, wait))
-            except (OSError, ValueError):
-                reason = "socket_error"
-                break
+        ready, wait_err = _wait_ws_ready(client_sock, upstream_sock, min(0.5, deadline - now_m, idle_limit - (now_m - last_activity)))
+        if wait_err:
+            reason = wait_err
+            break
         if not ready:
             continue
 
@@ -304,6 +307,18 @@ def _parse_serial_ws_target(api_url: str) -> tuple[str, int, str, bool]:
     return parsed.hostname, port, host_hdr, use_tls
 
 
+def _read_ws_upgrade_headers(sock: socket.socket) -> bytearray:
+    buf = bytearray()
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise cp.ControlPlaneError("Console WebSocket closed before upgrade response")
+        buf.extend(chunk)
+        if len(buf) > 32768:
+            raise cp.ControlPlaneError("Console WebSocket upgrade headers too large")
+    return buf
+
+
 def _open_serial_ws_socket(
     api_url: str,
     websocket_path: str,
@@ -335,15 +350,7 @@ def _open_serial_ws_socket(
             req_lines.append(f"Authorization: Bearer {bearer_token}")
         req_lines.extend(["", ""])
         sock.sendall("\r\n".join(req_lines).encode("ascii"))
-
-        buf = bytearray()
-        while b"\r\n\r\n" not in buf:
-            chunk = sock.recv(4096)
-            if not chunk:
-                raise cp.ControlPlaneError("Console WebSocket closed before upgrade response")
-            buf.extend(chunk)
-            if len(buf) > 32768:
-                raise cp.ControlPlaneError("Console WebSocket upgrade headers too large")
+        buf = _read_ws_upgrade_headers(sock)
         _verify_serial_ws_upgrade(buf, ws_key)
         return sock, buf
     except Exception:

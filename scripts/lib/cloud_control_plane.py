@@ -82,14 +82,14 @@ class CloudControlPlane(GovernanceMixin, ResourcesMixin, RuntimeMixin):
             self.conn.executescript(SCHEMA_SQL)
             cloud_rate_card.ensure_schema(self.conn)
             cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(resources)").fetchall()}
-            if "host_id" not in cols:
-                self.conn.execute("ALTER TABLE resources ADD COLUMN host_id TEXT")
-            if "endpoints_json" not in cols:
-                self.conn.execute("ALTER TABLE resources ADD COLUMN endpoints_json TEXT NOT NULL DEFAULT '{}'")
-            if "live_conditions_json" not in cols:
-                self.conn.execute("ALTER TABLE resources ADD COLUMN live_conditions_json TEXT NOT NULL DEFAULT '[]'")
-            if "last_synced_at" not in cols:
-                self.conn.execute("ALTER TABLE resources ADD COLUMN last_synced_at TEXT")
+            for col_name, col_ddl in (
+                ("host_id", "TEXT"),
+                ("endpoints_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("live_conditions_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("last_synced_at", "TEXT"),
+            ):
+                if col_name not in cols:
+                    self.conn.execute(f"ALTER TABLE resources ADD COLUMN {col_name} {col_ddl}")
             qcols = {row["name"] for row in self.conn.execute("PRAGMA table_info(project_quotas)").fetchall()}
             for col_name, default_val in (("public_ips", 5), ("loadbalancers", 5), ("gpus", 4)):
                 if col_name not in qcols:
