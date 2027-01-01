@@ -19,6 +19,7 @@ from pathlib import Path
 from cloud_validation import (
     SHA256_RE as _SHA256_RE,
     safe_write_text as _cv_safe_write_text,
+    sha256_file as _sha256_file,
     utc_now_iso as _cv_utc_now_iso,
 )
 
@@ -42,14 +43,6 @@ ENCRYPTED_SUFFIXES = (".age", ".gpg", ".enc")
 
 class FullExportError(ValueError):
     pass
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _has_symlink_component(base: Path, rel_path: str) -> bool:

@@ -34,12 +34,7 @@ class EvidenceTamperError(EvidenceError):
     """Raised when a sealed evidence chain or backup checksum fails verification."""
 
 
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+sha256_file = cv.sha256_file
 
 
 def _day_bounds(day_value):

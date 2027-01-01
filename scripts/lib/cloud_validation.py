@@ -9,7 +9,9 @@ security invariants without duplicating regexes or host blocklists.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import ipaddress
+import json
 import math
 import os
 from pathlib import Path
@@ -326,3 +328,22 @@ def md_cell(
     if escape_backticks:
         text = text.replace("`", "\\`")
     return text
+
+
+def sha256_file(path: str | Path, *, chunk_size: int = 65536) -> str:
+    """Return the lowercase hex SHA-256 digest of a file streamed in fixed-size chunks."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def canonical_json(obj: object) -> str:
+    """Serialize an object to deterministic compact JSON (sorted keys, no extra spaces)."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"))
+
+
+def sha256_canonical_json(obj: object) -> str:
+    """Return the lowercase hex SHA-256 digest of an object's canonical JSON representation."""
+    return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()

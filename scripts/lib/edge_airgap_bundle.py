@@ -52,12 +52,7 @@ class AirgapError(ValueError):
     """Raised when an air-gapped bundle or manifest violates offline sovereignty rules."""
 
 
-def _sha256_file(path: pathlib.Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+_sha256_file = cv.sha256_file
 
 
 def _sign_airgap_manifest(sign_key: str | pathlib.Path, namespace: str, manifest_path: pathlib.Path) -> pathlib.Path:

@@ -24,7 +24,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
-from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
+from cloud_validation import (  # noqa: E402
+    safe_write_text as _cv_safe_write_text,
+    sha256_file,
+)
 
 SIGN_NAMESPACE = "swirl-cloud-continuity-pack"
 
@@ -40,14 +43,6 @@ INCLUDED_FILES = (
 
 class ContinuityPackError(RuntimeError):
     """Raised when building or verifying a continuity pack fails."""
-
-
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _git_head_sha(repo_root=ROOT):

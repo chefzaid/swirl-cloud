@@ -27,16 +27,10 @@ import tarfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import SHA256_RE, sha256_file  # noqa: E402
+
 DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,251}[a-z0-9]\Z")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def verify_archive_checksum(archive_path: Path) -> dict:
