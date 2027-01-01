@@ -544,6 +544,35 @@ function _renderS3PolicyAndWormCards(buckets) {
   return [policyCard, wormCard];
 }
 
+async function _openDrainManifestsModal(d) {
+  try {
+    const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
+    const drainBtns = [btnSm("Copy YAML", () => copyText(m.yaml, "Drain manifests"))];
+    if (state.me && state.me.live_k8s) {
+      drainBtns.push(btnSm("Apply Live (apps-int)", async () => {
+        try {
+          const ap = await apiRequest("POST", "/v1/live/apply/log-drain", {
+            namespace: "apps-int",
+            manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml },
+          });
+          toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok");
+          closeModal();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-primary"));
+    }
+    if (state.me && state.me.live_gitlab) {
+      drainBtns.push(btnSm("Open GitOps MR", async () => {
+        try {
+          const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
+          toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+        } catch (e) { toast(e.message, "err"); }
+      }));
+    }
+    drainBtns.push(btn(t("close"), closeModal));
+    openModal(`Drain Manifests: ${d.name}`, codeBox(m.yaml), drainBtns);
+  } catch (e) { toast(e.message, "err"); }
+}
+
 function _renderTelemetryDrainsCard(drains) {
   const dNameIn = el("input", { type: "text", value: "siem-logs" });
   const dTypeSel = el("select", null, ...["otlp-http", "syslog-tls", "loki", "http-json"].map((x) => optEl(x, x)));
@@ -567,34 +596,7 @@ function _renderTelemetryDrainsCard(drains) {
     }, "btn btn-primary btn-sm"),
     drains.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"], drains.map((d) => [
       cellStrong(d.name), cellMono(d.drain_type), cellMono(d.endpoint_url), (d.signals || []).join(", "), cellMono(d.vault_secret_path),
-      btnSm("View YAML", async () => {
-        try {
-          const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
-          const drainBtns = [btnSm("Copy YAML", () => copyText(m.yaml, "Drain manifests"))];
-          if (state.me && state.me.live_k8s) {
-            drainBtns.push(btnSm("Apply Live (apps-int)", async () => {
-              try {
-                const ap = await apiRequest("POST", "/v1/live/apply/log-drain", {
-                  namespace: "apps-int",
-                  manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml },
-                });
-                toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok");
-                closeModal();
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-primary"));
-          }
-          if (state.me && state.me.live_gitlab) {
-            drainBtns.push(btnSm("Open GitOps MR", async () => {
-              try {
-                const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
-                toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-              } catch (e) { toast(e.message, "err"); }
-            }));
-          }
-          drainBtns.push(btn(t("close"), closeModal));
-          openModal(`Drain Manifests: ${d.name}`, codeBox(m.yaml), drainBtns);
-        } catch (e) { toast(e.message, "err"); }
-      }),
+      btnSm("View YAML", () => _openDrainManifestsModal(d)),
     ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No external telemetry drains configured for this project." }),
   );
 }
@@ -1000,6 +1002,26 @@ function _renderVaultBulkDotenvSection(vaultUrl, vSubIn, vErr, loadVaultMeta) {
   );
 }
 
+async function _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot }) {
+  vErr.textContent = "";
+  vMetaSlot.textContent = "Querying live HashiCorp Vault metadata…";
+  try {
+    const [a, e, s] = [vAppIn.value.trim(), vEnvSel.value, vSubIn.value.trim() || "app"];
+    const res = await apiGet(`${vaultUrl()}?subkey=${encodeURIComponent(s)}`);
+    const m = res.metadata || {};
+    vMetaSlot.textContent = "";
+    if (!m.exists) {
+      vMetaSlot.appendChild(callout(`Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.`));
+      return;
+    }
+    vMetaSlot.appendChild(el("div", { class: "callout ok" },
+      cellStrong(`LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}`),
+      el("div", { text: `Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)` }),
+      el("div", { style: "margin-top:4px", text: `Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}` }),
+    ));
+  } catch (err) { vMetaSlot.textContent = ""; vErr.appendChild(renderActionableError(err)); }
+}
+
 function _renderLiveVaultKvCard(slot, envVal, appVal) {
   const vAppIn = el("input", { type: "text", value: appVal || state.project || "shop", placeholder: "app slug (e.g. shop)" });
   const vEnvSel = el("select", null, ...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null })));
@@ -1009,28 +1031,7 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
   const vErr = el("div");
   const vMetaSlot = el("div", { class: "card-sub", style: "margin:8px 0", text: "Click Load Vault Metadata to inspect current version & managed key names (values are never readable)." });
   const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
-
-  const loadVaultMeta = async () => {
-    vErr.textContent = "";
-    vMetaSlot.textContent = "Querying live HashiCorp Vault metadata…";
-    try {
-      const a = vAppIn.value.trim();
-      const e = vEnvSel.value;
-      const s = vSubIn.value.trim() || "app";
-      const res = await apiGet(`${vaultUrl()}?subkey=${encodeURIComponent(s)}`);
-      const m = res.metadata || {};
-      vMetaSlot.textContent = "";
-      if (!m.exists) {
-        vMetaSlot.appendChild(callout(`Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.`));
-      } else {
-        vMetaSlot.appendChild(el("div", { class: "callout ok" },
-          cellStrong(`LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}`),
-          el("div", { text: `Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)` }),
-          el("div", { style: "margin-top:4px", text: `Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}` }),
-        ));
-      }
-    } catch (err) { vMetaSlot.textContent = ""; vErr.appendChild(renderActionableError(err)); }
-  };
+  const loadVaultMeta = () => _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot });
 
   slot.appendChild(cardBox(
     cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
