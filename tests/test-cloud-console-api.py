@@ -1578,6 +1578,46 @@ vm.runInContext(`(async () => {
         self.assertGreaterEqual(checked, 550)
         self.assertEqual([], mismatches, f"Modal/backend rowsKey mismatches: {mismatches[:10]}")
 
+    def test_console_js_and_python_complexity_invariants(self):
+        import ast as _ast
+        import re as _re
+
+        long_js = []
+        for js_path in sorted((ROOT / "scripts/lib/console/src").glob("*.js")):
+            lines = js_path.read_text(encoding="utf-8").splitlines()
+            i = 0
+            while i < len(lines):
+                m = _re.match(r"^(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(", lines[i])
+                if m:
+                    start, depth, seen = i, 0, False
+                    while i < len(lines):
+                        for ch in lines[i]:
+                            if ch == "{":
+                                depth += 1
+                                seen = True
+                            elif ch == "}":
+                                depth -= 1
+                        if seen and depth == 0:
+                            length = i - start + 1
+                            if length >= 50:
+                                long_js.append(f"{js_path.name}:{start + 1} {m.group(1)} ({length}L)")
+                            break
+                        i += 1
+                i += 1
+        self.assertEqual([], long_js, f"Console JS functions >= 50L: {long_js}")
+
+        branch_nodes = (_ast.If, _ast.For, _ast.AsyncFor, _ast.While, _ast.ExceptHandler, _ast.With, _ast.AsyncWith, _ast.IfExp)
+        complex_py = []
+        py_paths = sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "scripts/lib").rglob("*.py"))
+        for py_path in py_paths:
+            tree = _ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in _ast.walk(tree):
+                if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                    br = sum(1 for n in _ast.walk(node) if isinstance(n, branch_nodes))
+                    if br >= 12:
+                        complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br})")
+        self.assertEqual([], complex_py, f"Python functions with br >= 12: {complex_py}")
+
 
 if __name__ == "__main__":
     unittest.main()
