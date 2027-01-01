@@ -1623,41 +1623,39 @@ function _openJmlLiveOffboardModal(target, jmlOut) {
   ]);
 }
 
+async function _generateJmlPlan(fields, jmlOut) {
+  jmlOut.textContent = "";
+  try {
+    const ev = fields.ev.value;
+    const body = { event: ev, employee_id: "EMP-204", email: fields.email.value.trim() };
+    if (ev === "joiner") body.role = fields.role.value;
+    if (ev === "mover") { body.old_role = fields.role.value; body.new_role = fields.newRole.value; }
+    if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = fields.succ.value.trim(); body.active_sessions = 2; }
+    const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
+    jmlOut.appendChild(divStyled("margin-top:10px",
+      actionRow("margin-bottom:6px", cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"), monoSpan(`SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...`, "color:var(--muted)")),
+      codeBox(JSON.stringify(r, null, 2)),
+    ));
+    toast(`Generated JML ${ev} plan`, "ok");
+  } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
+}
+
 function _renderJmlLifecycleCard(slot) {
-  const jmlEvSel = selBox(optEl("joiner", "Joiner (Onboard across 6 systems)"),
-    optEl("mover", "Mover (Minimal group diff on role change)"),
-    optEl("leaver", "Leaver (Offboard, revoke keys & transfer ownership)"),
-  );
-  const jmlEmailIn = textInput("", "claire.martin@example.eu");
-  const jmlRoleSel = selBox(...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
-  const jmlNewRoleSel = selBox(...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
-  const jmlSuccIn = textInput("Successor email (required for Leaver)", "lead@example.eu");
+  const fields = {
+    ev: selBox(optEl("joiner", "Joiner (Onboard across 6 systems)"), optEl("mover", "Mover (Minimal group diff on role change)"), optEl("leaver", "Leaver (Offboard, revoke keys & transfer ownership)")),
+    email: textInput("", "claire.martin@example.eu"),
+    role: selBox(...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r))),
+    newRole: selBox(...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r))),
+    succ: textInput("Successor email (required for Leaver)", "lead@example.eu"),
+  };
   const jmlOut = divBox();
   slot.appendChild(cardBox(
     cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
-    formRow(formField("Lifecycle Event", jmlEvSel), formField("Employee Email", jmlEmailIn), formField("Role (or Old Role)", jmlRoleSel), formField("New Role (Mover)", jmlNewRoleSel)),
-    fieldStyled("margin-bottom:10px", "Successor Email (for Leaver ownership transfer)", jmlSuccIn),
+    formRow(formField("Lifecycle Event", fields.ev), formField("Employee Email", fields.email), formField("Role (or Old Role)", fields.role), formField("New Role (Mover)", fields.newRole)),
+    fieldStyled("margin-bottom:10px", "Successor Email (for Leaver ownership transfer)", fields.succ),
     pageActions(
-      btnSm("Generate Audited JML Action Plan", async () => {
-        jmlOut.textContent = "";
-        try {
-          const ev = jmlEvSel.value;
-          const body = { event: ev, employee_id: "EMP-204", email: jmlEmailIn.value.trim() };
-          if (ev === "joiner") body.role = jmlRoleSel.value;
-          if (ev === "mover") { body.old_role = jmlRoleSel.value; body.new_role = jmlNewRoleSel.value; }
-          if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
-          const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
-          jmlOut.appendChild(divStyled("margin-top:10px",
-            actionRow("margin-bottom:6px",
-              cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"),
-              monoSpan(`SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...`, "color:var(--muted)"),
-            ),
-            codeBox(JSON.stringify(r, null, 2)),
-          ));
-          toast(`Generated JML ${ev} plan`, "ok");
-        } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
-      }, "btn btn-primary btn-sm"),
-      (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => _openJmlLiveOffboardModal(jmlEmailIn.value.trim(), jmlOut), "btn btn-sm btn-danger") : null,
+      btnSm("Generate Audited JML Action Plan", () => _generateJmlPlan(fields, jmlOut), "btn btn-primary btn-sm"),
+      (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => _openJmlLiveOffboardModal(fields.email.value.trim(), jmlOut), "btn btn-sm btn-danger") : null,
     ),
     jmlOut,
   ));

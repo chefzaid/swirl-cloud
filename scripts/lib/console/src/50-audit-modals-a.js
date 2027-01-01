@@ -1884,44 +1884,41 @@ function openHostCpuFrequencyGovernorModal() {
     ], "No CPU scaling frequency telemetry reported.");
 }
 
+const _CONSOLE_KEYBOARD_SHORTCUTS = [
+  ["Cmd / Ctrl + K", "Open Global Command Palette (search views, live pods, 680+ audits)", () => { closeModal(); openCommandPalette(); }],
+  ["Shift + D", "Open Enterprise SRE Diagnostics Hub (All Live Audits + Parallel Sweeps)", () => { closeModal(); openDiagnosticsHubModal(); }],
+  ["Shift + K", "Open this Keyboard Shortcuts Cheat Sheet", null],
+  ["R", "Instant live refresh inside any open SRE Audit Modal", null],
+  ["J", "Toggle Raw JSON / Formatted view inside any open SRE Audit Modal", null],
+  ["U", "Copy API cURL command to clipboard inside any open SRE Audit Modal", null],
+  ["C", "Copy Markdown summary inside any open SRE Audit Modal", null],
+  ["O", "Copy full live audit JSON to clipboard inside any open SRE Audit Modal", null],
+  ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
+  ["V", "Export live audit CSV table inside any open SRE Audit Modal", null],
+  ["/", "Focus inline table filter (in Audit Modal) or search bar (in Diagnostics Hub)", null],
+  ["1 – 9", "Quick-jump directly to category tabs 1..9 inside Diagnostics Hub", null],
+  ["H", "Return to Diagnostics Hub from any open SRE Audit Modal", null],
+  ["A", "Toggle 15s live auto-refresh inside any open SRE Audit Modal", null],
+  ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
+  ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
+  ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
+  ["G then L", "Navigate to Live Cluster Ops (11 live tabs)", () => { closeModal(); navigate("live-cluster"); }],
+  ["G then I", "Navigate to Live IAM & Identity (Keycloak + Vault)", () => { closeModal(); navigate("live-iam"); }],
+  ["G then F", "Navigate to FinOps & Right-Sizing", () => { closeModal(); navigate("finops"); }],
+  ["G then C", "Navigate to Compliance & OSCAL Hub", () => { closeModal(); navigate("compliance"); }],
+  ["G then S", "Navigate to Security & Trust Center", () => { closeModal(); navigate("security-trust"); }],
+  ["G then E", "Navigate to Developer Studio API Explorer", () => { closeModal(); state.devTab = "api-explorer"; navigate("dev-studio"); }],
+  ["G then X", "Launch Live Incident Triage Modal", () => { closeModal(); openLiveIncidentTriageModal(); }],
+];
+
 function openKeyboardShortcutsModal() {
-  const shortcuts = [
-    ["Cmd / Ctrl + K", "Open Global Command Palette (search views, live pods, 680+ audits)", () => { closeModal(); openCommandPalette(); }],
-    ["Shift + D", "Open Enterprise SRE Diagnostics Hub (All Live Audits + Parallel Sweeps)", () => { closeModal(); openDiagnosticsHubModal(); }],
-    ["Shift + K", "Open this Keyboard Shortcuts Cheat Sheet", null],
-    ["R", "Instant live refresh inside any open SRE Audit Modal", null],
-    ["J", "Toggle Raw JSON / Formatted view inside any open SRE Audit Modal", null],
-    ["U", "Copy API cURL command to clipboard inside any open SRE Audit Modal", null],
-    ["C", "Copy Markdown summary inside any open SRE Audit Modal", null],
-    ["O", "Copy full live audit JSON to clipboard inside any open SRE Audit Modal", null],
-    ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
-    ["V", "Export live audit CSV table inside any open SRE Audit Modal", null],
-    ["/", "Focus inline table filter (in Audit Modal) or search bar (in Diagnostics Hub)", null],
-    ["1 – 9", "Quick-jump directly to category tabs 1..9 inside Diagnostics Hub", null],
-    ["H", "Return to Diagnostics Hub from any open SRE Audit Modal", null],
-    ["A", "Toggle 15s live auto-refresh inside any open SRE Audit Modal", null],
-    ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
-    ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
-    ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
-    ["G then L", "Navigate to Live Cluster Ops (11 live tabs)", () => { closeModal(); navigate("live-cluster"); }],
-    ["G then I", "Navigate to Live IAM & Identity (Keycloak + Vault)", () => { closeModal(); navigate("live-iam"); }],
-    ["G then F", "Navigate to FinOps & Right-Sizing", () => { closeModal(); navigate("finops"); }],
-    ["G then C", "Navigate to Compliance & OSCAL Hub", () => { closeModal(); navigate("compliance"); }],
-    ["G then S", "Navigate to Security & Trust Center", () => { closeModal(); navigate("security-trust"); }],
-    ["G then E", "Navigate to Developer Studio API Explorer", () => { closeModal(); state.devTab = "api-explorer"; navigate("dev-studio"); }],
-    ["G then X", "Launch Live Incident Triage Modal", () => { closeModal(); openLiveIncidentTriageModal(); }],
-  ];
-  const wrap = el("div", {},
+  const wrap = divBox(
     cardSub("Power-user navigation chords work anywhere outside text inputs. Click Run to trigger any action immediately.", "margin-bottom:10px"),
-    buildTable(["Shortcut", "Action", "Launch"], shortcuts.map(([keys, desc, fn]) => [
-      cellMonoMd(keys, true),
-      spanText(desc, "font-size:12px"),
-      fn ? btnSm("Run", fn) : cellPill("Active", "muted"),
+    buildTable(["Shortcut", "Action", "Launch"], _CONSOLE_KEYBOARD_SHORTCUTS.map(([keys, desc, fn]) => [
+      cellMonoMd(keys, true), spanText(desc, "font-size:12px"), fn ? btnSm("Run", fn) : cellPill("Active", "muted"),
     ])),
   );
-  openModal("Console Keyboard Shortcuts (Shift+K)", wrap, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal("Console Keyboard Shortcuts (Shift+K)", wrap, [btn(t("close"), closeModal)]);
 }
 
 function openPlatformSealLoop500Modal() { openSealAuditModal("Loop 500 Landmark Executive Seal (630 OpenAPI / 440 MCP / 283 Hub)", "Computing tamper-evident SHA-256 landmark attestation across all 6 live backends…", "/v1/live/platform/seal-loop-500", "platform-seal-loop-500", "seal-loop-500"); }

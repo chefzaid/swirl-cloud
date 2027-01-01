@@ -1,42 +1,43 @@
 /* ---------- Navigation & Data Bootstrap ---------- */
+const _VIEW_RENDERERS = {
+  overview: renderOverview,
+  "live-cluster": renderLiveCluster,
+  "live-iam": renderLiveIam,
+  directory: renderDirectory,
+  resources: renderResources,
+  topology: renderTopology,
+  firewalls: renderFirewalls,
+  vpn: renderVpn,
+  "storage-drains": renderStorageDrains,
+  vmware: renderVmwareMigration,
+  "org-exit": renderOrgExit,
+  snapshots: renderSnapshots,
+  peerings: renderPeerings,
+  hosts: renderHosts,
+  apps: renderAppsMarketplace,
+  "config-webhooks": renderConfigWebhooks,
+  "dev-studio": renderDevStudio,
+  "ai-hub": renderAiHub,
+  finops: renderFinops,
+  approvals: renderApprovals,
+  keys: renderKeys,
+  compliance: renderCompliance,
+  "security-trust": renderSecurityTrust,
+  partner: renderPartnerStudio,
+  audit: renderAudit,
+  transparency: renderTransparency,
+  regions: renderRegions,
+  docs: renderDocs,
+  recycle: renderRecycleBin,
+};
+
 function renderView() {
   renderSidebar();
   renderScopeSelectors();
   renderTopbarMeta();
   const content = document.getElementById("content");
   content.textContent = "";
-  const views = {
-    overview: renderOverview,
-    "live-cluster": renderLiveCluster,
-    "live-iam": renderLiveIam,
-    directory: renderDirectory,
-    resources: renderResources,
-    topology: renderTopology,
-    firewalls: renderFirewalls,
-    vpn: renderVpn,
-    "storage-drains": renderStorageDrains,
-    vmware: renderVmwareMigration,
-    "org-exit": renderOrgExit,
-    snapshots: renderSnapshots,
-    peerings: renderPeerings,
-    hosts: renderHosts,
-    apps: renderAppsMarketplace,
-    "config-webhooks": renderConfigWebhooks,
-    "dev-studio": renderDevStudio,
-    "ai-hub": renderAiHub,
-    finops: renderFinops,
-    approvals: renderApprovals,
-    keys: renderKeys,
-    compliance: renderCompliance,
-    "security-trust": renderSecurityTrust,
-    partner: renderPartnerStudio,
-    audit: renderAudit,
-    transparency: renderTransparency,
-    regions: renderRegions,
-    docs: renderDocs,
-    recycle: renderRecycleBin,
-  };
-  (views[state.view] || renderOverview)(content);
+  (_VIEW_RENDERERS[state.view] || renderOverview)(content);
 }
 
 function syncUrlHash() {

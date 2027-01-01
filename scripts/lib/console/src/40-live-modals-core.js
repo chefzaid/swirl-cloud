@@ -132,6 +132,20 @@ function _renderPodDetailMetricsSection(bodySlot, pod) {
   loadPodMetrics("1h");
 }
 
+function _buildPodContainerRow(c) {
+  const fmtRes = (o) => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "—";
+  return [
+    divBox(cellStrong(c.name), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
+    divBox(divText(c.state), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
+    el("div", { class: "mono" }, divText(`req: ${fmtRes(c.requests)}`), divText(`lim: ${fmtRes(c.limits)}`)),
+    divStyled("display:flex;gap:4px;flex-wrap:wrap",
+      cellPill(c.runAsNonRoot ? "NonRoot" : "Root?", c.runAsNonRoot ? "ok" : "warn"),
+      cellPill(c.readOnlyRootFilesystem ? "RO-FS" : "RW-FS", c.readOnlyRootFilesystem ? "ok" : "muted"),
+      c.allowPrivilegeEscalation === false ? cellPill("NoPrivEsc", "ok") : null,
+    ),
+  ];
+}
+
 function openLivePodDetailModal(pod) {
   const bodySlot = divText(t("loading"));
   openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [
@@ -140,7 +154,6 @@ function openLivePodDetailModal(pod) {
   ]);
   apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/detail`).then((d) => {
     bodySlot.textContent = "";
-    const fmtRes = (o) => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join(", ") || "—";
     bodySlot.appendChild(kpiRow(kpiCard("Phase / QoS", d.phase || "—", d.qosClass || "—"),
       kpiCard("Node / Pod IP", d.nodeName || "—", d.podIP || "—"),
       kpiCard("ServiceAccount", d.serviceAccount || "default", formatDate(d.createdAt)),
@@ -148,26 +161,14 @@ function openLivePodDetailModal(pod) {
     ));
     _renderPodDetailMetricsSection(bodySlot, pod);
     bodySlot.appendChild(subHeading("Containers & Hardening Posture", "margin:8px 0 6px"));
-    bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map((c) => [
-      divBox(cellStrong(c.name), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
-      divBox(divText(c.state), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
-      el("div", { class: "mono" }, divText(`req: ${fmtRes(c.requests)}`), divText(`lim: ${fmtRes(c.limits)}`)),
-      divStyled("display:flex;gap:4px;flex-wrap:wrap",
-        cellPill(c.runAsNonRoot ? "NonRoot" : "Root?", c.runAsNonRoot ? "ok" : "warn"),
-        cellPill(c.readOnlyRootFilesystem ? "RO-FS" : "RW-FS", c.readOnlyRootFilesystem ? "ok" : "muted"),
-        c.allowPrivilegeEscalation === false ? cellPill("NoPrivEsc", "ok") : null,
-      ),
-    ])));
+    bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map(_buildPodContainerRow)));
     if ((d.volumes || []).length) {
       bodySlot.appendChild(subHeading("Volumes (Metadata Only)", "margin:12px 0 6px"));
       bodySlot.appendChild(buildTable(["Name", "Type", "Reference"], d.volumes.map((v) => [cellMono(v.name), v.kind, cellMono(v.ref || "—")])));
     }
     bodySlot.appendChild(subHeading(`Pod Events (${(d.events || []).length})`, "margin:12px 0 6px"));
     bodySlot.appendChild((d.events || []).length
-      ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [
-          cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"),
-          ev.reason, String(ev.count), ev.message,
-        ]))
+      ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"), ev.reason, String(ev.count), ev.message]))
       : cardSub("No recent Kubernetes events for this pod."));
   }).catch((e) => { bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); });
 }

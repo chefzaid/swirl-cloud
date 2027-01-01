@@ -107,8 +107,8 @@ class CloudConsoleTests(unittest.TestCase):
             missing_keys = sorted(used_keys - defined_keys)
             self.assertEqual([], missing_keys, f"Undefined I18N.en keys referenced by t(): {missing_keys}")
 
-            views_block = re.search(r"const views = \{(.*?)\n  \};", js_txt, re.S)
-            self.assertIsNotNone(views_block, "Could not locate views map in renderView()")
+            views_block = re.search(r"const (?:views|_VIEW_RENDERERS) = \{(.*?)\n\s*\};", js_txt, re.S)
+            self.assertIsNotNone(views_block, "Could not locate views map in 80-boot.js")
             defined_views = set(re.findall(r'^\s+"?([a-z0-9-]+)"?:', views_block.group(1), re.M))
             used_views = set(re.findall(r'navigate\("([a-z0-9-]+)"\)', js_txt))
             missing_views = sorted(used_views - defined_views)

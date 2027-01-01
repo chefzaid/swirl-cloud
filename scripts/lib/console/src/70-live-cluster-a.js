@@ -1210,11 +1210,19 @@ function _renderRoutingIngressesSection(slot, ings) {
   ) : cardSub("No Ingress routes found.")));
 }
 
+function _buildCertIcsEvent(grp, idx, nowStamp) {
+  const sample = grp.items.slice(0, 6).map((x) => `${x.target} (${x.type})`).join("; ");
+  const more = grp.items.length > 6 ? ` +${grp.items.length - 6} more` : "";
+  return [
+    "BEGIN:VEVENT", `UID:swirl-cert-${grp.ds}-${idx}@swirl-cloud`, `DTSTAMP:${nowStamp}`, `DTSTART;VALUE=DATE:${grp.ds}`,
+    `SUMMARY:[Swirl Cloud] ${grp.items.length} ${grp.cat} cert(s) expire`,
+    `DESCRIPTION:${(sample + more).replace(/[\r\n]+/g, " ")}`,
+    "BEGIN:VALARM", "TRIGGER:-P14D", "ACTION:DISPLAY", `DESCRIPTION:Renew ${grp.cat} TLS/PKI certificate(s) within 14 days`, "END:VALARM", "END:VEVENT",
+  ];
+}
+
 function _exportCertsIcs(allCerts) {
-  const fmtIcsDate = (iso) => {
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10).replace(/-/g, "");
-  };
+  const fmtIcsDate = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10).replace(/-/g, ""); };
   const nowStamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
   const byDate = new Map();
   for (const c of allCerts) {
@@ -1226,25 +1234,7 @@ function _exportCertsIcs(allCerts) {
   }
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Swirl Cloud Console//TLS PKI Renewal Calendar//EN", "CALSCALE:GREGORIAN"];
   let idx = 0;
-  for (const grp of byDate.values()) {
-    idx += 1;
-    const sample = grp.items.slice(0, 6).map((x) => `${x.target} (${x.type})`).join("; ");
-    const more = grp.items.length > 6 ? ` +${grp.items.length - 6} more` : "";
-    lines.push(
-      "BEGIN:VEVENT",
-      `UID:swirl-cert-${grp.ds}-${idx}@swirl-cloud`,
-      `DTSTAMP:${nowStamp}`,
-      `DTSTART;VALUE=DATE:${grp.ds}`,
-      `SUMMARY:[Swirl Cloud] ${grp.items.length} ${grp.cat} cert(s) expire`,
-      `DESCRIPTION:${(sample + more).replace(/[\r\n]+/g, " ")}`,
-      "BEGIN:VALARM",
-      "TRIGGER:-P14D",
-      "ACTION:DISPLAY",
-      `DESCRIPTION:Renew ${grp.cat} TLS/PKI certificate(s) within 14 days`,
-      "END:VALARM",
-      "END:VEVENT",
-    );
-  }
+  for (const grp of byDate.values()) lines.push(..._buildCertIcsEvent(grp, ++idx, nowStamp));
   lines.push("END:VCALENDAR");
   downloadFile("swirl-cert-renewals.ics", lines.join("\r\n") + "\r\n", "text/calendar;charset=utf-8");
   toast(`Exported ${byDate.size} certificate renewal calendar event(s) (.ics)`);
@@ -1796,40 +1786,38 @@ function _buildPrometheusDiagnosticsButtons() {
   ];
 }
 
+function _buildPrometheusTargetRows(vis) {
+  return vis.slice(0, 60).map((t) => [
+    cellMono(t.job, true),
+    cellMonoMd(t.instance),
+    cellPill(String(t.health || "").toUpperCase(), t.health === "up" ? "ok" : "err"),
+    cellPill(`${t.scrapeDurationMs} ms`, t.scrapeDurationMs >= 500 ? "warn" : "muted", true),
+    t.lastError ? monoSpan(t.lastError, "font-size:11.5px;color:var(--err)") : "—",
+  ]);
+}
+
 function _renderPrometheusTargetsCard(slot) {
   const tgCard = cardMt(cardSub("Loading live Prometheus scrape targets & TSDB health…"));
   slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
     tgCard.textContent = "";
     if (!tg || !tg.available) { tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable.")); return; }
-    const ts = tg.summary || {};
-    const targets = tg.targets || [];
-    const jobs = tg.jobs || [];
+    const [ts, targets, jobs] = [tg.summary || {}, tg.targets || [], tg.jobs || []];
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
     const jSel = selStyled("max-width:180px", optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)));
-    const fPills = filterPills();
-    const tSlot = divBox();
+    const [fPills, tSlot] = [filterPills(), divBox()];
     function paintTargets() {
       const jf = jSel.value;
       const vis = targets.filter((t) => (!jf || t.job === jf) && (tFilter === "all" || (tFilter === "down" ? t.health !== "up" : Number(t.scrapeDurationMs || 0) >= 500)));
       fPills.textContent = "";
-      for (const [id, lbl] of [["all", `All (${targets.length})`], ["down", `Down (${ts.targetsDown || 0})`], ["slow", "Slow (>=500ms)"]]) {
-        fPills.appendChild(filterPill(lbl, tFilter === id, () => { tFilter = id; paintTargets(); }));
-      }
+      for (const [id, lbl] of [["all", `All (${targets.length})`], ["down", `Down (${ts.targetsDown || 0})`], ["slow", "Slow (>=500ms)"]]) fPills.appendChild(filterPill(lbl, tFilter === id, () => { tFilter = id; paintTargets(); }));
       tSlot.textContent = "";
-      tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], vis.slice(0, 60).map((t) => [
-        cellMono(t.job, true),
-        cellMonoMd(t.instance),
-        cellPill(String(t.health || "").toUpperCase(), t.health === "up" ? "ok" : "err"),
-        cellPill(`${t.scrapeDurationMs} ms`, t.scrapeDurationMs >= 500 ? "warn" : "muted", true),
-        t.lastError ? monoSpan(t.lastError, "font-size:11.5px;color:var(--err)") : "—",
-      ])) : cardSub("No Prometheus scrape targets match this filter."));
+      tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], _buildPrometheusTargetRows(vis)) : cardSub("No Prometheus scrape targets match this filter."));
     }
     jSel.addEventListener("change", paintTargets);
     paintTargets();
     tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(
-      fPills, jSel,
-      ..._buildPrometheusDiagnosticsButtons(),
+      fPills, jSel, ..._buildPrometheusDiagnosticsButtons(),
       btnSm("Export CSV", () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError]))),
     )));
     tgCard.appendChild(tSlot);
