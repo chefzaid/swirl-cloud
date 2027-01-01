@@ -860,8 +860,7 @@ def _q(val):
     return quote(str(val), safe="")
 
 
-def _build_live_json_request(act, args):
-    """Map simple JSON-returning live CLI actions to (method, path, query, payload) or None."""
+def _build_live_exec_or_silence_request(act, args):
     if act == "exec":
         payload = {"command": shlex.split(args.cmd)}
         if args.container:
@@ -874,6 +873,14 @@ def _build_live_json_request(act, args):
         if args.namespace:
             payload["namespace"] = args.namespace
         return ("POST", "/v1/live/alerts/silences", None, payload)
+    return None
+
+
+def _build_live_json_request(act, args):
+    """Map simple JSON-returning live CLI actions to (method, path, query, payload) or None."""
+    special = _build_live_exec_or_silence_request(act, args)
+    if special is not None:
+        return special
     simple = {
         "workload-inspect": lambda: ("GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.kind)}/{_q(args.name)}", None, None),
         "pod-detail": lambda: ("GET", f"/v1/live/pods/{_q(args.namespace)}/{_q(args.pod)}/detail", None, None),
@@ -1042,6 +1049,17 @@ def _run_remote_console(args, base, proj_prefix):
     return _print_json(res)
 
 
+def _run_remote_kubeconfig(args, base, proj_prefix):
+    res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/kubeconfig")
+    kc_yaml = res.get("kubeconfig_yaml") or res.get("yaml") or ""
+    if args.output:
+        cv.safe_write_text(args.output, kc_yaml, mode=0o600, label="kubeconfig")
+        print(json.dumps({"written": args.output, "bytes": len(kc_yaml)}, indent=2))
+    else:
+        sys.stdout.write(kc_yaml)
+    return 0
+
+
 def _run_remote_resource_io(args, base, proj_prefix, act):
     if act == "ssh":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}")
@@ -1054,14 +1072,7 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
         host = ep.get("poolerHost") or ep.get("rwHost") or f"{args.resource_id}-rw.tenant-{args.org}-{args.project}.svc"
         return _print_json({"resource_id": args.resource_id, "host": host, "command": f"psql 'postgresql://{args.user}@{host}:5432/app?sslmode=require'"})
     if act == "kubeconfig":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/kubeconfig")
-        kc_yaml = res.get("kubeconfig_yaml") or res.get("yaml") or ""
-        if args.output:
-            cv.safe_write_text(args.output, kc_yaml, mode=0o600, label="kubeconfig")
-            print(json.dumps({"written": args.output, "bytes": len(kc_yaml)}, indent=2))
-        else:
-            sys.stdout.write(kc_yaml)
-        return 0
+        return _run_remote_kubeconfig(args, base, proj_prefix)
     if act == "addons":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/addons")
         if getattr(args, "as_json", False):
@@ -1074,34 +1085,35 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
             "bucket_name": args.bucket_name, "object_key": args.object_key, "method": args.method, "expires_seconds": args.expires,
         }))
-    if act == "console":
-        return _run_remote_console(args, base, proj_prefix)
-    return None
+    return _run_remote_console(args, base, proj_prefix) if act == "console" else None
+
+
+def _lifecycle_action_request(args, kind, act):
+    if act == "rebuild":
+        return "rebuild", {"image": args.image, **({"ssh_public_key": args.ssh_key} if args.ssh_key else {})}
+    if act == "reboot":
+        return "reboot", {"force": args.force}
+    if act in ("attach-volume", "detach-volume"):
+        return act, {"volume_id": args.volume_id}
+    if act == "replicas":
+        return "replicas", {"standalone": args.standalone, **{k: v for k, v in (("count", args.count), ("name", args.name)) if v is not None and v != ""}}
+    if act == "upgrade":
+        if kind == "kubernetes":
+            return "k8s-upgrade", {"target_version": args.target_version}
+        return "upgrade", {"target_version": args.target_version, "dry_run": args.dry_run}
+    if act == "fork":
+        return "fork", {"name": args.name, **{k: v for k, v in (("snapshot_name", args.snapshot), ("target_time", args.target_time)) if v}}
+    return None, None
 
 
 def _run_remote_resource_lifecycle(args, base, proj_prefix, kind, act):
-    if act == "rebuild":
-        payload = {"image": args.image, **({"ssh_public_key": args.ssh_key} if args.ssh_key else {})}
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/rebuild", payload=payload))
-    if act == "reboot":
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/reboot", payload={"force": args.force}))
-    if act in ("attach-volume", "detach-volume"):
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}", payload={"volume_id": args.volume_id}))
-    if act == "replicas":
-        payload = {"standalone": args.standalone, **{k: v for k, v in (("count", args.count), ("name", args.name)) if v is not None and v != ""}}
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/replicas", payload=payload))
-    if act == "upgrade":
-        path_suffix = "k8s-upgrade" if kind == "kubernetes" else "upgrade"
-        payload = {"target_version": args.target_version} if kind == "kubernetes" else {"target_version": args.target_version, "dry_run": args.dry_run}
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{path_suffix}", payload=payload))
-    if act == "fork":
-        payload = {"name": args.name, **{k: v for k, v in (("snapshot_name", args.snapshot), ("target_time", args.target_time)) if v}}
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/fork", payload=payload))
-    return None
+    suffix, payload = _lifecycle_action_request(args, kind, act)
+    if suffix is None:
+        return None
+    return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{suffix}", payload=payload))
 
 
-def _run_remote_resource(args, base, proj_prefix, kind):
-    act = args.action
+def _run_remote_resource_basic(args, base, proj_prefix, kind, act):
     if act == "list":
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})["items"])
     if act == "delete":
@@ -1110,13 +1122,19 @@ def _run_remote_resource(args, base, proj_prefix, kind):
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}"))
     if act == "resize":
         return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}))
-    lc_res = _run_remote_resource_lifecycle(args, base, proj_prefix, kind, act)
-    if lc_res is not None:
-        return lc_res
     if act == "metrics":
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics"))
     if act == "imds":
         return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/imds", query={"path": args.path} if args.path else None))
+    return None
+
+
+def _run_remote_resource(args, base, proj_prefix, kind):
+    act = args.action
+    for handler in (_run_remote_resource_basic, _run_remote_resource_lifecycle):
+        res = handler(args, base, proj_prefix, kind, act)
+        if res is not None:
+            return res
     io_res = _run_remote_resource_io(args, base, proj_prefix, act)
     if io_res is not None:
         return io_res
@@ -1255,6 +1273,17 @@ def _run_remote_rate_card(args, base):
     return _print_json(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=_build_rate_card_payload(args)))
 
 
+def _run_remote_image_manifests(args, base):
+    res = _remote_request(base, "GET", "/v1/images/manifests", query={
+        "arch": args.arch, "namespace": args.namespace,
+        "storageClass": args.storage_class, "registryPrefix": args.registry_prefix,
+    })
+    if args.yaml:
+        print(res["yaml"])
+        return 0
+    return _print_json(res)
+
+
 def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
     if cmd == "ai-chat":
         return _print_json(_remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
@@ -1272,17 +1301,8 @@ def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
     if cmd in simple_get:
         return _print_json(_remote_request(base, "GET", simple_get[cmd]))
     if cmd == "image-manifests":
-        res = _remote_request(base, "GET", "/v1/images/manifests", query={
-            "arch": args.arch, "namespace": args.namespace,
-            "storageClass": args.storage_class, "registryPrefix": args.registry_prefix,
-        })
-        if args.yaml:
-            print(res["yaml"])
-            return 0
-        return _print_json(res)
-    if cmd == "rate-card":
-        return _run_remote_rate_card(args, base)
-    return None
+        return _run_remote_image_manifests(args, base)
+    return _run_remote_rate_card(args, base) if cmd == "rate-card" else None
 
 
 def _run_remote_invoice(args, base, proj_prefix):
@@ -1298,21 +1318,22 @@ def _run_remote_project_ops(cmd, args, base, proj_prefix):
         res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{_q(args.resource_id)}")
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
         return 0
-    if cmd == "reconcile":
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/reconcile"))
-    if cmd == "drift":
-        req = ("POST", f"{proj_prefix}/drift") if getattr(args, "refresh", False) else ("GET", "/v1/drift/status")
-        return _print_json(_remote_request(base, req[0], req[1]))
-    if cmd == "meter":
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/metering"))
-    if cmd == "invoice":
-        return _run_remote_invoice(args, base, proj_prefix)
-    if cmd == "events":
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/events", query={"role": args.role_filter} if args.role_filter else None)["items"])
     if cmd == "export-tofu":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"limit": 500})
         print(cloud_tofu.render_opentofu(args.org, args.project, res["items"], endpoint=args.endpoint))
         return 0
+    if cmd == "invoice":
+        return _run_remote_invoice(args, base, proj_prefix)
+    if cmd == "events":
+        query = {"role": args.role_filter} if args.role_filter else None
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/events", query=query)["items"])
+    simple = {
+        "reconcile": ("POST", f"{proj_prefix}/reconcile"),
+        "meter": ("GET", f"{proj_prefix}/metering"),
+        "drift": ("POST", f"{proj_prefix}/drift") if getattr(args, "refresh", False) else ("GET", "/v1/drift/status"),
+    }
+    if cmd in simple:
+        return _print_json(_remote_request(base, *simple[cmd]))
     return None
 
 
