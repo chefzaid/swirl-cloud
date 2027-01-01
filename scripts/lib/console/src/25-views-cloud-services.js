@@ -370,6 +370,15 @@ async function renderAudit(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+function _renderTransparencyLiveLedgerCard(slot, liveOps) {
+  if (!liveOps.length) return;
+  slot.appendChild(cardMb(cardHeader(`Live Platform Operator Action Ledger (${liveOps.length} recent)`, "Immutable record of every authenticated live cluster, GitOps, Vault, IAM, and ConfigMap action.", btnSm("Export CSV", () => downloadCsv("swirl-transparency-live-actions.csv", ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], liveOps.map((a) => [a.timestamp, a.actor, a.role, a.action, a.resource_id, a.result, a.reason])))), buildTable(["Timestamp", "Actor", "Role", "Action", "Target", "Result", "Detail"], liveOps.slice(0, 35).map((a) => [
+    formatDate(a.timestamp), cellMono(a.actor || "—"), cellPill(a.role || "—", "muted"),
+    cellMono(a.action || "—"), cellMono(a.resource_id || "—"),
+    cellPill(a.result || "—", a.result === "allowed" ? "ok" : "err"), a.reason || "—",
+  ]))));
+}
+
 async function renderTransparency(container) {
   container.appendChild(pageHeader(t("navTransparency"), t("transparencyDesc"), "transparency", []));
   const slot = divText(t("loading"));
@@ -391,17 +400,7 @@ async function renderTransparency(container) {
         kpiCard("Org Hash Chain", doc.chain_valid !== false ? "VERIFIED" : "BROKEN", `${entries.length} org entries`),
       ));
     }
-    if (liveOps.length) {
-      slot.appendChild(cardMb(cardHeader(`Live Platform Operator Action Ledger (${liveOps.length} recent)`, "Immutable record of every authenticated live cluster, GitOps, Vault, IAM, and ConfigMap action.", btnSm("Export CSV", () => downloadCsv("swirl-transparency-live-actions.csv", ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], liveOps.map((a) => [a.timestamp, a.actor, a.role, a.action, a.resource_id, a.result, a.reason])))), buildTable(["Timestamp", "Actor", "Role", "Action", "Target", "Result", "Detail"], liveOps.slice(0, 35).map((a) => [
-          formatDate(a.timestamp),
-          cellMono(a.actor || "—"),
-          cellPill(a.role || "—", "muted"),
-          cellMono(a.action || "—"),
-          cellMono(a.resource_id || "—"),
-          cellPill(a.result || "—", a.result === "allowed" ? "ok" : "err"),
-          a.reason || "—",
-        ]))));
-    }
+    _renderTransparencyLiveLedgerCard(slot, liveOps);
     const orgCard = cardBox(cardHeader(`Organization Cryptographic Transparency Log (${state.org})`), callout(`Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}`, "ok"));
     if (!entries.length) {
       orgCard.appendChild(cardSub("Zero break-glass organization interventions recorded on this tenant.", "margin-top:8px"));

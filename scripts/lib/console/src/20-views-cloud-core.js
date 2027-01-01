@@ -604,6 +604,20 @@ function _buildCreateKindAndSizeGrids(card) {
   return activeSizeObj;
 }
 
+async function _openCdiGoldenImageManifestsModal() {
+  try {
+    const res = await apiGet("/images/manifests");
+    const yamlTxt = res.yaml || "";
+    openModal("CDI Golden VM Image Manifests (swirl-vm-images)", divBox(cardSub(`${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.`, "margin-bottom:8px"),
+      codeBox(yamlTxt, "max-height:360px;overflow:auto"),
+    ), [
+      btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
+      btnSm("Download .yaml", () => downloadFile("swirl-vm-images-cdi.yaml", yamlTxt, "text/yaml")),
+      btn(t("close"), closeModal),
+    ]);
+  } catch (e) { toast(String(e.message || e), "err"); }
+}
+
 function _buildCreateVmControls(row2) {
   const imgSel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
   const vpcs = state.resources.filter((r) => r.kind === "network");
@@ -619,19 +633,7 @@ function _buildCreateVmControls(row2) {
   const extra = divStyled("margin-bottom:12px",
     divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px",
       checkRow(sevSnpCb, "Enable AMD SEV-SNP Confidential VM hardware memory encryption"),
-      btnSm("CDI Golden Image Manifests", async () => {
-        try {
-          const res = await apiGet("/images/manifests");
-          const yamlTxt = res.yaml || "";
-          openModal("CDI Golden VM Image Manifests (swirl-vm-images)", divBox(cardSub(`${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.`, "margin-bottom:8px"),
-            codeBox(yamlTxt, "max-height:360px;overflow:auto"),
-          ), [
-            btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
-            btnSm("Download .yaml", () => downloadFile("swirl-vm-images-cdi.yaml", yamlTxt, "text/yaml")),
-            btn(t("close"), closeModal),
-          ]);
-        } catch (e) { toast(String(e.message || e), "err"); }
-      }),
+      btnSm("CDI Golden Image Manifests", _openCdiGoldenImageManifestsModal),
     ),
     formField("Optional cloud-init snippet", cloudInitIn),
   );
@@ -1888,6 +1890,14 @@ function _renderLiveOfficeHoursTable(ohLiveTableSlot, items, onReload) {
   ));
 }
 
+function _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn) {
+  if (!state.me || !state.me.live_k8s) return;
+  apiGet("/v1/live/workloads").then((w) => {
+    const deps = (w.deployments || []).filter((d) => d.namespace === "apps-int" || d.namespace === "apps-uat");
+    if (deps.length && !ohDepIn.value) { ohNsSel.value = deps[0].namespace; ohDepIn.value = deps[0].name; }
+  }).catch(() => {});
+}
+
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const liveOhSlot = divStyled("margin-top:14px");
   const ohNsSel = selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
@@ -1908,13 +1918,7 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
     } catch (e) { ohLiveTableSlot.appendChild(renderActionableError(e)); }
   }
 
-  if (state.me && state.me.live_k8s) {
-    apiGet("/v1/live/workloads").then((w) => {
-      const deps = (w.deployments || []).filter((d) => d.namespace === "apps-int" || d.namespace === "apps-uat");
-      if (deps.length && !ohDepIn.value) { ohNsSel.value = deps[0].namespace; ohDepIn.value = deps[0].name; }
-    }).catch(() => {});
-  }
-
+  _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn);
   liveOhSlot.appendChild(cardBox(cardHeader("Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)", "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked.", cellPill("Live K8s Mutation", "ok")), ohLiveErr, formRow(formField("Non-Prod Namespace", ohNsSel), formField("Deployment Name", ohDepIn), formField("Wake Replicas (1-10)", ohRepIn), fieldEnd(btn("Apply Live Sleep/Wake CronJobs", async () => {
       ohLiveErr.textContent = "";
       try {

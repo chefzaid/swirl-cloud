@@ -1141,15 +1141,37 @@ function renderTopbarMeta() {
 }
 
 /* ---------- Project Directory Modal ---------- */
+async function _submitNewProjectModal({ orgIn, projIn, nameIn, descIn, envSel, regSel }, errSlot) {
+  errSlot.textContent = "";
+  try {
+    const res = await apiRequest("POST", "/directory", {
+      org_id: orgIn.value.trim(),
+      project_id: projIn.value.trim(),
+      display_name: nameIn.value.trim() || projIn.value.trim(),
+      description: descIn.value.trim(),
+      environment: envSel.value,
+      default_region: regSel.value || "eu-west-1",
+    });
+    state.org = res.project.org_id;
+    state.project = res.project.project_id;
+    safeStorageSet("swirl_console_org", state.org);
+    safeStorageSet("swirl_console_project", state.project);
+    closeModal();
+    toast(`Project ${state.org}/${state.project} ready`, "ok");
+    await refreshCoreData();
+    renderView();
+  } catch (err) {
+    errSlot.appendChild(renderActionableError(err));
+  }
+}
+
 function openNewProjectModal() {
   const orgIn = textInput("e.g. acme", state.org);
   const projIn = textInput("e.g. payments");
   const nameIn = textInput("Display name (optional)");
   const descIn = textInput("Short description");
-  const envSel = selBox(...["dev", "int", "uat", "prod"].map((e) => optEl(e, e)),
-  );
-  const regSel = selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`)),
-  );
+  const envSel = selBox(...["dev", "int", "uat", "prod"].map((e) => optEl(e, e)));
+  const regSel = selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`)));
   const errSlot = divBox();
   const body = divBox(errSlot,
     formRow(formField("Organization Slug", orgIn), formField("Project Slug", projIn)),
@@ -1158,29 +1180,7 @@ function openNewProjectModal() {
   );
   openModal("Create / Register Project", body, [
     btn(t("cancel"), closeModal),
-    btn(t("create"), async () => {
-        errSlot.textContent = "";
-        try {
-          const res = await apiRequest("POST", "/directory", {
-            org_id: orgIn.value.trim(),
-            project_id: projIn.value.trim(),
-            display_name: nameIn.value.trim() || projIn.value.trim(),
-            description: descIn.value.trim(),
-            environment: envSel.value,
-            default_region: regSel.value || "eu-west-1",
-          });
-          state.org = res.project.org_id;
-          state.project = res.project.project_id;
-          safeStorageSet("swirl_console_org", state.org);
-          safeStorageSet("swirl_console_project", state.project);
-          closeModal();
-          toast(`Project ${state.org}/${state.project} ready`, "ok");
-          await refreshCoreData();
-          renderView();
-        } catch (err) {
-          errSlot.appendChild(renderActionableError(err));
-        }
-      }, "btn btn-primary"),
+    btn(t("create"), () => _submitNewProjectModal({ orgIn, projIn, nameIn, descIn, envSel, regSel }, errSlot), "btn btn-primary"),
   ]);
 }
 
