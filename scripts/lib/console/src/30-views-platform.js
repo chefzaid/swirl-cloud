@@ -840,12 +840,30 @@ function _renderOrgPolicyCard(orgPolicy) {
   );
 }
 
+async function _downloadDataActExitBundle(payload) {
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (state.token) headers.Authorization = "Bearer " + state.token;
+    const r = await fetch(`${API_BASE}/orgs/${encodeURIComponent(state.org)}/data-act/exit-bundle`, {
+      method: "POST", headers, credentials: "same-origin", body: JSON.stringify(payload),
+    });
+    if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+    const url = URL.createObjectURL(await r.blob());
+    const a = el("a", { href: url, download: `swirl-exit-${state.org}.tar.gz` });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    const sha = r.headers.get("X-Swirl-Exit-Sha256") || "";
+    toast(`Downloaded signed exit bundle${sha ? ` (SHA-256 ${sha.slice(0, 12)}…)` : ""}`, "ok");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 function _renderDataActExitCard() {
   const noticeIn = el("input", { type: "number", value: "30", min: "1", max: "60" });
   const transIn = el("input", { type: "number", value: "30", min: "30", max: "210" });
   const retIn = el("input", { type: "number", value: "30", min: "30" });
-  const exitErr = el("div");
-  const exitOut = el("div");
+  const [exitErr, exitOut] = [el("div"), el("div")];
   const exitPayload = () => ({
     notice_days: Number(noticeIn.value), transition_days: Number(transIn.value), post_exit_retrieval_days: Number(retIn.value),
     switching_fee_eur: 0.0, egress_fee_eur: 0.0, project_id: state.project,
@@ -863,24 +881,7 @@ function _renderDataActExitCard() {
         exitOut.appendChild(el("div", { style: "margin-top:12px" },
           actionRow("margin-bottom:10px",
             btnSm("Download Exit Schedule JSON", () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json"), "btn btn-sm btn-ok"),
-            btnSm("Download Signed Exit Bundle (.tar.gz)", async () => {
-              try {
-                const headers = { "Content-Type": "application/json" };
-                if (state.token) headers.Authorization = "Bearer " + state.token;
-                const r = await fetch(`${API_BASE}/orgs/${encodeURIComponent(state.org)}/data-act/exit-bundle`, {
-                  method: "POST", headers, credentials: "same-origin", body: JSON.stringify(exitPayload()),
-                });
-                if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
-                const url = URL.createObjectURL(await r.blob());
-                const a = el("a", { href: url, download: `swirl-exit-${state.org}.tar.gz` });
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
-                const sha = r.headers.get("X-Swirl-Exit-Sha256") || "";
-                toast(`Downloaded signed exit bundle${sha ? ` (SHA-256 ${sha.slice(0, 12)}…)` : ""}`, "ok");
-              } catch (e) { toast(e.message, "err"); }
-            }, "btn btn-sm btn-primary"),
+            btnSm("Download Signed Exit Bundle (.tar.gz)", () => _downloadDataActExitBundle(exitPayload()), "btn btn-sm btn-primary"),
             res.opentofu_hcl ? btnSm("Download Full Org OpenTofu (.tf)", () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain")) : null,
             el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...` }),
           ),
@@ -1888,32 +1889,34 @@ function _renderDevTabClones(container, errSlot, outSlot) {
   container.appendChild(outSlot);
 }
 
-function _renderDevTabExec(container, errSlot, outSlot) {
-  const actSel = el("select", null, ...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
-  const envSel = el("select", null, ...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
-  const tgtIn = el("input", { type: "text", value: `${state.project}-web` });
-  const dbCb = el("input", { type: "checkbox" });
-  const persCb = el("input", { type: "checkbox" });
+function _buildDevJitGrantCard(onGrant) {
   const granteeIn = el("input", { type: "text", placeholder: "developer@example.eu (must differ from approver)" });
   const reasonIn = el("input", { type: "text", value: "Investigate prod latency spike (INC-402)" });
   const jitTtlIn = el("input", { type: "number", value: "60", min: "5", max: "240" });
-  let lastJitGrant = null;
   const jitOut = el("div");
-
-  container.appendChild(cardBox(
+  return cardBox(
     cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")),
     formRow(formField("Grantee Identity", granteeIn), formField("Reason / Incident ID", reasonIn), formField("TTL Minutes (5-240)", jitTtlIn)),
     btnSm("Issue Prod JIT Grant", async () => {
       jitOut.textContent = "";
       try {
         const r = await apiRequest("POST", `${scopeBase()}/exec/jit-grant`, { grantee: granteeIn.value.trim(), reason: reasonIn.value.trim(), ttl_minutes: Number(jitTtlIn.value) || 60 });
-        lastJitGrant = r.grant;
+        onGrant(r.grant);
         jitOut.appendChild(callout(`Issued JIT Grant ${r.grant.grant_id} for ${r.grant.grantee} until ${r.grant.expires_at}`, "ok", "margin-top:10px"));
         toast(`Issued prod JIT grant ${r.grant.grant_id}`, "ok");
       } catch (e) { jitOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     jitOut,
-  ));
+  );
+}
+
+function _renderDevTabExec(container, errSlot, outSlot) {
+  const actSel = el("select", null, ...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
+  const envSel = el("select", null, ...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
+  const tgtIn = el("input", { type: "text", value: `${state.project}-web` });
+  const [dbCb, persCb] = [el("input", { type: "checkbox" }), el("input", { type: "checkbox" })];
+  let lastJitGrant = null;
+  container.appendChild(_buildDevJitGrantCard((grant) => { lastJitGrant = grant; }));
   container.appendChild(cardBox(
     cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")),
     errSlot,
