@@ -130,8 +130,7 @@ function _buildAppTrafficBadge(a, appTrf) {
   });
 }
 
-function _buildApp360Card(a, appTrf) {
-  const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
+function _buildApp360CardActions(a) {
   const primaryUrl = (a.urls && a.urls[0]) || "";
   const firstPod = (a.pods && a.pods[0]) || null;
   const firstDep = (a.deployments && a.deployments[0]) || null;
@@ -155,6 +154,11 @@ function _buildApp360Card(a, appTrf) {
       renderView();
     } catch (e) { toast(e.message, "err"); }
   }));
+  return cardActions;
+}
+
+function _buildApp360Card(a, appTrf) {
+  const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
   return el("div", { class: "card", style: "margin-bottom:0" },
     el("div", { class: "card-header" },
       el("div", null,
@@ -179,7 +183,7 @@ function _buildApp360Card(a, appTrf) {
     (a.deployments && a.deployments.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
       ...a.deployments.map((d) => cellPill(`${d.name} (${d.readyReplicas}/${d.replicas})`, d.readyReplicas >= d.replicas && d.replicas > 0 ? "ok" : "warn", true)),
     ) : null,
-    cardActions,
+    _buildApp360CardActions(a),
   );
 }
 
@@ -1255,55 +1259,34 @@ function _exportCertsIcs(allCerts) {
   toast(`Exported ${byDate.size} certificate renewal calendar event(s) (.ics)`);
 }
 
+function _buildCertCountdownCell(c, certPill) {
+  const pct = Math.max(4, Math.min(100, Math.round((c.days / 365) * 100)));
+  const barColor = c.days < 14 ? "var(--err)" : (c.days < 30 ? "var(--warn)" : "var(--ok)");
+  return el("div", { style: "min-width:130px" },
+    el("div", { style: "display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px" },
+      cellMono(`${c.days}d`, true), el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
+    ),
+    el("div", { style: "height:5px;border-radius:3px;background:var(--border);overflow:hidden" },
+      el("div", { style: `height:100%;width:${pct}%;background:${barColor}` })),
+  );
+}
+
 function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill) {
   const tlWrap = el("div", { style: "margin-bottom:12px" });
   let tlFilter = "all";
   function paintCertTimeline() {
     tlWrap.textContent = "";
-    const shown = allCerts.filter((c) => {
-      if (tlFilter === "soon") return c.days <= 90;
-      return tlFilter === "all" || c.cat === tlFilter;
-    });
+    const shown = allCerts.filter((c) => (tlFilter === "soon" ? c.days <= 90 : (tlFilter === "all" || c.cat === tlFilter)));
     tlWrap.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px" },
       el("strong", { style: "font-size:13px", text: `Chronological Renewal Timeline (Nearest-First · ${shown.length} shown)` }),
-      el("div", { class: "filter-pills" },
-        ...[
-          ["all", `All (${allCerts.length})`],
-          ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`],
-          ["HTTPS", `HTTPS (${httpsCerts.length})`],
-          ["Traefik", `Traefik (${trCerts.length})`],
-          ["K3s PKI", `K3s PKI (${k3sCerts.length})`],
-        ].map(([fid, flabel]) => el("button", {
-          class: `filter-pill${tlFilter === fid ? " active" : ""}`,
-          type: "button",
-          text: flabel,
-          onclick: () => { tlFilter = fid; paintCertTimeline(); },
-        })),
-      ),
+      el("div", { class: "filter-pills" }, ...[
+        ["all", `All (${allCerts.length})`], ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`],
+        ["HTTPS", `HTTPS (${httpsCerts.length})`], ["Traefik", `Traefik (${trCerts.length})`], ["K3s PKI", `K3s PKI (${k3sCerts.length})`],
+      ].map(([fid, flabel]) => el("button", { class: `filter-pill${tlFilter === fid ? " active" : ""}`, type: "button", text: flabel, onclick: () => { tlFilter = fid; paintCertTimeline(); } }))),
     ));
-    if (!shown.length) {
-      tlWrap.appendChild(cardSub("No certificates match this expiry filter."));
-      return;
-    }
-    tlWrap.appendChild(buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => {
-      const pct = Math.max(4, Math.min(100, Math.round((c.days / 365) * 100)));
-      const barColor = c.days < 14 ? "var(--err)" : (c.days < 30 ? "var(--warn)" : "var(--ok)");
-      return [
-        cellPill(c.cat, "muted"),
-        cellMonoMd(c.target),
-        cellPill(c.type, c.type === "TLS 1.3" ? "ok" : "muted"),
-        formatDate(c.expiresAt),
-        el("div", { style: "min-width:130px" },
-          el("div", { style: "display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px" },
-            cellMono(`${c.days}d`, true),
-            el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
-          ),
-          el("div", { style: "height:5px;border-radius:3px;background:var(--border);overflow:hidden" },
-            el("div", { style: `height:100%;width:${pct}%;background:${barColor}` }),
-          ),
-        ),
-      ];
-    })));
+    tlWrap.appendChild(shown.length ? buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => [
+      cellPill(c.cat, "muted"), cellMonoMd(c.target), cellPill(c.type, c.type === "TLS 1.3" ? "ok" : "muted"), formatDate(c.expiresAt), _buildCertCountdownCell(c, certPill),
+    ])) : cardSub("No certificates match this expiry filter."));
   }
   paintCertTimeline();
   return tlWrap;
@@ -1507,57 +1490,41 @@ function _openAlertSilenceModal(presetAlert) {
   ]);
 }
 
+function _openAlertFatigueAuditModal() {
+  openAsyncAuditModal("Live 7-Day Alert Fatigue & Flapping Leaderboard", "Computing 7-day Prometheus alert flapping and firing frequency…", "/v1/live/alerts/noise", (nSlot, res) => {
+    if (!res || !res.available) { nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn")); return; }
+    const nsSm = res.summary || {};
+    const aRows = res.alerts || [];
+    nSlot.appendChild(kpiRow(
+      kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
+      kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
+      kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
+    ));
+    if (!aRows.length) { nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok")); return; }
+    nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+      btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status]))),
+    ));
+    nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
+      cellMonoMd(a.alertname, true), cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
+      cellMono(String(a.flaps7d)), cellMono(String(a.firingSamples7d)),
+      cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok")),
+    ])));
+  });
+}
+
 function _buildAlertsTriageAuditButtons() {
   return [
-    btnSm("Notification Pipeline", () => openAsyncAuditModal(
-      "Live Alerting & Notification Pipeline Health",
-      "Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…",
-      "/v1/live/notifications/health",
-      (nhSlot, res) => {
-        const sm = res.summary || {};
-        nhSlot.appendChild(kpiRow(
-          kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
-          kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
-        ));
-        nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], (res.channels || []).map((c) => [
-          cellStrong(c.channel),
-          cellPill(c.status, c.status === "operational" ? "ok" : (c.status === "degraded" ? "err" : "muted")),
-          cellMonoMd(c.detail),
-        ])));
-      },
-    )),
-    btnSm("7d Alert Fatigue Audit", () => openAsyncAuditModal(
-      "Live 7-Day Alert Fatigue & Flapping Leaderboard",
-      "Computing 7-day Prometheus alert flapping and firing frequency…",
-      "/v1/live/alerts/noise",
-      (nSlot, res) => {
-        if (!res || !res.available) {
-          nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn"));
-          return;
-        }
-        const nsSm = res.summary || {};
-        const aRows = res.alerts || [];
-        nSlot.appendChild(kpiRow(
-          kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
-          kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
-          kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
-        ));
-        if (aRows.length) {
-          nSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-            btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status]))),
-          ));
-          nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
-            cellMonoMd(a.alertname, true),
-            cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
-            cellMono(String(a.flaps7d)),
-            cellMono(String(a.firingSamples7d)),
-            cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok")),
-          ])));
-        } else {
-          nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok"));
-        }
-      },
-    )),
+    btnSm("Notification Pipeline", () => openAsyncAuditModal("Live Alerting & Notification Pipeline Health", "Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…", "/v1/live/notifications/health", (nhSlot, res) => {
+      const sm = res.summary || {};
+      nhSlot.appendChild(kpiRow(
+        kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
+        kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
+      ));
+      nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], (res.channels || []).map((c) => [
+        cellStrong(c.channel), cellPill(c.status, c.status === "operational" ? "ok" : (c.status === "degraded" ? "err" : "muted")), cellMonoMd(c.detail),
+      ])));
+    })),
+    btnSm("7d Alert Fatigue Audit", _openAlertFatigueAuditModal),
   ];
 }
 
