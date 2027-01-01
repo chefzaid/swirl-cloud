@@ -173,6 +173,16 @@ def identity_row(root, values):
     return (IDENTITY_ROW, INSTALLED, "matches the input file" if values else "recorded; no input values to compare", "keep")
 
 
+def _last_run_row(state_dir):
+    last = Path(state_dir) / "last-run.json"
+    if not last.exists():
+        return None
+    record = json.loads(last.read_text())
+    return ("Last run", INSTALLED if record.get("code") == 0 else FAILED,
+            f"{record.get('title')} {record.get('finished')} exit {record.get('code')}; log {record.get('log')}",
+            "resume by rerunning (stages are idempotent)" if record.get("code") else "-")
+
+
 def plan(root, values, state_dir):
     contract = platform_contract(root)
     rows = []
@@ -217,12 +227,9 @@ def plan(root, values, state_dir):
     if reachable:
         rows.append(identity_row(root, values))
 
-    last = Path(state_dir) / "last-run.json"
-    if last.exists():
-        record = json.loads(last.read_text())
-        rows.append(("Last run", INSTALLED if record.get("code") == 0 else FAILED,
-                     f"{record.get('title')} {record.get('finished')} exit {record.get('code')}; log {record.get('log')}",
-                     "resume by rerunning (stages are idempotent)" if record.get("code") else "-"))
+    last_row = _last_run_row(state_dir)
+    if last_row:
+        rows.append(last_row)
     return rows
 
 

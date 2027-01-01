@@ -277,6 +277,33 @@ class NetworkMixin:
             "services": services,
         })
 
+    @staticmethod
+    def _evaluate_route_posture(
+        ns: str, iname: str, iclass: str, ing_tls: bool, route: dict[str, Any], svc_map: dict[tuple[str, str], dict[str, Any]]
+    ) -> tuple[dict[str, Any], bool, bool, bool]:
+        host = str(route.get("host") or "")
+        path = str(route.get("path") or "/")
+        svc_name = str(route.get("service") or "")
+        has_tls = bool(route.get("tls") if route.get("tls") is not None else ing_tls)
+        sv = svc_map.get((ns, svc_name))
+        ready_ep = int(sv.get("readyEndpoints") or 0) if sv else 0
+        issues = []
+        if not has_tls:
+            issues.append("no-tls")
+        is_external_name = bool(sv and sv.get("type") == "ExternalName" and sv.get("externalName"))
+        missing_svc = sv is None
+        zero_ep = (not missing_svc) and (not is_external_name) and ready_ep <= 0
+        if missing_svc:
+            issues.append("missing-service")
+        elif zero_ep:
+            issues.append("zero-endpoints")
+        status = "healthy" if not issues else ("critical" if (missing_svc or zero_ep) else "warning")
+        row = {
+            "namespace": ns, "ingress": iname, "ingressClass": iclass, "host": host, "path": path,
+            "service": svc_name, "tls": has_tls, "readyEndpoints": ready_ep, "status": status, "issues": issues,
+        }
+        return row, has_tls, missing_svc, zero_ep
+
     @_require_k8s(summary={}, routes=[])
     def audit_routing_posture(self) -> dict[str, Any]:
         """Audit every Kubernetes Ingress route for TLS enablement, backing Service existence, and Ready Endpoints."""
@@ -293,38 +320,12 @@ class NetworkMixin:
             iclass = str(ing.get("ingressClass") or "")
             ing_tls = bool(ing.get("tlsSecrets") or ing.get("tls"))
             for route in (ing.get("routes") or []):
-                host = str(route.get("host") or "")
-                path = str(route.get("path") or "/")
-                svc_name = str(route.get("service") or "")
-                has_tls = bool(route.get("tls") if route.get("tls") is not None else ing_tls)
-                sv = svc_map.get((ns, svc_name))
-                ready_ep = int(sv.get("readyEndpoints") or 0) if sv else 0
-                issues = []
-                if not has_tls:
-                    issues.append("no-tls")
-                    no_tls += 1
-                else:
-                    tls_ok += 1
-                is_external_name = bool(sv and sv.get("type") == "ExternalName" and sv.get("externalName"))
-                if sv is None:
-                    issues.append("missing-service")
-                    missing_svc += 1
-                elif not is_external_name and ready_ep <= 0:
-                    issues.append("zero-endpoints")
-                    zero_ep += 1
-                status = "healthy" if not issues else ("critical" if ("missing-service" in issues or "zero-endpoints" in issues) else "warning")
-                rows.append({
-                    "namespace": ns,
-                    "ingress": iname,
-                    "ingressClass": iclass,
-                    "host": host,
-                    "path": path,
-                    "service": svc_name,
-                    "tls": has_tls,
-                    "readyEndpoints": ready_ep,
-                    "status": status,
-                    "issues": issues,
-                })
+                row, has_tls, is_missing, is_zero = self._evaluate_route_posture(ns, iname, iclass, ing_tls, route, svc_map)
+                rows.append(row)
+                tls_ok += int(has_tls)
+                no_tls += int(not has_tls)
+                missing_svc += int(is_missing)
+                zero_ep += int(is_zero)
         st_ord = {"critical": 0, "warning": 1, "healthy": 2}
         rows.sort(key=lambda x: (st_ord.get(x["status"], 9), x["namespace"], x["host"], x["path"]))
         total = len(rows)
@@ -375,13 +376,8 @@ class NetworkMixin:
             "notReadyCertificates": not_ready[:50],
         })
 
-    def audit_routing_orphans(self) -> dict[str, Any]:
-        """Cross-check every Ingress backend against live Services and Endpoints to detect broken routes and dead Services."""
-        ing_raw, err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason="", error_key="error", summary={}, brokenIngresses=[], emptyServices=[])
-        if err is not None:
-            return err
-
-        svc_res = self.list_services()
+    @staticmethod
+    def _index_services_for_orphans(svc_res: dict[str, Any]) -> tuple[dict[tuple[str, str], dict[str, Any]], list[dict[str, Any]]]:
         svc_map: dict[tuple[str, str], dict[str, Any]] = {}
         empty_svcs = []
         for s in (svc_res.get("services") or []):
@@ -400,6 +396,15 @@ class NetworkMixin:
                     "readyEndpoints": 0,
                     "issue": "Service selector matches zero Ready pod endpoints",
                 })
+        return svc_map, empty_svcs
+
+    def audit_routing_orphans(self) -> dict[str, Any]:
+        """Cross-check every Ingress backend against live Services and Endpoints to detect broken routes and dead Services."""
+        ing_raw, err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason="", error_key="error", summary={}, brokenIngresses=[], emptyServices=[])
+        if err is not None:
+            return err
+
+        svc_map, empty_svcs = self._index_services_for_orphans(self.list_services())
 
         broken_ings = []
         total_backends = 0

@@ -343,6 +343,36 @@ def extract_live_status(kind: str, obj: dict, *, secondary: dict | None = None) 
     return {"actual_state": "running", "endpoints": {}, "live_conditions": []}
 
 
+def _sync_one_resource(plane: cp.CloudControlPlane, inspect, row, ts: str) -> str:
+    res = plane._row_to_resource(row)
+    try:
+        inspected = inspect(res)
+    except Exception:  # noqa: BLE001
+        return "error"
+    if inspected is None:
+        return "missing"
+    primary = inspected.get("primary") if isinstance(inspected, dict) and "primary" in inspected else inspected
+    secondary = inspected.get("secondary") if isinstance(inspected, dict) and "primary" in inspected else None
+    if not isinstance(primary, dict):
+        return "missing"
+    extracted = extract_live_status(res["kind"], primary, secondary=secondary)
+    new_state = extracted["actual_state"]
+    new_ep_json = json.dumps(extracted["endpoints"], sort_keys=True)
+    new_cond_json = json.dumps(extracted["live_conditions"], sort_keys=True)
+    changed = (
+        new_state != res["actual_state"]
+        or new_ep_json != row["endpoints_json"]
+        or new_cond_json != row["live_conditions_json"]
+    )
+    plane.conn.execute(
+        """UPDATE resources
+           SET actual_state=?, endpoints_json=?, live_conditions_json=?, last_synced_at=?, updated_at=?
+           WHERE id=? AND deleted_at IS NULL""",
+        (new_state, new_ep_json, new_cond_json, ts, ts if changed else row["updated_at"], res["id"]),
+    )
+    return "updated" if changed else "unchanged"
+
+
 def sync_resources_once(plane: cp.CloudControlPlane, *, now=None) -> dict:
     """Sync live K8s status, endpoints, and conditions back into control-plane DB."""
     inspect = getattr(plane.driver, "inspect_resource", None)
@@ -360,49 +390,17 @@ def sync_resources_once(plane: cp.CloudControlPlane, *, now=None) -> dict:
         ).fetchall()
     }
 
-    synced = updated = missing = errors = 0
+    counts = {"updated": 0, "unchanged": 0, "missing": 0, "error": 0}
     for row in rows:
-        res = plane._row_to_resource(row)
-        rid = res["id"]
-        if rid in active_job_ids:
+        if row["id"] in active_job_ids:
             continue
-        try:
-            inspected = inspect(res)
-        except Exception:  # noqa: BLE001
-            errors += 1
-            continue
-        if inspected is None:
-            missing += 1
-            continue
-        primary = inspected.get("primary") if isinstance(inspected, dict) and "primary" in inspected else inspected
-        secondary = inspected.get("secondary") if isinstance(inspected, dict) and "primary" in inspected else None
-        if not isinstance(primary, dict):
-            missing += 1
-            continue
-        extracted = extract_live_status(res["kind"], primary, secondary=secondary)
-        synced += 1
-        new_state = extracted["actual_state"]
-        new_ep_json = json.dumps(extracted["endpoints"], sort_keys=True)
-        new_cond_json = json.dumps(extracted["live_conditions"], sort_keys=True)
-        changed = (
-            new_state != res["actual_state"]
-            or new_ep_json != row["endpoints_json"]
-            or new_cond_json != row["live_conditions_json"]
-        )
-        plane.conn.execute(
-            """UPDATE resources
-               SET actual_state=?, endpoints_json=?, live_conditions_json=?, last_synced_at=?, updated_at=?
-               WHERE id=? AND deleted_at IS NULL""",
-            (new_state, new_ep_json, new_cond_json, ts, ts if changed else row["updated_at"], rid),
-        )
-        if changed:
-            updated += 1
+        counts[_sync_one_resource(plane, inspect, row, ts)] += 1
     return {
         "supported": True,
-        "synced": synced,
-        "updated": updated,
-        "missing": missing,
-        "errors": errors,
+        "synced": counts["updated"] + counts["unchanged"],
+        "updated": counts["updated"],
+        "missing": counts["missing"],
+        "errors": counts["error"],
         "checkedAt": ts,
     }
 

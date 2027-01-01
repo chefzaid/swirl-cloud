@@ -169,6 +169,35 @@ def plan_kafka_retention_enforcement(
     }
 
 
+def _evaluate_redis_prefix(prefix: str, raw_used, limits: dict[str, int], warn_ratio: float) -> dict | None:
+    if isinstance(raw_used, bool) or not isinstance(raw_used, int) or raw_used < 0:
+        raise GuardrailError(f"Invalid Redis memory usage for {prefix!r}: {raw_used!r}")
+    parts = prefix.split(":")
+    if len(parts) < 2:
+        return None
+    app, env = parts[0], parts[1].strip().lower()
+    limit = int(limits.get(env, DEFAULT_REDIS_MEMORY_CEILING_BYTES))
+    ratio = round(raw_used / limit, 4) if limit > 0 else 1.0
+    status = "exceeded" if raw_used > limit else ("warning" if ratio >= warn_ratio else "ok")
+    can_clamp_ttl = env not in ("prod", "production")
+    action = (
+        f"Apply EXPIRE <key> {NON_PROD_TTL_CLAMP_SECONDS} NX on non-expiring keys under {app}:{env}:*"
+        if status == "exceeded" and can_clamp_ttl
+        else ("Alert owner and raise Redis capacity; never auto-evict prod keys" if status == "exceeded" else "none")
+    )
+    return {
+        "environment_prefix": f"{app}:{env}",
+        "application": app,
+        "environment": env,
+        "used_bytes": raw_used,
+        "limit_bytes": limit,
+        "utilization_ratio": ratio,
+        "status": status,
+        "recommended_action": action,
+        "auto_ttl_clamp_allowed": can_clamp_ttl,
+    }
+
+
 def evaluate_redis_memory_ceilings(
     prefix_usage_bytes: dict[str, int],
     *,
@@ -187,40 +216,11 @@ def evaluate_redis_memory_ceilings(
     results = []
     breaches = []
     for prefix in sorted(prefix_usage_bytes.keys()):
-        raw_used = prefix_usage_bytes[prefix]
-        if isinstance(raw_used, bool) or not isinstance(raw_used, int) or raw_used < 0:
-            raise GuardrailError(f"Invalid Redis memory usage for {prefix!r}: {raw_used!r}")
-        used = raw_used
-        parts = prefix.split(":")
-        if len(parts) < 2:
+        item = _evaluate_redis_prefix(prefix, prefix_usage_bytes[prefix], limits, warn_ratio)
+        if item is None:
             continue
-        app, env = parts[0], parts[1].strip().lower()
-        limit = int(limits.get(env, DEFAULT_REDIS_MEMORY_CEILING_BYTES))
-        ratio = round(used / limit, 4) if limit > 0 else 1.0
-        if used > limit:
-            status = "exceeded"
-        elif ratio >= warn_ratio:
-            status = "warning"
-        else:
-            status = "ok"
-        can_clamp_ttl = env not in ("prod", "production")
-        item = {
-            "environment_prefix": f"{app}:{env}",
-            "application": app,
-            "environment": env,
-            "used_bytes": used,
-            "limit_bytes": limit,
-            "utilization_ratio": ratio,
-            "status": status,
-            "recommended_action": (
-                f"Apply EXPIRE <key> {NON_PROD_TTL_CLAMP_SECONDS} NX on non-expiring keys under {app}:{env}:*"
-                if status == "exceeded" and can_clamp_ttl
-                else ("Alert owner and raise Redis capacity; never auto-evict prod keys" if status == "exceeded" else "none")
-            ),
-            "auto_ttl_clamp_allowed": can_clamp_ttl,
-        }
         results.append(item)
-        if status == "exceeded":
+        if item["status"] == "exceeded":
             breaches.append(item)
     return {
         "checked_prefixes": len(results),
