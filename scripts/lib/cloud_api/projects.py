@@ -212,13 +212,32 @@ def _proj_resource_db_action(plane, self, res_id, action, auth_kw) -> bool:
     return False
 
 
+def _proj_resource_vm_action(plane, self, res_id: str, action: str, auth_kw: dict) -> bool:
+    if action == "rebuild":
+        body = self._read_json()
+        sibling = Path(plane.catalog_path).with_name("vm-images.json")
+        img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
+        after, job = plane.rebuild_vm(res_id, body["image"], ssh_public_key=body.get("ssh_public_key"), catalog_path=img_path, **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "reboot":
+        after, job = plane.reboot_vm(res_id, force=bool(self._read_json().get("force", False)), **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "attach-volume":
+        after, job = plane.attach_vm_volume(res_id, self._read_json()["volume_id"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    if action == "detach-volume":
+        after, job = plane.detach_vm_volume(res_id, self._read_json()["volume_id"], **auth_kw)
+        return self._send(202, {"resource": after, "operation": job})
+    return False
+
+
 def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, principal) -> bool:
     plane = ctx.plane
     actor, role = principal["actor"], principal["role"]
     allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
     auth_kw = {"actor": actor, "role": role, "tag_scope": tag_scope, "allowed_actions": allowed_actions}
     _get_project_resource(plane, res_id, org_id, project_id, actor, role, pass_allowed=False)
-    if _proj_resource_db_action(plane, self, res_id, action, auth_kw):
+    if _proj_resource_db_action(plane, self, res_id, action, auth_kw) or _proj_resource_vm_action(plane, self, res_id, action, auth_kw):
         return True
     if action == "console-session":
         body = self._read_json()
@@ -236,21 +255,6 @@ def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, pr
         return self._send(202, {"resource": after, "operation": job})
     if action == "restore":
         after, job = plane.restore_deleted_resource(res_id, **auth_kw)
-        return self._send(202, {"resource": after, "operation": job})
-    if action == "rebuild":
-        body = self._read_json()
-        sibling = Path(plane.catalog_path).with_name("vm-images.json")
-        img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
-        after, job = plane.rebuild_vm(res_id, body["image"], ssh_public_key=body.get("ssh_public_key"), catalog_path=img_path, **auth_kw)
-        return self._send(202, {"resource": after, "operation": job})
-    if action == "reboot":
-        after, job = plane.reboot_vm(res_id, force=bool(self._read_json().get("force", False)), **auth_kw)
-        return self._send(202, {"resource": after, "operation": job})
-    if action == "attach-volume":
-        after, job = plane.attach_vm_volume(res_id, self._read_json()["volume_id"], **auth_kw)
-        return self._send(202, {"resource": after, "operation": job})
-    if action == "detach-volume":
-        after, job = plane.detach_vm_volume(res_id, self._read_json()["volume_id"], **auth_kw)
         return self._send(202, {"resource": after, "operation": job})
     return False
 
