@@ -68,9 +68,27 @@ function _renderApps360EnvCell(cell) {
   );
 }
 
+function _exportApps360EnvMatrixCsv(families) {
+  downloadCsv(
+    "swirl-env-promotion-matrix.csv",
+    ["Family", "Parity", "INT_Rev", "INT_Tags", "UAT_Rev", "UAT_Tags", "PROD_Rev", "PROD_Tags", "CORP_Rev", "DriftReasons"],
+    families.map((f) => {
+      const e = f.environments || {};
+      return [
+        f.family, f.parity,
+        e.int ? e.int.revision : "", e.int ? (e.int.imageTags || []).join(";") : "",
+        e.uat ? e.uat.revision : "", e.uat ? (e.uat.imageTags || []).join(";") : "",
+        e.prod ? e.prod.revision : "", e.prod ? (e.prod.imageTags || []).join(";") : "",
+        e.corp ? e.corp.revision : "", (f.driftReasons || []).join(" | "),
+      ];
+    }),
+  );
+}
+
 function _renderApps360EnvMatrix(slot, envMat) {
   if (!envMat || !envMat.available || !(envMat.families || []).length) return;
   const ms = envMat.summary || {};
+  const families = envMat.families || [];
   slot.appendChild(cardMb(
     cardHeader(
       `Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`,
@@ -78,23 +96,10 @@ function _renderApps360EnvMatrix(slot, envMat) {
       pageActions(
         btnSm("Env Parity Audit", _openEnvParityAuditModal),
         btnSm("Non-Prod Sleep/Wake…", _openNonProdSleepWakeModal),
-        btnSm("Export Matrix CSV", () => downloadCsv(
-          "swirl-env-promotion-matrix.csv",
-          ["Family", "Parity", "INT_Rev", "INT_Tags", "UAT_Rev", "UAT_Tags", "PROD_Rev", "PROD_Tags", "CORP_Rev", "DriftReasons"],
-          (envMat.families || []).map((f) => {
-            const e = f.environments || {};
-            return [
-              f.family, f.parity,
-              e.int ? e.int.revision : "", e.int ? (e.int.imageTags || []).join(";") : "",
-              e.uat ? e.uat.revision : "", e.uat ? (e.uat.imageTags || []).join(";") : "",
-              e.prod ? e.prod.revision : "", e.prod ? (e.prod.imageTags || []).join(";") : "",
-              e.corp ? e.corp.revision : "", (f.driftReasons || []).join(" | "),
-            ];
-          }),
-        )),
+        btnSm("Export Matrix CSV", () => _exportApps360EnvMatrixCsv(families)),
       ),
     ),
-    buildTable(["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"], (envMat.families || []).map((f) => {
+    buildTable(["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"], families.map((f) => {
       const e = f.environments || {};
       const pillCls = f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted");
       const parityLbl = f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env");

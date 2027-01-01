@@ -1179,6 +1179,37 @@ async function renderLiveTabBackups(slot, ctx) {
   _renderBackupsPvcsAndSnapshots(slot, backups.backupVolumes || [], backups.pvcs || [], backups.snapshots || []);
 }
 
+function _renderDrainReadinessBody(holder, dr) {
+  const sm = dr.summary || {};
+  const vCls = dr.verdict === "ready-for-rolling-drain" ? "ok" : (dr.verdict === "blocked-by-freeze" ? "err" : "warn");
+  holder.textContent = "";
+  holder.appendChild(callout(`Verdict: ${dr.verdict} · ${sm.nodesTotal || 0} node(s) · ${sm.singleReplicaDeployments || 0} single-replica Deployments · ${sm.statefulSetsActive || 0} StatefulSets · ${sm.pdbBlockers || 0} PDB blockers · ${sm.activeFreezes || 0} active freezes`, vCls, "margin-bottom:12px"));
+  holder.appendChild(kpiRow(
+    kpiCard("Single-Replica Deps", String(sm.singleReplicaDeployments || 0), `${sm.multiReplicaDeployments || 0} HA (>=2 rep)`),
+    kpiCard("Active StatefulSets", String(sm.statefulSetsActive || 0), `${sm.attachedPvcs || 0} PVCs`),
+    kpiCard("PDB Blockers", String(sm.pdbBlockers || 0), "disruptionsAllowed = 0"),
+    kpiCard("Release Freezes", String(sm.activeFreezes || 0), dr.singleNodeCluster ? "Single-node K3s" : "Multi-node K3s"),
+  ));
+  holder.appendChild(buildTable(["#", "Maintenance Step", "Status", "Detail"], (dr.checklist || []).map((st) => [
+    String(st.step), cellStrong(st.action),
+    cellPill(st.status, st.status === "pass" ? "pill-ok" : (st.status === "fail" ? "pill-err" : (st.status === "warn" ? "pill-warn" : "pill-muted"))),
+    st.detail || "—",
+  ])));
+  if ((dr.pdbBlockers || []).length) {
+    holder.appendChild(subHeading(`PodDisruptionBudget Blockers (${dr.pdbBlockers.length})`, "margin:12px 0 6px"));
+    holder.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired", "Allowed"], dr.pdbBlockers.map((p) => [
+      cellMono(p.namespace), cellMono(p.name, true), `${p.currentHealthy} / ${p.desiredHealthy}`,
+      cellPill(p.disruptionsAllowed, "warn", true),
+    ])));
+  }
+  if ((dr.statefulImpacts || []).length) {
+    holder.appendChild(el("details", { style: "margin-top:10px" },
+      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `StatefulSets requiring graceful unmount (${dr.statefulImpacts.length})` }),
+      divStyled("margin-top:6px", buildTable(["Namespace", "StatefulSet", "Ready / Replicas"], dr.statefulImpacts.map((s) => [cellMono(s.namespace), cellMono(s.name, true), `${s.ready} / ${s.replicas}`]))),
+    ));
+  }
+}
+
 async function _openLiveDrainReadinessModal() {
   const holder = cardSub("Simulating node maintenance & reboot drain readiness across PDBs, StatefulSets, single-replica Deployments, PVCs, and release freezes…");
   let cachedDr = null;
@@ -1187,36 +1218,8 @@ async function _openLiveDrainReadinessModal() {
     btn(t("close"), closeModal),
   ]);
   try {
-    const dr = await apiGet("/v1/live/cluster/drain-readiness");
-    cachedDr = dr;
-    const sm = dr.summary || {};
-    const vCls = dr.verdict === "ready-for-rolling-drain" ? "ok" : (dr.verdict === "blocked-by-freeze" ? "err" : "warn");
-    holder.textContent = "";
-    holder.appendChild(callout(`Verdict: ${dr.verdict} · ${sm.nodesTotal || 0} node(s) · ${sm.singleReplicaDeployments || 0} single-replica Deployments · ${sm.statefulSetsActive || 0} StatefulSets · ${sm.pdbBlockers || 0} PDB blockers · ${sm.activeFreezes || 0} active freezes`, vCls, "margin-bottom:12px"));
-    holder.appendChild(kpiRow(
-      kpiCard("Single-Replica Deps", String(sm.singleReplicaDeployments || 0), `${sm.multiReplicaDeployments || 0} HA (>=2 rep)`),
-      kpiCard("Active StatefulSets", String(sm.statefulSetsActive || 0), `${sm.attachedPvcs || 0} PVCs`),
-      kpiCard("PDB Blockers", String(sm.pdbBlockers || 0), "disruptionsAllowed = 0"),
-      kpiCard("Release Freezes", String(sm.activeFreezes || 0), dr.singleNodeCluster ? "Single-node K3s" : "Multi-node K3s"),
-    ));
-    holder.appendChild(buildTable(["#", "Maintenance Step", "Status", "Detail"], (dr.checklist || []).map((st) => [
-      String(st.step), cellStrong(st.action),
-      cellPill(st.status, st.status === "pass" ? "pill-ok" : (st.status === "fail" ? "pill-err" : (st.status === "warn" ? "pill-warn" : "pill-muted"))),
-      st.detail || "—",
-    ])));
-    if ((dr.pdbBlockers || []).length) {
-      holder.appendChild(subHeading(`PodDisruptionBudget Blockers (${dr.pdbBlockers.length})`, "margin:12px 0 6px"));
-      holder.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired", "Allowed"], dr.pdbBlockers.map((p) => [
-        cellMono(p.namespace), cellMono(p.name, true), `${p.currentHealthy} / ${p.desiredHealthy}`,
-        cellPill(p.disruptionsAllowed, "warn", true),
-      ])));
-    }
-    if ((dr.statefulImpacts || []).length) {
-      holder.appendChild(el("details", { style: "margin-top:10px" },
-        el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `StatefulSets requiring graceful unmount (${dr.statefulImpacts.length})` }),
-        divStyled("margin-top:6px", buildTable(["Namespace", "StatefulSet", "Ready / Replicas"], dr.statefulImpacts.map((s) => [cellMono(s.namespace), cellMono(s.name, true), `${s.ready} / ${s.replicas}`]))),
-      ));
-    }
+    cachedDr = await apiGet("/v1/live/cluster/drain-readiness");
+    _renderDrainReadinessBody(holder, cachedDr);
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to simulate drain readiness", "err")); }
 }
 

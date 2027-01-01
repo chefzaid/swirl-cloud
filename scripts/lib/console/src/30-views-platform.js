@@ -403,6 +403,13 @@ function _generateSampleWireGuardKey(peerKeyIn) {
   toast("Generated sample 32-byte X25519 public key for validation", "ok");
 }
 
+function _renderVpnCompiledOutput(outSlot, res) {
+  outSlot.appendChild(el("div", { class: "grid-2", style: "margin-top:12px" },
+    cardBox(cardHeader("Office Router Peer Config (wg0.conf)", null, btnSm("Copy wg0.conf", () => copyText(res.office_peer_conf, "wg0.conf"))), cardSub(`Vault secret path: ${res.vault_secret_path} · Local key fingerprint: ${res.local_fingerprint}`), codeBox(res.office_peer_conf)),
+    cardBox(cardHeader(`Vault-Backed Gateway Manifests (${res.manifests.length} objects${res.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(res.yaml, "WireGuard manifests"))), cardSub("Zero plaintext private keys: mounted via Vault ExternalSecret (0400) with strict NetworkPolicy."), codeBox(res.yaml)),
+  ));
+}
+
 function renderVpn(container) {
   container.appendChild(pageHeader(t("navVpn"), t("vpnDesc"), "vpn", []));
   const firstVpc = state.resources.find((r) => r.kind === "network");
@@ -426,10 +433,7 @@ function renderVpn(container) {
         tunnel_cidr: tunnelCidrIn.value.trim(), peer_endpoint: endpointIn.value.trim(), peer_public_key: peerKeyIn.value.trim(),
         listen_port: Number(listenPortIn.value) || 51820, mtu: Number(mtuIn.value) || 1420, apply: Boolean(applyLive),
       });
-      outSlot.appendChild(el("div", { class: "grid-2", style: "margin-top:12px" },
-        cardBox(cardHeader("Office Router Peer Config (wg0.conf)", null, btnSm("Copy wg0.conf", () => copyText(res.office_peer_conf, "wg0.conf"))), cardSub(`Vault secret path: ${res.vault_secret_path} · Local key fingerprint: ${res.local_fingerprint}`), codeBox(res.office_peer_conf)),
-        cardBox(cardHeader(`Vault-Backed Gateway Manifests (${res.manifests.length} objects${res.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(res.yaml, "WireGuard manifests"))), cardSub("Zero plaintext private keys: mounted via Vault ExternalSecret (0400) with strict NetworkPolicy."), codeBox(res.yaml)),
-      ));
+      _renderVpnCompiledOutput(outSlot, res);
       toast(res.applied ? `WireGuard gateway applied live (${res.applied_count} objects)` : "WireGuard site-to-site gateway compiled with zero CIDR overlap", "ok");
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
