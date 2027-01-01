@@ -450,6 +450,37 @@ def _close_serial_ws_gracefully(sock: socket.socket) -> None:
         pass
 
 
+def _step_serial_ready(
+    sock: socket.socket,
+    buf: bytearray,
+    out_stream,
+    in_fd: int | None,
+    is_tty: bool,
+    ready: list,
+    state: dict,
+) -> str | None:
+    if sock in ready:
+        wrote, active, closed, want_retry = _handle_serial_ws_read(sock, buf, out_stream)
+        if want_retry:
+            return None
+        state["bytes_out"] += wrote
+        if active:
+            state["last_activity"] = time.monotonic()
+        if closed:
+            return "server_closed"
+    if state["stdin_open"] and in_fd in ready:
+        sent, hit_eof, escaped = _handle_serial_stdin_read(sock, in_fd, is_tty)
+        if hit_eof:
+            state["stdin_open"] = False
+            state["eof_at"] = time.monotonic()
+            return None
+        if escaped:
+            return "escape"
+        state["bytes_in"] += sent
+        state["last_activity"] = time.monotonic()
+    return None
+
+
 def _run_serial_console_loop(
     sock: socket.socket,
     buf: bytearray,
@@ -460,51 +491,41 @@ def _run_serial_console_loop(
     eof_drain_seconds: float,
 ) -> dict:
     in_fd, is_tty, saved_tty = _enter_raw_tty(in_stream)
-    bytes_in = bytes_out = 0
+    state: dict = {
+        "bytes_in": 0,
+        "bytes_out": 0,
+        "stdin_open": in_fd is not None,
+        "eof_at": None,
+        "last_activity": time.monotonic(),
+    }
     reason = "closed"
-    stdin_open = in_fd is not None
-    eof_at: float | None = None
-    last_activity = time.monotonic()
 
     try:
         wrote, active, closed = _drain_initial_serial_buf(sock, buf, out_stream)
-        bytes_out += wrote
+        state["bytes_out"] += wrote
         if active:
-            last_activity = time.monotonic()
+            state["last_activity"] = time.monotonic()
         if closed:
-            return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": "server_closed"}
+            return {"bytes_in": 0, "bytes_out": state["bytes_out"], "reason": "server_closed"}
         while True:
             now_mono = time.monotonic()
-            stop_reason = _check_serial_loop_timeout(now_mono, last_activity, idle_timeout, eof_at, eof_drain_seconds)
+            stop_reason = _check_serial_loop_timeout(
+                now_mono, state["last_activity"], idle_timeout, state["eof_at"], eof_drain_seconds
+            )
             if stop_reason is not None:
                 reason = stop_reason
                 break
-            ready = _select_serial_ready(sock, in_fd, stdin_open, eof_at, now_mono, last_activity, idle_timeout)
-            if sock in ready:
-                wrote, active, closed, want_retry = _handle_serial_ws_read(sock, buf, out_stream)
-                if want_retry:
-                    continue
-                bytes_out += wrote
-                if active:
-                    last_activity = time.monotonic()
-                if closed:
-                    reason = "server_closed"
-                    break
-            if stdin_open and in_fd in ready:
-                sent, hit_eof, escaped = _handle_serial_stdin_read(sock, in_fd, is_tty)
-                if hit_eof:
-                    stdin_open = False
-                    eof_at = time.monotonic()
-                    continue
-                if escaped:
-                    reason = "escape"
-                    break
-                bytes_in += sent
-                last_activity = time.monotonic()
+            ready = _select_serial_ready(
+                sock, in_fd, state["stdin_open"], state["eof_at"], now_mono, state["last_activity"], idle_timeout
+            )
+            step_reason = _step_serial_ready(sock, buf, out_stream, in_fd, is_tty, ready, state)
+            if step_reason is not None:
+                reason = step_reason
+                break
         _close_serial_ws_gracefully(sock)
     finally:
         _restore_tty(in_fd, saved_tty)
-    return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
+    return {"bytes_in": state["bytes_in"], "bytes_out": state["bytes_out"], "reason": reason}
 
 
 def connect_serial_console(

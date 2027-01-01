@@ -65,9 +65,7 @@ def ensure_schema(conn) -> None:
     conn.executescript(PACKAGE_SCHEMA_SQL)
 
 
-def register_package(conn, spec: dict, *, actor: str = "system", now=None) -> dict:
-    """Validate and upsert a declarative SwirlCatalogPackage."""
-    ensure_schema(conn)
+def _validate_package_spec(spec: dict) -> tuple:
     slug = str(spec.get("slug") or "").strip().lower()
     if not SLUG_RE.fullmatch(slug):
         raise CatalogPackageError(f"Invalid package slug {slug!r}; must match ^[a-z0-9][a-z0-9-]{{1,48}}[a-z0-9]$")
@@ -88,6 +86,10 @@ def register_package(conn, spec: dict, *, actor: str = "system", now=None) -> di
     pss_tier = str(spec.get("pssTier") or spec.get("pss_tier") or "restricted").strip().lower()
     if pss_tier not in ALLOWED_PSS_TIERS:
         raise CatalogPackageError(f"Package pssTier must be restricted or baseline, got {pss_tier!r}")
+    return slug, display_name, category, version, licence, source_type, source_ref, pss_tier
+
+
+def _validate_package_images_and_values(spec: dict) -> tuple[list[str], dict]:
     images = list(spec.get("images") or [])
     if not images:
         raise CatalogPackageError("Package must declare at least one @sha256 digest-pinned container image")
@@ -97,6 +99,14 @@ def register_package(conn, spec: dict, *, actor: str = "system", now=None) -> di
     default_values = spec.get("defaultValues") or spec.get("default_values") or {}
     if not isinstance(default_values, dict):
         raise CatalogPackageError("defaultValues must be a JSON object")
+    return images, default_values
+
+
+def register_package(conn, spec: dict, *, actor: str = "system", now=None) -> dict:
+    """Validate and upsert a declarative SwirlCatalogPackage."""
+    ensure_schema(conn)
+    slug, display_name, category, version, licence, source_type, source_ref, pss_tier = _validate_package_spec(spec)
+    images, default_values = _validate_package_images_and_values(spec)
 
     ts = cp.iso(now)
     existing = conn.execute("SELECT created_at FROM catalog_packages WHERE slug=?", (slug,)).fetchone()

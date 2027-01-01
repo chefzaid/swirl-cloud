@@ -194,6 +194,37 @@ def _verify_day_sealed_files(day_dir: Path, files_map: dict, errors: list[str]) 
             errors.append(f"{day_dir.name}: unlisted file {entry.name!r} in sealed directory")
 
 
+def _load_day_manifest(day_dir: Path, errors: list[str]) -> tuple[Path, dict | None]:
+    manifest_path = day_dir / MANIFEST_NAME
+    if not manifest_path.exists() or manifest_path.is_symlink():
+        errors.append(f"{day_dir.name}: missing or symlinked {MANIFEST_NAME}")
+        return manifest_path, None
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        errors.append(f"{day_dir.name}: malformed {MANIFEST_NAME}: {exc}")
+        return manifest_path, None
+    if not isinstance(manifest, dict):
+        errors.append(f"{day_dir.name}: {MANIFEST_NAME} must be a JSON object")
+        return manifest_path, None
+    return manifest_path, manifest
+
+
+def _verify_day_chain_links(day_dir: Path, manifest: dict, expected_prev_day, expected_prev_sha, errors: list[str]) -> None:
+    if manifest.get("day") != day_dir.name:
+        errors.append(f"{day_dir.name}: manifest day {manifest.get('day')!r} does not match directory")
+    if manifest.get("previous_day") != expected_prev_day:
+        errors.append(
+            f"{day_dir.name}: previous_day={manifest.get('previous_day')!r}, expected {expected_prev_day!r}"
+        )
+    prev_sha_claim = manifest.get("previous_manifest_sha256")
+    if expected_prev_sha is None:
+        if prev_sha_claim is not None:
+            errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
+    elif not isinstance(prev_sha_claim, str) or not hmac.compare_digest(prev_sha_claim, expected_prev_sha):
+        errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
+
+
 def verify_evidence_chain(output_dir):
     """Verify every daily seal's file hashes, line counts, and previous_manifest_sha256 links."""
     day_dirs = _sorted_day_dirs(output_dir)
@@ -203,41 +234,18 @@ def verify_evidence_chain(output_dir):
     errors = []
     expected_prev_day = None
     expected_prev_sha = None
+    required_files = ("audit_events.ndjson.gz", "metering_intervals.ndjson.gz")
 
     for day_dir in day_dirs:
-        manifest_path = day_dir / MANIFEST_NAME
-        if not manifest_path.exists() or manifest_path.is_symlink():
-            errors.append(f"{day_dir.name}: missing or symlinked {MANIFEST_NAME}")
+        manifest_path, manifest = _load_day_manifest(day_dir, errors)
+        if manifest is None:
             continue
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            errors.append(f"{day_dir.name}: malformed {MANIFEST_NAME}: {exc}")
-            continue
-        if not isinstance(manifest, dict):
-            errors.append(f"{day_dir.name}: {MANIFEST_NAME} must be a JSON object")
-            continue
-
-        if manifest.get("day") != day_dir.name:
-            errors.append(f"{day_dir.name}: manifest day {manifest.get('day')!r} does not match directory")
-        if manifest.get("previous_day") != expected_prev_day:
-            errors.append(
-                f"{day_dir.name}: previous_day={manifest.get('previous_day')!r}, expected {expected_prev_day!r}"
-            )
-        prev_sha_claim = manifest.get("previous_manifest_sha256")
-        if expected_prev_sha is None:
-            if prev_sha_claim is not None:
-                errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
-        elif not isinstance(prev_sha_claim, str) or not hmac.compare_digest(prev_sha_claim, expected_prev_sha):
-            errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
-
+        _verify_day_chain_links(day_dir, manifest, expected_prev_day, expected_prev_sha, errors)
         files_map = manifest.get("files")
-        required_files = ("audit_events.ndjson.gz", "metering_intervals.ndjson.gz")
         if not isinstance(files_map, dict) or any(req not in files_map for req in required_files):
             errors.append(f"{day_dir.name}: manifest missing required sealed files")
         else:
             _verify_day_sealed_files(day_dir, files_map, errors)
-
         expected_prev_day = day_dir.name
         expected_prev_sha = sha256_file(manifest_path)
 

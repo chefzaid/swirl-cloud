@@ -25,12 +25,8 @@ from cloud_cp.common import (
 class RuntimeMixin:
     """API keys, audit log, Prometheus metrics, metering, durable jobs, and drift."""
 
-    def create_api_key(self, *, org_id, project_id, name, role, allowed_actions=None,
-                       tag_scope=None, expires_days=90, actor="system", actor_role="admin",
-                       caller_allowed_actions=None, now=None):
-        """Create a scoped project API key; stores only its SHA-256 hash and returns plaintext once."""
-        self._enforce(actor, actor_role, "api_key.create", org_id, project_id,
-                      allowed_actions=caller_allowed_actions, now=now)
+    @staticmethod
+    def _validate_api_key_inputs(role, actor_role, allowed_actions, tag_scope, caller_allowed_actions, expires_days):
         if role not in ROLES:
             raise ControlPlaneError(f"Unknown key role {role!r}")
         if role == "owner" and actor_role != "owner":
@@ -45,6 +41,14 @@ class RuntimeMixin:
                 raise AuthorizationError("Cannot mint an API key with broader allowed_actions than the caller")
         if isinstance(expires_days, bool) or not isinstance(expires_days, int) or expires_days < 1 or expires_days > 365:
             raise ControlPlaneError("expires_days must be between 1 and 365")
+
+    def create_api_key(self, *, org_id, project_id, name, role, allowed_actions=None,
+                       tag_scope=None, expires_days=90, actor="system", actor_role="admin",
+                       caller_allowed_actions=None, now=None):
+        """Create a scoped project API key; stores only its SHA-256 hash and returns plaintext once."""
+        self._enforce(actor, actor_role, "api_key.create", org_id, project_id,
+                      allowed_actions=caller_allowed_actions, now=now)
+        self._validate_api_key_inputs(role, actor_role, allowed_actions, tag_scope, caller_allowed_actions, expires_days)
         current = utcnow(now)
         ts = iso(current)
         expires = iso(current + timedelta(days=expires_days))
@@ -52,7 +56,8 @@ class RuntimeMixin:
         plaintext = f"swirl_k_{secrets.token_hex(24)}"
         prefix = plaintext[:14]
         digest = hash_api_key(plaintext)
-        actions_json = json.dumps(sorted(allowed_actions)) if allowed_actions is not None else None
+        sorted_actions = sorted(allowed_actions) if allowed_actions is not None else None
+        actions_json = json.dumps(sorted_actions) if sorted_actions is not None else None
         scope_json = json.dumps(tag_scope, sort_keys=True) if tag_scope is not None else None
 
         self.conn.execute("BEGIN IMMEDIATE")
@@ -68,7 +73,7 @@ class RuntimeMixin:
             )
             meta = {"id": key_id, "org_id": org_id, "project_id": project_id, "name": name,
                     "key_prefix": prefix, "role": role, "created_at": ts, "expires_at": expires,
-                    "allowed_actions": sorted(allowed_actions) if allowed_actions is not None else None,
+                    "allowed_actions": sorted_actions,
                     "tag_scope": tag_scope}
             self._record_audit(actor, actor_role, "api_key.create", org_id, project_id, key_id,
                                None, meta, "allowed", "api key created", now)
