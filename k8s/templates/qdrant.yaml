@@ -130,12 +130,6 @@ spec:
           port: 6333
         - protocol: TCP
           port: 6334
-    - from:
-        - podSelector:
-            matchLabels:
-              app: prometheus
-      ports:
-        - protocol: TCP
-          port: 6333
+    {{- include "swirl-cloud.app-ingress-rule" (dict "app" "prometheus" "port" 6333) | nindent 4 }}
   egress: []
 {{- end }}

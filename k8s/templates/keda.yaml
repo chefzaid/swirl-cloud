@@ -237,13 +237,7 @@ spec:
         values: ["keda-operator", "keda-metrics-apiserver"]
   policyTypes: ["Ingress", "Egress"]
   ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: prometheus
-      ports:
-        - protocol: TCP
-          port: 8080
+    {{- include "swirl-cloud.app-ingress-rule" (dict "app" "prometheus" "port" 8080) | nindent 4 }}
     - from:
         - podSelector:
             matchExpressions:

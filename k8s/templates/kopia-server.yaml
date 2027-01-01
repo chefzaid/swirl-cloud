@@ -146,13 +146,7 @@ spec:
       ports:
         - protocol: TCP
           port: 51515
-    - from:
-        - podSelector:
-            matchLabels:
-              app: prometheus
-      ports:
-        - protocol: TCP
-          port: 9095
+    {{- include "swirl-cloud.app-ingress-rule" (dict "app" "prometheus" "port" 9095) | nindent 4 }}
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
 {{- end }}

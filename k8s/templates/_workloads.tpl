@@ -162,6 +162,27 @@ Pass `(dict "app" "postgresql" "port" 5432)` or include `"namespace" "infra"`. *
       port: {{ .port }}
 {{- end -}}
 
+{{- /* Standard NetworkPolicy TCP ingress rule from an `app: <app>` pod (optional cross-namespace).
+Pass `(dict "app" "prometheus" "port" 9095)` or include `"namespace" "infra"`. */ -}}
+{{- define "swirl-cloud.app-ingress-rule" -}}
+- from:
+{{- if .namespace }}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .namespace }}
+      podSelector:
+        matchLabels:
+          app: {{ .app }}
+{{- else }}
+    - podSelector:
+        matchLabels:
+          app: {{ .app }}
+{{- end }}
+  ports:
+    - protocol: TCP
+      port: {{ .port }}
+{{- end -}}
+
 {{- /* Standard single-port ClusterIP Service (`app: <name>` label & selector).
 Pass `(dict "name" "svc" "namespace" "corp" "port" 8080)` with optional `portName` (default "http")
 and `targetPort` (defaults to `portName`). */ -}}

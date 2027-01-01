@@ -174,13 +174,7 @@ metadata:
 spec:
 {{- include "swirl-cloud.app-netpol-header" "cosi-garage-provisioner" | nindent 2 }}
   ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: prometheus
-      ports:
-        - protocol: TCP
-          port: 8095
+    {{- include "swirl-cloud.app-ingress-rule" (dict "app" "prometheus" "port" 8095) | nindent 4 }}
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     {{- include "swirl-cloud.app-egress-rule" (dict "app" "garage" "port" 3903) | nindent 4 }}
