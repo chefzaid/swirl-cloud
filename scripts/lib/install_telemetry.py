@@ -94,6 +94,21 @@ def set_telemetry_enabled(
     return cur
 
 
+def _scan_telemetry_privacy(obj, path: str = "") -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _scan_telemetry_privacy(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            _scan_telemetry_privacy(v, f"{path}[{idx}]")
+    elif isinstance(obj, str):
+        for label, pat in FORBIDDEN_VALUE_PATTERNS:
+            if pat.search(obj):
+                raise TelemetryPolicyError(
+                    f"Privacy violation ({label}) detected in telemetry field {path!r}"
+                )
+
+
 def validate_telemetry_payload(payload: dict) -> dict:
     """Enforce schema v1 allowlist and reject any IP, domain, email, hostname, or identifier leak."""
     if not isinstance(payload, dict) or payload.get("schemaVersion") != 1:
@@ -105,28 +120,12 @@ def validate_telemetry_payload(payload: dict) -> dict:
     if missing:
         raise TelemetryPolicyError(f"Missing required telemetry keys: {', '.join(missing)}")
 
-    # Validate UUID format
     try:
         uuid.UUID(str(payload["installationUuid"]))
     except ValueError:
         raise TelemetryPolicyError("installationUuid must be a random UUID") from None
 
-    # Deep scan all string values for IPs, emails, domains, or URLs
-    def _scan(obj, path=""):
-        if isinstance(obj, dict):
-            for k, v in obj.items():
-                _scan(v, f"{path}.{k}" if path else str(k))
-        elif isinstance(obj, list):
-            for idx, v in enumerate(obj):
-                _scan(v, f"{path}[{idx}]")
-        elif isinstance(obj, str):
-            for label, pat in FORBIDDEN_VALUE_PATTERNS:
-                if pat.search(obj):
-                    raise TelemetryPolicyError(
-                        f"Privacy violation ({label}) detected in telemetry field {path!r}"
-                    )
-
-    _scan(payload)
+    _scan_telemetry_privacy(payload)
     return payload
 
 
