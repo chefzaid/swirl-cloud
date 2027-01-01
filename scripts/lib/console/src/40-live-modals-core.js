@@ -367,6 +367,20 @@ function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
   }
 }
 
+function _renderIamPrivNoMfaAlert(slot, privNoMfa, onReload) {
+  if (!privNoMfa.length) return;
+  slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
+    el("span", { text: `IAM Access Review Alert: ${privNoMfa.length} enabled privileged user(s) lack TOTP MFA (${privNoMfa.map((u) => u.username).join(", ")}).` }),
+    btnSm("Enforce TOTP on Flagged", async () => {
+      try {
+        for (const pu of privNoMfa) await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(pu.id)}/actions`, { actions: ["CONFIGURE_TOTP"] });
+        toast(`Set CONFIGURE_TOTP required action on ${privNoMfa.length} account(s)`, "ok");
+        onReload();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"),
+  ));
+}
+
 async function renderLiveIam(container) {
   const isLiveKc = Boolean(state.me && state.me.live_keycloak);
   const searchIn = el("input", { type: "search", placeholder: "Search username, email, or name…", style: "max-width:260px" });
@@ -405,18 +419,7 @@ async function renderLiveIam(container) {
         kpiCard("MFA / TOTP Coverage", `${totpCount}/${users.length} (${mfaPct}%)`, privNoMfa.length ? `${privNoMfa.length} privileged lacking TOTP` : "All privileged accounts protected"),
         kpiCard("Groups", String(cachedGroups.length), "Service & role access"),
       ));
-      if (privNoMfa.length) {
-        slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
-          el("span", { text: `IAM Access Review Alert: ${privNoMfa.length} enabled privileged user(s) lack TOTP MFA (${privNoMfa.map((u) => u.username).join(", ")}).` }),
-          btnSm("Enforce TOTP on Flagged", async () => {
-            try {
-              for (const pu of privNoMfa) await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(pu.id)}/actions`, { actions: ["CONFIGURE_TOTP"] });
-              toast(`Set CONFIGURE_TOTP required action on ${privNoMfa.length} account(s)`, "ok");
-              loadIam();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"),
-        ));
-      }
+      _renderIamPrivNoMfaAlert(slot, privNoMfa, loadIam);
       _renderIamUsersCard(slot, users, cachedGroups, searchIn, loadIam);
       _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, loadIam);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }

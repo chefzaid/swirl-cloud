@@ -1800,6 +1800,28 @@ async function _loadManagedTraefikMiddlewares(nsSel, liveSlot) {
   } catch (e) { liveSlot.appendChild(renderActionableError(e)); }
 }
 
+function _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns, onApplied }) {
+  const middlewares = (r.manifests || []).filter((d) => d && d.kind === "Middleware");
+  const actions = [btnSm("Copy YAML", () => copyText(r.yaml, "Edge rules YAML"))];
+  if (isLive && middlewares.length) {
+    actions.push(btnSm(`Apply ${middlewares.length} Live to ${ns}`, async () => {
+      try {
+        const results = [];
+        for (const mw of middlewares) {
+          const applied = await apiRequest("POST", "/v1/live/apply/middleware", { namespace: ns, manifest: mw });
+          results.push(`${applied.action} ${applied.namespace}/${applied.name}`);
+        }
+        toast(`Applied live: ${results.join(", ")}`, "ok");
+        onApplied();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"));
+  }
+  outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+    cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
+    codeBox(r.yaml || JSON.stringify(r, null, 2)),
+  ));
+}
+
 function _renderDevTabEdge(container, errSlot, outSlot) {
   const appIn = el("input", { type: "text", value: `${state.project}-web` });
   const envSel = el("select", null, ...["prod", "uat", "int", "preview"].map((x) => optEl(x, x)));
@@ -1829,25 +1851,7 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
           rate_limit: { average: Number(avgIn.value) || 100, burst: Number(burstIn.value) || 200, period: "1s" },
           staff_gate: staffCb.checked ? true : null,
         });
-        const middlewares = (r.manifests || []).filter((d) => d && d.kind === "Middleware");
-        const actions = [btnSm("Copy YAML", () => copyText(r.yaml, "Edge rules YAML"))];
-        if (isLive && middlewares.length) {
-          actions.push(btnSm(`Apply ${middlewares.length} Live to ${nsSel.value}`, async () => {
-            try {
-              const results = [];
-              for (const mw of middlewares) {
-                const applied = await apiRequest("POST", "/v1/live/apply/middleware", { namespace: nsSel.value, manifest: mw });
-                results.push(`${applied.action} ${applied.namespace}/${applied.name}`);
-              }
-              toast(`Applied live: ${results.join(", ")}`, "ok");
-              loadManagedMiddlewares();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"));
-        }
-        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
-          codeBox(r.yaml || JSON.stringify(r, null, 2)),
-        ));
+        _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns: nsSel.value, onApplied: loadManagedMiddlewares });
         toast("Gateway edge rules compiled", "ok");
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
