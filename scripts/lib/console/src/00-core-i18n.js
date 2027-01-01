@@ -857,6 +857,19 @@ function cardBox(...children) {
   return el("div", { class: "card" }, ...children);
 }
 
+function detailsCard(title, subtitle, rightEl, opts, ...children) {
+  const attrs = { class: "card" };
+  if (opts && opts.style) attrs.style = opts.style;
+  if (opts && opts.open) attrs.open = "open";
+  return el("details", attrs,
+    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+      divBox(cardTitle(title), subtitle ? cardSub(subtitle) : null),
+      rightEl || null,
+    ),
+    ...children,
+  );
+}
+
 function formRow(...children) {
   return el("div", { class: "form-row" }, ...children);
 }

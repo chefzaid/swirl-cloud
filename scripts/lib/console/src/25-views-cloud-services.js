@@ -1520,13 +1520,10 @@ function _renderComplianceDutiesCard(slot, posture) {
   const ds = posture.duties;
   const okCnt = ds.filter((d) => d.status === "ok").length;
   const dutyBadge = (st) => (st === "ok" ? cellPill("On Track", "ok") : (st === "overdue" ? cellPill("Overdue", "err") : cellPill("Awaiting First Record", "warn")));
-  slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
-    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      divBox(cardTitle(`Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)`),
-        cardSub("Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics."),
-      ),
-      cellPill("Expand 14 Duties"),
-    ),
+  slot.appendChild(detailsCard(
+    `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)`,
+    "Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics.",
+    cellPill("Expand 14 Duties"), { style: "margin-bottom:14px" },
     buildTable(["Duty", "Cadence", "Last Completed", "Status"], ds.map((d) => [
       cellMono(d.duty, true), d.periodDays ? `Every ${d.periodDays}d` : "—",
       d.lastDoneIso ? formatDate(d.lastDoneIso) : "Not recorded yet", dutyBadge(d.status),
@@ -1539,19 +1536,17 @@ function _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture) {
     const chkEntries = Object.entries(liveChks).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
     const failChks = chkEntries.filter(([, v]) => v === 0);
     const passChks = chkEntries.filter(([, v]) => v === 2);
-    slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px", open: failChks.length > 0 ? "open" : null },
-      el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-        divBox(cardTitle(`Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)`),
-          cardSub(failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing."),
-        ),
-        pageActions(
-          btnSm("Export Checks CSV", (ev) => {
-            ev.preventDefault();
-            downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
-          }),
-          cellPill(failChks.length ? `${failChks.length} Failing` : "All Passing", failChks.length ? "err" : "ok"),
-        ),
+    slot.appendChild(detailsCard(
+      `Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)`,
+      failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing.",
+      pageActions(
+        btnSm("Export Checks CSV", (ev) => {
+          ev.preventDefault();
+          downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
+        }),
+        cellPill(failChks.length ? `${failChks.length} Failing` : "All Passing", failChks.length ? "err" : "ok"),
       ),
+      { style: "margin-bottom:14px", open: failChks.length > 0 },
       buildTable(["Compliance Check ID", "Live Status"], chkEntries.map(([k, v]) => [
         cellMono(k, true),
         cellPill(v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`), v === 2 ? "ok" : (v === 0 ? "err" : "warn")),

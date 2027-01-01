@@ -219,11 +219,10 @@ function _renderCvesImagesCard(slot, imgRes) {
 }
 
 function _renderHostCvesDetailsCard(hostV) {
-  return el("details", { class: "card" },
-    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      divBox(cardTitle(`Live Bare-Metal Host Package CVEs (${hostV.length})`), cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability).")),
-      cellPill("Expand Host CVEs"),
-    ),
+  return detailsCard(
+    `Live Bare-Metal Host Package CVEs (${hostV.length})`,
+    "From nightly host Trivy scan (swirl_cloud_host_vulnerability).",
+    cellPill("Expand Host CVEs"), null,
     hostV.length ? buildTable(["CVE ID", "Severity", "Package", "Installed", "Fixed In"], hostV.map((h) => [
       cellMono(h.vulnId, true), cellPill(h.severity, h.severity === "critical" ? "err" : (h.severity === "high" ? "warn" : "muted")),
       cellMono(h.package), cellMono(h.installedVersion), cellMono(h.fixedVersion || "—"),

@@ -512,13 +512,10 @@ function _appendWorkloadsHotspotsCard(slot) {
     if (!hs || !hs.available) return;
     const tm = hs.topMemory || [];
     const tc = hs.topCpu || [];
-    hotSlot.appendChild(el("details", { class: "card" },
-      el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-        divBox(cardTitle("Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)"),
-          cardSub(tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics"),
-        ),
-        cellPill("Expand Top 15"),
-      ),
+    hotSlot.appendChild(detailsCard(
+      "Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)",
+      tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics",
+      cellPill("Expand Top 15"), null,
       grid2(divBox(cardSub("Top Memory Working Set (MiB)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
         divBox(cardSub("Top 5m CPU Usage (millicores)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`]))),
       ),
@@ -1384,13 +1381,10 @@ function _renderRoutingNetworkPoliciesCard(slot, nps) {
   }
   npSearch.addEventListener("input", paintNps);
   paintNps();
-  slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
-    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      divBox(cardTitle(`All Live Kubernetes NetworkPolicies (${nps.length})`),
-        cardSub("Expand to inspect pod selectors, policyTypes, and admitted ports."),
-      ),
-      cellPill("Expand Policies"),
-    ),
+  slot.appendChild(detailsCard(
+    `All Live Kubernetes NetworkPolicies (${nps.length})`,
+    "Expand to inspect pod selectors, policyTypes, and admitted ports.",
+    cellPill("Expand Policies"), { style: "margin-bottom:14px" },
     divStyled("margin:8px 0", npSearch),
     npSlot,
   ));

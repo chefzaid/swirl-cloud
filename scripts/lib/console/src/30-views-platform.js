@@ -1680,13 +1680,11 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
   }
   cSearch.addEventListener("input", paintCreds);
   paintCreds();
-  slot.appendChild(el("details", { class: "card" },
-    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      divBox(cardTitle(`Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)`),
-        cardSub(`Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`),
-      ),
-      cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
-    ),
+  slot.appendChild(detailsCard(
+    `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)`,
+    `Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`,
+    cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
+    null,
     divStyled("margin:8px 0", cSearch),
     cSlot,
   ));
