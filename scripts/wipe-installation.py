@@ -290,6 +290,29 @@ def print_plan(domain, nodes):
     print("Kept:\n" + "\n".join(f"  - {item}" for item in KEPT))
 
 
+def _prepare_wipe_plan(args, nodes_client):
+    if args.record_dir.is_symlink():
+        raise WipeError(f"Refusing symlinked --record-dir: {args.record_dir}")
+    domain = platform_domain(kubectl_json("-n", "infra", "get", "application", "swirl-cloud"))
+    nodes = plan_nodes(kubectl_json("get", "nodes"), socket.gethostname(), local_addresses())
+    script = NODE_SCRIPT.read_text()
+    print_plan(domain, nodes)
+    problem = recovery_kit_problem()
+    if problem and not args.without_recovery_kit:
+        raise WipeError(problem)
+    if args.plan:
+        print("Plan only: nothing was removed.")
+        return None
+    client = nodes_client or Nodes(args.ssh_user, args.ssh_port, args.identity_file)
+    for node in nodes:
+        try:
+            client.check(node)
+        except (WipeError, OSError, subprocess.SubprocessError) as error:
+            raise WipeError(f"{node['name']} cannot be wiped over SSH ({error}); nothing was removed") from None
+    confirm(domain, args.confirm_domain)
+    return domain, nodes, script, problem, client
+
+
 def main(argv=None, nodes_client=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plan", action="store_true", help="show what would be removed and change nothing")
@@ -302,25 +325,10 @@ def main(argv=None, nodes_client=None):
     parser.add_argument("--record-dir", type=Path, default=Path("/root/swirl-cloud-erasure"))
     args = parser.parse_args(argv)
     try:
-        if args.record_dir.is_symlink():
-            raise WipeError(f"Refusing symlinked --record-dir: {args.record_dir}")
-        domain = platform_domain(kubectl_json("-n", "infra", "get", "application", "swirl-cloud"))
-        nodes = plan_nodes(kubectl_json("get", "nodes"), socket.gethostname(), local_addresses())
-        script = NODE_SCRIPT.read_text()
-        print_plan(domain, nodes)
-        problem = recovery_kit_problem()
-        if problem and not args.without_recovery_kit:
-            raise WipeError(problem)
-        if args.plan:
-            print("Plan only: nothing was removed.")
+        prepared = _prepare_wipe_plan(args, nodes_client)
+        if prepared is None:
             return 0
-        client = nodes_client or Nodes(args.ssh_user, args.ssh_port, args.identity_file)
-        for node in nodes:
-            try:
-                client.check(node)
-            except (WipeError, OSError, subprocess.SubprocessError) as error:
-                raise WipeError(f"{node['name']} cannot be wiped over SSH ({error}); nothing was removed") from None
-        confirm(domain, args.confirm_domain)
+        domain, nodes, script, problem, client = prepared
     except WipeError as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         return 1

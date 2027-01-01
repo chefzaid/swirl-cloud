@@ -482,20 +482,15 @@ def _collect_pkg_py_entries(pkg_dir: Path, lib_root: Path) -> list[tuple[str, by
     ]
 
 
-def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
-    """Build a flat Kubernetes ConfigMap holding runtime scripts & core pricing/image JSON."""
-    data: dict[str, str] = {}
-    binary_data: dict[str, str] = {}
+def _pack_bundle_scripts(
+    root: Path,
+    lib_root: Path,
+    xz_entries: list[tuple[str, bytes]],
+    pkg_prefixes: list[str],
+    data: dict[str, str],
+    binary_data: dict[str, str],
+) -> None:
     zip_entries: list[tuple[str, bytes]] = []
-    pkg_prefixes: list[str] = ["cloud_api"]
-    xz_entries: list[tuple[str, bytes]] = []
-    lib_root = root / "scripts/lib"
-    for rel_pkg in BUNDLE_PACKAGES:
-        pkg_dir = root / rel_pkg
-        if not pkg_dir.is_dir():
-            raise FileNotFoundError(f"Missing bundle package: {pkg_dir}")
-        pkg_prefixes.append(pkg_dir.name)
-        xz_entries.extend(_collect_pkg_py_entries(pkg_dir, lib_root))
     for rel in BUNDLE_SCRIPTS:
         src = root / rel
         if not src.is_file():
@@ -514,6 +509,22 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
     zip_entries.append(("_swirl_pkg_xz.py", _pkg_xz_loader_module("cloud-api.pkg.xz", tuple(pkg_prefixes)).encode("utf-8")))
     if zip_entries:
         binary_data["libs.zip"] = base64.b64encode(_pack_deterministic_zip(zip_entries)).decode("ascii")
+
+
+def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
+    """Build a flat Kubernetes ConfigMap holding runtime scripts & core pricing/image JSON."""
+    data: dict[str, str] = {}
+    binary_data: dict[str, str] = {}
+    pkg_prefixes: list[str] = ["cloud_api"]
+    xz_entries: list[tuple[str, bytes]] = []
+    lib_root = root / "scripts/lib"
+    for rel_pkg in BUNDLE_PACKAGES:
+        pkg_dir = root / rel_pkg
+        if not pkg_dir.is_dir():
+            raise FileNotFoundError(f"Missing bundle package: {pkg_dir}")
+        pkg_prefixes.append(pkg_dir.name)
+        xz_entries.extend(_collect_pkg_py_entries(pkg_dir, lib_root))
+    _pack_bundle_scripts(root, lib_root, xz_entries, pkg_prefixes, data, binary_data)
 
     for rel_yaml, json_name in YAML_TO_JSON_CONFIGS:
         src = root / rel_yaml
@@ -582,6 +593,35 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
     return _make_configmap(data, namespace=namespace, name=name, binary_data=binary_data)
 
 
+def _apply_and_restart_bundle(rendered: str, rendered_docs: str, args: argparse.Namespace) -> int:
+    for payload in (rendered, rendered_docs):
+        proc = subprocess.run(
+            ["kubectl", "--request-timeout=30s", "apply", "--server-side", "-f", "-"],
+            input=payload,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            sys.stderr.write(proc.stderr)
+            return proc.returncode
+        sys.stdout.write(proc.stdout)
+    if args.restart:
+        for cmd in (
+            ["kubectl", "--request-timeout=30s", "-n", args.namespace, "rollout", "restart", f"deployment/{args.deployment}"],
+            ["kubectl", "--request-timeout=30s", "-n", args.namespace, "rollout", "status", f"deployment/{args.deployment}", "--timeout=120s"],
+        ):
+            proc = subprocess.run(
+                cmd, text=True, capture_output=True, check=False, stdin=subprocess.DEVNULL, timeout=150
+            )
+            if proc.returncode != 0:
+                sys.stderr.write(proc.stderr or proc.stdout)
+                return proc.returncode
+            sys.stdout.write(proc.stdout)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--namespace", default="infra")
@@ -600,32 +640,7 @@ def main(argv: list[str] | None = None) -> int:
     rendered_docs = json.dumps(docs_cm, indent=2, sort_keys=True) + "\n"
 
     if args.apply:
-        for payload in (rendered, rendered_docs):
-            proc = subprocess.run(
-                ["kubectl", "--request-timeout=30s", "apply", "--server-side", "-f", "-"],
-                input=payload,
-                text=True,
-                capture_output=True,
-                check=False,
-                timeout=60,
-            )
-            if proc.returncode != 0:
-                sys.stderr.write(proc.stderr)
-                return proc.returncode
-            sys.stdout.write(proc.stdout)
-        if args.restart:
-            for cmd in (
-                ["kubectl", "--request-timeout=30s", "-n", args.namespace, "rollout", "restart", f"deployment/{args.deployment}"],
-                ["kubectl", "--request-timeout=30s", "-n", args.namespace, "rollout", "status", f"deployment/{args.deployment}", "--timeout=120s"],
-            ):
-                proc = subprocess.run(
-                    cmd, text=True, capture_output=True, check=False, stdin=subprocess.DEVNULL, timeout=150
-                )
-                if proc.returncode != 0:
-                    sys.stderr.write(proc.stderr or proc.stdout)
-                    return proc.returncode
-                sys.stdout.write(proc.stdout)
-        return 0
+        return _apply_and_restart_bundle(rendered, rendered_docs, args)
 
     def _safe_write(dest: Path, content: str, label: str) -> None:
         try:
