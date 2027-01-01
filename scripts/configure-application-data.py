@@ -599,6 +599,16 @@ def prepare_auth(api, args, inventory):
     print(f"Redis authentication Secret prepared. Complete the legacy client credential migration, then activate {profile_path}; authentication is not enabled by this command.")
 
 
+def _format_reconcile_summary(args, spec, database_ready):
+    parts = [f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
+             + ("" if database_ready else f" to be created by the application with {spec['username']}_provisioner")]
+    if args.mail:
+        parts.append(f"mail at apps/{args.application}/{args.environment}/mail")
+    if args.tracing:
+        parts.append(f"tracing {args.tracing} at apps/{args.application}/{args.environment}/observability")
+    return "; ".join(parts) + "."
+
+
 def reconcile_environment(api, args, inventory, admin_password):
     if not args.environment:
         raise ServiceError("Choose --environment int, uat or prod")
@@ -619,10 +629,7 @@ def reconcile_environment(api, args, inventory, admin_password):
             "apps" if args.environment == "prod" else "apps-" + args.environment)
         key, role = provision_transit(api, spec, args.field_encryption, namespace, args.rotate_transit_key)
         print(f"Field encryption: key transit/keys/{key}, Vault role {role} on auth/kubernetes-{args.environment}.")
-    print(f"Shared data credentials reconciled for {args.application}/{args.environment}; database {spec['database']}"
-          f"{'' if database_ready else ' to be created by the application with ' + spec['username'] + '_provisioner'}"
-          f"{'; mail at apps/' + args.application + '/' + args.environment + '/mail' if args.mail else ''}"
-          f"{'; tracing ' + args.tracing + ' at apps/' + args.application + '/' + args.environment + '/observability' if args.tracing else ''}.")
+    print(_format_reconcile_summary(args, spec, database_ready))
 
 
 def main():

@@ -211,6 +211,19 @@ def odoo_shell(program):
     return json.loads(lines[0][len(MARKER):])
 
 
+def _load_persona_avatar(persona_path: Path, avatar_rel) -> str:
+    if not isinstance(avatar_rel, str) or not avatar_rel.strip():
+        raise ServiceError("The persona file needs an avatar PNG path")
+    base_dir = persona_path.parent.resolve()
+    avatar_path = persona_path.parent / avatar_rel
+    if avatar_path.is_symlink() or not avatar_path.resolve().is_relative_to(base_dir):
+        raise ServiceError("The persona avatar must be a regular file inside the persona directory")
+    avatar = avatar_path.read_bytes()
+    if not avatar.startswith(b"\x89PNG\r\n\x1a\n") or len(avatar) > 1024 * 1024:
+        raise ServiceError("The persona avatar must be a PNG of at most 1 MiB")
+    return base64.b64encode(avatar).decode()
+
+
 def load_persona(file):
     """Read the chatbot persona: a name, a PNG avatar beside the file, one message per chatbot step
     and optionally the chat's colours."""
@@ -228,17 +241,7 @@ def load_persona(file):
             or not all(isinstance(m, dict) and m.get("type") in STEP_TYPES and isinstance(m.get("en"), str)
                        and isinstance(m.get("fr"), str) for m in messages)):
         raise ServiceError("The persona file needs a name and messages with type, en and fr")
-    avatar_rel = persona.get("avatar")
-    if not isinstance(avatar_rel, str) or not avatar_rel.strip():
-        raise ServiceError("The persona file needs an avatar PNG path")
-    base_dir = path.parent.resolve()
-    avatar_path = path.parent / avatar_rel
-    if avatar_path.is_symlink() or not avatar_path.resolve().is_relative_to(base_dir):
-        raise ServiceError("The persona avatar must be a regular file inside the persona directory")
-    avatar = avatar_path.read_bytes()
-    if not avatar.startswith(b"\x89PNG\r\n\x1a\n") or len(avatar) > 1024 * 1024:
-        raise ServiceError("The persona avatar must be a PNG of at most 1 MiB")
-    result = {"name": persona["name"].strip(), "messages": messages, "avatar": base64.b64encode(avatar).decode()}
+    result = {"name": persona["name"].strip(), "messages": messages, "avatar": _load_persona_avatar(path, persona.get("avatar"))}
     if "colors" in persona:
         # Odoo writes them into style attributes, so only plain hex colours pass.
         colors = persona["colors"]
@@ -267,6 +270,14 @@ def chat_parameters(args, smtp_password=None):
     return params
 
 
+def _read_cloudflare_http_error(error: HTTPError) -> dict:
+    with error:
+        try:
+            return json.loads(error.read(65_536))
+        except ValueError:
+            return {}
+
+
 def cloudflare(token, method, path, body=None, content_type="application/json"):
     data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
     request = Request("https://api.cloudflare.com/client/v4" + path, data=data, method=method,
@@ -278,11 +289,7 @@ def cloudflare(token, method, path, body=None, content_type="application/json"):
                 raise ServiceError("Cloudflare response exceeded 8 MiB safety limit")
             result = json.loads(raw)
     except HTTPError as error:
-        with error:
-            try:
-                result = json.loads(error.read(65_536))
-            except ValueError:
-                result = {}
+        result = _read_cloudflare_http_error(error)
     except (OSError, ValueError):
         raise ServiceError("Cloudflare could not be reached") from None
     if not isinstance(result, dict) or not result.get("success"):

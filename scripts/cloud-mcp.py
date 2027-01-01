@@ -1403,6 +1403,15 @@ class McpServer:
         "swirl_list_compliance_controls": _mcp_list_compliance_controls,
     }
 
+    def _live_readonly_query(self, name, args):
+        if name in _NS_QUERY_TOOLS:
+            return {"namespace": args.get("namespace")}
+        if name == "swirl_live_events":
+            return {"namespace": args.get("namespace"), "type": args.get("type")}
+        if name == "swirl_live_postmortem":
+            return {"hours": args.get("hours")}
+        return None
+
     def _call_tool(self, name, arguments):
         if arguments is None:
             args = {}
@@ -1415,14 +1424,7 @@ class McpServer:
         if live_fn is not None:
             return live_fn(self, args)
         if name in LIVE_READONLY_ROUTES:
-            query = None
-            if name in _NS_QUERY_TOOLS:
-                query = {"namespace": args.get("namespace")}
-            elif name == "swirl_live_events":
-                query = {"namespace": args.get("namespace"), "type": args.get("type")}
-            elif name == "swirl_live_postmortem":
-                query = {"hours": args.get("hours")}
-            return self._live_get(LIVE_READONLY_ROUTES[name], query=query)
+            return self._live_get(LIVE_READONLY_ROUTES[name], query=self._live_readonly_query(name, args))
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")
         local_fn = self._LOCAL_HANDLERS.get(name)
@@ -1517,6 +1519,25 @@ def _resolve_mcp_principal(plane, args, api_key: str) -> dict | None:
     }
 
 
+def _serve_mcp_stdio(server: McpServer) -> None:
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as exc:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}
+        else:
+            if not isinstance(req, dict):
+                response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected JSON object"}}
+            else:
+                response = server.handle(req)
+        if response is not None:
+            sys.stdout.write(json.dumps(response, sort_keys=True) + "\n")
+            sys.stdout.flush()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", help="Durable control-plane SQLite database path (optional when --api-url is set for live read-only mode)")
@@ -1535,24 +1556,7 @@ def main(argv=None):
         principal = _resolve_mcp_principal(plane, args, api_key)
         if principal is None:
             return 1
-
-        server = McpServer(plane, principal, api_url=args.api_url, api_token=api_key)
-        for raw_line in sys.stdin:
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                req = json.loads(line)
-            except json.JSONDecodeError as exc:
-                response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}
-            else:
-                if not isinstance(req, dict):
-                    response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected JSON object"}}
-                else:
-                    response = server.handle(req)
-            if response is not None:
-                sys.stdout.write(json.dumps(response, sort_keys=True) + "\n")
-                sys.stdout.flush()
+        _serve_mcp_stdio(McpServer(plane, principal, api_url=args.api_url, api_token=api_key))
         return 0
     finally:
         if plane is not None:

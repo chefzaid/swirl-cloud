@@ -331,6 +331,30 @@ def _archive_evidence_dir(output_dir, name, base, generated):
     return archive_path
 
 
+def _collect_optional_pack_files(access_review, isms_documents, change_log_since, secure_defaults,
+                                 secure_defaults_decisions, proof_on_demand):
+    extra = {}
+    if isms_documents:
+        import isms_kit
+        extra["context/isms-documents.json"] = json.dumps(isms_kit.approvals(isms_documents), indent=2)
+    if change_log_since:
+        extra["context/change-log.json"] = command_output(sys.executable, str(ROOT / "scripts/change-log.py"),
+                                                          "--since", change_log_since, "--format", "json")
+    if access_review:
+        extra["context/access-review.json"] = command_output(sys.executable, str(ROOT / "scripts/access-review.py"),
+                                                             "--format", "json", timeout=1200)
+    if secure_defaults or secure_defaults_decisions:
+        sd_cmd = [sys.executable, str(ROOT / "scripts/check-secure-defaults.py"), "--live", "--json"]
+        if secure_defaults_decisions:
+            sd_cmd += ["--decisions", str(secure_defaults_decisions)]
+        extra["context/secure-defaults.json"] = command_output(*sd_cmd)
+    if proof_on_demand:
+        extra["context/proof-on-demand.json"] = command_output(
+            sys.executable, str(ROOT / "scripts/run-proof-on-demand.py"), "--json", timeout=300
+        )
+    return extra
+
+
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
                isms_documents=None, change_log_since=None, secure_defaults=False, secure_defaults_decisions=None,
                proof_on_demand=False):
@@ -349,29 +373,10 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
         "context/trivy-compliance.json": json.dumps(trivy_compliance(), indent=2),
         "context/asset-inventory.json": command_output(sys.executable, str(ROOT / "scripts/asset-inventory.py"),
                                                        "--format", "json"),
+        "context/duties.json": json.dumps(duty_records(generated), indent=2),
+        **_collect_optional_pack_files(access_review, isms_documents, change_log_since, secure_defaults,
+                                       secure_defaults_decisions, proof_on_demand),
     }
-    if isms_documents:
-        import isms_kit
-        files["context/isms-documents.json"] = json.dumps(isms_kit.approvals(isms_documents), indent=2)
-    files["context/duties.json"] = json.dumps(duty_records(generated), indent=2)
-    if change_log_since:
-        # Every change since then (scripts/change-log.py): commits, Argo CD syncs,
-        # installer runs and administrator grants; a source it could not read is
-        # listed under "errors".
-        files["context/change-log.json"] = command_output(sys.executable, str(ROOT / "scripts/change-log.py"),
-                                                          "--since", change_log_since, "--format", "json")
-    if access_review:
-        files["context/access-review.json"] = command_output(sys.executable, str(ROOT / "scripts/access-review.py"),
-                                                             "--format", "json", timeout=1200)
-    if secure_defaults or secure_defaults_decisions:
-        sd_cmd = [sys.executable, str(ROOT / "scripts/check-secure-defaults.py"), "--live", "--json"]
-        if secure_defaults_decisions:
-            sd_cmd += ["--decisions", str(secure_defaults_decisions)]
-        files["context/secure-defaults.json"] = command_output(*sd_cmd)
-    if proof_on_demand:
-        files["context/proof-on-demand.json"] = command_output(
-            sys.executable, str(ROOT / "scripts/run-proof-on-demand.py"), "--json", timeout=300
-        )
     with tempfile.TemporaryDirectory(prefix="swirl-cloud-evidence.") as directory:
         base = Path(directory) / name
         for path, text in files.items():
@@ -413,6 +418,23 @@ def _verify_pack_signature(sums_path, signature, allowed_signers, signer):
     return result.returncode
 
 
+def _parse_sha256sums(sums_path):
+    listed, problems = {}, []
+    for line in sums_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        digest, sep, path = line.partition("  ")
+        if not sep or not path or not SHA256_RE.fullmatch(digest):
+            problems.append(f"malformed SHA256SUMS entry: {line!r}")
+        elif path in listed or path.startswith("/") or ".." in Path(path).parts:
+            problems.append(f"invalid or duplicate manifest path: {path!r}")
+        else:
+            listed[path] = digest
+    if not listed:
+        problems.append("SHA256SUMS manifest is empty")
+    return listed, problems
+
+
 def verify_pack(archive_path, allowed_signers, signer):
     with tempfile.TemporaryDirectory(prefix="swirl-cloud-evidence-verify.") as directory, \
             tarfile.open(archive_path, "r:gz") as archive:
@@ -426,21 +448,7 @@ def verify_pack(archive_path, allowed_signers, signer):
         if not sums_path.is_file() or sums_path.is_symlink():
             print("FAIL: missing SHA256SUMS manifest in evidence archive")
             return 1
-        listed = {}
-        problems = []
-        for line in sums_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            digest, sep, path = line.partition("  ")
-            if not sep or not path or not SHA256_RE.fullmatch(digest):
-                problems.append(f"malformed SHA256SUMS entry: {line!r}")
-                continue
-            if path in listed or path.startswith("/") or ".." in Path(path).parts:
-                problems.append(f"invalid or duplicate manifest path: {path!r}")
-                continue
-            listed[path] = digest
-        if not listed:
-            problems.append("SHA256SUMS manifest is empty")
+        listed, problems = _parse_sha256sums(sums_path)
         present = {str(p.relative_to(base)) for p in base.rglob("*") if p.is_file()} - {"SHA256SUMS", "SHA256SUMS.sig"}
         problems += [f"not in manifest: {p}" for p in sorted(present - set(listed))]
         problems += [f"missing: {p}" for p in sorted(set(listed) - present)]
