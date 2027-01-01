@@ -281,7 +281,7 @@ async function _openAuditActivityDigestModal() {
 }
 
 function _openAuditEventDetailModal(ev) {
-  const pre = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto;font-size:11.5px", text: JSON.stringify(ev, null, 2) });
+  const pre = codeBox(JSON.stringify(ev, null, 2), "max-height:55vh;overflow:auto;font-size:11.5px");
   openModal(`Audit Event — ${ev.action || "event"}`, el("div", null,
     el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${formatDate(ev.timestamp)} · Actor: ${ev.actor} (${ev.role}) · Result: ${ev.result}` }),
     pre,
@@ -1373,7 +1373,7 @@ function _renderAiPlaygroundAndUsage(slot, models) {
           const m = r.swirl_metering || {};
           pgReplyBox.textContent = "";
           pgReplyBox.appendChild(callout(`Tokens: ${u.prompt_tokens || 0} in / ${u.completion_tokens || 0} out · Latency: ${m.latency_ms || 0} ms · Cost: ${m.cost_eur || 0} EUR`, "ok"));
-          pgReplyBox.appendChild(el("pre", { class: "code-box", style: "margin-top:6px;white-space:pre-wrap", text: txt }));
+          pgReplyBox.appendChild(codeBox(txt, "margin-top:6px;white-space:pre-wrap"));
         } catch (err) { pgReplyBox.textContent = ""; pgReplyBox.appendChild(renderActionableError(err)); }
       }, "btn btn-sm btn-primary"),
       btnSm("Copy OpenAI cURL", () => copyText(
@@ -1497,7 +1497,7 @@ function _renderAiTrainingCompilerCard(models) {
         apply
           ? el("div", { class: "pill pill-ok", text: `Applied ${r.applied_count} tenant manifest(s) live${(r.skipped_cluster_scoped || []).length ? ` (platform-managed skipped: ${r.skipped_cluster_scoped.join(", ")})` : ""}` })
           : btnSm("Copy Kueue YAML", () => copyText(r.yaml, "Kueue training YAML")),
-        el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
+        codeBox(r.yaml, "margin-top:6px"),
       ));
     } catch (e) { trOut.appendChild(renderActionableError(e)); }
   };
@@ -1531,7 +1531,7 @@ function _renderAiRagAclWorkbenchCard() {
           codeBox(JSON.stringify(r.hits, null, 2)),
           el("details", { style: "margin-top:8px" },
             el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }),
-            el("pre", { class: "code-box", style: "margin-top:6px", text: r.pgvector_ddl }),
+            codeBox(r.pgvector_ddl, "margin-top:6px"),
           ),
         ));
       } catch (e) { ragOut.appendChild(renderActionableError(e)); }

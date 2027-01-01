@@ -1297,14 +1297,14 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     const origin = window.location ? window.location.origin : "";
     const cmd = `./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol serial --connect`;
     const protoBadge = el("span", { class: "badge", text: "disconnected" });
-    const termOut = el("pre", { class: "code-box", style: "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap", text: "Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL)." });
+    const termOut = codeBox("Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL).", "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap");
     const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
     const wsCtrl = _createVmSerialWsController(res, s, protoBadge, termOut, inputEl);
     inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
     const bodyNode = el("div", null,
       el("div", { class: "secret-once" },
         cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`),
-        el("pre", { class: "code-box", style: "margin-top:8px", text: cmd }),
+        codeBox(cmd, "margin-top:8px"),
       ),
       el("div", { style: "display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px" },
         cellStrong("Live KubeVirt Serial WebSocket Stream"),
@@ -1374,7 +1374,7 @@ function _buildResourceDrawerActions(res, errSlot) {
         openModal(`Tenant Cluster Add-ons — ${res.name}`, el("div", null,
           callout(`Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.`, "ok", "margin-bottom:8px"),
           el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
-          el("pre", { class: "code-box", style: "max-height:320px;overflow:auto", text: ad.yaml || "" }),
+          codeBox(ad.yaml || "", "max-height:320px;overflow:auto"),
         ), [
           btnSm("Download YAML", () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml"), "btn btn-sm btn-primary"),
           btnSm("Copy YAML", () => copyText(ad.yaml || "", "Tenant add-ons YAML")),

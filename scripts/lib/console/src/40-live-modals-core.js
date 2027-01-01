@@ -55,7 +55,7 @@ function _bindPodLogsAutoTail(autoBtn, fetchLogs, intervalSec = 3) {
 }
 
 function openLivePodLogsModal(pod) {
-  const pre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+  const pre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
   let rawLogs = "";
   let stopAutoTail = () => {};
 
@@ -430,7 +430,7 @@ function openLivePodExecModal(pod) {
   const cSel = el("select", { style: "max-width:180px" }, ...containers.map((c) => optEl(c, c || "default")));
   const cmdIn = el("input", { type: "text", value: "id && uname -a", placeholder: "Diagnostic shell command (<=15s)" });
   const jitIn = el("input", { type: "text", placeholder: "Required for prod (apps/corp): JIT Grant ID from Dev Studio" });
-  const outPre = el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: "Enter a diagnostic command and click Run Audited Command." });
+  const outPre = codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto");
   const metaSlot = el("div", { class: "card-sub", style: "margin-bottom:8px", text: isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events." });
   const runBtn = btnSm("Run Audited Command", async () => {
       outPre.textContent = "Executing inside container via K8s v5 WebSocket…";

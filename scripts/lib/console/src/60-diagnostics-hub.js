@@ -1128,7 +1128,7 @@ function _renderDeploymentErrorsBody(holder, res) {
         el("div", { class: "mono", style: "font-size:12px;word-break:break-word", text: s.signature }),
         el("details", { style: "margin-top:4px" },
           el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
-          el("pre", { class: "code-box", style: "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word", text: s.sampleLine || "" }),
+          codeBox(s.sampleLine || "", "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word"),
         ),
       ),
     ];
@@ -1220,7 +1220,7 @@ function _syncDeploymentLogsPodOptions(podFilter, podsScanned) {
 
 function openLiveDeploymentLogsModal(namespace, deployment) {
   const metaLine = el("div", { class: "card-sub", style: "margin-bottom:8px", text: "Merging logs across all pods…" });
-  const pre = el("pre", { class: "code-box", style: "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+  const pre = codeBox(t("loading"), "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
   let rawLogs = "";
   let stopAuto = () => {};
 

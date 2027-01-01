@@ -643,7 +643,7 @@ function _openPipelineJobsModal(p) {
       j.stage, cellMono(j.name, true), _pipelineStatusBadge(j.status), `${j.durationSeconds || 0}s`,
       pageActions(
         btnSm("Trace", async () => {
-          const tPre = el("pre", { class: "code-box", style: "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word", text: t("loading") });
+          const tPre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
           openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [btnSm("Copy", () => copyText(tPre.textContent || "", `${j.name} trace`)), btn(t("close"), closeModal)]);
           try {
             const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`);
@@ -934,7 +934,7 @@ async function _openDrReportModal() {
       kpiCard("Max RPO Age", `${bs.maxRpoAgeHours ?? 0}h`, `${bs.freshUnder26h || 0} fresh <=26h`),
       kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), "Tamper-evident audit pack"),
     ));
-    rSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
+    rSlot.appendChild(codeBox(cachedMd, "max-height:50vh;overflow:auto;font-size:11.5px"));
   } catch (e) {
     rSlot.textContent = "";
     rSlot.appendChild(renderActionableError(e));

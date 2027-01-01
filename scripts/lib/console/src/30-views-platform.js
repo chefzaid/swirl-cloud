@@ -527,7 +527,7 @@ function _renderS3PolicyAndWormCards(buckets) {
           lifecycle_rules: [{ id: "expire-old", prefix: "", expiration_days: Number(expireDaysIn.value) || 90, abort_incomplete_multipart_days: 7 }],
         });
         const txt = JSON.stringify({ policy: res.policy, lifecycle: res.lifecycle }, null, 2);
-        polOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy JSON", () => copyText(txt, "Bucket policy JSON")), el("pre", { class: "code-box", style: "margin-top:6px", text: txt })));
+        polOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy JSON", () => copyText(txt, "Bucket policy JSON")), codeBox(txt, "margin-top:6px")));
       } catch (e) { polOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     polOut,
@@ -547,7 +547,7 @@ function _renderS3PolicyAndWormCards(buckets) {
       try {
         const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, { bucket_name: wBktIn.value.trim(), retention_days: Number(wDaysIn.value), legal_archive: wLegalCb.checked });
         const txt = JSON.stringify(r, null, 2);
-        wOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), el("pre", { class: "code-box", style: "margin-top:6px", text: txt })));
+        wOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), codeBox(txt, "margin-top:6px")));
       } catch (e) { wOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     wOut,
@@ -629,7 +629,7 @@ function _renderS3PresignCard(buckets) {
           bucket_name: psBktIn.value.trim(), object_key: psKeyIn.value.trim(), method: psMethSel.value,
           expires_seconds: Number(psExpIn.value) || 900, access_key_id: psAkIn.value.trim(), secret_access_key: psSkIn.value,
         });
-        psOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy URL", () => copyText(r.url, "Presigned URL")), el("pre", { class: "code-box", style: "margin-top:6px", text: r.url })));
+        psOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy URL", () => copyText(r.url, "Presigned URL")), codeBox(r.url, "margin-top:6px")));
       } catch (e) { psOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     psOut,
@@ -654,7 +654,7 @@ function _renderTenantAlertsCard() {
             postgres_lag_seconds: Number(alPgIn.value), bucket_used_ratio: Number(alBktIn.value),
           },
         });
-        alOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy PrometheusRule YAML", () => copyText(r.yaml, "PrometheusRule YAML")), el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml })));
+        alOut.appendChild(el("div", { style: "margin-top:10px" }, btnSm("Copy PrometheusRule YAML", () => copyText(r.yaml, "PrometheusRule YAML")), codeBox(r.yaml, "margin-top:6px")));
       } catch (e) { alOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
     alOut,
@@ -906,7 +906,7 @@ function _renderExportReadinessCard(slot) {
       btnSm("Copy Export CLI", () => copyText(er.cliCommand || "", "Export CLI command")),
       btnSm("Copy Offline Verify CLI", () => copyText(er.verifyCommand || "", "Offline verify command")),
     ));
-    expSlot.appendChild(el("pre", { class: "code-box", style: "margin-bottom:10px", text: `${er.cliCommand}\n${er.verifyCommand}` }));
+    expSlot.appendChild(codeBox(`${er.cliCommand}\n${er.verifyCommand}`, "margin-bottom:10px"));
     expSlot.appendChild(buildTable(["Export Domain", "Status", "Live Cluster Evidence"], (er.domains || []).map((d) => [
       cellMono(d.domain, true), cellPill(d.ready ? "Ready" : "Offline", d.ready ? "ok" : "muted"), d.liveEvidence || "—",
     ])));
@@ -1076,7 +1076,7 @@ function _formatConfigMapDiffText(cm, key, val) {
 function _openLiveConfigMapModal(cm, onChanged) {
   const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
   const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
-  const diffPre = el("pre", { class: "code-box", style: "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px" });
+  const diffPre = codeBox("", "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px");
   const cmErr = el("div");
   const paintDiff = () => { diffPre.textContent = _formatConfigMapDiffText(cm, keySel.value, valIn.value); };
   keySel.addEventListener("input", paintDiff);
@@ -1671,7 +1671,7 @@ function _renderJmlLifecycleCard(slot) {
               const res = await apiRequest("POST", "/v1/live/jml/offboard", { email: target, confirm_email: confIn.value.trim() });
               closeModal();
               jmlOut.textContent = "";
-              jmlOut.appendChild(el("pre", { class: "code-box", style: "margin-top:10px", text: JSON.stringify(res, null, 2) }));
+              jmlOut.appendChild(codeBox(JSON.stringify(res, null, 2), "margin-top:10px"));
               toast(`Offboarded ${target} in live Keycloak`, "warn");
             } catch (e) { toast(e.message, "err"); }
           }, "btn btn-danger"),
@@ -1946,7 +1946,7 @@ function _openDevApiTryGetModal(pathTemplate) {
     paramRow.appendChild(el("label", { style: "display:flex;flex-direction:column;font-size:11px;gap:2px" }, pn, inp));
   }
   const metaBar = el("div", { class: "card-sub mono", style: "margin-bottom:6px", text: "Ready" });
-  const resSlot = el("pre", { class: "code-box", style: "max-height:55vh;overflow:auto", text: paramNames.length ? "Fill path parameter(s) above and click Run GET." : "Executing live GET…" });
+  const resSlot = codeBox(paramNames.length ? "Fill path parameter(s) above and click Run GET." : "Executing live GET…", "max-height:55vh;overflow:auto");
   async function execGet() {
     let resolved = pathTemplate;
     for (const pn of paramNames) {

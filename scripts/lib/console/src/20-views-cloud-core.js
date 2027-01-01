@@ -199,7 +199,7 @@ async function _openOverviewHandoverModal() {
       kpiCard("Fleet Rollouts", `${smH.rolloutsReadyPct ?? 100}%`, `${smH.stalledRollouts || 0} stalled`),
       kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`),
     ));
-    hSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
+    hSlot.appendChild(codeBox(cachedMd, "max-height:50vh;overflow:auto;font-size:11.5px"));
   } catch (e) {
     hSlot.textContent = "";
     hSlot.appendChild(renderActionableError(e));
@@ -627,7 +627,7 @@ function _buildCreateVmControls(row2) {
           const yamlTxt = res.yaml || "";
           openModal("CDI Golden VM Image Manifests (swirl-vm-images)", el("div", null,
             el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.` }),
-            el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: yamlTxt }),
+            codeBox(yamlTxt, "max-height:360px;overflow:auto"),
           ), [
             btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
             btnSm("Download .yaml", () => downloadFile("swirl-vm-images-cdi.yaml", yamlTxt, "text/yaml")),
@@ -725,8 +725,8 @@ function _buildCreateKindControls(kind) {
 function _renderCreateImpactBox(nameIn, regSel, deltaEur) {
   const usedEur = Number((state.quota && state.quota.used && state.quota.used.monthly_eur) || 0);
   const ceilEur = Number((state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur) || 0);
-  const cliPre = el("pre", { class: "code-box" });
-  const tofuPre = el("pre", { class: "code-box", style: "margin-top:6px" });
+  const cliPre = codeBox();
+  const tofuPre = codeBox("", "margin-top:6px");
   function updateCli() {
     const nm = nameIn.value.trim() || `app-${state.createKind}-01`;
     const tfId = nm.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_|_$/g, "") || "res";
@@ -1787,7 +1787,7 @@ async function _openRightsizingYamlPatchesModal() {
       kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
       kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
     ));
-    holder.appendChild(el("pre", { class: "code-box", style: "max-height:52vh;overflow:auto;font-size:11.5px", text: cachedY || "# All containers are already right-sized!" }));
+    holder.appendChild(codeBox(cachedY || "# All containers are already right-sized!", "max-height:52vh;overflow:auto;font-size:11.5px"));
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(callout(e.message || "Failed to generate patches", "err"));

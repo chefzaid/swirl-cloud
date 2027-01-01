@@ -808,8 +808,10 @@ function optEl(value, text) {
   return el("option", { value: String(value), text: String(text ?? value) });
 }
 
-function codeBox(text) {
-  return el("pre", { class: "code-box", text: String(text ?? "") });
+function codeBox(text = "", style = "") {
+  const attrs = { class: "code-box", text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("pre", attrs);
 }
 
 function kpiCard(label, value, meta) {
