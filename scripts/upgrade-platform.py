@@ -190,9 +190,35 @@ def verify_release_bundle(
     }
 
 
+def _parse_top_nodes_max_mem_pct(top_res) -> float:
+    if top_res.returncode != 0:
+        return 100.0
+    pcts = []
+    for line in top_res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[4].endswith("%"):
+            try:
+                pcts.append(float(parts[4].rstrip("%")))
+            except ValueError:
+                continue
+    return max(pcts) if pcts else 100.0
+
+
+def _read_backup_age_hours(backup_metrics_path: Path) -> float:
+    if backup_metrics_path.is_symlink() or not backup_metrics_path.is_file():
+        return 9999.0
+    m = re.search(
+        r'^swirl_cloud_systemd_unit_last_success_timestamp_seconds\{[^}]*\}\s+([0-9.eE+-]+)$',
+        backup_metrics_path.read_text(encoding="utf-8", errors="replace"),
+        re.M,
+    )
+    if not m:
+        return 9999.0
+    return round(max(0.0, (time.time() - float(m.group(1))) / 3600.0), 2)
+
+
 def collect_live_preflight(*, backup_metrics_path: Path = BACKUP_METRICS, runner=subprocess.run) -> dict:
     """Collect live upgrade preflight measurements read-only from the running cluster."""
-    # 1. Check all nodes Ready and root Argo CD Application Synced/Healthy
     nodes_res = runner(
         ["kubectl", "--request-timeout=20s", "get", "nodes", "-o", "json"],
         capture_output=True, text=True, timeout=60,
@@ -222,34 +248,12 @@ def collect_live_preflight(*, backup_metrics_path: Path = BACKUP_METRICS, runner
         st = json.loads(app_res.stdout).get("status", {})
         app_ok = st.get("sync", {}).get("status") == "Synced" and st.get("health", {}).get("status") == "Healthy"
 
-    # 2. Backup age from node-exporter textfile collector
-    backup_age_hours = 9999.0
-    if not backup_metrics_path.is_symlink() and backup_metrics_path.is_file():
-        m = re.search(
-            r'^swirl_cloud_systemd_unit_last_success_timestamp_seconds\{[^}]*\}\s+([0-9.eE+-]+)$',
-            backup_metrics_path.read_text(encoding="utf-8", errors="replace"),
-            re.M,
-        )
-        if m:
-            backup_age_hours = round(max(0.0, (time.time() - float(m.group(1))) / 3600.0), 2)
-
-    # 3. Max node memory utilization from kubectl top nodes
-    max_mem_pct = 100.0
+    backup_age_hours = _read_backup_age_hours(backup_metrics_path)
     top_res = runner(
         ["kubectl", "--request-timeout=20s", "top", "nodes", "--no-headers"],
         capture_output=True, text=True, timeout=60,
     )
-    if top_res.returncode == 0:
-        pcts = []
-        for line in top_res.stdout.splitlines():
-            parts = line.split()
-            if len(parts) >= 5 and parts[4].endswith("%"):
-                try:
-                    pcts.append(float(parts[4].rstrip("%")))
-                except ValueError:
-                    continue
-        if pcts:
-            max_mem_pct = max(pcts)
+    max_mem_pct = _parse_top_nodes_max_mem_pct(top_res)
 
     return {
         "status_ok": nodes_ok and app_ok,

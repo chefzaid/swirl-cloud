@@ -168,6 +168,30 @@ def _check_postgres_invariants(docs: list[dict]) -> list[str]:
     return failures
 
 
+def _check_network_invariants(docs: list[dict]) -> list[str]:
+    subnet = next((d for d in docs if d["kind"] == "Subnet"), None)
+    if not subnet or not subnet["spec"].get("private"):
+        return ["network: Kube-OVN Subnet must set spec.private=True"]
+    return []
+
+
+def _check_public_ip_invariants(docs: list[dict]) -> list[str]:
+    eip = next((d for d in docs if d["kind"] == "OvnEip"), None)
+    ann = (eip or {}).get("metadata", {}).get("annotations", {})
+    if ann.get("swirl-cloud.io/block-smtp-port-25") != "true":
+        return ["public_ip: OvnEip must block outbound SMTP port 25 by default"]
+    return []
+
+
+_KIND_INVARIANT_CHECKS = {
+    "network": _check_network_invariants,
+    "vm": _check_vm_invariants,
+    "postgres": _check_postgres_invariants,
+    "valkey": _check_valkey_invariants,
+    "public_ip": _check_public_ip_invariants,
+}
+
+
 def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
     failures: list[str] = []
     for doc in docs:
@@ -177,23 +201,9 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
         for req_label in ("swirl-cloud.io/org", "swirl-cloud.io/project", "swirl-cloud.io/resource-id"):
             if not labels.get(req_label):
                 failures.append(f"{kind}/{doc.get('kind')}: missing {req_label} label")
-
-    if kind == "network":
-        subnet = next((d for d in docs if d["kind"] == "Subnet"), None)
-        if not subnet or not subnet["spec"].get("private"):
-            failures.append("network: Kube-OVN Subnet must set spec.private=True")
-    elif kind == "vm":
-        failures.extend(_check_vm_invariants(docs))
-    elif kind == "postgres":
-        failures.extend(_check_postgres_invariants(docs))
-    elif kind == "valkey":
-        failures.extend(_check_valkey_invariants(docs))
-    elif kind == "public_ip":
-        eip = next((d for d in docs if d["kind"] == "OvnEip"), None)
-        ann = (eip or {}).get("metadata", {}).get("annotations", {})
-        if ann.get("swirl-cloud.io/block-smtp-port-25") != "true":
-            failures.append("public_ip: OvnEip must block outbound SMTP port 25 by default")
-
+    checker = _KIND_INVARIANT_CHECKS.get(kind)
+    if checker is not None:
+        failures.extend(checker(docs))
     return failures
 
 
