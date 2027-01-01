@@ -104,15 +104,7 @@ spec:
             - name: data
               mountPath: /var/lib/clickhouse
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.clickhouse.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.clickhouse.storageSize | default "20Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.clickhouse.storageClassName | default "longhorn") "size" (.Values.clickhouse.storageSize | default "20Gi")) | nindent 4 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -122,15 +122,7 @@ spec:
           emptyDir:
             sizeLimit: 64Mi
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.securityAwareness.gophish.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.securityAwareness.gophish.storageSize | default "2Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.securityAwareness.gophish.storageClassName | default "longhorn") "size" (.Values.securityAwareness.gophish.storageSize | default "2Gi")) | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "gophish-admin" "namespace" "infra" "app" "gophish" "host" $host "tlsSecret" $tlsSecret "port" 3333 "middlewares" "infra-platform-access-gophish@kubernetescrd") }}
 ---

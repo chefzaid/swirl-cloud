@@ -125,15 +125,7 @@ spec:
           emptyDir:
             sizeLimit: 128Mi
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ $storageClass }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ $dataSize }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" $storageClass "size" $dataSize) | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "seaweedfs-s3" "namespace" "infra" "app" "seaweedfs" "host" $host "tlsSecret" $tlsSecret "port" 8333 "disableProbes" true) }}
 ---

@@ -106,15 +106,7 @@ spec:
             - name: data
               mountPath: /qdrant/storage
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.qdrant.storageClassName | default "longhorn" | quote }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.qdrant.storageSize | default "10Gi" | quote }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.qdrant.storageClassName | default "longhorn" | quote) "size" (.Values.qdrant.storageSize | default "10Gi" | quote)) | nindent 4 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

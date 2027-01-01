@@ -110,15 +110,7 @@ spec:
             - name: html
               mountPath: /var/www/html
   volumeClaimTemplates:
-    - metadata:
-        name: html
-      spec:
-        storageClassName: {{ .Values.files.nextcloud.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.files.nextcloud.storageSize | default "10Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "html" "storageClass" (.Values.files.nextcloud.storageClassName | default "longhorn") "size" (.Values.files.nextcloud.storageSize | default "10Gi")) | nindent 4 }}
 ---
 apiVersion: batch/v1
 kind: CronJob

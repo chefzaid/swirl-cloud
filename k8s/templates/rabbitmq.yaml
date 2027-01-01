@@ -114,15 +114,7 @@ spec:
             - name: data
               mountPath: /var/lib/rabbitmq
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.rabbitmq.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.rabbitmq.storageSize | default "5Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.rabbitmq.storageClassName | default "longhorn") "size" (.Values.rabbitmq.storageSize | default "5Gi")) | nindent 4 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

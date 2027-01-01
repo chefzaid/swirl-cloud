@@ -235,3 +235,17 @@ livenessProbe:
   periodSeconds: {{ $lPeriod }}
   timeoutSeconds: {{ $timeout }}
 {{- end -}}
+
+{{- /* Standard ReadWriteOnce StatefulSet volumeClaimTemplate item.
+Pass `(dict "name" "data" "storageClass" $sc "size" $sz)`. */ -}}
+{{- define "swirl-cloud.rwo-claim-template" -}}
+- metadata:
+    name: {{ .name }}
+  spec:
+    storageClassName: {{ .storageClass }}
+    accessModes:
+      - ReadWriteOnce
+    resources:
+      requests:
+        storage: {{ .size }}
+{{- end -}}

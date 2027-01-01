@@ -99,15 +99,7 @@ spec:
           emptyDir:
             sizeLimit: 128Mi
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.grist.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.grist.storageSize | default "5Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.grist.storageClassName | default "longhorn") "size" (.Values.grist.storageSize | default "5Gi")) | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "grist" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8484) }}
 ---

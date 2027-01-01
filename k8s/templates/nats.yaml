@@ -90,15 +90,7 @@ spec:
             - name: data
               mountPath: /data
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.nats.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.nats.storageSize | default "5Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.nats.storageClassName | default "longhorn") "size" (.Values.nats.storageSize | default "5Gi")) | nindent 4 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

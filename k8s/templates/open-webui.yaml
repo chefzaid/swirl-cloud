@@ -114,15 +114,7 @@ spec:
             - name: data
               mountPath: /app/backend/data
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.aiAssistant.openWebUI.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.aiAssistant.openWebUI.storageSize | default "5Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.aiAssistant.openWebUI.storageClassName | default "longhorn") "size" (.Values.aiAssistant.openWebUI.storageSize | default "5Gi")) | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "open-webui" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8080) }}
 ---

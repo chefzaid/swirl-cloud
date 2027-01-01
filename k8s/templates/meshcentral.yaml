@@ -140,15 +140,7 @@ spec:
           configMap:
             name: meshcentral-config
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.remoteAssistance.meshcentral.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.remoteAssistance.meshcentral.storageSize | default "5Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.remoteAssistance.meshcentral.storageClassName | default "longhorn") "size" (.Values.remoteAssistance.meshcentral.storageSize | default "5Gi")) | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "meshcentral" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 4430) }}
 ---

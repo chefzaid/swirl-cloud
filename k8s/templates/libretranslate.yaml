@@ -70,15 +70,7 @@ spec:
           emptyDir:
             sizeLimit: 128Mi
   volumeClaimTemplates:
-    - metadata:
-        name: models
-      spec:
-        storageClassName: {{ .Values.translation.libretranslate.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.translation.libretranslate.storageSize | default "5Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "models" "storageClass" (.Values.translation.libretranslate.storageClassName | default "longhorn") "size" (.Values.translation.libretranslate.storageSize | default "5Gi")) | nindent 4 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

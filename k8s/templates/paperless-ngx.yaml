@@ -112,24 +112,8 @@ spec:
           emptyDir:
             sizeLimit: 512Mi
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.paperless.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: 5Gi
-    - metadata:
-        name: media
-      spec:
-        storageClassName: {{ .Values.paperless.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.paperless.storageSize | default "20Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.paperless.storageClassName | default "longhorn") "size" "5Gi") | nindent 4 }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "media" "storageClass" (.Values.paperless.storageClassName | default "longhorn") "size" (.Values.paperless.storageSize | default "20Gi")) | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "paperless-ngx" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8000) }}
 ---

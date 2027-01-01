@@ -90,15 +90,7 @@ spec:
           emptyDir:
             sizeLimit: 128Mi
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.internalTools.nocodb.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.internalTools.nocodb.storageSize | default "5Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.internalTools.nocodb.storageClassName | default "longhorn") "size" (.Values.internalTools.nocodb.storageSize | default "5Gi")) | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "nocodb" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8080 "middlewares" "infra-platform-access-nocodb@kubernetescrd") }}
 ---

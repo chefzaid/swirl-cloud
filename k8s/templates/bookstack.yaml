@@ -109,24 +109,8 @@ spec:
             - name: storage
               mountPath: /var/www/bookstack/storage/uploads
   volumeClaimTemplates:
-    - metadata:
-        name: uploads
-      spec:
-        storageClassName: {{ .Values.bookstack.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.bookstack.storageSize | default "5Gi" }}
-    - metadata:
-        name: storage
-      spec:
-        storageClassName: {{ .Values.bookstack.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: 2Gi
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "uploads" "storageClass" (.Values.bookstack.storageClassName | default "longhorn") "size" (.Values.bookstack.storageSize | default "5Gi")) | nindent 4 }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "storage" "storageClass" (.Values.bookstack.storageClassName | default "longhorn") "size" "2Gi") | nindent 4 }}
 ---
 {{ include "swirl-cloud.traefik-ingress" (dict "name" "bookstack" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8080) }}
 ---

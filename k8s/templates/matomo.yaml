@@ -113,15 +113,7 @@ spec:
           configMap:
             name: matomo-cnil-config
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.matomo.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.matomo.storageSize | default "10Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.matomo.storageClassName | default "longhorn") "size" (.Values.matomo.storageSize | default "10Gi")) | nindent 4 }}
 ---
 apiVersion: batch/v1
 kind: CronJob

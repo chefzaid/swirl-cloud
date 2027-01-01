@@ -60,15 +60,7 @@ spec:
             - name: data
               mountPath: /victoria-logs-data
   volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        storageClassName: {{ .Values.victoriaLogs.storageClassName | default "longhorn" }}
-        accessModes:
-          - ReadWriteOnce
-        resources:
-          requests:
-            storage: {{ .Values.victoriaLogs.storageSize | default "10Gi" }}
+    {{- include "swirl-cloud.rwo-claim-template" (dict "name" "data" "storageClass" (.Values.victoriaLogs.storageClassName | default "longhorn") "size" (.Values.victoriaLogs.storageSize | default "10Gi")) | nindent 4 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
