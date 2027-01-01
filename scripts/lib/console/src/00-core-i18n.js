@@ -440,34 +440,31 @@ function renderActionableError(err, contextPayload) {
   return box;
 }
 
+function _tableCellText(c) {
+  return (c instanceof Node ? (c.textContent || "") : String(c ?? "")).trim();
+}
+
+function _compareTableRows(a, b, sortCol, sortDir) {
+  const ta = _tableCellText(Array.isArray(a) ? a[sortCol] : a.cells[sortCol]);
+  const tb = _tableCellText(Array.isArray(b) ? b[sortCol] : b.cells[sortCol]);
+  const na = parseFloat(ta.replace(/[^0-9.-]/g, ""));
+  const nb = parseFloat(tb.replace(/[^0-9.-]/g, ""));
+  if (!Number.isNaN(na) && !Number.isNaN(nb) && /^[-+]?[0-9]/.test(ta) && /^[-+]?[0-9]/.test(tb)) {
+    return (na - nb) * sortDir;
+  }
+  return ta.localeCompare(tb) * sortDir;
+}
+
 function buildTable(headers, rows, { onRowClick } = {}) {
   const wrap = el("div", { class: "table-wrap" });
   let sortCol = -1;
   let sortDir = 1;
   const rawRows = rows.slice();
 
-  const cellText = (c) => {
-    if (c instanceof Node) return (c.textContent || "").trim();
-    return String(c ?? "").trim();
-  };
-
   const renderInner = () => {
     wrap.textContent = "";
     const ordered = rawRows.slice();
-    if (sortCol >= 0) {
-      ordered.sort((a, b) => {
-        const ca = Array.isArray(a) ? a[sortCol] : a.cells[sortCol];
-        const cb = Array.isArray(b) ? b[sortCol] : b.cells[sortCol];
-        const ta = cellText(ca);
-        const tb = cellText(cb);
-        const na = parseFloat(ta.replace(/[^0-9.-]/g, ""));
-        const nb = parseFloat(tb.replace(/[^0-9.-]/g, ""));
-        if (!Number.isNaN(na) && !Number.isNaN(nb) && /^[-+]?[0-9]/.test(ta) && /^[-+]?[0-9]/.test(tb)) {
-          return (na - nb) * sortDir;
-        }
-        return ta.localeCompare(tb) * sortDir;
-      });
-    }
+    if (sortCol >= 0) ordered.sort((a, b) => _compareTableRows(a, b, sortCol, sortDir));
     const thead = el("thead", null, el("tr", null, headers.map((h, idx) => {
       if (h instanceof Node) return el("th", null, h);
       const isSortable = h && h !== "Actions" && h !== "Action" && h !== "";
