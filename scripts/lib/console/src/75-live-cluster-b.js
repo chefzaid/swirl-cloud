@@ -117,7 +117,7 @@ function _renderCvesHardeningCard(slot, hard) {
   const hs = hard.summary || {};
   const hlist = hard.workloads || [];
   const hNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
-  const hGapsOnly = el("input", { type: "checkbox", checked: true });
+  const hGapsOnly = checkInput(true);
   const hSlot = el("div");
   function paintHardening() {
     const nf = hNsSel.value;
@@ -151,7 +151,7 @@ function _renderCvesHygieneCard(slot, hygRes) {
   if (!hygRes || !hygRes.available) return;
   const ys = hygRes.summary || {};
   const ylist = hygRes.workloads || [];
-  const yIssuesOnly = el("input", { type: "checkbox", checked: true });
+  const yIssuesOnly = checkInput(true);
   const ySlot = el("div");
   function paintHygiene() {
     const rows = ylist.filter((w) => !yIssuesOnly.checked || w.issueCount > 0);
@@ -530,7 +530,7 @@ function _renderPipelinesRegistryCard(slot, regRes) {
   if (!regRes || !regRes.available) return;
   const repos = regRes.repositories || [];
   const gc = regRes.onlineGc || {};
-  const hideCache = el("input", { type: "checkbox", checked: true });
+  const hideCache = checkInput(true);
   const regSlot = el("div");
   function paintRepos() {
     const rows = repos.filter((r) => !hideCache.checked || !r.isCache);
@@ -1206,7 +1206,7 @@ async function _openLiveDrainReadinessModal() {
       st.detail || "—",
     ])));
     if ((dr.pdbBlockers || []).length) {
-      holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `PodDisruptionBudget Blockers (${dr.pdbBlockers.length})` }));
+      holder.appendChild(subHeading(`PodDisruptionBudget Blockers (${dr.pdbBlockers.length})`, "margin:12px 0 6px"));
       holder.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired", "Allowed"], dr.pdbBlockers.map((p) => [
         cellMono(p.namespace), cellMono(p.name, true), `${p.currentHealthy} / ${p.desiredHealthy}`,
         cellPill(p.disruptionsAllowed, "warn", true),

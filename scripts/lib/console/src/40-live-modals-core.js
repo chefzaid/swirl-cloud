@@ -11,7 +11,7 @@ function _createPodLogsControls(pod, handlers) {
     }),
   );
   const filterIn = el("input", { type: "search", placeholder: "Filter log lines…", style: "max-width:200px" });
-  const prevCb = el("input", { type: "checkbox", checked: false });
+  const prevCb = checkInput(false);
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" });
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
     contSel,
@@ -128,7 +128,7 @@ function _renderPodDetailMetricsSection(bodySlot, pod) {
     winBar.appendChild(winBtn);
   }
   bodySlot.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px" },
-    el("h4", { style: "margin:0", text: "Live Resource Telemetry (Prometheus)" }),
+    subHeading("Live Resource Telemetry (Prometheus)", "margin:0"),
     winBar,
   ));
   bodySlot.appendChild(metricsGrid);
@@ -150,7 +150,7 @@ function openLivePodDetailModal(pod) {
       kpiCard("Containers", String((d.containers || []).length), `${(d.volumes || []).length} volumes · ${(d.events || []).length} events`),
     ));
     _renderPodDetailMetricsSection(bodySlot, pod);
-    bodySlot.appendChild(el("h4", { style: "margin:8px 0 6px", text: "Containers & Hardening Posture" }));
+    bodySlot.appendChild(subHeading("Containers & Hardening Posture", "margin:8px 0 6px"));
     bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map((c) => [
       el("div", null, cellStrong(c.name), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
       el("div", null, el("div", { text: c.state }), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
@@ -162,10 +162,10 @@ function openLivePodDetailModal(pod) {
       ),
     ])));
     if ((d.volumes || []).length) {
-      bodySlot.appendChild(el("h4", { style: "margin:12px 0 6px", text: "Volumes (Metadata Only)" }));
+      bodySlot.appendChild(subHeading("Volumes (Metadata Only)", "margin:12px 0 6px"));
       bodySlot.appendChild(buildTable(["Name", "Type", "Reference"], d.volumes.map((v) => [cellMono(v.name), v.kind, cellMono(v.ref || "—")])));
     }
-    bodySlot.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Pod Events (${(d.events || []).length})` }));
+    bodySlot.appendChild(subHeading(`Pod Events (${(d.events || []).length})`, "margin:12px 0 6px"));
     bodySlot.appendChild((d.events || []).length
       ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [
           cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"),
@@ -180,8 +180,8 @@ function _openIamInviteModal(cachedGroups, onDone) {
   const eIn = el("input", { type: "email", placeholder: "jane.doe@example.eu" });
   const fnIn = textInput("Jane");
   const lnIn = textInput("Doe");
-  const totpCb = el("input", { type: "checkbox", checked: "checked" });
-  const mailCb = el("input", { type: "checkbox", checked: "checked" });
+  const totpCb = checkInput(true);
+  const mailCb = checkInput(true);
   const gChecks = cachedGroups.map((g) => {
     const cb = el("input", { type: "checkbox", value: g.id });
     return { cb, row: checkRow(cb, `${g.name} (${g.memberCount})`) };

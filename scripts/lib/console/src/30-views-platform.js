@@ -346,9 +346,9 @@ function _buildFirewallFormFields() {
     nameIn: textInput("", "web-ingress-sg"),
     targetTypeSel: el("select", null, optEl("network", "Private VPC (network)"), optEl("vm", "Single Virtual Machine (vm)"), optEl("tag", "Label Tag (key=value)")),
     targetValIn: textInput("Resource ID or env=prod", (vpcs[0] && vpcs[0].id) || (vms[0] && vms[0].id) || "vpc-core"),
-    allowWorldCb: el("input", { type: "checkbox" }),
+    allowWorldCb: checkInput(),
     justIn: textInput("Required if 0.0.0.0/0 targets SSH/DB ports (22, 5432, 3389, 6443)"),
-    allowSmtpCb: el("input", { type: "checkbox" }),
+    allowSmtpCb: checkInput(),
   };
 }
 
@@ -488,7 +488,7 @@ function _renderS3KeysCard(buckets, keys) {
 function _renderS3PolicyAndWormCards(buckets) {
   const defaultBucket = (buckets[0] && buckets[0].name) || `${state.project}-assets`;
   const polBucketIn = textInput("", defaultBucket);
-  const pubReadCb = el("input", { type: "checkbox" });
+  const pubReadCb = checkInput();
   const expireDaysIn = el("input", { type: "number", value: "90" });
   const polOut = el("div");
   const policyCard = cardBox(
@@ -512,7 +512,7 @@ function _renderS3PolicyAndWormCards(buckets) {
 
   const wBktIn = textInput("", `${state.org}-worm-backups`);
   const wDaysIn = el("input", { type: "number", value: "35", min: "30" });
-  const wLegalCb = el("input", { type: "checkbox" });
+  const wLegalCb = checkInput();
   wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
   const wOut = el("div");
   const wormCard = cardBox(
@@ -1208,7 +1208,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
   const appIn = textInput("app name (for application scope)", appVal);
   const keyIn = textInput("UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)");
   const valIn = textInput("Value (auto-masked if secret)");
-  const secCb = el("input", { type: "checkbox" });
+  const secCb = checkInput();
   const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
   slot.appendChild(cardBox(
     cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
@@ -1529,7 +1529,7 @@ function _renderAuditorBundleCard(slot, orgBase) {
 
 function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
   if (!qas.length) return;
-  audTokSlot.appendChild(el("h4", { style: "margin:14px 0 8px", text: `Auditor Q&A Thread (${qas.length})` }));
+  audTokSlot.appendChild(subHeading(`Auditor Q&A Thread (${qas.length})`, "margin:14px 0 8px"));
   audTokSlot.appendChild(buildTable(["Asked By", "Question", "Answer", "Action"], qas.map((q) => [
     q.asked_by, q.question, q.answer ? el("span", { text: `${q.answer} (${q.answered_by})` }) : cellPill("Awaiting Answer", "warn"),
     btnSm(q.answer ? "Edit Answer" : "Answer", () => {
@@ -1798,7 +1798,7 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
   const ipIn = textInput("Optional CIDRs (comma-separated)", "198.51.100.0/24");
   const avgIn = el("input", { type: "number", value: "100" });
   const burstIn = el("input", { type: "number", value: "200" });
-  const staffCb = el("input", { type: "checkbox" });
+  const staffCb = checkInput();
   const liveSlot = el("div");
   const isLive = Boolean(state.me && state.me.live_k8s);
   const loadManagedMiddlewares = () => { if (isLive) _loadManagedTraefikMiddlewares(nsSel, liveSlot); };
@@ -1883,7 +1883,7 @@ function _renderDevTabExec(container, errSlot, outSlot) {
   const actSel = el("select", null, ...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
   const envSel = el("select", null, ...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
   const tgtIn = textInput("", `${state.project}-web`);
-  const [dbCb, persCb] = [el("input", { type: "checkbox" }), el("input", { type: "checkbox" })];
+  const [dbCb, persCb] = [checkInput(), checkInput()];
   let lastJitGrant = null;
   container.appendChild(_buildDevJitGrantCard((grant) => { lastJitGrant = grant; }));
   container.appendChild(cardBox(

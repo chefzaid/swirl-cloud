@@ -962,7 +962,7 @@ function _renderRoutingNetworkTelemetrySection(slot) {
     netTelCard.style.display = "";
     netTelCard.appendChild(cardHeader("Live Bare-Metal Network Interfaces, TCP Sockets & Namespace Pod Bandwidth", `Host NICs: RX ${ns.totalRxMbps ?? 0} Mbps · TX ${ns.totalTxMbps ?? 0} Mbps · TCP Established: ${ns.tcpEstablished || 0} (TIME_WAIT: ${ns.tcpTimeWait || 0}) · Drops (1h): ${ns.totalDrops1h || 0}`, btnSm("Export CSV", () => downloadCsv("swirl-network-bandwidth.csv", ["Namespace", "RxKiBs", "TxKiBs", "TotalKiBs"], nss.map((x) => [x.namespace, x.rxKiBs, x.txKiBs, x.totalKiBs])))));
     netTelCard.appendChild(grid2(el("div", null,
-        el("h4", { style: "margin:0 0 6px", text: "Host Physical NICs (5m avg)" }),
+        subHeading("Host Physical NICs (5m avg)"),
         buildTable(["Interface", "RX Mbps", "TX Mbps", "Drops (1h)"], ifs.map((i) => [
           cellMono(i.device, true),
           `${i.rxMbps}`,
@@ -971,7 +971,7 @@ function _renderRoutingNetworkTelemetrySection(slot) {
         ])),
       ),
       el("div", null,
-        el("h4", { style: "margin:0 0 6px", text: "Pod Bandwidth by Namespace (5m avg)" }),
+        subHeading("Pod Bandwidth by Namespace (5m avg)"),
         buildTable(["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s"], nss.slice(0, 10).map((n) => [
           cellMono(n.namespace, true),
           String(n.rxKiBs),
@@ -1055,7 +1055,7 @@ async function _openNetpolPodCoverageModal() {
       cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true), String(n.policies),
     ])));
     if ((npa.unprotectedPods || []).length) {
-      holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Unprotected Running Pods (${npa.unprotectedPods.length})` }));
+      holder.appendChild(subHeading(`Unprotected Running Pods (${npa.unprotectedPods.length})`, "margin:12px 0 6px"));
       holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [cellMono(p.namespace), cellMono(p.pod, true), cellMonoSm(p.labels || "—")])));
     }
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit NetworkPolicies", "err")); }
@@ -1105,7 +1105,7 @@ async function _openServiceMeshAuditModal() {
       kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
     ));
     if ((sa.deadIngressBackends || []).length) {
-      holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--err)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
+      holder.appendChild(subHeading(`Dead Ingress Backends (${sa.deadIngressBackends.length})`, "margin:8px 0 6px;color:var(--err)"));
       holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
         cellMono(d.namespace),
         cellMono(`${d.host}${d.path}`),
@@ -1116,7 +1116,7 @@ async function _openServiceMeshAuditModal() {
       holder.appendChild(callout("Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods.", "ok", "margin-bottom:10px"));
     }
     if ((sa.exposedServices || []).length) {
-      holder.appendChild(el("h4", { style: "margin:10px 0 6px", text: `Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})` }));
+      holder.appendChild(subHeading(`Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})`, "margin:10px 0 6px"));
       holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
         cellMono(s.namespace),
         cellMono(s.name, true),
@@ -1404,7 +1404,7 @@ function _renderRoutingServicesCard(slot, svcRes) {
     optEl("", "All namespaces"),
     ...sNsSet.map((n) => optEl(n, n)),
   );
-  const sUnhealthy = el("input", { type: "checkbox", checked: false });
+  const sUnhealthy = checkInput(false);
   const sSlot = el("div");
   function paintSvcs() {
     const nf = sNsSel.value;

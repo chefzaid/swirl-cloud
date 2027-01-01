@@ -1618,7 +1618,7 @@ function openRebuildModal(res) {
 }
 
 function openVmRebootModal(res) {
-  const forceCb = el("input", { type: "checkbox" });
+  const forceCb = checkInput();
   const errSlot = el("div");
   openModal(`Reboot Virtual Machine — ${res.name}`, el("div", null,
     errSlot,
@@ -1713,7 +1713,7 @@ function openPgUpgradeModal(res) {
     optEl("18", "PostgreSQL 18 (latest)"),
   );
   if (curVer === "17") verSel.value = "18";
-  const dryCb = el("input", { type: "checkbox", checked: true });
+  const dryCb = checkInput(true);
   const outSlot = el("div");
   openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, el("div", null,
     formRow(formField("Target Major Version", verSel)),

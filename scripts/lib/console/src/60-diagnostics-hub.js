@@ -1132,7 +1132,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
       return o;
     }),
   );
-  const prevCb = el("input", { type: "checkbox", checked: false });
+  const prevCb = checkInput(false);
   const holder = cardSub(`Scanning multi-pod logs for ${namespace}/${deployment}…`);
   let cachedRes = null;
 
@@ -1176,7 +1176,7 @@ function _createDeploymentLogsControls(handlers) {
   );
   const podFilter = el("select", { style: "max-width:210px" }, optEl("", "All pods (merged)"));
   const filterIn = el("input", { type: "search", placeholder: "Filter merged logs…", style: "max-width:200px" });
-  const prevCb = el("input", { type: "checkbox", checked: false });
+  const prevCb = checkInput(false);
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
     podFilter,
@@ -1615,7 +1615,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
   const sm = d.summary || {};
   const resources = d.resources || [];
   const conditions = d.conditions || [];
-  const onlyIssues = el("input", { type: "checkbox", checked: (sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0 });
+  const onlyIssues = checkInput((sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0);
   const qIn = el("input", { type: "search", placeholder: "Filter Kind / Namespace / Name…", style: "max-width:240px" });
   const tblSlot = el("div", { style: "max-height:360px;overflow:auto;margin-top:8px" });
   function paintRes() {

@@ -136,7 +136,7 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
       ]))) : null,
       esList.length ? el("div", null,
         el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px" },
-          el("h4", { style: "margin:0", text: `Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)` }),
+          subHeading(`Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)`, "margin:0"),
           btnSm("Export CSV", () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"]))),
         ),
         buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
@@ -926,7 +926,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
   const verSel = el("select");
   const portIn = el("input", { type: "number", value: "8080" });
   const healthIn = textInput("", "/healthz");
-  const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, el("input", { type: "checkbox", checked: a === "postgres" || a === "keycloak-sso" })]));
+  const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, checkInput(a === "postgres" || a === "keycloak-sso")]));
   function syncRuntimeVersions() {
     const rt = runtimes[rtSel.value] || {};
     verSel.textContent = "";

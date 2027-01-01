@@ -607,7 +607,7 @@ function _buildCreateVmControls(row2) {
     optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
     ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
   );
-  const sevSnpCb = el("input", { type: "checkbox" });
+  const sevSnpCb = checkInput();
   const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
   row2.appendChild(formField("Verified OS Image", imgSel));
   row2.appendChild(formField("Attach to Private VPC", vpcSel));
@@ -648,8 +648,8 @@ function _buildCreatePostgresControls(row2) {
   const pgVerSel = el("select", null, optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
   const pgMaintSel = el("select", null, optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
   const pitrIn = textInput("s3://backups/my-db (enables minute-level WAL PITR)");
-  const pgPoolCb = el("input", { type: "checkbox", checked: true });
-  const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, el("input", { type: "checkbox", checked: ext === "pg_stat_statements" })]));
+  const pgPoolCb = checkInput(true);
+  const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, checkInput(ext === "pg_stat_statements")]));
   row2.appendChild(formField("PostgreSQL Version", pgVerSel));
   row2.appendChild(formField("Maintenance Window", pgMaintSel));
   row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
@@ -687,8 +687,8 @@ function _buildCreateKindControls(kind) {
     const lbModeSel = el("select", null, optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
     if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
     const lbHostIn = textInput("app.example.eu (for L7 HTTPS TLS)");
-    const lbStickyCb = el("input", { type: "checkbox" });
-    const lbDualCb = el("input", { type: "checkbox", checked: true });
+    const lbStickyCb = checkInput();
+    const lbDualCb = checkInput(true);
     row2.appendChild(formField("Load Balancer Mode", lbModeSel));
     row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
     extra = el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
@@ -1260,14 +1260,14 @@ function _renderClusterGovernanceCard(slot, liveGov) {
         ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
       ])),
     ),
-    pcs.length ? el("div", { style: "margin-bottom:12px" }, el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
+    pcs.length ? el("div", { style: "margin-bottom:12px" }, subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
       cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods)),
     ]))) : null,
-    pdbs.length ? el("div", { style: "margin-bottom:12px" }, el("h4", { style: "margin:0 0 6px", text: `PodDisruptionBudgets (${pdbs.length})` }), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
+    pdbs.length ? el("div", { style: "margin-bottom:12px" }, subHeading(`PodDisruptionBudgets (${pdbs.length})`), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
       cellPillMono(p.namespace), cellMono(p.name, true), cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
       `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
     ]))) : null,
-    scs.length ? el("div", { style: "margin-bottom:10px" }, el("h4", { style: "margin:0 0 6px", text: `StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})` }), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
+    scs.length ? el("div", { style: "margin-bottom:10px" }, subHeading(`StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})`), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
       el("div", { style: "display:flex;gap:6px;align-items:center" }, cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
       cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
       cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
@@ -1518,7 +1518,7 @@ async function renderRateCard(container) {
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), el("div", { class: "check-row", style: "margin-bottom:12px" },
     el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
     el("span", { class: "card-sub", text: "Labels every price; amounts are not converted." }),
-  ), el("h4", { style: "margin:6px 0", text: "Live metering unit rates" }), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
+  ), subHeading("Live metering unit rates", "margin:6px 0"), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
   currencyIn.addEventListener("input", updateStatus);
 
   container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus));
