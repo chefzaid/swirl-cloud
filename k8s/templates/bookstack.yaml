@@ -68,12 +68,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 33
-        runAsGroup: 33
-        fsGroup: 33
-        seccompProfile:
-          type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" 33 | nindent 8 }}
       containers:
         - name: bookstack
           image: docker.io/solidnerd/bookstack:26.12.0@sha256:c8b9834444226cb23461617d0a843161fa02e4f7eb66de2b38b4cf2f8b6bcdab

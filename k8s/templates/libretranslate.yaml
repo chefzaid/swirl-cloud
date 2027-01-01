@@ -44,12 +44,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1032
-        runAsGroup: 1032
-        fsGroup: 1032
-        seccompProfile:
-          type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" 1032 | nindent 8 }}
       containers:
         - name: libretranslate
           image: docker.io/libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2

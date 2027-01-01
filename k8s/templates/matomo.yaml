@@ -84,12 +84,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 33
-        runAsGroup: 33
-        fsGroup: 33
-        seccompProfile:
-          type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" 33 | nindent 8 }}
       containers:
         - name: matomo
           image: docker.io/library/matomo:5.14.3-apache@sha256:ba13c4fc70f67c5b68a441cba06ae12904e58318ba86fcbf6603bd4bf5ee35c6
@@ -182,11 +177,7 @@ spec:
           hostUsers: false
           automountServiceAccountToken: false
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 33
-            runAsGroup: 33
-            seccompProfile:
-              type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" (dict "uid" 33 "fsGroup" false) | nindent 12 }}
           containers:
             - name: archive
               image: docker.io/library/matomo:5.14.3-apache@sha256:ba13c4fc70f67c5b68a441cba06ae12904e58318ba86fcbf6603bd4bf5ee35c6

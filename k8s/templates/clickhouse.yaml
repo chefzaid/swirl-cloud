@@ -69,12 +69,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 101
-        runAsGroup: 101
-        fsGroup: 101
-        seccompProfile:
-          type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" 101 | nindent 8 }}
       containers:
         - name: clickhouse
           image: docker.io/clickhouse/clickhouse-server:26.9.55-alpine@sha256:8d8fc7d745dca2ad2e35285e3d2f94a5f544073d35574cca98fc2538f9abc052

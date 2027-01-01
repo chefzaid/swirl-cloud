@@ -75,12 +75,7 @@ spec:
       hostUsers: false
       priorityClassName: platform-critical
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1001
-        runAsGroup: 1001
-        fsGroup: 1001
-        seccompProfile:
-          type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" 1001 | nindent 8 }}
       containers:
         - name: keda-operator
           image: ghcr.io/kedacore/keda:2.21.1@sha256:d09d92c0a310e3057a3c54df387b99abf2bf31352218dbe1adcb00e807886488
@@ -159,12 +154,7 @@ spec:
       hostUsers: false
       priorityClassName: platform-critical
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1001
-        runAsGroup: 1001
-        fsGroup: 1001
-        seccompProfile:
-          type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" 1001 | nindent 8 }}
       containers:
         - name: keda-metrics-apiserver
           image: ghcr.io/kedacore/keda-metrics-apiserver:2.21.1@sha256:747e376b3e80dc4f72bf4f7043f47cc4cdb56f34b1aed9531789f474996e1c84

@@ -35,16 +35,33 @@ capabilities:
 {{- end -}}
 
 {{- /* Canonical PSS-restricted pod securityContext (non-root UID/GID, RuntimeDefault).
-Pass a numeric UID/GID (e.g. 999, 10001, 65534) or `.` to default to 1000. */ -}}
+Pass a numeric UID/GID (e.g. 999, 10001, 65534), `.` to default to 1000, or a dict
+with `uid`, optional `gid` (defaults to uid), and optional `fsGroup` (defaults to gid;
+pass `false` to omit fsGroup). */ -}}
 {{- define "swirl-cloud.restricted-pod-security-context" -}}
 {{- $uid := 1000 -}}
-{{- if or (kindIs "int" .) (kindIs "int64" .) (kindIs "float64" .) -}}
+{{- $gid := 1000 -}}
+{{- $hasFsGroup := true -}}
+{{- $fsGroup := 1000 -}}
+{{- if kindIs "map" . -}}
+{{- if hasKey . "uid" }}{{ $uid = int .uid }}{{ end -}}
+{{- $gid = $uid -}}
+{{- if hasKey . "gid" }}{{ $gid = int .gid }}{{ end -}}
+{{- $fsGroup = $gid -}}
+{{- if hasKey . "fsGroup" -}}
+{{- if kindIs "bool" .fsGroup }}{{ $hasFsGroup = .fsGroup }}{{ else }}{{ $fsGroup = int .fsGroup }}{{ end -}}
+{{- end -}}
+{{- else if or (kindIs "int" .) (kindIs "int64" .) (kindIs "float64" .) -}}
 {{- $uid = int . -}}
+{{- $gid = $uid -}}
+{{- $fsGroup = $uid -}}
 {{- end -}}
 runAsNonRoot: true
 runAsUser: {{ $uid }}
-runAsGroup: {{ $uid }}
-fsGroup: {{ $uid }}
+runAsGroup: {{ $gid }}
+{{- if $hasFsGroup }}
+fsGroup: {{ $fsGroup }}
+{{- end }}
 seccompProfile:
   type: RuntimeDefault
 {{- end -}}

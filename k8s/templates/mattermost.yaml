@@ -76,12 +76,7 @@ spec:
       hostUsers: false
       priorityClassName: platform-standard
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 2000
-        runAsGroup: 2000
-        fsGroup: 2000
-        seccompProfile:
-          type: RuntimeDefault
+{{- include "swirl-cloud.restricted-pod-security-context" 2000 | nindent 8 }}
       containers:
         - name: mattermost
           image: docker.io/mattermost/mattermost-team-edition:12.2.0@sha256:12622c12b33b30a508a7a768e50c626ef75cd5a9e3677c342c612028538e59df
