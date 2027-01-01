@@ -175,6 +175,20 @@ def _org_data_act(ctx, self, method, parts, principal, target_org: str) -> bool:
     )
 
 
+def _sync_support_grant_rbac(k8s_client, grant: dict, *, approve: bool, namespace: str = "apps-int"):
+    if not k8s_client.available:
+        return None
+    try:
+        if approve:
+            return k8s_client.create_support_access_rolebinding(
+                grant["id"], namespace, grant["vendor_engineer"],
+                expires_at=grant["expires_at"], ticket_ref=grant.get("ticket_ref", ""),
+            )
+        return k8s_client.delete_support_access_rolebinding(grant["id"])
+    except live_k8s_ops.LiveK8sError as exc:
+        return {"error": str(exc)}
+
+
 def _org_support_access(ctx, self, method, parts, principal, target_org: str) -> bool:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -197,26 +211,12 @@ def _org_support_access(ctx, self, method, parts, principal, target_org: str) ->
         _require_no_project_scope(principal, proj_err)
         body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
         g = console_governance.approve_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role, allowed_actions=allowed_actions)
-        live_rbac = None
-        if k8s_client.available:
-            target_ns = str(body.get("namespace") or "apps-int").strip()
-            try:
-                live_rbac = k8s_client.create_support_access_rolebinding(
-                    g["id"], target_ns, g["vendor_engineer"],
-                    expires_at=g["expires_at"], ticket_ref=g.get("ticket_ref", ""),
-                )
-            except live_k8s_ops.LiveK8sError as exc:
-                live_rbac = {"error": str(exc)}
+        live_rbac = _sync_support_grant_rbac(k8s_client, g, approve=True, namespace=str(body.get("namespace") or "apps-int").strip())
         return self._send(200, {"grant": g, "live_rbac": live_rbac})
     if len(parts) == 6 and parts[5] == "revoke" and method == "POST":
         _require_no_project_scope(principal, proj_err)
         g = console_governance.revoke_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role, allowed_actions=allowed_actions)
-        live_rbac_revoked = None
-        if k8s_client.available:
-            try:
-                live_rbac_revoked = k8s_client.delete_support_access_rolebinding(g["id"])
-            except live_k8s_ops.LiveK8sError as exc:
-                live_rbac_revoked = {"error": str(exc)}
+        live_rbac_revoked = _sync_support_grant_rbac(k8s_client, g, approve=False)
         return self._send(200, {"grant": g, "live_rbac_revoked": live_rbac_revoked})
     return False
 
@@ -392,6 +392,23 @@ def _org_transparency_log(ctx, self, method, principal, target_org: str) -> bool
     return False
 
 
+def _org_policy_route(plane, self, method, principal, target_org: str) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if method == "GET":
+        plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
+        return self._send(200, plane.get_org_order_policy(target_org))
+    if method == "PUT":
+        _require_no_project_scope(principal, "Project-scoped API keys cannot modify organization spending policies")
+        body = self._read_json()
+        return self._send(200, plane.set_org_order_policy(
+            target_org,
+            monthly_ceiling_eur=body.get("monthly_ceiling_eur"),
+            dual_approval_threshold_eur=body.get("dual_approval_threshold_eur"),
+            actor=actor, role=role, allowed_actions=allowed_actions,
+        ))
+    return False
+
+
 def _org_admin_actions(ctx, self, method, parts, principal, target_org: str) -> bool:
     if len(parts) != 4:
         return False
@@ -404,18 +421,7 @@ def _org_admin_actions(ctx, self, method, parts, principal, target_org: str) -> 
         plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
         return self._send(200, plane.get_org_quota_rollup(target_org))
     if action == "policy":
-        if method == "GET":
-            plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
-            return self._send(200, plane.get_org_order_policy(target_org))
-        if method == "PUT":
-            _require_no_project_scope(principal, "Project-scoped API keys cannot modify organization spending policies")
-            body = self._read_json()
-            return self._send(200, plane.set_org_order_policy(
-                target_org,
-                monthly_ceiling_eur=body.get("monthly_ceiling_eur"),
-                dual_approval_threshold_eur=body.get("dual_approval_threshold_eur"),
-                actor=actor, role=role, allowed_actions=allowed_actions,
-            ))
+        return _org_policy_route(plane, self, method, principal, target_org)
     if method == "POST" and action in ("suspend", "unsuspend"):
         if principal.get("org_id"):
             raise cp.AuthorizationError("Project-scoped API keys cannot perform platform org actions")

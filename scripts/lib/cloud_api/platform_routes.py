@@ -68,6 +68,15 @@ def _plat_me(ctx: RouteContext, handler, method: str, parsed, parts: list[str], 
     return False
 
 
+def _sync_keycloak_partner_css(k8s_client, css_text: str) -> dict:
+    if not k8s_client.available:
+        return {"synced": False, "reason": "live_k8s_unavailable"}
+    try:
+        return k8s_client.update_keycloak_partner_theme_css(css_text)
+    except (live_k8s_ops.LiveK8sError, partner_branding.BrandingError) as exc:
+        return {"synced": False, "error": str(exc)}
+
+
 def _plat_partner(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -79,30 +88,16 @@ def _plat_partner(ctx: RouteContext, handler, method: str, parsed, parts: list[s
         plane._enforce(actor, role, "org_policy.set", "platform", "branding", allowed_actions=allowed_actions)
         if method == "PUT":
             applied = partner_branding.apply_runtime_branding(plane, handler._read_json(), actor=actor)
-            kc_sync = {"synced": False, "reason": "live_k8s_unavailable"}
-            if k8s_client.available:
-                try:
-                    kc_css = partner_branding.render_keycloak_override_css(
-                        primary_color=applied["primaryColor"],
-                        accent_color=applied["accentColor"],
-                        brand_name=applied["brandName"],
-                    )
-                    kc_sync = k8s_client.update_keycloak_partner_theme_css(kc_css)
-                except (live_k8s_ops.LiveK8sError, partner_branding.BrandingError) as exc:
-                    kc_sync = {"synced": False, "error": str(exc)}
-            applied["keycloak_theme_sync"] = kc_sync
+            kc_css = partner_branding.render_keycloak_override_css(
+                primary_color=applied["primaryColor"], accent_color=applied["accentColor"], brand_name=applied["brandName"],
+            )
+            applied["keycloak_theme_sync"] = _sync_keycloak_partner_css(k8s_client, kc_css)
             plane._record_audit(actor, role, "partner.branding.apply", "cluster", "live", applied["slug"], None, applied, "allowed", "applied live partner branding", None)
             plane.conn.commit()
             return bool(handler._send(200, applied))
         if method == "DELETE":
             res = partner_branding.reset_runtime_branding(plane)
-            kc_sync = {"synced": False, "reason": "live_k8s_unavailable"}
-            if k8s_client.available:
-                try:
-                    kc_sync = k8s_client.update_keycloak_partner_theme_css(partner_branding.DEFAULT_KEYCLOAK_PARTNER_CSS)
-                except live_k8s_ops.LiveK8sError as exc:
-                    kc_sync = {"synced": False, "error": str(exc)}
-            res["keycloak_theme_sync"] = kc_sync
+            res["keycloak_theme_sync"] = _sync_keycloak_partner_css(k8s_client, partner_branding.DEFAULT_KEYCLOAK_PARTNER_CSS)
             plane._record_audit(actor, role, "partner.branding.reset", "cluster", "live", "default", None, res, "allowed", "reset live partner branding to default", None)
             plane.conn.commit()
             return bool(handler._send(200, res))

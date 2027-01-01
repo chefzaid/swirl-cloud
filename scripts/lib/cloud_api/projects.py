@@ -837,22 +837,28 @@ def _proj_vpn(ctx, self, method, parsed, parts, principal, org_id, project_id, s
     })
 
 
+def _proj_bucket_keys(plane, self, method, principal, org_id, project_id) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if method == "GET":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, {"items": cloud_buckets.list_bucket_access_keys(
+            plane, org_id=org_id, project_id=project_id, actor=actor, role=role, allowed_actions=allowed_actions,
+        )})
+    if method == "POST":
+        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+        body = self._read_json()
+        return self._send(201, cloud_buckets.create_bucket_access_key(
+            plane, org_id=org_id, project_id=project_id, bucket_name=body["bucket_name"],
+            permissions=body.get("permissions", "read-write"), actor=actor, role=role, allowed_actions=allowed_actions,
+        ))
+    return False
+
+
 def _proj_buckets(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
     if len(parts) == 6 and parts[5] == "keys":
-        if method == "GET":
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            return self._send(200, {"items": cloud_buckets.list_bucket_access_keys(
-                plane, org_id=org_id, project_id=project_id, actor=actor, role=role, allowed_actions=allowed_actions,
-            )})
-        if method == "POST":
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            body = self._read_json()
-            return self._send(201, cloud_buckets.create_bucket_access_key(
-                plane, org_id=org_id, project_id=project_id, bucket_name=body["bucket_name"],
-                permissions=body.get("permissions", "read-write"), actor=actor, role=role, allowed_actions=allowed_actions,
-            ))
+        return _proj_bucket_keys(plane, self, method, principal, org_id, project_id)
     if len(parts) == 8 and parts[5] == "keys" and parts[7] == "revoke" and method == "POST":
         plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
         return self._send(200, {"key": cloud_buckets.revoke_bucket_access_key(
@@ -1234,27 +1240,32 @@ def _proj_exec_verify_jit_grant(plane, org_id: str, project_id: str, raw_jit):
     return json.loads(row["after_json"])
 
 
+def _proj_exec_jit_grant(plane, self, principal, org_id, project_id) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only admins/owners/operators may issue production JIT grants")
+    if allowed_actions is not None and "order.approve" not in allowed_actions:
+        raise cp.AuthorizationError("API key allowed_actions does not permit issuing production JIT grants")
+    body = self._read_json()
+    try:
+        grant = app_exec_broker.issue_prod_jit_grant(
+            grantee=body["grantee"], approver=actor, project=project_id,
+            reason=body.get("reason", ""), ttl_minutes=_strict_int(body, "ttl_minutes", 60),
+        )
+    except app_exec_broker.ExecBrokerAuthError as exc:
+        raise cp.AuthorizationError(str(exc)) from exc
+    plane._record_audit(actor, role, "exec.jit_grant", org_id, project_id, grant["grant_id"], None, grant, "allowed", grant["reason"], None)
+    plane.conn.commit()
+    return self._send(201, {"grant": grant})
+
+
 def _proj_exec(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     if not (len(parts) == 6 and method == "POST"):
         return False
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
     if parts[5] == "jit-grant":
-        if role not in ("admin", "owner", "operator"):
-            raise cp.AuthorizationError("Only admins/owners/operators may issue production JIT grants")
-        if allowed_actions is not None and "order.approve" not in allowed_actions:
-            raise cp.AuthorizationError("API key allowed_actions does not permit issuing production JIT grants")
-        body = self._read_json()
-        try:
-            grant = app_exec_broker.issue_prod_jit_grant(
-                grantee=body["grantee"], approver=actor, project=project_id,
-                reason=body.get("reason", ""), ttl_minutes=_strict_int(body, "ttl_minutes", 60),
-            )
-        except app_exec_broker.ExecBrokerAuthError as exc:
-            raise cp.AuthorizationError(str(exc)) from exc
-        plane._record_audit(actor, role, "exec.jit_grant", org_id, project_id, grant["grant_id"], None, grant, "allowed", grant["reason"], None)
-        plane.conn.commit()
-        return self._send(201, {"grant": grant})
+        return _proj_exec_jit_grant(plane, self, principal, org_id, project_id)
     if parts[5] == "session":
         body = self._read_json()
         req_action = str(body.get("action") or "logs").strip().lower()

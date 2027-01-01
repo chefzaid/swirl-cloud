@@ -110,6 +110,16 @@ def _wl_handle_deployment_post(ctx, self, target_ns, target_dep, sub, principal)
     return False
 
 
+def _attach_pod_prom_usage(ctx, pods: list[dict]) -> None:
+    cpu_map, mem_map = _pod_prom_usage_maps(ctx)
+    for p in pods:
+        k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+        if k_np in mem_map:
+            p["memoryMiB"] = mem_map[k_np]
+        if k_np in cpu_map:
+            p["cpuMillicores"] = cpu_map[k_np]
+
+
 def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
     k8s_client = ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
@@ -120,13 +130,7 @@ def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         wl_res = k8s_client.list_workloads(namespace=ns)
         if wl_res.get("available") and wl_res.get("pods"):
-            cpu_map, mem_map = _pod_prom_usage_maps(ctx)
-            for p in wl_res["pods"]:
-                k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
-                if k_np in mem_map:
-                    p["memoryMiB"] = mem_map[k_np]
-                if k_np in cpu_map:
-                    p["cpuMillicores"] = cpu_map[k_np]
+            _attach_pod_prom_usage(ctx, wl_res["pods"])
         return self._send(200, wl_res)
     if len(parts) != 6:
         return False
@@ -138,13 +142,25 @@ def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
+def _classify_cronjob_sla(cj: dict, lj_st: str, last_sched: str, hours_since: float | None) -> str:
+    if cj.get("suspend"):
+        return "suspended"
+    if lj_st == "failed":
+        return "failed"
+    if not last_sched:
+        return "never-ran"
+    if hours_since is not None and hours_since > 192.0:
+        return "stale"
+    return "healthy"
+
+
 def _wl_cronjobs_health(k8s_client) -> dict:
     cj_res = k8s_client.list_cronjobs()
     if not cj_res.get("available"):
         return {"available": False, "summary": {}, "items": []}
     now_dt = datetime.now(timezone.utc)
-    items_cj = []
-    ok_c = fail_c = susp_c = stale_c = never_c = active_c = 0
+    items_cj, active_c = [], 0
+    counts = {"healthy": 0, "failed": 0, "suspended": 0, "stale": 0, "never-ran": 0}
     for cj in (cj_res.get("cronJobs") or []):
         lj = cj.get("lastJob") or {}
         lj_st = str(lj.get("status") or "").lower()
@@ -155,18 +171,9 @@ def _wl_cronjobs_health(k8s_client) -> dict:
                 hours_since = round((now_dt - datetime.fromisoformat(last_sched.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
             except ValueError:
                 hours_since = None
-        if cj.get("active", 0) > 0:
-            active_c += 1
-        if cj.get("suspend"):
-            sla_st, susp_c = "suspended", susp_c + 1
-        elif lj_st == "failed":
-            sla_st, fail_c = "failed", fail_c + 1
-        elif not last_sched:
-            sla_st, never_c = "never-ran", never_c + 1
-        elif hours_since is not None and hours_since > 192.0:
-            sla_st, stale_c = "stale", stale_c + 1
-        else:
-            sla_st, ok_c = "healthy", ok_c + 1
+        active_c += int(cj.get("active", 0) > 0)
+        sla_st = _classify_cronjob_sla(cj, lj_st, last_sched, hours_since)
+        counts[sla_st] += 1
         items_cj.append({
             "namespace": cj.get("namespace"),
             "name": cj.get("name"),
@@ -182,7 +189,11 @@ def _wl_cronjobs_health(k8s_client) -> dict:
     return {
         "available": True,
         "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "summary": {"total": len(items_cj), "healthy": ok_c, "failed": fail_c, "stale": stale_c, "neverRan": never_c, "suspended": susp_c, "activeRunning": active_c},
+        "summary": {
+            "total": len(items_cj), "healthy": counts["healthy"], "failed": counts["failed"],
+            "stale": counts["stale"], "neverRan": counts["never-ran"], "suspended": counts["suspended"],
+            "activeRunning": active_c,
+        },
         "items": items_cj,
     }
 
@@ -638,17 +649,21 @@ def _prom_ds_longhorn(q):
     return lh_list, disk_used, disk_cap, min_days
 
 
+def _prom_ds_postgres_dbs(q) -> list[dict]:
+    pg_map: dict[str, dict] = {}
+    for metric, key, transform in (
+        ("pg_database_size_bytes", "sizeMiB", lambda v: round(v / (1024 * 1024), 2)),
+        ("pg_stat_database_numbackends", "activeConnections", int),
+    ):
+        for r in (q(metric) or []):
+            db = str((r.get("metric") or {}).get("datname") or "")
+            if db and db not in ("template0", "template1"):
+                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})[key] = transform(prom_val(r))
+    return sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
+
+
 def _prom_ds_postgres_and_redis(q):
-    pg_map = {}
-    for r in (q("pg_database_size_bytes") or []):
-        db = str((r.get("metric") or {}).get("datname") or "")
-        if db and db not in ("template0", "template1"):
-            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(prom_val(r) / (1024 * 1024), 2)
-    for r in (q("pg_stat_database_numbackends") or []):
-        db = str((r.get("metric") or {}).get("datname") or "")
-        if db and db not in ("template0", "template1"):
-            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(prom_val(r))
-    pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
+    pg_dbs = _prom_ds_postgres_dbs(q)
     pg_up = _prom_first(q("pg_up") or []) >= 1.0
     pg_max = int(_prom_first(q("pg_settings_max_connections") or []))
     pg_hit_r = q("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
