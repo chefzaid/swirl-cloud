@@ -320,6 +320,30 @@ def collect_live_pilot_data(
     }
 
 
+def _write_and_sign_pilot_outputs(out_dir: str, card: dict, lang: str, sign_key: str | None) -> str | None:
+    out = pathlib.Path(out_dir)
+    if out.is_symlink():
+        return f"refusing to write through symlinked directory: {out}"
+    out.mkdir(parents=True, exist_ok=True)
+    jpath = out / "pilot-scorecard.json"
+    mpath = out / f"pilot-scorecard-{lang}.md"
+    for target, payload in ((jpath, json.dumps(card, indent=2, sort_keys=True) + "\n"), (mpath, card["markdown"])):
+        try:
+            safe_write_text(target, payload, mode=0o600, label="pilot scorecard")
+        except (OSError, ValueError) as exc:
+            return str(exc)
+    if sign_key:
+        if str(sign_key).startswith("-") or str(jpath).startswith("-"):
+            return "invalid --sign-key or output path"
+        res = subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", sign_key, "-n", "swirl-cloud-pilot", str(jpath)],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
+        )
+        if res.returncode != 0:
+            return res.stderr.strip() or "ssh-keygen signing failed"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -358,33 +382,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.output:
-        out = pathlib.Path(args.output)
-        if out.is_symlink():
-            print(f"ERROR: refusing to write through symlinked directory: {out}", file=sys.stderr)
+        err = _write_and_sign_pilot_outputs(args.output, card, args.lang, args.sign_key)
+        if err is not None:
+            print(f"ERROR: {err}", file=sys.stderr)
             return 1
-        out.mkdir(parents=True, exist_ok=True)
-        jpath = out / "pilot-scorecard.json"
-        mpath = out / f"pilot-scorecard-{args.lang}.md"
-        for target, payload in (
-            (jpath, json.dumps(card, indent=2, sort_keys=True) + "\n"),
-            (mpath, card["markdown"]),
-        ):
-            try:
-                safe_write_text(target, payload, mode=0o600, label="pilot scorecard")
-            except (OSError, ValueError) as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
-                return 1
-        if args.sign_key:
-            if str(args.sign_key).startswith("-") or str(jpath).startswith("-"):
-                print("ERROR: invalid --sign-key or output path", file=sys.stderr)
-                return 1
-            res = subprocess.run(
-                ["ssh-keygen", "-Y", "sign", "-f", args.sign_key, "-n", "swirl-cloud-pilot", str(jpath)],
-                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
-            )
-            if res.returncode != 0:
-                print(f"ERROR: signing failed: {res.stderr.strip()}", file=sys.stderr)
-                return 1
 
     if args.json:
         print(json.dumps(card, indent=2, sort_keys=True))

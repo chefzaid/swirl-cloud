@@ -251,6 +251,16 @@ def email_notice(notice):
     return len(to)
 
 
+def _build_notice_record(args, starts, ends):
+    notice = {"id": uuid.uuid4().hex[:8], "service": args.service, "starts": starts.isoformat(), "ends": ends.isoformat(),
+              "en": check_text("--en", args.en)}
+    for lang in ("fr", "de"):
+        val = getattr(args, lang, None)
+        if val:
+            notice[lang] = check_text(f"--{lang}", val)
+    return notice
+
+
 def add_notice(args, notices, now):
     starts, ends = moment(args.starts, "--from"), moment(args.ends, "--until")
     if ends <= max(starts, now):
@@ -260,12 +270,7 @@ def add_notice(args, notices, now):
     known = services()
     if args.service != "*" and known is not None and args.service not in known:
         raise SystemExit(f"No service {args.service!r} on the portal; use one of: {', '.join(sorted(known))}, or *")
-    notice = {"id": uuid.uuid4().hex[:8], "service": args.service, "starts": starts.isoformat(), "ends": ends.isoformat(),
-              "en": check_text("--en", args.en)}
-    if args.fr:
-        notice["fr"] = check_text("--fr", args.fr)
-    if args.de:
-        notice["de"] = check_text("--de", args.de)
+    notice = _build_notice_record(args, starts, ends)
     # Checked before anything is sent or saved.
     matchers = silence_matchers(args.service, service_origins()) if args.maintenance else None
     if args.email:

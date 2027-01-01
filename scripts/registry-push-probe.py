@@ -172,6 +172,19 @@ def render_full_metrics(result: dict, now_epoch: int) -> str:
     )
 
 
+def _load_probe_token(token_file: str) -> str:
+    if token_file:
+        token_path = Path(token_file)
+        if token_path.is_symlink() or not token_path.is_file():
+            raise SystemExit(f"Refusing symlinked or non-regular token file: {token_path}")
+        token = token_path.read_text(encoding="utf-8").strip()
+    else:
+        token = os.environ.get("REGISTRY_PROBE_TOKEN", "").strip()
+    if not token:
+        raise SystemExit("Registry probe token is required (--token-file or REGISTRY_PROBE_TOKEN).")
+    return token
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--registry-url", default=os.environ.get("REGISTRY_PROBE_URL", ""))
@@ -197,17 +210,7 @@ def main(argv=None) -> int:
         scopes=scopes,
     )
     cfg.validate()
-
-    token = ""
-    if args.token_file:
-        token_path = Path(args.token_file)
-        if token_path.is_symlink() or not token_path.is_file():
-            raise SystemExit(f"Refusing symlinked or non-regular token file: {token_path}")
-        token = token_path.read_text(encoding="utf-8").strip()
-    elif os.environ.get("REGISTRY_PROBE_TOKEN"):
-        token = os.environ["REGISTRY_PROBE_TOKEN"].strip()
-    if not token:
-        raise SystemExit("Registry probe token is required (--token-file or REGISTRY_PROBE_TOKEN).")
+    token = _load_probe_token(args.token_file)
 
     started = time.monotonic()
     try:
