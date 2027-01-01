@@ -1388,27 +1388,7 @@ async function renderConfigWebhooks(container) {
 }
 
 /* ---------- Zero-Trust Support Access, HYOK KMS & Auditor's Room Studio ---------- */
-function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
-  if (!((certRes && certRes.available) || (hardRes && hardRes.available) || (imgRes && imgRes.available))) return;
-  const cs = (certRes && certRes.summary) || {};
-  const hs = (hardRes && hardRes.summary) || {};
-  const isum = (imgRes && imgRes.summary) || {};
-  const hw = (postRes && postRes.hardware) || {};
-  slot.appendChild(cardMb(
-    cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", pageActions(
-      btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }),
-      btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
-    )),
-    kpiGrid(
-      kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"),
-      kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`),
-      kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`),
-      kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`),
-    ),
-  ));
-
-  const hardList = (hardRes && hardRes.workloads) || [];
-  if (!hardList.length) return;
+function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
   let hMode = "gaps";
   const hNsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
   const hPills = el("div", { class: "filter-pills" });
@@ -1444,6 +1424,28 @@ function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
     )),
     hTblSlot,
   ));
+}
+
+function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
+  if (!((certRes && certRes.available) || (hardRes && hardRes.available) || (imgRes && imgRes.available))) return;
+  const cs = (certRes && certRes.summary) || {};
+  const hs = (hardRes && hardRes.summary) || {};
+  const isum = (imgRes && imgRes.summary) || {};
+  const hw = (postRes && postRes.hardware) || {};
+  slot.appendChild(cardMb(
+    cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", pageActions(
+      btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }),
+      btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
+    )),
+    kpiGrid(
+      kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"),
+      kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`),
+      kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`),
+      kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`),
+    ),
+  ));
+  const hardList = (hardRes && hardRes.workloads) || [];
+  if (hardList.length) _renderPssHardeningDrilldownCard(slot, hs, hardList);
 }
 
 function _renderSupportAccessCard(slot, supRes) {
@@ -1623,6 +1625,25 @@ function _renderAuditorRoomCards(slot) {
   _renderAuditorTokensAndQaCard(slot, orgBase);
 }
 
+function _openJmlLiveOffboardModal(target, jmlOut) {
+  const confIn = el("input", { type: "text", placeholder: target });
+  openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
+    callout(`This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.`, "err", "margin-bottom:10px"),
+    formField(`Type ${target} to confirm`, confIn),
+  ), [
+    btn(t("cancel"), closeModal),
+    btn("Offboard Live Now", async () => {
+      try {
+        const res = await apiRequest("POST", "/v1/live/jml/offboard", { email: target, confirm_email: confIn.value.trim() });
+        closeModal();
+        jmlOut.textContent = "";
+        jmlOut.appendChild(codeBox(JSON.stringify(res, null, 2), "margin-top:10px"));
+        toast(`Offboarded ${target} in live Keycloak`, "warn");
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-danger"),
+  ]);
+}
+
 function _renderJmlLifecycleCard(slot) {
   const jmlEvSel = el("select", null,
     optEl("joiner", "Joiner (Onboard across 6 systems)"),
@@ -1658,25 +1679,7 @@ function _renderJmlLifecycleCard(slot) {
           toast(`Generated JML ${ev} plan`, "ok");
         } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
       }, "btn btn-primary btn-sm"),
-      (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => {
-        const target = jmlEmailIn.value.trim();
-        const confIn = el("input", { type: "text", placeholder: target });
-        openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
-          callout(`This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.`, "err", "margin-bottom:10px"),
-          formField(`Type ${target} to confirm`, confIn),
-        ), [
-          btn(t("cancel"), closeModal),
-          btn("Offboard Live Now", async () => {
-            try {
-              const res = await apiRequest("POST", "/v1/live/jml/offboard", { email: target, confirm_email: confIn.value.trim() });
-              closeModal();
-              jmlOut.textContent = "";
-              jmlOut.appendChild(codeBox(JSON.stringify(res, null, 2), "margin-top:10px"));
-              toast(`Offboarded ${target} in live Keycloak`, "warn");
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-danger"),
-        ]);
-      }, "btn btn-sm btn-danger") : null,
+      (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => _openJmlLiveOffboardModal(jmlEmailIn.value.trim(), jmlOut), "btn btn-sm btn-danger") : null,
     ),
     jmlOut,
   ));
