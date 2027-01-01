@@ -192,7 +192,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
             ttl_seconds: Number(caTtlIn.value) || 28800,
           });
           caOut.appendChild(el("div", { style: "margin-top:10px" },
-            el("div", { class: "page-actions", style: "margin-bottom:6px" }, cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
+            actionRow("margin-bottom:6px", cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
             codeBox(r.vault_cli),
           ));
         } catch (e) { caOut.appendChild(renderActionableError(e)); }
@@ -876,7 +876,7 @@ function _renderMarketplacePackagesCard(container) {
       const pkgs = pkgsRes.items || [];
       const installs = instRes.items || [];
       pkgBody.textContent = "";
-      pkgBody.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
+      pkgBody.appendChild(actionRow("margin-bottom:10px",
         cellPill(`${pkgs.length} Registered Package(s)`),
         cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
         btnSm("+ Register Package", () => _openRegisterMarketplacePackageModal(loadCatalogPackages), "btn btn-sm btn-primary"),
@@ -930,7 +930,7 @@ function _renderMarketplaceImportCard(container) {
     try {
       const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
       out.appendChild(el("div", { style: "margin-top:10px" },
-        el("div", { class: "page-actions", style: "margin-bottom:8px" },
+        actionRow("margin-bottom:8px",
           cellPill(`Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}`, "ok"),
           cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"),
           btnSm("Copy swirl-app.yaml", () => copyText(r.swirl_app_yaml, "swirl-app.yaml")),
@@ -1037,7 +1037,7 @@ function _renderMarketplaceAppsCard(slot, mktData) {
     mktGridSlot.appendChild(el("div", { class: "grid-3" }, visible.map((a) =>
       el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
         el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(a.name), cellPill(a.licence, "ok")),
-        el("div", { class: "page-actions", style: "margin-bottom:6px" }, cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
+        actionRow("margin-bottom:6px", cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
         el("div", { class: "choice-desc", text: a.desc }),
         el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
         el("button", {
@@ -1046,7 +1046,7 @@ function _renderMarketplaceAppsCard(slot, mktData) {
             try {
               const plan = await apiRequest("POST", `${scopeBase()}/marketplace/install-plan`, { app_id: a.id, release_name: `${a.id}-${state.project}`.slice(0, 48) });
               openModal(`Signed Marketplace Install — ${a.name}`, el("div", null,
-                el("div", { class: "page-actions", style: "margin-bottom:10px" }, cellPill(`Namespace: ${plan.namespace}`, "ok"), cellPill(`${plan.resources.length} PSS-restricted resources`)),
+                actionRow("margin-bottom:10px", cellPill(`Namespace: ${plan.namespace}`, "ok"), cellPill(`${plan.resources.length} PSS-restricted resources`)),
                 el("div", { class: "callout info", style: "margin-bottom:10px" }, el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }), el("div", { text: `${plan.upgrade_policy} ${plan.uninstall_policy}` })),
                 renderCodeBox(plan.yaml, "yaml"),
               ), [
@@ -1084,7 +1084,7 @@ async function _openPlatformModuleInstallPlanModal(m) {
     }
     modalBtns.push(btn(t("close"), closeModal));
     openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
-      el("div", { class: "page-actions", style: "margin-bottom:10px" },
+      actionRow("margin-bottom:10px",
         cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"),
         cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`),
       ),
@@ -1125,13 +1125,13 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
       const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
       return el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
         el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
-        el("div", { class: "page-actions", style: "margin-bottom:6px" },
+        actionRow("margin-bottom:6px",
           (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted"),
           cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
         ),
         el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),
         el("div", { class: "choice-desc", style: "margin-top:3px", text: `Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}` }),
-        el("div", { class: "page-actions", style: "margin-top:10px" },
+        actionRow("margin-top:10px",
           btnSm("Plan Install", () => _openPlatformModuleInstallPlanModal(m), "btn btn-primary btn-sm"),
           btnSm("Plan Uninstall", () => _openPlatformModuleUninstallModal(m)),
         ),
@@ -1151,7 +1151,7 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
     el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
       el("div", { class: "card-header", style: "margin-bottom:6px" }, cellStrong(a.displayName || a.name), cellPill(a.licence || "OSS")),
-      el("div", { class: "page-actions", style: "margin-bottom:8px" }, statusPill(a.status || "active"), cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted")),
+      actionRow("margin-bottom:8px", statusPill(a.status || "active"), cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted")),
       el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
       el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
       a.catalogCategory ? el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: `Provision ${a.name} in ${state.project}`, onclick: () => openCreateView(a.catalogCategory) }) : null,
@@ -1286,7 +1286,7 @@ function _renderAiModelsGrid(models) {
     return cardBox(
       cardHeader(m.displayName || m.id, `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params`, cellPill(m.licence || "Open-Weight", "ok")),
       el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }),
-      el("div", { class: "page-actions", style: "margin-bottom:10px" },
+      actionRow("margin-bottom:10px",
         cellPill(`EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}`),
         (m.aiAct && m.aiAct.gpaiTransparencyReady) ? cellPill("GPAI Transparency Ready", "ok") : null,
         m.commercialUseAllowed ? cellPill("Commercial OK", "ok") : null,

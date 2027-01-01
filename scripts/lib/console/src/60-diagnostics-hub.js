@@ -1189,7 +1189,7 @@ function _createDeploymentLogsControls(handlers) {
   const filterIn = el("input", { type: "search", placeholder: "Filter merged logs…", style: "max-width:200px" });
   const prevCb = el("input", { type: "checkbox", checked: false });
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
-  const toolbar = el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
+  const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
     podFilter,
     tailSel,
     filterIn,
@@ -1591,7 +1591,7 @@ async function openLiveAppTimelineModal(appName) {
     const sm = res.summary || {};
     const items = res.items || [];
     let catFilter = "";
-    const pills = el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" });
+    const pills = actionRow("margin-bottom:10px;flex-wrap:wrap");
     const tblSlot = el("div", { style: "max-height:380px;overflow:auto" });
     function paintTl() {
       pills.textContent = "";
@@ -1661,7 +1661,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
       conditions.map((c) => `${c.type}: ${c.message}`).join(" · "),
     ));
   }
-  holder.appendChild(el("div", { class: "page-actions", style: "margin-bottom:8px" },
+  holder.appendChild(actionRow("margin-bottom:8px",
     qIn,
     el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, onlyIssues, "OutOfSync / Unhealthy only"),
     btnSm("Export CSV", () => downloadCsv(`argocd-${appName}-resources.csv`, ["Kind", "Namespace", "Name", "Sync", "Health", "Message"], resources.map((r) => [r.kind, r.namespace, r.name, r.status, r.health, r.healthMessage]))),

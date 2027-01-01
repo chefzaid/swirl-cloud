@@ -1328,7 +1328,7 @@ async function _openVmSerialConsoleModal(res, errSlot) {
 }
 
 function _buildResourceDrawerActions(res, errSlot) {
-  const actions = el("div", { class: "page-actions", style: "margin-bottom:14px" });
+  const actions = actionRow("margin-bottom:14px");
   if (res.kind === "vm") {
     actions.appendChild(btnSm(t("start"), () => doLifecycle(res, "start", errSlot), "btn btn-sm btn-ok"));
     actions.appendChild(btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)));

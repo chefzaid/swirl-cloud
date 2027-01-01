@@ -408,7 +408,7 @@ function renderActionableError(err, contextPayload) {
     el("div", { text: msg }),
   );
   let hint = "";
-  const actions = el("div", { class: "page-actions", style: "margin-top:8px" });
+  const actions = actionRow("margin-top:8px");
   if (lower.includes("dual approval") || lower.includes("approval")) {
     hint = t("errApprovalHint");
     if (contextPayload) {
@@ -790,6 +790,10 @@ function kpiRow(...cards) {
 
 function pageActions(...items) {
   return el("div", { class: "page-actions" }, ...items);
+}
+
+function actionRow(style, ...items) {
+  return el("div", { class: "page-actions", style }, ...items);
 }
 
 function cardSub(text) {

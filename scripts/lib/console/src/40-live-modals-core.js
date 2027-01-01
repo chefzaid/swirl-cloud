@@ -13,7 +13,7 @@ function _createPodLogsControls(pod, handlers) {
   const filterIn = el("input", { type: "search", placeholder: "Filter log lines…", style: "max-width:200px" });
   const prevCb = el("input", { type: "checkbox", checked: false });
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" });
-  const toolbar = el("div", { class: "page-actions", style: "margin-bottom:10px;flex-wrap:wrap" },
+  const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
     contSel,
     tailSel,
     filterIn,

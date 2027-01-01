@@ -677,7 +677,7 @@ function _renderSharedRwxCard() {
       try {
         const r = await apiRequest("POST", `${scopeBase()}/volumes/shared-rwx`, { name: rwxNameIn.value.trim(), size_gib: Number(rwxSizeIn.value) || 25, storage_class: rwxScSel.value });
         rwxOut.appendChild(el("div", { style: "margin-top:10px" },
-          el("div", { class: "page-actions", style: "margin-bottom:8px" },
+          actionRow("margin-bottom:8px",
             cellPill(`Protocol: ${r.protocol}`, "ok"),
             cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`),
             btnSm("Copy PVC YAML", () => copyText(r.yaml, "RWX PVC YAML")),
@@ -863,7 +863,7 @@ function _renderDataActExitCard() {
         const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/data-act/exit`, exitPayload());
         const sch = res.schedule;
         exitOut.appendChild(el("div", { style: "margin-top:12px" },
-          el("div", { class: "page-actions", style: "margin-bottom:10px" },
+          actionRow("margin-bottom:10px",
             btnSm("Download Exit Schedule JSON", () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json"), "btn btn-sm btn-ok"),
             btnSm("Download Signed Exit Bundle (.tar.gz)", async () => {
               try {
@@ -901,7 +901,7 @@ function _renderExportReadinessCard(slot) {
   slot.appendChild(cardBox(cardHeader("Live 11-Domain Sovereign Exit Export Readiness (./install.sh --export)", "Verifies live availability across all 11 Data Act sovereign export domains with mandatory customer-key encryption for Vault KV and offline SHA-256 manifest verification.", cellPill("11-Domain Contract", "ok")), expSlot));
   apiGet("/v1/live/export/readiness").then((er) => {
     expSlot.textContent = "";
-    expSlot.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
+    expSlot.appendChild(actionRow("margin-bottom:10px",
       cellPill(`${er.readyDomains}/${er.totalDomains} Domains Ready`, er.readyDomains === er.totalDomains ? "ok" : "info"),
       btnSm("Copy Export CLI", () => copyText(er.cliCommand || "", "Export CLI command")),
       btnSm("Copy Offline Verify CLI", () => copyText(er.verifyCommand || "", "Offline verify command")),
@@ -1539,7 +1539,7 @@ function _renderAuditorBundleCard(slot, orgBase) {
         audOut.textContent = "";
         const findings = (b.governance && b.governance.findings) || [];
         audOut.appendChild(el("div", { style: "margin-top:12px" },
-          el("div", { class: "page-actions", style: "margin-bottom:10px" },
+          actionRow("margin-bottom:10px",
             cellPill(findings.length ? `${findings.length} Governance Findings` : "0 Governance Findings (Audit Ready)", findings.length ? "warn" : "ok"),
             btnSm("Download Auditor's Room JSON", () => downloadFile(`${state.org}-auditor-room.json`, JSON.stringify(b, null, 2), "application/json"), "btn btn-sm btn-ok"),
             el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(b.manifestSha256 || "").slice(0, 20)}...` }),
@@ -1649,7 +1649,7 @@ function _renderJmlLifecycleCard(slot) {
           if (ev === "leaver") { body.owned_projects = [state.project]; body.successor_email = jmlSuccIn.value.trim(); body.active_sessions = 2; }
           const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
           jmlOut.appendChild(el("div", { style: "margin-top:10px" },
-            el("div", { class: "page-actions", style: "margin-bottom:6px" },
+            actionRow("margin-bottom:6px",
               cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"),
               el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
             ),
@@ -2231,7 +2231,7 @@ function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
     try {
       const res = await apiRequest("POST", "/partner/branding/compile", readBrandingPayload());
       bOut.appendChild(el("div", { style: "margin-top:12px" },
-        el("div", { class: "page-actions", style: "margin-bottom:8px" },
+        actionRow("margin-bottom:8px",
           cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"),
           cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"),
           cellPill(`Reseller Margin: ${res.marginPct}%`),

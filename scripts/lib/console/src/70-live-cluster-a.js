@@ -135,7 +135,7 @@ function _buildApp360Card(a, appTrf) {
   const primaryUrl = (a.urls && a.urls[0]) || "";
   const firstPod = (a.pods && a.pods[0]) || null;
   const firstDep = (a.deployments && a.deployments[0]) || null;
-  const cardActions = el("div", { class: "page-actions", style: "margin-top:10px;flex-wrap:wrap" });
+  const cardActions = actionRow("margin-top:10px;flex-wrap:wrap");
   if (primaryUrl && /^https:\/\//.test(primaryUrl)) {
     cardActions.appendChild(el("a", { class: "btn btn-sm btn-primary", href: primaryUrl, target: "_blank", rel: "noopener noreferrer", text: "Open App ↗" }));
   }
@@ -1715,7 +1715,7 @@ function _renderAlertsPromqlWorkbench(slot) {
   slot.appendChild(cardMt(
     cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))),
     el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" }, ...presets.map((pr) => el("button", { class: "filter-pill", type: "button", text: pr.label, onclick: () => { pqIn.value = pr.expr; runPromql(); } }))),
-    el("div", { class: "page-actions", style: "flex-wrap:wrap" }, pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")),
+    actionRow("flex-wrap:wrap", pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")),
     pqOut,
   ));
   return { pqIn, runPromql };
