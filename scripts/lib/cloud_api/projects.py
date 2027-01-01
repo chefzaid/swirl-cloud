@@ -326,10 +326,8 @@ def _proj_resource_item(plane, self, method, res_id, org_id, project_id, princip
     return False
 
 
-def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
-    plane = ctx.plane
-    actor, role = principal["actor"], principal["role"]
-    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+def _proj_resources_admin_ops(plane, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
     if section == "reconcile" and len(parts) == 5 and method == "POST":
         plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
         return self._send(200, {"reconciled": plane.reconcile_all()})
@@ -347,6 +345,15 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
     if section == "manifests" and len(parts) == 6 and method == "GET":
         _get_project_resource(plane, parts[5], org_id, project_id, actor, role, allowed_actions=allowed_actions)
         return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
+    return False
+
+
+def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor, role = principal["actor"], principal["role"]
+    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+    if section in ("reconcile", "operations", "drift", "manifests"):
+        return _proj_resources_admin_ops(plane, self, method, parsed, parts, principal, org_id, project_id, section)
     if section == "resources" and len(parts) == 5:
         return _proj_resources_collection(plane, self, method, parsed, org_id, project_id, principal)
     if section == "resources" and len(parts) == 6:
@@ -1055,6 +1062,36 @@ def _proj_config(ctx, self, method, parsed, parts, principal, org_id, project_id
     return False
 
 
+def _proj_webhook_test(ctx, self, parts, principal, org_id, project_id) -> bool:
+    plane, webhook_transport = ctx.plane, ctx.webhook_transport
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    body = self._read_json()
+    if body.get("live"):
+        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+        hook = next((h for h in console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role) if h["id"] == parts[5]), None)
+        if not hook:
+            raise cp.NotFoundError(f"Webhook {parts[5]!r} not found")
+        delivery = live_webhook_worker.deliver_webhook_now(
+            plane, webhook_id=hook["id"], org_id=org_id, project_id=project_id,
+            event=str(body.get("event") or "deployment.succeeded"), url=hook["url"],
+            signing_secret=str(body.get("signing_secret") or "swirl-live-test-signing-key"),
+            payload={"org": org_id, "project": project_id, "app": str(body.get("app") or f"{project_id}-web"), "env": str(body.get("env") or "int"), "actor": actor, "message": "Live signed webhook delivery test from Swirl Cloud Console"},
+            actor=actor, transport=webhook_transport, skip_ssrf_for_test=bool(webhook_transport is not None),
+        )
+        plane._record_audit(
+            actor, role, "webhook.live_test", org_id, project_id, hook["id"], None,
+            {"http_status": delivery["http_status"], "ok": delivery["ok"], "duration_ms": delivery["duration_ms"]},
+            "allowed", "dispatched real signed webhook POST", None,
+        )
+        plane.conn.commit()
+        return self._send(200, {"live": True, "delivery": delivery})
+    plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+    return self._send(200, console_governance.build_webhook_test_ping(
+        plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
+        signing_secret=body.get("signing_secret") or "test-preview-signing-key", actor=actor, role=role,
+    ))
+
+
 def _proj_webhooks(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane, webhook_transport = ctx.plane, ctx.webhook_transport
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -1084,31 +1121,7 @@ def _proj_webhooks(ctx, self, method, parsed, parts, principal, org_id, project_
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         return self._send(200, {"items": live_webhook_worker.list_retry_queue(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5])})
     if len(parts) == 7 and parts[6] == "test" and method == "POST":
-        body = self._read_json()
-        if body.get("live"):
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            hook = next((h for h in console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role) if h["id"] == parts[5]), None)
-            if not hook:
-                raise cp.NotFoundError(f"Webhook {parts[5]!r} not found")
-            delivery = live_webhook_worker.deliver_webhook_now(
-                plane, webhook_id=hook["id"], org_id=org_id, project_id=project_id,
-                event=str(body.get("event") or "deployment.succeeded"), url=hook["url"],
-                signing_secret=str(body.get("signing_secret") or "swirl-live-test-signing-key"),
-                payload={"org": org_id, "project": project_id, "app": str(body.get("app") or f"{project_id}-web"), "env": str(body.get("env") or "int"), "actor": actor, "message": "Live signed webhook delivery test from Swirl Cloud Console"},
-                actor=actor, transport=webhook_transport, skip_ssrf_for_test=bool(webhook_transport is not None),
-            )
-            plane._record_audit(
-                actor, role, "webhook.live_test", org_id, project_id, hook["id"], None,
-                {"http_status": delivery["http_status"], "ok": delivery["ok"], "duration_ms": delivery["duration_ms"]},
-                "allowed", "dispatched real signed webhook POST", None,
-            )
-            plane.conn.commit()
-            return self._send(200, {"live": True, "delivery": delivery})
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        return self._send(200, console_governance.build_webhook_test_ping(
-            plane, org_id=org_id, project_id=project_id, webhook_id=parts[5],
-            signing_secret=body.get("signing_secret") or "test-preview-signing-key", actor=actor, role=role,
-        ))
+        return _proj_webhook_test(ctx, self, parts, principal, org_id, project_id)
     return False
 
 

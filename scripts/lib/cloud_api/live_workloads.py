@@ -533,40 +533,43 @@ def _collect_pvc_prom_maps(ctx) -> tuple[dict, dict, dict, dict, dict]:
         return {}, {}, {}, {}, {}
 
 
+def _build_storage_pvc_row(pns, pnm, prom_maps, *, storage_class="", capacity="", can_snapshot=False):
+    used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = prom_maps
+    ub, cb = used_b_map.get((pns, pnm)), cap_b_map.get((pns, pnm))
+    iu, it = ino_u_map.get((pns, pnm)), ino_t_map.get((pns, pnm))
+    df = days_map.get((pns, pnm))
+    return {
+        "namespace": pns, "name": pnm, "storageClass": storage_class,
+        "capacity": capacity or (f"{round(cb / (1024 ** 3), 1)}Gi" if cb is not None else ""),
+        "usedGiB": round(ub / (1024 ** 3), 2) if ub is not None else None,
+        "capacityGiB": round(cb / (1024 ** 3), 2) if cb is not None else None,
+        "usedPct": round((ub / cb) * 100.0, 1) if (ub is not None and cb and cb > 0) else None,
+        "inodeUsedPct": round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None,
+        "daysUntilFull": opt_round(df, 1),
+        "canSnapshot": can_snapshot,
+    }
+
+
 def _wl_storage_pvcs(ctx, self, method, parsed, parts, principal) -> bool:
     if not (parsed.path == "/v1/live/storage/pvcs" and method == "GET"):
         return False
     prom_base = ctx.prom_base
     bk = ctx.k8s_call("list_backups_and_snapshots", default={"available": False, "pvcs": []})
     pvcs_raw = bk.get("pvcs") or []
-    used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = _collect_pvc_prom_maps(ctx)
-
-    def _build_pvc_row(pns, pnm, *, storage_class="", capacity="", can_snapshot=False):
-        ub, cb = used_b_map.get((pns, pnm)), cap_b_map.get((pns, pnm))
-        iu, it = ino_u_map.get((pns, pnm)), ino_t_map.get((pns, pnm))
-        df = days_map.get((pns, pnm))
-        return {
-            "namespace": pns, "name": pnm, "storageClass": storage_class,
-            "capacity": capacity or (f"{round(cb / (1024 ** 3), 1)}Gi" if cb is not None else ""),
-            "usedGiB": round(ub / (1024 ** 3), 2) if ub is not None else None,
-            "capacityGiB": round(cb / (1024 ** 3), 2) if cb is not None else None,
-            "usedPct": round((ub / cb) * 100.0, 1) if (ub is not None and cb and cb > 0) else None,
-            "inodeUsedPct": round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None,
-            "daysUntilFull": opt_round(df, 1),
-            "canSnapshot": can_snapshot,
-        }
+    prom_maps = _collect_pvc_prom_maps(ctx)
+    cap_b_map = prom_maps[1]
 
     pvc_rows, seen = [], set()
     for p in pvcs_raw:
         pns, pnm = str(p.get("namespace") or ""), str(p.get("name") or "")
         seen.add((pns, pnm))
-        pvc_rows.append(_build_pvc_row(
-            pns, pnm, storage_class=str(p.get("storageClass") or ""),
+        pvc_rows.append(_build_storage_pvc_row(
+            pns, pnm, prom_maps, storage_class=str(p.get("storageClass") or ""),
             capacity=str(p.get("capacity") or ""), can_snapshot=bool(p.get("canSnapshot")),
         ))
     for pns, pnm in cap_b_map:
         if (pns, pnm) not in seen:
-            pvc_rows.append(_build_pvc_row(pns, pnm))
+            pvc_rows.append(_build_storage_pvc_row(pns, pnm, prom_maps))
     pvc_rows.sort(key=lambda x: (-(x["usedPct"] if x["usedPct"] is not None else -1.0), x["namespace"], x["name"]))
     return self._send(200, {
         "available": bool(bk.get("available") or prom_base),
@@ -795,21 +798,24 @@ def _evaluate_dr_backup_timers(ctx) -> dict | None:
     }
 
 
+def _dr_restore_drill_control(ctx, now_ts: float) -> dict:
+    rc_rows = ctx.query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+    rc_ts = prom_val(rc_rows[0]) if rc_rows else None
+    rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
+    rc_dur = ctx.prom_scalar("swirl_cloud_restore_check_duration_seconds")
+    if rc_ts and rc_ts > 0:
+        rc_age_d = round((now_ts - rc_ts) / 86400.0, 1)
+        return {"id": "weekly-restore-drill", "label": "Automated DB Restore Drill Proof", "target": "Verified restore <= 7.5d",
+                "observed": f"{rc_age_d}d ago ({rc_db or 'db'}, {round(rc_dur or 0, 1)}s)", "status": "pass" if rc_age_d <= 7.5 else "warn",
+                "detail": "Sandboxed restore drill verified schema & integrity"}
+    return {"id": "weekly-restore-drill", "label": "Automated DB Restore Drill Proof", "target": "Verified restore <= 7.5d",
+            "observed": "No proof recorded", "status": "warn", "detail": "Run weekly restore drill timer"}
+
+
 def _evaluate_dr_prom_controls(ctx, now_ts: float) -> list[dict]:
     controls: list[dict] = []
     try:
-        rc_rows = ctx.query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-        rc_ts = prom_val(rc_rows[0]) if rc_rows else None
-        rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
-        rc_dur = ctx.prom_scalar("swirl_cloud_restore_check_duration_seconds")
-        if rc_ts and rc_ts > 0:
-            rc_age_d = round((now_ts - rc_ts) / 86400.0, 1)
-            controls.append({"id": "weekly-restore-drill", "label": "Automated DB Restore Drill Proof", "target": "Verified restore <= 7.5d",
-                             "observed": f"{rc_age_d}d ago ({rc_db or 'db'}, {round(rc_dur or 0, 1)}s)", "status": "pass" if rc_age_d <= 7.5 else "warn",
-                             "detail": "Sandboxed restore drill verified schema & integrity"})
-        else:
-            controls.append({"id": "weekly-restore-drill", "label": "Automated DB Restore Drill Proof", "target": "Verified restore <= 7.5d",
-                             "observed": "No proof recorded", "status": "warn", "detail": "Run weekly restore drill timer"})
+        controls.append(_dr_restore_drill_control(ctx, now_ts))
         seal_ts = ctx.prom_scalar("swirl_cloud_audit_seal_last_success_timestamp_seconds")
         if seal_ts and seal_ts > 0:
             seal_h = round((now_ts - seal_ts) / 3600.0, 1)

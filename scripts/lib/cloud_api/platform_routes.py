@@ -471,69 +471,74 @@ def _plat_finops(ctx: RouteContext, handler, method: str, parsed, parts: list[st
     return False
 
 
+def _apply_vmware_migration_live(plane, handler, actor, role, allowed_actions, org_id, project_id, ns, norm_vms, plan, all_docs):
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+    if plan.get("blockers"):
+        return bool(handler._send(409, {"error": "Cannot apply VMware migration while blockers remain", "blockers": plan["blockers"]}))
+    if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+        return bool(handler._send(400, {"error": "Live VMware CDI/KubeVirt migration apply requires --driver kubectl"}))
+    quota_info = plane.get_quota(org_id, project_id)
+    plane.driver.apply_tenant_manifests(
+        org_id, project_id, all_docs,
+        required_apis=("kubevirt.io/v1", "cdi.kubevirt.io/v1beta1"),
+        quota=quota_info.get("limits"),
+    )
+    plane._record_audit(
+        actor, role, "vmware.migration.apply", org_id, project_id, f"vmware-{len(norm_vms)}-vms",
+        None, {"vms": len(norm_vms), "manifests": len(all_docs), "namespace": ns},
+        "allowed", "VMware CDI DataVolume and KubeVirt VM migration manifests reconciled live", None,
+    )
+    plane.conn.commit()
+    return None
+
+
 def _plat_migrations(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
-    if parsed.path == "/v1/migrations/vmware/plan" and method == "POST":
-        if ctx.import_vmware is None:
-            raise cp.NotFoundError("import-vmware module unavailable")
-        body = handler._read_json()
-        raw_vms = body.get("vms")
-        if raw_vms is None:
-            csv_text = str(body.get("csv_text") or "").strip()
-            if not csv_text:
-                raise ValueError("Provide either 'csv_text' or 'vms' list")
-            raw_vms = [r for r in csv.DictReader(io.StringIO(csv_text)) if any((v or "").strip() for v in r.values())]
-        norm_vms = [ctx.import_vmware._normalize_vm(v) for v in raw_vms]
-        org_id = str(body.get("org_id") or principal.get("org_id") or "migration")
-        project_id = str(body.get("project_id") or principal.get("project_id") or "prod")
-        if principal.get("org_id") and (
-            principal["org_id"] != org_id
-            or (principal.get("project_id") and principal["project_id"] != project_id)
-        ):
-            raise cp.AuthorizationError("API key is scoped to another organization/project")
-        ns = str(body.get("namespace") or cozystack_driver.tenant_namespace(org_id, project_id))
-        plan = ctx.import_vmware.plan_vmware_migration(
-            norm_vms,
-            namespace=ns,
-            catalog_path=plane.catalog_path,
-            vm_sizes=cloud_rate_card.effective_sizes(plane.conn, plane.catalog_path, "vm"),
-            vol_sizes=cloud_rate_card.effective_sizes(plane.conn, plane.catalog_path, "volume"),
-            currency=cloud_rate_card.currency(plane.conn),
-            include_manifests=True,
-            vcenter_url=body.get("vcenter_url") or None,
-            vcenter_secret_ref=body.get("vcenter_secret_ref") or None,
-            vcenter_thumbprint=body.get("vcenter_thumbprint") or None,
-            storage_class=str(body.get("storage_class") or "longhorn"),
-        )
-        all_docs = []
-        for docs in (plan.pop("manifests", {}) or {}).values():
-            all_docs.extend(docs)
-        plan["yaml"] = "---\n".join(cozystack_driver._dump_doc(d) for d in all_docs)
-        applied_live = False
-        if body.get("apply"):
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            if plan.get("blockers"):
-                return bool(handler._send(409, {"error": "Cannot apply VMware migration while blockers remain", "blockers": plan["blockers"]}))
-            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
-                return bool(handler._send(400, {"error": "Live VMware CDI/KubeVirt migration apply requires --driver kubectl"}))
-            quota_info = plane.get_quota(org_id, project_id)
-            plane.driver.apply_tenant_manifests(
-                org_id, project_id, all_docs,
-                required_apis=("kubevirt.io/v1", "cdi.kubevirt.io/v1beta1"),
-                quota=quota_info.get("limits"),
-            )
-            plane._record_audit(
-                actor, role, "vmware.migration.apply", org_id, project_id, f"vmware-{len(norm_vms)}-vms",
-                None, {"vms": len(norm_vms), "manifests": len(all_docs), "namespace": ns},
-                "allowed", "VMware CDI DataVolume and KubeVirt VM migration manifests reconciled live", None,
-            )
-            plane.conn.commit()
-            applied_live = True
-        plan["applied"] = applied_live
-        plan["applied_count"] = len(all_docs) if applied_live else 0
-        return bool(handler._send(200, plan))
-    return False
+    if parsed.path != "/v1/migrations/vmware/plan" or method != "POST":
+        return False
+    if ctx.import_vmware is None:
+        raise cp.NotFoundError("import-vmware module unavailable")
+    body = handler._read_json()
+    raw_vms = body.get("vms")
+    if raw_vms is None:
+        csv_text = str(body.get("csv_text") or "").strip()
+        if not csv_text:
+            raise ValueError("Provide either 'csv_text' or 'vms' list")
+        raw_vms = [r for r in csv.DictReader(io.StringIO(csv_text)) if any((v or "").strip() for v in r.values())]
+    norm_vms = [ctx.import_vmware._normalize_vm(v) for v in raw_vms]
+    org_id = str(body.get("org_id") or principal.get("org_id") or "migration")
+    project_id = str(body.get("project_id") or principal.get("project_id") or "prod")
+    if principal.get("org_id") and (
+        principal["org_id"] != org_id
+        or (principal.get("project_id") and principal["project_id"] != project_id)
+    ):
+        raise cp.AuthorizationError("API key is scoped to another organization/project")
+    ns = str(body.get("namespace") or cozystack_driver.tenant_namespace(org_id, project_id))
+    plan = ctx.import_vmware.plan_vmware_migration(
+        norm_vms,
+        namespace=ns,
+        catalog_path=plane.catalog_path,
+        vm_sizes=cloud_rate_card.effective_sizes(plane.conn, plane.catalog_path, "vm"),
+        vol_sizes=cloud_rate_card.effective_sizes(plane.conn, plane.catalog_path, "volume"),
+        currency=cloud_rate_card.currency(plane.conn),
+        include_manifests=True,
+        vcenter_url=body.get("vcenter_url") or None,
+        vcenter_secret_ref=body.get("vcenter_secret_ref") or None,
+        vcenter_thumbprint=body.get("vcenter_thumbprint") or None,
+        storage_class=str(body.get("storage_class") or "longhorn"),
+    )
+    all_docs = [doc for docs in (plan.pop("manifests", {}) or {}).values() for doc in docs]
+    plan["yaml"] = "---\n".join(cozystack_driver._dump_doc(d) for d in all_docs)
+    applied_live = False
+    if body.get("apply"):
+        early = _apply_vmware_migration_live(plane, handler, actor, role, allowed_actions, org_id, project_id, ns, norm_vms, plan, all_docs)
+        if early is not None:
+            return early
+        applied_live = True
+    plan["applied"] = applied_live
+    plan["applied_count"] = len(all_docs) if applied_live else 0
+    return bool(handler._send(200, plan))
 
 
 def _plat_directory(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:

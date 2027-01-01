@@ -835,48 +835,60 @@ def _int_previews(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _int_ops(ctx, self, method, parsed, parts, principal) -> bool:
-    plane, k8s_client, vault_client = ctx.plane, ctx.k8s_client, ctx.vault_client
+def _int_ops_apply(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
+    if len(parts) == 4 and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
+        return self._send(200, k8s_client.list_managed_resources(parts[3], ns))
+    if len(parts) == 4 and method == "POST":
+        ctx.make_require_live_admin(principal)()
+        body = self._read_json()
+        ctx.check_any_active_freeze(body["namespace"])
+        res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
+        plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if len(parts) == 6 and method == "DELETE":
+        ctx.make_require_live_admin(principal)()
+        ctx.check_any_active_freeze(parts[4])
+        res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
+        plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    return False
+
+
+def _int_ops_db_access(ctx, self, method, parsed, principal) -> bool:
+    plane, vault_client = ctx.plane, ctx.vault_client
+    actor, role = principal["actor"], principal["role"]
+    if parsed.path == "/v1/live/db-access/roles" and method == "GET":
+        return self._send(200, vault_client.list_db_access_roles())
+    if parsed.path == "/v1/live/db-access/issue" and method == "POST":
+        ctx.make_require_live_dev_or_admin(principal)()
+        body = self._read_json()
+        try:
+            res = vault_client.issue_db_access_credentials(str(body.get("role") or ""), actor=actor, caller_role=role)
+        except live_vault_ops.LiveVaultError as exc:
+            return self._send(exc.status_code, {"error": str(exc)})
+        audit_safe = {k: v for k, v in res.items() if k != "password"}
+        plane._record_audit(
+            actor, role, "live.db_access.issue", "cluster", "live",
+            res["role"], None, audit_safe, "allowed",
+            f"minted {res['privilege']} short-lived PostgreSQL login {res['username']} on {res['database']}", None,
+        )
+        plane.conn.commit()
+        return self._send(201, res)
+    return False
+
+
+def _int_ops(ctx, self, method, parsed, parts, principal) -> bool:
     if parsed.path == "/v1/live/jml/offboard" and method == "POST":
         return _int_jml_offboard(ctx, self, principal)
     if parts[2] == "apply":
-        if len(parts) == 4 and method == "GET":
-            ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
-            return self._send(200, k8s_client.list_managed_resources(parts[3], ns))
-        if len(parts) == 4 and method == "POST":
-            ctx.make_require_live_admin(principal)()
-            body = self._read_json()
-            ctx.check_any_active_freeze(body["namespace"])
-            res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
-            plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
-            plane.conn.commit()
-            return self._send(200, res)
-        if len(parts) == 6 and method == "DELETE":
-            ctx.make_require_live_admin(principal)()
-            ctx.check_any_active_freeze(parts[4])
-            res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
-            plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
-            plane.conn.commit()
-            return self._send(200, res)
+        return _int_ops_apply(ctx, self, method, parsed, parts, principal)
     if parts[2] == "db-access":
-        if parsed.path == "/v1/live/db-access/roles" and method == "GET":
-            return self._send(200, vault_client.list_db_access_roles())
-        if parsed.path == "/v1/live/db-access/issue" and method == "POST":
-            ctx.make_require_live_dev_or_admin(principal)()
-            body = self._read_json()
-            try:
-                res = vault_client.issue_db_access_credentials(str(body.get("role") or ""), actor=actor, caller_role=role)
-            except live_vault_ops.LiveVaultError as exc:
-                return self._send(exc.status_code, {"error": str(exc)})
-            audit_safe = {k: v for k, v in res.items() if k != "password"}
-            plane._record_audit(
-                actor, role, "live.db_access.issue", "cluster", "live",
-                res["role"], None, audit_safe, "allowed",
-                f"minted {res['privilege']} short-lived PostgreSQL login {res['username']} on {res['database']}", None,
-            )
-            plane.conn.commit()
-            return self._send(201, res)
+        return _int_ops_db_access(ctx, self, method, parsed, principal)
     if parts[2] == "previews":
         return _int_previews(ctx, self, method, parsed, parts, principal)
     return False
