@@ -183,6 +183,33 @@ def follow_pipeline(api, project, pipeline, args):
     raise ServiceError(f"The pipeline did not finish within {args.timeout} minutes: {pipeline['web_url']}")
 
 
+def _trigger_gitlab_deploy_pipeline(api, entry, before, args):
+    project = api.request("GET", "/projects/" + quote(entry["project"], safe=""))
+    default_branch = project["default_branch"]
+    ref = args.ref or default_branch
+    if args.environment not in FEATURE_BRANCH_ENVS and ref != default_branch:
+        raise ServiceError(f"{args.environment} deploys only from {default_branch}; use --release-version to promote a release")
+    refuse_concurrent(api, project, args.environment)
+    commit = api.request("GET", f"/projects/{project['id']}/repository/commits/{quote(ref, safe='')}")
+    variables = [{"key": "PIPELINE_MODE", "value": "full"}, {"key": "DEPLOYMENT_ENVIRONMENT", "value": args.environment}]
+    if args.release_version:
+        variables.append({"key": "RELEASE_VERSION", "value": args.release_version})
+    what = describe(args, ref, commit)
+    print(f"Deploying {args.application} {what} to {args.environment} (currently {before['revision'][:8] or 'none'}, "
+          f"{before['sync']}/{before['health']}).")
+    if not confirm("Start the pipeline?", args.yes):
+        print("Cancelled.")
+        return 1
+    pipeline = api.request("POST", f"/projects/{project['id']}/pipeline", {"ref": ref, "variables": variables})
+    print(f"Pipeline {pipeline['id']}: {pipeline['web_url']}", flush=True)
+    pipeline = follow_pipeline(api, project, pipeline, args)
+    if pipeline is None:
+        return 2
+    if pipeline["status"] != "success":
+        raise ServiceError(f"The pipeline ended {pipeline['status']}: {pipeline['web_url']}")
+    return 0
+
+
 def deploy(args):
     apps = applications()
     entry = apps.get(args.application)
@@ -193,29 +220,9 @@ def deploy(args):
     try:
         with forward("service/gitlab", 80) as origin:
             api = HTTP(origin + "/api/v4", {"PRIVATE-TOKEN": token})
-            project = api.request("GET", "/projects/" + quote(entry["project"], safe=""))
-            default_branch = project["default_branch"]
-            ref = args.ref or default_branch
-            if args.environment not in FEATURE_BRANCH_ENVS and ref != default_branch:
-                raise ServiceError(f"{args.environment} deploys only from {default_branch}; use --release-version to promote a release")
-            refuse_concurrent(api, project, args.environment)
-            commit = api.request("GET", f"/projects/{project['id']}/repository/commits/{quote(ref, safe='')}")
-            variables = [{"key": "PIPELINE_MODE", "value": "full"}, {"key": "DEPLOYMENT_ENVIRONMENT", "value": args.environment}]
-            if args.release_version:
-                variables.append({"key": "RELEASE_VERSION", "value": args.release_version})
-            what = describe(args, ref, commit)
-            print(f"Deploying {args.application} {what} to {args.environment} (currently {before['revision'][:8] or 'none'}, "
-                  f"{before['sync']}/{before['health']}).")
-            if not confirm("Start the pipeline?", args.yes):
-                print("Cancelled.")
-                return 1
-            pipeline = api.request("POST", f"/projects/{project['id']}/pipeline", {"ref": ref, "variables": variables})
-            print(f"Pipeline {pipeline['id']}: {pipeline['web_url']}", flush=True)
-            pipeline = follow_pipeline(api, project, pipeline, args)
-            if pipeline is None:
-                return 2
-            if pipeline["status"] != "success":
-                raise ServiceError(f"The pipeline ended {pipeline['status']}: {pipeline['web_url']}")
+            rc = _trigger_gitlab_deploy_pipeline(api, entry, before, args)
+            if rc:
+                return rc
     except HTTPFailure as error:
         raise ServiceError(f"GitLab rejected the request (HTTP {error.status}); check the ref and the project's CI contract") from None
     finally:

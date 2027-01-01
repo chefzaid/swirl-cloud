@@ -45,6 +45,14 @@ class Sonar:
             raise SonarError("SonarQube base URL must use http:// or https://")
         self.base = base.rstrip("/")
 
+    @staticmethod
+    def _parse_json_body(response, method, path):
+        body = response.read(4 * 1024 * 1024 + 1)
+        if len(body) > 4 * 1024 * 1024:
+            raise SonarError(f"SonarQube {method} {path}: response exceeded 4 MiB safety limit")
+        parsed = json.loads(body) if body else {}
+        return parsed if isinstance(parsed, dict) else {}
+
     def call(self, method, path, authorization=None, data=None):
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         if authorization:
@@ -53,11 +61,7 @@ class Sonar:
                                          data=None if data is None else urllib.parse.urlencode(data).encode())
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                body = response.read(4 * 1024 * 1024 + 1)
-                if len(body) > 4 * 1024 * 1024:
-                    raise SonarError(f"SonarQube {method} {path}: response exceeded 4 MiB safety limit")
-                parsed = json.loads(body) if body else {}
-                return parsed if isinstance(parsed, dict) else {}
+                return self._parse_json_body(response, method, path)
         except urllib.error.HTTPError as error:
             with error:
                 raise SonarError(f"SonarQube {method} {path}: HTTP {error.code}") from None

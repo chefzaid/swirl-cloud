@@ -60,16 +60,20 @@ def _parse_http_error_json(error):
         return {}
 
 
+def _read_cloudflare_response(response):
+    raw = response.read(8 * 1024 * 1024 + 1)
+    if len(raw) > 8 * 1024 * 1024:
+        raise ServiceError("Cloudflare response exceeded 8 MiB safety limit")
+    parsed = json.loads(raw)
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def call_once(request, missing, last):
     """Cloudflare's answer, MISSING for a 404 the caller allows, or RETRY."""
     # Cloudflare's API occasionally answers 5xx or an empty body; retry those.
     try:
         with urlopen(request, timeout=60) as response:
-            raw = response.read(8 * 1024 * 1024 + 1)
-            if len(raw) > 8 * 1024 * 1024:
-                raise ServiceError("Cloudflare response exceeded 8 MiB safety limit")
-            parsed = json.loads(raw)
-            return parsed if isinstance(parsed, dict) else {}
+            return _read_cloudflare_response(response)
     except HTTPError as error:
         with error:
             if missing and error.code == 404:
@@ -201,6 +205,18 @@ def _resolve_outage_watch_target(args):
     return token, identity, domain, zones[0]["account"]["id"]
 
 
+def _print_deploy_summary(created, endpoints, smtp, args):
+    print(f"Outage watch {'created' if created else 'updated'}: {len(endpoints)} endpoints every five minutes, "
+          f"emails to {smtp['alert_to'].replace(',', ', ')} through {smtp['host']}")
+    for endpoint in endpoints:
+        print(f"  {endpoint}")
+    if args.drill:
+        print(f"Drill: a simulated endpoint fails for {args.drill} minutes; expect a DOWN email within ten minutes "
+              "and an UP email after the drill. Rerun without --drill afterwards to remove it.")
+    if args.report:
+        print("The status of every endpoint is emailed after the next check (within five minutes)")
+
+
 def main():
     args = _build_outage_watch_parser().parse_args()
     token, identity, domain, account = _resolve_outage_watch_target(args)
@@ -225,15 +241,7 @@ def main():
     ensure_workers_subdomain(token, account, identity.get("ORGANIZATION_SLUG") or domain.split(".")[0])
     drill_until = int((time.time() + args.drill * 60) * 1000) if args.drill else None
     created = deploy(token, account, bindings(smtp, endpoints, domain, drill_until, uuid.uuid4().hex if args.report else None))
-    print(f"Outage watch {'created' if created else 'updated'}: {len(endpoints)} endpoints every five minutes, "
-          f"emails to {smtp['alert_to'].replace(',', ', ')} through {smtp['host']}")
-    for endpoint in endpoints:
-        print(f"  {endpoint}")
-    if args.drill:
-        print(f"Drill: a simulated endpoint fails for {args.drill} minutes; expect a DOWN email within ten minutes "
-              "and an UP email after the drill. Rerun without --drill afterwards to remove it.")
-    if args.report:
-        print("The status of every endpoint is emailed after the next check (within five minutes)")
+    _print_deploy_summary(created, endpoints, smtp, args)
 
 
 if __name__ == "__main__":

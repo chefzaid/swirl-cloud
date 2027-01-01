@@ -168,6 +168,17 @@ SQL = {
 }
 
 
+def _keycloak_search_terms(kc_entries):
+    if not isinstance(kc_entries, list):
+        return [], []
+    usernames = [entry["account"].get("username") for entry in kc_entries]
+    ids = [entry["account"].get("id") for entry in kc_entries]
+    who = ([{"terms": {"keycloak.username": usernames}}] if usernames else []) + (
+        [{"terms": {"keycloak.userId": ids}}] if ids else []
+    )
+    return usernames, who
+
+
 def collect(email):
     """{source: data or {"error": text}} for every source; a failing source never stops the others."""
     realm = None
@@ -180,10 +191,7 @@ def collect(email):
             found[name] = {"error": str(error)}
 
     attempt("keycloak", lambda: keycloak(realm or identity()["KEYCLOAK_REALM"], email))
-    usernames = [entry["account"].get("username") for entry in found["keycloak"]] if isinstance(found["keycloak"], list) else []
-    ids = [entry["account"].get("id") for entry in found["keycloak"]] if isinstance(found["keycloak"], list) else []
-    who = [{"terms": {"keycloak.username": usernames}}] if usernames else []
-    who += [{"terms": {"keycloak.userId": ids}}] if ids else []
+    usernames, who = _keycloak_search_terms(found["keycloak"])
     attempt("identity-events", lambda: elasticsearch("identity-audit-*", {"bool": {"should": who, "minimum_should_match": 1}}) if who else [])
     attempt("access-grants", lambda: elasticsearch("access-grants", {"terms": {"user": usernames}}) if usernames else [])
     attempt("gitlab", lambda: gitlab(email))
@@ -294,7 +302,7 @@ def subject_digest(email, failed):
     return hashlib.sha256((domain + email.lower()).encode()).hexdigest()[:16]
 
 
-def main(argv=None):
+def _build_data_subject_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser("export")
@@ -306,6 +314,16 @@ def main(argv=None):
     erase.add_argument("--plan", action="store_true", help="print the erasure plan; required, erasure itself is done by hand")
     erase.add_argument("--reference", default="")
     commands.add_parser("list")
+    return parser
+
+
+def _print_failed_sources(failed, found, *, stream=sys.stdout):
+    for source in failed:
+        print(f"  not collected: {source}: {found[source]['error']}", file=stream)
+
+
+def main(argv=None):
+    parser = _build_data_subject_parser()
     args = parser.parse_args(argv)
     if args.command == "list":
         return print_requests()
@@ -324,15 +342,13 @@ def main(argv=None):
             parser.error("erase needs --plan: it lists the steps, which are done by hand")
         print(erasure_plan(subject, found, now), end="")
         record_request(entry)
-        for source in failed:
-            print(f"  not collected: {source}: {found[source]['error']}", file=sys.stderr)
+        _print_failed_sources(failed, found, stream=sys.stderr)
         return 1 if failed else 0
     directory = Path(args.output_dir) / f"data-subject-{now:%Y%m%d-%H%M%S}"
     write_export(directory, subject, found, args.reference, now)
     record_request(entry)
     print(f"Wrote {directory} ({len(found) - len(failed)} of {len(found)} sources).")
-    for source in failed:
-        print(f"  not collected: {source}: {found[source]['error']}")
+    _print_failed_sources(failed, found)
     return 1 if failed else 0
 
 
