@@ -592,6 +592,19 @@ def _exec_self_check(ctx, self):
     })
 
 
+def _count_prom_compliance_checks(ctx) -> tuple[int, int, int]:
+    c_pass = c_warn = c_fail = 0
+    for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
+        v = int(round(prom_val(r)))
+        if v == 2:
+            c_pass += 1
+        elif v == 1:
+            c_warn += 1
+        else:
+            c_fail += 1
+    return c_pass, c_warn, c_fail
+
+
 def _collect_prom_compliance_and_tls(ctx, *, include_slo: bool = False, include_cert: bool = False) -> dict:
     out = {"comp_pass": 0, "comp_warn": 0, "comp_fail": 0, "https_cnt": 0, "tls13_cnt": 0, "slo_pct": 100.0, "min_cert_days": None}
     if not ctx.prom_base:
@@ -602,22 +615,13 @@ def _collect_prom_compliance_and_tls(ctx, *, include_slo: bool = False, include_
                 out["https_cnt"] += 1
                 if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
                     out["tls13_cnt"] += 1
-        for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
-            v = int(round(prom_val(r)))
-            if v == 2:
-                out["comp_pass"] += 1
-            elif v == 1:
-                out["comp_warn"] += 1
-            else:
-                out["comp_fail"] += 1
+        out["comp_pass"], out["comp_warn"], out["comp_fail"] = _count_prom_compliance_checks(ctx)
         if include_slo:
             slos = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
             if slos:
                 out["slo_pct"] = round(sum(slos) / len(slos), 1)
         if include_cert:
-            rows_mc = ctx.query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
-            if rows_mc:
-                out["min_cert_days"] = round(prom_val(rows_mc[0]), 1)
+            out["min_cert_days"] = opt_round(ctx.prom_scalar("min((probe_ssl_earliest_cert_expiry - time()) / 86400)"), 1)
     except Exception:
         pass
     return out

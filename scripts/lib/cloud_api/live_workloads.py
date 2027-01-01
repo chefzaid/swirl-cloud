@@ -779,6 +779,22 @@ def _score_dr_backup_volumes(bvs: list[dict], now_ts: float) -> tuple[list[dict]
     return vol_rows, fresh_24h, stale_24h, excluded_empty, total_bytes
 
 
+def _evaluate_dr_backup_timers(ctx) -> dict | None:
+    bk_units = [
+        (str((r.get("metric") or {}).get("unit") or ""), prom_val(r) >= 1.0)
+        for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
+        if any(tok in str((r.get("metric") or {}).get("unit") or "").lower() for tok in ("backup", "dump", "restore", "seal", "evidence"))
+    ]
+    if not bk_units:
+        return None
+    failed_bk = [u for u, ok in bk_units if not ok]
+    return {
+        "id": "host-backup-timers", "label": "Host Systemd Backup & Dump Timers", "target": "100% backup timers healthy",
+        "observed": f"{len(bk_units) - len(failed_bk)}/{len(bk_units)} healthy", "status": "pass" if not failed_bk else "fail",
+        "detail": f"Failed unit(s): {', '.join(failed_bk)}" if failed_bk else "All host backup/dump/seal systemd timers green",
+    }
+
+
 def _evaluate_dr_prom_controls(ctx, now_ts: float) -> list[dict]:
     controls: list[dict] = []
     try:
@@ -804,16 +820,9 @@ def _evaluate_dr_prom_controls(ctx, now_ts: float) -> list[dict]:
             ev_d = round((now_ts - ev_ts) / 86400.0, 1)
             controls.append({"id": "evidence-pack", "label": "Monthly Compliance Evidence Pack", "target": "Generated <= 35d",
                              "observed": f"{ev_d}d ago", "status": "pass" if ev_d <= 35.0 else "warn", "detail": "Signed monthly compliance & DR evidence bundle"})
-        bk_units = [
-            (str((r.get("metric") or {}).get("unit") or ""), prom_val(r) >= 1.0)
-            for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
-            if any(tok in str((r.get("metric") or {}).get("unit") or "").lower() for tok in ("backup", "dump", "restore", "seal", "evidence"))
-        ]
-        if bk_units:
-            failed_bk = [u for u, ok in bk_units if not ok]
-            controls.append({"id": "host-backup-timers", "label": "Host Systemd Backup & Dump Timers", "target": "100% backup timers healthy",
-                             "observed": f"{len(bk_units) - len(failed_bk)}/{len(bk_units)} healthy", "status": "pass" if not failed_bk else "fail",
-                             "detail": f"Failed unit(s): {', '.join(failed_bk)}" if failed_bk else "All host backup/dump/seal systemd timers green"})
+        timer_ctrl = _evaluate_dr_backup_timers(ctx)
+        if timer_ctrl is not None:
+            controls.append(timer_ctrl)
     except Exception:
         pass
     return controls
