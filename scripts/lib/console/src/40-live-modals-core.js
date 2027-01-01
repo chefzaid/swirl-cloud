@@ -461,7 +461,7 @@ function openLivePodExecModal(pod) {
       toast(`Executed audited command (exit ${res.exitCode})`, res.exitCode === 0 ? "ok" : "warn");
     } catch (e) { outPre.textContent = `Error: ${e.message}`; toast(e.message, "err"); }
   }, "btn btn-sm btn-primary");
-  const presetBar = filterPills("margin-bottom:10px", ..._LIVE_POD_EXEC_PRESETS.map(([lbl, cmd]) => el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => { cmdIn.value = cmd; cmdIn.focus(); } })),
+  const presetBar = filterPills("margin-bottom:10px", ..._LIVE_POD_EXEC_PRESETS.map(([lbl, cmd]) => filterPill(lbl, false, () => { cmdIn.value = cmd; cmdIn.focus(); })),
   );
   openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, divBox(metaSlot, presetBar, formRow(formField("Container", cSel), formField("Shell Command", cmdIn)),
     isProd ? fieldStyled("margin-bottom:10px", "Prod JIT Grant ID (Dual-Person Approved)", jitIn) : null,
@@ -703,7 +703,7 @@ function openProbeHistoryModal(targetUrl) {
   async function loadHist() {
     winBar.textContent = "";
     for (const opt of ["6h", "24h", "7d"]) {
-      winBar.appendChild(el("button", { class: `filter-pill${win === opt ? " active" : ""}`, type: "button", text: opt, onclick: () => { win = opt; loadHist(); } }));
+      winBar.appendChild(filterPill(opt, win === opt, () => { win = opt; loadHist(); }));
     }
     holder.textContent = `Querying Prometheus ${win} probe history…`;
     try {
@@ -729,12 +729,7 @@ function openClusterChangesModal() {
   async function loadChanges() {
     winBar.textContent = "";
     for (const hOpt of [6, 24, 72]) {
-      winBar.appendChild(el("button", {
-        class: `filter-pill${hrs === hOpt ? " active" : ""}`,
-        type: "button",
-        text: `Last ${hOpt}h`,
-        onclick: () => { hrs = hOpt; loadChanges(); },
-      }));
+      winBar.appendChild(filterPill(`Last ${hOpt}h`, hrs === hOpt, () => { hrs = hOpt; loadChanges(); }));
     }
     holder.textContent = `Scanning cluster changes in the last ${hrs}h…`;
     try {
@@ -1147,12 +1142,7 @@ function openEventsTimelineModal() {
   async function loadEv() {
     bar.textContent = "";
     for (const [val, lbl] of [["", "All"], ["Warning", "Warnings Only"], ["Normal", "Normal Only"]]) {
-      bar.appendChild(el("button", {
-        class: `filter-pill${evType === val ? " active" : ""}`,
-        type: "button",
-        text: lbl,
-        onclick: () => { evType = val; loadEv(); },
-      }));
+      bar.appendChild(filterPill(lbl, evType === val, () => { evType = val; loadEv(); }));
     }
     holder.textContent = "Querying live Kubernetes events…";
     try {

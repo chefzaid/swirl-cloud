@@ -330,7 +330,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
     visibleRows = _filterAuditEvents(items, resFilter, catSel.value, qIn.value.trim().toLowerCase());
     resPills.textContent = "";
     for (const [fid, flbl] of [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]]) {
-      resPills.appendChild(el("button", { class: `filter-pill${resFilter === fid ? " active" : ""}`, type: "button", text: flbl, onclick: () => { resFilter = fid; paintAudit(); } }));
+      resPills.appendChild(filterPill(flbl, resFilter === fid, () => { resFilter = fid; paintAudit(); }));
     }
     tblSlot.textContent = "";
     tblSlot.appendChild(visibleRows.length
@@ -353,24 +353,9 @@ async function renderAudit(container) {
   const mode = state.auditMode || (state.auditOnlyAgents ? "agents" : "live");
   container.appendChild(pageHeader(t("navAudit"), t("auditDesc"), "transparency", [
     btnSm("Activity Analytics", _openAuditActivityDigestModal),
-    el("button", {
-      class: `filter-pill${mode === "live" ? " active" : ""}`,
-      type: "button",
-      text: "Live Platform & Cluster Ops",
-      onclick: () => { state.auditMode = "live"; state.auditOnlyAgents = false; renderView(); },
-    }),
-    el("button", {
-      class: `filter-pill${mode === "project" ? " active" : ""}`,
-      type: "button",
-      text: "Project Events",
-      onclick: () => { state.auditMode = "project"; state.auditOnlyAgents = false; renderView(); },
-    }),
-    el("button", {
-      class: `filter-pill${mode === "agents" ? " active" : ""}`,
-      type: "button",
-      text: "AI Agents Only (role=agent)",
-      onclick: () => { state.auditMode = "agents"; state.auditOnlyAgents = true; renderView(); },
-    }),
+    filterPill("Live Platform & Cluster Ops", mode === "live", () => { state.auditMode = "live"; state.auditOnlyAgents = false; renderView(); }),
+    filterPill("Project Events", mode === "project", () => { state.auditMode = "project"; state.auditOnlyAgents = false; renderView(); }),
+    filterPill("AI Agents Only (role=agent)", mode === "agents", () => { state.auditMode = "agents"; state.auditOnlyAgents = true; renderView(); }),
   ]));
   const slot = loadingCard();
   container.appendChild(slot);
@@ -701,16 +686,11 @@ function _renderDocsArticleReaderCard(art) {
   ));
   if (headings.length > 1) {
     readerCard.appendChild(filterPills("margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)", el("span", { class: "card-sub", style: "margin-right:4px;align-self:center", text: "On this page:" }),
-      ...headings.map((h) => el("button", {
-        class: "filter-pill",
-        type: "button",
-        text: h,
-        onclick: () => {
+      ...headings.map((h) => filterPill(h, false, () => {
           const slug = "doc-h-" + docHeadingSlug(h);
           const node = document.getElementById(slug);
           if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
-        },
-      })),
+        })),
     ));
   }
   readerCard.appendChild(renderSafeMarkdown(art.body, art.section || ""));
@@ -718,28 +698,18 @@ function _renderDocsArticleReaderCard(art) {
 }
 
 function _renderDocsSectionPills() {
-  return filterPills("", el("button", {
-      class: `filter-pill${!state.docsSection ? " active" : ""}`,
-      type: "button",
-      text: "All Sections",
-      onclick: async () => {
+  return filterPills("", filterPill("All Sections", !state.docsSection, async () => {
         state.docsSection = "";
         const res = await apiGetOr(`/docs?q=${encodeURIComponent(state.docsQuery)}`, { articles: [] });
         state.docsArticles = res.articles || [];
         renderView();
-      },
-    }),
-    ...state.docsSections.map((s) => el("button", {
-      class: `filter-pill${state.docsSection === s.id ? " active" : ""}`,
-      type: "button",
-      text: `${s.title} (${s.count})`,
-      onclick: async () => {
+      }),
+    ...state.docsSections.map((s) => filterPill(`${s.title} (${s.count})`, state.docsSection === s.id, async () => {
         state.docsSection = s.id;
         const res = await apiGetOr(`/docs?q=${encodeURIComponent(state.docsQuery)}&section=${encodeURIComponent(s.id)}`, { articles: [] });
         state.docsArticles = res.articles || [];
         renderView();
-      },
-    })),
+      })),
   );
 }
 
@@ -1622,14 +1592,11 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
     if ((stFilter === "failing" && cv !== 0) || (stFilter === "passing" && cv !== 2) || (stFilter === "manual" && !isManual)) return false;
     return !term || `${c.id} ${c.title} ${c.objective} ${JSON.stringify(c.frameworks)}`.toLowerCase().includes(term);
   });
-  const statusPillBtn = (key, label) => el("button", {
-    class: `filter-pill${stFilter === key ? " active" : ""}`, type: "button", text: label,
-    onclick: () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); },
-  });
+  const statusPillBtn = (key, label) => filterPill(label, stFilter === key, () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); });
 
   slot.appendChild(cardBox(
     el("div", { class: "toolbar" },
-      filterPills("", el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
+      filterPills("", filterPill(`All (${controls.length})`, state.complianceFw === "all" && stFilter === "all", () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); }),
         statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
         state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
       ),

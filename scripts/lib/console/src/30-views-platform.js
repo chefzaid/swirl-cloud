@@ -1366,7 +1366,7 @@ function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
     const vis = hardList.filter((w) => (!nf || w.namespace === nf) && (hMode === "all" || (hMode === "gaps" ? !w.hardened : Boolean(w.hardened))));
     hPills.textContent = "";
     for (const [id, lbl] of [["gaps", `With Gaps (${hs.withGaps || 0})`], ["ok", `Hardened (${hs.fullyHardened || 0})`], ["all", `All (${hardList.length})`]]) {
-      hPills.appendChild(el("button", { class: `filter-pill${hMode === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { hMode = id; paintHardening(); } }));
+      hPills.appendChild(filterPill(lbl, hMode === id, () => { hMode = id; paintHardening(); }));
     }
     hTblSlot.textContent = "";
     hTblSlot.appendChild(vis.length ? buildTable(
@@ -1978,7 +1978,7 @@ function _renderDevTabApiExplorer(container) {
     function paintApi() {
       domPills.textContent = "";
       for (const [did, dlbl] of [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]]) {
-        domPills.appendChild(el("button", { class: `filter-pill${domFilter === did ? " active" : ""}`, type: "button", text: dlbl, onclick: () => { domFilter = did; paintApi(); } }));
+        domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); }));
       }
       const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase());
       tblSlot.textContent = "";
@@ -2158,7 +2158,7 @@ function renderDevStudio(container) {
     ["api-explorer", "Live OpenAPI Explorer"],
   ];
   container.appendChild(filterPills("margin-bottom:14px", tabs.map(([id, lbl]) =>
-    el("button", { class: `filter-pill${state.devTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.devTab = id; renderView(); } }),
+    filterPill(lbl, state.devTab === id, () => { state.devTab = id; renderView(); }),
   )));
   const renderTab = _DEV_STUDIO_TABS[state.devTab] || _renderDevTabJobs;
   renderTab(container, divBox(), divBox());

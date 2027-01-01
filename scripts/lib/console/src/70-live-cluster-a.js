@@ -929,15 +929,10 @@ function _renderRoutingTrafficSection(slot, trfRes) {
     const ts = (data && data.summary) || {};
     const svcs = (data && data.services) || [];
     const win = data.window || "1h";
-    const wSel = filterPills("", ...["1h", "6h", "24h"].map((wopt) => el("button", {
-        class: `filter-pill${win === wopt ? " active" : ""}`,
-        type: "button",
-        text: wopt,
-        onclick: async () => {
+    const wSel = filterPills("", ...["1h", "6h", "24h"].map((wopt) => filterPill(wopt, win === wopt, async () => {
           const next = await apiGetOr(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`);
           if (next && next.available) paintTrafficCard(next);
-        },
-      })),
+        })),
     );
     trfSlot.textContent = "";
     trfSlot.appendChild(_buildRoutingTrafficHeader(ts, svcs, win, wSel));
@@ -1275,7 +1270,7 @@ function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, cert
       filterPills("", ...[
         ["all", `All (${allCerts.length})`], ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`],
         ["HTTPS", `HTTPS (${httpsCerts.length})`], ["Traefik", `Traefik (${trCerts.length})`], ["K3s PKI", `K3s PKI (${k3sCerts.length})`],
-      ].map(([fid, flabel]) => el("button", { class: `filter-pill${tlFilter === fid ? " active" : ""}`, type: "button", text: flabel, onclick: () => { tlFilter = fid; paintCertTimeline(); } }))),
+      ].map(([fid, flabel]) => filterPill(flabel, tlFilter === fid, () => { tlFilter = fid; paintCertTimeline(); }))),
     ));
     tlWrap.appendChild(shown.length ? buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => [
       cellPill(c.cat, "muted"), cellMonoMd(c.target), cellPill(c.type, c.type === "TLS 1.3" ? "ok" : "muted"), formatDate(c.expiresAt), _buildCertCountdownCell(c, certPill),
@@ -1673,7 +1668,7 @@ function _renderAlertsPromqlWorkbench(slot) {
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
   slot.appendChild(cardMt(
     cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))),
-    divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px", ..._PROMQL_WORKBENCH_PRESETS.map((pr) => el("button", { class: "filter-pill", type: "button", text: pr.label, onclick: () => { pqIn.value = pr.expr; runPromql(); } }))),
+    divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px", ..._PROMQL_WORKBENCH_PRESETS.map((pr) => filterPill(pr.label, false, () => { pqIn.value = pr.expr; runPromql(); }))),
     actionRow("flex-wrap:wrap", pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")),
     pqOut,
   ));
@@ -1714,7 +1709,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
       const vis = rules.filter((r) => (stFilter === "all" || r.state === stFilter) && (!gf || r.group === gf) && (!q || `${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)));
       stPills.textContent = "";
       for (const [fid, flbl] of [["all", `All (${rules.length})`], ["firing", `Firing (${rs.firingCount || 0})`], ["pending", `Pending (${rs.pendingCount || 0})`], ["inactive", `Inactive (${rs.inactiveCount || 0})`]]) {
-        stPills.appendChild(el("button", { class: `filter-pill${stFilter === fid ? " active" : ""}`, type: "button", text: flbl, onclick: () => { stFilter = fid; paintRules(); } }));
+        stPills.appendChild(filterPill(flbl, stFilter === fid, () => { stFilter = fid; paintRules(); }));
       }
       rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => _buildAlertRuleCatalogRow(r, pqIn, runPromql))) : cardSub("No Prometheus alert rules match this filter."));
@@ -1816,7 +1811,7 @@ function _renderPrometheusTargetsCard(slot) {
       const vis = targets.filter((t) => (!jf || t.job === jf) && (tFilter === "all" || (tFilter === "down" ? t.health !== "up" : Number(t.scrapeDurationMs || 0) >= 500)));
       fPills.textContent = "";
       for (const [id, lbl] of [["all", `All (${targets.length})`], ["down", `Down (${ts.targetsDown || 0})`], ["slow", "Slow (>=500ms)"]]) {
-        fPills.appendChild(el("button", { class: `filter-pill${tFilter === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { tFilter = id; paintTargets(); } }));
+        fPills.appendChild(filterPill(lbl, tFilter === id, () => { tFilter = id; paintTargets(); }));
       }
       tSlot.textContent = "";
       tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], vis.slice(0, 60).map((t) => [

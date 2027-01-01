@@ -802,6 +802,10 @@ function filterPills(style = "", ...items) {
   return el("div", attrs, ...items);
 }
 
+function filterPill(label, active, onclick) {
+  return el("button", { class: `filter-pill${active ? " active" : ""}`, type: "button", text: String(label ?? ""), onclick });
+}
+
 function emptyState(text) {
   return el("div", { class: "empty-state", text: String(text ?? "") });
 }

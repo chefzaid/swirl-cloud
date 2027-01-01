@@ -283,7 +283,7 @@ function _renderOverviewLiveTrendsCard(container) {
     state.trendWindow = win;
     winBtns.textContent = "";
     for (const wopt of ["1h", "6h", "24h", "7d"]) {
-      winBtns.appendChild(el("button", { class: `filter-pill${state.trendWindow === wopt ? " active" : ""}`, type: "button", text: wopt, onclick: () => loadTrends(wopt) }));
+      winBtns.appendChild(filterPill(wopt, state.trendWindow === wopt, () => loadTrends(wopt)));
     }
     const tr = await apiGetLive(`/v1/live/metrics/trends?window=${encodeURIComponent(win)}`, { series: [] });
     trendsGrid.textContent = "";
@@ -330,7 +330,7 @@ function _renderOverviewTopConsumersCard(container) {
       const m = modes.find((x) => x.id === activeMode) || modes[0];
       tabsEl.textContent = "";
       for (const opt of modes) {
-        tabsEl.appendChild(el("button", { class: `filter-pill${activeMode === opt.id ? " active" : ""}`, type: "button", text: `${opt.label} (${(topData[opt.id] || []).length})`, onclick: () => { activeMode = opt.id; paintTop(); } }));
+        tabsEl.appendChild(filterPill(`${opt.label} (${(topData[opt.id] || []).length})`, activeMode === opt.id, () => { activeMode = opt.id; paintTop(); }));
       }
       const rows = topData[m.id] || [];
       const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0)));
@@ -908,10 +908,7 @@ function _renderProjectResourcesCard(container) {
   const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
   searchIn.addEventListener("input", () => { state.resSearch = searchIn.value; renderView(); });
   card.appendChild(el("div", { class: "toolbar" },
-    filterPills("", kinds.map((k) => el("button", {
-      class: `filter-pill${state.resFilterKind === k ? " active" : ""}`, type: "button",
-      text: k === "all" ? `All (${state.resources.length})` : k, onclick: () => { state.resFilterKind = k; renderView(); },
-    }))),
+    filterPills("", kinds.map((k) => filterPill(k === "all" ? `All (${state.resources.length})` : k, state.resFilterKind === k, () => { state.resFilterKind = k; renderView(); }))),
     searchIn,
   ));
   const term = state.resSearch.trim().toLowerCase();
@@ -2031,12 +2028,7 @@ async function renderFinops(container) {
     ["rate-card", "Rate Card & Pricing"],
   ];
   container.appendChild(filterPills("margin-bottom:14px", tabs.map(([id, lbl]) =>
-    el("button", {
-      class: `filter-pill${state.finopsTab === id ? " active" : ""}`,
-      type: "button",
-      text: lbl,
-      onclick: () => { state.finopsTab = id; renderView(); },
-    })
+    filterPill(lbl, state.finopsTab === id, () => { state.finopsTab = id; renderView(); })
   )));
   const tabHandlers = {
     "live-metering": _renderFinopsLiveMetering,

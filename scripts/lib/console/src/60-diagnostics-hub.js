@@ -1569,7 +1569,7 @@ function _renderAppTimelineBody(holder, appName, res) {
   function paintTl() {
     pills.textContent = "";
     for (const [k, lbl] of [["", `All (${items.length})`], ["gitops", `GitOps (${sm.gitops || 0})`], ["k8s-event", `K8s Events (${sm.k8sEvents || 0})`], ["audit", `Audit (${sm.audit || 0})`]]) {
-      pills.appendChild(el("button", { class: `filter-pill${catFilter === k ? " active" : ""}`, type: "button", text: lbl, onclick: () => { catFilter = k; paintTl(); } }));
+      pills.appendChild(filterPill(lbl, catFilter === k, () => { catFilter = k; paintTl(); }));
     }
     pills.appendChild(btnSm("Export CSV", () => downloadCsv(`swirl-timeline-${appName}.csv`, ["Timestamp", "Category", "Severity", "Actor", "Title", "Detail"], items.map((x) => [x.timestamp, x.category, x.severity, x.actor, x.title, x.detail]))));
     const rows = items.filter((x) => !catFilter || x.category === catFilter);

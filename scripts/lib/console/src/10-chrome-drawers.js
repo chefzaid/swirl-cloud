@@ -1856,7 +1856,7 @@ function openPitrModal(res) {
       el("label", null, spanText("Recovery Timeline Slider (last 24h):"), sliderLbl),
       slider,
       filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) =>
-        el("button", { class: "filter-pill", type: "button", text: lbl, onclick: () => applyMins(m) }),
+        filterPill(lbl, false, () => applyMins(m)),
       )),
     ),
     formRow(formField("New Cloned Cluster Name", nameIn), formField("Target UTC Timestamp (ISO-8601)", timeIn)),

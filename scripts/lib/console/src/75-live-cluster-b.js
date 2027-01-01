@@ -1087,7 +1087,7 @@ function _renderBackupsDbRestoreCard(slot) {
       const res = await apiGet("/v1/live/backups/database-jobs");
       dbChips.textContent = "";
       for (const d of (res.discoveredPostgresDatabases || [])) {
-        dbChips.appendChild(el("button", { class: "filter-pill", type: "button", text: d, onclick: () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; } }));
+        dbChips.appendChild(filterPill(d, false, () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; }));
       }
       dbJobsSlot.textContent = "";
       dbJobsSlot.appendChild(_buildDbRestoreJobsTable(res.jobs || [], loadDbRestoreJobs));
@@ -1260,7 +1260,7 @@ async function _openIncidentPostmortemModal() {
     winHours = hrs;
     winPills.textContent = "";
     for (const h of [6, 24, 72]) {
-      winPills.appendChild(el("button", { class: `filter-pill${winHours === h ? " active" : ""}`, type: "button", text: `${h}h window`, onclick: () => loadPm(h) }));
+      winPills.appendChild(filterPill(`${h}h window`, winHours === h, () => loadPm(h)));
     }
     bodyHolder.textContent = `Aggregating K8s Warning Events, Restarts, Argo CD deploys, and Audit mutations (${hrs}h)…`;
     try {
@@ -1609,9 +1609,9 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
     const q = evSearch.value.trim().toLowerCase();
     reasonBar.textContent = "";
     if (topReasons.length) {
-      reasonBar.appendChild(el("button", { class: `filter-pill${!activeReason ? " active" : ""}`, type: "button", text: "All Reasons", onclick: () => { activeReason = ""; paintEvents(); } }));
+      reasonBar.appendChild(filterPill("All Reasons", !activeReason, () => { activeReason = ""; paintEvents(); }));
       for (const [rsn, cnt] of topReasons) {
-        reasonBar.appendChild(el("button", { class: `filter-pill${activeReason === rsn ? " active" : ""}`, type: "button", text: `${rsn} (${cnt})`, onclick: () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); } }));
+        reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); }));
       }
     }
     const rows = allEvents.filter((e) => (!tf || e.type === tf) && (!nf || e.namespace === nf) && (!activeReason || (e.reason || "Unknown") === activeReason) && (!q || `${e.object || ""} ${e.reason || ""} ${e.message || ""}`.toLowerCase().includes(q)));
