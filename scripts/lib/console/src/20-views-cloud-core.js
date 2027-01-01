@@ -744,6 +744,26 @@ function _renderCreateImpactBox(nameIn, regSel, deltaEur) {
   );
 }
 
+async function _submitCreateResourceForm(nameIn, regSel, tagsIn, buildSpec, errSlot) {
+  errSlot.textContent = "";
+  const name = nameIn.value.trim();
+  if (!name) return;
+  const tags = {};
+  tagsIn.value.split(",").map((s) => s.trim()).filter(Boolean).forEach((pair) => {
+    const [k, ...rest] = pair.split("=");
+    if (k && rest.length) tags[k.trim()] = rest.join("=").trim();
+  });
+  const payload = { kind: state.createKind, name, size: state.createSize, region: regSel.value || "eu-west-1", spec: buildSpec(), tags, reconcile: true };
+  try {
+    const created = await apiRequest("POST", `${scopeBase()}/resources`, payload, { "Idempotency-Key": `console-${state.createKind}-${name}-${Date.now()}` });
+    toast(`Created ${created.resource.name} (${created.resource.actual_state})`, "ok");
+    state.createOpen = false;
+    await refreshCoreData();
+    renderView();
+    openResourceDrawer(created.resource, "overview");
+  } catch (err) { errSlot.appendChild(renderActionableError(err, payload)); }
+}
+
 function renderCreatePanel(parent) {
   const card = cardBox();
   card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", btn(t("close"), () => { state.createOpen = false; renderView(); }, "btn btn-ghost btn-sm")));
@@ -761,26 +781,7 @@ function renderCreatePanel(parent) {
   const impact = _renderCreateImpactBox(nameIn, regSel, deltaEur);
 
   card.appendChild(el("form", {
-    onsubmit: async (ev) => {
-      ev.preventDefault();
-      errSlot.textContent = "";
-      const name = nameIn.value.trim();
-      if (!name) return;
-      const tags = {};
-      tagsIn.value.split(",").map((s) => s.trim()).filter(Boolean).forEach((pair) => {
-        const [k, ...rest] = pair.split("=");
-        if (k && rest.length) tags[k.trim()] = rest.join("=").trim();
-      });
-      const payload = { kind: state.createKind, name, size: state.createSize, region: regSel.value || "eu-west-1", spec: buildSpec(), tags, reconcile: true };
-      try {
-        const created = await apiRequest("POST", `${scopeBase()}/resources`, payload, { "Idempotency-Key": `console-${state.createKind}-${name}-${Date.now()}` });
-        toast(`Created ${created.resource.name} (${created.resource.actual_state})`, "ok");
-        state.createOpen = false;
-        await refreshCoreData();
-        renderView();
-        openResourceDrawer(created.resource, "overview");
-      } catch (err) { errSlot.appendChild(renderActionableError(err, payload)); }
-    },
+    onsubmit: (ev) => { ev.preventDefault(); _submitCreateResourceForm(nameIn, regSel, tagsIn, buildSpec, errSlot); },
   },
     formRow1, row2.childNodes.length ? row2 : null, extra, impact,
     actionRow("margin-top:14px;justify-content:flex-end",
@@ -1478,6 +1479,15 @@ function _buildRateCardMutationButtons(card, canEdit, changedPayload, submit) {
   return { saveBtn, resetBtn };
 }
 
+async function _submitRateCardUpdate(body, label) {
+  try {
+    await apiRequest("PUT", "/pricing/rate-card", body);
+    await refreshSizesAfterRateCard();
+    toast(label, "ok");
+    renderView();
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function renderRateCard(container) {
   const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
   const slot = divText(t("loading"));
@@ -1498,22 +1508,14 @@ async function renderRateCard(container) {
   const status = cardSub("", "margin-top:8px");
 
   const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
-  async function submit(body, label) {
-    try {
-      await apiRequest("PUT", "/pricing/rate-card", body);
-      await refreshSizesAfterRateCard();
-      toast(label, "ok");
-      renderView();
-    } catch (e) { toast(e.message, "err"); }
-  }
-  const { saveBtn, resetBtn } = _buildRateCardMutationButtons(card, canEdit, changedPayload, submit);
+  const { saveBtn, resetBtn } = _buildRateCardMutationButtons(card, canEdit, changedPayload, _submitRateCardUpdate);
   const updateStatus = () => {
     const body = changedPayload();
     const n = (body.prices || []).length + Object.keys(body.metering || {}).length + (body.currency ? 1 : 0);
     status.textContent = n ? `${n} unsaved change${n === 1 ? "" : "s"}` : `${card.overrideCount} active override${card.overrideCount === 1 ? "" : "s"} · ${card.pricePromise}`;
     saveBtn.disabled = !canEdit || n === 0;
   };
-  const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, submit);
+  const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, _submitRateCardUpdate);
 
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), el("div", { class: "check-row", style: "margin-bottom:12px" },
     el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,

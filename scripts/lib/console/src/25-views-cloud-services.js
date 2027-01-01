@@ -154,6 +154,29 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
   }).catch(() => {});
 }
 
+function _buildSshCaSignerCard() {
+  const caPrinIn = textInput("", "ubuntu");
+  const caTtlIn = numInput("28800", { min: "60", max: "28800" });
+  const caOut = divBox();
+  return cardBox(
+    cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")),
+    formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), fieldEnd(btnSm("Validate & Generate Vault Sign CLI", async () => {
+      caOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", "/me/ssh-ca/validate", {
+          principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+          ttl_seconds: Number(caTtlIn.value) || 28800,
+        });
+        caOut.appendChild(divStyled("margin-top:10px",
+          actionRow("margin-bottom:6px", cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
+          codeBox(r.vault_cli),
+        ));
+      } catch (e) { caOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary btn-sm"))),
+    caOut,
+  );
+}
+
 function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   sshSlot.textContent = "";
   const sshErr = divBox();
@@ -162,14 +185,13 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   sshSlot.appendChild(cardHeader(`Personal OpenSSH Public Keys (${sshKeys.length})`, null, cellPill("ssh_pwauth: false Enforced on VMs", "ok")));
   sshSlot.appendChild(sshErr);
   sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), fieldEnd(btn("+ Add SSH Key", async () => {
-      sshErr.textContent = "";
-      try {
-        await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
-        toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok");
-        renderView();
-      } catch (e) { sshErr.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary"),
-  )));
+    sshErr.textContent = "";
+    try {
+      await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
+      toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok");
+      renderView();
+    } catch (e) { sshErr.appendChild(renderActionableError(e)); }
+  }, "btn btn-primary"))));
   sshSlot.appendChild(sshKeys.length ? buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"], sshKeys.map((k) => [
     cellStrong(k.name), cellMono(k.fingerprint), formatDate(k.created_at),
     btn(t("delete"), async () => {
@@ -177,28 +199,21 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
       catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-danger"),
   ])) : cardSub("No personal SSH keys registered yet."));
+  container.appendChild(_buildSshCaSignerCard());
+}
 
-  const caPrinIn = textInput("", "ubuntu");
-  const caTtlIn = numInput("28800", { min: "60", max: "28800" });
-  const caOut = divBox();
-  container.appendChild(cardBox(
-    cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")),
-    formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), fieldEnd(btnSm("Validate & Generate Vault Sign CLI", async () => {
-        caOut.textContent = "";
-        try {
-          const r = await apiRequest("POST", "/me/ssh-ca/validate", {
-            principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-            ttl_seconds: Number(caTtlIn.value) || 28800,
-          });
-          caOut.appendChild(divStyled("margin-top:10px",
-            actionRow("margin-bottom:6px", cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
-            codeBox(r.vault_cli),
-          ));
-        } catch (e) { caOut.appendChild(renderActionableError(e)); }
-      }, "btn btn-primary btn-sm"),
-    )),
-    caOut,
-  ));
+function _renderProjectApiKeysSlot(slot, keysRes) {
+  slot.textContent = "";
+  if (keysRes.status !== "fulfilled") { slot.appendChild(renderActionableError(keysRes.reason)); return; }
+  const items = (keysRes.value && keysRes.value.items) || [];
+  slot.appendChild(items.length ? buildTable(["Name", "Prefix", "Role", "Expires", "Status", "Action"], items.map((k) => [
+    cellStrong(k.name), cellMono(k.key_prefix), cellPill(k.role), k.expires_at,
+    statusPill(k.revoked_at ? "revoked" : "active"),
+    !k.revoked_at ? btn(t("revoke"), async () => {
+      try { await apiRequest("DELETE", `${scopeBase()}/keys/${encodeURIComponent(k.id)}`); toast(`Revoked ${k.name}`, "warn"); renderView(); }
+      catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger") : "—",
+  ])) : emptyState("No project API keys created yet."));
 }
 
 async function renderKeys(container) {
@@ -226,20 +241,7 @@ async function renderKeys(container) {
     apiGet(`${scopeBase()}/keys`),
     apiGetOr("/me/ssh-keys", { items: [] }),
   ]);
-  slot.textContent = "";
-  if (keysRes.status === "fulfilled") {
-    const items = (keysRes.value && keysRes.value.items) || [];
-    slot.appendChild(items.length ? buildTable(["Name", "Prefix", "Role", "Expires", "Status", "Action"], items.map((k) => [
-      cellStrong(k.name), cellMono(k.key_prefix), cellPill(k.role), k.expires_at,
-      statusPill(k.revoked_at ? "revoked" : "active"),
-      !k.revoked_at ? btn(t("revoke"), async () => {
-        try { await apiRequest("DELETE", `${scopeBase()}/keys/${encodeURIComponent(k.id)}`); toast(`Revoked ${k.name}`, "warn"); renderView(); }
-        catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-danger") : "—",
-    ])) : emptyState("No project API keys created yet."));
-  } else {
-    slot.appendChild(renderActionableError(keysRes.reason));
-  }
+  _renderProjectApiKeysSlot(slot, keysRes);
   if (sshRes.status === "fulfilled") {
     _renderSshKeysAndCaCards(container, sshSlot, (sshRes.value && sshRes.value.items) || []);
   } else {
@@ -915,6 +917,19 @@ function _renderContractPreviewResult(previewSlot, appNameIn, res) {
   ));
 }
 
+async function _submitContractPreview(fields, previewSlot) {
+  previewSlot.textContent = "";
+  try {
+    const res = await apiRequest("POST", "/apps/preview-contract", {
+      name: fields.appNameIn.value.trim(), repository: fields.repoIn.value.trim(),
+      runtime: fields.rtSel.value, version: fields.verSel.value,
+      port: Number(fields.portIn.value), health_path: fields.healthIn.value.trim(),
+      addons: Object.entries(fields.addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k),
+    });
+    _renderContractPreviewResult(previewSlot, fields.appNameIn, res);
+  } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderMarketplaceContractStudio(slot, rtData) {
   const runtimes = rtData.runtimes || {};
   const appNameIn = textInput("my-service", "orders-api");
@@ -939,6 +954,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
   syncRuntimeVersions();
 
   const previewSlot = divBox();
+  const fields = { appNameIn, repoIn, rtSel, verSel, portIn, healthIn, addonChecks };
   slot.appendChild(cardBox(
     cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."),
     formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)),
@@ -947,17 +963,7 @@ function _renderMarketplaceContractStudio(slot, rtData) {
       spanText("Attach Add-Ons:", "font-size:12px;font-weight:600;color:var(--text-soft)"),
       ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
     ),
-    pageActions(btn("Generate swirl-app.yaml & CI Include", async () => {
-      previewSlot.textContent = "";
-      try {
-        const res = await apiRequest("POST", "/apps/preview-contract", {
-          name: appNameIn.value.trim(), repository: repoIn.value.trim(), runtime: rtSel.value, version: verSel.value,
-          port: Number(portIn.value), health_path: healthIn.value.trim(),
-          addons: Object.entries(addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k),
-        });
-        _renderContractPreviewResult(previewSlot, appNameIn, res);
-      } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary")),
+    pageActions(btn("Generate swirl-app.yaml & CI Include", () => _submitContractPreview(fields, previewSlot), "btn btn-primary")),
     previewSlot,
   ));
 }

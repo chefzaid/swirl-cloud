@@ -488,6 +488,28 @@ function _renderS3KeysCard(buckets, keys) {
   return keysCard;
 }
 
+function _buildS3WormCard() {
+  const wBktIn = textInput("", `${state.org}-worm-backups`);
+  const wDaysIn = numInput("35", { min: "30" });
+  const wLegalCb = checkInput();
+  wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
+  const wOut = divBox();
+  return cardBox(
+    cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")),
+    formRow(formField("Off-Site Backup Bucket", wBktIn), formField("Retention Days (>=30 operational / >=3650 legal)", wDaysIn)),
+    checkRow(wLegalCb, "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)", "margin-bottom:10px"),
+    btnSm("Compile WORM Object-Lock & Append-Only Writer Policy", async () => {
+      wOut.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, { bucket_name: wBktIn.value.trim(), retention_days: Number(wDaysIn.value), legal_archive: wLegalCb.checked });
+        const txt = JSON.stringify(r, null, 2);
+        wOut.appendChild(divStyled("margin-top:10px", btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), codeBox(txt, "margin-top:6px")));
+      } catch (e) { wOut.appendChild(renderActionableError(e)); }
+    }, "btn btn-sm btn-primary"),
+    wOut,
+  );
+}
+
 function _renderS3PolicyAndWormCards(buckets) {
   const defaultBucket = (buckets[0] && buckets[0].name) || `${state.project}-assets`;
   const polBucketIn = textInput("", defaultBucket);
@@ -512,27 +534,7 @@ function _renderS3PolicyAndWormCards(buckets) {
     }, "btn btn-sm btn-primary"),
     polOut,
   );
-
-  const wBktIn = textInput("", `${state.org}-worm-backups`);
-  const wDaysIn = numInput("35", { min: "30" });
-  const wLegalCb = checkInput();
-  wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
-  const wOut = divBox();
-  const wormCard = cardBox(
-    cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")),
-    formRow(formField("Off-Site Backup Bucket", wBktIn), formField("Retention Days (>=30 operational / >=3650 legal)", wDaysIn)),
-    checkRow(wLegalCb, "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)", "margin-bottom:10px"),
-    btnSm("Compile WORM Object-Lock & Append-Only Writer Policy", async () => {
-      wOut.textContent = "";
-      try {
-        const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, { bucket_name: wBktIn.value.trim(), retention_days: Number(wDaysIn.value), legal_archive: wLegalCb.checked });
-        const txt = JSON.stringify(r, null, 2);
-        wOut.appendChild(divStyled("margin-top:10px", btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), codeBox(txt, "margin-top:6px")));
-      } catch (e) { wOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"),
-    wOut,
-  );
-  return [policyCard, wormCard];
+  return [policyCard, _buildS3WormCard()];
 }
 
 async function _openDrainManifestsModal(d) {
@@ -1061,6 +1063,19 @@ function _formatConfigMapDiffText(cm, key, val) {
   ].filter(Boolean).join("\n");
 }
 
+async function _patchLiveConfigMapKey(cmPatchUrl, keySel, value, cmErr, onChanged) {
+  cmErr.textContent = "";
+  const k = keySel.value.trim();
+  if (!k) return;
+  try {
+    const r = await apiRequest("PATCH", cmPatchUrl, { data: { [k]: value } });
+    closeModal();
+    if (value === null) toast(`Deleted key ${k} from ${r.namespace}/${r.name}`, "warn");
+    else toast(`Patched live ConfigMap ${r.namespace}/${r.name} (${r.updatedKeys.join(", ")})`, "ok");
+    onChanged();
+  } catch (e) { cmErr.appendChild(renderActionableError(e)); }
+}
+
 function _openLiveConfigMapModal(cm, onChanged) {
   const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
   const valIn = textArea("", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
@@ -1083,28 +1098,8 @@ function _openLiveConfigMapModal(cm, onChanged) {
     diffPre,
   ), [
     btn(t("close"), closeModal),
-    btn("Delete Key", async () => {
-      cmErr.textContent = "";
-      const k = keySel.value.trim();
-      if (!k) return;
-      try {
-        const r = await apiRequest("PATCH", cmPatchUrl, { data: { [k]: null } });
-        closeModal();
-        toast(`Deleted key ${k} from ${r.namespace}/${r.name}`, "warn");
-        onChanged();
-      } catch (e) { cmErr.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-danger"),
-    btn("Save Non-Secret Key Live", async () => {
-      cmErr.textContent = "";
-      const k = keySel.value.trim();
-      if (!k) return;
-      try {
-        const r = await apiRequest("PATCH", cmPatchUrl, { data: { [k]: valIn.value } });
-        closeModal();
-        toast(`Patched live ConfigMap ${r.namespace}/${r.name} (${r.updatedKeys.join(", ")})`, "ok");
-        onChanged();
-      } catch (e) { cmErr.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary"),
+    btn("Delete Key", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, null, cmErr, onChanged), "btn btn-sm btn-danger"),
+    btn("Save Non-Secret Key Live", () => _patchLiveConfigMapKey(cmPatchUrl, keySel, valIn.value, cmErr, onChanged), "btn btn-primary"),
   ]);
 }
 
