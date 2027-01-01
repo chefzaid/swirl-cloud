@@ -777,6 +777,28 @@ def _print_json(obj):
     return 0
 
 
+def _verify_exit_bundle_sha(raw_gz: bytes, sha: str, computed_sha: str) -> None:
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
+            manifest_member = next((m for m in tf.getmembers() if m.isfile() and m.name.endswith("/MANIFEST.json")), None)
+            if manifest_member is None:
+                raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
+            extracted = tf.extractfile(manifest_member)
+            if extracted is None:
+                raise RemoteApiError("Exit bundle MANIFEST.json is unreadable")
+            raw_manifest = extracted.read(4 * 1024 * 1024 + 1)
+            if len(raw_manifest) > 4 * 1024 * 1024:
+                raise RemoteApiError("Exit bundle MANIFEST.json exceeds 4 MiB safety limit")
+            manifest_doc = json.loads(raw_manifest.decode("utf-8"))
+    except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
+    actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
+    if not hmac.compare_digest(actual_bundle_sha, sha) and not hmac.compare_digest(computed_sha, sha):
+        raise RemoteApiError(
+            f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
+        )
+
+
 def _run_remote_org_exit_bundle(args, base, org_q):
     url = f"{_validate_base_url(base)}/v1/orgs/{org_q}/data-act/exit-bundle"
     headers = {"Content-Type": "application/json"}
@@ -800,28 +822,7 @@ def _run_remote_org_exit_bundle(args, base, org_q):
             raise RemoteApiError(f"HTTP {err.code}: {err.read(65536).decode('utf-8', errors='replace')[:240]}") from err
     computed_sha = hashlib.sha256(raw_gz).hexdigest()
     if sha:
-        try:
-            with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
-                manifest_member = next(
-                    (m for m in tf.getmembers() if m.isfile() and m.name.endswith("/MANIFEST.json")),
-                    None,
-                )
-                if manifest_member is None:
-                    raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
-                extracted = tf.extractfile(manifest_member)
-                if extracted is None:
-                    raise RemoteApiError("Exit bundle MANIFEST.json is unreadable")
-                raw_manifest = extracted.read(4 * 1024 * 1024 + 1)
-                if len(raw_manifest) > 4 * 1024 * 1024:
-                    raise RemoteApiError("Exit bundle MANIFEST.json exceeds 4 MiB safety limit")
-                manifest_doc = json.loads(raw_manifest.decode("utf-8"))
-        except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
-        actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
-        if not hmac.compare_digest(actual_bundle_sha, sha) and not hmac.compare_digest(computed_sha, sha):
-            raise RemoteApiError(
-                f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
-            )
+        _verify_exit_bundle_sha(raw_gz, sha, computed_sha)
     out_path = _safe_write_output(args.output, raw_gz)
     return _print_json({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha or computed_sha})
 
@@ -1160,6 +1161,18 @@ def _run_remote_host_or_key(args, base, proj_prefix):
     return None
 
 
+def _run_remote_snapshot(args, base, proj_prefix):
+    if args.action == "list":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/snapshots")["items"])
+    if args.action == "create":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots", payload={
+            "resource_id": args.resource_id, "name": args.name, "retention_days": args.retention_days,
+        }))
+    if args.action == "restore":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots/{_q(args.snapshot_id)}/restore", payload={"name": args.name}))
+    return None
+
+
 def _run_remote_peering_or_snapshot(cmd, args, base, proj_prefix):
     if cmd == "peering":
         if args.action == "request":
@@ -1176,14 +1189,7 @@ def _run_remote_peering_or_snapshot(cmd, args, base, proj_prefix):
             return _print_json(_remote_request(base, "GET", f"{proj_prefix}/quotas"))
         return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=_quota_updates_from_args(args)))
     if cmd == "snapshot":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/snapshots")["items"])
-        if args.action == "create":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots", payload={
-                "resource_id": args.resource_id, "name": args.name, "retention_days": args.retention_days,
-            }))
-        if args.action == "restore":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots/{_q(args.snapshot_id)}/restore", payload={"name": args.name}))
+        return _run_remote_snapshot(args, base, proj_prefix)
     return None
 
 
@@ -1352,6 +1358,22 @@ def _run_local_resource(plane, args, kind):
     return _print_json({"resource": created, "operation": job})
 
 
+def _run_local_host(plane, args):
+    if args.action == "list":
+        return _print_json(plane.list_hosts(region=args.region, actor=args.actor, role=args.role))
+    if args.action == "enroll":
+        return _print_json(plane.enroll_host(
+            name=args.name, region=args.region, zone=args.zone, arch=args.arch,
+            total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
+            total_disk_gib=args.disk_gib, total_gpus=args.gpus, actor=args.actor, role=args.role,
+        ))
+    if args.action == "drain":
+        return _print_json(plane.drain_host(args.host_id, actor=args.actor, role=args.role))
+    if args.action == "retire":
+        return _print_json(plane.retire_host(args.host_id, actor=args.actor, role=args.role))
+    return None
+
+
 def _run_local_org_or_host(plane, args):
     if args.command == "org":
         if args.action == "quotas":
@@ -1368,18 +1390,7 @@ def _run_local_org_or_host(plane, args):
         if args.action == "unsuspend":
             return _print_json(plane.unsuspend_organization(args.org, actor=args.actor, role=args.role))
     if args.command == "host":
-        if args.action == "list":
-            return _print_json(plane.list_hosts(region=args.region, actor=args.actor, role=args.role))
-        if args.action == "enroll":
-            return _print_json(plane.enroll_host(
-                name=args.name, region=args.region, zone=args.zone, arch=args.arch,
-                total_vcpu=args.vcpu, total_memory_mib=args.memory_mib,
-                total_disk_gib=args.disk_gib, total_gpus=args.gpus, actor=args.actor, role=args.role,
-            ))
-        if args.action == "drain":
-            return _print_json(plane.drain_host(args.host_id, actor=args.actor, role=args.role))
-        if args.action == "retire":
-            return _print_json(plane.retire_host(args.host_id, actor=args.actor, role=args.role))
+        return _run_local_host(plane, args)
     return None
 
 
@@ -1407,25 +1418,28 @@ def _run_local_peering_or_snapshot(plane, args):
     return None
 
 
+def _run_local_approval(plane, args):
+    if args.action == "list":
+        return _print_json(plane.list_order_approvals(args.org, args.project, actor=args.actor, role=args.role))
+    if args.action == "request":
+        return _print_json({"approval": plane.request_order_approval(
+            org_id=args.org, project_id=args.project, kind=args.kind, name=args.name,
+            size=args.size, region=args.region, spec=json.loads(args.spec_json),
+            tags=parse_tags(args.tag), actor=args.actor, role=args.role,
+        )})
+    if args.action == "approve":
+        return _print_json(plane.approve_order(args.approval_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role))
+    return None
+
+
 def _run_local_governance(plane, args):
-    org_host = _run_local_org_or_host(plane, args)
-    if org_host is not None:
-        return org_host
-    peer_snap = _run_local_peering_or_snapshot(plane, args)
-    if peer_snap is not None:
-        return peer_snap
+    for handler in (_run_local_org_or_host, _run_local_peering_or_snapshot):
+        rc = handler(plane, args)
+        if rc is not None:
+            return rc
     cmd = args.command
     if cmd == "approval":
-        if args.action == "list":
-            return _print_json(plane.list_order_approvals(args.org, args.project, actor=args.actor, role=args.role))
-        if args.action == "request":
-            return _print_json({"approval": plane.request_order_approval(
-                org_id=args.org, project_id=args.project, kind=args.kind, name=args.name,
-                size=args.size, region=args.region, spec=json.loads(args.spec_json),
-                tags=parse_tags(args.tag), actor=args.actor, role=args.role,
-            )})
-        if args.action == "approve":
-            return _print_json(plane.approve_order(args.approval_id, org_id=args.org, project_id=args.project, actor=args.actor, role=args.role))
+        return _run_local_approval(plane, args)
     if cmd == "freeze":
         if args.action == "show":
             return _print_json(plane.get_release_freeze(args.org, args.project, env=args.env))
