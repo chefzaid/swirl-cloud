@@ -27,9 +27,8 @@ function _openNonProdSleepWakeModal() {
   const actSel = selBox(optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"),
     optEl("wake", "Wake Environment (scale all Deployments -> 1)"),
   );
-  const errEl = el("div");
-  openModal("Non-Production Environment Sleep / Wake", el("div", null,
-    errEl,
+  const errEl = divBox();
+  openModal("Non-Production Environment Sleep / Wake", divBox(errEl,
     callout("Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected.", "info", "margin-bottom:10px"),
     formRow(formField("Target Non-Prod Namespace", nsSel), formField("Power Action", actSel)),
   ), [
@@ -159,8 +158,7 @@ function _buildApp360CardActions(a) {
 function _buildApp360Card(a, appTrf) {
   const isSynced = a.syncStatus === "Synced" && a.healthStatus === "Healthy";
   return cardStyled("margin-bottom:0", el("div", { class: "card-header" },
-      el("div", null,
-        el("h3", { class: "card-title", text: a.name }),
+      divBox(el("h3", { class: "card-title", text: a.name }),
         monoDiv(`${a.namespace} · rev ${a.revision || "?"} · ${a.managedResourcesTotal || 0} K8s resources`, "font-size:11.5px;color:var(--muted)"),
       ),
       divStyled("display:flex;gap:5px;flex-wrap:wrap",
@@ -313,7 +311,7 @@ function _openWorkloadsRolloutsAuditModal() {
       kpiCard("Stalled / Progressing", `${smR.stalled || 0} / ${smR.progressing || 0}`, `${smR.scaledToZero || 0} scaled-to-zero`),
     ));
     rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], (res.workloads || []).slice(0, 60).map((w) => [
-      el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(w.kind)),
+      divBox(cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(w.kind)),
       cellMono(`${w.desired} / ${w.updated} / ${w.ready}`),
       cellMono(`obs ${w.observedGeneration} / gen ${w.generation}`),
       el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
@@ -336,7 +334,7 @@ function _openWorkloadsProbesAuditModal() {
       btnSm("Export CSV", () => downloadCsv("swirl-probes-audit.csv", ["Namespace", "Kind", "Name", "Replicas", "Readiness", "Liveness", "PreStop", "Score", "Gaps"], rows.map((w) => [w.namespace, w.kind, w.name, w.replicas, w.hasReadiness ? "yes" : "no", w.hasLiveness ? "yes" : "no", w.hasPreStop ? "yes" : "no", w.reliabilityScore, (w.gaps || []).join("; ")]))),
     ));
     pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
-      el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(`${w.kind} · replicas=${w.replicas}`)),
+      divBox(cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(`${w.kind} · replicas=${w.replicas}`)),
       cellPill(w.reliabilityScore, w.reliabilityScore >= 85 ? "ok" : (w.reliabilityScore >= 60 ? "warn" : "err"), true),
       cellPill(w.hasReadiness ? "Yes" : "No", w.hasReadiness ? "ok" : "err"),
       cellPill(w.hasLiveness ? "Yes" : "No", w.hasLiveness ? "ok" : "warn"),
@@ -376,7 +374,7 @@ function _renderWorkloadsThrottlingCard(slot, thrRes) {
     buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], (hotItems.length ? hotItems : tItems.slice(0, 10)).slice(0, 15).map((x) => {
       const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
       return [
-        cellPillMono(x.namespace), el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
+        cellPillMono(x.namespace), divBox(cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
         cellPill(`${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)`, x.cpuThrottlePct >= 25 ? "err" : (x.cpuThrottlePct >= 10 ? "warn" : "ok"), true),
         cellPill(x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)`, x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "warn" : "muted"), true),
         el("span", { class: `pill ${sCls}`, text: x.severity }),
@@ -409,7 +407,7 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
         const pillCls = (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn";
         const cause = x.waitingReason || x.lastTerminatedReason || "Restarted";
         return [
-          cellPillMono(x.namespace), el("div", null, cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
+          cellPillMono(x.namespace), divBox(cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
           el("span", { class: `pill ${pillCls} mono`, text: String(x.restarts) }),
           el("span", { class: `pill ${pillCls} mono`, text: x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause }),
           formatDate(x.lastFinishedAt),
@@ -422,8 +420,7 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
 
 function _openNonProdScaleModal(d) {
   const repIn = numInput(String(d.replicas || 1), { min: "0", max: "5" });
-  openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, el("div", null,
-    callout(`Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.`, "info", "margin-bottom:10px"),
+  openModal(`Scale Non-Prod Deployment — ${d.namespace}/${d.name}`, divBox(callout(`Live horizontal scaling for ${d.namespace}/${d.name} (0..5 replicas). Production & infra namespaces remain protected.`, "info", "margin-bottom:10px"),
     formField("Target Replicas (0 = sleep, 1..5 = active)", repIn),
   ), [
     btn(t("cancel"), closeModal),
@@ -479,8 +476,7 @@ function _buildLivePodRow(p) {
   if (["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace)) {
     btns.appendChild(btnSm("Audited Exec", () => openLivePodExecModal(p)));
     btns.appendChild(btn("Recreate", () => {
-      openModal(`Recreate Controller-Owned Pod — ${p.namespace}/${p.name}`, el("div", null,
-        callout(`Deletes pod ${p.namespace}/${p.name} so its owning ReplicaSet/StatefulSet immediately schedules a fresh replacement. Refused on standalone pods and protected infra namespaces.`, "warn"),
+      openModal(`Recreate Controller-Owned Pod — ${p.namespace}/${p.name}`, divBox(callout(`Deletes pod ${p.namespace}/${p.name} so its owning ReplicaSet/StatefulSet immediately schedules a fresh replacement. Refused on standalone pods and protected infra namespaces.`, "warn"),
       ), [
         btn(t("cancel"), closeModal),
         btn("Delete & Recreate Pod", async () => {
@@ -508,7 +504,7 @@ function _buildLivePodRow(p) {
 }
 
 function _appendWorkloadsHotspotsCard(slot) {
-  const hotSlot = el("div");
+  const hotSlot = divBox();
   slot.appendChild(hotSlot);
   apiGet("/v1/live/workloads/hotspots").then((hs) => {
     if (!hs || !hs.available) return;
@@ -516,14 +512,13 @@ function _appendWorkloadsHotspotsCard(slot) {
     const tc = hs.topCpu || [];
     hotSlot.appendChild(el("details", { class: "card" },
       el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-        el("div", null,
-          el("h3", { class: "card-title", text: "Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)" }),
+        divBox(el("h3", { class: "card-title", text: "Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)" }),
           cardSub(tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics"),
         ),
         cellPill("Expand Top 15"),
       ),
-      grid2(el("div", null, cardSub("Top Memory Working Set (MiB)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
-        el("div", null, cardSub("Top 5m CPU Usage (millicores)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`]))),
+      grid2(divBox(cardSub("Top Memory Working Set (MiB)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
+        divBox(cardSub("Top 5m CPU Usage (millicores)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`]))),
       ),
     ));
   }).catch(() => {});
@@ -570,9 +565,9 @@ function _renderWorkloadsInventoryCards(slot, workloads) {
   const nsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n)));
   const qIn = searchInput("Filter workloads & pods…", "max-width:240px");
   const podSortSel = el("select", { style: "max-width:165px" }, optEl("name", "Sort: Namespace/Name"), optEl("ram", "Sort: Highest RAM"), optEl("cpu", "Sort: Highest CPU"), optEl("restarts", "Sort: Most Restarts"));
-  const depSlot = el("div");
-  const stsSlot = el("div");
-  const podSlot = el("div");
+  const depSlot = divBox();
+  const stsSlot = divBox();
+  const podSlot = divBox();
 
   const paintWorkloads = () => _paintWorkloadsInventoryTables(
     { deps, stss, dss, pods },
@@ -674,8 +669,7 @@ function _buildCronJobRow(cj) {
     cellMono(cj.name, true),
     el("code", { class: "mono", text: cj.schedule }),
     cellPill(cj.suspend ? "Suspended" : "Active", cj.suspend ? "warn" : "ok"),
-    el("div", null,
-      el("span", { class: `pill ${stClass}`, text: stText }),
+    divBox(el("span", { class: `pill ${stClass}`, text: stText }),
       cj.lastScheduleTime ? el("span", { class: "card-sub", style: "margin-left:6px", text: formatDate(cj.lastScheduleTime) }) : null,
     ),
     cj.canTrigger ? btnSm("Run Now", async () => {
@@ -713,7 +707,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
     ...cjNsSet.map((n) => optEl(n, n)),
   );
   const cjSearch = searchInput("Search CronJobs…", "max-width:200px");
-  const cjTblSlot = el("div");
+  const cjTblSlot = divBox();
   function paintCronJobs() {
     const nf = cjNsSel.value;
     const q = cjSearch.value.trim().toLowerCase();
@@ -960,8 +954,7 @@ function _renderRoutingNetworkTelemetrySection(slot) {
     const nss = nt.namespaces || [];
     netTelCard.style.display = "";
     netTelCard.appendChild(cardHeader("Live Bare-Metal Network Interfaces, TCP Sockets & Namespace Pod Bandwidth", `Host NICs: RX ${ns.totalRxMbps ?? 0} Mbps · TX ${ns.totalTxMbps ?? 0} Mbps · TCP Established: ${ns.tcpEstablished || 0} (TIME_WAIT: ${ns.tcpTimeWait || 0}) · Drops (1h): ${ns.totalDrops1h || 0}`, btnSm("Export CSV", () => downloadCsv("swirl-network-bandwidth.csv", ["Namespace", "RxKiBs", "TxKiBs", "TotalKiBs"], nss.map((x) => [x.namespace, x.rxKiBs, x.txKiBs, x.totalKiBs])))));
-    netTelCard.appendChild(grid2(el("div", null,
-        subHeading("Host Physical NICs (5m avg)"),
+    netTelCard.appendChild(grid2(divBox(subHeading("Host Physical NICs (5m avg)"),
         buildTable(["Interface", "RX Mbps", "TX Mbps", "Drops (1h)"], ifs.map((i) => [
           cellMono(i.device, true),
           `${i.rxMbps}`,
@@ -969,8 +962,7 @@ function _renderRoutingNetworkTelemetrySection(slot) {
           cellPill(i.drops1h, i.drops1h > 0 ? "warn" : "ok", true),
         ])),
       ),
-      el("div", null,
-        subHeading("Pod Bandwidth by Namespace (5m avg)"),
+      divBox(subHeading("Pod Bandwidth by Namespace (5m avg)"),
         buildTable(["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s"], nss.slice(0, 10).map((n) => [
           cellMono(n.namespace, true),
           String(n.rxKiBs),
@@ -1074,8 +1066,7 @@ function _renderRoutingNetpolSummaryCard(slot, npSum, nps) {
 
 function _openTlsGradeDetailModal(host, g) {
   const hdrs = g.headers || [];
-  const body = el("div", null,
-    callout(g.available ? `Grade ${g.grade} (${g.scorePct ?? 0}%) · HTTP ${g.httpStatus} · ${g.tlsVersion || "TLS"} (${g.tlsCipher || "—"}) · ${g.latencyMs}ms · via ${g.via || "direct"}` : `Probe error: ${g.error || "unreachable"}`, g.available ? (g.grade === "A+" || g.grade === "A" ? "ok" : "warn") : "err", "margin-bottom:10px"),
+  const body = divBox(callout(g.available ? `Grade ${g.grade} (${g.scorePct ?? 0}%) · HTTP ${g.httpStatus} · ${g.tlsVersion || "TLS"} (${g.tlsCipher || "—"}) · ${g.latencyMs}ms · via ${g.via || "direct"}` : `Probe error: ${g.error || "unreachable"}`, g.available ? (g.grade === "A+" || g.grade === "A" ? "ok" : "warn") : "err", "margin-bottom:10px"),
     hdrs.length ? buildTable(["Security Header", "Status", "Value"], hdrs.map((h) => [
       cellMono(h.header, true),
       cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
@@ -1191,7 +1182,7 @@ function _renderRoutingIngressesSection(slot, ings) {
       }),
     )),
   )), flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
-    const gradeCell = el("div", null);
+    const gradeCell = divBox();
     if (r.host) {
       gradeCell.appendChild(btnSm("Grade TLS", () => _gradeIngressRouteCell(r.host, r.path || "/", gradeCell, tlsGrades)));
       gradeBtns.push({ host: r.host, path: r.path || "/", cell: gradeCell });
@@ -1367,7 +1358,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
 function _renderRoutingNetworkPoliciesCard(slot, nps) {
   if (!nps.length) return;
   const npSearch = searchInput("Filter NetworkPolicy…", "max-width:220px");
-  const npSlot = el("div");
+  const npSlot = divBox();
   function paintNps() {
     const q = npSearch.value.trim().toLowerCase();
     const rows = nps.filter((p) => !q || `${p.namespace} ${p.name} ${p.selector}`.toLowerCase().includes(q));
@@ -1384,8 +1375,7 @@ function _renderRoutingNetworkPoliciesCard(slot, nps) {
   paintNps();
   slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      el("div", null,
-        el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
+      divBox(el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
         cardSub("Expand to inspect pod selectors, policyTypes, and admitted ports."),
       ),
       cellPill("Expand Policies"),
@@ -1404,7 +1394,7 @@ function _renderRoutingServicesCard(slot, svcRes) {
     ...sNsSet.map((n) => optEl(n, n)),
   );
   const sUnhealthy = checkInput(false);
-  const sSlot = el("div");
+  const sSlot = divBox();
   function paintSvcs() {
     const nf = sNsSel.value;
     const uo = sUnhealthy.checked;
@@ -1456,9 +1446,8 @@ function _openAlertSilenceModal(presetAlert) {
   const durSel = selBox(optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"),
   );
   const cmtIn = textInput("Maintenance window / investigation ticket reference");
-  const errSlot = el("div");
-  openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", divBox(errSlot,
     formRow(formField("Alertname (exact match)", nameIn), formField("Namespace (optional)", nsIn)),
     formRow(formField("Duration", durSel), formField("Audit Reason (required)", cmtIn)),
   ), [
@@ -1563,8 +1552,7 @@ function _renderAlertsSloBudgetCard(slot) {
 }
 
 function _renderAlertsTriageAndSlo(slot) {
-  slot.appendChild(cardStyled("margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap", el("div", null,
-      cellStrong("Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?"),
+  slot.appendChild(cardStyled("margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap", divBox(cellStrong("Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?"),
       cardSub("Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns."),
     ),
     pageActions(
@@ -1599,7 +1587,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
   const sevSel = el("select", { style: "max-width:150px" },
     optEl("", "All severities"), optEl("critical", "Critical only"), optEl("warning", "Warning only"), optEl("info", "Info only"),
   );
-  const tblSlot = el("div");
+  const tblSlot = divBox();
   function paintAlerts() {
     const sv = sevSel.value;
     const rows = list.filter((a) => !sv || a.severity === sv);
@@ -1693,7 +1681,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     const gSel = el("select", { style: "max-width:200px" }, optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
     const rSearch = searchInput("Search alert name or PromQL…", "max-width:220px");
     const stPills = filterPills();
-    const rSlot = el("div");
+    const rSlot = divBox();
     function paintRules() {
       const gf = gSel.value;
       const q = rSearch.value.trim().toLowerCase();
@@ -1704,7 +1692,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
       }
       rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => [
-        el("div", null, cellMonoMd(r.name, true), monoDiv(r.group, "font-size:11px;color:var(--muted)")),
+        divBox(cellMonoMd(r.name, true), monoDiv(r.group, "font-size:11px;color:var(--muted)")),
         cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
         cellPill(r.severity, r.severity === "critical" ? "err" : (r.severity === "warning" ? "warn" : "muted")),
         cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
@@ -1806,7 +1794,7 @@ function _renderPrometheusTargetsCard(slot) {
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
     const jSel = el("select", { style: "max-width:180px" }, optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)));
     const fPills = filterPills();
-    const tSlot = el("div");
+    const tSlot = divBox();
     function paintTargets() {
       const jf = jSel.value;
       const vis = targets.filter((t) => (!jf || t.job === jf) && (tFilter === "all" || (tFilter === "down" ? t.health !== "up" : Number(t.scrapeDurationMs || 0) >= 500)));

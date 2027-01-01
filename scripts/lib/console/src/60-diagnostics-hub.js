@@ -1113,8 +1113,7 @@ function _renderDeploymentErrorsBody(holder, res) {
       el("span", { class: `pill ${pillCls}`, text: String(s.severity || "").toUpperCase() }),
       cellMono(`${s.count}×`, true),
       cellMonoSm(String((s.affectedPods || []).length)),
-      el("div", null,
-        monoDiv(s.signature, "font-size:12px;word-break:break-word"),
+      divBox(monoDiv(s.signature, "font-size:12px;word-break:break-word"),
         el("details", { style: "margin-top:4px" },
           el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
           codeBox(s.sampleLine || "", "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word"),
@@ -1155,7 +1154,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
     btnSm("Rescan", loadErrors, "btn btn-sm btn-primary"),
     btnSm("Raw All-Pod Logs", () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); }),
   );
-  const body = el("div", null, controls, holder);
+  const body = divBox(controls, holder);
   openModal(`Log Error Pattern Analyzer — ${namespace}/${deployment}`, body, [
     btnSm("Export CSV", () => {
       if (!cachedRes) return;
@@ -1246,7 +1245,7 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   }
 
   stopAuto = _bindPodLogsAutoTail(autoBtn, loadMerged, 5);
-  openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, el("div", null, metaLine, toolbar, pre), [
+  openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, divBox(metaLine, toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),
     btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")),
     btn(t("close"), closeModal),
@@ -1512,7 +1511,7 @@ function _renderTriageFindingsSection(holder, tr) {
       el("span", { class: `pill ${sevCls}`, text: f.severity }),
       cellPill(f.category, "muted"),
       cellMonoMd(f.target, true),
-      el("div", null, cellStrong(f.title), cardSub(f.detail)),
+      divBox(cellStrong(f.title), cardSub(f.detail)),
       actionBtn,
     ];
   })));
@@ -1524,8 +1523,7 @@ function _renderTriagePlaybooksSection(holder, rb) {
     cardSub("Contextual SRE Remediation Playbooks", "font-weight:600;margin-bottom:6px"),
     buildTable(["Severity", "Playbook & Steps", "Targets", "Action"], (rb.playbooks || []).map((pb) => [
       cellPill(pb.severity, pb.severity === "critical" ? "err" : (pb.severity === "warning" ? "warn" : "ok")),
-      el("div", null,
-        cellStrong(pb.title),
+      divBox(cellStrong(pb.title),
         cardSub((pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ")),
       ),
       monoSpan((pb.targets || []).slice(0, 4).join(", ") || "—", "font-size:11.5px"),

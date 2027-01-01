@@ -943,6 +943,10 @@ function searchInput(placeholder = "", style = "") {
   return el("input", attrs);
 }
 
+function divBox(...children) {
+  return el("div", null, ...children);
+}
+
 async function openAsyncAuditModal(title, loadingMsg, url, renderFn) {
   const mSlot = cardSub(loadingMsg);
   openModal(title, mSlot, [btn(t("close"), closeModal)]);

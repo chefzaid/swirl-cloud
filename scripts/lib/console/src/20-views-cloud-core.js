@@ -1,8 +1,7 @@
 /* ---------- Views ---------- */
 function pageHeader(title, desc, helpTopic, actions) {
   return el("div", { class: "page-header" },
-    el("div", null,
-      el("div", { class: "page-title-row" },
+    divBox(el("div", { class: "page-title-row" },
         el("h1", { class: "page-title", text: title }),
         helpTopic ? el("button", { class: "help-btn", type: "button", text: "?", title: t("helpTitle"), onclick: () => openHelpDrawer(helpTopic) }) : null,
       ),
@@ -326,7 +325,7 @@ function _renderOverviewTopConsumersCard(container) {
       { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
     ];
     let activeMode = "topCpu";
-    const [tabsEl, bodyEl] = [filterPills(), el("div")];
+    const [tabsEl, bodyEl] = [filterPills(), divBox()];
     function paintTop() {
       const m = modes.find((x) => x.id === activeMode) || modes[0];
       tabsEl.textContent = "";
@@ -464,7 +463,7 @@ function _renderOverviewChecklistAndObs(container) {
       ),
     )),
   ));
-  const obsSlot = el("div");
+  const obsSlot = divBox();
   container.appendChild(obsSlot);
   apiGet("/observability/cluster").then((obs) => {
     if (!obs || !obs.available) return;
@@ -511,8 +510,7 @@ function _renderOverviewParityHub(container) {
           renderView();
         } catch (e) { toast(String(e.message || e), "err"); }
       }),
-      btnSm("OpenTofu Provider HCL", () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", el("div", null,
-        callout("Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities.", "ok", "margin-bottom:8px"),
+      btnSm("OpenTofu Provider HCL", () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", divBox(callout("Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities.", "ok", "margin-bottom:8px"),
         codeBox(tofuSnippet),
       ), [
         btnSm("Copy HCL", () => copyText(tofuSnippet, "OpenTofu provider HCL"), "btn btn-sm btn-primary"),
@@ -618,8 +616,7 @@ function _buildCreateVmControls(row2) {
         try {
           const res = await apiGet("/images/manifests");
           const yamlTxt = res.yaml || "";
-          openModal("CDI Golden VM Image Manifests (swirl-vm-images)", el("div", null,
-            cardSub(`${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.`, "margin-bottom:8px"),
+          openModal("CDI Golden VM Image Manifests (swirl-vm-images)", divBox(cardSub(`${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.`, "margin-bottom:8px"),
             codeBox(yamlTxt, "max-height:360px;overflow:auto"),
           ), [
             btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
@@ -741,7 +738,7 @@ function _renderCreateImpactBox(nameIn, regSel, deltaEur) {
 function renderCreatePanel(parent) {
   const card = cardBox();
   card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", btn(t("close"), () => { state.createOpen = false; renderView(); }, "btn btn-ghost btn-sm")));
-  const errSlot = el("div");
+  const errSlot = divBox();
   card.appendChild(errSlot);
   const activeSizeObj = _buildCreateKindAndSizeGrids(card);
 
@@ -827,7 +824,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
     const nsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${rowsAll.length})`), ...nsSet.map((n) => optEl(n, n)));
     const qLive = searchInput("Search live workloads…", "max-width:220px");
-    const tblHost = el("div");
+    const tblHost = divBox();
     function paintLiveWorkloads() {
       const nf = nsSel.value;
       const ql = qLive.value.trim().toLowerCase();
@@ -961,7 +958,7 @@ function renderResources(container) {
   }).catch(() => { syncMeta.textContent = "On-demand sync available"; });
 
   if (state.createOpen) renderCreatePanel(container);
-  const liveResSlot = el("div");
+  const liveResSlot = divBox();
   container.appendChild(liveResSlot);
   _renderLiveWorkloadsCard(liveResSlot);
   _renderProjectResourcesCard(container);
@@ -969,8 +966,7 @@ function renderResources(container) {
 
 function _buildDirectoryOrgCard(org) {
   return cardBox(
-    el("div", { class: "card-header" }, el("div", null,
-      el("h3", { class: "card-title" },
+    el("div", { class: "card-header" }, divBox(el("h3", { class: "card-title" },
         spanText(`Organization: ${org.org_id}`),
         org.suspended ? statusPill("suspended") : statusPill("active"),
       ),
@@ -980,7 +976,7 @@ function _buildDirectoryOrgCard(org) {
       org.projects.map((p) => {
         const isActive = state.org === p.org_id && state.project === p.project_id;
         return [
-          el("div", null, cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
+          divBox(cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
           cellPill(p.environment || "dev"),
           p.default_region || "eu-west-1",
           p.active_resources,
@@ -1054,8 +1050,7 @@ function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
   )), bvs.length ? buildTable(["Longhorn Volume / PVC", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
     const sz = b.dataStoredBytes ?? b.sizeBytes ?? b.dataStored ?? 0;
     return [
-      el("div", null,
-        cellMono(b.pvcRef || b.name, true),
+      divBox(cellMono(b.pvcRef || b.name, true),
         b.pvcRef ? el("div", { class: "mono card-sub", text: b.name }) : null,
       ),
       cellMono(b.lastBackupName || "—"),
@@ -1120,9 +1115,8 @@ async function renderSnapshots(container) {
 function _openRequestPeeringModal(vpcs) {
   const srcSel = selBox(...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`)));
   const dstIn = textInput("Target VPC resource ID (net_...)");
-  const errSlot = el("div");
-  openModal("Request VPC Peering", el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal("Request VPC Peering", divBox(errSlot,
     fieldStyled("margin-bottom:10px", "Source VPC (this project)", srcSel),
     formField("Target VPC ID", dstIn),
   ), [
@@ -1191,9 +1185,8 @@ function _openEnrollHostModal() {
   const cpuIn = numInput("32");
   const memIn = numInput("131072");
   const diskIn = numInput("2000");
-  const errSlot = el("div");
-  openModal("Enroll Hypervisor Host", el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal("Enroll Hypervisor Host", divBox(errSlot,
     formRow(formField("Host Name", nameIn), formField("EU Region", regSel)),
     formRow(formField("Total vCPU", cpuIn), formField("Total RAM (MiB)", memIn), formField("Total Disk (GiB)", diskIn)),
   ), [
@@ -1299,7 +1292,7 @@ function _renderHostHardwareCard(slot, liveStor) {
     ]))) : null,
     nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
       cellMono(`/dev/${n.device}`, true),
-      el("div", null, divText(n.model || "—"), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
+      divBox(divText(n.model || "—"), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
       cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
       n.wearPct != null ? cellPill(`${n.wearPct}% used (${n.remainingLifePct}% left)`, n.wearPct >= 80 ? "err" : (n.wearPct >= 50 ? "warn" : "ok"), true) : "—",
       cellMono(`R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s`),
@@ -1318,7 +1311,7 @@ function _buildEnrolledHostsCard(items) {
   }
   hvCard.appendChild(buildTable(["Name", "Region/Zone", "Arch", "vCPU", "RAM (MiB)", "Disk (GiB)", "Status", "Actions"], items.map((h) => [
     cellStrong(h.name), `${h.region}/${h.zone}`, cellMono(h.arch),
-    el("div", null, spanText(`${h.used_vcpu ?? 0}/${h.total_vcpu}`), meter(h.used_vcpu || 0, h.total_vcpu || 1)),
+    divBox(spanText(`${h.used_vcpu ?? 0}/${h.total_vcpu}`), meter(h.used_vcpu || 0, h.total_vcpu || 1)),
     `${h.used_memory_mib ?? 0}/${h.total_memory_mib}`, `${h.used_disk_gib ?? 0}/${h.total_disk_gib}`, statusPill(h.status),
     pageActions(
       btnSm(t("drain"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/drain`, {}); toast(`Drained ${h.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }),
@@ -1425,7 +1418,7 @@ function _buildRateCardTransferControls(card, canEdit, submit) {
 function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
   const filterIn = el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" });
   const sizesCard = cardBox();
-  const tableSlot = el("div");
+  const tableSlot = divBox();
   const drawSizes = () => {
     const q = filterIn.value.trim().toLowerCase();
     tableSlot.textContent = "";
@@ -1633,8 +1626,8 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
 
 async function _renderFinopsLiveMetering(container) {
   const mSlot = divText(t("loading"));
-  const cbSlot = el("div");
-  const invSlot = el("div");
+  const cbSlot = divBox();
+  const invSlot = divBox();
   const effSlot = cardStyled("margin-bottom:14px;display:none");
   container.appendChild(mSlot);
   container.appendChild(cbSlot);
@@ -1789,7 +1782,7 @@ async function _renderFinopsRightsizing(container) {
       optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`),
     );
     const nsSel = el("select", { style: "max-width:160px" }, optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n)));
-    const tblSlot = el("div");
+    const tblSlot = divBox();
     function paintRs() {
       const [sf, nf] = [stSel.value, nsSel.value];
       tblSlot.textContent = "";
@@ -1824,8 +1817,8 @@ function _renderFinopsBillQuote(container) {
     "AWS Lambda,cron-fn,0,0,0,false,18.00,USD",
   ].join("\n");
   const fxIn = numInput("0.90", { step: "0.01" });
-  const qErr = el("div");
-  const qOut = el("div");
+  const qErr = divBox();
+  const qOut = divBox();
 
   async function runQuote() {
     qErr.textContent = "";
@@ -1884,8 +1877,8 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const ohNsSel = selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
   const ohDepIn = textInput("e.g. storefront-web");
   const ohRepIn = numInput("1", { min: "1", max: "10" });
-  const ohLiveErr = el("div");
-  const ohLiveTableSlot = el("div");
+  const ohLiveErr = divBox();
+  const ohLiveTableSlot = divBox();
 
   async function loadLiveOfficeHours() {
     ohLiveTableSlot.textContent = "";
@@ -1927,8 +1920,8 @@ function _renderFinopsOfficeHours(container) {
   const startIn = numInput("8", { min: "0", max: "23" });
   const endIn = numInput("19", { min: "1", max: "24" });
   const atIn = textInput("", "2026-12-13T21:00:00Z");
-  const ohErr = el("div");
-  const ohOut = el("div");
+  const ohErr = divBox();
+  const ohOut = divBox();
 
   async function runSim() {
     ohErr.textContent = "";
@@ -1974,7 +1967,7 @@ async function _renderFinopsQuotas(container) {
     const ceilIn = numInput(String(l.monthly_ceiling_eur ?? 500));
     const vcpuIn = numInput(String(l.vcpu ?? 16));
     const ramIn = numInput(String(l.memory_mib ?? 32768));
-    const qErr = el("div");
+    const qErr = divBox();
     slot.appendChild(cardBox(cardHeader(`Project Quotas & Spending Ceiling (${state.org}/${state.project})`), qErr, kpiGrid(
       el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Monthly Spend" }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) }), meter(u.monthly_eur || 0, l.monthly_ceiling_eur || 1)),
       el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "vCPU" }), el("div", { class: "kpi-value", text: `${u.vcpu ?? 0} / ${l.vcpu ?? 0}` }), meter(u.vcpu || 0, l.vcpu || 1)),

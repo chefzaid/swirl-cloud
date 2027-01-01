@@ -118,7 +118,7 @@ function _renderCvesHardeningCard(slot, hard) {
   const hlist = hard.workloads || [];
   const hNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
   const hGapsOnly = checkInput(true);
-  const hSlot = el("div");
+  const hSlot = divBox();
   function paintHardening() {
     const nf = hNsSel.value;
     const rows = hlist.filter((w) => (!nf || w.namespace === nf) && (!hGapsOnly.checked || w.gapCount > 0));
@@ -152,7 +152,7 @@ function _renderCvesHygieneCard(slot, hygRes) {
   const ys = hygRes.summary || {};
   const ylist = hygRes.workloads || [];
   const yIssuesOnly = checkInput(true);
-  const ySlot = el("div");
+  const ySlot = divBox();
   function paintHygiene() {
     const rows = ylist.filter((w) => !yIssuesOnly.checked || w.issueCount > 0);
     ySlot.textContent = "";
@@ -190,7 +190,7 @@ function _renderCvesImagesCard(slot, imgRes) {
     optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`),
     optEl("external", `External registry (${isum.externalRegistry || 0})`),
   );
-  const imgSlot = el("div");
+  const imgSlot = divBox();
   function paintImages() {
     const f = imgFilter.value;
     const rows = imgs.filter((x) => f === "all" || (f === "tag" && !x.digestPinned) || (f === "sovereign" && x.sovereignRegistry) || (f === "external" && !x.sovereignRegistry));
@@ -221,7 +221,7 @@ function _renderCvesImagesCard(slot, imgRes) {
 function _renderHostCvesDetailsCard(hostV) {
   return el("details", { class: "card" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      el("div", null, el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }), cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability).")),
+      divBox(el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }), cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability).")),
       cellPill("Expand Host CVEs"),
     ),
     hostV.length ? buildTable(["CVE ID", "Severity", "Package", "Installed", "Fixed In"], hostV.map((h) => [
@@ -233,7 +233,7 @@ function _renderHostCvesDetailsCard(hostV) {
 
 function _buildCvesWorkloadTable(wks) {
   const vSearch = searchInput("Filter namespace, workload, image…", "max-width:250px");
-  const wSlot = el("div");
+  const wSlot = divBox();
   function paintWks() {
     const q = vSearch.value.trim().toLowerCase();
     const rows = wks.filter((w) => !q || `${w.namespace} ${w.name} ${w.image}`.toLowerCase().includes(q));
@@ -373,7 +373,7 @@ function _renderDatastoresLonghornVolumesCard(slot, lhVols, sm) {
     optEl("", "All namespaces"),
     ...vNsSet.map((n) => optEl(n, n)),
   );
-  const vSlot = el("div");
+  const vSlot = divBox();
   function paintVols() {
     const nf = vNsSel.value;
     const rows = lhVols.filter((v) => !nf || v.namespace === nf);
@@ -411,7 +411,7 @@ function _renderDatastoresPvcInodesCard(slot) {
     pvcCard.appendChild(cardHeader(`Live All-Cluster PersistentVolumeClaims & Inode Health (${ps.pvcsTotal || rows.length} PVCs)`, `${ps.totalUsedGiB ?? 0} / ${ps.totalCapacityGiB ?? 0} GiB used · >=75% byte fill: ${ps.highFillCount || 0} · >=75% inode fill: ${ps.highInodeCount || 0} · <=14d runway: ${ps.shortRunwayCount || 0}`, btnSm("Export PVC CSV", () => downloadCsv("swirl-live-pvcs-inodes.csv", ["Namespace", "PVC", "StorageClass", "UsedGiB", "CapacityGiB", "UsedPct", "InodeUsedPct", "DaysUntilFull"], rows.map((p) => [p.namespace, p.name, p.storageClass, p.usedGiB ?? "", p.capacityGiB ?? "", p.usedPct ?? "", p.inodeUsedPct ?? "", p.daysUntilFull ?? ""])))));
     pvcCard.appendChild(buildTable(["Namespace", "PVC", "Used / Capacity", "Byte Fill", "Inode Fill", "Runway"], rows.slice(0, 40).map((p) => [
       cellPillMono(p.namespace),
-      el("div", null, cellMono(p.name, true), p.storageClass ? el("div", { class: "mono card-sub", text: p.storageClass }) : null),
+      divBox(cellMono(p.name, true), p.storageClass ? el("div", { class: "mono card-sub", text: p.storageClass }) : null),
       p.usedGiB != null ? cellMono(`${p.usedGiB} / ${p.capacityGiB} GiB`) : (p.capacity || "—"),
       p.usedPct != null ? cellPill(`${p.usedPct}%`, p.usedPct >= 85 ? "err" : (p.usedPct >= 70 ? "warn" : "ok"), true) : "—",
       p.inodeUsedPct != null ? cellPill(`${p.inodeUsedPct}%`, p.inodeUsedPct >= 80 ? "warn" : "muted", true) : "—",
@@ -536,7 +536,7 @@ function _renderPipelinesRegistryCard(slot, regRes) {
   const repos = regRes.repositories || [];
   const gc = regRes.onlineGc || {};
   const hideCache = checkInput(true);
-  const regSlot = el("div");
+  const regSlot = divBox();
   function paintRepos() {
     const rows = repos.filter((r) => !hideCache.checked || !r.isCache);
     regSlot.textContent = "";
@@ -608,8 +608,8 @@ function _renderPipelinesMrRadarCard(slot) {
 function _openPipelineTriggerModal(projMap) {
   const rSel = selBox(...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
   const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
-  const errS = el("div");
-  openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null, errS, formField("Repository", rSel), formField("Branch or Tag (ref)", refIn)), [
+  const errS = divBox();
+  openModal("Trigger Live GitLab CI/CD Pipeline", divBox(errS, formField("Repository", rSel), formField("Branch or Tag (ref)", refIn)), [
     btn(t("cancel"), closeModal),
     btn("Run Pipeline Now", async () => {
       errS.textContent = "";
@@ -695,7 +695,7 @@ async function renderLiveTabPipelines(slot, ctx) {
   const sm = plRes.summary || {};
   const pls = plRes.pipelines || [];
   const pSel = el("select", { style: "max-width:220px" }, optEl("", "All repositories"), ...Array.from(new Set(pls.map((p) => p.projectPath))).sort().map((n) => optEl(n, n)));
-  const pSlot = el("div");
+  const pSlot = divBox();
   function paintPipelines() {
     const pf = pSel.value;
     const rows = pls.filter((p) => !pf || p.projectPath === pf);
@@ -757,8 +757,7 @@ function _openArgocdDriftModal() {
 }
 
 function _openArgocdBatchSyncModal(outOfSyncApps) {
-  const body = el("div", null,
-    callout(`This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.`, "warn", "margin-bottom:10px"),
+  const body = divBox(callout(`This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.`, "warn", "margin-bottom:10px"),
     buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
       cellStrong(a.name),
       cellPill(a.syncStatus, "warn"),
@@ -780,8 +779,7 @@ function _openArgocdBatchSyncModal(outOfSyncApps) {
 }
 
 function _openArgocdRollbackModal(app) {
-  const body = el("div", null,
-    callout(`Select a verified prior revision from Argo CD deployment history for ${app.name}.`, "warn", "margin-bottom:10px"),
+  const body = divBox(callout(`Select a verified prior revision from Argo CD deployment history for ${app.name}.`, "warn", "margin-bottom:10px"),
     buildTable(["#", "Revision", "Deployed At", "Action"], app.history.map((h) => [
       String(h.id),
       cellMono(h.revision),
@@ -890,8 +888,7 @@ async function renderLiveTabDbAccess(slot, ctx) {
         btnSm("Mint 1h Login", async () => {
             try {
               const cred = await apiRequest("POST", "/v1/live/db-access/issue", { role: r.role });
-              openModal(`Short-Lived PostgreSQL Credentials (Shown Once) — ${cred.database}`, el("div", null,
-                callout(`Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}`, "ok", "margin-bottom:10px"),
+              openModal(`Short-Lived PostgreSQL Credentials (Shown Once) — ${cred.database}`, divBox(callout(`Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}`, "ok", "margin-bottom:10px"),
                 codeBox(`Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)`),
               ), [
                 btnSm("Copy Password", () => copyText(cred.password, "PostgreSQL password"), "btn btn-sm btn-primary"),
@@ -957,7 +954,7 @@ function _openBackupRpoAuditModal() {
         )),
       ));
       bSlot.appendChild(buildTable(["PVC / Volume", "Actual GiB", "RPO Age", "Snapshots", "Status"], rows.slice(0, 50).map((v) => [
-        el("div", null, cellMonoMd(v.pvcRef || v.volume, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
+        divBox(cellMonoMd(v.pvcRef || v.volume, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
         `${v.actualGiB} GiB`,
         v.rpoAgeHours != null ? `${v.rpoAgeHours}h` : "never",
         String(v.snapshotCount || 0),
@@ -988,7 +985,7 @@ function _renderBackupsLonghornHealth(slot) {
       ),
     ));
     lhCard.appendChild(buildTable(["PVC / Volume", "State", "Robustness", "Replicas", "Actual / Nominal", "Last Off-Site Backup"], vols.slice(0, 25).map((v) => [
-      el("div", null, cellMonoMd(v.pvcRef || v.name, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
+      divBox(cellMonoMd(v.pvcRef || v.name, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
       cellPill(v.state, v.state === "attached" ? "info" : "muted"),
       cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
       cellMono(String(v.replicas)),
@@ -1075,7 +1072,7 @@ function _renderBackupsDbRestoreCard(slot) {
   const dbEngSel = selBox(optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)"));
   const dbNameIn = textInput("e.g. keycloak or app_db");
   const dbModeSel = selBox(optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"));
-  const dbErr = el("div");
+  const dbErr = divBox();
   const dbChips = divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px");
 
   async function loadDbRestoreJobs() {
@@ -1108,8 +1105,7 @@ async function _openPvcRestoreSandboxModal(p) {
   try {
     const hist = await apiGet(`/live/backups/history?volume=${encodeURIComponent(p.volumeName)}`);
     const bks = hist.backups || [];
-    openModal(`Restore Off-Site Backup to Sandbox PVC — ${p.namespace}/${p.name}`, bks.length ? el("div", null,
-      callout("Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched.", "info", "margin-bottom:10px"),
+    openModal(`Restore Off-Site Backup to Sandbox PVC — ${p.namespace}/${p.name}`, bks.length ? divBox(callout("Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched.", "info", "margin-bottom:10px"),
       buildTable(["Backup", "Created At", "Size", "Action"], bks.map((bk) => [
         cellMono(bk.name),
         formatDate(bk.createdAt),
@@ -1164,7 +1160,7 @@ function _renderBackupsPvcsAndSnapshots(slot, bvs, pvcs, snaps) {
   ));
   slot.appendChild(cardBox(cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`), buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => [
     p.namespace,
-    el("div", null, cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
+    divBox(cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
     p.storageClass || "—",
     p.capacity || "—",
     _buildBackupPvcActions(p),
@@ -1262,7 +1258,7 @@ async function _openIncidentPostmortemModal() {
       }
     } catch (e) { bodyHolder.textContent = ""; bodyHolder.appendChild(callout(e.message || "Failed to build post-mortem", "err")); }
   }
-  openModal("Live Incident Post-Mortem & Operations Timeline", el("div", null, winPills, bodyHolder), [
+  openModal("Live Incident Post-Mortem & Operations Timeline", divBox(winPills, bodyHolder), [
     btnSm("Download Markdown (.md)", () => { if (cachedPm) downloadFile(`swirl-postmortem-${winHours}h.md`, cachedPm.markdown || "", "text/markdown"); }, "btn btn-sm btn-primary"),
     btnSm("Copy Markdown", () => { if (cachedPm && cachedPm.markdown) copyText(cachedPm.markdown); }),
     btnSm("Download JSON", () => { if (cachedPm) downloadFile(`swirl-postmortem-${winHours}h.json`, JSON.stringify(cachedPm, null, 2), "application/json"); }),
@@ -1287,7 +1283,7 @@ async function _openExternalSecretsAuditModal() {
     const sm = ea.summary || {};
     const list = ea.externalSecrets || [];
     const qIn = searchInput("Filter namespace, name, store…", "max-width:240px;margin-bottom:8px");
-    const tSlot = el("div");
+    const tSlot = divBox();
     function paintEs() {
       const q = qIn.value.trim().toLowerCase();
       const vis = list.filter((x) => !q || `${x.namespace} ${x.name} ${x.secretStoreRef} ${x.reason}`.toLowerCase().includes(q));
@@ -1595,7 +1591,7 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
   const evNsSel = el("select", { style: "max-width:170px" }, optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n)));
   const evSearch = searchInput("Search object or message…", "max-width:210px");
   const reasonBar = filterPills("margin-bottom:10px");
-  const evSlot = el("div");
+  const evSlot = divBox();
   function paintEvents() {
     const tf = evTypeSel.value;
     const nf = evNsSel.value;

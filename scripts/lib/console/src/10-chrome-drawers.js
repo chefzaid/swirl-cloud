@@ -54,8 +54,7 @@ function openHelpDrawer(topicKey) {
   const linkedDoc = HELP_TOPIC_DOC_MAP[topicKey] || "using/cloud-console";
   const root = document.getElementById("drawer-root");
   root.textContent = "";
-  const body = el("div", null,
-    el("h3", { style: "margin-top:0", text: entry.title }),
+  const body = divBox(el("h3", { style: "margin-top:0", text: entry.title }),
     ...entry.body.split("\n\n").map((p) => el("p", { style: "color:var(--text-soft)", text: p })),
     el("hr", { style: "border:none;border-top:1px solid var(--border);margin:16px 0" }),
     el("button", {
@@ -940,7 +939,7 @@ function openCommandPalette() {
   }
   input.addEventListener("input", () => paint(input.value));
   paint("");
-  openModal("Command Palette (Ctrl/Cmd + K)", el("div", null, input, listEl), []);
+  openModal("Command Palette (Ctrl/Cmd + K)", divBox(input, listEl), []);
   setTimeout(() => input.focus(), 20);
   if (state.me && state.me.live_k8s) {
     const nowMs = Date.now();
@@ -1175,9 +1174,8 @@ function openNewProjectModal() {
   );
   const regSel = selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`)),
   );
-  const errSlot = el("div");
-  const body = el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  const body = divBox(errSlot,
     formRow(formField("Organization Slug", orgIn), formField("Project Slug", projIn)),
     formRow(formField("Display Name", nameIn), formField("Environment", envSel)),
     formRow(formField("Default EU Region", regSel), formField("Description", descIn)),
@@ -1269,8 +1267,7 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
     const wsCtrl = _createVmSerialWsController(res, s, protoBadge, termOut, inputEl);
     inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
-    const bodyNode = el("div", null,
-      el("div", { class: "secret-once" },
+    const bodyNode = divBox(el("div", { class: "secret-once" },
         cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`),
         codeBox(cmd, "margin-top:8px"),
       ),
@@ -1299,8 +1296,7 @@ async function _openVmImdsModal(res, errSlot) {
   errSlot.textContent = "";
   try {
     const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
-    openModal(`VM Instance Metadata (IMDS) — ${res.name}`, el("div", null,
-      callout(`Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false`, "ok", "margin-bottom:8px"),
+    openModal(`VM Instance Metadata (IMDS) — ${res.name}`, divBox(callout(`Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false`, "ok", "margin-bottom:8px"),
       renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
     ), [btnSm("Copy JSON", () => copyText(doc.json || "", "IMDS metadata"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
   } catch (e) { errSlot.appendChild(renderActionableError(e)); }
@@ -1319,8 +1315,7 @@ async function _openK8sTenantAddonsModal(res, errSlot) {
   errSlot.textContent = "";
   try {
     const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
-    openModal(`Tenant Cluster Add-ons — ${res.name}`, el("div", null,
-      callout(`Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.`, "ok", "margin-bottom:8px"),
+    openModal(`Tenant Cluster Add-ons — ${res.name}`, divBox(callout(`Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.`, "ok", "margin-bottom:8px"),
       monoDiv(ad.apply_command || "", "margin-bottom:8px"),
       codeBox(ad.yaml || "", "max-height:320px;overflow:auto"),
     ), [
@@ -1400,7 +1395,7 @@ function _buildConnStringBox(res) {
 
 function _renderResourceDrawerOverview(body, res) {
   body.textContent = "";
-  const errSlot = el("div");
+  const errSlot = divBox();
   body.appendChild(errSlot);
   body.appendChild(_buildResourceDrawerActions(res, errSlot));
   body.appendChild(kpiGrid(
@@ -1489,8 +1484,7 @@ async function openResourceDrawer(res, tab = "overview") {
   const closeDrawer = () => { root.textContent = ""; state.selectedResource = null; };
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
     el("div", { class: "drawer-header" },
-      el("div", null,
-        cellStrong(`${res.name} `),
+      divBox(cellStrong(`${res.name} `),
         statusPill(res.actual_state),
         monoDiv(`${res.id} · ${res.kind} · ${res.size} · ${res.region}`, "color:var(--muted)"),
       ),
@@ -1526,7 +1520,7 @@ async function doLifecycle(res, action, errSlot) {
 
 function openConfirmDeleteModal(res) {
   const input = textInput(res.name);
-  const errSlot = el("div");
+  const errSlot = divBox();
   const confirmBtn = el("button", {
     class: "btn btn-danger",
     type: "button",
@@ -1546,8 +1540,7 @@ function openConfirmDeleteModal(res) {
     },
   });
   input.addEventListener("input", () => { confirmBtn.disabled = input.value.trim() !== res.name; });
-  openModal(`Delete ${res.name}?`, el("div", null,
-    errSlot,
+  openModal(`Delete ${res.name}?`, divBox(errSlot,
     el("div", { class: "callout warn" },
       el("div", { class: "callout-title", text: "Soft-delete with 7-day Recycle Bin recovery" }),
       divText(`Billing stops immediately. You can restore "${res.name}" from the Recycle Bin within 7 days.`),
@@ -1560,9 +1553,8 @@ function openResizeModal(res) {
   const sel = selBox(...(state.sizes[res.kind] || []).map((s) => optEl(s.name, `${s.name} — ${formatEur(s.monthlyEur)}`)),
   );
   sel.value = res.size;
-  const errSlot = el("div");
-  openModal(`Resize ${res.name}`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`Resize ${res.name}`, divBox(errSlot,
     formField("Target Size (non-shrinking disk guard active)", sel),
   ), [
     btn(t("cancel"), closeModal),
@@ -1586,9 +1578,8 @@ function openRebuildModal(res) {
   const sel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)),
   );
   const sshIn = textInput("Optional new SSH public key (ssh-ed25519 ...)");
-  const errSlot = el("div");
-  openModal(`Rebuild VM ${res.name}`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`Rebuild VM ${res.name}`, divBox(errSlot,
     callout("Replaces the root disk from a verified checksum image while keeping attached data volumes and VPC networking intact.", "warn"),
     fieldStyled("margin-bottom:10px", "Official Verified Image", sel),
     formField("SSH Public Key Override (optional)", sshIn),
@@ -1615,9 +1606,8 @@ function openRebuildModal(res) {
 
 function openVmRebootModal(res) {
   const forceCb = checkInput();
-  const errSlot = el("div");
-  openModal(`Reboot Virtual Machine — ${res.name}`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`Reboot Virtual Machine — ${res.name}`, divBox(errSlot,
     callout("Issues a KubeVirt ACPI reboot (or forced power-cycle when checked) while keeping attached disks and IP addresses intact."),
     checkRow(forceCb, "Force hard power-cycle (use only if guest ACPI is unresponsive)", "margin-top:8px"),
   ), [
@@ -1648,7 +1638,7 @@ async function _mutateVmVolume(res, endpoint, verb, volumeId, errSlot, onUpdated
 }
 
 function openVmVolumesModal(res) {
-  const errSlot = el("div");
+  const errSlot = divBox();
   const volumes = state.resources.filter((r) => r.kind === "volume");
   const attached = (res.spec && (res.spec.volumeIds || res.spec.attachedVolumes)) || [];
   const volSel = selBox(...(volumes.length ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`)) : [optEl("", "(No project block volumes — create a volume first)")]),
@@ -1664,8 +1654,7 @@ function openVmVolumesModal(res) {
     })));
   }
   paintAttached(attached);
-  openModal(`VM Block Volumes — ${res.name}`, el("div", null,
-    errSlot,
+  openModal(`VM Block Volumes — ${res.name}`, divBox(errSlot,
     formRow(formField("Select Block Volume to Hot-Attach", volSel), fieldEnd(btnSm("Attach Volume", () => { if (volSel.value) _mutateVmVolume(res, "/attach-volume", "Attached", volSel.value, errSlot, paintAttached); }, "btn btn-sm btn-primary"),
     )),
     attachList,
@@ -1677,9 +1666,8 @@ function openPgReplicasModal(res) {
   const modeSel = selBox(optEl("pooler-ro", "In-cluster CNPG Read-Only Pooler (-pooler-ro)"),
     optEl("streaming", "Standalone Async Streaming Replica"),
   );
-  const errSlot = el("div");
-  openModal(`PostgreSQL Read Replicas — ${res.name}`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`PostgreSQL Read Replicas — ${res.name}`, divBox(errSlot,
     formRow(formField("Read Replicas (0–5)", countIn), formField("Replica Topology", modeSel)),
   ), [
     btn(t("cancel"), closeModal),
@@ -1707,9 +1695,8 @@ function openPgUpgradeModal(res) {
   );
   if (curVer === "17") verSel.value = "18";
   const dryCb = checkInput(true);
-  const outSlot = el("div");
-  openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, el("div", null,
-    formRow(formField("Target Major Version", verSel)),
+  const outSlot = divBox();
+  openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, divBox(formRow(formField("Target Major Version", verSel)),
     checkRow(dryCb, "Preflight dry-run only (check extension & version skew safety)", "margin-bottom:10px"),
     outSlot,
   ), [
@@ -1732,9 +1719,8 @@ function openPgUpgradeModal(res) {
 
 function openPgForkModal(res) {
   const nameIn = textInput("", `${res.name}-fork`);
-  const errSlot = el("div");
-  openModal(`Instant CoW PostgreSQL Fork — ${res.name}`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`Instant CoW PostgreSQL Fork — ${res.name}`, divBox(errSlot,
     callout("Creates an isolated copy-on-write VolumeSnapshot database fork for staging or PR testing without affecting production.", "ok"),
     fieldStyled("margin-top:8px", "New Forked Cluster Name", nameIn),
   ), [
@@ -1793,13 +1779,13 @@ function _renderK8sNodePoolsTable(tblSlot, res, items, errSlot, onReload) {
 
 async function openK8sNodePoolsModal(res) {
   const body = divText("Loading worker node pools…");
-  const errSlot = el("div");
+  const errSlot = divBox();
   const pNameIn = textInput("pool-name", "workers-app");
   const pSizeSel = selBox(...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
   );
   const pRepIn = numInput("2", { min: "1", max: "20" });
   const pGpuIn = numInput("0", { min: "0", max: "8" });
-  const tblSlot = el("div");
+  const tblSlot = divBox();
   async function loadPools() {
     const r = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`);
     _renderK8sNodePoolsTable(tblSlot, res, r.items || [], errSlot, loadPools);
@@ -1836,9 +1822,8 @@ async function openK8sNodePoolsModal(res) {
 function openK8sUpgradeModal(res) {
   const curVer = String((res.spec && res.spec.version) || "v1.30.2");
   const verIn = textInput("e.g. v1.31.0 (+1 minor max skew)", curVer);
-  const errSlot = el("div");
-  openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, divBox(errSlot,
     callout("Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools."),
     fieldStyled("margin-top:8px", "Target Kubernetes Version", verIn),
   ), [
@@ -1873,9 +1858,8 @@ function openPitrModal(res) {
     timeIn.value = fmtAgo(m);
     sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`;
   };
-  const errSlot = el("div");
-  openModal(`PostgreSQL PITR Clone — ${res.name}`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`PostgreSQL PITR Clone — ${res.name}`, divBox(errSlot,
     callout("Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary.", "ok"),
     el("div", { class: "field", style: "margin-bottom:10px" },
       el("label", null, spanText("Recovery Timeline Slider (last 24h):"), sliderLbl),
@@ -1908,9 +1892,8 @@ function openPitrModal(res) {
 function openCreateSnapshotModal(res) {
   const nameIn = textInput("", `${res.name}-snap-${new Date().toISOString().slice(0, 10)}`);
   const daysIn = numInput("14");
-  const errSlot = el("div");
-  openModal(`Create Snapshot — ${res.name}`, el("div", null,
-    errSlot,
+  const errSlot = divBox();
+  openModal(`Create Snapshot — ${res.name}`, divBox(errSlot,
     formRow(formField("Snapshot Name", nameIn), formField("Retention (days)", daysIn)),
   ), [
     btn(t("cancel"), closeModal),

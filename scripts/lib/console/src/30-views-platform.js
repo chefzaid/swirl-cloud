@@ -25,7 +25,7 @@ function _renderTopologyDepGraph(slot, liveGraph) {
     optEl("", `All namespaces (${allEdges.length} links)`),
     ...gNsSet.map((n) => optEl(n, n)),
   );
-  const gSlot = el("div");
+  const gSlot = divBox();
   function paintGraph() {
     const nf = gNsSel.value;
     const vis = allEdges.filter((e) => !nf || (nodeMap[e.from] && nodeMap[e.from].namespace === nf));
@@ -355,14 +355,14 @@ function renderFirewalls(container) {
   container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [
     btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
   ]));
-  const liveFwSlot = el("div");
+  const liveFwSlot = divBox();
   container.appendChild(liveFwSlot);
   _renderLiveFirewallSummaryCard(liveFwSlot);
 
   const ingressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }, { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" }];
   const egressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }];
   const fields = _buildFirewallFormFields();
-  const [ingList, egList, errSlot, outSlot] = [el("div"), el("div"), el("div"), el("div")];
+  const [ingList, egList, errSlot, outSlot] = [divBox(), divBox(), divBox(), divBox()];
   _renderFirewallRuleList(ingList, ingressRules);
   _renderFirewallRuleList(egList, egressRules);
   const runCompile = (applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot);
@@ -411,7 +411,7 @@ function renderVpn(container) {
   const peerKeyIn = textInput("44-char base64 X25519 peer public key");
   const listenPortIn = numInput("51820");
   const mtuIn = numInput("1420");
-  const [errSlot, outSlot] = [el("div"), el("div")];
+  const [errSlot, outSlot] = [divBox(), divBox()];
   async function compileVpn(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
@@ -455,7 +455,7 @@ function _renderS3KeysTable(keysTblSlot, rows) {
 }
 
 function _renderS3KeysCard(buckets, keys) {
-  const [secretBanner, keyErr, keysTblSlot] = [el("div"), el("div"), el("div")];
+  const [secretBanner, keyErr, keysTblSlot] = [divBox(), divBox(), divBox()];
   const bNameIn = textInput("bucket-name", (buckets[0] && buckets[0].name) || `${state.project}-assets`);
   const permSel = selBox(optEl("read-write", "read-write"), optEl("read-only", "read-only"));
   const keysCard = cardBox(
@@ -489,7 +489,7 @@ function _renderS3PolicyAndWormCards(buckets) {
   const polBucketIn = textInput("", defaultBucket);
   const pubReadCb = checkInput();
   const expireDaysIn = numInput("90");
-  const polOut = el("div");
+  const polOut = divBox();
   const policyCard = cardBox(
     cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")),
     formRow(formField("Bucket Name", polBucketIn), formField("Auto-Expire Objects After (days)", expireDaysIn)),
@@ -513,7 +513,7 @@ function _renderS3PolicyAndWormCards(buckets) {
   const wDaysIn = numInput("35", { min: "30" });
   const wLegalCb = checkInput();
   wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
-  const wOut = el("div");
+  const wOut = divBox();
   const wormCard = cardBox(
     cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")),
     formRow(formField("Off-Site Backup Bucket", wBktIn), formField("Retention Days (>=30 operational / >=3650 legal)", wDaysIn)),
@@ -565,7 +565,7 @@ function _renderTelemetryDrainsCard(drains) {
   const dTypeSel = selBox(...["otlp-http", "syslog-tls", "loki", "http-json"].map((x) => optEl(x, x)));
   const dUrlIn = textInput("", "https://siem.example.eu/v1/logs");
   const dAllowIn = textInput("", "siem.example.eu");
-  const dErr = el("div");
+  const dErr = divBox();
   return cardBox(
     cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")),
     dErr,
@@ -595,7 +595,7 @@ function _renderS3PresignCard(buckets) {
   const psExpIn = numInput("900", { min: "60", max: "604800" });
   const psAkIn = textInput("SWIRL... access key ID");
   const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
-  const psOut = el("div");
+  const psOut = divBox();
   return cardBox(
     cardHeader("SigV4 Presigned S3 Object URL Minter", null, cellPill("HTTPS-Only · Max 7 Days (604800s)")),
     formRow(formField("Bucket", psBktIn), formField("Object Key", psKeyIn), formField("Method", psMethSel), formField("Expiry (seconds)", psExpIn)),
@@ -619,7 +619,7 @@ function _renderTenantAlertsCard() {
   const alVolIn = numInput("0.85", { step: "0.05" });
   const alPgIn = numInput("30", { step: "5" });
   const alBktIn = numInput("0.85", { step: "0.05" });
-  const alOut = el("div");
+  const alOut = divBox();
   return cardBox(
     cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")),
     formRow(formField("VM CPU Steal Ratio (0.02..0.50)", alCpuIn), formField("Volume Used Ratio (0.50..0.95)", alVolIn), formField("PostgreSQL Lag (5..300s)", alPgIn), formField("S3 Quota Ratio (0.50..0.98)", alBktIn)),
@@ -645,7 +645,7 @@ function _renderSharedRwxCard() {
   const rwxScSel = selBox(optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"),
     optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"),
   );
-  const rwxOut = el("div");
+  const rwxOut = divBox();
   return cardBox(
     cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")),
     formRow(formField("Volume Claim Name", rwxNameIn), formField("Size (GiB)", rwxSizeIn), formField("RWX StorageClass", rwxScSel)),
@@ -739,7 +739,7 @@ function renderVmwareMigration(container) {
   const vcUrlIn = textInput("https://vcenter.corp.example (optional for CDI VDDK)");
   const vcSecIn = textInput("vcenter-creds (optional Secret ref)");
   const vcThumbIn = textInput("AA:BB:CC:... (optional SHA-1 thumbprint)");
-  const [errSlot, outSlot] = [el("div"), el("div")];
+  const [errSlot, outSlot] = [divBox(), divBox()];
   async function runPlan(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
@@ -789,7 +789,7 @@ async function _openExitProofModal() {
 }
 
 function _renderOrgPolicyCard(orgPolicy) {
-  const polErr = el("div");
+  const polErr = divBox();
   const orgCeilIn = numInput(String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000));
   const dualIn = numInput(String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250));
   return cardBox(
@@ -849,7 +849,7 @@ function _renderDataActExitCard() {
   const noticeIn = numInput("30", { min: "1", max: "60" });
   const transIn = numInput("30", { min: "30", max: "210" });
   const retIn = numInput("30", { min: "30" });
-  const [exitErr, exitOut] = [el("div"), el("div")];
+  const [exitErr, exitOut] = [divBox(), divBox()];
   const exitPayload = () => ({
     notice_days: Number(noticeIn.value), transition_days: Number(transIn.value), post_exit_retrieval_days: Number(retIn.value),
     switching_fee_eur: 0.0, egress_fee_eur: 0.0, project_id: state.project,
@@ -954,7 +954,7 @@ function _openConfigMapAuditModal() {
 function _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta) {
   const sub = vSubIn.value.trim() || "app";
   const pathLabel = `apps/${vAppIn.value.trim()}/${vEnvSel.value}/${sub}`;
-  openModal(`Delete Vault Secret Path — ${pathLabel}`, el("div", null, callout(`This permanently deletes Vault KV v2 metadata and all versions at secret/${pathLabel}.`, "warn")), [
+  openModal(`Delete Vault Secret Path — ${pathLabel}`, divBox(callout(`This permanently deletes Vault KV v2 metadata and all versions at secret/${pathLabel}.`, "warn")), [
     btn(t("cancel"), closeModal),
     btn("Confirm Delete in Live Vault", async () => {
       closeModal();
@@ -1015,7 +1015,7 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
   const vSubIn = textInput("subpath (default: app)", "app");
   const vKeyIn = textInput("SECRET_KEY_NAME");
   const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
-  const vErr = el("div");
+  const vErr = divBox();
   const vMetaSlot = cardSub("Click Load Vault Metadata to inspect current version & managed key names (values are never readable).", "margin:8px 0");
   const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
   const loadVaultMeta = () => _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot });
@@ -1061,7 +1061,7 @@ function _openLiveConfigMapModal(cm, onChanged) {
   const keySel = el("input", { type: "text", class: "mono", placeholder: "KEY_NAME (non-secret)", value: (cm.keys && cm.keys[0]) || "" });
   const valIn = el("textarea", { rows: "4", class: "mono", value: (cm.keys && cm.keys[0] && cm.data) ? (cm.data[cm.keys[0]] || "") : "" });
   const diffPre = codeBox("", "max-height:140px;overflow:auto;font-size:11.5px;margin-top:8px");
-  const cmErr = el("div");
+  const cmErr = divBox();
   const paintDiff = () => { diffPre.textContent = _formatConfigMapDiffText(cm, keySel.value, valIn.value); };
   keySel.addEventListener("input", paintDiff);
   valIn.addEventListener("input", paintDiff);
@@ -1071,8 +1071,7 @@ function _openLiveConfigMapModal(cm, onChanged) {
     cellMono(k, true),
     btnSm(String((cm.data && cm.data[k]) || "").slice(0, 60) || "(empty)", () => { keySel.value = k; valIn.value = (cm.data && cm.data[k]) || ""; paintDiff(); }),
   ]));
-  openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, el("div", null,
-    cmErr,
+  openModal(`Live ConfigMap — ${cm.namespace}/${cm.name}`, divBox(cmErr,
     callout("Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above).", "info", "margin-bottom:10px"),
     divStyled("max-height:200px;overflow:auto;margin-bottom:10px", previewTbl),
     formField("Key Name", keySel),
@@ -1155,7 +1154,7 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
   const cms = cmRes.configMaps || [];
   const cmNsSet = Array.from(new Set(cms.map((c) => c.namespace))).sort();
   const cmNsSel = el("select", { style: "max-width:160px" }, optEl("", `All app namespaces (${cms.length})`), ...cmNsSet.map((n) => optEl(n, n)));
-  const cmSlot = el("div");
+  const cmSlot = divBox();
   function paintCms() {
     const nf = cmNsSel.value;
     const rows = cms.filter((c) => !nf || c.namespace === nf);
@@ -1200,7 +1199,7 @@ function _buildHierarchicalConfigTable(cfg, onChanged) {
 }
 
 function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, onChanged) {
-  const cErr = el("div");
+  const cErr = divBox();
   const scopeSel = selBox(optEl("project", "project (all envs)"), el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }), optEl("application", "application (overrides env)"));
   const envIn = textInput("int / uat / prod", envVal);
   const appIn = textInput("app name (for application scope)", appVal);
@@ -1301,7 +1300,7 @@ function _buildWebhookRowActions(w, onChanged) {
 }
 
 function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
-  const wErr = el("div");
+  const wErr = divBox();
   const wNameIn = textInput("", "chat-deploys");
   const wUrlIn = textInput("", "https://hooks.example.eu/swirl-deploys");
   const wSecIn = el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" });
@@ -1362,7 +1361,7 @@ function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
   let hMode = "gaps";
   const hNsSel = el("select", { style: "max-width:160px" }, optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
   const hPills = filterPills();
-  const hTblSlot = el("div");
+  const hTblSlot = divBox();
   function paintHardening() {
     const nf = hNsSel.value;
     const vis = hardList.filter((w) => (!nf || w.namespace === nf) && (hMode === "all" || (hMode === "gaps" ? !w.hardened : Boolean(w.hardened))));
@@ -1375,7 +1374,7 @@ function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
       ["Namespace", "Workload", "Containers", "Posture", "Specific Hardening Gaps", "Inspect"],
       vis.slice(0, 50).map((w) => [
         cellPillMono(w.namespace),
-        el("div", null, cellMono(w.name, true), cardSub(w.kind)),
+        divBox(cellMono(w.name, true), cardSub(w.kind)),
         String(w.containerCount || 0),
         cellPill(w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
         w.hardened
@@ -1420,7 +1419,7 @@ function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
 
 function _renderSupportAccessCard(slot, supRes) {
   const grants = supRes.items || [];
-  const sErr = el("div");
+  const sErr = divBox();
   const engIn = textInput("engineer@support.example.eu");
   const tktIn = textInput("", "ZAM-2026-1042");
   const scopeSel = selBox(...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s)));
@@ -1455,7 +1454,7 @@ function _renderSupportAccessCard(slot, supRes) {
 function _renderHyokKmsCard(slot, hyokRes) {
   const bind = hyokRes.binding;
   const liveVk = hyokRes.live_vault_key;
-  const hErr = el("div");
+  const hErr = divBox();
   const provSel = selBox(...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })));
   const kmsUrlIn = textInput("", (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit");
   const keyRefIn = textInput("", (bind && bind.key_ref) || `kek-${state.org}-prod`);
@@ -1500,7 +1499,7 @@ function _renderHyokKmsCard(slot, hyokRes) {
 }
 
 function _renderAuditorBundleCard(slot, orgBase) {
-  const audOut = el("div");
+  const audOut = divBox();
   slot.appendChild(cardBox(
     cardHeader("Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)", null, cellPill("SHA-256 Sealed Bundle")),
     cardSub("Evaluates policy acceptance rates, JML leaver revocation SLAs, supplier & risk registers alongside all 27 controls and live Prometheus proof scores.", "margin-bottom:10px"),
@@ -1533,7 +1532,7 @@ function _renderAuditorQaTable(audTokSlot, orgBase, qas, onReload) {
     btnSm(q.answer ? "Edit Answer" : "Answer", () => {
       const ansIn = el("textarea", { rows: "3", placeholder: "Type evidence-backed answer..." });
       ansIn.value = q.answer || "";
-      openModal("Answer Auditor Question", el("div", null, callout(`${q.asked_by}: ${q.question}`, "info", "margin-bottom:8px"), ansIn), [
+      openModal("Answer Auditor Question", divBox(callout(`${q.asked_by}: ${q.question}`, "info", "margin-bottom:8px"), ansIn), [
         btn(t("cancel"), closeModal),
         btn("Save Answer", async () => {
           try { await apiRequest("POST", `${orgBase}/qa/${encodeURIComponent(q.id)}/answer`, { answer: ansIn.value.trim() }); closeModal(); toast("Saved Auditor's Room answer", "ok"); onReload(); } catch (e) { toast(e.message, "err"); }
@@ -1548,7 +1547,7 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
   const aLblIn = textInput("e.g. ISO 27001 Stage-2 Audit (2026)");
   const aMailIn = el("input", { type: "email", placeholder: "auditor@firm.example" });
   const aTtlIn = numInput("14", { min: "1", max: "30" });
-  const aErr = el("div");
+  const aErr = divBox();
   async function loadAuditorRoomLive() {
     try {
       const [tokRes, qaRes] = await Promise.all([apiGet(`${orgBase}/tokens`), apiGet(`${orgBase}/qa`)]);
@@ -1573,8 +1572,7 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
         aErr.textContent = "";
         try {
           const tk = (await apiRequest("POST", `${orgBase}/tokens`, { label: aLblIn.value.trim(), auditor_email: aMailIn.value.trim(), ttl_days: Number(aTtlIn.value) || 14 })).token;
-          openModal("Read-Only Auditor's Room Token (Shown Once)", el("div", null,
-            callout(`Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.`, "ok", "margin-bottom:8px"),
+          openModal("Read-Only Auditor's Room Token (Shown Once)", divBox(callout(`Expires ${formatDate(tk.expires_at)}. Only the SHA-256 hash is stored — copy the portal path now.`, "ok", "margin-bottom:8px"),
             codeBox(`${window.location.origin}${tk.portal_path}`),
           ), [
             btnSm("Copy Portal URL", () => copyText(`${window.location.origin}${tk.portal_path}`, "Auditor Portal URL"), "btn btn-sm btn-primary"),
@@ -1597,8 +1595,7 @@ function _renderAuditorRoomCards(slot) {
 
 function _openJmlLiveOffboardModal(target, jmlOut) {
   const confIn = textInput(target);
-  openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
-    callout(`This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.`, "err", "margin-bottom:10px"),
+  openModal(`Confirm Live JML Leaver Revocation — ${target}`, divBox(callout(`This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.`, "err", "margin-bottom:10px"),
     formField(`Type ${target} to confirm`, confIn),
   ), [
     btn(t("cancel"), closeModal),
@@ -1623,7 +1620,7 @@ function _renderJmlLifecycleCard(slot) {
   const jmlRoleSel = selBox(...["engineer", "operations", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
   const jmlNewRoleSel = selBox(...["operations", "engineer", "sales", "finance", "auditor"].map((r) => optEl(r, r)));
   const jmlSuccIn = textInput("Successor email (required for Leaver)", "lead@example.eu");
-  const jmlOut = el("div");
+  const jmlOut = divBox();
   slot.appendChild(cardBox(
     cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
     formRow(formField("Lifecycle Event", jmlEvSel), formField("Employee Email", jmlEmailIn), formField("Role (or Old Role)", jmlRoleSel), formField("New Role (Mover)", jmlNewRoleSel)),
@@ -1659,7 +1656,7 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
   const cSum = credRes.summary || {};
   const cList = credRes.secrets || [];
   const cSearch = searchInput("Filter Vault path…", "max-width:220px");
-  const cSlot = el("div");
+  const cSlot = divBox();
   function paintCreds() {
     const q = cSearch.value.trim().toLowerCase();
     const rows = cList.filter((s) => !q || s.path.toLowerCase().includes(q));
@@ -1677,8 +1674,7 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
   paintCreds();
   slot.appendChild(el("details", { class: "card" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-      el("div", null,
-        el("h3", { class: "card-title", text: `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)` }),
+      divBox(el("h3", { class: "card-title", text: `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)` }),
         cardSub(`Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`),
       ),
       cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
@@ -1795,7 +1791,7 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
   const avgIn = numInput("100");
   const burstIn = numInput("200");
   const staffCb = checkInput();
-  const liveSlot = el("div");
+  const liveSlot = divBox();
   const isLive = Boolean(state.me && state.me.live_k8s);
   const loadManagedMiddlewares = () => { if (isLive) _loadManagedTraefikMiddlewares(nsSel, liveSlot); };
   nsSel.onchange = loadManagedMiddlewares;
@@ -1858,7 +1854,7 @@ function _buildDevJitGrantCard(onGrant) {
   const granteeIn = textInput("developer@example.eu (must differ from approver)");
   const reasonIn = textInput("", "Investigate prod latency spike (INC-402)");
   const jitTtlIn = numInput("60", { min: "5", max: "240" });
-  const jitOut = el("div");
+  const jitOut = divBox();
   return cardBox(
     cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")),
     formRow(formField("Grantee Identity", granteeIn), formField("Reason / Incident ID", reasonIn), formField("TTL Minutes (5-240)", jitTtlIn)),
@@ -1938,8 +1934,7 @@ function _openDevApiTryGetModal(pathTemplate) {
       resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
     }
   }
-  openModal(`Live API Explorer — GET ${pathTemplate}`, el("div", null,
-    paramNames.length ? divStyled("display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap", paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null,
+  openModal(`Live API Explorer — GET ${pathTemplate}`, divBox(paramNames.length ? divStyled("display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap", paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null,
     metaBar, resSlot,
   ), [btnSm("Copy JSON", () => copyText(resSlot.textContent, pathTemplate)), btn(t("close"), closeModal)]);
   if (!paramNames.length) execGet();
@@ -1971,7 +1966,7 @@ function _renderDevTabApiExplorer(container) {
     const qIn = searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px");
     let domFilter = "all";
     const domPills = filterPills("margin-bottom:10px");
-    const tblSlot = el("div");
+    const tblSlot = divBox();
     const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
     function paintApi() {
       domPills.textContent = "";
@@ -2028,8 +2023,7 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
       btnSm("Grant 30m Debug SSH", async () => {
         try {
           const g = await apiRequest("POST", `${scopeBase()}/runners/${encodeURIComponent(rn.id)}/debug-ssh`, { ttl_minutes: 30 });
-          openModal(`Audited CI Runner Debug SSH — ${rn.name}`, el("div", null,
-            callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"),
+          openModal(`Audited CI Runner Debug SSH — ${rn.name}`, divBox(callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"),
             codeBox(g.grant.command_hint),
           ), [btnSm("Copy SSH Command", () => copyText(g.grant.command_hint, "SSH debug command")), btn(t("close"), closeModal)]);
         } catch (e) { toast(e.message, "err"); }
@@ -2100,7 +2094,7 @@ function _renderDevTabJobs(container, errSlot, outSlot) {
   const jImgIn = textInput("", "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000");
   const jCmdIn = textInput("", "/bin/sh -c 'echo nightly maintenance'");
   const isLive = Boolean(state.me && state.me.live_k8s);
-  const liveJobsSlot = el("div");
+  const liveJobsSlot = divBox();
   const loadManagedCronJobs = () => {
     if (isLive) _loadLiveManagedCronJobs(jNsSel.value, liveJobsSlot, loadManagedCronJobs);
   };
@@ -2160,7 +2154,7 @@ function renderDevStudio(container) {
     el("button", { class: `filter-pill${state.devTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.devTab = id; renderView(); } }),
   )));
   const renderTab = _DEV_STUDIO_TABS[state.devTab] || _renderDevTabJobs;
-  renderTab(container, el("div"), el("div"));
+  renderTab(container, divBox(), divBox());
 }
 
 function _renderPartnerFleetCard(container) {
@@ -2173,8 +2167,7 @@ function _renderPartnerFleetCard(container) {
     btnSm("Enroll Cluster", async () => {
       try {
         const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
-        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, el("div", null,
-          callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"),
+        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, divBox(callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"),
           codeBox(JSON.stringify(enr, null, 2)),
         ), [
           btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"),
@@ -2240,8 +2233,8 @@ function renderPartnerStudio(container) {
   const primIn = textInput("", "#1B4332");
   const accIn = textInput("", "#6A33A6");
   const marginIn = numInput("25", { min: "0", max: "80" });
-  const bErr = el("div");
-  const bOut = el("div");
+  const bErr = divBox();
+  const bOut = divBox();
   const readBrandingPayload = () => ({
     brandName: bNameIn.value.trim(),
     slug: slugIn.value.trim(),
