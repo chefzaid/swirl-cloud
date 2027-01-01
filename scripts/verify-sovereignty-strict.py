@@ -112,6 +112,19 @@ def summarize_component_jurisdictions(licences_path=LICENCES_REGISTER):
     }
 
 
+def _score_sov4_operational(*, strict_clean, transport, tls_source):
+    op_gaps = []
+    if transport == "tailscale":
+        op_gaps.append("K3S_NODE_TRANSPORT=tailscale relies on non-EU coordination servers")
+    if tls_source == "cloudflare":
+        op_gaps.append("TLS_SOURCE=cloudflare routes public ingress through a US edge provider")
+    if strict_clean and not op_gaps:
+        return (3, "Day-2 operations, GitOps, IAM (Keycloak), and node mesh run autonomously on EU infrastructure without non-EU SaaS control planes.", [])
+    if not op_gaps:
+        return (2, "Core control plane is self-hosted in the EU, but strict-mode enforcement is not enabled.", ["Enable SOVEREIGNTY_MODE=strict"])
+    return (1, "Control plane is self-hosted, but networking or edge ingress depends on non-EU managed services.", op_gaps)
+
+
 def _score_sov_governance_pillars(*, strict_clean, secnumcloud_iaas, iaas, in_eu, data_country, backup_country, non_eu_paths, transport, tls_source):
     if strict_clean and secnumcloud_iaas:
         sov1 = (4 if iaas == "on-premise-eu" else 3, "Self-hosted platform operated under EU/customer authority on qualified EU infrastructure.", [])
@@ -136,17 +149,7 @@ def _score_sov_governance_pillars(*, strict_clean, secnumcloud_iaas, iaas, in_eu
     else:
         sov3 = (0, "Data residency is outside the EU/EEA.", ["Enforce EU/EEA DATA_COUNTRY and BACKUP_COUNTRY"])
 
-    op_gaps = []
-    if transport == "tailscale":
-        op_gaps.append("K3S_NODE_TRANSPORT=tailscale relies on non-EU coordination servers")
-    if tls_source == "cloudflare":
-        op_gaps.append("TLS_SOURCE=cloudflare routes public ingress through a US edge provider")
-    if strict_clean and not op_gaps:
-        sov4 = (3, "Day-2 operations, GitOps, IAM (Keycloak), and node mesh run autonomously on EU infrastructure without non-EU SaaS control planes.", [])
-    elif not op_gaps:
-        sov4 = (2, "Core control plane is self-hosted in the EU, but strict-mode enforcement is not enabled.", ["Enable SOVEREIGNTY_MODE=strict"])
-    else:
-        sov4 = (1, "Control plane is self-hosted, but networking or edge ingress depends on non-EU managed services.", op_gaps)
+    sov4 = _score_sov4_operational(strict_clean=strict_clean, transport=transport, tls_source=tls_source)
 
     return [
         ("SOV-1", "Strategic Sovereignty", sov1),
