@@ -455,6 +455,24 @@ class OpsMcpServer:
         self._record_audit(tool=name, allowed=True, arguments=args, reason="ok")
         return result
 
+    def _handle_tools_call(self, req_id, params: dict) -> dict:
+        try:
+            data = self._call_tool(params.get("name", ""), params.get("arguments"))
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(data, sort_keys=True)}],
+                    "isError": False,
+                },
+            }
+        except OpsAuthorizationError as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32003, "message": str(exc)}}
+        except (ValueError, TypeError) as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Invalid params: {exc}"}}
+        except OpsMcpError as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}}
+
     def handle(self, request: dict) -> dict | None:
         req_id = request.get("id")
         method = request.get("method")
@@ -469,7 +487,6 @@ class OpsMcpServer:
                 "id": req_id,
                 "error": {"code": -32602, "message": "Invalid params: expected JSON object"},
             }
-
         if method == "initialize":
             return {
                 "jsonrpc": "2.0",
@@ -483,45 +500,10 @@ class OpsMcpServer:
         if method == "notifications/initialized":
             return None
         if method == "tools/list":
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {"tools": self.permitted_tools()},
-            }
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": self.permitted_tools()}}
         if method == "tools/call":
-            try:
-                data = self._call_tool(params.get("name", ""), params.get("arguments"))
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "content": [{"type": "text", "text": json.dumps(data, sort_keys=True)}],
-                        "isError": False,
-                    },
-                }
-            except OpsAuthorizationError as exc:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32003, "message": str(exc)},
-                }
-            except (ValueError, TypeError) as exc:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32602, "message": f"Invalid params: {exc}"},
-                }
-            except OpsMcpError as exc:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32000, "message": str(exc)},
-                }
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "error": {"code": -32601, "message": f"Method not found: {method}"},
-        }
+            return self._handle_tools_call(req_id, params)
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
 
 
 def parse_args(argv=None):

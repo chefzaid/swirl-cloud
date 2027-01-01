@@ -287,16 +287,20 @@ class API:
         self.headers = headers
         self.opener = build_opener(NoRedirect())
 
+    @staticmethod
+    def _decode_json_response(response, method, path):
+        content = response.read(8 * 1024 * 1024 + 1)
+        if len(content) > 8 * 1024 * 1024:
+            raise ReplicationError(f"{method} {path.split('?')[0]} response exceeded 8 MiB safety limit.")
+        return json.loads(content) if content else None
+
     def call(self, method, path, data=None, missing=False):
         request = Request(f"{self.url}/{path}", method=method,
                           headers={**self.headers, "Content-Type": "application/json"},
                           data=None if data is None else json.dumps(data).encode())
         try:
             with self.opener.open(request, timeout=60) as response:
-                content = response.read(8 * 1024 * 1024 + 1)
-                if len(content) > 8 * 1024 * 1024:
-                    raise ReplicationError(f"{method} {path.split('?')[0]} response exceeded 8 MiB safety limit.")
-                return json.loads(content) if content else None
+                return self._decode_json_response(response, method, path)
         except HTTPError as error:
             with error:
                 if missing and error.code == 404:

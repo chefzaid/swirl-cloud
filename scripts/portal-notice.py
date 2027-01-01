@@ -261,6 +261,13 @@ def _build_notice_record(args, starts, ends):
     return notice
 
 
+def _format_add_notice_summary(notice, service, ends, emailed):
+    suffix = (f"; emailed to {notice['emailed']} people" if emailed else "") + (
+        f"; alerts silenced ({notice['silence']})." if notice.get("silence") else "."
+    )
+    return f"Notice {notice['id']} for {service} recorded until {ends:%Y-%m-%d %H:%M} UTC{suffix}"
+
+
 def add_notice(args, notices, now):
     starts, ends = moment(args.starts, "--from"), moment(args.ends, "--until")
     if ends <= max(starts, now):
@@ -281,9 +288,7 @@ def add_notice(args, notices, now):
     if args.maintenance:
         kept = [w for w in load_windows() if datetime.fromisoformat(w["ends"]) > now - KEEP_WINDOWS]
         save_windows(kept + [{key: notice[key] for key in ("id", "service", "starts", "ends", "en")}])
-    print(f"Notice {notice['id']} for {args.service} recorded until {ends:%Y-%m-%d %H:%M} UTC"
-          + (f"; emailed to {notice['emailed']} people" if args.email else "")
-          + (f"; alerts silenced ({notice['silence']})." if notice.get("silence") else "."))
+    print(_format_add_notice_summary(notice, args.service, ends, args.email))
 
 
 def remove_notice(notices, notice_id):

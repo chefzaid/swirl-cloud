@@ -128,22 +128,26 @@ def refresh_sql(role, database, dump, anonymize, key=None):
         ""])
 
 
+def _resolve_repo_anonymize_path(repo: Path) -> Path:
+    try:
+        contract = json.loads((repo / "infra/onboarding.json").read_text())
+        declared = contract["deployment"]["anonymize"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SystemExit("The repository's infra/onboarding.json declares no deployment.anonymize file") from None
+    if not isinstance(declared, str) or "\\" in declared or ".." in declared.split("/") or not declared.startswith("infra/"):
+        raise SystemExit("deployment.anonymize must name a file under infra/")
+    repo_root = repo.resolve()
+    candidate = repo / declared
+    if candidate.is_symlink() or not candidate.resolve().is_relative_to(repo_root):
+        raise SystemExit("deployment.anonymize must be a regular file inside the repository")
+    return candidate
+
+
 def read_anonymization(args):
     """The anonymisation SQL: --anonymize, or the file the application's checkout declares,
     which must then publish this application's environment."""
     if args.repository:
-        try:
-            contract = json.loads((args.repository / "infra/onboarding.json").read_text())
-            declared = contract["deployment"]["anonymize"]
-        except (OSError, ValueError, KeyError, TypeError):
-            raise SystemExit("The repository's infra/onboarding.json declares no deployment.anonymize file") from None
-        if not isinstance(declared, str) or "\\" in declared or ".." in declared.split("/") or not declared.startswith("infra/"):
-            raise SystemExit("deployment.anonymize must name a file under infra/")
-        repo_root = args.repository.resolve()
-        candidate = args.repository / declared
-        if candidate.is_symlink() or not candidate.resolve().is_relative_to(repo_root):
-            raise SystemExit("deployment.anonymize must be a regular file inside the repository")
-        args.anonymize = candidate
+        args.anonymize = _resolve_repo_anonymize_path(args.repository)
     try:
         anonymize = args.anonymize.read_text()
     except OSError as error:
