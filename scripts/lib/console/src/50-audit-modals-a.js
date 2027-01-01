@@ -1908,7 +1908,7 @@ function openKeyboardShortcutsModal() {
     ["G then X", "Launch Live Incident Triage Modal", () => { closeModal(); openLiveIncidentTriageModal(); }],
   ];
   const wrap = el("div", {},
-    el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Power-user navigation chords work anywhere outside text inputs. Click Run to trigger any action immediately." }),
+    cardSub("Power-user navigation chords work anywhere outside text inputs. Click Run to trigger any action immediately.", "margin-bottom:10px"),
     buildTable(["Shortcut", "Action", "Launch"], shortcuts.map(([keys, desc, fn]) => [
       cellMonoMd(keys, true),
       el("span", { style: "font-size:12px", text: desc }),

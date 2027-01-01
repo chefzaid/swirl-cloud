@@ -66,7 +66,7 @@ function openHelpDrawer(topicKey) {
       onclick: () => { root.textContent = ""; openDocArticle(linkedDoc); },
     }),
     el("div", { class: "nav-group-label", text: "Keyboard Shortcuts" }),
-    el("div", { class: "card-sub", style: "margin-bottom:12px", text: "Ctrl/Cmd+K: Command Palette · Shift+D: Diagnostics Hub · Shift+K: Shortcuts · ?: Contextual Help · G then O/L/I/F/C/S/E/X: Jump views · Esc: Close" }),
+    cardSub("Ctrl/Cmd+K: Command Palette · Shift+D: Diagnostics Hub · Shift+K: Shortcuts · ?: Contextual Help · G then O/L/I/F/C/S/E/X: Jump views · Esc: Close", "margin-bottom:12px"),
     el("div", { class: "nav-group-label", text: "All Guide Topics" }),
     el("div", { class: "cmd-list" }, Object.keys(HELP_TOPICS).map((k) =>
       el("button", {

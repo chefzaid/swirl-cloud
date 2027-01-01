@@ -226,7 +226,7 @@ function _renderTopologyProjectVpcMap(slot, peerings, pal) {
   slot.appendChild(cardBox(
     cardHeader(`Live Project Network Graph (${state.org}/${state.project})`, null, cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`)),
     el("div", { class: "topo-wrap" }, svg),
-    el("div", { class: "card-sub", style: "margin-top:8px", text: "Tip: Click any resource node on the map to open its live Detail Drawer (endpoints, Cozystack YAML, OpenTofu HCL, and lifecycle actions)." }),
+    cardSub("Tip: Click any resource node on the map to open its live Detail Drawer (endpoints, Cozystack YAML, OpenTofu HCL, and lifecycle actions).", "margin-top:8px"),
   ));
 }
 
@@ -587,7 +587,7 @@ function _renderTelemetryDrainsCard(drains) {
     drains.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"], drains.map((d) => [
       cellStrong(d.name), cellMono(d.drain_type), cellMono(d.endpoint_url), (d.signals || []).join(", "), cellMono(d.vault_secret_path),
       btnSm("View YAML", () => _openDrainManifestsModal(d)),
-    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No external telemetry drains configured for this project." }),
+    ]))) : cardSub("No external telemetry drains configured for this project.", "margin-top:10px"),
   );
 }
 
@@ -663,7 +663,7 @@ function _renderSharedRwxCard() {
             cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`),
             btnSm("Copy PVC YAML", () => copyText(r.yaml, "RWX PVC YAML")),
           ),
-          el("div", { class: "card-sub", style: "margin-bottom:6px", text: r.advisory }),
+          cardSub(r.advisory, "margin-bottom:6px"),
           renderCodeBox(r.yaml, "yaml"),
         ));
       } catch (e) { rwxOut.appendChild(renderActionableError(e)); }
@@ -943,7 +943,7 @@ function _openConfigMapAuditModal() {
         cSlot.appendChild(callout(`Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.`, "warn", "margin-bottom:10px"));
         cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, cellMono(s.configMap), cellMono(s.key, true)])));
       }
-      cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Largest ConfigMaps (vs 1,024 KiB etcd limit)" }));
+      cSlot.appendChild(cardSub("Largest ConfigMaps (vs 1,024 KiB etcd limit)", "font-weight:600;margin:10px 0 6px"));
       cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
         cellMonoMd(`${c.namespace}/${c.name}`, true),
         String(c.keysCount),
@@ -1020,7 +1020,7 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
   const vKeyIn = el("input", { type: "text", placeholder: "SECRET_KEY_NAME" });
   const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
   const vErr = el("div");
-  const vMetaSlot = el("div", { class: "card-sub", style: "margin:8px 0", text: "Click Load Vault Metadata to inspect current version & managed key names (values are never readable)." });
+  const vMetaSlot = cardSub("Click Load Vault Metadata to inspect current version & managed key names (values are never readable).", "margin:8px 0");
   const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
   const loadVaultMeta = () => _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot });
 
@@ -1328,7 +1328,7 @@ function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
       `${(w.events || []).length} events`,
       cellMono(`${w.secret_sha256_prefix}...`),
       _buildWebhookRowActions(w, onChanged),
-    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No deployment webhooks configured yet." }),
+    ]))) : cardSub("No deployment webhooks configured yet.", "margin-top:10px"),
   ));
 }
 
@@ -1452,7 +1452,7 @@ function _renderSupportAccessCard(slot, supRes) {
           try { await apiRequest("POST", `${supBase}/${encodeURIComponent(g.id)}/revoke`, {}); toast(`Revoked support grant ${g.ticket_ref}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
         }, "btn btn-sm btn-danger") : null,
       ),
-    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No vendor support sessions requested for this organization." }),
+    ]))) : cardSub("No vendor support sessions requested for this organization.", "margin-top:10px"),
   ));
 }
 
@@ -1507,7 +1507,7 @@ function _renderAuditorBundleCard(slot, orgBase) {
   const audOut = el("div");
   slot.appendChild(cardBox(
     cardHeader("Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)", null, cellPill("SHA-256 Sealed Bundle")),
-    el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Evaluates policy acceptance rates, JML leaver revocation SLAs, supplier & risk registers alongside all 27 controls and live Prometheus proof scores." }),
+    cardSub("Evaluates policy acceptance rates, JML leaver revocation SLAs, supplier & risk registers alongside all 27 controls and live Prometheus proof scores.", "margin-bottom:10px"),
     btn("Generate Read-Only Auditor's Room Bundle", async () => {
       audOut.textContent = t("loading");
       try {
@@ -2046,7 +2046,7 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
           ), [btnSm("Copy SSH Command", () => copyText(g.grant.command_hint, "SSH debug command")), btn(t("close"), closeModal)]);
         } catch (e) { toast(e.message, "err"); }
       }),
-    ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No disposable CI runners provisioned in this project yet." }),
+    ]))) : cardSub("No disposable CI runners provisioned in this project yet.", "margin-top:10px"),
   ));
 }
 

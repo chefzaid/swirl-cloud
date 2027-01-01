@@ -481,7 +481,7 @@ function _openPipelinesFailuresModal() {
       kpiCard("Failed Pipelines", String(smF.failedCount || 0), `${smF.projectsTracked || 0} projects scanned`),
     ));
     if (projs.length) {
-      fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Per-Project CI Success Rate" }));
+      fSlot.appendChild(cardSub("Per-Project CI Success Rate", "font-weight:600;margin-bottom:6px"));
       fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [
         cellMono(p.project, true),
         cellPill(`${p.successRatePct}%`, p.successRatePct >= 90 ? "ok" : (p.successRatePct >= 75 ? "warn" : "err"), true),
@@ -489,7 +489,7 @@ function _openPipelinesFailuresModal() {
       ])));
     }
     if (fails.length) {
-      fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Recent Failed Pipelines" }));
+      fSlot.appendChild(cardSub("Recent Failed Pipelines", "font-weight:600;margin:12px 0 6px"));
       fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
         /^https:\/\//.test(f.webUrl || "") ? el("a", { href: f.webUrl, target: "_blank", rel: "noopener noreferrer", text: `#${f.id}` }) : `#${f.id}`,
         cellMono(f.project, true), cellMono(`${f.ref} @ ${f.sha}`), formatDate(f.createdAt),
@@ -1393,11 +1393,11 @@ function _openPdbCoverageAuditModal() {
         kpiCard("Active PDBs", String(smP.pdbsTotal || 0), `${smP.blockingPdbsCount || 0} drain-blocking (0 allowed)`),
       ));
       if (blks.length) {
-        pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Drain-Blocking PDBs (disruptionsAllowed = 0)" }));
+        pSlot.appendChild(cardSub("Drain-Blocking PDBs (disruptionsAllowed = 0)", "font-weight:600;margin-bottom:6px"));
         pSlot.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired"], blks.map((b) => [b.namespace, cellMono(b.name, true), `${b.currentHealthy} / ${b.desiredHealthy}`])));
       }
       if (uncov.length) {
-        pSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Multi-Replica Workloads Missing a PDB" }));
+        pSlot.appendChild(cardSub("Multi-Replica Workloads Missing a PDB", "font-weight:600;margin:10px 0 6px"));
         pSlot.appendChild(buildTable(["Namespace", "Kind", "Name", "Replicas"], uncov.map((w) => [w.namespace, w.kind, cellMono(w.name, true), String(w.replicas)])));
       } else {
         pSlot.appendChild(callout("All multi-replica Deployments and StatefulSets have PodDisruptionBudget protection.", "ok", "margin-top:8px"));

@@ -443,7 +443,7 @@ function openLivePodExecModal(pod) {
   const cmdIn = el("input", { type: "text", value: "id && uname -a", placeholder: "Diagnostic shell command (<=15s)" });
   const jitIn = el("input", { type: "text", placeholder: "Required for prod (apps/corp): JIT Grant ID from Dev Studio" });
   const outPre = codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto");
-  const metaSlot = el("div", { class: "card-sub", style: "margin-bottom:8px", text: isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events." });
+  const metaSlot = cardSub(isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events.", "margin-bottom:8px");
   const runBtn = btnSm("Run Audited Command", async () => {
     outPre.textContent = "Executing inside container via K8s v5 WebSocket…";
     try {
@@ -580,7 +580,7 @@ function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {
 }
 
 function _appendEnvKeysContainerSection(holder, c) {
-  holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:8px 0 4px", text: `${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)` }));
+  holder.appendChild(cardSub(`${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)`, "font-weight:600;margin:8px 0 4px"));
   if ((c.envFrom || []).length) {
     holder.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" }, ...c.envFrom.map((ef) => cellPillMono(`${ef.source}:${ef.refName}`))));
   }
@@ -643,7 +643,7 @@ function openLonghornRecurringJobsModal() {
       String(j.matchedVolumes),
     ])) : callout("No Longhorn RecurringJob policies configured.", "warn"));
     if (uncov.length) {
-      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: `Volumes Without Matching Backup RecurringJob (${uncov.length})` }));
+      slot.appendChild(cardSub(`Volumes Without Matching Backup RecurringJob (${uncov.length})`, "font-weight:600;margin:12px 0 6px"));
       slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [
         cellMonoMd(u.pvc, true),
         u.state,
@@ -664,7 +664,7 @@ function openPodVolumeMountsModal() {
       kpiCard("Unbounded EmptyDir", String(sm.unboundedEmptyDirCount || 0), `${sm.emptyDirMounts || 0} total emptyDir mount(s)`),
     ));
     const displayRows = risks.length ? risks : mounts.slice(0, 40);
-    slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: risks.length ? `Risk Findings (${risks.length} writable hostPath / unbounded emptyDir)` : `Top Live Volume Mounts (${mounts.length} total)` }));
+    slot.appendChild(cardSub(risks.length ? `Risk Findings (${risks.length} writable hostPath / unbounded emptyDir)` : `Top Live Volume Mounts (${mounts.length} total)`, "font-weight:600;margin-bottom:6px"));
     slot.appendChild(buildTable(["Namespace / Pod", "Type", "Source", "Mount Path", "RO", "Risk"], displayRows.slice(0, 40).map((m) => [
       cellMonoSm(`${m.namespace}/${m.pod}`, true),
       cellPill(m.type, "muted"),
@@ -791,7 +791,7 @@ function openRoutingOrphansModal() {
       kpiCard("Zero-Endpoint Services", String(sm.emptyServices || 0), `${sm.totalServices || 0} Services checked`),
     ));
     if (broken.length) {
-      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Broken Ingress Backends (${broken.length})` }));
+      slot.appendChild(cardSub(`Broken Ingress Backends (${broken.length})`, "font-weight:600;margin-bottom:6px"));
       slot.appendChild(buildTable(["Namespace / Ingress", "Host / Path", "Service", "Issue"], broken.map((b) => [
         cellMonoSm(`${b.namespace}/${b.ingress}`, true),
         cellMonoSm(`${b.host}${b.path}`),
@@ -802,7 +802,7 @@ function openRoutingOrphansModal() {
       slot.appendChild(callout(`100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.`, "ok", "margin-bottom:10px"));
     }
     if (empty.length) {
-      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: `Zero-Endpoint Services (${empty.length})` }));
+      slot.appendChild(cardSub(`Zero-Endpoint Services (${empty.length})`, "font-weight:600;margin:10px 0 6px"));
       slot.appendChild(buildTable(["Namespace", "Service", "Type", "Issue"], empty.slice(0, 30).map((s) => [
         cellMono(s.namespace),
         cellMono(s.service, true),
@@ -912,7 +912,7 @@ function openAlertRoutingModal() {
       (r.channels || []).length ? (r.channels || []).join(", ") : "(null / sink receiver)",
     ])));
     if (routes.length) {
-      slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Live Route Directives (Credentials Redacted)" }));
+      slot.appendChild(cardSub("Live Route Directives (Credentials Redacted)", "font-weight:600;margin:12px 0 6px"));
       slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:10px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:220px", text: routes.join("\n") }));
     }
   });
@@ -1233,7 +1233,7 @@ function openConfigMapUsageModal() {
       kpiCard("Active / Unused", `${sm.activeCount || 0} / ${sm.unusedCount || 0}`, unused.length ? "Review orphan candidates" : "Zero orphan ConfigMaps"),
     ));
     const rows = unused.length ? unused : active.slice(0, 30);
-    slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: unused.length ? `Unreferenced Application ConfigMaps (${unused.length})` : `Active Referenced ConfigMaps (${active.length})` }));
+    slot.appendChild(cardSub(unused.length ? `Unreferenced Application ConfigMaps (${unused.length})` : `Active Referenced ConfigMaps (${active.length})`, "font-weight:600;margin-bottom:6px"));
     slot.appendChild(buildTable(["Namespace / ConfigMap", "Keys", "Referencing Pods"], rows.map((c) => [
       cellMonoMd(`${c.namespace}/${c.configMap}`, true),
       String(c.keysCount),

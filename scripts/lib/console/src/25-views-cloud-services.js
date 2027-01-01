@@ -261,7 +261,7 @@ async function _openAuditActivityDigestModal() {
       kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
     ));
     if ((res.topActors || []).length) {
-      aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top Actors" }));
+      aSlot.appendChild(cardSub("Top Actors", "font-weight:600;margin-bottom:6px"));
       aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
         cellMono(a.actor, true),
         cellPill(a.role, "muted"),
@@ -271,7 +271,7 @@ async function _openAuditActivityDigestModal() {
       ])));
     }
     if ((res.topActions || []).length) {
-      aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top Actions" }));
+      aSlot.appendChild(cardSub("Top Actions", "font-weight:600;margin:12px 0 6px"));
       aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [cellMono(x.action), String(x.count)])));
     }
   } catch (e) {
@@ -283,7 +283,7 @@ async function _openAuditActivityDigestModal() {
 function _openAuditEventDetailModal(ev) {
   const pre = codeBox(JSON.stringify(ev, null, 2), "max-height:55vh;overflow:auto;font-size:11.5px");
   openModal(`Audit Event — ${ev.action || "event"}`, el("div", null,
-    el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${formatDate(ev.timestamp)} · Actor: ${ev.actor} (${ev.role}) · Result: ${ev.result}` }),
+    cardSub(`${formatDate(ev.timestamp)} · Actor: ${ev.actor} (${ev.role}) · Result: ${ev.result}`, "margin-bottom:8px"),
     pre,
   ), [
     btnSm("Copy JSON", () => copyText(JSON.stringify(ev, null, 2))),
@@ -419,7 +419,7 @@ async function renderTransparency(container) {
     }
     const orgCard = cardBox(cardHeader(`Organization Cryptographic Transparency Log (${state.org})`), callout(`Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}`, "ok"));
     if (!entries.length) {
-      orgCard.appendChild(el("div", { class: "card-sub", style: "margin-top:8px", text: "Zero break-glass organization interventions recorded on this tenant." }));
+      orgCard.appendChild(cardSub("Zero break-glass organization interventions recorded on this tenant.", "margin-top:8px"));
     } else {
       orgCard.appendChild(buildTable(["Seq", "Timestamp", "Operator", "Action", "Target", "Ticket / Reason", "Hash"],
         entries.map((e) => [e.seq, e.timestamp, e.operator, e.action, e.target_resource, e.reason_or_ticket, cellMono(String(e.entry_hash || "").slice(0, 14))])));

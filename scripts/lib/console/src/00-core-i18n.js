@@ -788,8 +788,10 @@ function actionRow(style, ...items) {
   return el("div", { class: "page-actions", style }, ...items);
 }
 
-function cardSub(text) {
-  return el("div", { class: "card-sub", text: String(text ?? "") });
+function cardSub(text = "", style = "") {
+  const attrs = { class: "card-sub", text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("div", attrs);
 }
 
 function cardBox(...children) {

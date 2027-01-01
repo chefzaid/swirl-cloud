@@ -525,8 +525,8 @@ function _appendWorkloadsHotspotsCard(slot) {
         cellPill("Expand Top 15"),
       ),
       el("div", { class: "grid-2" },
-        el("div", null, el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top Memory Working Set (MiB)" }), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
-        el("div", null, el("div", { class: "card-sub", style: "margin-bottom:6px;font-weight:600", text: "Top 5m CPU Usage (millicores)" }), buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`]))),
+        el("div", null, cardSub("Top Memory Working Set (MiB)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "RAM"], tm.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.memoryMiB} MiB`]))),
+        el("div", null, cardSub("Top 5m CPU Usage (millicores)", "margin-bottom:6px;font-weight:600"), buildTable(["Namespace", "Pod", "CPU"], tc.slice(0, 10).map((r) => [r.namespace, cellMono(r.pod), `${r.cpuMillicores} m`]))),
       ),
     ));
   }).catch(() => {});
@@ -1647,7 +1647,7 @@ function _renderAlertsPromqlWorkbench(slot) {
   const pqIn = el("input", { type: "text", class: "mono", value: _PROMQL_WORKBENCH_PRESETS[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
   const pqMode = el("select", { style: "max-width:130px" }, optEl("instant", "Instant Table"), optEl("range", "Range Chart"));
   const pqWin = el("select", { style: "max-width:95px" }, ...["1h", "6h", "24h", "7d"].map((wopt) => { const o = optEl(wopt, wopt); if (wopt === "6h") o.selected = true; return o; }));
-  const pqOut = el("div", { class: "card-sub", style: "margin-top:10px", text: "Click Run Query or select any curated SRE preset above." });
+  const pqOut = cardSub("Click Run Query or select any curated SRE preset above.", "margin-top:10px");
   let lastPqRows = [];
   async function runPromql() {
     const expr = pqIn.value.trim();
@@ -1745,13 +1745,13 @@ function _renderTsdbCardinalityModal(cSlot, res) {
   cSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
     btnSm("Export CSV", () => downloadCsv("swirl-prometheus-cardinality.csv", ["MetricName", "SeriesCount"], topM.map((m) => [m.name, m.value]))),
   ));
-  cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
+  cSlot.appendChild(cardSub("Top 15 Highest-Cardinality Metrics", "font-weight:600;margin-bottom:6px"));
   cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
     cellMonoMd(m.name, true),
     cellPill(Number(m.value || 0).toLocaleString(), (m.value || 0) >= 10000 ? "warn" : "muted", true),
   ])));
   if (topL.length) {
-    cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
+    cSlot.appendChild(cardSub("Top 10 Labels by Memory Bytes", "font-weight:600;margin:12px 0 6px"));
     cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [cellMonoMd(l.name, true), `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`])));
   }
 }

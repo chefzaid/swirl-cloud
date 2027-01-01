@@ -620,7 +620,7 @@ function _buildCreateVmControls(row2) {
           const res = await apiGet("/images/manifests");
           const yamlTxt = res.yaml || "";
           openModal("CDI Golden VM Image Manifests (swirl-vm-images)", el("div", null,
-            el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.` }),
+            cardSub(`${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.`, "margin-bottom:8px"),
             codeBox(yamlTxt, "max-height:360px;overflow:auto"),
           ), [
             btnSm("Copy YAML", () => copyText(yamlTxt, "CDI golden image YAML"), "btn btn-sm btn-primary"),
@@ -1495,7 +1495,7 @@ async function renderRateCard(container) {
   const priceInputs = new Map();
   const meterInputs = new Map();
   const currencyIn = el("input", { type: "text", value: card.currency, maxlength: "3", style: "width:90px;text-transform:uppercase", disabled: !canEdit, "aria-label": "Currency code" });
-  const status = el("div", { class: "card-sub", style: "margin-top:8px" });
+  const status = cardSub("", "margin-top:8px");
 
   const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
   async function submit(body, label) {

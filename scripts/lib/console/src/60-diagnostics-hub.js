@@ -939,7 +939,7 @@ function _buildDiagnosticsHubCard(item, { isPinned, onTogglePin, onLaunch }) {
       el("span", { class: "pill pill-info", style: "font-size:10px", text: item.cat }),
       pinBtn,
     ),
-    el("div", { class: "card-sub", style: "font-size:11px;margin:0", text: item.desc }),
+    cardSub(item.desc, "font-size:11px;margin:0"),
   );
 }
 
@@ -1208,7 +1208,7 @@ function _syncDeploymentLogsPodOptions(podFilter, podsScanned) {
 }
 
 function openLiveDeploymentLogsModal(namespace, deployment) {
-  const metaLine = el("div", { class: "card-sub", style: "margin-bottom:8px", text: "Merging logs across all pods…" });
+  const metaLine = cardSub("Merging logs across all pods…", "margin-bottom:8px");
   const pre = codeBox(t("loading"), "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
   let rawLogs = "";
   let stopAuto = () => {};
@@ -1276,7 +1276,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
           cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),
         ),
         el("div", { class: "mono", style: "font-size:12px;margin-bottom:6px;word-break:break-all", text: c.image || "—" }),
-        el("div", { class: "card-sub", style: "margin-bottom:8px", text: `Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}` }),
+        cardSub(`Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}`, "margin-bottom:8px"),
         (c.envFrom && c.envFrom.length) ? el("div", { style: "margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap" },
           ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true)),
         ) : null,
@@ -1344,13 +1344,13 @@ function _renderConsoleStatusDetails(holder, apiM, capM) {
   if (capM && capM.available && capM.permissions) {
     const perms = Object.entries(capM.permissions);
     holder.appendChild(el("div", { style: "margin-bottom:12px" },
-      el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})` }),
+      cardSub(`Session RBAC Capabilities (${capM.actor || "user"} · role: ${capM.role || "viewer"})`, "font-weight:600;margin-bottom:6px"),
       el("div", { style: "display:flex;gap:5px;flex-wrap:wrap" },
         ...perms.map(([pk, pv]) => cellPill(`${pv ? "✓" : "×"} ${pk}`, pv ? "ok" : "muted", true)),
       ),
     ));
   }
-  holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Power-User Keyboard Shortcuts" }));
+  holder.appendChild(cardSub("Power-User Keyboard Shortcuts", "font-weight:600;margin-bottom:6px"));
   holder.appendChild(buildTable(["Shortcut", "Action"], _CONSOLE_STATUS_SHORTCUTS.map(([k, d]) => [el("kbd", { text: k }), d])));
 }
 
@@ -1378,7 +1378,7 @@ async function openConsoleStatusModal() {
     ));
     if (hm && hm.available && (hm.components || []).length) {
       holder.appendChild(el("div", { style: "margin-bottom:14px" },
-        el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)` }),
+        cardSub(`Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)`, "font-weight:600;margin-bottom:6px"),
         buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
           cellStrong(c.name),
           el("span", { class: `pill ${c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))}`, text: c.status }),
@@ -1473,7 +1473,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
       ]))));
     }
     if (tr.host) holder.appendChild(_renderRouteTraceHttpsGradeSlot(tr.host));
-    holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `5. Backing Pods in ${namespace} (${pods.length})` }));
+    holder.appendChild(cardSub(`5. Backing Pods in ${namespace} (${pods.length})`, "font-weight:600;margin-bottom:6px"));
     holder.appendChild(_renderRouteTraceBlastRadiusSlot(namespace, serviceName));
     holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
       cellMono(p.name, true),
@@ -1522,7 +1522,7 @@ function _renderTriageFindingsSection(holder, tr) {
 function _renderTriagePlaybooksSection(holder, rb) {
   if (!rb || !rb.available || !(rb.playbooks || []).length) return;
   holder.appendChild(el("div", { style: "margin-top:14px" },
-    el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Contextual SRE Remediation Playbooks" }),
+    cardSub("Contextual SRE Remediation Playbooks", "font-weight:600;margin-bottom:6px"),
     buildTable(["Severity", "Playbook & Steps", "Targets", "Action"], (rb.playbooks || []).map((pb) => [
       cellPill(pb.severity, pb.severity === "critical" ? "err" : (pb.severity === "warning" ? "warn" : "ok")),
       el("div", null,
