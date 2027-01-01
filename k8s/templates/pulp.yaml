@@ -1,29 +1,7 @@
 {{- if and .Values.packageProxy .Values.packageProxy.pulp .Values.packageProxy.pulp.enabled }}
 {{- $storageClass := default "longhorn" .Values.packageProxy.pulp.storageClassName }}
 {{- $storageSize := default "20Gi" .Values.packageProxy.pulp.storageSize }}
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: pulp-credentials
-  namespace: infra
-  labels:
-    app: pulp
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-{{- include "swirl-cloud.vault-external-secret-spec" "pulp-credentials" | nindent 2 }}
-  data:
-    - secretKey: db-password
-      remoteRef:
-        key: infra/pulp
-        property: db_password
-    - secretKey: admin-password
-      remoteRef:
-        key: infra/pulp
-        property: admin_password
-    - secretKey: db-encryption-key
-      remoteRef:
-        key: infra/pulp
-        property: db_encryption_key
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "pulp-credentials" "namespace" "infra" "app" "pulp" "partOf" "swirl-cloud" "remoteKey" "infra/pulp" "keys" (list "db-password:db_password" "admin-password:admin_password" "db-encryption-key:db_encryption_key")) }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

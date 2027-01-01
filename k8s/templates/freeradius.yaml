@@ -1,23 +1,5 @@
 {{- if and .Values.equipmentAuth .Values.equipmentAuth.freeradius .Values.equipmentAuth.freeradius.enabled }}
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: freeradius-credentials
-  namespace: infra
-  labels:
-    app: freeradius
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-{{- include "swirl-cloud.vault-external-secret-spec" "freeradius-credentials" | nindent 2 }}
-  data:
-    - secretKey: ldap-bind-password
-      remoteRef:
-        key: infra/freeradius
-        property: ldap_bind_password
-    - secretKey: clients-conf
-      remoteRef:
-        key: infra/freeradius
-        property: clients_conf
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "freeradius-credentials" "namespace" "infra" "app" "freeradius" "partOf" "swirl-cloud" "remoteKey" "infra/freeradius" "keys" (list "ldap-bind-password:ldap_bind_password" "clients-conf:clients_conf")) }}
 ---
 {{ include "swirl-cloud.service-account" (dict "name" "freeradius" "namespace" "infra") }}
 ---

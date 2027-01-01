@@ -12,24 +12,7 @@
 # Opt-in Garage (AGPL-3.0, France EU) sovereign S3 object storage (ADR 0048, TODO §54).
 # Runs PSS-restricted in infra with Vault-managed RPC/admin tokens, Prometheus
 # metrics on :3903, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: garage-credentials
-  namespace: infra
-  labels:
-    app: garage
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "garage-credentials" | nindent 2 }}
-  data:
-    - secretKey: GARAGE_RPC_SECRET
-      remoteRef:
-        key: infra/garage
-        property: rpc_secret
-    - secretKey: GARAGE_ADMIN_TOKEN
-      remoteRef:
-        key: infra/garage
-        property: admin_token
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "garage-credentials" "namespace" "infra" "app" "garage" "remoteKey" "infra/garage" "keys" (list "GARAGE_RPC_SECRET:rpc_secret" "GARAGE_ADMIN_TOKEN:admin_token")) }}
 ---
 apiVersion: v1
 kind: ConfigMap

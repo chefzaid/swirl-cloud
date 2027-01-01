@@ -2,24 +2,7 @@
 # Opt-in ClickHouse (Apache-2.0) analytical OLAP data store (ADR 0074, TODO §56).
 # Runs PSS-restricted in infra with Vault-backed credentials, Prometheus metrics
 # on :9363, Longhorn persistence, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: clickhouse-credentials
-  namespace: infra
-  labels:
-    app: clickhouse
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "clickhouse-credentials" | nindent 2 }}
-  data:
-    - secretKey: CLICKHOUSE_USER
-      remoteRef:
-        key: infra/clickhouse
-        property: username
-    - secretKey: CLICKHOUSE_PASSWORD
-      remoteRef:
-        key: infra/clickhouse
-        property: password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "clickhouse-credentials" "namespace" "infra" "app" "clickhouse" "remoteKey" "infra/clickhouse" "keys" (list "CLICKHOUSE_USER:username" "CLICKHOUSE_PASSWORD:password")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "clickhouse" "namespace" "infra" "ports" (list "http:8123" "native:9000" "metrics:9363")) }}
 ---

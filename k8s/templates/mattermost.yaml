@@ -6,25 +6,7 @@
 {{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
 # Opt-in Mattermost Team Edition (MIT) in infra for team chat and CI/Argo CD/Alertmanager channels (TODO §29).
 # Telemetry & security update check disabled; zero external internet egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: mattermost-credentials
-  namespace: infra
-  labels:
-    app: mattermost
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-{{- include "swirl-cloud.vault-external-secret-spec" "mattermost-credentials" | nindent 2 }}
-  data:
-    - secretKey: db-datasource
-      remoteRef:
-        key: infra/mattermost
-        property: db_datasource
-    - secretKey: at-rest-encrypt-key
-      remoteRef:
-        key: infra/mattermost
-        property: at_rest_encrypt_key
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "mattermost-credentials" "namespace" "infra" "app" "mattermost" "partOf" "swirl-cloud" "remoteKey" "infra/mattermost" "keys" (list "db-datasource:db_datasource" "at-rest-encrypt-key:at_rest_encrypt_key")) }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

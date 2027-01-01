@@ -6,32 +6,7 @@
 # Opt-in Fleet + osquery (MIT) staff device posture server (ADR 0064, TODO §37).
 # Runs PSS-restricted in infra backed by opt-in MariaDB + Redis, enforcing JSON
 # structured logs, Keycloak SSO, and strict zero-external-egress NetworkPolicy.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: fleet-credentials
-  namespace: infra
-  labels:
-    app: fleet
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "fleet-credentials" | nindent 2 }}
-  data:
-    - secretKey: FLEET_MYSQL_PASSWORD
-      remoteRef:
-        key: infra/fleet
-        property: mysql_password
-    - secretKey: FLEET_REDIS_PASSWORD
-      remoteRef:
-        key: infra/fleet
-        property: redis_password
-    - secretKey: FLEET_AUTH_JWT_KEY
-      remoteRef:
-        key: infra/fleet
-        property: jwt_key
-    - secretKey: FLEET_SERVER_PRIVATE_KEY
-      remoteRef:
-        key: infra/fleet
-        property: server_private_key
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "fleet-credentials" "namespace" "infra" "app" "fleet" "remoteKey" "infra/fleet" "keys" (list "FLEET_MYSQL_PASSWORD:mysql_password" "FLEET_REDIS_PASSWORD:redis_password" "FLEET_AUTH_JWT_KEY:jwt_key" "FLEET_SERVER_PRIVATE_KEY:server_private_key")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "fleet" "namespace" "infra" "port" 8080) }}
 ---

@@ -6,28 +6,7 @@
 # Opt-in Unleash (Apache-2.0) feature flag server (ADR 0062, TODO §35).
 # Runs PSS-restricted in infra on PostgreSQL with version/telemetry checks disabled,
 # Vault-backed API tokens, and scoped NetworkPolicy.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: unleash-credentials
-  namespace: infra
-  labels:
-    app: unleash
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "unleash-credentials" | nindent 2 }}
-  data:
-    - secretKey: DATABASE_URL
-      remoteRef:
-        key: infra/unleash
-        property: database_url
-    - secretKey: INIT_ADMIN_API_TOKENS
-      remoteRef:
-        key: infra/unleash
-        property: admin_api_tokens
-    - secretKey: INIT_CLIENT_API_TOKENS
-      remoteRef:
-        key: infra/unleash
-        property: client_api_tokens
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "unleash-credentials" "namespace" "infra" "app" "unleash" "remoteKey" "infra/unleash" "keys" (list "DATABASE_URL:database_url" "INIT_ADMIN_API_TOKENS:admin_api_tokens" "INIT_CLIENT_API_TOKENS:client_api_tokens")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "unleash" "namespace" "infra" "port" 4242) }}
 ---

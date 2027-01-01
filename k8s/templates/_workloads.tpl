@@ -287,10 +287,12 @@ Pass `(dict "name" "data" "storageClass" $sc "size" $sz)`. */ -}}
         storage: {{ .size }}
 {{- end -}}
 
-{{- /* Single-key Vault-backed ExternalSecret resource.
-Pass `(dict "name" ... "namespace" ... "app" ... "secretKey" ... "remoteKey" ... "property" ...)`
+{{- /* Vault-backed ExternalSecret resource.
+Pass `(dict "name" ... "namespace" ... "app" ... "remoteKey" ...)` with either
+single-key `"secretKey"` + `"property"` or multi-key `"keys" (list "secretKey:property" ...)`,
 plus optional `"syncWave"` and `"partOf"`. */ -}}
 {{- define "swirl-cloud.vault-external-secret" -}}
+{{- $remoteKey := .remoteKey -}}
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -308,10 +310,20 @@ metadata:
 spec:
 {{- include "swirl-cloud.vault-external-secret-spec" .name | nindent 2 }}
   data:
+{{- if .keys }}
+{{- range .keys }}
+{{- $parts := splitList ":" . }}
+    - secretKey: {{ index $parts 0 }}
+      remoteRef:
+        key: {{ $remoteKey }}
+        property: {{ index $parts 1 }}
+{{- end }}
+{{- else }}
     - secretKey: {{ .secretKey }}
       remoteRef:
-        key: {{ .remoteKey }}
+        key: {{ $remoteKey }}
         property: {{ .property }}
+{{- end }}
 {{- end -}}
 
 {{- /* Standard PodDisruptionBudget resource.

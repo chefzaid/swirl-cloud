@@ -13,25 +13,7 @@
 # Opt-in Ephemeral GitHub Actions KubeVirt VM Runner Broker & actions/cache v2 server.
 # Ubicloud GitHub Actions parity: HMAC-SHA256 workflow_job webhook spawns fresh KubeVirt
 # runner VMs per job and serves high-speed local actions/cache v2 inside the cluster.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: runner-broker-credentials
-  namespace: infra
-  labels:
-    app: runner-broker
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "runner-broker-credentials" | nindent 2 }}
-  data:
-    - secretKey: GITHUB_WEBHOOK_SECRET
-      remoteRef:
-        key: infra/runner-broker
-        property: webhook_secret
-    - secretKey: SWIRL_CLOUD_API_TOKEN
-      remoteRef:
-        key: infra/runner-broker
-        property: api_token
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "runner-broker-credentials" "namespace" "infra" "app" "runner-broker" "partOf" "swirl-cloud" "remoteKey" "infra/runner-broker" "keys" (list "GITHUB_WEBHOOK_SECRET:webhook_secret" "SWIRL_CLOUD_API_TOKEN:api_token")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "runner-broker" "namespace" "infra" "port" 8097 "partOf" "swirl-cloud") }}
 ---

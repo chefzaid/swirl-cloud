@@ -6,24 +6,7 @@
 # Opt-in Kopia Server (Apache-2.0) staff laptop backup repository (ADR 0059, TODO §48).
 # Runs PSS-restricted in infra with append-only per-device credentials, client-side
 # AEAD encryption, Prometheus metrics for StaffDeviceBackupStale, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: kopia-credentials
-  namespace: infra
-  labels:
-    app: kopia-server
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "kopia-credentials" | nindent 2 }}
-  data:
-    - secretKey: KOPIA_PASSWORD
-      remoteRef:
-        key: infra/kopia
-        property: repository_password
-    - secretKey: KOPIA_SERVER_CONTROL_PASSWORD
-      remoteRef:
-        key: infra/kopia
-        property: control_password
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "kopia-credentials" "namespace" "infra" "app" "kopia-server" "remoteKey" "infra/kopia" "keys" (list "KOPIA_PASSWORD:repository_password" "KOPIA_SERVER_CONTROL_PASSWORD:control_password")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "kopia-server" "namespace" "infra" "ports" (list "http:51515" "metrics:9095")) }}
 ---

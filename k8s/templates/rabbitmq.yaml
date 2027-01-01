@@ -2,28 +2,7 @@
 # Opt-in RabbitMQ 4.x (MPL-2.0) AMQP message broker (TODO §56).
 # Runs PSS-restricted in infra with Vault-backed credentials, Prometheus
 # metrics on :15692, Longhorn persistence, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: rabbitmq-credentials
-  namespace: infra
-  labels:
-    app: rabbitmq
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "rabbitmq-credentials" | nindent 2 }}
-  data:
-    - secretKey: RABBITMQ_DEFAULT_USER
-      remoteRef:
-        key: infra/rabbitmq
-        property: username
-    - secretKey: RABBITMQ_DEFAULT_PASS
-      remoteRef:
-        key: infra/rabbitmq
-        property: password
-    - secretKey: RABBITMQ_ERLANG_COOKIE
-      remoteRef:
-        key: infra/rabbitmq
-        property: erlang_cookie
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "rabbitmq-credentials" "namespace" "infra" "app" "rabbitmq" "remoteKey" "infra/rabbitmq" "keys" (list "RABBITMQ_DEFAULT_USER:username" "RABBITMQ_DEFAULT_PASS:password" "RABBITMQ_ERLANG_COOKIE:erlang_cookie")) }}
 ---
 {{ include "swirl-cloud.clusterip-service" (dict "name" "rabbitmq" "namespace" "infra" "ports" (list "amqp:5672" "management:15672" "metrics:15692")) }}
 ---

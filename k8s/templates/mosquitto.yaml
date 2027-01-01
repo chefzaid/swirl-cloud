@@ -2,24 +2,7 @@
 # Opt-in Eclipse Mosquitto 2.0 (EPL-2.0) MQTT broker for sites & IoT (ADR 0078, TODO §45).
 # Enforces allow_anonymous false, Vault-backed credentials/ACLs, persistent queuing,
 # PSS-restricted hardening, and zero external egress.
-apiVersion: external-secrets.io/v1
-kind: ExternalSecret
-metadata:
-  name: mosquitto-credentials
-  namespace: infra
-  labels:
-    app: mosquitto
-spec:
-  {{- include "swirl-cloud.vault-external-secret-spec" "mosquitto-credentials" | nindent 2 }}
-  data:
-    - secretKey: passwd
-      remoteRef:
-        key: infra/mosquitto
-        property: passwd_file
-    - secretKey: acl
-      remoteRef:
-        key: infra/mosquitto
-        property: acl_file
+{{ include "swirl-cloud.vault-external-secret" (dict "name" "mosquitto-credentials" "namespace" "infra" "app" "mosquitto" "remoteKey" "infra/mosquitto" "keys" (list "passwd:passwd_file" "acl:acl_file")) }}
 ---
 apiVersion: v1
 kind: ConfigMap
