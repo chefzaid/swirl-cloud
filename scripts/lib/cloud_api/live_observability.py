@@ -1548,6 +1548,19 @@ def _fetch_probe_history_points(prom_base: str, target: str, mins_p: int, step_p
     return [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
 
 
+def _summarize_probe_points(pts: list[dict]) -> dict:
+    lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
+    up_cnt = sum(1 for p in pts if p["up"] == 1)
+    return {
+        "samples": len(pts),
+        "uptimePct": round(100.0 * up_cnt / len(pts), 2) if pts else 100.0,
+        "outagesCount": sum(1 for p in pts if p["up"] == 0),
+        "avgLatencyMs": round(sum(lats) / len(lats), 1) if lats else None,
+        "p95LatencyMs": lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else None,
+        "maxLatencyMs": max(lats) if lats else None,
+    }
+
+
 def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
     if parsed.path != "/v1/live/probes/history" or method != "GET":
         return False
@@ -1569,19 +1582,10 @@ def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
         if not target or not _PROBE_TARGET_RE.fullmatch(target):
             return self._send(400, {"error": "Invalid or missing probe target URL"})
         pts = _fetch_probe_history_points(prom_base, target, mins_p, step_p)
-        lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
-        up_cnt = sum(1 for p in pts if p["up"] == 1)
         return ctx.ok(self, {
             "target": target,
             "window": win_raw,
-            "summary": {
-                "samples": len(pts),
-                "uptimePct": round(100.0 * up_cnt / len(pts), 2) if pts else 100.0,
-                "outagesCount": sum(1 for p in pts if p["up"] == 0),
-                "avgLatencyMs": round(sum(lats) / len(lats), 1) if lats else None,
-                "p95LatencyMs": lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else None,
-                "maxLatencyMs": max(lats) if lats else None,
-            },
+            "summary": _summarize_probe_points(pts),
             "points": pts[-200:],
         })
     except Exception as exc:

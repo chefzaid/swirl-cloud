@@ -27,36 +27,18 @@ def _collect_live_metering(ctx):
     if not ctx.prom_base:
         return {"available": False, "reason": "prometheus_url not configured", "namespaces": []}
     try:
-        cpu_rows = ctx.query_prom_instant('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})') or []
-        mem_rows = ctx.query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",image!=""}) / 1073741824') or []
-        pvc_rows = ctx.query_prom_instant('sum by (namespace) (kube_persistentvolumeclaim_resource_requests_storage_bytes) / 1073741824') or []
-        pod_rows = ctx.query_prom_instant('count by (namespace) (kube_pod_info)') or []
-        ns_map = {}
-
-        def _slot(ns_name):
-            return ns_map.setdefault(ns_name, {"namespace": ns_name, "pods": 0, "cpuCores": 0.0, "memoryGiB": 0.0, "storageGiB": 0.0})
-
-        for r in pod_rows:
-            ns = (r.get("metric") or {}).get("namespace", "")
-            if ns:
-                _slot(ns)["pods"] = int(prom_val(r))
-        for r in cpu_rows:
-            ns = (r.get("metric") or {}).get("namespace", "")
-            if ns:
-                _slot(ns)["cpuCores"] = round(prom_val(r), 3)
-        for r in mem_rows:
-            ns = (r.get("metric") or {}).get("namespace", "")
-            if ns:
-                _slot(ns)["memoryGiB"] = round(prom_val(r), 2)
-        for r in pvc_rows:
-            ns = (r.get("metric") or {}).get("namespace", "")
-            if ns:
-                _slot(ns)["storageGiB"] = round(prom_val(r), 1)
-
+        pod_m = ctx.prom_label_map('count by (namespace) (kube_pod_info)', "namespace", ndigits=0)
+        cpu_m = ctx.prom_label_map('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})', "namespace", ndigits=3)
+        mem_m = ctx.prom_label_map('sum by (namespace) (container_memory_working_set_bytes{container!="",image!=""}) / 1073741824', "namespace", ndigits=2)
+        pvc_m = ctx.prom_label_map('sum by (namespace) (kube_persistentvolumeclaim_resource_requests_storage_bytes) / 1073741824', "namespace", ndigits=1)
+        all_ns = sorted(set(pod_m) | set(cpu_m) | set(mem_m) | set(pvc_m))
         rates = cloud_rate_card.metering_rates(plane.conn)
         rows, tot_eur = [], 0.0
-        for ns in sorted(ns_map):
-            item = ns_map[ns]
+        for ns in all_ns:
+            item = {
+                "namespace": ns, "pods": int(pod_m.get(ns, 0)),
+                "cpuCores": cpu_m.get(ns, 0.0), "memoryGiB": mem_m.get(ns, 0.0), "storageGiB": pvc_m.get(ns, 0.0),
+            }
             est = round(item["cpuCores"] * rates["vcpuMonthly"] + item["memoryGiB"] * rates["ramGiBMonthly"]
                         + item["storageGiB"] * rates["storageGiBMonthly"], 2)
             item["estimatedMonthlyEur"] = est

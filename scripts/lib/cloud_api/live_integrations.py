@@ -103,6 +103,38 @@ def _parse_vault_secrets_body(body: dict[str, Any]) -> dict[str, Any]:
     return secrets_map
 
 
+def _handle_vault_app_secrets(ctx, self, method, parsed, app_slug, env_slug, principal) -> bool:
+    plane, vault_client = ctx.plane, ctx.vault_client
+    actor, role = principal["actor"], principal["role"]
+    subkey = (parse_qs(parsed.query).get("subkey", ["app"])[0] or "app").strip()
+    if method == "GET":
+        paths_res = vault_client.list_app_secret_paths(app_slug, env_slug)
+        meta_res = vault_client.get_secret_metadata(app_slug, env_slug, subkey=subkey)
+        return self._send(200, {
+            "available": bool(paths_res.get("available")), "app": app_slug, "env": env_slug,
+            "subkey": subkey, "paths": paths_res.get("paths") or [], "metadata": meta_res,
+        })
+    if method == "POST":
+        ctx.make_require_live_dev_or_admin(principal)()
+        if env_slug == "prod":
+            ctx.make_require_live_admin(principal)()
+        ctx.check_any_active_freeze("apps" if env_slug == "prod" else f"apps-{env_slug}")
+        body = self._read_json()
+        res = vault_client.write_app_secrets(
+            app_slug, env_slug, _parse_vault_secrets_body(body),
+            subkey=str(body.get("subkey") or subkey or "app").strip(),
+            actor=actor, patch=_strict_bool(body, "patch", True),
+        )
+        plane._record_audit(
+            actor, role, "live.vault.secret.write", "cluster", "live", res["path"], None,
+            {"writtenKeys": res["writtenKeys"], "version": res["version"]},
+            "allowed", f"wrote {len(res['writtenKeys'])} write-only secret key(s) to Vault", None,
+        )
+        plane.conn.commit()
+        return self._send(200, res)
+    return False
+
+
 def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
     plane, k8s_client, vault_client = ctx.plane, ctx.k8s_client, ctx.vault_client
     actor, role = principal["actor"], principal["role"]
@@ -129,33 +161,7 @@ def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
         plane.conn.commit()
         return self._send(200, res)
     if len(parts) == 6 and parts[2] == "vault" and parts[3] == "apps":
-        app_slug, env_slug = parts[4], parts[5]
-        subkey = (parse_qs(parsed.query).get("subkey", ["app"])[0] or "app").strip()
-        if method == "GET":
-            paths_res = vault_client.list_app_secret_paths(app_slug, env_slug)
-            meta_res = vault_client.get_secret_metadata(app_slug, env_slug, subkey=subkey)
-            return self._send(200, {
-                "available": bool(paths_res.get("available")), "app": app_slug, "env": env_slug,
-                "subkey": subkey, "paths": paths_res.get("paths") or [], "metadata": meta_res,
-            })
-        if method == "POST":
-            _require_live_dev_or_admin()
-            if env_slug == "prod":
-                _require_live_admin()
-            _check_any_active_freeze("apps" if env_slug == "prod" else f"apps-{env_slug}")
-            body = self._read_json()
-            res = vault_client.write_app_secrets(
-                app_slug, env_slug, _parse_vault_secrets_body(body),
-                subkey=str(body.get("subkey") or subkey or "app").strip(),
-                actor=actor, patch=_strict_bool(body, "patch", True),
-            )
-            plane._record_audit(
-                actor, role, "live.vault.secret.write", "cluster", "live", res["path"], None,
-                {"writtenKeys": res["writtenKeys"], "version": res["version"]},
-                "allowed", f"wrote {len(res['writtenKeys'])} write-only secret key(s) to Vault", None,
-            )
-            plane.conn.commit()
-            return self._send(200, res)
+        return _handle_vault_app_secrets(ctx, self, method, parsed, parts[4], parts[5], principal)
     if len(parts) == 7 and parts[2] == "vault" and parts[3] == "apps" and method == "DELETE":
         _require_live_admin()
         env_slug = parts[5]
