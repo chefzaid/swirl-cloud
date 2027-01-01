@@ -86,20 +86,7 @@ spec:
               containerPort: 8200
             - name: cluster
               containerPort: 8201
-          readinessProbe:
-            httpGet:
-              path: /v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204
-              port: http
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204
-              port: http
-            initialDelaySeconds: 15
-            periodSeconds: 20
-            timeoutSeconds: 5
+          {{- include "swirl-cloud.http-probes" (dict "path" "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204" "readinessDelay" 5 "readinessPeriod" 10 "livenessDelay" 15) | nindent 10 }}
           securityContext:
             {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:

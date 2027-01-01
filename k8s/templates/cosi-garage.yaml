@@ -143,20 +143,7 @@ spec:
           ports:
             - name: http
               containerPort: 8095
-          readinessProbe:
-            httpGet:
-              path: /healthz
-              port: 8095
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 3
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: 8095
-            initialDelaySeconds: 10
-            periodSeconds: 20
-            timeoutSeconds: 3
+          {{- include "swirl-cloud.http-probes" (dict "path" "/healthz" "port" 8095 "readinessDelay" 5 "readinessPeriod" 10 "livenessDelay" 10 "timeout" 3) | nindent 10 }}
           resources:
             requests:
               cpu: 20m

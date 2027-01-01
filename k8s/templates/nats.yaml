@@ -74,20 +74,7 @@ spec:
               containerPort: 4222
             - name: monitor
               containerPort: 8222
-          readinessProbe:
-            httpGet:
-              path: /healthz
-              port: monitor
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: monitor
-            initialDelaySeconds: 15
-            periodSeconds: 20
-            timeoutSeconds: 5
+          {{- include "swirl-cloud.http-probes" (dict "path" "/healthz" "port" "monitor" "readinessDelay" 5 "readinessPeriod" 10 "livenessDelay" 15) | nindent 10 }}
           securityContext:
             {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:

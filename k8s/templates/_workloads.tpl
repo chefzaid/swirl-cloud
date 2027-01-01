@@ -161,3 +161,28 @@ metadata:
     app.kubernetes.io/part-of: swirl-cloud
 automountServiceAccountToken: {{ $automount }}
 {{- end -}}
+
+{{- /* Standard HTTP readinessProbe + livenessProbe pair sharing path/port/timeout.
+Pass `(dict "path" "/health" "readinessDelay" 15 "livenessDelay" 30)` with optional
+`port` (default "http"), `readinessPeriod` (default 15), `livenessPeriod` (default 20),
+and `timeout` (default 5). */ -}}
+{{- define "swirl-cloud.http-probes" -}}
+{{- $port := .port | default "http" -}}
+{{- $rPeriod := .readinessPeriod | default 15 -}}
+{{- $lPeriod := .livenessPeriod | default 20 -}}
+{{- $timeout := .timeout | default 5 -}}
+readinessProbe:
+  httpGet:
+    path: {{ .path }}
+    port: {{ $port }}
+  initialDelaySeconds: {{ .readinessDelay }}
+  periodSeconds: {{ $rPeriod }}
+  timeoutSeconds: {{ $timeout }}
+livenessProbe:
+  httpGet:
+    path: {{ .path }}
+    port: {{ $port }}
+  initialDelaySeconds: {{ .livenessDelay }}
+  periodSeconds: {{ $lPeriod }}
+  timeoutSeconds: {{ $timeout }}
+{{- end -}}

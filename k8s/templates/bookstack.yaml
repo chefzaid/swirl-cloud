@@ -91,20 +91,7 @@ spec:
           ports:
             - name: http
               containerPort: 8080
-          readinessProbe:
-            httpGet:
-              path: /status
-              port: http
-            initialDelaySeconds: 15
-            periodSeconds: 15
-            timeoutSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /status
-              port: http
-            initialDelaySeconds: 30
-            periodSeconds: 20
-            timeoutSeconds: 5
+          {{- include "swirl-cloud.http-probes" (dict "path" "/status" "readinessDelay" 15 "livenessDelay" 30) | nindent 10 }}
           securityContext:
 {{- include "swirl-cloud.restricted-container-security-context" (dict "readOnly" false) | nindent 12 }}
           resources:

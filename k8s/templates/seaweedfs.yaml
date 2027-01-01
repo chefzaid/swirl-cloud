@@ -97,20 +97,7 @@ spec:
               containerPort: 9333
             - name: metrics
               containerPort: 9327
-          readinessProbe:
-            httpGet:
-              path: /status
-              port: s3
-            initialDelaySeconds: 10
-            periodSeconds: 15
-            timeoutSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /status
-              port: s3
-            initialDelaySeconds: 20
-            periodSeconds: 20
-            timeoutSeconds: 5
+          {{- include "swirl-cloud.http-probes" (dict "path" "/status" "port" "s3" "readinessDelay" 10 "livenessDelay" 20) | nindent 10 }}
           securityContext:
             {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:

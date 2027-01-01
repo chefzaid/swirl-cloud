@@ -65,20 +65,7 @@ spec:
               containerPort: 8080
             - name: metrics
               containerPort: 9090
-          readinessProbe:
-            httpGet:
-              path: /v1/health
-              port: http
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /v1/health
-              port: http
-            initialDelaySeconds: 15
-            periodSeconds: 20
-            timeoutSeconds: 5
+          {{- include "swirl-cloud.http-probes" (dict "path" "/v1/health" "readinessDelay" 5 "readinessPeriod" 10 "livenessDelay" 15) | nindent 10 }}
           securityContext:
             {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:

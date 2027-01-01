@@ -88,20 +88,7 @@ spec:
               containerPort: 9000
             - name: metrics
               containerPort: 9363
-          readinessProbe:
-            httpGet:
-              path: /ping
-              port: http
-            initialDelaySeconds: 10
-            periodSeconds: 15
-            timeoutSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /ping
-              port: http
-            initialDelaySeconds: 20
-            periodSeconds: 20
-            timeoutSeconds: 5
+          {{- include "swirl-cloud.http-probes" (dict "path" "/ping" "readinessDelay" 10 "livenessDelay" 20) | nindent 10 }}
           securityContext:
 {{- include "swirl-cloud.restricted-container-security-context" (dict "readOnly" false) | nindent 12 }}
           resources:

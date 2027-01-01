@@ -118,20 +118,7 @@ spec:
               containerPort: 3901
             - name: admin
               containerPort: 3903
-          readinessProbe:
-            httpGet:
-              path: /health
-              port: admin
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 5
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: admin
-            initialDelaySeconds: 15
-            periodSeconds: 20
-            timeoutSeconds: 5
+          {{- include "swirl-cloud.http-probes" (dict "path" "/health" "port" "admin" "readinessDelay" 5 "readinessPeriod" 10 "livenessDelay" 15) | nindent 10 }}
           securityContext:
             {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:
