@@ -392,11 +392,19 @@ function renderFirewalls(container) {
 }
 
 /* ---------- WireGuard Site-to-Site VPN Wizard ---------- */
+function _generateSampleWireGuardKey(peerKeyIn) {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let bin = "";
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  peerKeyIn.value = btoa(bin);
+  toast("Generated sample 32-byte X25519 public key for validation", "ok");
+}
+
 function renderVpn(container) {
   container.appendChild(pageHeader(t("navVpn"), t("vpnDesc"), "vpn", []));
   const firstVpc = state.resources.find((r) => r.kind === "network");
   const defaultCidr = (firstVpc && firstVpc.spec && firstVpc.spec.cidr) || "10.42.0.0/24";
-
   const nameIn = el("input", { type: "text", value: "hq-office" });
   const projCidrIn = el("input", { type: "text", value: defaultCidr });
   const remoteCidrsIn = el("input", { type: "text", value: "192.168.10.0/24, 192.168.20.0/24" });
@@ -405,32 +413,16 @@ function renderVpn(container) {
   const peerKeyIn = el("input", { type: "text", placeholder: "44-char base64 X25519 peer public key" });
   const listenPortIn = el("input", { type: "number", value: "51820" });
   const mtuIn = el("input", { type: "number", value: "1420" });
-  const errSlot = el("div");
-  const outSlot = el("div");
-
-  function generateDemoPeerKey() {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    let bin = "";
-    bytes.forEach((b) => { bin += String.fromCharCode(b); });
-    peerKeyIn.value = btoa(bin);
-    toast("Generated sample 32-byte X25519 public key for validation", "ok");
-  }
-
+  const [errSlot, outSlot] = [el("div"), el("div")];
   async function compileVpn(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
     try {
       const res = await apiRequest("POST", `${scopeBase()}/vpn/compile`, {
-        name: nameIn.value.trim() || "hq-office",
-        project_cidr: projCidrIn.value.trim(),
+        name: nameIn.value.trim() || "hq-office", project_cidr: projCidrIn.value.trim(),
         remote_cidrs: remoteCidrsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-        tunnel_cidr: tunnelCidrIn.value.trim(),
-        peer_endpoint: endpointIn.value.trim(),
-        peer_public_key: peerKeyIn.value.trim(),
-        listen_port: Number(listenPortIn.value) || 51820,
-        mtu: Number(mtuIn.value) || 1420,
-        apply: Boolean(applyLive),
+        tunnel_cidr: tunnelCidrIn.value.trim(), peer_endpoint: endpointIn.value.trim(), peer_public_key: peerKeyIn.value.trim(),
+        listen_port: Number(listenPortIn.value) || 51820, mtu: Number(mtuIn.value) || 1420, apply: Boolean(applyLive),
       });
       outSlot.appendChild(el("div", { class: "grid-2", style: "margin-top:12px" },
         cardBox(cardHeader("Office Router Peer Config (wg0.conf)", null, btnSm("Copy wg0.conf", () => copyText(res.office_peer_conf, "wg0.conf"))), cardSub(`Vault secret path: ${res.vault_secret_path} · Local key fingerprint: ${res.local_fingerprint}`), codeBox(res.office_peer_conf)),
@@ -439,40 +431,38 @@ function renderVpn(container) {
       toast(res.applied ? `WireGuard gateway applied live (${res.applied_count} objects)` : "WireGuard site-to-site gateway compiled with zero CIDR overlap", "ok");
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
-
-  container.appendChild(cardBox(cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", generateDemoPeerKey)), errSlot, formRow(formField("Tunnel Name", nameIn), formField("Project VPC CIDR", projCidrIn), formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn)), formRow(formField("Peer Endpoint (host:port)", endpointIn), formField("Tunnel /30 CIDR", tunnelCidrIn), formField("Listen UDP Port", listenPortIn), formField("MTU (1280-1420)", mtuIn)), el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn), pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true)))));
+  container.appendChild(cardBox(
+    cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", () => _generateSampleWireGuardKey(peerKeyIn))),
+    errSlot,
+    formRow(formField("Tunnel Name", nameIn), formField("Project VPC CIDR", projCidrIn), formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn)),
+    formRow(formField("Peer Endpoint (host:port)", endpointIn), formField("Tunnel /30 CIDR", tunnelCidrIn), formField("Listen UDP Port", listenPortIn), formField("MTU (1280-1420)", mtuIn)),
+    el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn),
+    pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true))),
+  ));
   container.appendChild(outSlot);
 }
 
 /* ---------- S3 Object Storage, Bucket Policies & Telemetry Drains ---------- */
+function _renderS3KeysTable(keysTblSlot, rows) {
+  keysTblSlot.textContent = "";
+  if (!rows.length) { keysTblSlot.appendChild(cardSub("No S3 access keys minted for this project yet.")); return; }
+  keysTblSlot.appendChild(buildTable(["Access Key ID", "Bucket", "Permissions", "Status", "Created", "Action"], rows.map((k) => [
+    cellMono(k.access_key_id), cellMono(k.bucket_name), k.permissions,
+    statusPill(k.revoked_at ? "revoked" : "active"), formatDate(k.created_at),
+    k.revoked_at ? cellMono("—") : btn(t("revoke"), async () => {
+      try { await apiRequest("POST", `${scopeBase()}/buckets/keys/${encodeURIComponent(k.id)}/revoke`, {}); toast(`Revoked S3 key ${k.access_key_id}`, "warn"); renderView(); }
+      catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"),
+  ])));
+}
+
 function _renderS3KeysCard(buckets, keys) {
-  const secretBanner = el("div");
+  const [secretBanner, keyErr, keysTblSlot] = [el("div"), el("div"), el("div")];
   const bNameIn = el("input", { type: "text", value: (buckets[0] && buckets[0].name) || `${state.project}-assets`, placeholder: "bucket-name" });
   const permSel = el("select", null, optEl("read-write", "read-write"), optEl("read-only", "read-only"));
-  const keyErr = el("div");
-  const keysTblSlot = el("div");
-  function paintKeysTable(rows) {
-    keysTblSlot.textContent = "";
-    if (!rows.length) {
-      keysTblSlot.appendChild(cardSub("No S3 access keys minted for this project yet."));
-      return;
-    }
-    keysTblSlot.appendChild(buildTable(["Access Key ID", "Bucket", "Permissions", "Status", "Created", "Action"], rows.map((k) => [
-      cellMono(k.access_key_id), cellMono(k.bucket_name), k.permissions,
-      statusPill(k.revoked_at ? "revoked" : "active"), formatDate(k.created_at),
-      k.revoked_at ? cellMono("—") : btn(t("revoke"), async () => {
-        try {
-          await apiRequest("POST", `${scopeBase()}/buckets/keys/${encodeURIComponent(k.id)}/revoke`, {});
-          toast(`Revoked S3 key ${k.access_key_id}`, "warn");
-          renderView();
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-danger"),
-    ])));
-  }
   const keysCard = cardBox(
     cardHeader(`Project-Scoped S3 Access Keys (${keys.length})`, null, cellPill(`${buckets.length} Active S3 Buckets`)),
-    secretBanner,
-    keyErr,
+    secretBanner, keyErr,
     formRow(formField("Bucket Name", bNameIn), formField("Permissions", permSel), el("div", { class: "field", style: "justify-content:flex-end" },
       btn("Mint S3 Access Key", async () => {
         keyErr.textContent = "";
@@ -487,13 +477,13 @@ function _renderS3KeysCard(buckets, keys) {
           ));
           toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
           const refreshed = await apiGetOr(`${scopeBase()}/buckets/keys`, { items: [] });
-          paintKeysTable(refreshed.items || []);
+          _renderS3KeysTable(keysTblSlot, refreshed.items || []);
         } catch (e) { keyErr.appendChild(renderActionableError(e)); }
       }, "btn btn-primary"),
     )),
     keysTblSlot,
   );
-  paintKeysTable(keys);
+  _renderS3KeysTable(keysTblSlot, keys);
   return keysCard;
 }
 
