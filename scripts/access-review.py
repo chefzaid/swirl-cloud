@@ -40,7 +40,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
+from cloud_validation import md_cell as _cv_md_cell, spreadsheet_safe  # noqa: E402
 from elastic_shell import ES_CURL  # noqa: E402
 import grafana_session  # noqa: E402
 
@@ -376,11 +376,6 @@ def rows(review):
              "status": "active" if i["active"] else "disabled", "administrator": "yes" if i["admin"] else "",
              "access": i["access"], "last_activity": i["last_activity"] or "not recorded", "decision": "", "reviewer": ""}
             for i in review["identities"]]
-
-
-def spreadsheet_safe(value):
-    text = str(value)
-    return "'" + text if text.lstrip(" ")[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else text
 
 
 def md_cell(value):

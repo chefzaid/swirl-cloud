@@ -38,7 +38,7 @@ import sys
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from cloud_validation import SHA256_RE  # noqa: E402
+from cloud_validation import SHA256_RE, validate_ssh_arg as _validate_ssh_arg  # noqa: E402
 from elastic_shell import ES_CURL  # noqa: E402
 import timestamp  # noqa: E402
 
@@ -172,13 +172,6 @@ def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None, 
         _cleanup_partial_dir(partial, ignore_errors=True)
         raise
     return directory, manifest
-
-
-def _validate_ssh_arg(value, label):
-    s = str(value).strip()
-    if not s or s.startswith("-") or any(ord(ch) < 32 for ch in s):
-        raise ValueError(f"Invalid {label} for ssh-keygen: {value!r}")
-    return s
 
 
 def ssh_sign(key, path):

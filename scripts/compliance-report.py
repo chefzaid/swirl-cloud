@@ -40,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 _LIB_DIR = str(ROOT / "scripts/lib")
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
-from cloud_validation import SHA256_RE  # noqa: E402
+from cloud_validation import SHA256_RE, validate_ssh_arg as _validate_ssh_arg  # noqa: E402
 CATALOG = ROOT / "k8s/files/compliance-controls.yaml"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 PROXY = "/api/v1/namespaces/infra/services/prometheus:9090/proxy"
@@ -307,13 +307,6 @@ def oscal_files(catalog_text, results, generated, platform):
         "oscal/system-security-plan.json": json.dumps(oscal.system_security_plan(parsed, generated, version, platform), indent=2),
         "oscal/assessment-results.json": json.dumps(oscal.assessment_results(results, generated, version, platform), indent=2),
     }
-
-
-def _validate_ssh_arg(value, label):
-    s = str(value).strip()
-    if not s or s.startswith("-") or any(ord(ch) < 32 for ch in s):
-        raise ValueError(f"Invalid {label} for ssh-keygen: {value!r}")
-    return s
 
 
 def _archive_evidence_dir(output_dir, name, base, generated):

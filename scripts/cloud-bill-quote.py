@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
 import cloud_rate_card  # noqa: E402
 import cloud_sizes  # noqa: E402
+from cloud_validation import spreadsheet_safe as _spreadsheet_safe  # noqa: E402
 
 FOCUS_COLUMNS = [
     "BillingPeriodStart",
@@ -111,14 +112,6 @@ def _finite_non_neg(val, name):
     if not math.isfinite(num) or num < 0.0:
         raise ValueError(f"{name} must be a finite non-negative number, got {val!r}")
     return num
-
-
-def _spreadsheet_safe(value):
-    text = str(value if value is not None else "")
-    stripped = text.lstrip(" ")
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
-        return "'" + text
-    return text
 
 
 def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH,

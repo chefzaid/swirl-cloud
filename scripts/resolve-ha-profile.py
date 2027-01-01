@@ -10,6 +10,11 @@ import subprocess
 import sys
 import yaml
 
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import deep_merge  # noqa: E402
+
 
 def _read_regular_text(path):
     target = Path(path)
@@ -49,11 +54,7 @@ def application_values():
 
 
 def merge(target, source):
-    for key, value in source.items():
-        if isinstance(value, dict) and isinstance(target.get(key), dict):
-            merge(target[key], value)
-        else:
-            target[key] = copy.deepcopy(value)
+    deep_merge(target, source, deepcopy_values=True)
 
 
 def redis_auth_profile(previous, supplied):

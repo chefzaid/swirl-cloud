@@ -22,7 +22,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "scripts/lib") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/lib"))
-from cloud_validation import safe_write_text, utc_now_iso  # noqa: E402
+from cloud_validation import safe_write_text, spreadsheet_safe as _spreadsheet_safe, utc_now_iso  # noqa: E402
 CATALOG_PATH = ROOT / "k8s/files/compliance-controls.yaml"
 QUESTIONNAIRES_DIR = ROOT / "config/questionnaires/forms"
 LIVE_STATUS_MAP = {
@@ -36,14 +36,6 @@ LIVE_STATUS_MAP = {
 
 class QuestionnaireError(ValueError):
     """Raised when a questionnaire template references unknown controls or is malformed."""
-
-
-def _spreadsheet_safe(value):
-    text = str(value if value is not None else "")
-    stripped = text.lstrip(" ")
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
-        return "'" + text
-    return text
 
 
 def load_catalog(catalog_path=CATALOG_PATH):

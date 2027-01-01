@@ -27,6 +27,10 @@ import sys
 from urllib.parse import quote, urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts/lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import spreadsheet_safe as _spreadsheet_safe  # noqa: E402
+
 EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
 ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}\Z")
 
@@ -95,14 +99,6 @@ DEFAULT_SERVICES = [
 
 class DoraRegisterError(ValueError):
     """Raised when DORA register inputs or generated tables fail validation."""
-
-
-def _spreadsheet_safe(value):
-    text = str(value if value is not None else "")
-    stripped = text.lstrip(" ")
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
-        return "'" + text
-    return text
 
 
 def _load_external_services(doc_path=EXTERNAL_SERVICES_DOC):

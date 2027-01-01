@@ -34,6 +34,10 @@ import sys
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts/lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import spreadsheet_safe  # noqa: E402
+
 CATALOG = ROOT / "k8s/files/compliance-controls.yaml"
 QUESTIONNAIRES = ROOT / "config/questionnaires"
 TO_COMPLETE = "[to complete]"
@@ -154,11 +158,6 @@ def questionnaire_markdown(pack):
             lines += [f"  - Document: {document}" for document in answer["documents"]]
         lines.append("")
     return "\n".join(lines)
-
-
-def spreadsheet_safe(value):
-    text = str(value)
-    return "'" + text if (text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or text.lstrip(" ")[:1] in ("=", "+", "-", "@")) else text
 
 
 def to_csv(columns, rows):

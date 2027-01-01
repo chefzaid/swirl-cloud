@@ -8,6 +8,7 @@ security invariants without duplicating regexes or host blocklists.
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timezone
 import hashlib
 import ipaddress
@@ -347,3 +348,38 @@ def canonical_json(obj: object) -> str:
 def sha256_canonical_json(obj: object) -> str:
     """Return the lowercase hex SHA-256 digest of an object's canonical JSON representation."""
     return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+
+
+def spreadsheet_safe(value: object) -> str:
+    """Neutralize CSV/spreadsheet formula injection (DDE / Excel / Calc)."""
+    text = "" if value is None else str(value)
+    stripped = text.lstrip(" ")
+    if text[:1] in _FORMULA_PREFIXES or stripped[:1] in _FORMULA_PREFIXES:
+        return "'" + text
+    return text
+
+
+def validate_ssh_arg(
+    value: object,
+    label: str,
+    *,
+    error_cls: type[Exception] = ValueError,
+) -> str:
+    """Reject empty, option-like, or control-character arguments before passing to ssh-keygen."""
+    text = str(value).strip()
+    if not text or text.startswith("-") or any(ord(ch) < 32 for ch in text):
+        raise error_cls(f"Invalid {label} for ssh-keygen: {value!r}")
+    return text
+
+
+def deep_merge(target: dict, source: dict, *, deepcopy_values: bool = False) -> dict:
+    """Recursively merge mapping ``source`` into ``target`` in place and return ``target``."""
+    for key, value in source.items():
+        if isinstance(value, dict) and isinstance(target.get(key), dict):
+            deep_merge(target[key], value, deepcopy_values=deepcopy_values)
+        else:
+            target[key] = copy.deepcopy(value) if deepcopy_values else value
+    return target

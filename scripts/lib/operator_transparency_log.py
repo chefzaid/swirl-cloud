@@ -13,8 +13,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-
-from cloud_validation import canonical_json
 import pathlib
 import subprocess
 import sys
@@ -23,6 +21,11 @@ import tempfile
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
+
+try:
+    from .cloud_validation import canonical_json, validate_ssh_arg as _cv_validate_ssh_arg
+except ImportError:
+    from cloud_validation import canonical_json, validate_ssh_arg as _cv_validate_ssh_arg  # noqa: E402
 
 import cloud_control_plane as cp  # noqa: E402
 
@@ -63,10 +66,7 @@ class TransparencyLogError(ValueError):
 
 
 def _validate_ssh_arg(value: str | pathlib.Path, field: str) -> str:
-    s = str(value).strip()
-    if not s or s.startswith("-") or any(ord(ch) < 32 for ch in s):
-        raise TransparencyLogError(f"Invalid {field} for ssh-keygen: {value!r}")
-    return s
+    return _cv_validate_ssh_arg(value, field, error_cls=TransparencyLogError)
 
 
 def ensure_transparency_schema(plane: cp.CloudControlPlane) -> None:

@@ -12,6 +12,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import deep_merge as merge  # noqa: E402
 import sizing  # noqa: E402
 
 
@@ -25,14 +26,6 @@ def mounted_config_maps(resource):
     spec = resource.get("spec", {}).get("jobTemplate", {}).get("spec", resource.get("spec", {}))
     volumes = spec.get("template", {}).get("spec", {}).get("volumes", []) or []
     return [volume["configMap"]["name"] for volume in volumes if volume.get("configMap", {}).get("name")]
-
-
-def merge(base, override):
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(base.get(key), dict):
-            merge(base[key], value)
-        else:
-            base[key] = value
 
 
 def helm_template(value_file, values, enabled, templates=()):

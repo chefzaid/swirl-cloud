@@ -22,6 +22,7 @@ from manifest_checks import (  # noqa: E402
     runner_priority, soc_forwarding, vulnerability_exceptions, configuration_exceptions, workload_policy, workload_priority,
     cronjob_schedule, apply_size)
 from access_checks import access_groups  # noqa: E402
+from cloud_validation import deep_merge  # noqa: E402
 
 GROUPS = ("base", "datastores", "platform", "corp", "addons")
 TOKEN = re.compile(r"__[A-Z][A-Z0-9_]+__")
@@ -55,15 +56,7 @@ def comparable(doc):
         doc = copy.deepcopy(doc)
         helm = doc["spec"]["source"]["helm"]
         defaults = yaml.safe_load((ROOT / "k8s/values.yaml").read_text())
-
-        def merge(base, override):
-            for key, value in override.items():
-                if isinstance(value, dict) and isinstance(base.get(key), dict):
-                    merge(base[key], value)
-                else:
-                    base[key] = value
-
-        merge(defaults, helm.get("valuesObject", {}))
+        deep_merge(defaults, helm.get("valuesObject", {}))
         helm["valuesObject"] = defaults
         return doc
     if doc["kind"] != "ConfigMap":

@@ -25,6 +25,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts/lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import spreadsheet_safe  # noqa: E402
+
 EXTERNAL_SERVICES = ROOT / "docs/guides/external-services.md"
 OWNER, DATA_CLASS, CRITICALITY = "swirl-cloud.io/owner", "swirl-cloud.io/data-classification", "swirl-cloud.io/criticality"
 PLATFORM_NAMESPACES = {"infra", "kube-system", "longhorn-system", "host-agents", "gitlab-runners", "cnpg-system"}
@@ -151,12 +155,6 @@ def external_services(text):
                          "used_for": value.get("used for") or value.get("delivers", ""),
                          "data_received": value.get("data it receives") or value.get("data", "")})
     return rows
-
-
-def spreadsheet_safe(value):
-    """Keep a spreadsheet from running a cell as a formula."""
-    text = str(value)
-    return "'" + text if text.lstrip(" ")[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else text
 
 
 def to_csv(section, rows):
