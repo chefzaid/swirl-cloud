@@ -99,7 +99,7 @@ _DATA_SERVICE_SIZE_CATEGORIES = frozenset({
 })
 
 
-def _validate_size_entry_capacity(category, entry, label):
+def _validate_non_data_size(category, entry, label):
     if category == "vm":
         _validate_cpu_fields(entry, label)
         _positive_int(entry, "transferTiB", label)
@@ -108,10 +108,6 @@ def _validate_size_entry_capacity(category, entry, label):
         _require(isinstance(entry.get("storageClass"), str) and entry["storageClass"], f"{label}: storageClass is required")
         _positive_int(entry, "replicas", label)
         return (_positive_int(entry, "sizeGiB", label), _positive_int(entry, "iopsLimit", label))
-    if category == "postgres":
-        return _validate_postgres_size(entry, label)
-    if category == "kubernetes":
-        return _validate_kubernetes_size(entry, label)
     if category == "bucket":
         _require(isinstance(entry.get("versioning"), bool), f"{label}: versioning must be a boolean")
         return (_positive_int(entry, "quotaGiB", label), _positive_int(entry, "transferTiB", label))
@@ -124,8 +120,19 @@ def _validate_size_entry_capacity(category, entry, label):
         ver = entry.get("version")
         _require(ver in (4, 6), f"{label}: version must be 4 or 6")
         return (ver,)
+    return None
+
+
+def _validate_size_entry_capacity(category, entry, label):
+    if category == "postgres":
+        return _validate_postgres_size(entry, label)
+    if category == "kubernetes":
+        return _validate_kubernetes_size(entry, label)
     if category in _DATA_SERVICE_SIZE_CATEGORIES:
         return _validate_data_service_size(category, entry, label)
+    result = _validate_non_data_size(category, entry, label)
+    if result is not None:
+        return result
     raise SizeCatalogueError(f"Unsupported category {category!r}")
 
 
@@ -213,7 +220,7 @@ def quota_footprint(category, size_entry):
                 "volume_gib": size_entry["rootDiskGiB"]}
     if category == "volume":
         return {**base, "volume_gib": size_entry["sizeGiB"]}
-    if category == "postgres":
+    if category == "postgres" or category in _DATA_SERVICE_SIZE_CATEGORIES:
         instances = size_entry["instances"]
         return {**base, "vcpu": size_entry["vcpu"] * instances,
                 "memory_mib": size_entry["memoryMiB"] * instances,
@@ -228,11 +235,6 @@ def quota_footprint(category, size_entry):
     if category == "runner":
         return {**base, "vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
                 "volume_gib": size_entry["ephemeralDiskGiB"]}
-    if category in ("valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb"):
-        instances = size_entry["instances"]
-        return {**base, "vcpu": size_entry["vcpu"] * instances,
-                "memory_mib": size_entry["memoryMiB"] * instances,
-                "volume_gib": size_entry["storageGiB"] * instances}
     if category == "loadbalancer":
         return {**base, "loadbalancers": 1}
     if category == "public_ip":

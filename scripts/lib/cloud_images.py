@@ -50,31 +50,32 @@ def ensure_vm_image_schema(plane):
     plane.conn.executescript(CUSTOM_IMAGE_SCHEMA_SQL)
 
 
+def _validate_image_entry(entry: dict) -> str:
+    iid = str(entry.get("id") or "")
+    if not iid:
+        raise VmImageError("VM image entry missing id")
+    if entry.get("format") not in ("qcow2", "raw"):
+        raise VmImageError(f"Image {iid!r} format must be qcow2 or raw")
+    date.fromisoformat(str(entry["builtAt"]))
+    date.fromisoformat(str(entry["eolDate"]))
+    archs = entry.get("architectures") or {}
+    if not archs:
+        raise VmImageError(f"Image {iid!r} must declare at least one architecture")
+    for arch, meta in archs.items():
+        if arch not in ("x86_64", "arm64"):
+            raise VmImageError(f"Image {iid!r} unsupported architecture {arch!r}")
+        if not SHA256_RE.fullmatch(str(meta.get("sha256") or "")):
+            raise VmImageError(f"Image {iid!r} ({arch}) requires a 64-hex sha256 checksum")
+    return iid
+
+
 def load_and_validate_images(path=DEFAULT_VM_IMAGES_PATH):
     p = Path(path)
     raw = p.read_text(encoding="utf-8")
     data = json.loads(raw) if (p.suffix.lower() == ".json" or yaml is None) else yaml.safe_load(raw)
     if not isinstance(data, dict) or data.get("schemaVersion") != 1:
         raise VmImageError(f"Invalid VM image catalogue schema in {p}")
-    images = {}
-    for entry in data.get("images") or []:
-        iid = str(entry.get("id") or "")
-        if not iid:
-            raise VmImageError("VM image entry missing id")
-        if entry.get("format") not in ("qcow2", "raw"):
-            raise VmImageError(f"Image {iid!r} format must be qcow2 or raw")
-        date.fromisoformat(str(entry["builtAt"]))
-        date.fromisoformat(str(entry["eolDate"]))
-        archs = entry.get("architectures") or {}
-        if not archs:
-            raise VmImageError(f"Image {iid!r} must declare at least one architecture")
-        for arch, meta in archs.items():
-            if arch not in ("x86_64", "arm64"):
-                raise VmImageError(f"Image {iid!r} unsupported architecture {arch!r}")
-            if not SHA256_RE.fullmatch(str(meta.get("sha256") or "")):
-                raise VmImageError(f"Image {iid!r} ({arch}) requires a 64-hex sha256 checksum")
-        images[iid] = entry
-    return images
+    return {_validate_image_entry(entry): entry for entry in (data.get("images") or [])}
 
 
 def _validate_custom_image_inputs(image_format, arch, sha256, source_uri, share_with_org) -> str:
@@ -166,6 +167,18 @@ def resolve_image(plane, *, org_id, project_id, image_id, arch="x86_64",
     }
 
 
+def _parse_nameservers(nameservers) -> list[str]:
+    if not isinstance(nameservers, (list, tuple)):
+        raise VmImageError("nameservers must be a list of IP addresses")
+    ns_addrs = []
+    for ns_raw in nameservers:
+        try:
+            ns_addrs.append(str(ipaddress.ip_address(str(ns_raw).strip())))
+        except ValueError as exc:
+            raise VmImageError(f"Invalid nameserver IP {ns_raw!r}: {exc}") from None
+    return ns_addrs
+
+
 def _build_cloud_init_network_config(ipv4_cidr, gateway, nameservers):
     network_cfg = {"version": 2, "ethernets": {"eth0": {"dhcp4": True}}}
     if not ipv4_cidr:
@@ -182,14 +195,7 @@ def _build_cloud_init_network_config(ipv4_cidr, gateway, nameservers):
             raise VmImageError(f"Invalid gateway IP {gateway!r}: {exc}") from None
         eth["routes"] = [{"to": "default", "via": str(gw_ip)}]
     if nameservers is not None:
-        if not isinstance(nameservers, (list, tuple)):
-            raise VmImageError("nameservers must be a list of IP addresses")
-        ns_addrs = []
-        for ns_raw in nameservers:
-            try:
-                ns_addrs.append(str(ipaddress.ip_address(str(ns_raw).strip())))
-            except ValueError as exc:
-                raise VmImageError(f"Invalid nameserver IP {ns_raw!r}: {exc}") from None
+        ns_addrs = _parse_nameservers(nameservers)
         if ns_addrs:
             eth["nameservers"] = {"addresses": ns_addrs}
     network_cfg["ethernets"]["eth0"] = eth

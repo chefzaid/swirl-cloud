@@ -469,9 +469,7 @@ class GovernanceMixin:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def approve_order(self, approval_id, *, org_id=None, project_id=None,
-                      actor="owner", role="owner", now=None):
-        """Second-person approval of a pending high-value order; refuses self-approval."""
+    def _validate_and_claim_approval(self, approval_id, *, org_id, project_id, actor, role, now):
         row = self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (approval_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"Order approval {approval_id!r} not found")
@@ -484,9 +482,6 @@ class GovernanceMixin:
         if not str(actor or "").strip() or str(actor).strip().casefold() == str(row["requested_by"] or "").strip().casefold():
             raise AuthorizationError("Two-person approval rule forbids self-approval of your own order")
         self._enforce(actor, role, "order.approve", row["org_id"], row["project_id"], resource_id=approval_id, now=now)
-
-        # Atomically claim the pending approval before provisioning so concurrent
-        # approvals cannot provision duplicate resources for the same approval_id.
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             claimed = self.conn.execute(
@@ -499,6 +494,14 @@ class GovernanceMixin:
         except Exception:
             self.conn.execute("ROLLBACK")
             raise
+        return row
+
+    def approve_order(self, approval_id, *, org_id=None, project_id=None,
+                      actor="owner", role="owner", now=None):
+        """Second-person approval of a pending high-value order; refuses self-approval."""
+        row = self._validate_and_claim_approval(
+            approval_id, org_id=org_id, project_id=project_id, actor=actor, role=role, now=now
+        )
 
         try:
             created, job = self.create_resource(

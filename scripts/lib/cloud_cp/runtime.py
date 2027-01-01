@@ -345,14 +345,11 @@ class RuntimeMixin:
             )
 
         ts = iso(now)
-        if job["operation"] == "delete":
-            final_state = "deleted"
-        elif job["operation"] == "stop":
-            final_state = "stopped"
-        else:
-            final_state = "running"
+        final_state, cond_type = {
+            "delete": ("deleted", "Deleted"),
+            "stop": ("stopped", "Stopped"),
+        }.get(job["operation"], ("running", "Ready"))
         conditions = list(resource["conditions"])
-        cond_type = "Deleted" if final_state == "deleted" else ("Stopped" if final_state == "stopped" else "Ready")
         conditions.append({"type": cond_type, "status": "True", "timestamp": ts})
         self.conn.execute("BEGIN IMMEDIATE")
         try:

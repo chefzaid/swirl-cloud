@@ -129,6 +129,18 @@ def provision_demo_account(plane, *, email, company, org_id, project_id="demo",
     return {"account": account, "api_key": api_key, "quota": plane.get_quota(org_id, project_id)}
 
 
+def _validate_demo_size_policy(plane, cfg: dict, kind: str, size: str) -> None:
+    allowed_map = cfg.get("allowedSizes") or {}
+    if kind not in allowed_map or size not in allowed_map[kind]:
+        raise DemoPolicyError(f"Size {size!r} for {kind!r} is not permitted on demo accounts")
+    if kind in cloud_sizes.CATEGORIES:
+        entry = cloud_sizes.get_size(kind, size, path=plane.catalog_path)
+        if not cfg.get("allowDedicatedCpu", False) and entry.get("cpuClass") == "dedicated":
+            raise DemoPolicyError(f"Demo accounts allow shared CPU only; {size!r} uses dedicated CPU")
+        if not cfg.get("allowGpu", False) and int(entry.get("gpus", 0)) > 0:
+            raise DemoPolicyError("Demo accounts cannot allocate GPUs")
+
+
 def validate_demo_resource_request(plane, org_id, *, kind, size, spec=None, terms=None):
     """Enforce demo-tier constraints (shared CPU only, no GPU, no IPv4, allowed sizes)."""
     ensure_demo_schema(plane)
@@ -144,17 +156,7 @@ def validate_demo_resource_request(plane, org_id, *, kind, size, spec=None, term
         raise DemoPolicyError("Demo accounts cannot allocate public IPv4 addresses (use IPv6 or demo ingress)")
     if spec.get("allowSmtpPort25") and not cfg.get("allowOutboundMail", False):
         raise DemoPolicyError("Demo accounts cannot enable outbound SMTP mail")
-
-    allowed_map = cfg.get("allowedSizes") or {}
-    if kind not in allowed_map or size not in allowed_map[kind]:
-        raise DemoPolicyError(f"Size {size!r} for {kind!r} is not permitted on demo accounts")
-
-    if kind in cloud_sizes.CATEGORIES:
-        entry = cloud_sizes.get_size(kind, size, path=plane.catalog_path)
-        if not cfg.get("allowDedicatedCpu", False) and entry.get("cpuClass") == "dedicated":
-            raise DemoPolicyError(f"Demo accounts allow shared CPU only; {size!r} uses dedicated CPU")
-        if not cfg.get("allowGpu", False) and int(entry.get("gpus", 0)) > 0:
-            raise DemoPolicyError("Demo accounts cannot allocate GPUs")
+    _validate_demo_size_policy(plane, cfg, kind, size)
     return {"is_demo": True, "allowed": True, "pool": cfg.get("demoHostPool", "demo")}
 
 
