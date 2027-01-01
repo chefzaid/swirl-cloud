@@ -313,6 +313,19 @@ def _proj_resource_subroute(ctx, self, method, parsed, parts, principal, org_id,
     return False
 
 
+def _proj_resource_item(plane, self, method, res_id, org_id, project_id, principal) -> bool:
+    actor, role = principal["actor"], principal["role"]
+    allowed_actions, tag_scope = principal.get("allowed_actions"), principal.get("tag_scope")
+    if method == "GET":
+        res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions)
+        return self._send(200, {"resource": res})
+    if method == "DELETE":
+        _get_project_resource(plane, res_id, org_id, project_id, actor, role, pass_allowed=False)
+        after, job = plane.delete_resource(res_id, actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions)
+        return self._send(202, {"resource": after, "operation": job})
+    return False
+
+
 def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor, role = principal["actor"], principal["role"]
@@ -337,14 +350,7 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
     if section == "resources" and len(parts) == 5:
         return _proj_resources_collection(plane, self, method, parsed, org_id, project_id, principal)
     if section == "resources" and len(parts) == 6:
-        res_id = parts[5]
-        if method == "GET":
-            res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions)
-            return self._send(200, {"resource": res})
-        if method == "DELETE":
-            _get_project_resource(plane, res_id, org_id, project_id, actor, role, pass_allowed=False)
-            after, job = plane.delete_resource(res_id, actor=actor, role=role, tag_scope=tag_scope, allowed_actions=allowed_actions)
-            return self._send(202, {"resource": after, "operation": job})
+        return _proj_resource_item(plane, self, method, parts[5], org_id, project_id, principal)
     if section == "resources" and len(parts) == 8 and parts[6] == "node-pools" and method == "DELETE":
         res_id, pool_name = parts[5], parts[7]
         _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Kubernetes cluster not in project")
