@@ -54,7 +54,7 @@ async function renderApprovals(container) {
     const items = appr.items || [];
     const apprCard = cardBox(cardHeader(`Dual-Approval Order Inbox (${items.length})`));
     if (!items.length) {
-      apprCard.appendChild(el("div", { class: "empty-state", text: "No pending or historical dual-approval requests." }));
+      apprCard.appendChild(emptyState("No pending or historical dual-approval requests."));
     } else {
       apprCard.appendChild(buildTable(["ID", "Kind", "Name", "Size", perMonthLabel(), "Requested By", "Status", "Decision"],
         items.map((a) => [
@@ -235,7 +235,7 @@ async function renderKeys(container) {
         try { await apiRequest("DELETE", `${scopeBase()}/keys/${encodeURIComponent(k.id)}`); toast(`Revoked ${k.name}`, "warn"); renderView(); }
         catch (e) { toast(e.message, "err"); }
       }, "btn btn-sm btn-danger") : "—",
-    ])) : el("div", { class: "empty-state", text: "No project API keys created yet." }));
+    ])) : emptyState("No project API keys created yet."));
   } else {
     slot.appendChild(renderActionableError(keysRes.reason));
   }
@@ -333,7 +333,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
     tblSlot.textContent = "";
     tblSlot.appendChild(visibleRows.length
       ? buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow))
-      : el("div", { class: "empty-state", text: mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events." }));
+      : emptyState(mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events."));
   }
   qIn.addEventListener("input", paintAudit);
   catSel.addEventListener("change", paintAudit);
@@ -450,7 +450,7 @@ function renderRecycleBin(container) {
   container.appendChild(pageHeader(t("navRecycle"), t("recycleDesc"), "resources", []));
   const card = cardBox();
   if (!state.deletedResources.length) {
-    card.appendChild(el("div", { class: "empty-state", text: "Recycle Bin is empty. Soft-deleted resources appear here for 7 days before permanent purge." }));
+    card.appendChild(emptyState("Recycle Bin is empty. Soft-deleted resources appear here for 7 days before permanent purge."));
   } else {
     card.appendChild(buildTable(["Name", "ID", "Kind", "Size", "Deleted At", "Purge After", "Action"],
       state.deletedResources.map((r) => [
@@ -687,7 +687,7 @@ async function openDocArticle(articleId, anchor = "") {
 function _renderDocsArticleReaderCard(art) {
   const readerCard = cardBox();
   if (!art) {
-    readerCard.appendChild(el("div", { class: "empty-state", text: "Select an article from the left to read." }));
+    readerCard.appendChild(emptyState("Select an article from the left to read."));
     return readerCard;
   }
   const headings = String(art.body || "").split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3).trim());
@@ -746,7 +746,7 @@ function _populateDocsList(listTitleEl, listBodyEl) {
   listTitleEl.textContent = `Articles (${state.docsArticles.length})`;
   listBodyEl.textContent = "";
   if (!state.docsArticles.length) {
-    listBodyEl.appendChild(el("div", { class: "empty-state", text: "No help articles match your filter." }));
+    listBodyEl.appendChild(emptyState("No help articles match your filter."));
     return;
   }
   state.docsArticles.forEach((a) => {

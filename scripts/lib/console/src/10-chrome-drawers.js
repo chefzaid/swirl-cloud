@@ -1458,14 +1458,14 @@ async function _renderResourceDrawerTab(body, res, tab) {
     body.textContent = "";
     body.appendChild(mine.length
       ? buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"], mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at]))
-      : el("div", { class: "empty-state", text: "No durable jobs recorded for this resource yet." }));
+      : emptyState("No durable jobs recorded for this resource yet."));
   } else if (tab === "audit") {
     const data = await apiGet(`${scopeBase()}/events?limit=100`);
     const mine = (data.items || []).filter((e) => e.resource_id === res.id);
     body.textContent = "";
     body.appendChild(mine.length
       ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason]))
-      : el("div", { class: "empty-state", text: "No audit events recorded for this resource." }));
+      : emptyState("No audit events recorded for this resource."));
   }
 }
 

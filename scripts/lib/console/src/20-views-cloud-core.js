@@ -381,7 +381,7 @@ function _renderOverviewResourceAndActivityRow(container) {
     const items = ev.items || [];
     actBody.appendChild(items.length
       ? buildTable(["Time", "Actor", "Action", "Result"], items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)]))
-      : el("div", { class: "empty-state", text: "No project events yet." }));
+      : emptyState("No project events yet."));
   }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
 }
 
@@ -1157,7 +1157,7 @@ async function renderPeerings(container) {
     const items = data.items || [];
     slot.textContent = "";
     if (!items.length) {
-      slot.appendChild(el("div", { class: "empty-state", text: "No VPC peerings in this project." }));
+      slot.appendChild(emptyState("No VPC peerings in this project."));
       return;
     }
     slot.appendChild(buildTable(["ID", "Direction", "Source VPC", "Target VPC", "Status", "Action"],

@@ -802,6 +802,10 @@ function filterPills(style = "", ...items) {
   return el("div", attrs, ...items);
 }
 
+function emptyState(text) {
+  return el("div", { class: "empty-state", text: String(text ?? "") });
+}
+
 function cardSub(text = "", style = "") {
   const attrs = { class: "card-sub", text: String(text ?? "") };
   if (style) attrs.style = style;
