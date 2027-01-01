@@ -186,8 +186,7 @@ def _parse_restore_args(argv):
     return args, namespace, name
 
 
-def main(argv=None):
-    args, namespace, name = _parse_restore_args(argv)
+def _resolve_claim_and_backups(namespace, name):
     claim = kubectl_json("get", "pvc", name, "-n", namespace, check=False)
     if not claim or not claim["spec"].get("volumeName"):
         raise SystemExit(f"No bound claim {namespace}/{name}.")
@@ -198,6 +197,12 @@ def main(argv=None):
     found = backups(volume)
     if not found:
         raise SystemExit(f"{namespace}/{name} has no completed backup (excluded volumes have none).")
+    return claim, volume, found
+
+
+def main(argv=None):
+    args, namespace, name = _parse_restore_args(argv)
+    claim, volume, found = _resolve_claim_and_backups(namespace, name)
     if args.list:
         for item in found:
             size = int(item["status"].get("size") or 0) / 2**30

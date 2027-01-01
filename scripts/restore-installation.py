@@ -51,12 +51,7 @@ def verify_archive_checksum(archive_path: Path) -> dict:
     return {"verified": True, "sidecar_present": True, "sha256": actual}
 
 
-def inspect_archive(archive_path: Path) -> dict:
-    """Inspect a Swirl Cloud recovery tar archive without extracting unsafe paths."""
-    if not archive_path.is_file():
-        raise ValueError(f"Archive not found: {archive_path}")
-    checksum = verify_archive_checksum(archive_path)
-
+def _read_safe_tar_members(archive_path: Path) -> list[str]:
     members: list[str] = []
     with tarfile.open(archive_path, "r:*") as tf:
         for m in tf.getmembers():
@@ -71,6 +66,15 @@ def inspect_archive(archive_path: Path) -> dict:
             if norm.startswith("-"):
                 raise ValueError(f"Refusing archive with option-like member path {m.name!r}")
             members.append(norm)
+    return members
+
+
+def inspect_archive(archive_path: Path) -> dict:
+    """Inspect a Swirl Cloud recovery tar archive without extracting unsafe paths."""
+    if not archive_path.is_file():
+        raise ValueError(f"Archive not found: {archive_path}")
+    checksum = verify_archive_checksum(archive_path)
+    members = _read_safe_tar_members(archive_path)
 
     def _find(suffix: str) -> str | None:
         return next((p for p in members if p == suffix or p.endswith("/" + suffix)), None)
@@ -78,11 +82,9 @@ def inspect_archive(archive_path: Path) -> dict:
     sqlite_db = _find("k3s-db/state.db")
     etcd_snaps = [p for p in members if "/k3s-db/swirl-cloud-" in ("/" + p)]
     if sqlite_db:
-        datastore = "sqlite"
-        k3s_db_member = sqlite_db
+        datastore, k3s_db_member = "sqlite", sqlite_db
     elif etcd_snaps:
-        datastore = "etcd"
-        k3s_db_member = etcd_snaps[0]
+        datastore, k3s_db_member = "etcd", etcd_snaps[0]
     else:
         raise ValueError("Archive missing required K3s datastore backup (k3s-db/state.db or etcd snapshot)")
 

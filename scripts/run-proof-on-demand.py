@@ -258,6 +258,19 @@ def _is_safe_bundle_filename(name):
     )
 
 
+def _run_ssh_verify(allowed_signers, identity: str, sig_path: Path, report_path: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", identity, "-n", SIGN_NAMESPACE, "-s", str(sig_path)],
+            input=report_path.read_bytes(), capture_output=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return "signature verification timed out after 30s"
+    if proc.returncode != 0:
+        return f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"
+    return None
+
+
 def _verify_proof_signature(root, root_resolved, manifest, report_path, allowed_signers):
     if not manifest.get("signed"):
         return "proof bundle is unsigned while allowed_signers was required"
@@ -278,25 +291,7 @@ def _verify_proof_signature(root, root_resolved, manifest, report_path, allowed_
     identity = signer_lines[0].split()[0] if signer_lines else ""
     if not identity or identity.startswith("-") or str(sig_path).startswith("-"):
         return "invalid allowed_signers identity or signature path"
-    try:
-        proc = subprocess.run(
-            [
-                "ssh-keygen", "-Y", "verify",
-                "-f", str(allowed_signers),
-                "-I", identity,
-                "-n", SIGN_NAMESPACE,
-                "-s", str(sig_path),
-            ],
-            input=report_path.read_bytes(),
-            capture_output=True,
-            check=False,
-            timeout=30,
-        )
-    except subprocess.TimeoutExpired:
-        return "signature verification timed out after 30s"
-    if proc.returncode != 0:
-        return f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"
-    return None
+    return _run_ssh_verify(allowed_signers, identity, sig_path, report_path)
 
 
 def _load_proof_manifest(root: Path) -> tuple[dict | None, str | None]:

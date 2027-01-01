@@ -153,6 +153,15 @@ def _execute_restore_steps(app: str, steps: list[dict]) -> None:
             raise RuntimeError(f"Step {step['phase']} ({step['target']}) failed: {res.stderr.strip()}{note}")
 
 
+def _build_target_restore_step(phase: str, base_cmd: list[str], target: str, from_time: str | None, in_place_flags: list[str]) -> dict:
+    cmd = [*base_cmd, target]
+    if from_time:
+        cmd.extend(["--from", from_time])
+    if in_place_flags:
+        cmd.extend(in_place_flags)
+    return {"phase": phase, "target": target, "command": cmd}
+
+
 def build_restore_plan(
     app: str,
     *,
@@ -169,20 +178,15 @@ def build_restore_plan(
         steps.extend(_gitops_sync_step("pause-gitops", a, '{"spec":{"syncPolicy":{"automated":null}}}') for a in argo_apps)
 
     for db in dbs:
-        cmd = ["sudo", str(ROOT / "scripts/restore-database.sh"), db]
-        if from_time:
-            cmd.extend(["--from", from_time])
-        if in_place:
-            cmd.extend(["--in-place", "--yes"])
-        steps.append({"phase": "restore-database", "target": db, "command": cmd})
-
+        steps.append(_build_target_restore_step(
+            "restore-database", ["sudo", str(ROOT / "scripts/restore-database.sh")], db, from_time,
+            ["--in-place", "--yes"] if in_place else [],
+        ))
     for pvc in valid_pvcs:
-        cmd = [sys.executable, str(ROOT / "scripts/restore-volume.py"), pvc]
-        if from_time:
-            cmd.extend(["--from", from_time])
-        if in_place:
-            cmd.extend(["--in-place", "--confirm", pvc])
-        steps.append({"phase": "restore-volume", "target": pvc, "command": cmd})
+        steps.append(_build_target_restore_step(
+            "restore-volume", [sys.executable, str(ROOT / "scripts/restore-volume.py")], pvc, from_time,
+            ["--in-place", "--confirm", pvc] if in_place else [],
+        ))
 
     if in_place and has_targets:
         steps.extend(
