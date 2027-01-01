@@ -54,27 +54,24 @@ function _bindPodLogsAutoTail(autoBtn, fetchLogs, intervalSec = 3) {
   return stopAutoTail;
 }
 
+function _filterPodLogLines(rawLogs, rawQuery) {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return rawLogs || "(no log output)";
+  const matched = rawLogs.split("\n").filter((l) => l.toLowerCase().includes(q));
+  return matched.length ? matched.join("\n") : `(0 lines matched "${rawQuery.trim()}")`;
+}
+
 function openLivePodLogsModal(pod) {
   const pre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
   let rawLogs = "";
   let stopAutoTail = () => {};
 
   const controls = _createPodLogsControls(pod, {
-    onFilter: () => paintFiltered(),
+    onFilter: () => { pre.textContent = _filterPodLogLines(rawLogs, filterIn.value); },
     onRefresh: () => fetchLogs(false),
     onPrevChange: () => { if (controls.prevCb.checked) stopAutoTail(); fetchLogs(false); },
   });
   const { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar } = controls;
-
-  function paintFiltered() {
-    const q = filterIn.value.trim().toLowerCase();
-    if (!q) {
-      pre.textContent = rawLogs || "(no log output)";
-      return;
-    }
-    const matched = rawLogs.split("\n").filter((l) => l.toLowerCase().includes(q));
-    pre.textContent = matched.length ? matched.join("\n") : `(0 lines matched "${filterIn.value.trim()}")`;
-  }
 
   async function fetchLogs(silent = false) {
     if (!silent) pre.textContent = t("loading");
@@ -84,7 +81,7 @@ function openLivePodLogsModal(pod) {
       if (prevCb.checked) qs.set("previous", "true");
       const r = await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`);
       rawLogs = r.logs || "";
-      paintFiltered();
+      pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
       if (silent) pre.scrollTop = pre.scrollHeight;
     } catch (e) {
       if (!silent) pre.textContent = `Error loading live logs: ${e.message}`;
@@ -386,6 +383,24 @@ function _renderIamPrivNoMfaAlert(slot, privNoMfa, onReload) {
   ));
 }
 
+function _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam) {
+  const users = uRes.users || [];
+  const enabledCount = users.filter((u) => u.enabled).length;
+  const totpCount = users.filter((u) => u.totp).length;
+  const mfaPct = users.length ? Math.round((totpCount / users.length) * 100) : 100;
+  const privNoMfa = users.filter((u) => u.enabled && !u.totp && (u.groups || []).some((g) => /admin|ops|owner/i.test(g.name || "")));
+
+  slot.textContent = "";
+  slot.appendChild(kpiRow(kpiCard("Realm", uRes.realm || "—", "Keycloak OIDC"),
+    kpiCard("Users", String(users.length), `${enabledCount} enabled`),
+    kpiCard("MFA / TOTP Coverage", `${totpCount}/${users.length} (${mfaPct}%)`, privNoMfa.length ? `${privNoMfa.length} privileged lacking TOTP` : "All privileged accounts protected"),
+    kpiCard("Groups", String(cachedGroups.length), "Service & role access"),
+  ));
+  _renderIamPrivNoMfaAlert(slot, privNoMfa, loadIam);
+  _renderIamUsersCard(slot, users, cachedGroups, searchIn, loadIam);
+  _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, loadIam);
+}
+
 async function renderLiveIam(container) {
   const isLiveKc = Boolean(state.me && state.me.live_keycloak);
   const searchIn = searchInput("Search username, email, or name…", "max-width:260px");
@@ -411,22 +426,8 @@ async function renderLiveIam(container) {
         apiGet("/v1/live/iam/groups"),
         apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
       ]);
-      const users = uRes.users || [];
       cachedGroups = gRes.groups || [];
-      const enabledCount = users.filter((u) => u.enabled).length;
-      const totpCount = users.filter((u) => u.totp).length;
-      const mfaPct = users.length ? Math.round((totpCount / users.length) * 100) : 100;
-      const privNoMfa = users.filter((u) => u.enabled && !u.totp && (u.groups || []).some((g) => /admin|ops|owner/i.test(g.name || "")));
-
-      slot.textContent = "";
-      slot.appendChild(kpiRow(kpiCard("Realm", uRes.realm || "—", "Keycloak OIDC"),
-        kpiCard("Users", String(users.length), `${enabledCount} enabled`),
-        kpiCard("MFA / TOTP Coverage", `${totpCount}/${users.length} (${mfaPct}%)`, privNoMfa.length ? `${privNoMfa.length} privileged lacking TOTP` : "All privileged accounts protected"),
-        kpiCard("Groups", String(cachedGroups.length), "Service & role access"),
-      ));
-      _renderIamPrivNoMfaAlert(slot, privNoMfa, loadIam);
-      _renderIamUsersCard(slot, users, cachedGroups, searchIn, loadIam);
-      _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, loadIam);
+      _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
   loadIam();

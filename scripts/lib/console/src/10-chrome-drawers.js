@@ -1416,23 +1416,27 @@ function _renderResourceDrawerOverview(body, res) {
   ));
 }
 
+async function _renderResourceDrawerMetrics(body, base) {
+  const m = await apiGet(`${base}/metrics`);
+  body.textContent = "";
+  const mv = m.metrics || {};
+  const metricCard = (label, value) => el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: label }), el("div", { class: "kpi-value", style: "font-size:16px", text: value }));
+  body.appendChild(kpiGrid(
+    metricCard("CPU (5m avg)", mv.cpuCores != null ? `${mv.cpuCores} cores` : "—"),
+    metricCard("Memory Working Set", mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—"),
+    metricCard("Container Restarts", mv.restarts != null ? String(mv.restarts) : "0"),
+  ));
+  body.appendChild(cardBox(
+    miniHeader("", cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`), cellPill(m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline", m.prometheusAvailable ? "ok" : "warn")),
+    renderCodeBox(JSON.stringify(m, null, 2), "json"),
+  ));
+}
+
 async function _renderResourceDrawerTab(body, res, tab) {
   if (tab === "overview") { _renderResourceDrawerOverview(body, res); return; }
   const base = `${scopeBase()}/resources/${encodeURIComponent(res.id)}`;
   if (tab === "metrics") {
-    const m = await apiGet(`${base}/metrics`);
-    body.textContent = "";
-    const mv = m.metrics || {};
-    const metricCard = (label, value) => el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: label }), el("div", { class: "kpi-value", style: "font-size:16px", text: value }));
-    body.appendChild(kpiGrid(
-      metricCard("CPU (5m avg)", mv.cpuCores != null ? `${mv.cpuCores} cores` : "—"),
-      metricCard("Memory Working Set", mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—"),
-      metricCard("Container Restarts", mv.restarts != null ? String(mv.restarts) : "0"),
-    ));
-    body.appendChild(cardBox(
-      miniHeader("", cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`), cellPill(m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline", m.prometheusAvailable ? "ok" : "warn")),
-      renderCodeBox(JSON.stringify(m, null, 2), "json"),
-    ));
+    await _renderResourceDrawerMetrics(body, base);
   } else if (tab === "yaml") {
     const doc = await apiGet(`${base}/manifests`);
     body.textContent = "";

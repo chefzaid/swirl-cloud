@@ -1597,6 +1597,23 @@ async function openLiveAppTimelineModal(appName) {
   }
 }
 
+function _renderArgocdResourceSummary(holder, d, sm, conditions) {
+  holder.appendChild(kpiGridStyled("margin-bottom:10px",
+    kpiCard("Sync / Health", `${d.syncStatus} / ${d.healthStatus}`, `${d.targetRevision || "HEAD"} @ ${d.revision || "?"}`),
+    kpiCard("Managed Resources", `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} Synced`, `${sm.resourcesOutOfSync || 0} OutOfSync · ${sm.resourcesUnhealthy || 0} Unhealthy`),
+    kpiCard("Operation Phase", d.operationPhase || "—", formatDate(d.finishedAt)),
+  ));
+  if (d.operationMessage) {
+    holder.appendChild(callout(d.operationMessage, "info", "margin-bottom:10px"));
+  }
+  if (conditions.length) {
+    holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px" },
+      cellStrong(`Active Conditions (${conditions.length}): `),
+      conditions.map((c) => `${c.type}: ${c.message}`).join(" · "),
+    ));
+  }
+}
+
 function _renderArgocdResourceTreeBody(holder, appName, d) {
   const sm = d.summary || {};
   const resources = d.resources || [];
@@ -1621,20 +1638,7 @@ function _renderArgocdResourceTreeBody(holder, appName, d) {
   onlyIssues.addEventListener("change", paintRes);
   qIn.addEventListener("input", paintRes);
   paintRes();
-  holder.appendChild(kpiGridStyled("margin-bottom:10px",
-    kpiCard("Sync / Health", `${d.syncStatus} / ${d.healthStatus}`, `${d.targetRevision || "HEAD"} @ ${d.revision || "?"}`),
-    kpiCard("Managed Resources", `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} Synced`, `${sm.resourcesOutOfSync || 0} OutOfSync · ${sm.resourcesUnhealthy || 0} Unhealthy`),
-    kpiCard("Operation Phase", d.operationPhase || "—", formatDate(d.finishedAt)),
-  ));
-  if (d.operationMessage) {
-    holder.appendChild(callout(d.operationMessage, "info", "margin-bottom:10px"));
-  }
-  if (conditions.length) {
-    holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px" },
-      cellStrong(`Active Conditions (${conditions.length}): `),
-      conditions.map((c) => `${c.type}: ${c.message}`).join(" · "),
-    ));
-  }
+  _renderArgocdResourceSummary(holder, d, sm, conditions);
   holder.appendChild(actionRow("margin-bottom:8px",
     qIn,
     el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, onlyIssues, "OutOfSync / Unhealthy only"),
