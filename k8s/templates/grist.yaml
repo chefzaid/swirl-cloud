@@ -109,18 +109,7 @@ spec:
           requests:
             storage: {{ .Values.grist.storageSize | default "5Gi" }}
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: grist
-  namespace: corp
-  labels:
-    app: grist
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" $host "tlsSecret" $tlsSecret "service" "grist" "port" 8484) | nindent 2 }}
+{{ include "swirl-cloud.traefik-ingress" (dict "name" "grist" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8484) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

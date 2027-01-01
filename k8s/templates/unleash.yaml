@@ -95,18 +95,7 @@ spec:
           emptyDir:
             sizeLimit: 64Mi
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: unleash
-  namespace: infra
-  labels:
-    app: unleash
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" $host "tlsSecret" $tlsSecret "service" "unleash" "port" 4242) | nindent 2 }}
+{{ include "swirl-cloud.traefik-ingress" (dict "name" "unleash" "namespace" "infra" "host" $host "tlsSecret" $tlsSecret "port" 4242) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

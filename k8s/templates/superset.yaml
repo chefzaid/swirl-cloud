@@ -137,18 +137,7 @@ spec:
           emptyDir:
             sizeLimit: 256Mi
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: superset
-  namespace: corp
-  labels:
-    app: superset
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" $host "tlsSecret" $tlsSecret "service" "superset" "port" 8088) | nindent 2 }}
+{{ include "swirl-cloud.traefik-ingress" (dict "name" "superset" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8088) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

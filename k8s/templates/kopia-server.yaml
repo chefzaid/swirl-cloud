@@ -135,18 +135,7 @@ spec:
           requests:
             storage: {{ .Values.staffBackup.storageSize | default "5Gi" }}
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: kopia-server
-  namespace: infra
-  labels:
-    app: kopia-server
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" $host "tlsSecret" $tlsSecret "service" "kopia-server" "port" 51515) | nindent 2 }}
+{{ include "swirl-cloud.traefik-ingress" (dict "name" "kopia-server" "namespace" "infra" "host" $host "tlsSecret" $tlsSecret "port" 51515) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -98,6 +98,34 @@ rules:
                 number: {{ .port }}
 {{- end -}}
 
+{{- /* Complete single-host Traefik Ingress resource (websecure + TLS + Prefix "/").
+Pass `(dict "name" "app" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8080)`
+with optional `app` (defaults to `name`), `service` (defaults to `app`),
+`middlewares` (Traefik middleware list), and `disableProbes` (true for S3 API ingresses). */ -}}
+{{- define "swirl-cloud.traefik-ingress" -}}
+{{- $app := .app | default .name -}}
+{{- $service := .service | default $app -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .name }}
+  namespace: {{ .namespace }}
+  labels:
+    app: {{ $app }}
+  annotations:
+{{- if .disableProbes }}
+    swirl-cloud.io/availability-probe: "false"
+    swirl-cloud.io/page-probe: "off"
+{{- end }}
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+{{- if .middlewares }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ .middlewares }}
+{{- end }}
+spec:
+{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" .host "tlsSecret" .tlsSecret "service" $service "port" .port) | nindent 2 }}
+{{- end -}}
+
 {{- /* Standard cross-namespace Traefik NetworkPolicy ingress rule for a single TCP port.
 Pass the numeric target port (e.g. `8080`). */ -}}
 {{- define "swirl-cloud.traefik-ingress-rule" -}}

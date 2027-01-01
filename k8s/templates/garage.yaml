@@ -163,20 +163,7 @@ spec:
           requests:
             storage: {{ .Values.objectStorage.garage.dataStorageSize | default "20Gi" }}
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: garage-s3
-  namespace: infra
-  labels:
-    app: garage
-  annotations:
-    swirl-cloud.io/availability-probe: "false"
-    swirl-cloud.io/page-probe: "off"
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" $host "tlsSecret" $tlsSecret "service" "garage" "port" 3900) | nindent 2 }}
+{{ include "swirl-cloud.traefik-ingress" (dict "name" "garage-s3" "namespace" "infra" "app" "garage" "host" $host "tlsSecret" $tlsSecret "port" 3900 "disableProbes" true) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

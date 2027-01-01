@@ -131,18 +131,7 @@ spec:
           requests:
             storage: {{ .Values.paperless.storageSize | default "20Gi" }}
 ---
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: paperless-ngx
-  namespace: corp
-  labels:
-    app: paperless-ngx
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-{{- include "swirl-cloud.traefik-ingress-spec" (dict "host" $host "tlsSecret" $tlsSecret "service" "paperless-ngx" "port" 8000) | nindent 2 }}
+{{ include "swirl-cloud.traefik-ingress" (dict "name" "paperless-ngx" "namespace" "corp" "host" $host "tlsSecret" $tlsSecret "port" 8000) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
