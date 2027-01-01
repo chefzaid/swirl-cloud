@@ -35,21 +35,7 @@ spec:
         key: corp/open-webui
         property: ai_gateway_key
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: open-webui
-  namespace: corp
-  labels:
-    app: open-webui
-spec:
-  type: ClusterIP
-  selector:
-    app: open-webui
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "open-webui" "namespace" "corp" "port" 8080) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

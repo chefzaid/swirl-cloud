@@ -37,21 +37,7 @@ spec:
         key: corp/nextcloud
         property: admin_password
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: nextcloud
-  namespace: corp
-  labels:
-    app: nextcloud
-spec:
-  type: ClusterIP
-  selector:
-    app: nextcloud
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "nextcloud" "namespace" "corp" "port" 8080) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

@@ -50,21 +50,7 @@ spec:
         key: corp/documenso
         property: signing_passphrase
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: documenso
-  namespace: corp
-  labels:
-    app: documenso
-spec:
-  type: ClusterIP
-  selector:
-    app: documenso
-  ports:
-    - name: http
-      port: 3000
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "documenso" "namespace" "corp" "port" 3000) }}
 ---
 apiVersion: apps/v1
 kind: Deployment

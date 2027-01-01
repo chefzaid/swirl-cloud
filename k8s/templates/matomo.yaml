@@ -46,21 +46,7 @@ data:
     delete_reports_enable = 1
     delete_reports_older_than = 25
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: matomo
-  namespace: corp
-  labels:
-    app: matomo
-spec:
-  type: ClusterIP
-  selector:
-    app: matomo
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "matomo" "namespace" "corp" "port" 8080) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

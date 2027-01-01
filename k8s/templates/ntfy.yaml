@@ -6,21 +6,7 @@
 # Opt-in self-hosted ntfy (Apache-2.0) sovereign mobile push service (ADR 0079, TODO §45).
 # Enforces deny-all topic ACLs, disabled open signups, zero external Firebase/APNs
 # payload forwarding, PSS-restricted hardening, and zero external egress.
-apiVersion: v1
-kind: Service
-metadata:
-  name: ntfy
-  namespace: infra
-  labels:
-    app: ntfy
-spec:
-  type: ClusterIP
-  selector:
-    app: ntfy
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "ntfy" "namespace" "infra" "port" 8080) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

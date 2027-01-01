@@ -16,21 +16,7 @@ spec:
         key: infra/mariadb
         property: root_password
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: mariadb
-  namespace: infra
-  labels:
-    app: mariadb
-spec:
-  type: ClusterIP
-  selector:
-    app: mariadb
-  ports:
-    - name: mysql
-      port: 3306
-      targetPort: mysql
+{{ include "swirl-cloud.clusterip-service" (dict "name" "mariadb" "namespace" "infra" "port" 3306 "portName" "mysql") }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

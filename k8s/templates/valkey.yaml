@@ -19,21 +19,7 @@ spec:
         key: infra/valkey
         property: password
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: valkey
-  namespace: infra
-  labels:
-    app: valkey
-spec:
-  type: ClusterIP
-  selector:
-    app: valkey
-  ports:
-    - name: redis
-      port: 6379
-      targetPort: redis
+{{ include "swirl-cloud.clusterip-service" (dict "name" "valkey" "namespace" "infra" "port" 6379 "portName" "redis") }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

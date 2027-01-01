@@ -40,21 +40,7 @@ data:
     max_queued_messages 10000
     log_dest stdout
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: mosquitto
-  namespace: infra
-  labels:
-    app: mosquitto
-spec:
-  type: ClusterIP
-  selector:
-    app: mosquitto
-  ports:
-    - name: mqtt
-      port: 1883
-      targetPort: mqtt
+{{ include "swirl-cloud.clusterip-service" (dict "name" "mosquitto" "namespace" "infra" "port" 1883 "portName" "mqtt") }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

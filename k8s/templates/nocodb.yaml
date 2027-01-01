@@ -25,21 +25,7 @@ spec:
         key: corp/nocodb
         property: jwt_secret
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: nocodb
-  namespace: corp
-  labels:
-    app: nocodb
-spec:
-  type: ClusterIP
-  selector:
-    app: nocodb
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "nocodb" "namespace" "corp" "port" 8080) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

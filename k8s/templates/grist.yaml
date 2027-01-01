@@ -26,21 +26,7 @@ spec:
         key: corp/grist
         property: oidc_client_secret
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: grist
-  namespace: corp
-  labels:
-    app: grist
-spec:
-  type: ClusterIP
-  selector:
-    app: grist
-  ports:
-    - name: http
-      port: 8484
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "grist" "namespace" "corp" "port" 8484) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

@@ -29,21 +29,7 @@ spec:
         key: infra/unleash
         property: client_api_tokens
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: unleash
-  namespace: infra
-  labels:
-    app: unleash
-spec:
-  type: ClusterIP
-  selector:
-    app: unleash
-  ports:
-    - name: http
-      port: 4242
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "unleash" "namespace" "infra" "port" 4242) }}
 ---
 apiVersion: apps/v1
 kind: Deployment

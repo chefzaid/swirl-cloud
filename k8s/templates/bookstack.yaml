@@ -30,21 +30,7 @@ spec:
         key: corp/bookstack
         property: oidc_client_secret
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: bookstack
-  namespace: corp
-  labels:
-    app: bookstack
-spec:
-  type: ClusterIP
-  selector:
-    app: bookstack
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "bookstack" "namespace" "corp" "port" 8080) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

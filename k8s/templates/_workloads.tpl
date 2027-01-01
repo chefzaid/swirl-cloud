@@ -112,3 +112,26 @@ Pass the numeric target port (e.g. `8080`). */ -}}
     - protocol: TCP
       port: {{ . }}
 {{- end -}}
+
+{{- /* Standard single-port ClusterIP Service (`app: <name>` label & selector).
+Pass `(dict "name" "svc" "namespace" "corp" "port" 8080)` with optional `portName` (default "http")
+and `targetPort` (defaults to `portName`). */ -}}
+{{- define "swirl-cloud.clusterip-service" -}}
+{{- $portName := .portName | default "http" -}}
+{{- $targetPort := .targetPort | default $portName -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+  namespace: {{ .namespace }}
+  labels:
+    app: {{ .name }}
+spec:
+  type: ClusterIP
+  selector:
+    app: {{ .name }}
+  ports:
+    - name: {{ $portName }}
+      port: {{ .port }}
+      targetPort: {{ $targetPort }}
+{{- end -}}

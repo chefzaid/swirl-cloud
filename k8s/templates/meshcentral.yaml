@@ -70,21 +70,7 @@ data:
       }
     }
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: meshcentral
-  namespace: corp
-  labels:
-    app: meshcentral
-spec:
-  type: ClusterIP
-  selector:
-    app: meshcentral
-  ports:
-    - name: http
-      port: 4430
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "meshcentral" "namespace" "corp" "port" 4430) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

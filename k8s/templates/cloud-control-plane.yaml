@@ -782,21 +782,7 @@ spec:
           emptyDir:
             sizeLimit: 64Mi
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: cloud-control-plane
-  namespace: infra
-  labels:
-    app: cloud-control-plane
-spec:
-  type: ClusterIP
-  selector:
-    app: cloud-control-plane
-  ports:
-    - name: http
-      port: 8090
-      targetPort: 8090
+{{ include "swirl-cloud.clusterip-service" (dict "name" "cloud-control-plane" "namespace" "infra" "port" 8090 "targetPort" 8090) }}
 ---
 # Access-group ForwardAuth middleware (ADR 0031): only members of
 # access-cloud-console or platform-admins reach /console and /v1 on the portal host.

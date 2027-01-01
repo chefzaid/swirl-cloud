@@ -2,21 +2,7 @@
 # Opt-in LibreTranslate (AGPL-3.0) offline private translation engine (TODO §45).
 # Runs PSS-restricted in corp with zero external egress so confidential corporate
 # text translated from Odoo or BookStack never leaves the cluster.
-apiVersion: v1
-kind: Service
-metadata:
-  name: libretranslate
-  namespace: corp
-  labels:
-    app: libretranslate
-spec:
-  type: ClusterIP
-  selector:
-    app: libretranslate
-  ports:
-    - name: http
-      port: 5000
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "libretranslate" "namespace" "corp" "port" 5000) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

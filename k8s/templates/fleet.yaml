@@ -33,21 +33,7 @@ spec:
         key: infra/fleet
         property: server_private_key
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: fleet
-  namespace: infra
-  labels:
-    app: fleet
-spec:
-  type: ClusterIP
-  selector:
-    app: fleet
-  ports:
-    - name: http
-      port: 8080
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "fleet" "namespace" "infra" "port" 8080) }}
 ---
 apiVersion: apps/v1
 kind: Deployment

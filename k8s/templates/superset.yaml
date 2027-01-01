@@ -72,21 +72,7 @@ data:
         }
     ]
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: superset
-  namespace: corp
-  labels:
-    app: superset
-spec:
-  type: ClusterIP
-  selector:
-    app: superset
-  ports:
-    - name: http
-      port: 8088
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "superset" "namespace" "corp" "port" 8088) }}
 ---
 apiVersion: apps/v1
 kind: Deployment

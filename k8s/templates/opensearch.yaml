@@ -17,21 +17,7 @@ spec:
         key: infra/opensearch
         property: admin_password
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: opensearch
-  namespace: infra
-  labels:
-    app: opensearch
-spec:
-  type: ClusterIP
-  selector:
-    app: opensearch
-  ports:
-    - name: http
-      port: 9200
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "opensearch" "namespace" "infra" "port" 9200) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet

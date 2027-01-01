@@ -29,21 +29,7 @@ spec:
         key: corp/paperless
         property: redis_url
 ---
-apiVersion: v1
-kind: Service
-metadata:
-  name: paperless-ngx
-  namespace: corp
-  labels:
-    app: paperless-ngx
-spec:
-  type: ClusterIP
-  selector:
-    app: paperless-ngx
-  ports:
-    - name: http
-      port: 8000
-      targetPort: http
+{{ include "swirl-cloud.clusterip-service" (dict "name" "paperless-ngx" "namespace" "corp" "port" 8000) }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
