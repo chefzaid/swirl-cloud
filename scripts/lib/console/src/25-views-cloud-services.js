@@ -1524,6 +1524,25 @@ function _complianceStatusPill(val) {
   return cellPill("Not Measured", "muted");
 }
 
+function _renderComplianceDutiesCard(slot, posture) {
+  if (!posture || !posture.available || !(posture.duties || []).length) return;
+  const ds = posture.duties;
+  const okCnt = ds.filter((d) => d.status === "ok").length;
+  const dutyBadge = (st) => (st === "ok" ? cellPill("On Track", "ok") : (st === "overdue" ? cellPill("Overdue", "err") : cellPill("Awaiting First Record", "warn")));
+  slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
+    el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
+      divBox(el("h3", { class: "card-title", text: `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)` }),
+        cardSub("Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics."),
+      ),
+      cellPill("Expand 14 Duties"),
+    ),
+    buildTable(["Duty", "Cadence", "Last Completed", "Status"], ds.map((d) => [
+      cellMono(d.duty, true), d.periodDays ? `Every ${d.periodDays}d` : "—",
+      d.lastDoneIso ? formatDate(d.lastDoneIso) : "Not recorded yet", dutyBadge(d.status),
+    ])),
+  ));
+}
+
 function _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture) {
   if (liveOk && Object.keys(liveChks).length) {
     const chkEntries = Object.entries(liveChks).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
@@ -1548,23 +1567,7 @@ function _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture) {
       ])),
     ));
   }
-  if (posture && posture.available && (posture.duties || []).length) {
-    const ds = posture.duties;
-    const okCnt = ds.filter((d) => d.status === "ok").length;
-    const dutyBadge = (st) => (st === "ok" ? cellPill("On Track", "ok") : (st === "overdue" ? cellPill("Overdue", "err") : cellPill("Awaiting First Record", "warn")));
-    slot.appendChild(el("details", { class: "card", style: "margin-bottom:14px" },
-      el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
-        divBox(el("h3", { class: "card-title", text: `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)` }),
-          cardSub("Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics."),
-        ),
-        cellPill("Expand 14 Duties"),
-      ),
-      buildTable(["Duty", "Cadence", "Last Completed", "Status"], ds.map((d) => [
-        cellMono(d.duty, true), d.periodDays ? `Every ${d.periodDays}d` : "—",
-        d.lastDoneIso ? formatDate(d.lastDoneIso) : "Not recorded yet", dutyBadge(d.status),
-      ])),
-    ));
-  }
+  _renderComplianceDutiesCard(slot, posture);
 }
 
 function _openComplianceControlModal(c, liveOk, liveChks) {

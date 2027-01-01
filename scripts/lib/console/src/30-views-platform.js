@@ -1197,6 +1197,24 @@ function _buildHierarchicalConfigTable(cfg, onChanged) {
   ]));
 }
 
+function _buildHierarchicalDotenvDetails(cErr, scopeSel, envIn, appIn, envVal, onChanged) {
+  const dotenvIn = textArea("LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example", { rows: "3" });
+  return el("details", { style: "margin-bottom:12px" },
+    el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk import .env snippet into selected scope" }),
+    divStyled("margin-top:8px", dotenvIn, el("button", {
+      class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Import .env Lines",
+      onclick: async () => {
+        cErr.textContent = "";
+        try {
+          const res = await apiRequest("POST", `${scopeBase()}/config`, { dotenv_text: dotenvIn.value, scope: scopeSel.value, env: envIn.value.trim() || envVal, app: appIn.value.trim() });
+          toast(`Imported ${res.count} entries`, "ok");
+          onChanged();
+        } catch (e) { cErr.appendChild(renderActionableError(e)); }
+      },
+    })),
+  );
+}
+
 function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, onChanged) {
   const cErr = divBox();
   const scopeSel = selBox(optEl("project", "project (all envs)"), el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }), optEl("application", "application (overrides env)"));
@@ -1205,7 +1223,6 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
   const keyIn = textInput("UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)");
   const valIn = textInput("Value (auto-masked if secret)");
   const secCb = checkInput();
-  const dotenvIn = textArea("LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example", { rows: "3" });
   slot.appendChild(cardBox(
     cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
     cErr,
@@ -1222,20 +1239,7 @@ function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, 
         } catch (e) { cErr.appendChild(renderActionableError(e)); }
       }, "btn btn-primary btn-sm"),
     ),
-    el("details", { style: "margin-bottom:12px" },
-      el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Bulk import .env snippet into selected scope" }),
-      divStyled("margin-top:8px", dotenvIn, el("button", {
-        class: "btn btn-sm", style: "margin-top:6px", type: "button", text: "Import .env Lines",
-        onclick: async () => {
-          cErr.textContent = "";
-          try {
-            const res = await apiRequest("POST", `${scopeBase()}/config`, { dotenv_text: dotenvIn.value, scope: scopeSel.value, env: envIn.value.trim() || envVal, app: appIn.value.trim() });
-            toast(`Imported ${res.count} entries`, "ok");
-            onChanged();
-          } catch (e) { cErr.appendChild(renderActionableError(e)); }
-        },
-      })),
-    ),
+    _buildHierarchicalDotenvDetails(cErr, scopeSel, envIn, appIn, envVal, onChanged),
     _buildHierarchicalConfigTable(cfg, onChanged),
   ));
 }

@@ -553,6 +553,19 @@ function _paintWorkloadsInventoryTables(inv, filters, slots) {
   podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Live CPU / RAM", "Logs / Exec"], fPods.map(_buildLivePodRow)));
 }
 
+function _buildWorkloadsAuditButtons(nsSel, qIn) {
+  return pageActions(
+    btnSm("24h Crash Rate", _openWorkloadsCrashRateModal),
+    btnSm("CPU Limit Risk", _openWorkloadsCpuLimitsModal),
+    btnSm("Memory Leak Radar", _openWorkloadsMemoryLeaksModal),
+    btnSm("Cold-Start Boot Times", _openWorkloadsBootTimesModal),
+    btnSm("Limits & OOM-Bomb Audit", _openWorkloadsLimitsAuditModal),
+    btnSm("Rollout Health", _openWorkloadsRolloutsAuditModal),
+    btnSm("Probe & Zero-Downtime Audit", _openWorkloadsProbesAuditModal),
+    nsSel, qIn,
+  );
+}
+
 function _renderWorkloadsInventoryCards(slot, workloads) {
   const deps = workloads.deployments || [];
   const stss = workloads.statefulSets || [];
@@ -577,16 +590,7 @@ function _renderWorkloadsInventoryCards(slot, workloads) {
   podSortSel.addEventListener("change", paintWorkloads);
   paintWorkloads();
 
-  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Deployments (${deps.length})`, "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected.", pageActions(
-    btnSm("24h Crash Rate", _openWorkloadsCrashRateModal),
-    btnSm("CPU Limit Risk", _openWorkloadsCpuLimitsModal),
-    btnSm("Memory Leak Radar", _openWorkloadsMemoryLeaksModal),
-    btnSm("Cold-Start Boot Times", _openWorkloadsBootTimesModal),
-    btnSm("Limits & OOM-Bomb Audit", _openWorkloadsLimitsAuditModal),
-    btnSm("Rollout Health", _openWorkloadsRolloutsAuditModal),
-    btnSm("Probe & Zero-Downtime Audit", _openWorkloadsProbesAuditModal),
-    nsSel, qIn,
-  )), depSlot));
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Deployments (${deps.length})`, "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected.", _buildWorkloadsAuditButtons(nsSel, qIn)), depSlot));
   slot.appendChild(cardBox(cardHeader(`Live StatefulSets & DaemonSets (${stss.length} StatefulSets · ${dss.length} DaemonSets)`), stsSlot));
   _appendWorkloadsHotspotsCard(slot);
 
@@ -1744,23 +1748,25 @@ function _renderTsdbCardinalityModal(cSlot, res) {
   }
 }
 
+function _renderPromScrapeJobsModal(jSlot, res) {
+  const sm = res.summary || {};
+  jSlot.appendChild(kpiRow(
+    kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
+    kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
+  ));
+  jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], (res.jobs || []).map((j) => [
+    cellMonoMd(j.job, true), `${j.targetsUp} / ${j.targetsTotal}`, cellMono(Number(j.samplesScraped || 0).toLocaleString()),
+    `${j.avgScrapeMs} ms`, cellPill(j.status, j.status === "healthy" ? "ok" : "err"),
+  ])));
+}
+
 function _buildPrometheusDiagnosticsButtons() {
   return [
     btnSm("Scrape Job Samples", () => openAsyncAuditModal(
       "Live Prometheus Scrape Job Samples & Health Breakdown",
       "Profiling Prometheus scrape jobs by samples scraped and duration…",
       "/v1/live/prometheus/jobs",
-      (jSlot, res) => {
-        const sm = res.summary || {};
-        jSlot.appendChild(kpiRow(
-          kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
-          kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
-        ));
-        jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], (res.jobs || []).map((j) => [
-          cellMonoMd(j.job, true), `${j.targetsUp} / ${j.targetsTotal}`, cellMono(Number(j.samplesScraped || 0).toLocaleString()),
-          `${j.avgScrapeMs} ms`, cellPill(j.status, j.status === "healthy" ? "ok" : "err"),
-        ])));
-      },
+      _renderPromScrapeJobsModal,
     )),
     btnSm("Rule Group Latency", () => openAsyncAuditModal(
       "Live Prometheus Rule Group Evaluation Latency",
