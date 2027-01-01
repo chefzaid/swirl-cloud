@@ -231,19 +231,7 @@ function _renderHostCvesDetailsCard(hostV) {
   );
 }
 
-async function renderLiveTabCves(slot, ctx) {
-  const [vul, hard, hygRes, imgRes] = await Promise.all([
-    apiGetLive("/v1/live/security/vulnerabilities", { summary: {}, workloads: [], hostVulnerabilities: [] }),
-    apiGetLive("/v1/live/security/hardening", { summary: {}, workloads: [] }),
-    apiGetLive("/v1/live/workloads/hygiene", { summary: {}, workloads: [] }),
-    apiGetLive("/v1/live/images", { summary: {}, images: [] }),
-  ]);
-  if (!vul.available) {
-    slot.appendChild(cardBox(callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`)));
-    return;
-  }
-  const sm = vul.summary || {};
-  const wks = vul.workloads || [];
+function _buildCvesWorkloadTable(wks) {
   const vSearch = el("input", { type: "search", placeholder: "Filter namespace, workload, image…", style: "max-width:250px" });
   const wSlot = el("div");
   function paintWks() {
@@ -259,6 +247,23 @@ async function renderLiveTabCves(slot, ctx) {
   }
   vSearch.addEventListener("input", paintWks);
   paintWks();
+  return { vSearch, wSlot };
+}
+
+async function renderLiveTabCves(slot, ctx) {
+  const [vul, hard, hygRes, imgRes] = await Promise.all([
+    apiGetLive("/v1/live/security/vulnerabilities", { summary: {}, workloads: [], hostVulnerabilities: [] }),
+    apiGetLive("/v1/live/security/hardening", { summary: {}, workloads: [] }),
+    apiGetLive("/v1/live/workloads/hygiene", { summary: {}, workloads: [] }),
+    apiGetLive("/v1/live/images", { summary: {}, images: [] }),
+  ]);
+  if (!vul.available) {
+    slot.appendChild(cardBox(callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`)));
+    return;
+  }
+  const sm = vul.summary || {};
+  const wks = vul.workloads || [];
+  const { vSearch, wSlot } = _buildCvesWorkloadTable(wks);
 
   slot.appendChild(kpiRow(kpiCard("Image Critical CVEs", String(sm.imageCritical || 0), `${sm.imageHigh || 0} High across ${sm.workloadsWithFindings || 0} workloads`),
     kpiCard("Host Critical CVEs", String(sm.hostCritical || 0), `${sm.hostHigh || 0} High (${sm.hostTotal || 0} total host findings)`),
@@ -1122,49 +1127,48 @@ async function _openPvcRestoreSandboxModal(p) {
   } catch (e) { toast(e.message, "err"); }
 }
 
+function _buildBackupPvcActions(p) {
+  const btns = pageActions();
+  if (p.storageClass === "longhorn" && !p.isRestoreSandbox) {
+    btns.appendChild(btnSm("Snapshot Now", async () => {
+      try {
+        const r = await apiRequest("POST", "/live/backups/snapshot", { namespace: p.namespace, pvc: p.name, snapshot_class: "longhorn-snapshot" });
+        toast(`Created live CSI VolumeSnapshot ${r.namespace}/${r.name}`, "ok");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"));
+  }
+  if (p.canRestoreSandbox && !p.isRestoreSandbox) {
+    btns.appendChild(btnSm("Restore to Sandbox", () => _openPvcRestoreSandboxModal(p)));
+  }
+  if (p.isRestoreSandbox) {
+    btns.appendChild(btn("Delete Sandbox PVC", async () => {
+      try {
+        await apiRequest("DELETE", `/live/backups/sandbox/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
+        toast(`Deleted restore sandbox PVC ${p.namespace}/${p.name}`, "warn");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"));
+  }
+  if (!btns.children.length) btns.appendChild(cellPill("Non-Longhorn", "muted"));
+  return btns;
+}
+
 function _renderBackupsPvcsAndSnapshots(slot, bvs, pvcs, snaps) {
   slot.appendChild(cardBox(
     cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length})`, "Real Longhorn BackupVolume objects reporting latest off-site encrypted backup timestamps."),
     buildTable(["PVC", "Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
-      cellStrong(b.pvcRef || "—"),
-      cellMono(b.name),
-      cellMono(b.lastBackupName || "—"),
-      formatDate(b.lastBackupAt),
-      b.sizeBytes ? `${(b.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
+      cellStrong(b.pvcRef || "—"), cellMono(b.name), cellMono(b.lastBackupName || "—"),
+      formatDate(b.lastBackupAt), b.sizeBytes ? `${(b.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
     ])),
   ));
-  slot.appendChild(cardBox(cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`), buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => {
-    const btns = pageActions();
-    if (p.storageClass === "longhorn" && !p.isRestoreSandbox) {
-      btns.appendChild(btnSm("Snapshot Now", async () => {
-        try {
-          const r = await apiRequest("POST", "/live/backups/snapshot", { namespace: p.namespace, pvc: p.name, snapshot_class: "longhorn-snapshot" });
-          toast(`Created live CSI VolumeSnapshot ${r.namespace}/${r.name}`, "ok");
-          renderView();
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-primary"));
-    }
-    if (p.canRestoreSandbox && !p.isRestoreSandbox) {
-      btns.appendChild(btnSm("Restore to Sandbox", () => _openPvcRestoreSandboxModal(p)));
-    }
-    if (p.isRestoreSandbox) {
-      btns.appendChild(btn("Delete Sandbox PVC", async () => {
-        try {
-          await apiRequest("DELETE", `/live/backups/sandbox/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
-          toast(`Deleted restore sandbox PVC ${p.namespace}/${p.name}`, "warn");
-          renderView();
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-danger"));
-    }
-    if (!btns.children.length) btns.appendChild(cellPill("Non-Longhorn", "muted"));
-    return [
-      p.namespace,
-      el("div", null, cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
-      p.storageClass || "—",
-      p.capacity || "—",
-      btns,
-    ];
-  }))));
+  slot.appendChild(cardBox(cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`), buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => [
+    p.namespace,
+    el("div", null, cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
+    p.storageClass || "—",
+    p.capacity || "—",
+    _buildBackupPvcActions(p),
+  ]))));
   slot.appendChild(cardBox(cardHeader(`Live CSI VolumeSnapshots (${snaps.length})`), snaps.length ? buildTable(["Namespace", "Snapshot", "Source PVC", "Class", "Ready", "Created"], snaps.map((s) => [
     s.namespace, s.name, s.sourcePvc, s.snapshotClass,
     cellPill(s.readyToUse ? "Ready" : "Pending", s.readyToUse ? "ok" : "warn"),

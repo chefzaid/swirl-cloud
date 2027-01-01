@@ -967,6 +967,41 @@ function renderResources(container) {
   _renderProjectResourcesCard(container);
 }
 
+function _buildDirectoryOrgCard(org) {
+  return cardBox(
+    el("div", { class: "card-header" }, el("div", null,
+      el("h3", { class: "card-title" },
+        spanText(`Organization: ${org.org_id}`),
+        org.suspended ? statusPill("suspended") : statusPill("active"),
+      ),
+      cardSub(`${org.active_resources} active resources · ${formatEur(org.monthly_eur)}`),
+    )),
+    buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"],
+      org.projects.map((p) => {
+        const isActive = state.org === p.org_id && state.project === p.project_id;
+        return [
+          el("div", null, cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
+          cellPill(p.environment || "dev"),
+          p.default_region || "eu-west-1",
+          p.active_resources,
+          p.deleted_resources,
+          formatEur(p.monthly_eur),
+          btnSm(isActive ? "Active" : "Switch", async () => {
+            try {
+              state.org = p.org_id;
+              state.project = p.project_id;
+              safeStorageSet("swirl_console_org", state.org);
+              safeStorageSet("swirl_console_project", state.project);
+              await refreshCoreData();
+              navigate("overview");
+            } catch (e) { toast(e.message, "err"); }
+          }, `btn btn-sm${isActive ? " btn-ok" : " btn-primary"}`),
+        ];
+      }),
+    ),
+  );
+}
+
 function renderDirectory(container) {
   container.appendChild(pageHeader(t("navDirectory"), t("directoryDesc"), "overview", [
     btn(t("newProject"), openNewProjectModal, "btn btn-primary"),
@@ -979,42 +1014,7 @@ function renderDirectory(container) {
     ));
     return;
   }
-  state.directory.forEach((org) => {
-    const card = cardBox(el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title" },
-            spanText(`Organization: ${org.org_id}`),
-            org.suspended ? statusPill("suspended") : statusPill("active"),
-          ),
-          cardSub(`${org.active_resources} active resources · ${formatEur(org.monthly_eur)}`),
-        ),
-      ), buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"],
-        org.projects.map((p) => [
-          el("div", null, cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
-          cellPill(p.environment || "dev"),
-          p.default_region || "eu-west-1",
-          p.active_resources,
-          p.deleted_resources,
-          formatEur(p.monthly_eur),
-          el("button", {
-            class: `btn btn-sm${(state.org === p.org_id && state.project === p.project_id) ? " btn-ok" : " btn-primary"}`,
-            type: "button",
-            text: (state.org === p.org_id && state.project === p.project_id) ? "Active" : "Switch",
-            onclick: async () => {
-              try {
-                state.org = p.org_id;
-                state.project = p.project_id;
-                safeStorageSet("swirl_console_org", state.org);
-                safeStorageSet("swirl_console_project", state.project);
-                await refreshCoreData();
-                navigate("overview");
-              } catch (e) { toast(e.message, "err"); }
-            },
-          }),
-        ]),
-      ));
-    container.appendChild(card);
-  });
+  state.directory.forEach((org) => container.appendChild(_buildDirectoryOrgCard(org)));
 }
 
 function _renderSnapshotsDrScorecard(slot, drRes) {

@@ -1575,6 +1575,23 @@ function _renderAlertsTriageAndSlo(slot) {
   _renderAlertsSloBudgetCard(slot);
 }
 
+function _buildAlertmanagerSilencesCard(silences) {
+  return cardBox(cardHeader(`Live Alertmanager Silences (${silences.length})`, "Time-bounded silences managed via Alertmanager /api/v2 with full audit logging."), silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
+    cellPill(s.state, s.state === "active" ? "info" : "muted"),
+    cellMono((s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ")),
+    formatDate(s.endsAt),
+    s.createdBy || "—",
+    s.comment || "—",
+    btn("Expire", async () => {
+      try {
+        await apiRequest("DELETE", `/v1/live/alerts/silences/${encodeURIComponent(s.id)}`);
+        toast(`Expired silence ${s.id.slice(0, 8)}`, "warn");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"),
+  ])) : cardSub("Zero active or pending Alertmanager silences."));
+}
+
 function _renderAlertsActiveAndSilences(slot, al, silRes) {
   const sm = al.summary || {};
   const list = al.alerts || [];
@@ -1607,22 +1624,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
     kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`),
   ));
   slot.appendChild(cardMb(cardHeader(`Live Prometheus Firing & Pending Alerts (${list.length})`, `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.`, pageActions(silRes && silRes.available ? btnSm("+ New Silence", () => _openAlertSilenceModal(null), "btn btn-sm btn-primary") : null, sevSel)), tblSlot));
-  if (silRes && silRes.available) {
-    slot.appendChild(cardBox(cardHeader(`Live Alertmanager Silences (${silences.length})`, "Time-bounded silences managed via Alertmanager /api/v2 with full audit logging."), silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
-      cellPill(s.state, s.state === "active" ? "info" : "muted"),
-      cellMono((s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ")),
-      formatDate(s.endsAt),
-      s.createdBy || "—",
-      s.comment || "—",
-      btn("Expire", async () => {
-        try {
-          await apiRequest("DELETE", `/v1/live/alerts/silences/${encodeURIComponent(s.id)}`);
-          toast(`Expired silence ${s.id.slice(0, 8)}`, "warn");
-          renderView();
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-danger"),
-    ])) : cardSub("Zero active or pending Alertmanager silences.")));
-  }
+  if (silRes && silRes.available) slot.appendChild(_buildAlertmanagerSilencesCard(silences));
 }
 
 const _PROMQL_WORKBENCH_PRESETS = [

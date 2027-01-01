@@ -103,6 +103,24 @@ function _openCreateApiKeyModal() {
   ]);
 }
 
+function _buildExternalSecretsSyncSection(eso, esList) {
+  return el("div", null,
+    divStyled("display:flex;justify-content:space-between;align-items:center;margin-bottom:6px",
+      subHeading(`Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)`, "margin:0"),
+      btnSm("Export CSV", () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"]))),
+    ),
+    buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
+      cellPillMono(e.namespace), cellMono(e.name, true), cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"), e.reason || "—",
+      e.canSync ? btnSm("Force Sync", async () => {
+        try {
+          await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
+          toast(`Triggered Vault force-sync on ${e.namespace}/${e.name}`, "ok");
+        } catch (err) { toast(err.message, "err"); }
+      }) : el("span", { class: "card-sub", text: "Infra protected" }),
+    ])),
+  );
+}
+
 function _renderLiveIdentityVaultCard(liveKeySlot) {
   if (!(state.me && (state.me.live_k8s || state.me.live_vault || state.me.live_keycloak))) return;
   Promise.all([
@@ -134,21 +152,7 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
       jwks.length ? divStyled("margin-bottom:12px", buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
         cellMono(String(k.kid || "—").slice(0, 24)), cellPill(k.alg || "—"), cellMono(k.kty || "—"), k.use || "—",
       ]))) : null,
-      esList.length ? el("div", null,
-        divStyled("display:flex;justify-content:space-between;align-items:center;margin-bottom:6px",
-          subHeading(`Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)`, "margin:0"),
-          btnSm("Export CSV", () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"]))),
-        ),
-        buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
-          cellPillMono(e.namespace), cellMono(e.name, true), cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"), e.reason || "—",
-          e.canSync ? btnSm("Force Sync", async () => {
-            try {
-              await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
-              toast(`Triggered Vault force-sync on ${e.namespace}/${e.name}`, "ok");
-            } catch (err) { toast(err.message, "err"); }
-          }) : el("span", { class: "card-sub", text: "Infra protected" }),
-        ])),
-      ) : null,
+      esList.length ? _buildExternalSecretsSyncSection(eso, esList) : null,
     ));
   }).catch(() => {});
 }
