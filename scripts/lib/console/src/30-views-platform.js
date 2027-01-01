@@ -1957,6 +1957,19 @@ function _filterDevApiEntries(entries, mf, domFilter, q) {
   });
 }
 
+function _buildDevApiRows(rows) {
+  const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
+  return rows.slice(0, 150).map((e) => {
+    const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
+    return [
+      cellPill(e.method, mPill(e.method), true),
+      cellMonoMd(e.path, true),
+      spanText(e.summary, "font-size:12.5px"),
+      pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => _openDevApiTryGetModal(e.path), "btn btn-sm btn-primary") : null),
+    ];
+  });
+}
+
 function _renderDevTabApiExplorer(container) {
   const expCard = loadingCard();
   container.appendChild(expCard);
@@ -1971,25 +1984,14 @@ function _renderDevTabApiExplorer(container) {
     const mSel = selStyled("max-width:120px", optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm)));
     const qIn = searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px");
     let domFilter = "all";
-    const domPills = filterPills("margin-bottom:10px");
-    const tblSlot = divBox();
-    const mPill = (m) => m === "GET" ? "pill-ok" : (m === "DELETE" ? "pill-err" : "pill-info");
+    const [domPills, tblSlot] = [filterPills("margin-bottom:10px"), divBox()];
+    const domDefs = [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]];
     function paintApi() {
       domPills.textContent = "";
-      for (const [did, dlbl] of [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]]) {
-        domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); }));
-      }
+      for (const [did, dlbl] of domDefs) domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); }));
       const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase());
       tblSlot.textContent = "";
-      tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], rows.slice(0, 150).map((e) => {
-        const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
-        return [
-          cellPill(e.method, mPill(e.method), true),
-          cellMonoMd(e.path, true),
-          spanText(e.summary, "font-size:12.5px"),
-          pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => _openDevApiTryGetModal(e.path), "btn btn-sm btn-primary") : null),
-        ];
-      })) : cardSub("No matching OpenAPI endpoints."));
+      tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], _buildDevApiRows(rows)) : cardSub("No matching OpenAPI endpoints."));
     }
     mSel.addEventListener("change", paintApi);
     qIn.addEventListener("input", paintApi);
@@ -2091,44 +2093,44 @@ async function _loadLiveManagedCronJobs(nsVal, liveJobsSlot, onRefresh) {
   } catch (e) { liveJobsSlot.appendChild(renderActionableError(e)); }
 }
 
+async function _compileDevCronJob(fields, { isLive, errSlot, outSlot, onApplied }) {
+  errSlot.textContent = "";
+  outSlot.textContent = "";
+  try {
+    const r = await apiRequest("POST", `${scopeBase()}/jobs/compile`, {
+      app_name: fields.app.value.trim(), namespace: fields.ns.value, job_name: fields.name.value.trim(),
+      schedule: fields.sched.value.trim(), timezone: fields.tz.value.trim(), image: fields.img.value.trim(),
+      command: fields.cmd.value.trim().split(/\s+/),
+    });
+    const actions = _buildCompiledCronJobActions(r, {
+      isLive, namespace: fields.ns.value, appName: fields.app.value.trim(), jobName: fields.name.value.trim(), onApplied,
+    });
+    outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)), codeBox(r.yaml)));
+    toast("Scheduled CronJob & PrometheusRule compiled", "ok");
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderDevTabJobs(container, errSlot, outSlot) {
-  const jAppIn = textInput("", `${state.project}-web`);
-  const jNsSel = selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
-  const jNameIn = textInput("", "nightly-cleanup");
-  const jSchedIn = textInput("", "0 3 * * *");
-  const jTzIn = textInput("", "Europe/Paris");
-  const jImgIn = textInput("", "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000");
-  const jCmdIn = textInput("", "/bin/sh -c 'echo nightly maintenance'");
+  const fields = {
+    app: textInput("", `${state.project}-web`),
+    ns: selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x))),
+    name: textInput("", "nightly-cleanup"),
+    sched: textInput("", "0 3 * * *"),
+    tz: textInput("", "Europe/Paris"),
+    img: textInput("", "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000"),
+    cmd: textInput("", "/bin/sh -c 'echo nightly maintenance'"),
+  };
   const isLive = Boolean(state.me && state.me.live_k8s);
   const liveJobsSlot = divBox();
-  const loadManagedCronJobs = () => {
-    if (isLive) _loadLiveManagedCronJobs(jNsSel.value, liveJobsSlot, loadManagedCronJobs);
-  };
-  jNsSel.onchange = loadManagedCronJobs;
+  const loadManagedCronJobs = () => { if (isLive) _loadLiveManagedCronJobs(fields.ns.value, liveJobsSlot, loadManagedCronJobs); };
+  fields.ns.onchange = loadManagedCronJobs;
   container.appendChild(cardBox(
     cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")),
     errSlot,
-    formRow(formField("App Name", jAppIn), formField("Live Namespace", jNsSel), formField("Job Name", jNameIn), formField("5-Field Cron", jSchedIn), formField("IANA Timezone", jTzIn)),
-    fieldStyled("margin-bottom:8px", "Digest-Pinned Image (@sha256:...)", jImgIn),
-    fieldStyled("margin-bottom:12px", "Command", jCmdIn),
-    btn("Compile CronJob & PrometheusRule", async () => {
-      errSlot.textContent = "";
-      outSlot.textContent = "";
-      try {
-        const r = await apiRequest("POST", `${scopeBase()}/jobs/compile`, {
-          app_name: jAppIn.value.trim(), namespace: jNsSel.value, job_name: jNameIn.value.trim(),
-          schedule: jSchedIn.value.trim(), timezone: jTzIn.value.trim(), image: jImgIn.value.trim(),
-          command: jCmdIn.value.trim().split(/\s+/),
-        });
-        const actions = _buildCompiledCronJobActions(r, {
-          isLive, namespace: jNsSel.value, appName: jAppIn.value.trim(), jobName: jNameIn.value.trim(), onApplied: loadManagedCronJobs,
-        });
-        outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
-          codeBox(r.yaml),
-        ));
-        toast("Scheduled CronJob & PrometheusRule compiled", "ok");
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary"),
+    formRow(formField("App Name", fields.app), formField("Live Namespace", fields.ns), formField("Job Name", fields.name), formField("5-Field Cron", fields.sched), formField("IANA Timezone", fields.tz)),
+    fieldStyled("margin-bottom:8px", "Digest-Pinned Image (@sha256:...)", fields.img),
+    fieldStyled("margin-bottom:12px", "Command", fields.cmd),
+    btn("Compile CronJob & PrometheusRule", () => _compileDevCronJob(fields, { isLive, errSlot, outSlot, onApplied: loadManagedCronJobs }), "btn btn-primary"),
   ));
   container.appendChild(outSlot);
   container.appendChild(liveJobsSlot);

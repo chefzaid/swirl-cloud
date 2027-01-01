@@ -1585,25 +1585,16 @@ vm.runInContext(`(async () => {
         long_js = []
         for js_path in sorted((ROOT / "scripts/lib/console/src").glob("*.js")):
             lines = js_path.read_text(encoding="utf-8").splitlines()
-            i = 0
-            while i < len(lines):
-                m = _re.match(r"^(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(", lines[i])
-                if m:
-                    start, depth, seen = i, 0, False
-                    while i < len(lines):
-                        for ch in lines[i]:
-                            if ch == "{":
-                                depth += 1
-                                seen = True
-                            elif ch == "}":
-                                depth -= 1
-                        if seen and depth == 0:
-                            length = i - start + 1
-                            if length >= 40:
-                                long_js.append(f"{js_path.name}:{start + 1} {m.group(1)} ({length}L)")
-                            break
-                        i += 1
-                i += 1
+            for start, line in enumerate(lines):
+                m = _re.match(r"^(?:async\s+)?function\s+([A-Za-z0-9_$]+)\s*\(", line)
+                if not m:
+                    continue
+                for end in range(start + 1, len(lines)):
+                    if lines[end] == "}":
+                        length = end - start + 1
+                        if length >= 40:
+                            long_js.append(f"{js_path.name}:{start + 1} {m.group(1)} ({length}L)")
+                        break
         self.assertEqual([], long_js, f"Console JS functions >= 40L: {long_js}")
 
         branch_nodes = (_ast.If, _ast.For, _ast.AsyncFor, _ast.While, _ast.ExceptHandler, _ast.With, _ast.AsyncWith, _ast.IfExp)
