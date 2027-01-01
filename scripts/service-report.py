@@ -277,6 +277,24 @@ def render(month, rows, windows, objective, now, incident_list=None, support=Non
     return "\n".join(lines)
 
 
+def _write_and_sign_report(output: Path, text: str, sign_key: Path | None) -> None:
+    if output.is_symlink():
+        raise SystemExit(f"Refusing to write service report through symlink: {output}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(output, flags, 0o600), "w", encoding="utf-8") as handle:
+        handle.write(text)
+    if not sign_key:
+        print(f"Wrote {output}")
+        return
+    if str(sign_key).startswith("-") or str(output).startswith("-"):
+        raise SystemExit("Invalid --sign-key or --output path")
+    subprocess.run(
+        ["ssh-keygen", "-q", "-Y", "sign", "-f", str(sign_key), "-n", SIGNATURE_NAMESPACE, str(output)],
+        check=True, stdin=subprocess.DEVNULL, timeout=30,
+    )
+    print(f"Wrote {output} and {output}.sig")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--month", required=True, help="YYYY-MM")
@@ -300,22 +318,8 @@ def main():
     text = render(args.month, rows, windows, args.objective, now, incident_list, support)
     if not args.output:
         print(text, end="")
-        return 0 if all(r["met"] for r in rows) else 1
-    if args.output.is_symlink():
-        raise SystemExit(f"Refusing to write service report through symlink: {args.output}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(args.output, flags, 0o600), "w", encoding="utf-8") as handle:
-        handle.write(text)
-    if args.sign_key:
-        if str(args.sign_key).startswith("-") or str(args.output).startswith("-"):
-            raise SystemExit("Invalid --sign-key or --output path")
-        subprocess.run(
-            ["ssh-keygen", "-q", "-Y", "sign", "-f", str(args.sign_key), "-n", SIGNATURE_NAMESPACE, str(args.output)],
-            check=True, stdin=subprocess.DEVNULL, timeout=30,
-        )
-        print(f"Wrote {args.output} and {args.output}.sig")
     else:
-        print(f"Wrote {args.output}")
+        _write_and_sign_report(args.output, text, args.sign_key)
     return 0 if all(r["met"] for r in rows) else 1
 
 

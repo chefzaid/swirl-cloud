@@ -114,6 +114,17 @@ def _parse_hcl_resource_block(lines: list[str], start: int, kind: str, ident: st
     }, i + 1
 
 
+def _parse_hcl_kv_block(lines: list[str], start: int) -> tuple[dict[str, str], int]:
+    kv: dict[str, str] = {}
+    i = start
+    while i < len(lines) and lines[i].strip() != "}":
+        m = KV_STR_RE.match(lines[i])
+        if m:
+            kv[m.group(1)] = _unescape(m.group(2))
+        i += 1
+    return kv, i + 1
+
+
 def parse_swirl_hcl(text: str) -> dict:
     """Parse Swirl Cloud OpenTofu HCL into provider metadata and ordered resource specs."""
     org = None
@@ -126,26 +137,13 @@ def parse_swirl_hcl(text: str) -> dict:
     while i < len(lines):
         line = lines[i]
         if VAR_ENDPOINT_RE.match(line):
-            i += 1
-            while i < len(lines) and lines[i].strip() != "}":
-                m = KV_STR_RE.match(lines[i])
-                if m and m.group(1) == "default":
-                    default_endpoint = _unescape(m.group(2))
-                i += 1
-            i += 1
+            kv, i = _parse_hcl_kv_block(lines, i + 1)
+            default_endpoint = kv.get("default", default_endpoint)
             continue
         if PROVIDER_HEADER_RE.match(line):
-            i += 1
-            while i < len(lines) and lines[i].strip() != "}":
-                m = KV_STR_RE.match(lines[i])
-                if m:
-                    k, v = m.group(1), _unescape(m.group(2))
-                    if k == "org":
-                        org = v
-                    elif k == "project":
-                        project = v
-                i += 1
-            i += 1
+            kv, i = _parse_hcl_kv_block(lines, i + 1)
+            org = kv.get("org", org)
+            project = kv.get("project", project)
             continue
         rm = RESOURCE_HEADER_RE.match(line)
         if rm:
