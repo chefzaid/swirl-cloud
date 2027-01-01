@@ -30,19 +30,14 @@ class PodSecurityAuditsMixin:
                 ro_fs = bool(csc.get("readOnlyRootFilesystem"))
                 sp_t = str(((csc.get("seccompProfile") or {}).get("type") or (psc.get("seccompProfile") or {}).get("type") or ""))
                 seccomp_ok = sp_t in ("RuntimeDefault", "Localhost")
-                if non_root:
-                    b["nonRoot"] += 1
-                if drop_all:
-                    b["dropAll"] += 1
-                if no_pe:
-                    b["noPrivEsc"] += 1
-                if ro_fs:
-                    b["roRootFs"] += 1
-                if seccomp_ok:
-                    b["seccomp"] += 1
-                if non_root and drop_all and no_pe and ro_fs and seccomp_ok:
-                    full5 += 1
-                    b["full5Hardened"] += 1
+                b["nonRoot"] += int(non_root)
+                b["dropAll"] += int(drop_all)
+                b["noPrivEsc"] += int(no_pe)
+                b["roRootFs"] += int(ro_fs)
+                b["seccomp"] += int(seccomp_ok)
+                is_full5 = int(non_root and drop_all and no_pe and ro_fs and seccomp_ok)
+                full5 += is_full5
+                b["full5Hardened"] += is_full5
         rows = []
         for k, v in sorted(ns_map.items()):
             pct = _pct(v["full5Hardened"], v["containers"])
@@ -111,22 +106,13 @@ class PodSecurityAuditsMixin:
             psc = spec.get("securityContext") or {}
             sysctls = list(psc.get("sysctls") or [])
             spid = bool(spec.get("shareProcessNamespace"))
-            if sysctls:
-                sysctl_pods += 1
-            if spid:
-                share_pid += 1
-            unm = False
-            no_pe_gap = False
-            for c in (spec.get("containers") or []):
-                csc = c.get("securityContext") or {}
-                if str(csc.get("procMount") or "") == "Unmasked":
-                    unm = True
-                if csc.get("allowPrivilegeEscalation") is not False:
-                    no_pe_gap = True
-            if unm:
-                unmasked_proc += 1
-            if no_pe_gap:
-                missing_nope += 1
+            sysctl_pods += int(bool(sysctls))
+            share_pid += int(spid)
+            ctrs = spec.get("containers") or []
+            unm = any(str((c.get("securityContext") or {}).get("procMount") or "") == "Unmasked" for c in ctrs)
+            no_pe_gap = any((c.get("securityContext") or {}).get("allowPrivilegeEscalation") is not False for c in ctrs)
+            unmasked_proc += int(unm)
+            missing_nope += int(no_pe_gap)
             if sysctls or spid or unm:
                 rows.append({
                     "namespace": ns,

@@ -75,14 +75,10 @@ class PodRuntimeAuditsMixin:
             start_s = str(st.get("startTime") or meta.get("creationTimestamp") or "")
             parsed_start = _parse_iso_dt(start_s)
             age_d = round((now_dt - parsed_start).total_seconds() / 86400.0, 1) if parsed_start is not None else 0.0
-            if age_d < 1.0:
-                b_24h += 1
-            elif age_d < 7.0:
-                b_7d += 1
-            elif age_d < 30.0:
-                b_30d += 1
-            else:
-                b_stale += 1
+            b_24h += int(age_d < 1.0)
+            b_7d += int(1.0 <= age_d < 7.0)
+            b_30d += int(7.0 <= age_d < 30.0)
+            b_stale += int(age_d >= 30.0)
             ctrs = (p.get("spec") or {}).get("containers") or []
             img = str(ctrs[0].get("image") or "") if ctrs else ""
             pods_out.append({
@@ -919,12 +915,30 @@ class PodRuntimeAuditsMixin:
             "byNamespace": rows,
         })
 
+    @staticmethod
+    def _pod_startup_ready_sample(p: dict[str, Any]) -> dict[str, Any] | None:
+        st = p.get("status") or {}
+        start_dt = _parse_iso_dt(str(st.get("startTime") or ""))
+        ready_dt = None
+        for cond in (st.get("conditions") or []):
+            if cond.get("type") == "Ready" and cond.get("status") == "True":
+                ready_dt = _parse_iso_dt(str(cond.get("lastTransitionTime") or ""))
+                break
+        if not (start_dt and ready_dt):
+            return None
+        meta = p.get("metadata") or {}
+        return {
+            "namespace": str(meta.get("namespace") or ""),
+            "pod": str(meta.get("name") or ""),
+            "startupSec": round(max(0.0, (ready_dt - start_dt).total_seconds()), 1),
+            "containers": len((p.get("spec") or {}).get("containers") or []),
+        }
+
     def audit_pod_startup_readiness(self) -> dict[str, Any]:
         """Measure Pod startup-to-Ready transition latency (Ready.lastTransitionTime - startTime) across running pods."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, slowestPods=[])
         if _err is not None:
             return _err
-        _parse_iso = _parse_iso_dt
         samples: list[dict[str, Any]] = []
         restarted_excl = 0
         for p in (raw.get("items") or []):
@@ -934,21 +948,9 @@ class PodRuntimeAuditsMixin:
             if any(int(cs.get("restartCount") or 0) > 0 for cs in (st.get("containerStatuses") or [])):
                 restarted_excl += 1
                 continue
-            start_dt = _parse_iso(str(st.get("startTime") or ""))
-            ready_dt = None
-            for cond in (st.get("conditions") or []):
-                if cond.get("type") == "Ready" and cond.get("status") == "True":
-                    ready_dt = _parse_iso(str(cond.get("lastTransitionTime") or ""))
-                    break
-            if start_dt and ready_dt:
-                sec = max(0.0, (ready_dt - start_dt).total_seconds())
-                meta = p.get("metadata") or {}
-                samples.append({
-                    "namespace": str(meta.get("namespace") or ""),
-                    "pod": str(meta.get("name") or ""),
-                    "startupSec": round(sec, 1),
-                    "containers": len((p.get("spec") or {}).get("containers") or []),
-                })
+            sample = self._pod_startup_ready_sample(p)
+            if sample is not None:
+                samples.append(sample)
         durs = sorted(x["startupSec"] for x in samples)
         p50 = durs[len(durs) // 2] if durs else 0.0
         p95 = durs[min(len(durs) - 1, int(len(durs) * 0.95))] if durs else 0.0

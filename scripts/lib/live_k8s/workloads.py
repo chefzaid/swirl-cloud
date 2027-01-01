@@ -534,6 +534,25 @@ class WorkloadsMixin:
             "fetchedAt": _utc_now_iso(),
         }
 
+    def _fetch_pod_timestamped_logs(
+        self, ns: str, pname: str, per_pod_tail: int, previous: bool
+    ) -> list[tuple[str, str, str]] | None:
+        params: dict[str, Any] = {"tailLines": per_pod_tail, "timestamps": "true"}
+        if previous:
+            params["previous"] = "true"
+        try:
+            raw_txt = self._request("GET", f"/api/v1/namespaces/{ns}/pods/{pname}/log?{urlencode(params)}", expect_json=False)
+        except LiveK8sError:
+            return None
+        rows: list[tuple[str, str, str]] = []
+        for line in raw_txt.splitlines():
+            if not line.strip():
+                continue
+            parts_l = line.split(" ", 1)
+            ts_key = parts_l[0] if (len(parts_l) == 2 and "T" in parts_l[0]) else ""
+            rows.append((ts_key, pname, line))
+        return rows
+
     def get_deployment_logs(
         self,
         namespace: str,
@@ -549,29 +568,20 @@ class WorkloadsMixin:
             raise LiveK8sError("previous must be a boolean", status_code=400)
         per_pod_tail = max(10, min(_strict_int(100 if tail_lines is None else tail_lines, "tail_lines"), 300))
         pods_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
-        matching = []
-        for p in pods_raw.get("items") or []:
-            pname = str((p.get("metadata") or {}).get("name") or "")
-            if pname == dep or pname.startswith(f"{dep}-"):
-                matching.append(pname)
-        matching = sorted(matching)[:8]
+        matching = sorted(
+            pname
+            for p in (pods_raw.get("items") or [])
+            for pname in (str((p.get("metadata") or {}).get("name") or ""),)
+            if pname == dep or pname.startswith(f"{dep}-")
+        )[:8]
         merged: list[tuple[str, str, str]] = []
         scanned: list[str] = []
         for pname in matching:
-            params: dict[str, Any] = {"tailLines": per_pod_tail, "timestamps": "true"}
-            if previous:
-                params["previous"] = "true"
-            try:
-                raw_txt = self._request("GET", f"/api/v1/namespaces/{ns}/pods/{pname}/log?{urlencode(params)}", expect_json=False)
-                scanned.append(pname)
-            except LiveK8sError:
+            pod_rows = self._fetch_pod_timestamped_logs(ns, pname, per_pod_tail, previous)
+            if pod_rows is None:
                 continue
-            for line in raw_txt.splitlines():
-                if not line.strip():
-                    continue
-                parts_l = line.split(" ", 1)
-                ts_key = parts_l[0] if (len(parts_l) == 2 and "T" in parts_l[0]) else ""
-                merged.append((ts_key, pname, line))
+            scanned.append(pname)
+            merged.extend(pod_rows)
         merged.sort(key=lambda x: x[0])
         merged = merged[-1200:]
         lines_out = [f"[{pname}] {line}" for _, pname, line in merged]
@@ -1960,35 +1970,37 @@ class WorkloadsMixin:
         })
 
     @staticmethod
-    def _extract_deployment_env_keys(dep_obj: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    def _classify_deployment_env_var(e: dict[str, Any]) -> dict[str, Any]:
+        ename = str(e.get("name") or "")
+        vf = e.get("valueFrom") or {}
+        if "secretKeyRef" in vf:
+            ref = vf["secretKeyRef"] or {}
+            src, rname, rkey, opt = "secretKeyRef", str(ref.get("name") or ""), str(ref.get("key") or ""), bool(ref.get("optional"))
+        elif "configMapKeyRef" in vf:
+            ref = vf["configMapKeyRef"] or {}
+            src, rname, rkey, opt = "configMapKeyRef", str(ref.get("name") or ""), str(ref.get("key") or ""), bool(ref.get("optional"))
+        elif "fieldRef" in vf:
+            ref = vf["fieldRef"] or {}
+            src, rname, rkey, opt = "fieldRef", "", str(ref.get("fieldPath") or ""), False
+        elif "resourceFieldRef" in vf:
+            ref = vf["resourceFieldRef"] or {}
+            src, rname, rkey, opt = "resourceFieldRef", str(ref.get("containerName") or ""), str(ref.get("resource") or ""), False
+        else:
+            # Never return literal values (could accidentally contain non-secret tokens)
+            src, rname, rkey, opt = "literal", "", "", False
+        return {"name": ename, "source": src, "refName": rname, "refKey": rkey, "optional": opt}
+
+    @classmethod
+    def _extract_deployment_env_keys(cls, dep_obj: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
         tpl_spec = ((dep_obj.get("spec") or {}).get("template") or {}).get("spec") or {}
         containers_out = []
         flat_map: dict[str, dict[str, Any]] = {}
         for kind_key, is_init in (("containers", False), ("initContainers", True)):
             for c in (tpl_spec.get(kind_key) or []):
                 cname = str(c.get("name") or "")
-                entries = []
-                for e in (c.get("env") or []):
-                    ename = str(e.get("name") or "")
-                    vf = e.get("valueFrom") or {}
-                    if "secretKeyRef" in vf:
-                        ref = vf["secretKeyRef"] or {}
-                        src, rname, rkey, opt = "secretKeyRef", str(ref.get("name") or ""), str(ref.get("key") or ""), bool(ref.get("optional"))
-                    elif "configMapKeyRef" in vf:
-                        ref = vf["configMapKeyRef"] or {}
-                        src, rname, rkey, opt = "configMapKeyRef", str(ref.get("name") or ""), str(ref.get("key") or ""), bool(ref.get("optional"))
-                    elif "fieldRef" in vf:
-                        ref = vf["fieldRef"] or {}
-                        src, rname, rkey, opt = "fieldRef", "", str(ref.get("fieldPath") or ""), False
-                    elif "resourceFieldRef" in vf:
-                        ref = vf["resourceFieldRef"] or {}
-                        src, rname, rkey, opt = "resourceFieldRef", str(ref.get("containerName") or ""), str(ref.get("resource") or ""), False
-                    else:
-                        # Never return literal values (could accidentally contain non-secret tokens)
-                        src, rname, rkey, opt = "literal", "", "", False
-                    rec = {"name": ename, "source": src, "refName": rname, "refKey": rkey, "optional": opt}
-                    entries.append(rec)
-                    flat_map[f"{cname}:{ename}"] = rec
+                entries = [cls._classify_deployment_env_var(e) for e in (c.get("env") or [])]
+                for rec in entries:
+                    flat_map[f"{cname}:{rec['name']}"] = rec
                 env_from = []
                 for ef in (c.get("envFrom") or []):
                     for ref_key, src_label in (("secretRef", "envFrom:secretRef"), ("configMapRef", "envFrom:configMapRef")):

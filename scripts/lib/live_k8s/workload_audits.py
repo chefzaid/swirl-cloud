@@ -2018,16 +2018,11 @@ class WorkloadAuditsMixin:
             f = int(st.get("failed") or 0)
             ttl = spec.get("ttlSecondsAfterFinished")
             dl = spec.get("activeDeadlineSeconds")
-            if a > 0:
-                act_c += 1
-            if s > 0:
-                suc_c += 1
-            if f > 0 and s == 0:
-                fail_c += 1
-            if ttl is not None:
-                with_ttl += 1
-            if dl is not None:
-                with_dl += 1
+            act_c += int(a > 0)
+            suc_c += int(s > 0)
+            fail_c += int(f > 0 and s == 0)
+            with_ttl += int(ttl is not None)
+            with_dl += int(dl is not None)
             rows.append({
                 "namespace": ns,
                 "job": str(meta.get("name") or ""),
