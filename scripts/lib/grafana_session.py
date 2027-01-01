@@ -27,6 +27,17 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 OPENER = urllib.request.build_opener(_NoRedirect)
 
 
+def _logout_grafana(base, cookie, opener):
+    try:
+        opener.open(urllib.request.Request(base + "/logout", headers={"Cookie": cookie}), timeout=30).close()
+    except urllib.error.HTTPError as error:
+        with error:
+            if error.code != 302:
+                print(f"[WARN] Grafana sign-out answered {error.code}; the session expires on its own.", file=sys.stderr)
+    except OSError as error:
+        print(f"[WARN] Grafana sign-out failed ({error}); the session expires on its own.", file=sys.stderr)
+
+
 @contextmanager
 def session(base, password, user="admin", opener=OPENER):
     """A get(path) -> (status, JSON or None) signed in to Grafana at base for the block."""
@@ -58,11 +69,4 @@ def session(base, password, user="admin", opener=OPENER):
     try:
         yield get
     finally:
-        try:
-            opener.open(urllib.request.Request(base + "/logout", headers={"Cookie": cookie}), timeout=30).close()
-        except urllib.error.HTTPError as error:
-            with error:
-                if error.code != 302:
-                    print(f"[WARN] Grafana sign-out answered {error.code}; the session expires on its own.", file=sys.stderr)
-        except OSError as error:
-            print(f"[WARN] Grafana sign-out failed ({error}); the session expires on its own.", file=sys.stderr)
+        _logout_grafana(base, cookie, opener)
