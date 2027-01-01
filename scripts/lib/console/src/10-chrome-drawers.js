@@ -1213,56 +1213,49 @@ function openNewProjectModal() {
 }
 
 /* ---------- Resource Detail Slide-Over Drawer ---------- */
+function _bindVmSerialSocketEvents(ws, { protoBadge, termOut, inputEl, onClear }) {
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { protoBadge.textContent = "connected (serial)"; inputEl.disabled = false; inputEl.focus(); };
+  ws.onmessage = (ev) => {
+    const text = typeof ev.data === "string"
+      ? ev.data
+      : (typeof window.TextDecoder === "function" ? new window.TextDecoder("utf-8").decode(new Uint8Array(ev.data)) : String(ev.data));
+    termOut.textContent = (termOut.textContent + text).slice(-32768);
+    termOut.scrollTop = termOut.scrollHeight;
+  };
+  ws.onerror = () => { protoBadge.textContent = "unavailable (requires --driver kubectl + KubeVirt)"; };
+  ws.onclose = (ev) => {
+    if (protoBadge.textContent === "connected (serial)") protoBadge.textContent = `closed (${ev.code || 1000})`;
+    inputEl.disabled = true;
+    onClear();
+  };
+}
+
 function _createVmSerialWsController(res, initialSession, protoBadge, termOut, inputEl) {
   let activeWs = null;
   let ticketConsumed = false;
   const disconnect = () => {
-    if (activeWs) {
-      try { activeWs.close(); } catch (_e) {}
-      activeWs = null;
-    }
+    if (activeWs) { try { activeWs.close(); } catch (_e) {} activeWs = null; }
     inputEl.disabled = true;
   };
   const connect = async () => {
     disconnect();
-    let ticket = initialSession.ticket;
-    let wsPath = initialSession.session.websocket_path;
+    let { ticket, session: { websocket_path: wsPath } } = initialSession;
     if (ticketConsumed) {
       const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
       ticket = fresh.ticket;
       wsPath = fresh.session.websocket_path;
     }
     ticketConsumed = true;
-    if (typeof window.WebSocket !== "function") {
-      protoBadge.textContent = "WebSocket unsupported in this browser";
-      return;
-    }
+    if (typeof window.WebSocket !== "function") { protoBadge.textContent = "WebSocket unsupported in this browser"; return; }
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     protoBadge.textContent = "connecting...";
     termOut.textContent = "";
-    const ws = new window.WebSocket(`${proto}//${window.location.host}${wsPath}`, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
-    ws.binaryType = "arraybuffer";
-    activeWs = ws;
-    ws.onopen = () => { protoBadge.textContent = "connected (serial)"; inputEl.disabled = false; inputEl.focus(); };
-    ws.onmessage = (ev) => {
-      const text = typeof ev.data === "string"
-        ? ev.data
-        : (typeof window.TextDecoder === "function" ? new window.TextDecoder("utf-8").decode(new Uint8Array(ev.data)) : String(ev.data));
-      termOut.textContent = (termOut.textContent + text).slice(-32768);
-      termOut.scrollTop = termOut.scrollHeight;
-    };
-    ws.onerror = () => { protoBadge.textContent = "unavailable (requires --driver kubectl + KubeVirt)"; };
-    ws.onclose = (ev) => {
-      if (protoBadge.textContent === "connected (serial)") protoBadge.textContent = `closed (${ev.code || 1000})`;
-      inputEl.disabled = true;
-      activeWs = null;
-    };
+    activeWs = new window.WebSocket(`${proto}//${window.location.host}${wsPath}`, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
+    _bindVmSerialSocketEvents(activeWs, { protoBadge, termOut, inputEl, onClear: () => { activeWs = null; } });
   };
   const sendLine = () => {
-    if (activeWs && activeWs.readyState === 1) {
-      activeWs.send(`${inputEl.value}\n`);
-      inputEl.value = "";
-    }
+    if (activeWs && activeWs.readyState === 1) { activeWs.send(`${inputEl.value}\n`); inputEl.value = ""; }
   };
   return { connect, disconnect, sendLine };
 }
@@ -1647,57 +1640,40 @@ function openVmRebootModal(res) {
   ]);
 }
 
+async function _mutateVmVolume(res, endpoint, verb, volumeId, errSlot, onUpdated) {
+  errSlot.textContent = "";
+  try {
+    const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}${endpoint}`, { volume_id: volumeId });
+    await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+    toast(`${verb} ${volumeId} ${endpoint === "/attach-volume" ? "to" : "from"} ${res.name}`, "ok");
+    onUpdated((out.resource && out.resource.spec && (out.resource.spec.volumeIds || out.resource.spec.attachedVolumes)) || []);
+    await refreshCoreData();
+  } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+}
+
 function openVmVolumesModal(res) {
   const errSlot = el("div");
   const volumes = state.resources.filter((r) => r.kind === "volume");
   const attached = (res.spec && (res.spec.volumeIds || res.spec.attachedVolumes)) || [];
   const volSel = el("select", null,
-    ...(volumes.length
-      ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`))
-      : [optEl("", "(No project block volumes — create a volume first)")]),
+    ...(volumes.length ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`)) : [optEl("", "(No project block volumes — create a volume first)")]),
   );
   const attachList = el("div", { style: "margin-top:10px" });
   function paintAttached(list) {
     attachList.textContent = "";
-    if (!list.length) {
-      attachList.appendChild(cardSub("No additional block volumes hot-attached to this VM."));
-      return;
-    }
+    if (!list.length) { attachList.appendChild(cardSub("No additional block volumes hot-attached to this VM.")); return; }
     attachList.appendChild(buildTable(["Volume ID", "Device", "Action"], list.map((a) => {
       const vid = typeof a === "string" ? a : (a.volumeId || a.volume_id || a.id);
       const dev = typeof a === "string" ? "virtio" : (a.deviceName || a.device || "virtio");
-      return [
-        cellMono(vid),
-        cellMono(dev),
-        btn("Detach", async () => {
-            errSlot.textContent = "";
-            try {
-              const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/detach-volume`, { volume_id: vid });
-              await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-              toast(`Detached ${vid} from ${res.name}`, "ok");
-              paintAttached((out.resource && out.resource.spec && (out.resource.spec.volumeIds || out.resource.spec.attachedVolumes)) || []);
-              await refreshCoreData();
-            } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-          }, "btn btn-sm btn-danger"),
-      ];
+      return [cellMono(vid), cellMono(dev), btn("Detach", () => _mutateVmVolume(res, "/detach-volume", "Detached", vid, errSlot, paintAttached), "btn btn-sm btn-danger")];
     })));
   }
   paintAttached(attached);
   openModal(`VM Block Volumes — ${res.name}`, el("div", null,
     errSlot,
     formRow(formField("Select Block Volume to Hot-Attach", volSel), el("div", { class: "field", style: "justify-content:flex-end" },
-        btnSm("Attach Volume", async () => {
-            if (!volSel.value) return;
-            errSlot.textContent = "";
-            try {
-              const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/attach-volume`, { volume_id: volSel.value });
-              await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-              toast(`Attached ${volSel.value} to ${res.name}`, "ok");
-              paintAttached((out.resource && out.resource.spec && (out.resource.spec.volumeIds || out.resource.spec.attachedVolumes)) || []);
-              await refreshCoreData();
-            } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-          }, "btn btn-sm btn-primary"),
-      )),
+      btnSm("Attach Volume", () => { if (volSel.value) _mutateVmVolume(res, "/attach-volume", "Attached", volSel.value, errSlot, paintAttached); }, "btn btn-sm btn-primary"),
+    )),
     attachList,
   ), [btn(t("close"), closeModal)]);
 }
