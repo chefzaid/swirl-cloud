@@ -1468,13 +1468,18 @@ vm.runInContext(`(async () => {
     } catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
   }
   const emptyRow = {};
-  const proxyRes = new Proxy({ available: true, summary: { healthy: true, overallScore: 95 }, backendsLive: { k8s: true }, overcommit: {}, metrics: [] }, {
+  const proxyRes = new Proxy({
+    available: true, summary: { healthy: true, overallScore: 95 }, counts: { nodesReady: 1, nodesTotal: 1 },
+    backendsLive: { k8s: true }, overcommit: {}, metrics: [], thermals: {}, nvme: {}, memory: {}, cpu: {},
+    usage: {}, limits: {}, quota: { limits: {}, used: {} }, totals: { monthly_eur: 12 }, policy: {},
+    hyok: { configured: false }, branding: {}, sync: {}, status: "ok", grade: "A", score: 95,
+  }, {
     get(target, prop) {
       if (prop in target) return target[prop];
       if (typeof prop === "symbol" || prop === "then" || prop === "toJSON") return undefined;
-      if (/(?:Count|Total|Pct|Score|Days|Hours|Seconds|Ms|Bytes|GiB|MiB|Cores|Avg|Max|Min|Rate|Ratio|Depth|Size)$/.test(prop)) return 1;
-      if (/(?:At|Date|Iso|Time|Timestamp|Version|Status|Grade|Sha|Hash|Markdown|Yaml|Text|Message|Reason|Title|Milestone)$/.test(prop)) return "ok";
-      if (/^(?:is|has|all|zero|healthy|clean|ready|enabled|active|ok)[A-Z]/.test(prop)) return true;
+      if (/(?:Count|Total|Pct|Score|Days|Hours|Seconds|Ms|Bytes|GiB|MiB|Cores|Avg|Max|Min|Rate|Ratio|Depth|Size|Eur)$/.test(prop)) return 1;
+      if (/(?:At|Date|Iso|Time|Timestamp|Version|Status|Grade|Sha|Hash|Markdown|Yaml|Text|Message|Reason|Title|Milestone|Url|Domain|Id|Name)$/.test(prop)) return "ok";
+      if (/^(?:is|has|all|zero|healthy|clean|ready|enabled|active|ok|frozen)[A-Z]?/.test(prop)) return true;
       return [emptyRow];
     }
   });
@@ -1486,6 +1491,18 @@ vm.runInContext(`(async () => {
       if (r && typeof r.then === "function") await r.catch((e) => errs.push("ASYNC " + cur + ": " + e.name + ": " + e.message));
       await Promise.resolve(); await Promise.resolve();
     } catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
+  }
+  state.resources = [{ id: "res-1", kind: "vm", name: "web-1", size: "vm-s", region: "eu-west-1", state: "running", monthly_eur: 12, spec: {}, tags: {} }];
+  const flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  for (const v of viewNames) {
+    cur = "viewFuzz:" + v; state.view = v;
+    try { renderView(); await flush(); }
+    catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
+  }
+  for (const tab of liveTabs) {
+    cur = "liveTabFuzz:" + tab; state.view = "live-cluster"; state.liveTab = tab;
+    try { renderView(); await flush(); }
+    catch (e) { errs.push("SYNC " + cur + ": " + e.name + ": " + e.message); }
   }
   console.log(JSON.stringify({ tested: DIAGNOSTICS_HUB_CATALOG.length, views: viewNames.length, tabs: liveTabs.length, extraModals: extraModals.length, errs }));
 })();`, ctx);
