@@ -1,14 +1,5 @@
 {{- if .Values.highAvailabilityEnabled }}
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: keycloak
-  namespace: infra
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels:
-      app: keycloak
+{{ include "swirl-cloud.pdb" (dict "name" "keycloak" "namespace" "infra" "minAvailable" 1) }}
 ---
 # K3s reapplies the CoreDNS Deployment on restart, so admission enforces the
 # availability settings, including against scaling back to one.
@@ -57,16 +48,7 @@ metadata:
 spec:
   policyName: swirl-cloud-coredns-availability
 ---
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: coredns
-  namespace: kube-system
-spec:
-  minAvailable: 2
-  selector:
-    matchLabels:
-      k8s-app: kube-dns
+{{ include "swirl-cloud.pdb" (dict "name" "coredns" "namespace" "kube-system" "minAvailable" 2 "labelKey" "k8s-app" "labelValue" "kube-dns") }}
 ---
 # Applications reach the shared cache through HAProxy. Redis replication and
 # Sentinel management are restricted to this release's server/proxy pods.

@@ -152,16 +152,7 @@ spec:
     name: postgres-ha
 {{- end }}
 ---
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: cloudnative-pg-operator
-  namespace: cnpg-system
-spec:
-  minAvailable: 2
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: cloudnative-pg
+{{ include "swirl-cloud.pdb" (dict "name" "cloudnative-pg-operator" "namespace" "cnpg-system" "minAvailable" 2 "labelKey" "app.kubernetes.io/name" "labelValue" "cloudnative-pg") }}
 ---
 # Outbound traffic of CloudNativePG instances in infra: cluster DNS, the
 # Kubernetes API (status/lease updates), peer instances (5432 replication and

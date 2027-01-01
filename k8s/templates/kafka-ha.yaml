@@ -84,16 +84,7 @@ data:
 {{- if eq $ha.phase "active" }}
 {{- range $name := list "kafka" "kafka-controller" }}
 ---
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: {{ $name }}
-  namespace: infra
-spec:
-  minAvailable: 2
-  selector:
-    matchLabels:
-      app: {{ $name }}
+{{ include "swirl-cloud.pdb" (dict "name" $name "namespace" "infra" "minAvailable" 2) }}
 {{- end }}
 {{- end }}
 {{- end }}

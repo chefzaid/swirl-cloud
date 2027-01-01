@@ -487,19 +487,7 @@ spec:
 {{- end }}
 {{- if ge $replicas 2 }}
 ---
-apiVersion: policy/v1
-kind: PodDisruptionBudget
-metadata:
-  name: cloud-control-plane
-  namespace: infra
-  labels:
-    app: cloud-control-plane
-    app.kubernetes.io/part-of: swirl-cloud
-spec:
-  minAvailable: 1
-  selector:
-    matchLabels:
-      app: cloud-control-plane
+{{ include "swirl-cloud.pdb" (dict "name" "cloud-control-plane" "namespace" "infra" "app" "cloud-control-plane" "partOf" "swirl-cloud" "minAvailable" 1) }}
 {{- end }}
 ---
 apiVersion: apps/v1

@@ -297,3 +297,30 @@ spec:
         key: {{ .remoteKey }}
         property: {{ .property }}
 {{- end -}}
+
+{{- /* Standard PodDisruptionBudget resource.
+Pass `(dict "name" ... "namespace" ... "minAvailable" 1)` plus optional
+`"labelKey"` (default "app"), `"labelValue"` (default .name), `"app"`, `"partOf"`. */ -}}
+{{- define "swirl-cloud.pdb" -}}
+{{- $labelKey := .labelKey | default "app" -}}
+{{- $labelValue := .labelValue | default .name -}}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .name }}
+  namespace: {{ .namespace }}
+{{- if or .app .partOf }}
+  labels:
+{{- if .app }}
+    app: {{ .app }}
+{{- end }}
+{{- if .partOf }}
+    app.kubernetes.io/part-of: {{ .partOf }}
+{{- end }}
+{{- end }}
+spec:
+  minAvailable: {{ .minAvailable }}
+  selector:
+    matchLabels:
+      {{ $labelKey }}: {{ $labelValue }}
+{{- end -}}
