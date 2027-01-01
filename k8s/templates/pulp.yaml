@@ -176,13 +176,7 @@ spec:
           port: 8080
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
-    - to:
-        - podSelector:
-            matchLabels:
-              app: postgres
-      ports:
-        - protocol: TCP
-          port: 5432
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "postgres" "port" 5432) | nindent 4 }}
     - to:
         - podSelector:
             matchExpressions:

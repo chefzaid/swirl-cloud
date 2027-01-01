@@ -202,25 +202,7 @@ spec:
           port: 8065
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
-    - to:
-        - podSelector:
-            matchLabels:
-              app: postgres
-      ports:
-        - protocol: TCP
-          port: 5432
-    - to:
-        - podSelector:
-            matchLabels:
-              app: keycloak
-      ports:
-        - protocol: TCP
-          port: 8080
-    - to:
-        - podSelector:
-            matchLabels:
-              app: mail-relay
-      ports:
-        - protocol: TCP
-          port: 25
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "postgres" "port" 5432) | nindent 4 }}
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "keycloak" "port" 8080) | nindent 4 }}
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "mail-relay" "port" 25) | nindent 4 }}
 {{- end }}

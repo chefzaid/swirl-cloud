@@ -257,13 +257,7 @@ spec:
           port: 6443
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
-    - to:
-        - podSelector:
-            matchLabels:
-              app: prometheus
-      ports:
-        - protocol: TCP
-          port: 9090
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "prometheus" "port" 9090) | nindent 4 }}
     - to:
         - podSelector:
             matchExpressions:

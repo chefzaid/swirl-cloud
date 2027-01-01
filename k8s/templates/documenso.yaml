@@ -135,41 +135,8 @@ spec:
     {{- include "swirl-cloud.traefik-ingress-rule" 3000 | nindent 4 }}
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: infra
-          podSelector:
-            matchLabels:
-              app: postgresql
-      ports:
-        - protocol: TCP
-          port: 5432
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: infra
-          podSelector:
-            matchLabels:
-              app: keycloak
-      ports:
-        - protocol: TCP
-          port: 8080
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: infra
-          podSelector:
-            matchLabels:
-              app: mail-relay
-      ports:
-        - protocol: TCP
-          port: 25
-    - to:
-        - podSelector:
-            matchLabels:
-              app: odoo
-      ports:
-        - protocol: TCP
-          port: 8069
+    {{- include "swirl-cloud.app-egress-rule" (dict "namespace" "infra" "app" "postgresql" "port" 5432) | nindent 4 }}
+    {{- include "swirl-cloud.app-egress-rule" (dict "namespace" "infra" "app" "keycloak" "port" 8080) | nindent 4 }}
+    {{- include "swirl-cloud.app-egress-rule" (dict "namespace" "infra" "app" "mail-relay" "port" 25) | nindent 4 }}
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "odoo" "port" 8069) | nindent 4 }}
 {{- end }}

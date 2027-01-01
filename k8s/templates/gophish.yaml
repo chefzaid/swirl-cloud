@@ -155,11 +155,5 @@ spec:
           port: 8080
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
-    - to:
-        - podSelector:
-            matchLabels:
-              app: mail-relay
-      ports:
-        - protocol: TCP
-          port: 25
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "mail-relay" "port" 25) | nindent 4 }}
 {{- end }}

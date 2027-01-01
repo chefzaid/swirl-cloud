@@ -245,14 +245,5 @@ spec:
           port: 8080
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: infra
-          podSelector:
-            matchLabels:
-              app: mariadb
-      ports:
-        - protocol: TCP
-          port: 3306
+    {{- include "swirl-cloud.app-egress-rule" (dict "namespace" "infra" "app" "mariadb" "port" 3306) | nindent 4 }}
 {{- end }}

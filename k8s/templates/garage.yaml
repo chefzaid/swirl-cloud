@@ -218,11 +218,5 @@ spec:
         - protocol: TCP
           port: 3903
   egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app: garage
-      ports:
-        - protocol: TCP
-          port: 3901
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "garage" "port" 3901) | nindent 4 }}
 {{- end }}

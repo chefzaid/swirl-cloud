@@ -134,25 +134,7 @@ spec:
           port: 8080
   egress:
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
-    - to:
-        - podSelector:
-            matchLabels:
-              app: mariadb
-      ports:
-        - protocol: TCP
-          port: 3306
-    - to:
-        - podSelector:
-            matchLabels:
-              app: redis
-      ports:
-        - protocol: TCP
-          port: 6379
-    - to:
-        - podSelector:
-            matchLabels:
-              app: keycloak
-      ports:
-        - protocol: TCP
-          port: 8080
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "mariadb" "port" 3306) | nindent 4 }}
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "redis" "port" 6379) | nindent 4 }}
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "keycloak" "port" 8080) | nindent 4 }}
 {{- end }}

@@ -235,12 +235,6 @@ spec:
         - protocol: TCP
           port: 8097
   egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app: cloud-control-plane
-      ports:
-        - protocol: TCP
-          port: 8090
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "cloud-control-plane" "port" 8090) | nindent 4 }}
     {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
 {{- end }}

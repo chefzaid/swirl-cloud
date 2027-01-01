@@ -145,11 +145,5 @@ spec:
         - protocol: TCP
           port: 8201
   egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app: openbao
-      ports:
-        - protocol: TCP
-          port: 8201
+    {{- include "swirl-cloud.app-egress-rule" (dict "app" "openbao" "port" 8201) | nindent 4 }}
 {{- end }}
