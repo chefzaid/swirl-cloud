@@ -1214,16 +1214,13 @@ function _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn) {
 function openLiveDeploymentLogsModal(namespace, deployment) {
   const metaLine = cardSub("Merging logs across all pods…", "margin-bottom:8px");
   const pre = codeBox(t("loading"), "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
-  let rawLogs = "";
-  let stopAuto = () => {};
-
+  let [rawLogs, stopAuto] = ["", () => {}];
   const controls = _createDeploymentLogsControls({
     onFilter: () => _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn),
     onRefresh: () => loadMerged(false),
     onPrevChange: () => { if (controls.prevCb.checked) stopAuto(); loadMerged(false); },
   });
   const { tailSel, podFilter, filterIn, prevCb, autoBtn, toolbar } = controls;
-
   async function loadMerged(silent = false) {
     if (!silent) pre.textContent = t("loading");
     try {
@@ -1236,11 +1233,8 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
       metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${podsScanned.length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
       _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn);
       if (silent) pre.scrollTop = pre.scrollHeight;
-    } catch (e) {
-      if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`;
-    }
+    } catch (e) { if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`; }
   }
-
   stopAuto = _bindPodLogsAutoTail(autoBtn, loadMerged, 5);
   openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, divBox(metaLine, toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),

@@ -125,31 +125,20 @@ async function boot() {
     applyUrlHash();
   }
   const [sz, rg, im, me, docsMeta, sshMeta, brandMeta, capsMeta] = await Promise.all([
-    apiGetOr("/sizes", { sizes: {} }),
-    apiGetOr("/regions", { regions: {} }),
-    apiGetOr("/images", { images: {} }),
-    apiGetOr("/me"),
-    apiGetOr("/docs", { sections: [], articles: [] }),
-    apiGetOr("/me/ssh-keys", { items: [] }),
-    apiGetOr("/branding", { active: false }),
-    apiGetOr("/driver/capabilities", { kinds: {} }),
+    apiGetOr("/sizes", { sizes: {} }), apiGetOr("/regions", { regions: {} }),
+    apiGetOr("/images", { images: {} }), apiGetOr("/me"),
+    apiGetOr("/docs", { sections: [], articles: [] }), apiGetOr("/me/ssh-keys", { items: [] }),
+    apiGetOr("/branding", { active: false }), apiGetOr("/driver/capabilities", { kinds: {} }),
   ]);
   applyRuntimeBrandingToDom(brandMeta);
-  state.sizes = sz.sizes || {};
-  state.currency = sz.currency || "EUR";
-  state.driverCaps = (capsMeta && capsMeta.kinds) || {};
-  state.regions = rg.regions || {};
-  state.images = im.images || {};
-  state.me = me;
-  state.docsSections = docsMeta.sections || [];
-  state.docsArticles = docsMeta.articles || [];
-  state.sshKeys = sshMeta.items || [];
+  Object.assign(state, {
+    sizes: sz.sizes || {}, currency: sz.currency || "EUR", driverCaps: (capsMeta && capsMeta.kinds) || {},
+    regions: rg.regions || {}, images: im.images || {}, me,
+    docsSections: docsMeta.sections || [], docsArticles: docsMeta.articles || [], sshKeys: sshMeta.items || [],
+  });
   await refreshCoreData();
   connectProjectStream();
-  if (state.view === "docs" && state.docsActiveId) {
-    await openDocArticle(state.docsActiveId);
-    return;
-  }
+  if (state.view === "docs" && state.docsActiveId) { await openDocArticle(state.docsActiveId); return; }
   renderView();
 }
 

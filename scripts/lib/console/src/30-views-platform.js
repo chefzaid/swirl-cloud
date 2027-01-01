@@ -1263,6 +1263,16 @@ async function _openWebhookRetriesModal(w, whBase) {
   } catch (e) { toast(e.message, "err"); }
 }
 
+async function _openWebhookDeliveriesModal(w, whBase) {
+  try {
+    const rows = (await apiGet(`${whBase}/deliveries`)).items || [];
+    openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
+      ["Time", "Event", "Status", "Latency", "Error"],
+      rows.map((d) => [formatDate(d.created_at), cellMono(d.event), cellPill(d.http_status ? `HTTP ${d.http_status}` : "ERR", d.ok ? "ok" : "err"), `${d.duration_ms} ms`, d.error || "—"]),
+    ) : cardSub("No live webhook deliveries recorded yet."), [btn(t("close"), closeModal)]);
+  } catch (e) { toast(e.message, "err"); }
+}
+
 function _buildWebhookRowActions(w, onChanged) {
   const whBase = `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`;
   return pageActions(
@@ -1270,8 +1280,7 @@ function _buildWebhookRowActions(w, onChanged) {
       try {
         const p = await apiRequest("POST", `${whBase}/test`, {});
         openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [
-          btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")),
-          btn(t("close"), closeModal),
+          btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")), btn(t("close"), closeModal),
         ]);
       } catch (e) { toast(e.message, "err"); }
     }),
@@ -1282,22 +1291,11 @@ function _buildWebhookRowActions(w, onChanged) {
         openModal(`Live Webhook Delivery Result: ${w.name}`, codeBox(JSON.stringify(d, null, 2)), [btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary"),
-    btnSm("Deliveries", async () => {
-      try {
-        const rows = (await apiGet(`${whBase}/deliveries`)).items || [];
-        openModal(`Webhook Delivery History: ${w.name}`, rows.length ? buildTable(
-          ["Time", "Event", "Status", "Latency", "Error"],
-          rows.map((d) => [formatDate(d.created_at), cellMono(d.event), cellPill(d.http_status ? `HTTP ${d.http_status}` : "ERR", d.ok ? "ok" : "err"), `${d.duration_ms} ms`, d.error || "—"]),
-        ) : cardSub("No live webhook deliveries recorded yet."), [btn(t("close"), closeModal)]);
-      } catch (e) { toast(e.message, "err"); }
-    }),
+    btnSm("Deliveries", () => _openWebhookDeliveriesModal(w, whBase)),
     btnSm("Retries", () => _openWebhookRetriesModal(w, whBase)),
     btn(t("delete"), async () => {
-      try {
-        await apiRequest("DELETE", whBase);
-        toast(`Deleted webhook ${w.name}`, "warn");
-        onChanged();
-      } catch (e) { toast(e.message, "err"); }
+      try { await apiRequest("DELETE", whBase); toast(`Deleted webhook ${w.name}`, "warn"); onChanged(); }
+      catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-danger"),
   );
 }
@@ -1788,39 +1786,40 @@ function _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns, onApplied 
   ));
 }
 
+async function _compileDevEdgeRules(fields, { isLive, errSlot, outSlot, onApplied }) {
+  errSlot.textContent = "";
+  outSlot.textContent = "";
+  try {
+    const cidrs = fields.ip.value.split(",").map((s) => s.trim()).filter(Boolean);
+    const r = await apiRequest("POST", `${scopeBase()}/edge-rules/compile`, {
+      app_name: fields.app.value.trim(), namespace: fields.ns.value, env: fields.env.value,
+      ip_allowlist: cidrs.length ? cidrs : null,
+      rate_limit: { average: Number(fields.avg.value) || 100, burst: Number(fields.burst.value) || 200, period: "1s" },
+      staff_gate: fields.staff.checked ? true : null,
+    });
+    _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns: fields.ns.value, onApplied });
+    toast("Gateway edge rules compiled", "ok");
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderDevTabEdge(container, errSlot, outSlot) {
-  const appIn = textInput("", `${state.project}-web`);
-  const envSel = selBox(...["prod", "uat", "int", "preview"].map((x) => optEl(x, x)));
-  const nsSel = selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x)));
-  const ipIn = textInput("Optional CIDRs (comma-separated)", "198.51.100.0/24");
-  const avgIn = numInput("100");
-  const burstIn = numInput("200");
-  const staffCb = checkInput();
-  const liveSlot = divBox();
-  const isLive = Boolean(state.me && state.me.live_k8s);
-  const loadManagedMiddlewares = () => { if (isLive) _loadManagedTraefikMiddlewares(nsSel, liveSlot); };
-  nsSel.onchange = loadManagedMiddlewares;
+  const fields = {
+    app: textInput("", `${state.project}-web`),
+    env: selBox(...["prod", "uat", "int", "preview"].map((x) => optEl(x, x))),
+    ns: selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x))),
+    ip: textInput("Optional CIDRs (comma-separated)", "198.51.100.0/24"),
+    avg: numInput("100"), burst: numInput("200"), staff: checkInput(),
+  };
+  const [liveSlot, isLive] = [divBox(), Boolean(state.me && state.me.live_k8s)];
+  const loadManagedMiddlewares = () => { if (isLive) _loadManagedTraefikMiddlewares(fields.ns, liveSlot); };
+  fields.ns.onchange = loadManagedMiddlewares;
   container.appendChild(cardBox(
     cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")),
     errSlot,
-    formRow(formField("App Name", appIn), formField("Environment", envSel), formField("Live Cluster Namespace", nsSel), formField("IP Allowlist CIDRs", ipIn)),
-    formRow(formField("Rate Limit Average (/s)", avgIn), formField("Rate Limit Burst", burstIn)),
-    checkRow(staffCb, "Require Keycloak staff sign-in gate (oauth2-proxy-staff)", "margin-bottom:10px"),
-    btn("Compile Traefik Middlewares", async () => {
-      errSlot.textContent = "";
-      outSlot.textContent = "";
-      try {
-        const cidrs = ipIn.value.split(",").map((s) => s.trim()).filter(Boolean);
-        const r = await apiRequest("POST", `${scopeBase()}/edge-rules/compile`, {
-          app_name: appIn.value.trim(), namespace: nsSel.value, env: envSel.value,
-          ip_allowlist: cidrs.length ? cidrs : null,
-          rate_limit: { average: Number(avgIn.value) || 100, burst: Number(burstIn.value) || 200, period: "1s" },
-          staff_gate: staffCb.checked ? true : null,
-        });
-        _renderCompiledEdgeMiddlewaresCard(outSlot, r, { isLive, ns: nsSel.value, onApplied: loadManagedMiddlewares });
-        toast("Gateway edge rules compiled", "ok");
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary"),
+    formRow(formField("App Name", fields.app), formField("Environment", fields.env), formField("Live Cluster Namespace", fields.ns), formField("IP Allowlist CIDRs", fields.ip)),
+    formRow(formField("Rate Limit Average (/s)", fields.avg), formField("Rate Limit Burst", fields.burst)),
+    checkRow(fields.staff, "Require Keycloak staff sign-in gate (oauth2-proxy-staff)", "margin-bottom:10px"),
+    btn("Compile Traefik Middlewares", () => _compileDevEdgeRules(fields, { isLive, errSlot, outSlot, onApplied: loadManagedMiddlewares }), "btn btn-primary"),
   ));
   container.appendChild(outSlot);
   container.appendChild(liveSlot);

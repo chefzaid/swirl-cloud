@@ -512,22 +512,15 @@ function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
     kpiCard("Backing Pods", String((r.pods || []).length), "Live pod instances"),
   ));
   if ((r.conditions || []).length) {
-    bodySlot.appendChild(divStyled("margin-bottom:12px",
-      buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
-        cellStrong(c.type),
-        cellPill(c.status, c.status === "True" ? "ok" : "warn"),
-        cellMono(c.reason || "—"),
-        c.message || "—",
-      ])),
-    ));
+    bodySlot.appendChild(divStyled("margin-bottom:12px", buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
+      cellStrong(c.type), cellPill(c.status, c.status === "True" ? "ok" : "warn"), cellMono(c.reason || "—"), c.message || "—",
+    ]))));
   }
   if ((r.pods || []).length) {
     bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => {
       const pRef = { namespace, name: p.name, containers: [] };
       return [
-        cellMono(p.name),
-        cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"),
-        cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
+        cellMono(p.name), cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"), cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
         String(p.restarts || 0),
         pageActions(btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }), btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); })),
       ];
