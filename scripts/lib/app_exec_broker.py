@@ -148,6 +148,32 @@ class AppExecBroker:
                 message="Production JIT grant is invalid, mismatched, or expired",
             )
 
+    def _authorize_interactive_session(
+        self,
+        *,
+        ctx: dict,
+        role: str,
+        action: str,
+        target_kind_norm: str,
+        personal_ephemeral_login: bool,
+        env_norm: str,
+        jit_grant: dict | None,
+    ) -> None:
+        if role not in ("developer", "owner", "admin"):
+            self._deny_session(**ctx, reason="role_denied", message=f"Role {role!r} may not run {action}")
+        if target_kind_norm == "database" and personal_ephemeral_login is not True:
+            self._deny_session(
+                **ctx, reason="shared_db_credentials_forbidden",
+                message="Database port-forward requires a personal short-lived login, never shared app credentials",
+            )
+        if env_norm == "prod":
+            self._validate_prod_jit_grant(
+                jit_grant=jit_grant, actor=ctx["actor"], role=role, action=action,
+                project=ctx["project"], target=ctx["target"], now=ctx["now"],
+            )
+        elif env_norm not in NON_PROD_ENVS:
+            raise ExecBrokerError(f"Unknown environment {env_norm!r}")
+
     def start_session(
         self,
         *,
@@ -183,19 +209,10 @@ class AppExecBroker:
             if role not in ("viewer", "developer", "owner", "admin"):
                 self._deny_session(**ctx, reason="role_denied", message=f"Role {role!r} may not stream logs")
         else:
-            if role not in ("developer", "owner", "admin"):
-                self._deny_session(**ctx, reason="role_denied", message=f"Role {role!r} may not run {action}")
-            if target_kind_norm == "database" and personal_ephemeral_login is not True:
-                self._deny_session(
-                    **ctx, reason="shared_db_credentials_forbidden",
-                    message="Database port-forward requires a personal short-lived login, never shared app credentials",
-                )
-            if env_norm == "prod":
-                self._validate_prod_jit_grant(
-                    jit_grant=jit_grant, actor=actor, role=role, action=action, project=project, target=target, now=ts,
-                )
-            elif env_norm not in NON_PROD_ENVS:
-                raise ExecBrokerError(f"Unknown environment {env_norm!r}")
+            self._authorize_interactive_session(
+                ctx=ctx, role=role, action=action, target_kind_norm=target_kind_norm,
+                personal_ephemeral_login=personal_ephemeral_login, env_norm=env_norm, jit_grant=jit_grant,
+            )
 
         sid = f"exec_{secrets.token_hex(6)}"
         session = {

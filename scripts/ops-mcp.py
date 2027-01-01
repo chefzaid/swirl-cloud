@@ -400,34 +400,45 @@ class OpsMcpServer:
             self._reject_tool_call(name, args, "invalid_state", f"Unsupported state {state!r}")
         return self.backends.gitlab_issues(project=project, kind=kind, state=state, limit=limit)
 
+    def _tool_prom_query(self, name: str, args: dict) -> dict | list:
+        query = str(args.get("query", "")).strip()
+        if not query or len(query) > 2000:
+            self._reject_tool_call(name, args, "invalid_query", "prom_query requires a non-empty query <= 2000 chars")
+        return self.backends.prom_query(query)
+
+    def _tool_argocd_app_status(self, name: str, args: dict) -> dict | list:
+        app_name = str(args.get("app_name", "")).strip()
+        if not app_name or not self._APP_NAME_RE.fullmatch(app_name) or ".." in app_name:
+            self._reject_tool_call(name, args, "invalid_app_name", "argocd_app_status requires a valid app_name")
+        return self.backends.argocd_app_status(app_name)
+
+    def _tool_alert_runbook_lookup(self, name: str, args: dict) -> dict | list:
+        alert_name = str(args.get("alert_name", "")).strip()
+        if not alert_name or len(alert_name) > 128:
+            self._reject_tool_call(name, args, "invalid_alert_name", "alert_runbook_lookup requires a non-empty alert_name <= 128 chars")
+        limit = _strict_int(args.get("limit"), 5, "limit")
+        backend = self.backends if hasattr(self.backends, "alert_runbook_lookup") else DefaultReadOnlyBackends()
+        return backend.alert_runbook_lookup(alert_name=alert_name, limit=limit)
+
+    def _tool_odoo_leads(self, name: str, args: dict) -> dict | list:
+        stage = args.get("stage")
+        if stage is not None and (not isinstance(stage, str) or len(stage.strip()) > 80):
+            self._reject_tool_call(name, args, "invalid_stage", "odoo_leads stage must be a string <= 80 chars")
+        return self.backends.odoo_leads(stage=stage, limit=_strict_int(args.get("limit"), 20, "limit"))
+
     def _dispatch_tool_call(self, name: str, args: dict) -> dict | list:
-        if name == "prom_query":
-            query = str(args.get("query", "")).strip()
-            if not query or len(query) > 2000:
-                self._reject_tool_call(name, args, "invalid_query", "prom_query requires a non-empty query <= 2000 chars")
-            return self.backends.prom_query(query)
-        if name == "kibana_log_search":
-            return self._tool_kibana_log_search(name, args)
-        if name == "argocd_app_status":
-            app_name = str(args.get("app_name", "")).strip()
-            if not app_name or not self._APP_NAME_RE.fullmatch(app_name) or ".." in app_name:
-                self._reject_tool_call(name, args, "invalid_app_name", "argocd_app_status requires a valid app_name")
-            return self.backends.argocd_app_status(app_name)
-        if name == "gitlab_issues":
-            return self._tool_gitlab_issues(name, args)
-        if name == "alert_runbook_lookup":
-            alert_name = str(args.get("alert_name", "")).strip()
-            if not alert_name or len(alert_name) > 128:
-                self._reject_tool_call(name, args, "invalid_alert_name", "alert_runbook_lookup requires a non-empty alert_name <= 128 chars")
-            limit = _strict_int(args.get("limit"), 5, "limit")
-            backend = self.backends if hasattr(self.backends, "alert_runbook_lookup") else DefaultReadOnlyBackends()
-            return backend.alert_runbook_lookup(alert_name=alert_name, limit=limit)
-        if name == "odoo_leads":
-            stage = args.get("stage")
-            if stage is not None and (not isinstance(stage, str) or len(stage.strip()) > 80):
-                self._reject_tool_call(name, args, "invalid_stage", "odoo_leads stage must be a string <= 80 chars")
-            return self.backends.odoo_leads(stage=stage, limit=_strict_int(args.get("limit"), 20, "limit"))
-        raise OpsMcpError(f"Unhandled tool {name!r}")
+        handlers = {
+            "prom_query": self._tool_prom_query,
+            "kibana_log_search": self._tool_kibana_log_search,
+            "argocd_app_status": self._tool_argocd_app_status,
+            "gitlab_issues": self._tool_gitlab_issues,
+            "alert_runbook_lookup": self._tool_alert_runbook_lookup,
+            "odoo_leads": self._tool_odoo_leads,
+        }
+        handler = handlers.get(name)
+        if handler is None:
+            raise OpsMcpError(f"Unhandled tool {name!r}")
+        return handler(name, args)
 
     def _call_tool(self, name: str, arguments: dict | None) -> dict | list:
         args = arguments if isinstance(arguments, dict) else {}

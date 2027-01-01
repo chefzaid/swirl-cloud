@@ -50,15 +50,10 @@ def _compile_rate_limit_spec(rate_limit: dict) -> dict:
     return {"rateLimit": {"average": avg, "burst": burst, "period": period}}
 
 
-def _compile_cors_spec(cors: dict) -> dict:
-    raw_origins = cors.get("allowed_origins")
+def _validate_cors_origins(raw_origins: object, allow_creds: bool) -> list[str]:
     if not isinstance(raw_origins, (list, tuple)):
         raise EdgeRulesError("CORS allowed_origins must be a non-empty list")
     origins = [str(o).strip() for o in raw_origins if str(o).strip()]
-    raw_creds = cors.get("allow_credentials", False)
-    if not isinstance(raw_creds, bool):
-        raise EdgeRulesError("CORS allow_credentials must be a boolean")
-    allow_creds = raw_creds
     if not origins:
         raise EdgeRulesError("CORS configuration requires non-empty allowed_origins")
     for orig in origins:
@@ -70,6 +65,14 @@ def _compile_cors_spec(cors: dict) -> dict:
                 raise EdgeRulesError(f"CORS origin {orig!r} must be '*' or a bare http(s)://host[:port] origin")
     if allow_creds and ("*" in origins or any(o.lower() == "null" for o in origins)):
         raise EdgeRulesError("CORS wildcard '*' or 'null' origin cannot be combined with allow_credentials=True")
+    return origins
+
+
+def _compile_cors_spec(cors: dict) -> dict:
+    raw_creds = cors.get("allow_credentials", False)
+    if not isinstance(raw_creds, bool):
+        raise EdgeRulesError("CORS allow_credentials must be a boolean")
+    origins = _validate_cors_origins(cors.get("allowed_origins"), raw_creds)
     raw_methods = cors.get("allowed_methods")
     if raw_methods is not None and not isinstance(raw_methods, (list, tuple)):
         raise EdgeRulesError("CORS allowed_methods must be a list")
@@ -81,7 +84,7 @@ def _compile_cors_spec(cors: dict) -> dict:
         "headers": {
             "accessControlAllowOriginList": origins,
             "accessControlAllowMethods": methods,
-            "accessControlAllowCredentials": allow_creds,
+            "accessControlAllowCredentials": raw_creds,
             "accessControlMaxAge": 600,
             "addVaryHeader": True,
         }
