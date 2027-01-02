@@ -933,7 +933,18 @@ class WorkloadsMixin:
         }
 
     @staticmethod
-    def _validate_cronjob_containers_pss(pod_spec: dict[str, Any]) -> None:
+    def _validate_cronjob_container_caps(csec: dict[str, Any]) -> None:
+        caps = csec.get("capabilities")
+        if isinstance(caps, dict):
+            added = caps.get("add") or []
+            if not isinstance(added, list) or any(str(c).upper() != "NET_BIND_SERVICE" for c in added):
+                raise LiveK8sError(
+                    "Applied CronJob containers may only add NET_BIND_SERVICE capability (PSS restricted)",
+                    status_code=400,
+                )
+
+    @classmethod
+    def _validate_cronjob_containers_pss(cls, pod_spec: dict[str, Any]) -> None:
         for ctr_list_name in ("containers", "initContainers", "ephemeralContainers"):
             val = pod_spec.get(ctr_list_name)
             if val is not None and not isinstance(val, list):
@@ -953,14 +964,7 @@ class WorkloadsMixin:
                 )
             if csec.get("runAsUser") == 0 and not isinstance(csec.get("runAsUser"), bool):
                 raise LiveK8sError("Applied CronJob containers must not set runAsUser: 0", status_code=400)
-            caps = csec.get("capabilities")
-            if isinstance(caps, dict):
-                added = caps.get("add") or []
-                if not isinstance(added, list) or any(str(c).upper() != "NET_BIND_SERVICE" for c in added):
-                    raise LiveK8sError(
-                        "Applied CronJob containers may only add NET_BIND_SERVICE capability (PSS restricted)",
-                        status_code=400,
-                    )
+            cls._validate_cronjob_container_caps(csec)
 
     @staticmethod
     def _extract_cronjob_pod_spec(manifest: dict[str, Any]) -> dict[str, Any]:
@@ -970,6 +974,15 @@ class WorkloadsMixin:
         if not isinstance(cur, dict):
             raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
         return cur
+
+    @staticmethod
+    def _validate_cronjob_volumes(pod_spec: dict[str, Any]) -> None:
+        vols = pod_spec.get("volumes")
+        if vols is not None and not isinstance(vols, list):
+            raise LiveK8sError("Applied CronJob volumes must be a list", status_code=400)
+        for vol in list(vols or []):
+            if isinstance(vol, dict) and vol.get("hostPath") is not None:
+                raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
 
     @classmethod
     def _validate_cronjob_pss_restricted(cls, manifest: dict[str, Any]) -> None:
@@ -985,16 +998,23 @@ class WorkloadsMixin:
             raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
         if sec.get("runAsUser") == 0 and not isinstance(sec.get("runAsUser"), bool):
             raise LiveK8sError("Applied CronJob must not set runAsUser: 0", status_code=400)
-        vols = pod_spec.get("volumes")
-        if vols is not None and not isinstance(vols, list):
-            raise LiveK8sError("Applied CronJob volumes must be a list", status_code=400)
-        for vol in list(vols or []):
-            if isinstance(vol, dict) and vol.get("hostPath") is not None:
-                raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
+        cls._validate_cronjob_volumes(pod_spec)
         cls._validate_cronjob_containers_pss(pod_spec)
 
     @staticmethod
-    def _validate_log_drain_urls(manifest: dict[str, Any], spec_text: str) -> None:
+    def _validate_single_log_drain_url(u: str) -> None:
+        if any(ch.isspace() or ord(ch) < 32 for ch in u) or not u.startswith(("https://", "tls://")):
+            raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
+        parsed_ep = urlparse(u)
+        if parsed_ep.username is not None or parsed_ep.password is not None:
+            raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
+        try:
+            cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
+        except ValueError as exc:
+            raise LiveK8sError(str(exc), status_code=400) from exc
+
+    @classmethod
+    def _validate_log_drain_urls(cls, manifest: dict[str, Any], spec_text: str) -> None:
         spec_map = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
         urls_to_check: list[str] = []
         ep = str(spec_map.get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
@@ -1004,15 +1024,7 @@ class WorkloadsMixin:
             if found_url not in urls_to_check:
                 urls_to_check.append(found_url)
         for u in urls_to_check:
-            if any(ch.isspace() or ord(ch) < 32 for ch in u) or not u.startswith(("https://", "tls://")):
-                raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
-            parsed_ep = urlparse(u)
-            if parsed_ep.username is not None or parsed_ep.password is not None:
-                raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
-            try:
-                cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
-            except ValueError as exc:
-                raise LiveK8sError(str(exc), status_code=400) from exc
+            cls._validate_single_log_drain_url(u)
 
     @classmethod
     def _build_managed_configmap_manifest(cls, kind_key: str, ns: str, name: str, manifest: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -1295,6 +1307,35 @@ class WorkloadsMixin:
             },
         }
 
+    @staticmethod
+    def _validate_office_hours_params(
+        namespace: str, deployment: str, start_hour: int, end_hour: int,
+        weekdays: list[int] | tuple[int, ...], wake_replicas: int, timezone_name: str,
+    ) -> tuple[str, str, int, int, int, str]:
+        ns = _valid_name(namespace, "namespace")
+        if ns not in SLEEPABLE_NAMESPACES:
+            raise LiveK8sError(
+                f"Office-hours auto-sleep is strictly restricted to non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)}); production namespace {ns!r} is permanently protected",
+                status_code=403,
+            )
+        dep = _valid_name(deployment, "deployment")
+        sh, eh = _strict_int(start_hour, "start_hour"), _strict_int(end_hour, "end_hour")
+        if not (0 <= sh <= 23) or not (1 <= eh <= 24) or sh >= eh:
+            raise LiveK8sError("Require 0 <= start_hour < end_hour <= 24", status_code=400)
+        replicas = _strict_int(wake_replicas, "wake_replicas")
+        if replicas < 1 or replicas > 10:
+            raise LiveK8sError("wake_replicas must be between 1 and 10", status_code=400)
+        try:
+            ZoneInfo(timezone_name)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise LiveK8sError(f"Invalid IANA timezone: {timezone_name!r}", status_code=400) from exc
+        if not isinstance(weekdays, (list, tuple)):
+            raise LiveK8sError("weekdays must be a list of integers in 0..6 (Mon=0..Sun=6)", status_code=400)
+        days = sorted({_strict_int(d, "weekday") for d in weekdays})
+        if not days or any(d < 0 or d > 6 for d in days):
+            raise LiveK8sError("weekdays must contain values in 0..6 (Mon=0..Sun=6)", status_code=400)
+        return ns, dep, sh, eh, replicas, ",".join(str((d + 1) % 7) for d in days)
+
     def apply_office_hours_schedule(
         self,
         namespace: str,
@@ -1308,33 +1349,9 @@ class WorkloadsMixin:
         runtime_image: str = "",
     ) -> dict[str, Any]:
         """Create/update PSS-restricted wake & sleep CronJobs for a non-prod Deployment."""
-        ns = _valid_name(namespace, "namespace")
-        if ns not in SLEEPABLE_NAMESPACES:
-            raise LiveK8sError(
-                f"Office-hours auto-sleep is strictly restricted to non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)}); production namespace {ns!r} is permanently protected",
-                status_code=403,
-            )
-        dep = _valid_name(deployment, "deployment")
-        sh = _strict_int(start_hour, "start_hour")
-        eh = _strict_int(end_hour, "end_hour")
-        if not (0 <= sh <= 23) or not (1 <= eh <= 24) or sh >= eh:
-            raise LiveK8sError("Require 0 <= start_hour < end_hour <= 24", status_code=400)
-        replicas = _strict_int(wake_replicas, "wake_replicas")
-        if replicas < 1 or replicas > 10:
-            raise LiveK8sError("wake_replicas must be between 1 and 10", status_code=400)
-        try:
-            ZoneInfo(timezone_name)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise LiveK8sError(f"Invalid IANA timezone: {timezone_name!r}", status_code=400) from exc
-
-        if not isinstance(weekdays, (list, tuple)):
-            raise LiveK8sError("weekdays must be a list of integers in 0..6 (Mon=0..Sun=6)", status_code=400)
-        days = sorted({_strict_int(d, "weekday") for d in weekdays})
-        if not days or any(d < 0 or d > 6 for d in days):
-            raise LiveK8sError("weekdays must contain values in 0..6 (Mon=0..Sun=6)", status_code=400)
-        # Convert Python weekday (Mon=0..Sun=6) to standard cron day-of-week (Sun=0, Mon=1..Sat=6)
-        cron_dows = ",".join(str((d + 1) % 7) for d in days)
-
+        ns, dep, sh, eh, replicas, cron_dows = self._validate_office_hours_params(
+            namespace, deployment, start_hour, end_hour, weekdays, wake_replicas, timezone_name,
+        )
         image = (runtime_image or os.environ.get("CONSOLE_RUNTIME_IMAGE") or "").strip()
         if not image:
             image = "docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
@@ -1845,6 +1862,35 @@ class WorkloadsMixin:
             "deletedAt": _utc_now_iso(),
         }
 
+    @staticmethod
+    def _build_container_restart_item(p_ns: str, p_name: str, phase: str, cs: dict[str, Any]) -> dict[str, Any] | None:
+        restarts = int(cs.get("restartCount") or 0)
+        cur, last = cs.get("state") or {}, cs.get("lastState") or {}
+        waiting = cur.get("waiting") or {}
+        term_cur, term_last = cur.get("terminated") or {}, last.get("terminated") or {}
+        wait_reason = str(waiting.get("reason") or "")
+        last_reason = str(term_last.get("reason") or term_cur.get("reason") or "")
+        exit_code = term_last.get("exitCode") if term_last else (term_cur.get("exitCode") if term_cur else None)
+        finished_at = str(term_last.get("finishedAt") or term_cur.get("finishedAt") or "")
+        is_oom = (last_reason == "OOMKilled") or (exit_code == 137)
+        is_crash = wait_reason in ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError")
+        if restarts <= 0 and not is_oom and not is_crash:
+            return None
+        return {
+            "namespace": p_ns,
+            "pod": p_name,
+            "container": str(cs.get("name") or ""),
+            "phase": phase,
+            "ready": bool(cs.get("ready")),
+            "restarts": restarts,
+            "waitingReason": wait_reason,
+            "lastTerminatedReason": last_reason or ("Running" if not wait_reason else wait_reason),
+            "lastExitCode": exit_code,
+            "lastFinishedAt": finished_at,
+            "oomKilled": is_oom,
+            "crashLoop": is_crash,
+        }
+
     @_require_k8s(summary={}, items=[])
     def list_container_restarts(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit live container restarts, OOMKills (exit 137), CrashLoopBackOff, and waiting anomalies across readable namespaces."""
@@ -1855,40 +1901,13 @@ class WorkloadsMixin:
 
         items: list[dict[str, Any]] = []
         for p_ns, p in _iter_readable_items(raw):
-            meta = p.get("metadata") or {}
-            p_name = str(meta.get("name") or "")
+            p_name = str((p.get("metadata") or {}).get("name") or "")
             st = p.get("status") or {}
             phase = str(st.get("phase") or "Unknown")
-            all_cs = (st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or [])
-            for cs in all_cs:
-                restarts = int(cs.get("restartCount") or 0)
-                cur = cs.get("state") or {}
-                last = cs.get("lastState") or {}
-                waiting = cur.get("waiting") or {}
-                term_cur = cur.get("terminated") or {}
-                term_last = last.get("terminated") or {}
-                wait_reason = str(waiting.get("reason") or "")
-                last_reason = str(term_last.get("reason") or term_cur.get("reason") or "")
-                exit_code = term_last.get("exitCode") if term_last else (term_cur.get("exitCode") if term_cur else None)
-                finished_at = str(term_last.get("finishedAt") or term_cur.get("finishedAt") or "")
-                is_oom = (last_reason == "OOMKilled") or (exit_code == 137)
-                is_crash = wait_reason in ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError")
-                if restarts <= 0 and not is_oom and not is_crash:
-                    continue
-                items.append({
-                    "namespace": p_ns,
-                    "pod": p_name,
-                    "container": str(cs.get("name") or ""),
-                    "phase": phase,
-                    "ready": bool(cs.get("ready")),
-                    "restarts": restarts,
-                    "waitingReason": wait_reason,
-                    "lastTerminatedReason": last_reason or ("Running" if not wait_reason else wait_reason),
-                    "lastExitCode": exit_code,
-                    "lastFinishedAt": finished_at,
-                    "oomKilled": is_oom,
-                    "crashLoop": is_crash,
-                })
+            for cs in (st.get("initContainerStatuses") or []) + (st.get("containerStatuses") or []):
+                row = self._build_container_restart_item(p_ns, p_name, phase, cs)
+                if row is not None:
+                    items.append(row)
         items.sort(key=lambda x: (not x["crashLoop"], not x["oomKilled"], -x["restarts"], x["namespace"], x["pod"]))
         return _ok_resp({
             "summary": {
@@ -1899,6 +1918,23 @@ class WorkloadsMixin:
             },
             "items": items[:100],
         })
+
+    def _list_deployment_rollout_pods(self, ns: str, dep: str) -> list[dict[str, Any]]:
+        pods_out = []
+        for p in self._safe_list_raw(f"/api/v1/namespaces/{ns}/pods").get("items") or []:
+            pnm = str((p.get("metadata") or {}).get("name") or "")
+            if not (pnm == dep or pnm.startswith(f"{dep}-")):
+                continue
+            pst = p.get("status") or {}
+            cs = pst.get("containerStatuses") or []
+            pods_out.append({
+                "name": pnm,
+                "phase": str(pst.get("phase") or "Unknown"),
+                "ready": bool(cs) and all(bool(c.get("ready")) for c in cs),
+                "restarts": sum(int(c.get("restartCount") or 0) for c in cs),
+                "startedAt": str(pst.get("startTime") or ""),
+            })
+        return pods_out
 
     def get_deployment_rollout_status(self, namespace: str, deployment: str) -> dict[str, Any]:
         """Inspect live Deployment rollout progress (generation, updated/ready/available replicas, conditions, and backing pods)."""
@@ -1937,21 +1973,7 @@ class WorkloadsMixin:
         else:
             rollout_state = "progressing"
 
-        pods_out = []
-        for p in self._safe_list_raw(f"/api/v1/namespaces/{ns}/pods").get("items") or []:
-            pm = p.get("metadata") or {}
-            pnm = str(pm.get("name") or "")
-            if not (pnm == dep or pnm.startswith(f"{dep}-")):
-                continue
-            pst = p.get("status") or {}
-            cs = pst.get("containerStatuses") or []
-            pods_out.append({
-                "name": pnm,
-                "phase": str(pst.get("phase") or "Unknown"),
-                "ready": bool(cs) and all(bool(c.get("ready")) for c in cs),
-                "restarts": sum(int(c.get("restartCount") or 0) for c in cs),
-                "startedAt": str(pst.get("startTime") or ""),
-            })
+        pods_out = self._list_deployment_rollout_pods(ns, dep)
 
         return _ok_resp({
             "namespace": ns,

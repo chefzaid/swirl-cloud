@@ -640,8 +640,7 @@ class WorkloadAuditsMixin:
             cts = str(meta.get("creationTimestamp") or "")
             parsed_cts = _parse_iso_dt(cts)
             age_d = round(max(0.0, (now_dt - parsed_cts).total_seconds() / 86400.0), 1) if parsed_cts is not None else 0.0
-            if age_d >= 30.0:
-                stale_30d += 1
+            stale_30d += int(age_d >= 30.0)
             for c in ((pod.get("spec") or {}).get("containers") or []):
                 tot_c += 1
                 img = str(c.get("image") or "")
@@ -693,12 +692,10 @@ class WorkloadAuditsMixin:
             max_surge = str(ru.get("maxSurge", "25%")) if stype == "RollingUpdate" else "0"
             rev_lim = int(spec.get("revisionHistoryLimit") if spec.get("revisionHistoryLimit") is not None else 10)
             replicas = int(spec.get("replicas") or 0)
-            if stype == "Recreate":
-                recreate_cnt += 1
-            if stype == "RollingUpdate" and (max_unavail in ("0", "0%") or replicas >= 2):
-                zero_downtime_cnt += 1
-            if rev_lim > 10:
-                high_rev_cnt += 1
+            zero_dt = stype == "RollingUpdate" and (max_unavail in ("0", "0%") or replicas >= 2)
+            recreate_cnt += int(stype == "Recreate")
+            zero_downtime_cnt += int(zero_dt)
+            high_rev_cnt += int(rev_lim > 10)
             rows.append({
                 "namespace": ns,
                 "deployment": str(meta.get("name") or ""),
@@ -707,7 +704,7 @@ class WorkloadAuditsMixin:
                 "maxUnavailable": max_unavail,
                 "maxSurge": max_surge,
                 "revisionHistoryLimit": rev_lim,
-                "zeroDowntimeSafe": stype == "RollingUpdate" and (max_unavail in ("0", "0%") or replicas >= 2),
+                "zeroDowntimeSafe": zero_dt,
             })
         rows.sort(key=lambda x: (x["zeroDowntimeSafe"], x["namespace"], x["deployment"]))
         tot = len(rows)
@@ -761,12 +758,10 @@ class WorkloadAuditsMixin:
             spec = cj.get("spec") or {}
             jt_spec = (spec.get("jobTemplate") or {}).get("spec") or {}
             deadline = jt_spec.get("activeDeadlineSeconds")
-            if not deadline:
-                no_deadline += 1
+            no_deadline += int(not deadline)
             jobs = job_by_owner.get((ns, name), [])
             last_status, last_dur = self._summarize_cronjob_last_run(jobs)
-            if last_dur is not None and last_dur > 300.0:
-                slow_cnt += 1
+            slow_cnt += int(last_dur is not None and last_dur > 300.0)
             rows.append({
                 "namespace": ns,
                 "cronjob": name,
@@ -806,31 +801,18 @@ class WorkloadAuditsMixin:
             return sum(v for (pns, pnm), v in pod_restarts.items() if pns == ns and (pnm == wname or pnm.startswith(prefix)))
 
         rows = []
-        for d in (wl.get("deployments") or []):
-            ns, nm = str(d.get("namespace") or ""), str(d.get("name") or "")
-            des = int(d.get("replicas") or 0)
-            rdy = int(d.get("readyReplicas") or 0)
-            rst = _sum_restarts(ns, nm)
-            score = 100
-            if des > 0 and rdy < des:
-                score -= int(round(50.0 * (des - rdy) / des))
-            score -= min(50, rst * 10)
-            score = max(0, score)
-            rows.append({"namespace": ns, "kind": "Deployment", "name": nm, "ready": f"{rdy}/{des}", "restarts": rst, "stabilityScore": score})
-        for s in (wl.get("statefulSets") or []):
-            ns, nm = str(s.get("namespace") or ""), str(s.get("name") or "")
-            des = int(s.get("replicas") or 0)
-            rdy = int(s.get("readyReplicas") or 0)
-            rst = _sum_restarts(ns, nm)
-            score = max(0, 100 - (int(round(50.0 * (des - rdy) / des)) if des > 0 and rdy < des else 0) - min(50, rst * 10))
-            rows.append({"namespace": ns, "kind": "StatefulSet", "name": nm, "ready": f"{rdy}/{des}", "restarts": rst, "stabilityScore": score})
-        for ds in (wl.get("daemonSets") or []):
-            ns, nm = str(ds.get("namespace") or ""), str(ds.get("name") or "")
-            des = int(ds.get("desiredNumberScheduled") or 0)
-            rdy = int(ds.get("numberReady") or 0)
-            rst = _sum_restarts(ns, nm)
-            score = max(0, 100 - (int(round(50.0 * (des - rdy) / des)) if des > 0 and rdy < des else 0) - min(50, rst * 10))
-            rows.append({"namespace": ns, "kind": "DaemonSet", "name": nm, "ready": f"{rdy}/{des}", "restarts": rst, "stabilityScore": score})
+        for kind_lbl, key, des_k, rdy_k in (
+            ("Deployment", "deployments", "replicas", "readyReplicas"),
+            ("StatefulSet", "statefulSets", "replicas", "readyReplicas"),
+            ("DaemonSet", "daemonSets", "desiredNumberScheduled", "numberReady"),
+        ):
+            for w in (wl.get(key) or []):
+                ns, nm = str(w.get("namespace") or ""), str(w.get("name") or "")
+                des, rdy = int(w.get(des_k) or 0), int(w.get(rdy_k) or 0)
+                rst = _sum_restarts(ns, nm)
+                penalty = int(round(50.0 * (des - rdy) / des)) if des > 0 and rdy < des else 0
+                score = max(0, 100 - penalty - min(50, rst * 10))
+                rows.append({"namespace": ns, "kind": kind_lbl, "name": nm, "ready": f"{rdy}/{des}", "restarts": rst, "stabilityScore": score})
 
         rows.sort(key=lambda x: (x["stabilityScore"], -x["restarts"], x["namespace"], x["name"]))
         tot = len(rows)
@@ -863,8 +845,7 @@ class WorkloadAuditsMixin:
                 d2 = _parse_iso_dt(f_at)
                 dur = round(max(0.0, (d2 - d1).total_seconds()), 1) if d1 is not None and d2 is not None else None
                 ec = term.get("exitCode")
-                if ec is not None and int(ec) != 0:
-                    failed_cnt += 1
+                failed_cnt += int(ec is not None and int(ec) != 0)
                 rows.append({
                     "namespace": ns,
                     "pod": pname,
@@ -881,7 +862,7 @@ class WorkloadAuditsMixin:
                 "initContainersTotal": len(rows),
                 "nonZeroExits": failed_cnt,
                 "avgDurationSeconds": round(sum(durs) / len(durs), 1) if durs else 0.0,
-                "maxDurationSeconds": max(durs) if durs else 0.0,
+                "maxDurationSeconds": max(durs, default=0.0),
             },
             "initContainers": rows[:80],
         })
@@ -1372,45 +1353,51 @@ class WorkloadAuditsMixin:
             "stuckPods": stuck[:50],
         })
 
+    @staticmethod
+    def _classify_container_state(ns: str, pname: str, cs: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+        state = cs.get("state") or {}
+        cname = str(cs.get("name") or "")
+        restarts = int(cs.get("restartCount") or 0)
+        if "running" in state:
+            if bool(cs.get("ready")):
+                return "running", None
+            return "running-unready", {"namespace": ns, "pod": pname, "container": cname, "state": "running-unready", "reason": "ReadinessProbeFailed", "restarts": restarts}
+        if "waiting" in state:
+            w = state.get("waiting") or {}
+            return "waiting", {"namespace": ns, "pod": pname, "container": cname, "state": "waiting", "reason": str(w.get("reason") or "Waiting"), "restarts": restarts}
+        if "terminated" in state:
+            t = state.get("terminated") or {}
+            return "terminated", {"namespace": ns, "pod": pname, "container": cname, "state": "terminated", "reason": str(t.get("reason") or f"exit:{t.get('exitCode')}"), "restarts": restarts}
+        return None, None
+
     def audit_container_states(self) -> dict[str, Any]:
         """Audit live containerStatuses across all Pods (running, waiting reason, terminated, ready)."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, nonRunning=[])
         if _err is not None:
             return _err
-        running = waiting = terminated = not_ready = 0
+        counts = {"running": 0, "waiting": 0, "terminated": 0, "not_ready": 0}
         non_run: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
-            meta = p.get("metadata") or {}
-            st = p.get("status") or {}
-            phase = str(st.get("phase") or "")
-            if phase == "Succeeded":
+            meta, st = p.get("metadata") or {}, p.get("status") or {}
+            if str(st.get("phase") or "") == "Succeeded":
                 continue
-            ns = str(meta.get("namespace") or "")
-            pname = str(meta.get("name") or "")
+            ns, pname = str(meta.get("namespace") or ""), str(meta.get("name") or "")
             for cs in (st.get("containerStatuses") or []):
-                state = cs.get("state") or {}
-                rdy = bool(cs.get("ready"))
-                cname = str(cs.get("name") or "")
-                if "running" in state:
-                    running += 1
-                    if not rdy:
-                        not_ready += 1
-                        non_run.append({"namespace": ns, "pod": pname, "container": cname, "state": "running-unready", "reason": "ReadinessProbeFailed", "restarts": int(cs.get("restartCount") or 0)})
-                elif "waiting" in state:
-                    waiting += 1
-                    w = state.get("waiting") or {}
-                    non_run.append({"namespace": ns, "pod": pname, "container": cname, "state": "waiting", "reason": str(w.get("reason") or "Waiting"), "restarts": int(cs.get("restartCount") or 0)})
-                elif "terminated" in state:
-                    terminated += 1
-                    t = state.get("terminated") or {}
-                    non_run.append({"namespace": ns, "pod": pname, "container": cname, "state": "terminated", "reason": str(t.get("reason") or f"exit:{t.get('exitCode')}"), "restarts": int(cs.get("restartCount") or 0)})
+                kind, item = self._classify_container_state(ns, pname, cs)
+                if kind == "running-unready":
+                    counts["running"] += 1
+                    counts["not_ready"] += 1
+                elif kind in counts:
+                    counts[kind] += 1
+                if item is not None:
+                    non_run.append(item)
         return _ok_resp({
             "summary": {
-                "runningContainers": running,
-                "waitingContainers": waiting,
-                "terminatedContainers": terminated,
-                "runningNotReadyCount": not_ready,
-                "allHealthy": (waiting + terminated + not_ready) == 0,
+                "runningContainers": counts["running"],
+                "waitingContainers": counts["waiting"],
+                "terminatedContainers": counts["terminated"],
+                "runningNotReadyCount": counts["not_ready"],
+                "allHealthy": (counts["waiting"] + counts["terminated"] + counts["not_ready"]) == 0,
             },
             "nonRunning": non_run[:50],
         })
@@ -1612,6 +1599,14 @@ class WorkloadAuditsMixin:
             "deployments": rows[:80],
         })
 
+    @staticmethod
+    def _parse_pulled_duration_sec(msg: str) -> float:
+        m_dur = _PULLED_DUR_RE.search(msg)
+        if not m_dur:
+            return 0.0
+        val = float(m_dur.group(1))
+        return round(val / 1000.0 if m_dur.group(2) == "ms" else val, 2)
+
     def audit_image_pull_times(self) -> dict[str, Any]:
         """Parse Kubernetes Pulled events for container image cache-hit ratio and slowest recent pull durations."""
         raw, _err = self._fetch_k8s_raw("/api/v1/events", summary={}, pulls=[])
@@ -1633,16 +1628,11 @@ class WorkloadAuditsMixin:
                 cached_cnt += 1
             else:
                 pulled_cnt += 1
-                m_dur = _PULLED_DUR_RE.search(msg)
-                dur_s = 0.0
-                if m_dur:
-                    val = float(m_dur.group(1))
-                    dur_s = round(val / 1000.0 if m_dur.group(2) == "ms" else val, 2)
                 pulls.append({
                     "namespace": ns,
                     "pod": pod,
                     "image": img[:90],
-                    "durationSec": dur_s,
+                    "durationSec": self._parse_pulled_duration_sec(msg),
                     "lastTimestamp": str(ev.get("lastTimestamp") or ev.get("eventTime") or ""),
                 })
         pulls.sort(key=lambda x: -x["durationSec"])
@@ -1715,25 +1705,19 @@ class WorkloadAuditsMixin:
                 res = c.get("resources") or {}
                 reqs = res.get("requests") or {}
                 lims = res.get("limits") or {}
-                h_cr = bool(reqs.get("cpu"))
-                h_cl = bool(lims.get("cpu"))
-                h_mr = bool(reqs.get("memory"))
-                h_ml = bool(lims.get("memory"))
-                if h_cr:
-                    cr += 1
-                    b["cpuReq"] += 1
-                if h_cl:
-                    cl += 1
-                    b["cpuLim"] += 1
-                if h_mr:
-                    mr += 1
-                    b["memReq"] += 1
-                if h_ml:
-                    ml += 1
-                    b["memLim"] += 1
-                if h_cr and h_cl and h_mr and h_ml:
-                    full4 += 1
-                    b["all4"] += 1
+                h_cr, h_cl = bool(reqs.get("cpu")), bool(lims.get("cpu"))
+                h_mr, h_ml = bool(reqs.get("memory")), bool(lims.get("memory"))
+                h_all = h_cr and h_cl and h_mr and h_ml
+                cr += int(h_cr)
+                b["cpuReq"] += int(h_cr)
+                cl += int(h_cl)
+                b["cpuLim"] += int(h_cl)
+                mr += int(h_mr)
+                b["memReq"] += int(h_mr)
+                ml += int(h_ml)
+                b["memLim"] += int(h_ml)
+                full4 += int(h_all)
+                b["all4"] += int(h_all)
         rows = [
             {"namespace": k, **v, "all4Pct": _pct(v["all4"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["all4"] / max(1, kv[1]["containers"]), kv[0]))
@@ -1940,14 +1924,10 @@ class WorkloadAuditsMixin:
             cp = str(spec.get("concurrencyPolicy") or "Allow")
             succ_l = 3 if spec.get("successfulJobsHistoryLimit") is None else int(spec["successfulJobsHistoryLimit"])
             fail_l = 1 if spec.get("failedJobsHistoryLimit") is None else int(spec["failedJobsHistoryLimit"])
-            if is_susp:
-                susp += 1
-            if cp == "Forbid":
-                forbid += 1
-            elif cp == "Allow":
-                allow_c += 1
-            if succ_l > 5 or fail_l > 5:
-                high_hist += 1
+            susp += int(is_susp)
+            forbid += int(cp == "Forbid")
+            allow_c += int(cp == "Allow")
+            high_hist += int(succ_l > 5 or fail_l > 5)
             rows.append({
                 "namespace": ns,
                 "name": str(meta.get("name") or ""),
@@ -2603,14 +2583,10 @@ class WorkloadAuditsMixin:
             spec = cj.get("spec") or {}
             pol = str(spec.get("concurrencyPolicy") or "Allow")
             susp = bool(spec.get("suspend"))
-            if susp:
-                suspended += 1
-            if pol == "Forbid":
-                forbid += 1
-            elif pol == "Replace":
-                replace += 1
-            else:
-                allow += 1
+            suspended += int(susp)
+            forbid += int(pol == "Forbid")
+            replace += int(pol == "Replace")
+            allow += int(pol not in ("Forbid", "Replace"))
             rows.append({
                 "namespace": str(meta.get("namespace") or ""),
                 "cronJob": str(meta.get("name") or ""),
@@ -2628,7 +2604,7 @@ class WorkloadAuditsMixin:
                 "replaceCount": replace,
                 "allowCount": allow,
                 "suspendedCount": suspended,
-                "safeConcurrencyPct": round(((forbid + replace) / tot) * 100.0, 1) if tot else 100.0,
+                "safeConcurrencyPct": _pct(forbid + replace, tot),
             },
             "cronJobs": rows,
         })
