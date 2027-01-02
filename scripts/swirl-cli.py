@@ -742,6 +742,8 @@ def _add_baremetal_parsers(sub):
     bm_sub.add_parser("summary", help="Summarize EU bare-metal physical capacity, EUR spend & sovereignty")
     bis = bm_sub.add_parser("burn-in-script", help="Generate read-only SSH hardware burn-in probe script for a server")
     bis.add_argument("server_id")
+    op = bm_sub.add_parser("order-payload", help="Compile secret-free provider REST order payload & live preflight checks")
+    op.add_argument("server_id")
 
 
 def build_parser():
@@ -1440,6 +1442,8 @@ def _run_remote_baremetal_server_action(args, base):
     act = args.action
     if act == "burn-in-script":
         return _print_json(_remote_request(base, "GET", f"/v1/baremetal/servers/{_q(args.server_id)}/burn-in-script"))
+    if act == "order-payload":
+        return _print_json(_remote_request(base, "GET", f"/v1/baremetal/servers/{_q(args.server_id)}/order-payload"))
     if act == "power":
         return _print_json(_remote_request(base, "POST", f"/v1/baremetal/servers/{_q(args.server_id)}/power", payload={
             "action": args.power_action, "reason": args.reason, "live_dispatch": args.live_dispatch,
@@ -1715,6 +1719,7 @@ def _run_local_baremetal_read(plane, args):
         "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(plane)),
         "topology": lambda: bm_cat.analyze_topology_resilience([{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]),
         "burn-in-script": lambda: eu_baremetal.render_burn_in_collector_script(eu_baremetal.get_server(plane, args.server_id)),
+        "order-payload": lambda: eu_baremetal.build_server_order_payload(plane, args.server_id),
     }
     fn = handlers.get(args.action)
     return _print_json(fn()) if fn is not None else None

@@ -39,9 +39,11 @@ python3 scripts/swirl-cli.py baremetal recommend --role control-plane-ha --nodes
 python3 scripts/swirl-cli.py --api-url https://cloud.example.eu baremetal provision \
   --provider hetzner --sku hetzner-auction-epyc-64g --hostname bm-fsn-01 --datacenter FSN1 --dry-run
 
-# Inspect private L2/WireGuard mesh plan & export secret-free OpenTofu HCL
+# Inspect private L2/WireGuard mesh plan, fleet summary & OpenTofu HCL
+python3 scripts/swirl-cli.py baremetal summary
 python3 scripts/swirl-cli.py baremetal network-plan
 python3 scripts/swirl-cli.py baremetal tofu-export
+python3 scripts/swirl-cli.py baremetal order-payload <server-id>
 ```
 
-AI coding agents connected via `scripts/cloud-mcp.py` receive read-only discovery tools (`swirl_baremetal_providers`, `swirl_baremetal_offerings`, `swirl_baremetal_recommend`, `swirl_baremetal_topology`, `swirl_baremetal_servers`) and can never place paid hardware orders unilaterally.
+AI coding agents connected via `scripts/cloud-mcp.py` receive 9 strictly read-only discovery tools (`swirl_baremetal_providers`, `swirl_baremetal_offerings`, `swirl_baremetal_recommend`, `swirl_baremetal_topology`, `swirl_baremetal_servers`, `swirl_baremetal_summary`, `swirl_baremetal_network_plan`, `swirl_baremetal_tofu_export`, `swirl_baremetal_wipe_certificates`) and can never place paid hardware orders unilaterally.

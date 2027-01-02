@@ -30,6 +30,19 @@ function _bmRow(items) {
   return el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px" }, items);
 }
 
+function _bmOpenOrderPayloadModal(serverId, hostname) {
+  openModal(`Provider REST Order Payload — ${hostname}`, divText("Compiling secret-free provider API order payload & preflight…"), []);
+  apiRequest("GET", `/baremetal/servers/${encodeURIComponent(serverId)}/order-payload`).then((res) => {
+    const pf = res.preflight || {};
+    const pfRows = Object.entries(pf).map(([k, ok]) => [cellMono(k), cellPill(ok ? "PASS" : "ACTION NEEDED", ok ? "ok" : "warn")]);
+    openModal(`Provider REST Order Payload — ${hostname}`, divBox(
+      cardSub(`${res.displayName} · ${res.request.method} ${res.request.endpoint} · ${res.request.authScheme} · SHA-256 ${String(res.payloadSha256 || "").slice(0, 12)}`),
+      buildTable(["Preflight Gate", "Status"], pfRows),
+      el("pre", { class: "code-box", text: JSON.stringify(res.request, null, 2) }),
+    ), [btnSm("Copy Order JSON", () => copyText(JSON.stringify(res.request, null, 2), "Provider order payload"))]);
+  }).catch((e) => toast(String(e.message || e), "err"));
+}
+
 function _bmOpenBootstrapModal(serverId, hostname) {
   openModal(`Bootstrap Kit — ${hostname}`, divText("Loading cloud-init, enrollment CLI & OpenTofu HCL…"), []);
   apiRequest("GET", `/baremetal/servers/${encodeURIComponent(serverId)}/bootstrap`).then((kit) => {
@@ -43,6 +56,7 @@ function _bmOpenBootstrapModal(serverId, hostname) {
       el("pre", { class: "code-box", text: kit.tofuHcl || "" }),
     );
     openModal(`Bootstrap Kit — ${hostname}`, body, [
+      btnSm("Provider API Payload", () => _bmOpenOrderPayloadModal(serverId, hostname)),
       btnSm("Copy Enroll CLI", () => copyText(kit.enrollCommand || "", "Enroll command")),
       btnSm("Copy Cloud-Init", () => copyText(kit.cloudInitYaml || "", "Cloud-Init YAML")),
       btnSm("Copy OpenTofu HCL", () => copyText(kit.tofuHcl || "", "OpenTofu HCL")),
@@ -302,30 +316,24 @@ function _bmRenderTopologyTab(slot, servers) {
 }
 
 function _bmOpenProviderConfigModal(p, refreshAll) {
-  const budgetIn = el("input", { class: "input", type: "number", value: String(p.monthlyBudgetEur) });
-  const threshIn = el("input", { class: "input", type: "number", value: String(p.approvalThresholdEur) });
+  const [budgetIn, threshIn, vlanIn] = [el("input", { class: "input", type: "number", value: String(p.monthlyBudgetEur) }), el("input", { class: "input", type: "number", value: String(p.approvalThresholdEur) }), el("input", { class: "input", value: p.defaultVlanId || "", placeholder: "vRack / vSwitch / VLAN ID" })];
   const dcSel = el("select", { class: "input" }, _bmOptionList((p.datacenters || []).map((d) => [d.id, `${d.id} (${d.city}, ${d.country})`])));
   dcSel.value = p.defaultDatacenter;
-  const vlanIn = el("input", { class: "input", value: p.defaultVlanId || "", placeholder: "vRack / vSwitch / VLAN ID" });
   const boundSel = el("select", { class: "input" }, _bmOptionList([["false", "Dry-Run Catalog Mode"], ["true", "Vault Secret Bound (Live Ready)"]]));
   boundSel.value = String(Boolean(p.vaultBound));
   openModal(`Configure ${p.displayName}`, divBox(
     cardSub(`Vault path: secret/data/${p.vaultSecretPath} · Required keys: ${(p.requiredSecretKeys || []).join(", ")} (NEVER stored in SQLite)`),
     formField("Monthly Budget Ceiling (EUR)", budgetIn), formField("Dual-Person Approval Threshold (EUR)", threshIn),
     formField("Default EU Datacenter", dcSel), formField("Default Private VLAN / vRack", vlanIn), formField("Vault Credential Binding", boundSel),
-  ), [
-    btn("Save Guardrails", async () => {
-      try {
-        await apiRequest("PUT", `/baremetal/providers/${encodeURIComponent(p.provider)}`, {
-          monthly_budget_eur: Number(budgetIn.value || 1500), approval_threshold_eur: Number(threshIn.value || 250),
-          default_datacenter: dcSel.value, default_vlan_id: vlanIn.value.trim(), vault_bound: boundSel.value === "true",
-        });
-        closeModal();
-        toast(`Saved guardrails for ${p.displayName}`, "ok");
-        refreshAll();
-      } catch (e) { toast(String(e.message || e), "err"); }
-    }, "btn btn-primary"),
-  ]);
+  ), [btn("Save Guardrails", async () => {
+    try {
+      await apiRequest("PUT", `/baremetal/providers/${encodeURIComponent(p.provider)}`, {
+        monthly_budget_eur: Number(budgetIn.value || 1500), approval_threshold_eur: Number(threshIn.value || 250),
+        default_datacenter: dcSel.value, default_vlan_id: vlanIn.value.trim(), vault_bound: boundSel.value === "true",
+      });
+      closeModal(); toast(`Saved guardrails for ${p.displayName}`, "ok"); refreshAll();
+    } catch (e) { toast(String(e.message || e), "err"); }
+  }, "btn btn-primary")]);
 }
 
 function _bmOpenVaultBindModal(p, refreshAll) {
@@ -409,9 +417,8 @@ async function renderBareMetal(container) {
   container.appendChild(slot);
   try {
     const [provData, srvData, certData, sumData] = await Promise.all([
-      apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }),
-      apiGetOr("/baremetal/servers", { items: [] }), apiGetOr("/baremetal/wipe-certificates", { items: [] }),
-      apiGetOr("/baremetal/summary", {}),
+      apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }), apiGetOr("/baremetal/servers", { items: [] }),
+      apiGetOr("/baremetal/wipe-certificates", { items: [] }), apiGetOr("/baremetal/summary", {}),
     ]);
     slot.textContent = ""; slot.appendChild(_bmBuildSummaryStrip(sumData));
     const servers = srvData.items || [];
