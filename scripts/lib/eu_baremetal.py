@@ -21,6 +21,7 @@ from typing import Any
 
 import cloud_control_plane as cp
 from cloud_validation import sha256_canonical_json
+import eu_baremetal_adapters as bm_adapters
 import eu_baremetal_catalog as bm_cat
 
 HOSTNAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\Z")
@@ -613,12 +614,53 @@ def evaluate_burn_in(
     return {"server": get_server(plane, server_id), "burnIn": report}
 
 
+def _read_vault_provider_secrets(meta: dict[str, Any], vault_client) -> dict[str, str]:
+    if vault_client is None or not getattr(vault_client, "available", False):
+        return {}
+    tok = vault_client._ensure_token()
+    st, payload = vault_client._raw_request(
+        "GET", f"/v1/{vault_client.mount}/data/{meta['vaultSecretPath']}", token=tok
+    )
+    if st >= 400 or not isinstance(payload, dict):
+        return {}
+    inner = (payload.get("data") or {}).get("data")
+    return {str(k): str(v) for k, v in inner.items()} if isinstance(inner, dict) else {}
+
+
+def _maybe_dispatch_live_power(
+    server: dict[str, Any],
+    act: str,
+    live_dispatch: bool,
+    vault_client,
+    transport,
+    catalog_path,
+) -> dict[str, Any]:
+    if not live_dispatch:
+        return {"requested": False, "dispatched": False, "mode": "audit-recorded"}
+    _, meta = _lookup_provider(server["provider"], catalog_path)
+    creds = _read_vault_provider_secrets(meta, vault_client)
+    if not creds:
+        return {"requested": True, "dispatched": False, "mode": "vault-credentials-unavailable"}
+    try:
+        res = bm_adapters.dispatch_provider_power(
+            server["provider"], server["provider_server_ref"] or server["hostname"], act, creds,
+            datacenter=server["datacenter"], catalog_path=catalog_path, transport=transport,
+        )
+        return {"requested": True, "dispatched": True, "mode": "live-provider-api", "httpStatus": res["httpStatus"]}
+    except bm_adapters.ProviderAdapterError as exc:
+        raise BareMetalError(f"Live provider power dispatch failed: {exc}") from None
+
+
 def run_power_action(
     plane: cp.CloudControlPlane,
     server_id: str,
     action: str,
     *,
     reason: str = "",
+    live_dispatch: bool = False,
+    vault_client=None,
+    transport=None,
+    catalog_path=None,
     actor: str = "admin",
     role: str = "admin",
     now=None,
@@ -630,6 +672,7 @@ def run_power_action(
         raise BareMetalError(f"Unsupported power action {act!r}; allowed: {sorted(ALLOWED_POWER_ACTIONS)}")
     if server["status"] == "decommissioned":
         raise BareMetalError("Cannot run power action on a decommissioned server")
+    dispatch_info = _maybe_dispatch_live_power(server, act, live_dispatch, vault_client, transport, catalog_path)
     ts = cp.iso(now)
     next_status = "rescue" if act == "rescue" else ("os-installing" if act == "os-reinstall" else server["status"])
     with plane.conn:
@@ -638,13 +681,15 @@ def run_power_action(
         )
         plane._record_audit(
             actor, role, f"baremetal.server.{act}", "platform", "baremetal", server_id,
-            {"status": server["status"]}, {"status": next_status, "reason": reason[:200]},
+            {"status": server["status"]},
+            {"status": next_status, "reason": reason[:200], "live_dispatch": dispatch_info["dispatched"]},
             "allowed", f"Out-of-band {act} on {server['hostname']}", now,
         )
     return {
         "server": get_server(plane, server_id),
         "action": act,
         "executedAt": ts,
+        "liveDispatch": dispatch_info,
         "rescueNote": "One-time rescue credentials delivered via provider out-of-band channel (never logged)" if act == "rescue" else "",
     }
 
@@ -811,6 +856,58 @@ def bind_provider_credentials(
         "vaultBound": updated["vaultBound"],
         "note": vault_note,
     }
+
+
+def render_private_network_plan(
+    plane: cp.CloudControlPlane,
+    *,
+    provider: str | None = None,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Generate provider-native private L2 VLAN (vRack/RPN/vSwitch) + cross-provider WireGuard mesh plan."""
+    ensure_baremetal_schema(plane)
+    cat = bm_cat.load_catalog(catalog_path)
+    servers = list_servers(plane, include_decommissioned=False)
+    if provider:
+        prov = provider.strip().lower()
+        servers = [s for s in servers if s["provider"] == prov]
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for srv in servers:
+        grouped.setdefault(srv["provider"], []).append(srv)
+    segments: list[dict[str, Any]] = []
+    for idx, (pid, members) in enumerate(sorted(grouped.items()), 1):
+        meta = cat["providers"][pid]
+        segments.append({
+            "provider": pid,
+            "displayName": meta["displayName"],
+            "privateNetworkType": meta["privateNetworkType"],
+            "firewallType": meta["firewallType"],
+            "cidr": f"10.240.{idx}.0/24",
+            "vlanIds": sorted({m["vlan_id"] for m in members if m.get("vlan_id")}) or [f"swirl-{pid}-vlan-{idx}00"],
+            "nodes": [
+                {"hostname": m["hostname"], "datacenter": m["datacenter"], "ip": f"10.240.{idx}.{10 + n}", "k3sRole": m["k3s_role"]}
+                for n, m in enumerate(members, 1)
+            ],
+        })
+    cross_provider = len(segments) >= 2
+    plan = {
+        "schemaVersion": 1,
+        "serverCount": len(servers),
+        "providerSegmentCount": len(segments),
+        "crossProviderWireGuardMesh": cross_provider,
+        "wireGuardOverlayCidr": "10.241.0.0/16",
+        "wireGuardPortUdp": 51820,
+        "segments": segments,
+        "privateOnlyFirewallPorts": [
+            {"proto": "udp", "port": "51820", "purpose": "Cross-provider WireGuard mesh"},
+            {"proto": "tcp", "port": "6443", "purpose": "K3s API server (private mesh only)"},
+            {"proto": "tcp", "port": "2379-2380", "purpose": "etcd HA peer & client traffic"},
+            {"proto": "tcp", "port": "10250", "purpose": "Kubelet metrics & exec"},
+            {"proto": "udp", "port": "8472", "purpose": "Flannel VXLAN pod overlay"},
+        ],
+    }
+    plan["planSha256"] = sha256_canonical_json(plan)
+    return plan
 
 
 def sync_provider_inventory(

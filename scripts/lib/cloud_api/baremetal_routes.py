@@ -140,7 +140,10 @@ def _handle_server_item_route(ctx: RouteContext, handler, method: str, parts: li
     if action == "power":
         res = eu_baremetal.run_power_action(
             ctx.plane, server_id, str(body.get("action") or ""),
-            reason=str(body.get("reason") or ""), actor=actor, role=role,
+            reason=str(body.get("reason") or ""),
+            live_dispatch=_strict_bool(body, "live_dispatch", False),
+            vault_client=ctx.vault_client,
+            actor=actor, role=role,
         )
         return bool(handler._send(200, res))
     if action == "bmc":
@@ -215,6 +218,27 @@ def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, part
     return False
 
 
+def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str]) -> bool:
+    sub = parts[2]
+    if method != "GET":
+        return False
+    if sub == "wipe-certificates" and len(parts) == 3:
+        certs = eu_baremetal.list_wipe_certificates(ctx.plane)
+        return bool(handler._send(200, {"count": len(certs), "items": certs}))
+    if sub == "network" and len(parts) == 4 and parts[3] == "plan":
+        prov = (parse_qs(parsed.query).get("provider", [""])[0] or "").strip() or None
+        return bool(handler._send(200, eu_baremetal.render_private_network_plan(ctx.plane, provider=prov)))
+    if sub == "tofu-export" and len(parts) == 3:
+        fleet = eu_baremetal.list_servers(ctx.plane, include_decommissioned=False)
+        hcl = eu_baremetal.render_baremetal_tofu_hcl(fleet)
+        return bool(handler._send(200, {
+            "serverCount": len(fleet),
+            "hcl": hcl,
+            "hclSha256": eu_baremetal.sha256_canonical_json({"hcl": hcl}),
+        }))
+    return False
+
+
 def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     """Dispatch /v1/baremetal/* routes."""
     if len(parts) < 3 or parts[1] != "baremetal":
@@ -229,7 +253,6 @@ def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, p
             return _handle_servers_collection(ctx, handler, method, parsed, principal)
         if len(parts) == 5:
             return _handle_server_item_route(ctx, handler, method, parts, principal)
-    if sub == "wipe-certificates" and len(parts) == 3 and method == "GET":
-        certs = eu_baremetal.list_wipe_certificates(ctx.plane)
-        return bool(handler._send(200, {"count": len(certs), "items": certs}))
+    if _handle_fleet_read_routes(ctx, handler, method, parsed, parts):
+        return True
     return _handle_recommend_and_topology(ctx, handler, method, parts, principal)

@@ -979,6 +979,8 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/servers/{id}/bmc": {"post": {"summary": "Issue a time-boxed (<=60m) audited out-of-band BMC / KVM-over-IP console session"}},
     "/v1/baremetal/servers/{id}/decommission": {"post": {"summary": "Drain/retire linked host, record wipe-node.sh erasure & emit SHA-256 destruction certificate"}},
     "/v1/baremetal/wipe-certificates": {"get": {"summary": "List SHA-256 sealed ISO 27001 / GDPR Art. 17 bare-metal cryptographic wipe certificates"}},
+    "/v1/baremetal/network/plan": {"get": {"summary": "Render provider-native private L2 VLAN (vRack/RPN/vSwitch) & cross-provider WireGuard mesh plan"}},
+    "/v1/baremetal/tofu-export": {"get": {"summary": "Export active European bare-metal fleet into secret-free declarative OpenTofu HCL"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},
