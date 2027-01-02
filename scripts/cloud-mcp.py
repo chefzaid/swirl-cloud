@@ -377,6 +377,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU dedicated-server unmetered/included bandwidth & internet egress savings audit vs hyperscalers.",
         "inputSchema": {"type": "object", "properties": {"egress_tb": {"type": "number"}, "hyperscaler_rate": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_storage_layout",
+        "description": "Read-only EU dedicated-server NVMe RAID/LUKS2 disk layout & Longhorn 30%-reserve replicated PVC capacity planner.",
+        "inputSchema": {"type": "object", "properties": {"layout": {"type": "string"}, "reserve_pct": {"type": "number"}, "replicas": {"type": "integer"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1748,6 +1753,10 @@ class McpServer:
         "swirl_baremetal_bandwidth_audit": lambda self, a: eu_baremetal.build_bandwidth_audit(
             self.plane, monthly_egress_tb=float(a.get("egress_tb") or 20.0),
             hyperscaler_eur_per_gb=float(a.get("hyperscaler_rate") or 0.085),
+        ),
+        "swirl_baremetal_storage_layout": lambda self, a: eu_baremetal.build_storage_layout_plan(
+            self.plane, layout=str(a.get("layout") or "raid1-nvme-luks"),
+            longhorn_reserve_pct=float(a.get("reserve_pct") or 30.0), replica_count=int(a.get("replicas") or 3),
         ),
     }
 

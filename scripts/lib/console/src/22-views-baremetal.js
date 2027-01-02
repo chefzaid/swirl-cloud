@@ -714,12 +714,24 @@ function _bmOpenBandwidthAuditModal() {
   load();
 }
 
+function _bmOpenStorageLayoutModal() {
+  const [laySel, repIn, outSlot] = [el("select", { class: "input", style: "max-width:185px" }, _bmOptionList([["raid1-nvme-luks", "RAID-1 NVMe + LUKS2"], ["raid10-nvme-luks", "RAID-10 NVMe + LUKS2"], ["zfs-mirror-luks", "ZFS Mirror + AES-GCM"], ["single-nvme-luks", "Single NVMe + LUKS2"]])), el("input", { class: "input", type: "number", value: "3", min: "1", max: "3", style: "max-width:75px" }), divText("Sizing EU dedicated-server NVMe RAID/LUKS2 & Longhorn replicated capacity…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/storage-layout?layout=${encodeURIComponent(laySel.value)}&replicas=${encodeURIComponent(repIn.value || "3")}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Net Replicated PVC", `${r.netReplicatedPvcCapacityGib} GiB`, `${r.replicaCount}x replicas · ${r.replicaQuorumMet ? "Quorum OK" : "Add Nodes"}`), kpiCard("Longhorn Schedulable", `${r.totalLonghornSchedulableGib} GiB`, `After ${r.longhornReservePct}% reserve · ${r.totalUsablePostRaidGib} GiB usable`), kpiCard("Encryption & RAID", r.layout, r.encryption)));
+    outSlot.appendChild(buildTable(["Server", "Location", "Raw NVMe", "Post-RAID", "OS/etcd", "Longhorn Sched."], (r.items || []).map((x) => [cellStrong(x.hostname), `${x.provider}/${x.datacenter}`, `${x.rawStorageGib} GiB`, `${x.usablePostRaidGib} GiB`, `${x.osAndEtcdGib} GiB`, cellPill(`${x.longhornSchedulableGib} GiB`, "ok")])));
+  };
+  openModal("EU Dedicated-Server NVMe RAID / LUKS2 & Longhorn Storage Planner", divBox(_bmRow([laySel, el("label", { class: "card-sub", text: "Replicas:" }), repIn, btnSm("Compute Layout", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("Legal & Schrems II", _bmOpenJurisdictionAuditModal), btnSm("Burn-In Matrix", _bmOpenBurnInSummaryModal), btnSm("WireGuard Mesh", _bmOpenWireguardMeshModal), btnSm("Readiness Seal", _bmOpenReadinessSealModal), btnSm("Bandwidth & Egress", _bmOpenBandwidthAuditModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("Legal & Schrems II", _bmOpenJurisdictionAuditModal), btnSm("Burn-In Matrix", _bmOpenBurnInSummaryModal), btnSm("WireGuard Mesh", _bmOpenWireguardMeshModal), btnSm("Readiness Seal", _bmOpenReadinessSealModal), btnSm("Bandwidth & Egress", _bmOpenBandwidthAuditModal), btnSm("RAID & Longhorn", _bmOpenStorageLayoutModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
