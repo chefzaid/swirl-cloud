@@ -930,16 +930,13 @@ function _sidebarNavGroups() {
       item("directory", "PR", "navDirectory", { badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null }),
     ]),
     grp("grpInfra", [
-      item("resources", "RS", "navResources", { badge: state.resources.length || null }),
-      item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"),
-      item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"),
-      item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
+      item("resources", "RS", "navResources", { badge: state.resources.length || null }), item("topology", "TP", "navTopology"),
+      item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"), item("peerings", "VP", "navPeerings"),
+      item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"),
+      item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
     ]),
     grp("grpApps", [item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"), item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub")]),
-    grp("grpFinops", [
-      item("finops", "EU", "navFinops"), item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }),
-      item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys"),
-    ]),
+    grp("grpFinops", [item("finops", "EU", "navFinops"), item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }), item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys")]),
     grp("grpSecurity", [
       item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"),
       item("audit", "AU", "navAudit"), item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"),
@@ -992,34 +989,29 @@ function renderScopeSelectors() {
   });
 }
 
+function _paintTopbarRttStatus(rttBtn, lat) {
+  if (!(lat && lat.available && lat.summary)) {
+    rttBtn.className = "pill pill-muted"; rttBtn.textContent = "Backends"; return;
+  }
+  const okB = lat.summary.backendsHealthy ?? lat.summary.healthyCount ?? 0;
+  const totB = lat.summary.backendsConfigured ?? lat.summary.probedCount ?? 0;
+  const avgMs = lat.summary.avgRttMs ?? 0;
+  rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
+  rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
+  const tip = (lat.backends || []).map((b) => `${b.backend}: ${b.healthy ? "OK" : "ERR"} (${b.rttMs ?? "—"}ms)`).join(" · ");
+  if (tip) rttBtn.title = `6-Backend Live RTT — ${tip}`;
+}
+
 function _paintTopbarPulseStatus(pulseBtn, rttBtn, al, a3, lat) {
   const firing = (al && al.available && al.summary && al.summary.firing) || 0;
   const crit = (al && al.available && al.summary && al.summary.critical) || 0;
   const hApps = (a3 && a3.available && a3.summary && a3.summary.healthyApps) || 0;
   const tApps = (a3 && a3.available && a3.summary && a3.summary.totalApps) || 0;
   state._pulseFiring = firing > 0;
-  if (crit > 0) {
-    pulseBtn.className = "pill pill-err";
-    pulseBtn.textContent = `${crit} Critical · ${firing} Firing`;
-  } else if (firing > 0) {
-    pulseBtn.className = "pill pill-warn";
-    pulseBtn.textContent = `${firing} Firing Alert${firing === 1 ? "" : "s"}`;
-  } else {
-    pulseBtn.className = "pill pill-ok";
-    pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
-  }
-  if (lat && lat.available && lat.summary) {
-    const okB = lat.summary.backendsHealthy ?? lat.summary.healthyCount ?? 0;
-    const totB = lat.summary.backendsConfigured ?? lat.summary.probedCount ?? 0;
-    const avgMs = lat.summary.avgRttMs ?? 0;
-    rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
-    rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
-    const tip = (lat.backends || []).map((b) => `${b.backend}: ${b.healthy ? "OK" : "ERR"} (${b.rttMs ?? "—"}ms)`).join(" · ");
-    if (tip) rttBtn.title = `6-Backend Live RTT — ${tip}`;
-  } else {
-    rttBtn.className = "pill pill-muted";
-    rttBtn.textContent = "Backends";
-  }
+  if (crit > 0) { pulseBtn.className = "pill pill-err"; pulseBtn.textContent = `${crit} Critical · ${firing} Firing`; }
+  else if (firing > 0) { pulseBtn.className = "pill pill-warn"; pulseBtn.textContent = `${firing} Firing Alert${firing === 1 ? "" : "s"}`; }
+  else { pulseBtn.className = "pill pill-ok"; pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy"; }
+  _paintTopbarRttStatus(rttBtn, lat);
 }
 
 function _mountTopbarPulsePills(pill, badge) {
@@ -1250,32 +1242,32 @@ async function _openK8sTenantAddonsModal(res, errSlot) {
   } catch (e) { errSlot.appendChild(renderActionableError(e)); }
 }
 
+function _appendResourceKindActions(actions, res, errSlot) {
+  if (res.kind === "vm") {
+    [
+      btnSm(t("start"), () => doLifecycle(res, "start", errSlot), "btn btn-sm btn-ok"),
+      btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)), btnSm("Reboot", () => openVmRebootModal(res)),
+      btnSm("Volumes", () => openVmVolumesModal(res)), btnSm("IMDS", () => _openVmImdsModal(res, errSlot)),
+      btnSm(t("rebuild"), () => openRebuildModal(res)), btnSm("Console", () => _openVmSerialConsoleModal(res, errSlot), "btn btn-sm btn-primary"),
+    ].forEach((b) => actions.appendChild(b));
+  } else if (res.kind === "postgres") {
+    [
+      btnSm(t("pitr"), () => openPitrModal(res), "btn btn-sm btn-primary"), btnSm("Read Replicas", () => openPgReplicasModal(res)),
+      btnSm("Major Upgrade", () => openPgUpgradeModal(res)), btnSm("Instant Fork", () => openPgForkModal(res)), btnSm("Live Metrics", () => openPgMetricsModal(res)),
+    ].forEach((b) => actions.appendChild(b));
+  } else if (res.kind === "kubernetes") {
+    [
+      btnSm("OIDC kubeconfig", () => _downloadK8sKubeconfig(res, errSlot), "btn btn-sm btn-primary"), btnSm("Node Pools", () => openK8sNodePoolsModal(res)),
+      btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)), btnSm("Tenant Add-ons (CCM/CSI)", () => _openK8sTenantAddonsModal(res, errSlot)),
+    ].forEach((b) => actions.appendChild(b));
+  }
+}
+
 function _buildResourceDrawerActions(res, errSlot) {
   const actions = actionRow("margin-bottom:14px");
-  if (res.kind === "vm") {
-    actions.appendChild(btnSm(t("start"), () => doLifecycle(res, "start", errSlot), "btn btn-sm btn-ok"));
-    actions.appendChild(btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)));
-    actions.appendChild(btnSm("Reboot", () => openVmRebootModal(res)));
-    actions.appendChild(btnSm("Volumes", () => openVmVolumesModal(res)));
-    actions.appendChild(btnSm("IMDS", () => _openVmImdsModal(res, errSlot)));
-    actions.appendChild(btnSm(t("rebuild"), () => openRebuildModal(res)));
-    actions.appendChild(btnSm("Console", () => _openVmSerialConsoleModal(res, errSlot), "btn btn-sm btn-primary"));
-  }
+  _appendResourceKindActions(actions, res, errSlot);
   if ((state.sizes[res.kind] || []).length > 1) actions.appendChild(btnSm(t("resize"), () => openResizeModal(res)));
   if (res.kind === "vm" || res.kind === "volume") actions.appendChild(btnSm(t("snapshot"), () => openCreateSnapshotModal(res)));
-  if (res.kind === "postgres") {
-    actions.appendChild(btnSm(t("pitr"), () => openPitrModal(res), "btn btn-sm btn-primary"));
-    actions.appendChild(btnSm("Read Replicas", () => openPgReplicasModal(res)));
-    actions.appendChild(btnSm("Major Upgrade", () => openPgUpgradeModal(res)));
-    actions.appendChild(btnSm("Instant Fork", () => openPgForkModal(res)));
-    actions.appendChild(btnSm("Live Metrics", () => openPgMetricsModal(res)));
-  }
-  if (res.kind === "kubernetes") {
-    actions.appendChild(btnSm("OIDC kubeconfig", () => _downloadK8sKubeconfig(res, errSlot), "btn btn-sm btn-primary"));
-    actions.appendChild(btnSm("Node Pools", () => openK8sNodePoolsModal(res)));
-    actions.appendChild(btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)));
-    actions.appendChild(btnSm("Tenant Add-ons (CCM/CSI)", () => _openK8sTenantAddonsModal(res, errSlot)));
-  }
   actions.appendChild(btn(t("delete"), () => openConfirmDeleteModal(res), "btn btn-sm btn-danger"));
   return actions;
 }
@@ -1483,32 +1475,25 @@ function openResizeModal(res) {
 }
 
 function openRebuildModal(res) {
-  const sel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)),
-  );
-  const sshIn = textInput("Optional new SSH public key (ssh-ed25519 ...)");
-  const errSlot = divBox();
+  const sel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
+  const [sshIn, errSlot] = [textInput("Optional new SSH public key (ssh-ed25519 ...)"), divBox()];
   openModal(`Rebuild VM ${res.name}`, divBox(errSlot,
     callout("Replaces the root disk from a verified checksum image while keeping attached data volumes and VPC networking intact.", "warn"),
-    fieldStyled("margin-bottom:10px", "Official Verified Image", sel),
-    formField("SSH Public Key Override (optional)", sshIn),
+    fieldStyled("margin-bottom:10px", "Official Verified Image", sel), formField("SSH Public Key Override (optional)", sshIn),
   ), [
     btn(t("cancel"), closeModal),
     btn(t("rebuild"), async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/rebuild`, {
-            image: sel.value,
-            ssh_public_key: sshIn.value.trim() || undefined,
-          });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          closeModal();
-          toast(`${res.name} rebuilt with ${sel.value}`, "ok");
-          await refreshCoreData();
-          const updated = state.resources.find((r) => r.id === res.id);
-          if (updated) openResourceDrawer(updated, "overview");
-          renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/rebuild`, { image: sel.value, ssh_public_key: sshIn.value.trim() || undefined });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+        closeModal(); toast(`${res.name} rebuilt with ${sel.value}`, "ok");
+        await refreshCoreData();
+        const updated = state.resources.find((r) => r.id === res.id);
+        if (updated) openResourceDrawer(updated, "overview");
+        renderView();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 

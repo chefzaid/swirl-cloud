@@ -458,30 +458,27 @@ function _buildTableRow(rowObj, onRowClick) {
   }, cells.map((c) => el("td", null, c instanceof Node ? c : document.createTextNode(String(c ?? "")))));
 }
 
+function _buildSortableHeaderCell(h, idx, sortCol, sortDir, onSort) {
+  if (h instanceof Node) return el("th", null, h);
+  const isSortable = h && h !== "Actions" && h !== "Action" && h !== "";
+  const arrow = sortCol === idx ? (sortDir > 0 ? " ▲" : " ▼") : "";
+  return el("th", { class: isSortable ? "sortable" : "", text: `${h}${arrow}`, onclick: isSortable ? () => onSort(idx) : null });
+}
+
 function buildTable(headers, rows, { onRowClick } = {}) {
   const wrap = el("div", { class: "table-wrap" });
-  let sortCol = -1;
-  let sortDir = 1;
+  let [sortCol, sortDir] = [-1, 1];
   const rawRows = rows.slice();
-
+  const onSort = (idx) => {
+    if (sortCol === idx) sortDir = -sortDir;
+    else { sortCol = idx; sortDir = 1; }
+    renderInner();
+  };
   const renderInner = () => {
     wrap.textContent = "";
     const ordered = rawRows.slice();
     if (sortCol >= 0) ordered.sort((a, b) => _compareTableRows(a, b, sortCol, sortDir));
-    const thead = el("thead", null, el("tr", null, headers.map((h, idx) => {
-      if (h instanceof Node) return el("th", null, h);
-      const isSortable = h && h !== "Actions" && h !== "Action" && h !== "";
-      const arrow = sortCol === idx ? (sortDir > 0 ? " ▲" : " ▼") : "";
-      return el("th", {
-        class: isSortable ? "sortable" : "",
-        text: `${h}${arrow}`,
-        onclick: isSortable ? () => {
-          if (sortCol === idx) sortDir = -sortDir;
-          else { sortCol = idx; sortDir = 1; }
-          renderInner();
-        } : null,
-      });
-    })));
+    const thead = el("thead", null, el("tr", null, headers.map((h, idx) => _buildSortableHeaderCell(h, idx, sortCol, sortDir, onSort))));
     wrap.appendChild(el("table", null, thead, el("tbody", null, ordered.map((r) => _buildTableRow(r, onRowClick)))));
   };
   renderInner();
@@ -636,32 +633,21 @@ function renderCodeBox(text, lang = "yaml") {
 }
 
 function openConfirmModal(title, message, expectedText, onConfirm) {
-  const errSlot = el("div");
-  const confirmIn = el("input", { type: "text", placeholder: expectedText, autofocus: true });
+  const [errSlot, confirmIn] = [el("div"), el("input", { type: "text", placeholder: expectedText, autofocus: true })];
   const confirmBtn = el("button", {
-    class: "btn btn-danger",
-    type: "button",
-    text: t("confirm"),
-    disabled: true,
+    class: "btn btn-danger", type: "button", text: t("confirm"), disabled: true,
     onclick: async () => {
       errSlot.textContent = "";
-      try {
-        await onConfirm();
-        closeModal();
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+      try { await onConfirm(); closeModal(); }
+      catch (e) { errSlot.appendChild(renderActionableError(e)); }
     },
   });
-  confirmIn.addEventListener("input", () => {
-    confirmBtn.disabled = confirmIn.value.trim() !== String(expectedText);
-  });
+  confirmIn.addEventListener("input", () => { confirmBtn.disabled = confirmIn.value.trim() !== String(expectedText); });
   openModal(title, el("div", null,
     errSlot,
     el("p", { style: "margin-top:0;color:var(--text-soft)", text: message }),
     el("div", { class: "field" }, el("label", { text: `Type "${expectedText}" to confirm` }), confirmIn),
-  ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    confirmBtn,
-  ]);
+  ), [el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }), confirmBtn]);
   setTimeout(() => confirmIn.focus(), 20);
 }
 

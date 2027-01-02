@@ -683,18 +683,12 @@ async function renderDocs(container) {
 }
 
 function _openRegisterMarketplacePackageModal(onChanged) {
-  const slugIn = textInput("qdrant-vector");
-  const nameIn = textInput("Qdrant Vector Engine");
-  const verIn = textInput("", "1.13.0");
-  const srcIn = textInput("oci://ghcr.io/qdrant/charts/qdrant");
-  const imgIn = textInput("docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>");
-  const licIn = textInput("", "Apache-2.0");
-  const pErr = divBox();
+  const [slugIn, nameIn, verIn] = [textInput("qdrant-vector"), textInput("Qdrant Vector Engine"), textInput("", "1.13.0")];
+  const [srcIn, imgIn, licIn, pErr] = [textInput("oci://ghcr.io/qdrant/charts/qdrant"), textInput("docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>"), textInput("", "Apache-2.0"), divBox()];
   openModal("Register SwirlCatalogPackage", divBox(pErr,
     formRow(formField("Slug", slugIn), formField("Display Name", nameIn)),
     formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
-    formField("Helm/OCI Source Reference", srcIn),
-    formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
+    formField("Helm/OCI Source Reference", srcIn), formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
   ), [
     btn(t("cancel"), closeModal),
     btn("Register", async () => {
@@ -704,9 +698,7 @@ function _openRegisterMarketplacePackageModal(onChanged) {
           slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(),
           spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()],
         });
-        closeModal();
-        toast(`Registered package ${slugIn.value.trim()}`, "ok");
-        await onChanged();
+        closeModal(); toast(`Registered package ${slugIn.value.trim()}`, "ok"); await onChanged();
       } catch (err) { pErr.appendChild(renderActionableError(err)); }
     }, "btn btn-primary"),
   ]);
@@ -828,26 +820,26 @@ async function _submitContractPreview(fields, previewSlot) {
   } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
 }
 
+function _syncRuntimeVersionSelect(runtimes, rtSel, verSel, portIn, healthIn) {
+  const rt = runtimes[rtSel.value] || {};
+  verSel.textContent = "";
+  Object.entries(rt.versions || {}).forEach(([v, meta]) => {
+    const opt = optEl(v, `${v} (EOL ${meta.eolDate || "n/a"})`);
+    if (v === String(rt.defaultVersion)) opt.selected = true;
+    verSel.appendChild(opt);
+  });
+  if (rt.defaultPort) portIn.value = String(rt.defaultPort);
+  if (rt.defaultHealthPath) healthIn.value = String(rt.defaultHealthPath);
+}
+
 function _renderMarketplaceContractStudio(slot, rtData) {
   const runtimes = rtData.runtimes || {};
   const [appNameIn, repoIn] = [textInput("my-service", "orders-api"), textInput("", "https://gitlab.example.com/team/orders-api.git")];
   const [rtSel, verSel, portIn, healthIn] = [selBox(...Object.keys(runtimes).map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`))), selBox(), numInput("8080"), textInput("", "/healthz")];
   const addonChecks = Object.fromEntries(["postgres", "valkey", "s3", "keycloak-sso"].map((a) => [a, checkInput(a === "postgres" || a === "keycloak-sso")]));
-  function syncRuntimeVersions() {
-    const rt = runtimes[rtSel.value] || {};
-    verSel.textContent = "";
-    Object.entries(rt.versions || {}).forEach(([v, meta]) => {
-      const opt = optEl(v, `${v} (EOL ${meta.eolDate || "n/a"})`);
-      if (v === String(rt.defaultVersion)) opt.selected = true;
-      verSel.appendChild(opt);
-    });
-    if (rt.defaultPort) portIn.value = String(rt.defaultPort);
-    if (rt.defaultHealthPath) healthIn.value = String(rt.defaultHealthPath);
-  }
-  rtSel.addEventListener("change", syncRuntimeVersions);
-  syncRuntimeVersions();
-  const previewSlot = divBox();
-  const fields = { appNameIn, repoIn, rtSel, verSel, portIn, healthIn, addonChecks };
+  const syncVers = () => _syncRuntimeVersionSelect(runtimes, rtSel, verSel, portIn, healthIn);
+  rtSel.addEventListener("change", syncVers); syncVers();
+  const [previewSlot, fields] = [divBox(), { appNameIn, repoIn, rtSel, verSel, portIn, healthIn, addonChecks }];
   slot.appendChild(cardBox(
     cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."),
     formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)),
@@ -1556,15 +1548,13 @@ async function renderCompliance(container) {
     btnSm("Live Audit Pack (SHA-256)", openLiveAuditPackModal, "btn btn-primary btn-sm"),
     btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", _exportComplianceOscal),
     btnSm("Vanta JSON", () => _exportComplianceConnector("vanta")),
-    btnSm("Drata JSON", () => _exportComplianceConnector("drata")),
-    btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
+    btnSm("Drata JSON", () => _exportComplianceConnector("drata")), btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
   ]));
   const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [data, live, posture] = await Promise.all([
-      apiGet("/compliance/controls"),
-      apiGetLive("/compliance/live", { frameworks: {}, controls: {}, checks: {} }),
+      apiGet("/compliance/controls"), apiGetLive("/compliance/live", { frameworks: {}, controls: {}, checks: {} }),
       apiGetLive("/v1/live/telemetry/posture", { duties: [] }),
     ]);
     const [frameworks, counts, controls] = [data.frameworks || {}, data.framework_counts || {}, data.controls || []];

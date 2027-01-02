@@ -330,14 +330,13 @@ function _buildFirewallFormFields() {
 function renderFirewalls(container) {
   container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); })]));
   const [liveFwSlot, ingList, egList, errSlot, outSlot] = [divBox(), divBox(), divBox(), divBox(), divBox()];
-  container.appendChild(liveFwSlot);
-  _renderLiveFirewallSummaryCard(liveFwSlot);
+  container.appendChild(liveFwSlot); _renderLiveFirewallSummaryCard(liveFwSlot);
   const ingressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }, { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" }];
   const egressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }];
   const fields = _buildFirewallFormFields();
-  _renderFirewallRuleList(ingList, ingressRules);
-  _renderFirewallRuleList(egList, egressRules);
+  _renderFirewallRuleList(ingList, ingressRules); _renderFirewallRuleList(egList, egressRules);
   const runCompile = (applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot);
+  const canLive = Boolean(state.me && state.me.driver === "kubectl");
   container.appendChild(cardBox(
     cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot,
     formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)),
@@ -347,12 +346,7 @@ function renderFirewalls(container) {
     egList,
     el("div", { class: "form-row", style: "margin-top:12px" }, checkRow(fields.allowWorldCb, "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)"), checkRow(fields.allowSmtpCb, "Override outbound SMTP port 25 abuse block")),
     fieldStyled("margin-bottom:12px", "Security Justification (audited)", fields.justIn),
-    pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", {
-      class: "btn", type: "button",
-      text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
-      disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
-      onclick: () => runCompile(true),
-    })),
+    pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", { class: "btn", type: "button", text: canLive ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)", disabled: !canLive || (state.me && state.me.role === "viewer"), onclick: () => runCompile(true) })),
   ));
   container.appendChild(outSlot);
 }
@@ -421,6 +415,22 @@ function _renderS3KeysTable(keysTblSlot, rows) {
   ])));
 }
 
+async function _mintProjectS3Key(bNameIn, permSel, keyErr, secretBanner, keysTblSlot) {
+  keyErr.textContent = ""; secretBanner.textContent = "";
+  try {
+    const issued = await apiRequest("POST", `${scopeBase()}/buckets/keys`, { bucket_name: bNameIn.value.trim(), permissions: permSel.value });
+    const creds = `AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}`;
+    secretBanner.appendChild(el("div", { class: "secret-once" },
+      cellStrong("Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:"),
+      monoDiv(creds, "margin-top:6px"),
+      el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(creds, "S3 credentials") }),
+    ));
+    toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
+    const refreshed = await apiGetOr(`${scopeBase()}/buckets/keys`, { items: [] });
+    _renderS3KeysTable(keysTblSlot, refreshed.items || []);
+  } catch (e) { keyErr.appendChild(renderActionableError(e)); }
+}
+
 function _renderS3KeysCard(buckets, keys) {
   const [secretBanner, keyErr, keysTblSlot] = [divBox(), divBox(), divBox()];
   const bNameIn = textInput("bucket-name", (buckets[0] && buckets[0].name) || `${state.project}-assets`);
@@ -428,23 +438,7 @@ function _renderS3KeysCard(buckets, keys) {
   const keysCard = cardBox(
     cardHeader(`Project-Scoped S3 Access Keys (${keys.length})`, null, cellPill(`${buckets.length} Active S3 Buckets`)),
     secretBanner, keyErr,
-    formRow(formField("Bucket Name", bNameIn), formField("Permissions", permSel), fieldEnd(btn("Mint S3 Access Key", async () => {
-        keyErr.textContent = "";
-        secretBanner.textContent = "";
-        try {
-          const issued = await apiRequest("POST", `${scopeBase()}/buckets/keys`, { bucket_name: bNameIn.value.trim(), permissions: permSel.value });
-          const creds = `AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}`;
-          secretBanner.appendChild(el("div", { class: "secret-once" },
-            cellStrong("Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:"),
-            monoDiv(creds, "margin-top:6px"),
-            el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(creds, "S3 credentials") }),
-          ));
-          toast(`Minted S3 key ${issued.key.access_key_id}`, "ok");
-          const refreshed = await apiGetOr(`${scopeBase()}/buckets/keys`, { items: [] });
-          _renderS3KeysTable(keysTblSlot, refreshed.items || []);
-        } catch (e) { keyErr.appendChild(renderActionableError(e)); }
-      }, "btn btn-primary"),
-    )),
+    formRow(formField("Bucket Name", bNameIn), formField("Permissions", permSel), fieldEnd(btn("Mint S3 Access Key", () => _mintProjectS3Key(bNameIn, permSel, keyErr, secretBanner, keysTblSlot), "btn btn-primary"))),
     keysTblSlot,
   );
   _renderS3KeysTable(keysTblSlot, keys);
@@ -893,33 +887,23 @@ async function renderOrgExit(container) {
 
 /* ---------- Hierarchical Config, Write-Only Secrets & Webhooks Studio ---------- */
 function _openConfigMapAuditModal() {
-  openAsyncAuditModal(
-    "Live ConfigMap Size & Secret-Leak Hygiene Audit",
-    "Scanning ConfigMap etcd footprints (1 MiB ceiling) and secret-like key names…",
-    "/v1/live/configmaps/audit",
-    (cSlot, res) => {
-      const smC = res.summary || {};
-      const cms = res.largestConfigMaps || [];
-      const susp = res.suspiciousKeys || [];
-      cSlot.appendChild(kpiRow(
-        kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
-        kpiCard("etcd Size Watch (>500 KiB)", String((smC.over500KiB || 0) + (smC.over750KiB || 0)), `${smC.over750KiB || 0} critical (>750 KiB)`),
-        kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
-      ));
-      if (susp.length) {
-        cSlot.appendChild(callout(`Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.`, "warn", "margin-bottom:10px"));
-        cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, cellMono(s.configMap), cellMono(s.key, true)])));
-      }
-      cSlot.appendChild(cardSub("Largest ConfigMaps (vs 1,024 KiB etcd limit)", "font-weight:600;margin:10px 0 6px"));
-      cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
-        cellMonoMd(`${c.namespace}/${c.name}`, true),
-        String(c.keysCount),
-        cellMono(`${c.sizeKiB} KiB`),
-        `${c.etcdLimitPct}%`,
-        cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err")),
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live ConfigMap Size & Secret-Leak Hygiene Audit", "Scanning ConfigMap etcd footprints (1 MiB ceiling) and secret-like key names…", "/v1/live/configmaps/audit", (cSlot, res) => {
+    const [smC, cms, susp] = [res.summary || {}, res.largestConfigMaps || [], res.suspiciousKeys || []];
+    cSlot.appendChild(kpiRow(
+      kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
+      kpiCard("etcd Size Watch (>500 KiB)", String((smC.over500KiB || 0) + (smC.over750KiB || 0)), `${smC.over750KiB || 0} critical (>750 KiB)`),
+      kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
+    ));
+    if (susp.length) {
+      cSlot.appendChild(callout(`Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.`, "warn", "margin-bottom:10px"));
+      cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, cellMono(s.configMap), cellMono(s.key, true)])));
+    }
+    cSlot.appendChild(cardSub("Largest ConfigMaps (vs 1,024 KiB etcd limit)", "font-weight:600;margin:10px 0 6px"));
+    cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
+      cellMonoMd(`${c.namespace}/${c.name}`, true), String(c.keysCount), cellMono(`${c.sizeKiB} KiB`), `${c.etcdLimitPct}%`,
+      cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err")),
+    ])));
+  });
 }
 
 function _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta) {
@@ -1084,12 +1068,10 @@ async function _openConfigMapDriftModal() {
       if (!cachedDiff) return;
       const rows = (cachedDiff.families || []).flatMap((f) => (f.diffs || []).map((d) => [f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""]));
       downloadCsv("swirl-configmap-drift.csv", ["Family", "Envs", "Key", "DiffKind", "MissingIn", "INT", "UAT", "PROD"], rows);
-    }),
-    btn(t("close"), closeModal),
+    }), btn(t("close"), closeModal),
   ]);
   try {
-    const df = await apiGet("/v1/live/configmaps/diff");
-    cachedDiff = df;
+    const df = await apiGet("/v1/live/configmaps/diff"); cachedDiff = df;
     const [sm, fams] = [df.summary || {}, df.families || []];
     holder.textContent = "";
     holder.appendChild(kpiRow(
@@ -1099,8 +1081,7 @@ async function _openConfigMapDriftModal() {
       kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
     ));
     holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
-      cellMono(f.family, true), cellMono((f.environments || []).join(" · ")),
-      cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
+      cellMono(f.family, true), cellMono((f.environments || []).join(" · ")), cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
       `${f.inSyncKeys} / ${f.totalKeys}`, _buildConfigMapDriftFamilyDetails(f),
     ])) : cardSub("No application ConfigMaps found."));
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to diff ConfigMaps", "err")); }
@@ -1110,29 +1091,23 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
   const cmRes = await apiGetLive("/v1/live/configmaps", { configMaps: [] });
   if (!cmRes || !cmRes.available) return;
   const cms = cmRes.configMaps || [];
-  const cmNsSet = Array.from(new Set(cms.map((c) => c.namespace))).sort();
-  const cmNsSel = selStyled("max-width:160px", optEl("", `All app namespaces (${cms.length})`), ...cmNsSet.map((n) => optEl(n, n)));
+  const cmNsSel = selStyled("max-width:160px", optEl("", `All app namespaces (${cms.length})`), ...Array.from(new Set(cms.map((c) => c.namespace))).sort().map((n) => optEl(n, n)));
   const cmSlot = divBox();
-  function paintCms() {
-    const nf = cmNsSel.value;
-    const rows = cms.filter((c) => !nf || c.namespace === nf);
+  const paintCms = () => {
+    const rows = cms.filter((c) => !cmNsSel.value || c.namespace === cmNsSel.value);
     cmSlot.textContent = "";
     cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
-      cellPill(c.namespace, "muted"),
-      cellMono(c.name, true),
+      cellPill(c.namespace, "muted"), cellMono(c.name, true),
       divStyled("display:flex;gap:4px;flex-wrap:wrap", (c.keys || []).slice(0, 6).map((k) => cellPill(k, "info", true))),
       btnSm("Inspect / Edit", () => _openLiveConfigMapModal(c, onChanged)),
     ])) : cardSub("No application ConfigMaps found in this namespace."));
-  }
-  cmNsSel.addEventListener("change", paintCms);
-  paintCms();
+  };
+  cmNsSel.addEventListener("change", paintCms); paintCms();
   slot.appendChild(cardBox(
     cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", pageActions(
-      cmNsSel,
-      btnSm("Env Drift Diff", _openConfigMapDriftModal, "btn btn-sm btn-primary"),
+      cmNsSel, btnSm("Env Drift Diff", _openConfigMapDriftModal, "btn btn-sm btn-primary"),
       btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))),
-    )),
-    cmSlot,
+    )), cmSlot,
   ));
 }
 

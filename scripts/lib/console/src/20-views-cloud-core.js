@@ -775,18 +775,15 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     liveResSlot.textContent = "";
     if (!wl || !wl.available) return;
     const { deps, stsList, dsList, rowsAll } = _normalizeLiveWorkloadRows(wl);
-    const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
-    const nsSel = selStyled("max-width:160px", optEl("", `All namespaces (${rowsAll.length})`), ...nsSet.map((n) => optEl(n, n)));
+    const nsSel = selStyled("max-width:160px", optEl("", `All namespaces (${rowsAll.length})`), ...Array.from(new Set(rowsAll.map((r) => r.namespace))).sort().map((n) => optEl(n, n)));
     const [qLive, tblHost] = [searchInput("Search live workloads…", "max-width:220px"), divBox()];
-    function paintLiveWorkloads() {
+    const paint = () => {
       const [nf, ql] = [nsSel.value, qLive.value.trim().toLowerCase()];
       const vis = rowsAll.filter((r) => (!nf || r.namespace === nf) && (!ql || `${r.namespace} ${r.kind} ${r.name}`.toLowerCase().includes(ql)));
       tblHost.textContent = "";
       tblHost.appendChild(vis.length ? buildTable(["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"], vis.slice(0, 60).map(_buildLiveWorkloadRow)) : cardSub("No live workloads match the filter."));
-    }
-    nsSel.addEventListener("change", paintLiveWorkloads);
-    qLive.addEventListener("input", paintLiveWorkloads);
-    paintLiveWorkloads();
+    };
+    nsSel.addEventListener("change", paint); qLive.addEventListener("input", paint); paint();
     liveResSlot.appendChild(cardMb(cardHeader(
       `Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`,
       "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.",
@@ -1730,33 +1727,29 @@ function _renderFinopsBillQuoteResult(qOut, res) {
   }
 }
 
+const _FINOPS_SAMPLE_BILL_CSV = [
+  "ServiceName,ResourceId,vCPU,MemoryGiB,StorageGiB,HA,BilledCost,BillingCurrency",
+  "Amazon EC2,web-01,4,8,80,false,118.00,USD",
+  "Amazon EC2,api-02,8,16,120,false,236.00,USD",
+  "Amazon RDS PostgreSQL,orders-db,4,16,200,true,420.00,USD",
+  "Amazon S3,media-bucket,0,0,1000,false,55.00,USD",
+  "Amazon ElastiCache Redis,session-cache,2,4,20,false,95.00,USD",
+  "AWS Lambda,cron-fn,0,0,0,false,18.00,USD",
+].join("\n");
+
 function _renderFinopsBillQuote(container) {
   const csvIn = textArea("Paste AWS/GCP/Azure CSV bill rows...", { rows: "7" });
-  csvIn.value = [
-    "ServiceName,ResourceId,vCPU,MemoryGiB,StorageGiB,HA,BilledCost,BillingCurrency",
-    "Amazon EC2,web-01,4,8,80,false,118.00,USD",
-    "Amazon EC2,api-02,8,16,120,false,236.00,USD",
-    "Amazon RDS PostgreSQL,orders-db,4,16,200,true,420.00,USD",
-    "Amazon S3,media-bucket,0,0,1000,false,55.00,USD",
-    "Amazon ElastiCache Redis,session-cache,2,4,20,false,95.00,USD",
-    "AWS Lambda,cron-fn,0,0,0,false,18.00,USD",
-  ].join("\n");
-  const fxIn = numInput("0.90", { step: "0.01" });
-  const qErr = divBox();
-  const qOut = divBox();
-
+  csvIn.value = _FINOPS_SAMPLE_BILL_CSV;
+  const [fxIn, qErr, qOut] = [numInput("0.90", { step: "0.01" }), divBox(), divBox()];
   async function runQuote() {
-    qErr.textContent = "";
-    qOut.textContent = "";
+    qErr.textContent = ""; qOut.textContent = "";
     try {
       const res = await apiRequest("POST", "/finops/bill-quote", { csv_text: csvIn.value, usd_to_eur: Number(fxIn.value) || 0.90 });
       _renderFinopsBillQuoteResult(qOut, res);
       toast("Hyperscaler bill mapped to fixed Swirl Cloud prices", "ok");
     } catch (e) { qErr.appendChild(renderActionableError(e)); }
   }
-
-  container.appendChild(cardBox(cardHeader("Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote", null, cellPill("100% Local · Zero External Calls", "ok")), qErr, fieldStyled("margin-bottom:10px", "Bill CSV (ServiceName, ResourceId, vCPU, MemoryGiB, StorageGiB, HA, BilledCost, BillingCurrency)", csvIn), formRow(formField("USD -> EUR Exchange Rate", fxIn), fieldEnd(btn("Calculate Fixed-Price Quote", runQuote, "btn btn-primary"),
-  ))));
+  container.appendChild(cardBox(cardHeader("Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote", null, cellPill("100% Local · Zero External Calls", "ok")), qErr, fieldStyled("margin-bottom:10px", "Bill CSV (ServiceName, ResourceId, vCPU, MemoryGiB, StorageGiB, HA, BilledCost, BillingCurrency)", csvIn), formRow(formField("USD -> EUR Exchange Rate", fxIn), fieldEnd(btn("Calculate Fixed-Price Quote", runQuote, "btn btn-primary")))));
   container.appendChild(qOut);
 }
 
@@ -1818,6 +1811,21 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   return liveOhSlot;
 }
 
+function _renderFinopsOfficeHoursResult(ohOut, res) {
+  const rec = res.reclaimed_monthly || {};
+  ohOut.appendChild(kpiGridStyled("margin-top:12px",
+    kpiCard("Schedule State", res.within_office_hours ? "Active" : "Off-Hours"),
+    kpiCard("Off-Hours / Month", `${rec.off_hours_per_month ?? 0}h`),
+    kpiCard("Reclaimed vCPU-Hours", String(rec.monthly_reclaimed_vcpu_hours ?? 0), "", null, "color:var(--ok)"),
+    kpiCard("Reclaimed RAM GiB-Hours", String(rec.monthly_reclaimed_gib_hours ?? 0), "", null, "color:var(--ok)"),
+  ));
+  ohOut.appendChild(cardBox(cardHeader("Per-Workload Scaling Decisions (Prod Strictly Protected)"), buildTable(["Workload", "Environment", "Base Replicas", "Target Replicas", "Decision"],
+    (res.decisions || []).map((d) => [
+      cellStrong(d.name), cellMono(d.env), String(d.base_replicas), String(d.target_replicas),
+      cellPill(d.action, d.action === "keep_prod_running" ? "ok" : (d.action === "scale_to_zero" ? "info" : "warn")),
+    ]))));
+}
+
 function _renderFinopsOfficeHours(container) {
   const [tzIn, startIn, endIn, atIn] = [textInput("", "Europe/Paris"), numInput("8", { min: "0", max: "23" }), numInput("19", { min: "1", max: "24" }), textInput("", "2026-12-13T21:00:00Z")];
   const [ohErr, ohOut] = [divBox(), divBox()];
@@ -1828,18 +1836,7 @@ function _renderFinopsOfficeHours(container) {
         name: "eu-office-hours", timezone: tzIn.value.trim() || "Europe/Paris",
         start_hour: Number(startIn.value), end_hour: Number(endIn.value), at_utc: atIn.value.trim() || undefined,
       });
-      const rec = res.reclaimed_monthly || {};
-      ohOut.appendChild(kpiGridStyled("margin-top:12px",
-        kpiCard("Schedule State", res.within_office_hours ? "Active" : "Off-Hours"),
-        kpiCard("Off-Hours / Month", `${rec.off_hours_per_month ?? 0}h`),
-        kpiCard("Reclaimed vCPU-Hours", String(rec.monthly_reclaimed_vcpu_hours ?? 0), "", null, "color:var(--ok)"),
-        kpiCard("Reclaimed RAM GiB-Hours", String(rec.monthly_reclaimed_gib_hours ?? 0), "", null, "color:var(--ok)"),
-      ));
-      ohOut.appendChild(cardBox(cardHeader("Per-Workload Scaling Decisions (Prod Strictly Protected)"), buildTable(["Workload", "Environment", "Base Replicas", "Target Replicas", "Decision"],
-        (res.decisions || []).map((d) => [
-          cellStrong(d.name), cellMono(d.env), String(d.base_replicas), String(d.target_replicas),
-          cellPill(d.action, d.action === "keep_prod_running" ? "ok" : (d.action === "scale_to_zero" ? "info" : "warn")),
-        ]))));
+      _renderFinopsOfficeHoursResult(ohOut, res);
     } catch (e) { ohErr.appendChild(renderActionableError(e)); }
   }
   container.appendChild(cardBox(cardHeader("Office-Hours Non-Prod Auto-Stop Simulator", null, cellPill("Prod Always Protected", "ok")), ohErr, formRow(formField("IANA Timezone", tzIn), formField("Start Hour (0-23)", startIn), formField("End Hour (1-24)", endIn), formField("Simulate At (UTC ISO)", atIn)), btn("Simulate Reclaimed Capacity", runSim, "btn btn-primary")));
