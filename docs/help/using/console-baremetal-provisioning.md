@@ -22,7 +22,7 @@ All eight adapters enforce EU/EEA datacenters only and keep provider API credent
 
 ## Five-tab Console workflow
 
-1. **Metal Radar & Auction:** filter offerings by hoster, EU country, GPU, ECC RAM, zero setup fee, or click **Fetch Live Hetzner Auction** to pull current Serverbörse deals; rank by `€/month`, `€/core`, `€/GiB RAM`, or delivery ETA.
+1. **Metal Radar & Auction:** filter offerings by hoster, EU country, GPU, ECC RAM, zero setup fee, or click **Fetch Live Hetzner Auction** to pull current Serverbörse deals; rank by `€/month`, `€/core`, `€/GiB RAM`, or delivery ETA, or open **TCO Benchmark** to compare 12–36 month EU bare-metal TCO side-by-side against hyperscaler cloud pricing.
 2. **Workload Auto-Matcher:** choose a Swirl Cloud role (`Control Plane HA`, `KubeVirt Hypervisor`, `Longhorn NVMe Storage`, `Sovereign AI / GPU`, `Dedicated Client Tenant`, or `Off-Site DR Standby`), node count, and optional EUR cap to get exact allocatable RAM, N-1 survival, and Longhorn 30%-reserve storage headroom math.
 3. **Sovereignty & Anti-Correlation Advisor:** scores your active dedicated fleet (`0–100`, Grade `A–F`), flags single-hoster, single-datacenter, or non-EU blast-radius concentration, and offers **Cluster Blueprints** (`ha-control-plane-3`, `cozystack-iaas-5`, `sovereign-ai-cluster`, `zero-lockin-dr-pair`) to dry-run and batch-provision Grade-A multi-hoster EU topologies in one click.
 4. **Dedicated Fleet & Day-2 Cockpit:** inspect every ordered or adopted server, copy its **Bootstrap Kit** (cloud-init, `scripts/lib/node-enrollment.sh`, and secret-free OpenTofu HCL), inspect the fleet **L2 / WireGuard Plan** (vRack/RPN/vSwitch VLAN segments + cross-provider WireGuard mesh), **Export OpenTofu HCL**, or export a role-grouped secret-free **Ansible Inventory** (`inventory-eu.ini` excluding quarantined hardware), run the **Hardware Burn-In Gate** (NVMe SMART, wear `< 80%`, ECC RAM, `/dev/kvm`, NTP — auto-enrolling into `/v1/hosts` on pass or quarantining with a pre-filled provider RMA ticket on fail), run audited **Power / Rescue / OS Reinstall** actions (with optional live Vault-backed provider REST dispatch), open a time-boxed `<= 60 min` **BMC / KVM** session, or execute a **Safe Decommission & Cryptographic Wipe**.
@@ -46,7 +46,9 @@ python3 scripts/swirl-cli.py baremetal blueprint-plan --blueprint ha-control-pla
 python3 scripts/swirl-cli.py baremetal network-plan
 python3 scripts/swirl-cli.py baremetal tofu-export
 python3 scripts/swirl-cli.py baremetal ansible-inventory
+python3 scripts/swirl-cli.py baremetal compare --months 36
+python3 scripts/swirl-cli.py baremetal tco --months 36
 python3 scripts/swirl-cli.py baremetal order-payload <server-id>
 ```
 
-AI coding agents connected via `scripts/cloud-mcp.py` receive 11 strictly read-only discovery tools (`swirl_baremetal_providers`, `swirl_baremetal_offerings`, `swirl_baremetal_recommend`, `swirl_baremetal_topology`, `swirl_baremetal_servers`, `swirl_baremetal_summary`, `swirl_baremetal_network_plan`, `swirl_baremetal_tofu_export`, `swirl_baremetal_wipe_certificates`, `swirl_baremetal_blueprints`, `swirl_baremetal_ansible_inventory`) and can never place paid hardware orders unilaterally.
+AI coding agents connected via `scripts/cloud-mcp.py` receive 13 strictly read-only discovery tools (`swirl_baremetal_providers`, `swirl_baremetal_offerings`, `swirl_baremetal_recommend`, `swirl_baremetal_topology`, `swirl_baremetal_servers`, `swirl_baremetal_summary`, `swirl_baremetal_network_plan`, `swirl_baremetal_tofu_export`, `swirl_baremetal_wipe_certificates`, `swirl_baremetal_blueprints`, `swirl_baremetal_ansible_inventory`, `swirl_baremetal_compare`, `swirl_baremetal_tco`) and can never place paid hardware orders unilaterally.
