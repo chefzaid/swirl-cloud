@@ -70,24 +70,15 @@ async function openExecutiveReportModal() {
 async function openReleasePreflightModal() {
   const holder = cardSub("Evaluating 8 live production release pre-flight gates across release freezes, nodes, Argo CD, CrashLoops/OOMKills, Vault/ESO, alerts, TLS certs, and storage runway…");
   let cachedPf = null;
-  openModal("Swirl Cloud — Live Production Release Pre-Flight Gate", holder, [
-    btnSm("Download Gate Proof JSON", () => { if (cachedPf) downloadBlob("swirl-release-preflight.json", JSON.stringify(cachedPf, null, 2), "application/json"); }),
-    btn(t("close"), closeModal),
-  ]);
+  openModal("Swirl Cloud — Live Production Release Pre-Flight Gate", holder, [btnSm("Download Gate Proof JSON", () => { if (cachedPf) downloadBlob("swirl-release-preflight.json", JSON.stringify(cachedPf, null, 2), "application/json"); }), btn(t("close"), closeModal)]);
   try {
     const pf = await apiGet("/v1/live/deploy/preflight");
     cachedPf = pf; holder.textContent = "";
     holder.appendChild(callout(
-      pf.readyToDeploy
-        ? `GO FOR DEPLOY — ${pf.passedCount}/${pf.totalChecks} gates passed (${pf.scorePct}%, 0 blocking failures).`
-        : `NO-GO — ${pf.blockingFailures} blocking gate failure(s) detected (${pf.passedCount}/${pf.totalChecks} passed). Resolve before production rollout.`,
+      pf.readyToDeploy ? `GO FOR DEPLOY — ${pf.passedCount}/${pf.totalChecks} gates passed (${pf.scorePct}%, 0 blocking failures).` : `NO-GO — ${pf.blockingFailures} blocking gate failure(s) detected (${pf.passedCount}/${pf.totalChecks} passed). Resolve before production rollout.`,
       pf.readyToDeploy ? "ok" : "err", "margin-bottom:12px",
     ));
-    holder.appendChild(buildTable(["Gate", "Type", "Status", "Live Evidence"], (pf.checks || []).map((c) => [
-      cellStrong(c.label), cellPill(c.blocking ? "Blocking" : "Advisory", "muted"),
-      cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
-      c.detail || "—",
-    ])));
+    holder.appendChild(buildTable(["Gate", "Type", "Status", "Live Evidence"], (pf.checks || []).map((c) => [cellStrong(c.label), cellPill(c.blocking ? "Blocking" : "Advisory", "muted"), cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")), c.detail || "—"])));
   } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
 }
 
@@ -156,24 +147,19 @@ async function _openOverviewHandoverModal() {
 }
 
 function _populateOverviewLiveKpis(liveKpiSlot) {
-  Promise.all([
-    "/v1/live/cluster/summary", "/v1/live/capacity", "/v1/live/datastores",
-    "/v1/live/argocd/applications", "/v1/live/alerts", "/v1/compliance/live", "/v1/live/metering",
-  ].map((u) => apiGetOr(u))).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
+  Promise.all(["/v1/live/cluster/summary", "/v1/live/capacity", "/v1/live/datastores", "/v1/live/argocd/applications", "/v1/live/alerts", "/v1/compliance/live", "/v1/live/metering"].map((u) => apiGetOr(u))).then(([sum, capRes, dsRes, argoRes, alertsRes, comp, met]) => {
     liveKpiSlot.textContent = "";
     const [nodes, esList, apps] = [(sum && sum.nodes) || [], Array.isArray(sum && sum.externalSecrets) ? sum.externalSecrets : [], (argoRes && argoRes.applications) || []];
     const [readyNodes, esReady, healthyApps] = [nodes.filter((n) => n.ready).length, esList.filter((x) => x.ready).length, apps.filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length];
     const podsCount = (met && met.totals && met.totals.pods) || (sum && sum.counts && sum.counts.podsRunning) || 0;
     const [ct, dsm, alSum, mt] = [(capRes && capRes.available && capRes.totals) || null, (dsRes && dsRes.available && dsRes.summary) || null, (alertsRes && alertsRes.available && alertsRes.summary) || null, (met && met.available && met.totals) || null];
-    const chkVals = Object.values((comp && comp.checks) || {});
-    const chkPass = chkVals.filter((v) => v === 2).length;
-    const isoPct = comp && comp.frameworks && comp.frameworks.iso27001 ? Math.round((comp.frameworks.iso27001.passing_ratio || 0) * 100) : null;
+    const [chkVals, isoPct] = [Object.values((comp && comp.checks) || {}), comp && comp.frameworks && comp.frameworks.iso27001 ? Math.round((comp.frameworks.iso27001.passing_ratio || 0) * 100) : null];
     for (const c of [
       kpiCard("Live Cluster", `${readyNodes}/${nodes.length || 1} Ready`, `${podsCount} live pods · ES ${esList.length ? `${esReady}/${esList.length}` : "—"}`),
       kpiCard("Server Headroom", ct ? `${ct.cpuRequestPct}% CPU · ${ct.memoryRequestPct}% RAM` : "—", ct ? `${ct.activePods}/${ct.allocatablePods} pods · ${ct.headroomStatus}` : "Node capacity budget"),
       kpiCard("Datastores & Storage", dsm ? `${dsm.servicesHealthy}/${dsm.servicesTotal} UP` : "—", dsm ? `LH ${dsm.longhornHealthy}/${dsm.longhornVolumes} · ${dsm.longhornDiskUsedGiB}/${dsm.longhornDiskCapacityGiB} GiB` : "PG · Redis · Kafka · Longhorn"),
       kpiCard("Argo CD & Alerts", apps.length ? `${healthyApps}/${apps.length} Synced` : "—", alSum ? `${alSum.critical || 0} critical · ${alSum.firing || 0} firing (${alSum.totalRules || 0} rules)` : "Prometheus alerts"),
-      kpiCard("Live Compliance", chkVals.length ? `${chkPass}/${chkVals.length} Pass` : "—", isoPct !== null ? `ISO 27001: ${isoPct}% passing` : "9 EU frameworks monitored"),
+      kpiCard("Live Compliance", chkVals.length ? `${chkVals.filter((v) => v === 2).length}/${chkVals.length} Pass` : "—", isoPct !== null ? `ISO 27001: ${isoPct}% passing` : "9 EU frameworks monitored"),
       kpiCard("Live Monthly Metering", mt ? formatEur(mt.estimatedMonthlyEur) : "—", mt ? `${mt.cpuCores} vCPU · ${mt.memoryGiB} GiB · ${mt.storageGiB} GiB` : "Prometheus metering"),
     ]) liveKpiSlot.appendChild(c);
   });
@@ -255,24 +241,19 @@ const _TOP_CONSUMER_MODES = [
 ];
 
 function _renderOverviewTopConsumersCard(container) {
-  const topCard = cardStyled("margin-bottom:14px;display:none");
-  container.appendChild(topCard);
+  const topCard = cardStyled("margin-bottom:14px;display:none"); container.appendChild(topCard);
   apiGet("/v1/live/metrics/top?limit=8").then((topData) => {
     if (!topData || !topData.available) return;
     let activeMode = "topCpu";
     const [tabsEl, bodyEl] = [filterPills(), divBox()];
     const curMode = () => _TOP_CONSUMER_MODES.find((x) => x.id === activeMode) || _TOP_CONSUMER_MODES[0];
     function paintTop() {
-      const m = curMode();
-      tabsEl.textContent = "";
+      const m = curMode(); tabsEl.textContent = "";
       for (const opt of _TOP_CONSUMER_MODES) tabsEl.appendChild(filterPill(`${opt.label} (${(topData[opt.id] || []).length})`, activeMode === opt.id, () => { activeMode = opt.id; paintTop(); }));
-      const rows = topData[m.id] || [];
-      const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0)));
-      bodyEl.textContent = "";
+      const rows = topData[m.id] || []; const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0))); bodyEl.textContent = "";
       bodyEl.appendChild(rows.length ? buildTable(["#", "Namespace", "Pod", m.label, "Actions"], rows.map((r, idx) => _buildTopConsumerRow(r, idx, maxVal, m))) : cardSub(`No pods reported for ${m.label}.`));
     }
-    paintTop();
-    topCard.style.display = "";
+    paintTop(); topCard.style.display = "";
     topCard.appendChild(cardHeader("Live SRE Top-Consumers Leaderboard (kubectl top)", "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01.", pageActions(tabsEl, btnSm("Export CSV", () => { const m = curMode(); downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]])); }))));
     topCard.appendChild(bodyEl);
   }).catch(() => {});
@@ -531,23 +512,12 @@ function _buildCreateVmControls(row2) {
 }
 
 function _buildCreatePostgresControls(row2) {
-  const pgVerSel = selBox(optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS"));
-  const pgMaintSel = selBox(optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC"));
-  const pitrIn = textInput("s3://backups/my-db (enables minute-level WAL PITR)");
-  const pgPoolCb = checkInput(true);
+  const [pgVerSel, pgMaintSel, pitrIn, pgPoolCb] = [selBox(optEl("18", "PostgreSQL 18 (recommended)"), optEl("17", "PostgreSQL 17"), optEl("16", "PostgreSQL 16 LTS")), selBox(optEl("sun-03:00-utc", "Sun 03:00 UTC (low traffic)"), optEl("sat-03:00-utc", "Sat 03:00 UTC"), optEl("wed-03:00-utc", "Wed 03:00 UTC")), textInput("s3://backups/my-db (enables minute-level WAL PITR)"), checkInput(true)];
   const pgExtBoxes = Object.fromEntries(["pgvector", "pg_stat_statements", "postgis"].map((ext) => [ext, checkInput(ext === "pg_stat_statements")]));
-  row2.appendChild(formField("PostgreSQL Version", pgVerSel));
-  row2.appendChild(formField("Maintenance Window", pgMaintSel));
-  row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
-  const extra = checkRowBox("margin-bottom:12px;gap:14px",
-    checkRow(pgPoolCb, "Enable PgBouncer transaction pooler (30 conn/role cap)"),
-    ...Object.entries(pgExtBoxes).map(([ext, cb]) => checkRow(cb, cellMono(ext))),
-  );
+  row2.appendChild(formField("PostgreSQL Version", pgVerSel)); row2.appendChild(formField("Maintenance Window", pgMaintSel)); row2.appendChild(formField("Barman WAL PITR S3 Destination (optional)", pitrIn));
+  const extra = checkRowBox("margin-bottom:12px;gap:14px", checkRow(pgPoolCb, "Enable PgBouncer transaction pooler (30 conn/role cap)"), ...Object.entries(pgExtBoxes).map(([ext, cb]) => checkRow(cb, cellMono(ext))));
   const buildSpec = () => {
-    const s = {
-      pgVersion: pgVerSel.value, postgresVersion: pgVerSel.value, pgbouncer: pgPoolCb.checked,
-      maintenanceWindow: pgMaintSel.value, extensions: Object.entries(pgExtBoxes).filter(([, cb]) => cb.checked).map(([k]) => k),
-    };
+    const s = { pgVersion: pgVerSel.value, postgresVersion: pgVerSel.value, pgbouncer: pgPoolCb.checked, maintenanceWindow: pgMaintSel.value, extensions: Object.entries(pgExtBoxes).filter(([, cb]) => cb.checked).map(([k]) => k) };
     if (pitrIn.value.trim()) s.backupDestinationPath = pitrIn.value.trim();
     return s;
   };
@@ -646,21 +616,12 @@ function renderCreatePanel(parent) {
   card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", btn(t("close"), () => { state.createOpen = false; renderView(); }, "btn btn-ghost btn-sm")));
   card.appendChild(errSlot);
   const deltaEur = Number(_buildCreateKindAndSizeGrids(card).monthlyEur || 0);
-  const [nameIn, regSel, tagsIn] = [
-    el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true }),
-    selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`))),
-    textInput("env=dev, team=core (optional)"),
-  ];
+  const [nameIn, regSel, tagsIn] = [el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true }), selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`))), textInput("env=dev, team=core (optional)")];
   const { row2, extra, buildSpec } = _buildCreateKindControls(state.createKind);
-  card.appendChild(el("form", {
-    onsubmit: (ev) => { ev.preventDefault(); _submitCreateResourceForm(nameIn, regSel, tagsIn, buildSpec, errSlot); },
-  },
+  card.appendChild(el("form", { onsubmit: (ev) => { ev.preventDefault(); _submitCreateResourceForm(nameIn, regSel, tagsIn, buildSpec, errSlot); } },
     formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn)),
     row2.childNodes.length ? row2 : null, extra, _renderCreateImpactBox(nameIn, regSel, deltaEur),
-    actionRow("margin-top:14px;justify-content:flex-end",
-      btn(t("cancel"), () => { state.createOpen = false; renderView(); }),
-      el("button", { class: "btn btn-primary", type: "submit", text: `${t("create")} ${state.createKind} (+${formatEur(deltaEur)})` }),
-    ),
+    actionRow("margin-top:14px;justify-content:flex-end", btn(t("cancel"), () => { state.createOpen = false; renderView(); }), el("button", { class: "btn btn-primary", type: "submit", text: `${t("create")} ${state.createKind} (+${formatEur(deltaEur)})` })),
   ));
   parent.appendChild(card);
 }
@@ -717,8 +678,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
     liveResSlot.textContent = "";
     if (!wl || !wl.available) return;
     const { deps, stsList, dsList, rowsAll } = _normalizeLiveWorkloadRows(wl);
-    const nsSel = selStyled("max-width:160px", optEl("", `All namespaces (${rowsAll.length})`), ...Array.from(new Set(rowsAll.map((r) => r.namespace))).sort().map((n) => optEl(n, n)));
-    const [qLive, tblHost] = [searchInput("Search live workloads…", "max-width:220px"), divBox()];
+    const [nsSel, qLive, tblHost] = [selStyled("max-width:160px", optEl("", `All namespaces (${rowsAll.length})`), ...Array.from(new Set(rowsAll.map((r) => r.namespace))).sort().map((n) => optEl(n, n))), searchInput("Search live workloads…", "max-width:220px"), divBox()];
     const paint = () => {
       const [nf, ql] = [nsSel.value, qLive.value.trim().toLowerCase()];
       const vis = rowsAll.filter((r) => (!nf || r.namespace === nf) && (!ql || `${r.namespace} ${r.kind} ${r.name}`.toLowerCase().includes(ql)));
@@ -726,11 +686,7 @@ function _renderLiveWorkloadsCard(liveResSlot) {
       tblHost.appendChild(vis.length ? buildTable(["Namespace", "Kind", "Workload", "Ready", "Primary Image", "Actions"], vis.slice(0, 60).map(_buildLiveWorkloadRow)) : cardSub("No live workloads match the filter."));
     };
     nsSel.addEventListener("change", paint); qLive.addEventListener("input", paint); paint();
-    liveResSlot.appendChild(cardMb(cardHeader(
-      `Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`,
-      "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.",
-      pageActions(nsSel, qLive, btnSm("Export CSV", () => downloadCsv("swirl-live-workloads.csv", ["Namespace", "Kind", "Name", "Ready", "Desired", "Image"], rowsAll.map((r) => [r.namespace, r.kind, r.name, r.ready, r.desired, r.images[0] || ""]))), btnSm("Open Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary")),
-    ), _buildLiveWorkloadsQuotaStrip((qt && qt.quotas) || []), tblHost));
+    liveResSlot.appendChild(cardMb(cardHeader(`Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`, "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.", pageActions(nsSel, qLive, btnSm("Export CSV", () => downloadCsv("swirl-live-workloads.csv", ["Namespace", "Kind", "Name", "Ready", "Desired", "Image"], rowsAll.map((r) => [r.namespace, r.kind, r.name, r.ready, r.desired, r.images[0] || ""]))), btnSm("Open Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary"))), _buildLiveWorkloadsQuotaStrip((qt && qt.quotas) || []), tblHost));
   }).catch(() => {});
 }
 
@@ -742,20 +698,13 @@ function _renderProjectResourcesBulkBar(selectedList) {
       try { await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/${action}`, {}); okCount += 1; } catch (_) {}
     }
     if (okCount) await apiRequest("POST", `${scopeBase()}/reconcile`, {}).catch(() => {});
-    toast(`Bulk ${action}: applied to ${okCount} VM(s)`, "ok");
-    state.selectedIds.clear();
-    await refreshCoreData();
-    renderView();
+    toast(`Bulk ${action}: applied to ${okCount} VM(s)`, "ok"); state.selectedIds.clear(); await refreshCoreData(); renderView();
   };
-  return el("div", { class: "bulk-bar" },
-    cellStrong(`${selectedList.length} resource(s) selected`),
-    pageActions(
-      btnSm("Start Selected VMs", () => bulkLifecycle("start"), "btn btn-sm btn-ok"),
-      btnSm("Stop Selected VMs", () => bulkLifecycle("stop")),
-      btnSm("Export Selected JSON", () => downloadFile(`${state.org}-${state.project}-selected.json`, JSON.stringify(selectedList, null, 2), "application/json")),
-      btnSm("Clear", () => { state.selectedIds.clear(); renderView(); }, "btn btn-sm btn-ghost"),
-    ),
-  );
+  return el("div", { class: "bulk-bar" }, cellStrong(`${selectedList.length} resource(s) selected`), pageActions(
+    btnSm("Start Selected VMs", () => bulkLifecycle("start"), "btn btn-sm btn-ok"), btnSm("Stop Selected VMs", () => bulkLifecycle("stop")),
+    btnSm("Export Selected JSON", () => downloadFile(`${state.org}-${state.project}-selected.json`, JSON.stringify(selectedList, null, 2), "application/json")),
+    btnSm("Clear", () => { state.selectedIds.clear(); renderView(); }, "btn btn-sm btn-ghost"),
+  ));
 }
 
 function _buildProjectResourceRow(r) {
@@ -911,25 +860,17 @@ function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
 
 function _buildProjectSnapshotsCard(items) {
   const projCard = cardBox(cardHeader(`Project IaaS Volume & VM Snapshots (${items.length})`));
-  if (!items.length) {
-    projCard.appendChild(emptyBox("No IaaS project snapshots yet", "Open any VM or Block Volume detail drawer and click Snapshot to take a point-in-time backup."));
-    return projCard;
-  }
-  projCard.appendChild(buildTable(["ID", "Name", "Source", "Kind", "Size", "Expires", "Actions"],
-    items.map((s) => [
-      cellMono(s.id), cellStrong(s.name), cellMono(s.source_resource_id), s.source_kind, s.size, s.expires_at,
-      btnSm("Clone Restore", async () => {
-        const newName = `${s.name}-clone`;
-        try {
-          await apiRequest("POST", `${scopeBase()}/snapshots/${encodeURIComponent(s.id)}/restore`, { name: newName });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          toast(`Restored snapshot into ${newName}`, "ok");
-          await refreshCoreData();
-          navigate("resources");
-        } catch (err) { toast(err.message, "err"); }
-      }, "btn btn-sm btn-primary"),
-    ]),
-  ));
+  if (!items.length) { projCard.appendChild(emptyBox("No IaaS project snapshots yet", "Open any VM or Block Volume detail drawer and click Snapshot to take a point-in-time backup.")); return projCard; }
+  projCard.appendChild(buildTable(["ID", "Name", "Source", "Kind", "Size", "Expires", "Actions"], items.map((s) => [
+    cellMono(s.id), cellStrong(s.name), cellMono(s.source_resource_id), s.source_kind, s.size, s.expires_at,
+    btnSm("Clone Restore", async () => {
+      const newName = `${s.name}-clone`;
+      try {
+        await apiRequest("POST", `${scopeBase()}/snapshots/${encodeURIComponent(s.id)}/restore`, { name: newName });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {}); toast(`Restored snapshot into ${newName}`, "ok"); await refreshCoreData(); navigate("resources");
+      } catch (err) { toast(err.message, "err"); }
+    }, "btn btn-sm btn-primary"),
+  ])));
   return projCard;
 }
 
@@ -1169,22 +1110,19 @@ async function refreshSizesAfterRateCard() {
 }
 
 function _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn) {
-  const prices = [];
+  const [prices, metering, body] = [[], {}, {}];
   card.sizes.forEach((s) => {
-    const inp = priceInputs.get(`${s.category}/${s.name}`);
-    const raw = inp.value.trim();
+    const raw = priceInputs.get(`${s.category}/${s.name}`).value.trim();
     const val = raw === "" ? null : Number(raw);
     if (val === null && s.overridden) prices.push({ category: s.category, name: s.name, monthlyEur: null });
     else if (val !== null && Math.abs(val - s.monthlyEur) > 1e-9) prices.push({ category: s.category, name: s.name, monthlyEur: val });
   });
-  const metering = {};
   card.metering.forEach((m) => {
     const raw = meterInputs.get(m.key).value.trim();
     const val = raw === "" ? null : Number(raw);
     if (val === null && m.overridden) metering[m.key] = null;
     else if (val !== null && Math.abs(val - m.value) > 1e-9) metering[m.key] = val;
   });
-  const body = {};
   if (prices.length) body.prices = prices;
   if (Object.keys(metering).length) body.metering = metering;
   const cur = currencyIn.value.trim().toUpperCase();
@@ -1318,23 +1256,12 @@ async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
   const cb = await apiGetLive(`/v1/live/finops/chargeback?monthlyEur=${encodeURIComponent(eurVal)}`, { summary: {}, namespaces: [] });
   cbSlot.textContent = "";
   if (!cb || !cb.available || !(cb.namespaces || []).length) return;
-  const cs = cb.summary || {};
-  const cur = cb.currency || state.currency || "EUR";
-  const fmtCur = (n) => `${Number(n || 0).toFixed(2)} ${cur}/mo`;
-  const rows = cb.namespaces || [];
-  const eurIn = numInput(String(cs.monthlyBaselineEur || eurVal), { min: "10", max: "50000", style: "max-width:110px" });
+  const [cs, cur, rows] = [cb.summary || {}, cb.currency || state.currency || "EUR", cb.namespaces || []];
+  const [fmtCur, eurIn] = [(n) => `${Number(n || 0).toFixed(2)} ${cur}/mo`, numInput(String(cs.monthlyBaselineEur || eurVal), { min: "10", max: "50000", style: "max-width:110px" })];
   cbSlot.appendChild(cardMt(cardHeader(`Live Namespace Showback & Cost Attribution (${rows.length} namespaces)`, `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).`, pageActions(subSpan(`Monthly ${cur}:`), eurIn, btnSm("Recalculate", () => _loadFinopsChargebackCard(cbSlot, Number(eurIn.value) || 149)), btnSm("Export CSV", () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur]))))), buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
-    cellMono(r.namespace, true),
-    String(r.pods),
-    cellMonoMd(`${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB`),
-    divStyled("min-width:120px",
-      monoDiv(`${r.sharePct}%`, "font-size:11.5px;margin-bottom:3px"),
-      divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden",
-        divStyled(`height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)`),
-      ),
-    ),
-    cellMono(fmtCur(r.monthlyEur), true),
-    el("span", { class: "mono card-sub", text: `${fmtCur(r.hyperscalerEquivalentEur)} (-${fmtCur(r.monthlySavingsEur)})` }),
+    cellMono(r.namespace, true), String(r.pods), cellMonoMd(`${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB`),
+    divStyled("min-width:120px", monoDiv(`${r.sharePct}%`, "font-size:11.5px;margin-bottom:3px"), divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden", divStyled(`height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)`))),
+    cellMono(fmtCur(r.monthlyEur), true), el("span", { class: "mono card-sub", text: `${fmtCur(r.hyperscalerEquivalentEur)} (-${fmtCur(r.monthlySavingsEur)})` }),
   ]))));
 }
 

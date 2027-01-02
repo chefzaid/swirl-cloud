@@ -304,25 +304,20 @@ function safeUrlAttr(raw) {
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
-  if (attrs) {
-    Object.entries(attrs).forEach(([k, v]) => {
-      if (v === null || v === undefined || v === false) return;
-      const kl = k.toLowerCase();
-      if (k === "class") node.className = v;
-      else if (k === "text") node.textContent = String(v);
-      else if (kl.startsWith("on")) { if (typeof v === "function") node.addEventListener(kl.slice(2), v); }
-      else if (k === "dataset" && typeof v === "object") Object.entries(v).forEach(([dk, dv]) => { node.dataset[dk] = String(dv); });
-      else if (k === "value") node.value = String(v);
-      else if (k === "checked") node.checked = Boolean(v);
-      else if (k === "disabled") node.disabled = Boolean(v);
-      else if (kl === "href" || kl === "src" || kl === "action" || kl === "formaction") node.setAttribute(k, safeUrlAttr(v));
-      else node.setAttribute(k, v === true ? "" : String(v));
-    });
-  }
-  children.flat().forEach((c) => {
-    if (c === null || c === undefined || c === false) return;
-    node.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+  if (attrs) Object.entries(attrs).forEach(([k, v]) => {
+    if (v === null || v === undefined || v === false) return;
+    const kl = k.toLowerCase();
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = String(v);
+    else if (kl.startsWith("on")) { if (typeof v === "function") node.addEventListener(kl.slice(2), v); }
+    else if (k === "dataset" && typeof v === "object") Object.entries(v).forEach(([dk, dv]) => { node.dataset[dk] = String(dv); });
+    else if (k === "value") node.value = String(v);
+    else if (k === "checked") node.checked = Boolean(v);
+    else if (k === "disabled") node.disabled = Boolean(v);
+    else if (kl === "href" || kl === "src" || kl === "action" || kl === "formaction") node.setAttribute(k, safeUrlAttr(v));
+    else node.setAttribute(k, v === true ? "" : String(v));
   });
+  children.flat().forEach((c) => { if (c !== null && c !== undefined && c !== false) node.appendChild(c instanceof Node ? c : document.createTextNode(String(c))); });
   return node;
 }
 
@@ -609,19 +604,16 @@ function _appendHighlightedHclLine(pre, line) {
 }
 
 function renderCodeBox(text, lang = "yaml") {
-  const pre = el("pre", { class: "code-box" });
-  const lines = String(text || "").split("\n");
+  const [pre, lines] = [el("pre", { class: "code-box" }), String(text || "").split("\n")];
   lines.forEach((line, idx) => {
     const trimmed = line.trimStart();
-    if (trimmed.startsWith("#") || trimmed.startsWith("//")) {
-      pre.appendChild(el("span", { class: "tok-cmt", text: line }));
-    } else if (lang === "json") {
+    if (trimmed.startsWith("#") || trimmed.startsWith("//")) pre.appendChild(el("span", { class: "tok-cmt", text: line }));
+    else if (lang === "json") {
       const m = line.match(/^(\s*)("[^"]+")(\s*:\s*)(.*)$/);
       if (m) _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { trailingComma: true });
       else pre.appendChild(document.createTextNode(line));
-    } else if (lang === "hcl") {
-      _appendHighlightedHclLine(pre, line);
-    } else {
+    } else if (lang === "hcl") _appendHighlightedHclLine(pre, line);
+    else {
       const m = line.match(/^(\s*-?\s*)([A-Za-z0-9_./-]+)(:\s*)(.*)$/);
       if (m && line !== "---") _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { singleQuotes: true });
       else if (line === "---") pre.appendChild(el("span", { class: "tok-kw", text: line }));

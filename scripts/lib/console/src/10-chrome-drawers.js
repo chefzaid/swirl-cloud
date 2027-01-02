@@ -1077,24 +1077,13 @@ async function _submitNewProjectModal({ orgIn, projIn, nameIn, descIn, envSel, r
   errSlot.textContent = "";
   try {
     const res = await apiRequest("POST", "/directory", {
-      org_id: orgIn.value.trim(),
-      project_id: projIn.value.trim(),
-      display_name: nameIn.value.trim() || projIn.value.trim(),
-      description: descIn.value.trim(),
-      environment: envSel.value,
-      default_region: regSel.value || "eu-west-1",
+      org_id: orgIn.value.trim(), project_id: projIn.value.trim(), display_name: nameIn.value.trim() || projIn.value.trim(),
+      description: descIn.value.trim(), environment: envSel.value, default_region: regSel.value || "eu-west-1",
     });
-    state.org = res.project.org_id;
-    state.project = res.project.project_id;
-    safeStorageSet("swirl_console_org", state.org);
-    safeStorageSet("swirl_console_project", state.project);
-    closeModal();
-    toast(`Project ${state.org}/${state.project} ready`, "ok");
-    await refreshCoreData();
-    renderView();
-  } catch (err) {
-    errSlot.appendChild(renderActionableError(err));
-  }
+    state.org = res.project.org_id; state.project = res.project.project_id;
+    safeStorageSet("swirl_console_org", state.org); safeStorageSet("swirl_console_project", state.project);
+    closeModal(); toast(`Project ${state.org}/${state.project} ready`, "ok"); await refreshCoreData(); renderView();
+  } catch (err) { errSlot.appendChild(renderActionableError(err)); }
 }
 
 function openNewProjectModal() {
@@ -1483,27 +1472,19 @@ async function _mutateVmVolume(res, endpoint, verb, volumeId, errSlot, onUpdated
 }
 
 function openVmVolumesModal(res) {
-  const errSlot = divBox();
-  const volumes = state.resources.filter((r) => r.kind === "volume");
+  const [errSlot, volumes, attachList] = [divBox(), state.resources.filter((r) => r.kind === "volume"), divStyled("margin-top:10px")];
   const attached = (res.spec && (res.spec.volumeIds || res.spec.attachedVolumes)) || [];
-  const volSel = selBox(...(volumes.length ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`)) : [optEl("", "(No project block volumes — create a volume first)")]),
-  );
-  const attachList = divStyled("margin-top:10px");
+  const volSel = selBox(...(volumes.length ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`)) : [optEl("", "(No project block volumes — create a volume first)")]));
   function paintAttached(list) {
     attachList.textContent = "";
     if (!list.length) { attachList.appendChild(cardSub("No additional block volumes hot-attached to this VM.")); return; }
     attachList.appendChild(buildTable(["Volume ID", "Device", "Action"], list.map((a) => {
-      const vid = typeof a === "string" ? a : (a.volumeId || a.volume_id || a.id);
-      const dev = typeof a === "string" ? "virtio" : (a.deviceName || a.device || "virtio");
+      const [vid, dev] = [typeof a === "string" ? a : (a.volumeId || a.volume_id || a.id), typeof a === "string" ? "virtio" : (a.deviceName || a.device || "virtio")];
       return [cellMono(vid), cellMono(dev), btn("Detach", () => _mutateVmVolume(res, "/detach-volume", "Detached", vid, errSlot, paintAttached), "btn btn-sm btn-danger")];
     })));
   }
   paintAttached(attached);
-  openModal(`VM Block Volumes — ${res.name}`, divBox(errSlot,
-    formRow(formField("Select Block Volume to Hot-Attach", volSel), fieldEnd(btnSm("Attach Volume", () => { if (volSel.value) _mutateVmVolume(res, "/attach-volume", "Attached", volSel.value, errSlot, paintAttached); }, "btn btn-sm btn-primary"),
-    )),
-    attachList,
-  ), [btn(t("close"), closeModal)]);
+  openModal(`VM Block Volumes — ${res.name}`, divBox(errSlot, formRow(formField("Select Block Volume to Hot-Attach", volSel), fieldEnd(btnSm("Attach Volume", () => { if (volSel.value) _mutateVmVolume(res, "/attach-volume", "Attached", volSel.value, errSlot, paintAttached); }, "btn btn-sm btn-primary"))), attachList), [btn(t("close"), closeModal)]);
 }
 
 function openPgReplicasModal(res) {
@@ -1524,14 +1505,9 @@ function openPgReplicasModal(res) {
 
 function openPgUpgradeModal(res) {
   const curVer = String((res.spec && (res.spec.pgVersion || res.spec.postgresVersion || res.spec.majorVersion)) || "18");
-  const verSel = selBox(optEl("17", "PostgreSQL 17"), optEl("18", "PostgreSQL 18 (latest)"));
+  const [verSel, dryCb, outSlot] = [selBox(optEl("17", "PostgreSQL 17"), optEl("18", "PostgreSQL 18 (latest)")), checkInput(true), divBox()];
   if (curVer === "17") verSel.value = "18";
-  const [dryCb, outSlot] = [checkInput(true), divBox()];
-  openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, divBox(
-    formRow(formField("Target Major Version", verSel)),
-    checkRow(dryCb, "Preflight dry-run only (check extension & version skew safety)", "margin-bottom:10px"),
-    outSlot,
-  ), [
+  openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, divBox(formRow(formField("Target Major Version", verSel)), checkRow(dryCb, "Preflight dry-run only (check extension & version skew safety)", "margin-bottom:10px"), outSlot), [
     btn(t("close"), closeModal),
     btn("Run Upgrade / Preflight", async () => {
       outSlot.textContent = "";
@@ -1706,26 +1682,16 @@ function openPitrModal(res) {
 }
 
 function openCreateSnapshotModal(res) {
-  const nameIn = textInput("", `${res.name}-snap-${new Date().toISOString().slice(0, 10)}`);
-  const daysIn = numInput("14");
-  const errSlot = divBox();
-  openModal(`Create Snapshot — ${res.name}`, divBox(errSlot,
-    formRow(formField("Snapshot Name", nameIn), formField("Retention (days)", daysIn)),
-  ), [
+  const [nameIn, daysIn, errSlot] = [textInput("", `${res.name}-snap-${new Date().toISOString().slice(0, 10)}`), numInput("14"), divBox()];
+  openModal(`Create Snapshot — ${res.name}`, divBox(errSlot, formRow(formField("Snapshot Name", nameIn), formField("Retention (days)", daysIn))), [
     btn(t("cancel"), closeModal),
     btn(t("snapshot"), async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/snapshots`, {
-            resource_id: res.id,
-            name: nameIn.value.trim(),
-            retention_days: Number(daysIn.value) || 14,
-          });
-          closeModal();
-          toast(`Snapshot "${nameIn.value.trim()}" created`, "ok");
-          if (state.view === "snapshots") renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/snapshots`, { resource_id: res.id, name: nameIn.value.trim(), retention_days: Number(daysIn.value) || 14 });
+        closeModal(); toast(`Snapshot "${nameIn.value.trim()}" created`, "ok"); if (state.view === "snapshots") renderView();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 
