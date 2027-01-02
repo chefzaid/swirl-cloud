@@ -233,7 +233,7 @@ def _format_remote_http_error(err: HTTPError) -> str:
         return f"HTTP {err.code}: {detail}"
 
 
-def _remote_request(base_url, method, path, *, payload=None, query=None, idempotency_key=None):
+def _build_remote_request(base_url, method, path, *, payload=None, query=None, idempotency_key=None):
     url = _validate_base_url(base_url) + path
     if query:
         qs = urlencode({k: v for k, v in query.items() if v is not None})
@@ -249,7 +249,11 @@ def _remote_request(base_url, method, path, *, payload=None, query=None, idempot
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
         headers["Content-Type"] = "application/json"
-    req = Request(url, data=data, method=method, headers=headers)
+    return Request(url, data=data, method=method, headers=headers)
+
+
+def _remote_request(base_url, method, path, *, payload=None, query=None, idempotency_key=None):
+    req = _build_remote_request(base_url, method, path, payload=payload, query=query, idempotency_key=idempotency_key)
     try:
         with urlopen(req, timeout=30) as resp:
             return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
@@ -838,21 +842,25 @@ def _run_remote_org_exit_bundle(args, base, org_q):
 def _run_remote_org(args, base, org_q):
     if args.action == "exit-bundle":
         return _run_remote_org_exit_bundle(args, base, org_q)
-    if args.action == "quotas":
-        return _print_json(_remote_request(base, "GET", f"/v1/orgs/{org_q}/quotas"))
-    if args.action == "policy-show":
-        return _print_json(_remote_request(base, "GET", f"/v1/orgs/{org_q}/policy"))
     if args.action == "policy-set":
-        body = {}
-        if args.monthly_ceiling_eur is not None:
-            body["monthly_ceiling_eur"] = args.monthly_ceiling_eur
-        if args.dual_approval_threshold_eur is not None:
-            body["dual_approval_threshold_eur"] = args.dual_approval_threshold_eur
+        body = {
+            k: v
+            for k, v in (
+                ("monthly_ceiling_eur", args.monthly_ceiling_eur),
+                ("dual_approval_threshold_eur", args.dual_approval_threshold_eur),
+            )
+            if v is not None
+        }
         return _print_json(_remote_request(base, "PUT", f"/v1/orgs/{org_q}/policy", payload=body))
-    if args.action == "suspend":
-        return _print_json(_remote_request(base, "POST", f"/v1/orgs/{org_q}/suspend", payload={"reason": args.reason}))
-    if args.action == "unsuspend":
-        return _print_json(_remote_request(base, "POST", f"/v1/orgs/{org_q}/unsuspend", payload={}))
+    simple = {
+        "quotas": ("GET", f"/v1/orgs/{org_q}/quotas", None),
+        "policy-show": ("GET", f"/v1/orgs/{org_q}/policy", None),
+        "suspend": ("POST", f"/v1/orgs/{org_q}/suspend", {"reason": getattr(args, "reason", None)}),
+        "unsuspend": ("POST", f"/v1/orgs/{org_q}/unsuspend", {}),
+    }
+    if args.action in simple:
+        method, path, payload = simple[args.action]
+        return _print_json(_remote_request(base, method, path, payload=payload))
     raise ValueError(f"Unsupported org action: {args.action!r}")
 
 
@@ -974,7 +982,7 @@ def _emit_raw_or_json(res: dict, key: str, raw: bool, *, ensure_nl: bool = False
     return 0
 
 
-def _run_remote_live_raw_or_export(act, args, base):
+def _run_remote_live_logs_or_trace(act, args, base):
     if act == "deployment-logs":
         res = _remote_request(
             base, "GET", f"/v1/live/workloads/{_q(args.namespace)}/{_q(args.deployment)}/logs",
@@ -990,6 +998,13 @@ def _run_remote_live_raw_or_export(act, args, base):
     if act == "job-trace":
         res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
         return _emit_raw_or_json(res, "trace", args.raw)
+    return None
+
+
+def _run_remote_live_raw_or_export(act, args, base):
+    log_rc = _run_remote_live_logs_or_trace(act, args, base)
+    if log_rc is not None:
+        return log_rc
     if act == "db-creds":
         res = _remote_request(base, "POST", "/v1/live/db-access/issue", payload={"role": args.role})
         return _print_pg_export_env(res) if args.export_env else _print_json(res)
@@ -1060,7 +1075,7 @@ def _run_remote_kubeconfig(args, base, proj_prefix):
     return 0
 
 
-def _run_remote_resource_io(args, base, proj_prefix, act):
+def _run_remote_ssh_or_psql(args, base, proj_prefix, act):
     if act == "ssh":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}")
         ep = res.get("endpoints") or {}
@@ -1071,6 +1086,13 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
         ep = res.get("endpoints") or {}
         host = ep.get("poolerHost") or ep.get("rwHost") or f"{args.resource_id}-rw.tenant-{args.org}-{args.project}.svc"
         return _print_json({"resource_id": args.resource_id, "host": host, "command": f"psql 'postgresql://{args.user}@{host}:5432/app?sslmode=require'"})
+    return None
+
+
+def _run_remote_resource_io(args, base, proj_prefix, act):
+    conn_rc = _run_remote_ssh_or_psql(args, base, proj_prefix, act)
+    if conn_rc is not None:
+        return conn_rc
     if act == "kubeconfig":
         return _run_remote_kubeconfig(args, base, proj_prefix)
     if act == "addons":
@@ -1088,6 +1110,16 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
     return _run_remote_console(args, base, proj_prefix) if act == "console" else None
 
 
+def _db_lifecycle_action_request(args, kind, act):
+    if act == "replicas":
+        return "replicas", {"standalone": args.standalone, **{k: v for k, v in (("count", args.count), ("name", args.name)) if v is not None and v != ""}}
+    if act == "upgrade":
+        return ("k8s-upgrade", {"target_version": args.target_version}) if kind == "kubernetes" else ("upgrade", {"target_version": args.target_version, "dry_run": args.dry_run})
+    if act == "fork":
+        return "fork", {"name": args.name, **{k: v for k, v in (("snapshot_name", args.snapshot), ("target_time", args.target_time)) if v}}
+    return None, None
+
+
 def _lifecycle_action_request(args, kind, act):
     if act == "rebuild":
         return "rebuild", {"image": args.image, **({"ssh_public_key": args.ssh_key} if args.ssh_key else {})}
@@ -1095,15 +1127,7 @@ def _lifecycle_action_request(args, kind, act):
         return "reboot", {"force": args.force}
     if act in ("attach-volume", "detach-volume"):
         return act, {"volume_id": args.volume_id}
-    if act == "replicas":
-        return "replicas", {"standalone": args.standalone, **{k: v for k, v in (("count", args.count), ("name", args.name)) if v is not None and v != ""}}
-    if act == "upgrade":
-        if kind == "kubernetes":
-            return "k8s-upgrade", {"target_version": args.target_version}
-        return "upgrade", {"target_version": args.target_version, "dry_run": args.dry_run}
-    if act == "fork":
-        return "fork", {"name": args.name, **{k: v for k, v in (("snapshot_name", args.snapshot), ("target_time", args.target_time)) if v}}
-    return None, None
+    return _db_lifecycle_action_request(args, kind, act)
 
 
 def _run_remote_resource_lifecycle(args, base, proj_prefix, kind, act):
@@ -1163,27 +1187,36 @@ def _quota_updates_from_args(args):
     }.items() if v is not None}
 
 
+def _run_remote_host(args, base):
+    if args.action == "list":
+        return _print_json(_remote_request(base, "GET", "/v1/hosts", query={"region": args.region})["items"])
+    if args.action == "enroll":
+        return _print_json(_remote_request(base, "POST", "/v1/hosts", payload={
+            "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
+            "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
+            "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
+        })["host"])
+    if args.action in ("drain", "retire"):
+        return _print_json(_remote_request(base, "POST", f"/v1/hosts/{_q(args.host_id)}/{args.action}"))
+    return None
+
+
+def _run_remote_key(args, base, proj_prefix):
+    if args.action == "list":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/keys")["items"])
+    if args.action == "revoke":
+        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{_q(args.key_id)}"))
+    scope = parse_tags(args.tag_scope) if args.tag_scope else None
+    return _print_json(_remote_request(base, "POST", f"{proj_prefix}/keys", payload={
+        "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
+    }))
+
+
 def _run_remote_host_or_key(args, base, proj_prefix):
     if args.command == "host":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", "/v1/hosts", query={"region": args.region})["items"])
-        if args.action == "enroll":
-            return _print_json(_remote_request(base, "POST", "/v1/hosts", payload={
-                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
-                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
-                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
-            })["host"])
-        if args.action in ("drain", "retire"):
-            return _print_json(_remote_request(base, "POST", f"/v1/hosts/{_q(args.host_id)}/{args.action}"))
+        return _run_remote_host(args, base)
     if args.command == "key":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/keys")["items"])
-        if args.action == "revoke":
-            return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{_q(args.key_id)}"))
-        scope = parse_tags(args.tag_scope) if args.tag_scope else None
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/keys", payload={
-            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
-        }))
+        return _run_remote_key(args, base, proj_prefix)
     return None
 
 
@@ -1199,17 +1232,22 @@ def _run_remote_snapshot(args, base, proj_prefix):
     return None
 
 
+def _run_remote_peering(args, base, proj_prefix):
+    if args.action == "request":
+        payload = {"source_network_id": args.source_network_id, "target_network_id": args.target_network_id}
+        if args.endpoint_resource_id:
+            payload["endpoint_resource_id"] = args.endpoint_resource_id
+        if args.endpoint_port is not None:
+            payload["endpoint_port"] = args.endpoint_port
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload))
+    if args.action == "approve":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings/{_q(args.peering_id)}/approve", payload={}))
+    return None
+
+
 def _run_remote_peering_or_snapshot(cmd, args, base, proj_prefix):
     if cmd == "peering":
-        if args.action == "request":
-            payload = {"source_network_id": args.source_network_id, "target_network_id": args.target_network_id}
-            if args.endpoint_resource_id:
-                payload["endpoint_resource_id"] = args.endpoint_resource_id
-            if args.endpoint_port is not None:
-                payload["endpoint_port"] = args.endpoint_port
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload))
-        if args.action == "approve":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings/{_q(args.peering_id)}/approve", payload={}))
+        return _run_remote_peering(args, base, proj_prefix)
     if cmd == "quota":
         if args.action == "show":
             return _print_json(_remote_request(base, "GET", f"{proj_prefix}/quotas"))
@@ -1219,18 +1257,23 @@ def _run_remote_peering_or_snapshot(cmd, args, base, proj_prefix):
     return None
 
 
+def _run_remote_approval(args, base, proj_prefix):
+    if args.action == "list":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/approvals")["items"])
+    if args.action == "request":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
+            "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
+            "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
+        }))
+    if args.action == "approve":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals/{_q(args.approval_id)}/approve", payload={}))
+    return None
+
+
 def _run_remote_governance(args, base, proj_prefix):
     cmd = args.command
     if cmd == "approval":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/approvals")["items"])
-        if args.action == "request":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
-                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
-                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
-            }))
-        if args.action == "approve":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals/{_q(args.approval_id)}/approve", payload={}))
+        return _run_remote_approval(args, base, proj_prefix)
     if cmd == "freeze":
         if args.action == "show":
             return _print_json(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}))
@@ -1295,14 +1338,15 @@ def _run_remote_catalog_or_ai(cmd, args, base, proj_prefix):
     rp_rc = _run_remote_rag_or_pkg(cmd, args, base, proj_prefix)
     if rp_rc is not None:
         return rp_rc
-    if cmd == "sizes":
-        return _print_json(_remote_request(base, "GET", "/v1/sizes", query={"category": args.category})["sizes"])
     simple_get = {"price-promise": "/v1/price-promise", "driver-capabilities": "/v1/driver/capabilities"}
     if cmd in simple_get:
         return _print_json(_remote_request(base, "GET", simple_get[cmd]))
-    if cmd == "image-manifests":
-        return _run_remote_image_manifests(args, base)
-    return _run_remote_rate_card(args, base) if cmd == "rate-card" else None
+    handlers = {
+        "sizes": lambda: _print_json(_remote_request(base, "GET", "/v1/sizes", query={"category": args.category})["sizes"]),
+        "image-manifests": lambda: _run_remote_image_manifests(args, base),
+        "rate-card": lambda: _run_remote_rate_card(args, base),
+    }
+    return handlers[cmd]() if cmd in handlers else None
 
 
 def _run_remote_invoice(args, base, proj_prefix):
@@ -1359,21 +1403,25 @@ def _run_remote(args):
     return _run_remote_resource(args, base, proj_prefix, KIND_MAP[cmd])
 
 
+def _run_local_resource_action(plane, args):
+    if args.action == "delete":
+        return plane.delete_resource(args.resource_id, actor=args.actor, role=args.role)
+    if args.action in ("stop", "start"):
+        target = "stopped" if args.action == "stop" else "running"
+        return plane.set_resource_state(args.resource_id, target, actor=args.actor, role=args.role)
+    if args.action == "resize":
+        return plane.resize_resource(args.resource_id, args.size, actor=args.actor, role=args.role)
+    if args.action == "rebuild":
+        return plane.rebuild_vm(args.resource_id, args.image, ssh_public_key=args.ssh_key, actor=args.actor, role=args.role)
+    return None
+
+
 def _run_local_resource(plane, args, kind):
     if args.action == "list":
         return _print_json(plane.list_resources(args.org, args.project, kind=kind, actor=args.actor, role=args.role))
-    if args.action == "delete":
-        after, job = plane.delete_resource(args.resource_id, actor=args.actor, role=args.role)
-        return _print_json({"resource": after, "operation": job})
-    if args.action in ("stop", "start"):
-        target = "stopped" if args.action == "stop" else "running"
-        after, job = plane.set_resource_state(args.resource_id, target, actor=args.actor, role=args.role)
-        return _print_json({"resource": after, "operation": job})
-    if args.action == "resize":
-        after, job = plane.resize_resource(args.resource_id, args.size, actor=args.actor, role=args.role)
-        return _print_json({"resource": after, "operation": job})
-    if args.action == "rebuild":
-        after, job = plane.rebuild_vm(args.resource_id, args.image, ssh_public_key=args.ssh_key, actor=args.actor, role=args.role)
+    mut = _run_local_resource_action(plane, args)
+    if mut is not None:
+        after, job = mut
         return _print_json({"resource": after, "operation": job})
     if args.action == "console":
         if getattr(args, "connect", False):
@@ -1464,6 +1512,16 @@ def _run_local_approval(plane, args):
     return None
 
 
+def _run_local_freeze(plane, args):
+    if args.action == "show":
+        return _print_json(plane.get_release_freeze(args.org, args.project, env=args.env))
+    frozen = args.action == "set"
+    return _print_json(plane.set_release_freeze(
+        args.org, args.project, env=args.env, frozen=frozen,
+        reason=args.reason if frozen else "cleared", actor=args.actor, role=args.role,
+    ))
+
+
 def _run_local_governance(plane, args):
     for handler in (_run_local_org_or_host, _run_local_peering_or_snapshot):
         rc = handler(plane, args)
@@ -1473,13 +1531,7 @@ def _run_local_governance(plane, args):
     if cmd == "approval":
         return _run_local_approval(plane, args)
     if cmd == "freeze":
-        if args.action == "show":
-            return _print_json(plane.get_release_freeze(args.org, args.project, env=args.env))
-        frozen = args.action == "set"
-        return _print_json(plane.set_release_freeze(
-            args.org, args.project, env=args.env, frozen=frozen,
-            reason=args.reason if frozen else "cleared", actor=args.actor, role=args.role,
-        ))
+        return _run_local_freeze(plane, args)
     if cmd == "quota":
         if args.action == "show":
             return _print_json(plane.get_quota(args.org, args.project))
