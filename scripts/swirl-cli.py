@@ -774,6 +774,12 @@ def _add_baremetal_parsers(sub):
     mp = bm_sub.add_parser("maintenance-plan", help="Build quorum-safe rolling OS/kernel/firmware maintenance waves")
     mp.add_argument("--target-os", default="ubuntu-24.04-lts")
     mp.add_argument("--max-concurrent", type=int, default=1)
+    sa = bm_sub.add_parser("scale-advisor", help="Recommend anti-correlated EU dedicated servers from cluster capacity headroom")
+    sa.add_argument("--cpu-pct", type=float)
+    sa.add_argument("--ram-pct", type=float)
+    sa.add_argument("--nodes", type=int)
+    sa.add_argument("--target-pct", type=float, default=65.0)
+    sa.add_argument("--max-monthly-eur", type=float)
 
 
 def build_parser():
@@ -1505,6 +1511,11 @@ def _run_remote_baremetal(args, base):
         "watchlists": ("GET", "/v1/baremetal/auction/watchlists", None, None),
         "auction-matches": ("GET", "/v1/baremetal/auction/matches", None, {"live": "true" if getattr(args, "live", False) else None}),
         "maintenance-plan": ("GET", "/v1/baremetal/maintenance-plan", None, {"target_os": getattr(args, "target_os", "ubuntu-24.04-lts"), "max_concurrent": getattr(args, "max_concurrent", 1)}),
+        "scale-advisor": ("GET", "/v1/baremetal/scale-advisor", None, {
+            "cpu_pct": getattr(args, "cpu_pct", None), "ram_pct": getattr(args, "ram_pct", None),
+            "nodes": getattr(args, "nodes", None), "target_pct": getattr(args, "target_pct", 65.0),
+            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
+        }),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1776,6 +1787,11 @@ def _run_local_baremetal_read(plane, args):
         "maintenance-plan": lambda: eu_baremetal.build_maintenance_plan(
             plane, target_os=getattr(args, "target_os", "ubuntu-24.04-lts"),
             max_concurrent_workers=getattr(args, "max_concurrent", 1),
+        ),
+        "scale-advisor": lambda: eu_baremetal.advise_baremetal_expansion(
+            plane, cpu_pct_override=getattr(args, "cpu_pct", None), ram_pct_override=getattr(args, "ram_pct", None),
+            node_count_override=getattr(args, "nodes", None), target_pct=getattr(args, "target_pct", 65.0),
+            max_monthly_eur=getattr(args, "max_monthly_eur", None),
         ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,

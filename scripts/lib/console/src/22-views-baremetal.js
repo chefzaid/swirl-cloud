@@ -476,11 +476,26 @@ function _bmOpenMaintenancePlanModal() {
   load();
 }
 
+function _bmOpenScaleAdvisorModal() {
+  const [tgtIn, capIn, outSlot] = [el("input", { class: "input", type: "number", value: "65", min: "40", max: "90", style: "max-width:95px" }), el("input", { class: "input", type: "number", placeholder: "Max €/mo", style: "max-width:120px" }), divText("Analyzing live cluster headroom against 8 EU dedicated hosters…")];
+  const load = async () => {
+    const q = new URLSearchParams({ target_pct: tgtIn.value || "65" });
+    if (capIn.value.trim()) q.set("max_monthly_eur", capIn.value.trim());
+    const r = await apiRequest("GET", `/baremetal/scale-advisor?${q.toString()}`);
+    const ct = r.clusterTelemetry || {}; outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Pressure Tier", String(r.pressureTier || "healthy").toUpperCase(), r.liveTelemetrySource ? "Live K8s Telemetry" : "Offline/Override"), kpiCard("Cluster Headroom", `CPU ${ct.cpuRequestPct ?? 0}% · RAM ${ct.memoryRequestPct ?? 0}%`, `${ct.nodes || 1} node(s) · Target ${ct.targetHeadroomPct || 65}%`), kpiCard("Add Target", `+${(r.expansionTarget || {}).recommendedAddCores || 8}C / +${(r.expansionTarget || {}).recommendedAddRamGib || 64}G`, `${r.candidateCount || 0} EU candidate(s)`)));
+    (r.reasons || []).forEach((msg) => outSlot.appendChild(callout(msg, r.scaleRecommended ? "warn" : "ok", "margin-bottom:8px")));
+    outSlot.appendChild(buildTable(["EU SKU", "Hoster & DC", "Specs", "Price", "Anti-Corr", "Score"], (r.candidates || []).map((c) => [cellStrong(c.sku), `${c.providerDisplayName} (${c.datacenter})`, `${c.cores}C / ${c.ramGib}G`, `${c.monthlyEur} €/mo`, cellPill(c.improvesAntiCorrelation ? "New Hoster +20" : "Same Hoster", c.improvesAntiCorrelation ? "ok" : "muted"), cellPill(`${c.advisorScore}/100`, "ok")])));
+  };
+  openModal("Live Cluster Capacity → EU Bare-Metal Scale-Up Advisor", divBox(_bmRow([tgtIn, capIn, btnSm("Analyze Headroom", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
-    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal),
+    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal),
     btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
     btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
