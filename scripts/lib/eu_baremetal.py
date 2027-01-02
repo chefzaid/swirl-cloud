@@ -756,3 +756,97 @@ def list_wipe_certificates(plane: cp.CloudControlPlane) -> list[dict[str, Any]]:
         "SELECT certificate_json FROM baremetal_wipe_certificates ORDER BY issued_at DESC"
     ).fetchall()
     return [json.loads(r["certificate_json"]) for r in rows]
+
+
+def bind_provider_credentials(
+    plane: cp.CloudControlPlane,
+    provider: str,
+    secrets: dict[str, Any],
+    *,
+    vault_client=None,
+    actor: str = "admin",
+    role: str = "admin",
+    catalog_path=None,
+    now=None,
+) -> dict[str, Any]:
+    """Validate required provider keys, store write-only in Vault KV v2 (never SQLite), and mark bound."""
+    ensure_baremetal_schema(plane)
+    prov, meta = _lookup_provider(provider, catalog_path)
+    if not isinstance(secrets, dict):
+        raise BareMetalError("credentials payload must be a JSON object of secret key/value pairs")
+    required = list(meta["requiredSecretKeys"])
+    clean_secrets: dict[str, str] = {}
+    for k in required:
+        val = str(secrets.get(k) or "").strip()
+        if not val:
+            raise BareMetalError(f"Missing required Vault credential key {k!r} for {prov}")
+        clean_secrets[k] = val
+
+    vault_synced = False
+    vault_note = "Vault not live; verified required key set and recorded Vault path binding"
+    if vault_client is not None and getattr(vault_client, "available", False):
+        tok = vault_client._ensure_token()
+        st, payload = vault_client._raw_request(
+            "POST", f"/v1/{vault_client.mount}/data/{meta['vaultSecretPath']}", {"data": clean_secrets}, token=tok
+        )
+        if st >= 400:
+            errs = "; ".join((payload or {}).get("errors") or [f"HTTP {st}"])
+            vault_note = f"Vault write refused ({errs}); configure policy for {meta['vaultSecretPath']}"
+        else:
+            vault_synced = True
+            vault_note = f"Stored write-only in Vault at {vault_client.mount}/data/{meta['vaultSecretPath']}"
+
+    acct = next(i for i in list_provider_accounts(plane, catalog_path=catalog_path)["items"] if i["provider"] == prov)
+    updated = configure_provider_account(
+        plane, prov, label=acct["label"], monthly_budget_eur=acct["monthlyBudgetEur"],
+        approval_threshold_eur=acct["approvalThresholdEur"], default_datacenter=acct["defaultDatacenter"],
+        default_vlan_id=acct["defaultVlanId"], enabled=acct["enabled"], vault_bound=True,
+        actor=actor, role=role, catalog_path=catalog_path, now=now,
+    )
+    return {
+        "provider": prov,
+        "vaultSecretPath": meta["vaultSecretPath"],
+        "keysValidated": sorted(clean_secrets),
+        "vaultSynced": vault_synced,
+        "vaultBound": updated["vaultBound"],
+        "note": vault_note,
+    }
+
+
+def sync_provider_inventory(
+    plane: cp.CloudControlPlane,
+    provider: str,
+    discovered: list[dict[str, Any]],
+    *,
+    actor: str = "admin",
+    role: str = "admin",
+    catalog_path=None,
+    now=None,
+) -> dict[str, Any]:
+    """Idempotently adopt already-owned European dedicated servers into Swirl Cloud."""
+    ensure_baremetal_schema(plane)
+    prov, _ = _lookup_provider(provider, catalog_path)
+    existing = list_servers(plane, include_decommissioned=True)
+    known_hosts = {s["hostname"] for s in existing}
+    known_refs = {(s["provider"], s["provider_server_ref"]) for s in existing if s.get("provider_server_ref")}
+    imported: list[dict[str, Any]] = []
+    skipped = 0
+    for item in discovered or []:
+        if not isinstance(item, dict):
+            continue
+        host = str(item.get("hostname") or "").strip().lower()
+        ref = str(item.get("provider_server_ref") or "").strip()
+        if host in known_hosts or (ref and (prov, ref) in known_refs):
+            skipped += 1
+            continue
+        res = provision_server(
+            plane, provider=prov, sku=str(item.get("sku") or ""), hostname=host,
+            datacenter=str(item.get("datacenter") or ""), k3s_role=str(item.get("k3s_role") or "worker"),
+            os_template=str(item.get("os_template") or ""), mode="adopt",
+            provider_server_ref=ref, actor=actor, role=role, catalog_path=catalog_path, now=now,
+        )
+        known_hosts.add(host)
+        if ref:
+            known_refs.add((prov, ref))
+        imported.append(res["server"])
+    return {"provider": prov, "discovered": len(discovered or []), "imported": len(imported), "skipped": skipped, "items": imported}

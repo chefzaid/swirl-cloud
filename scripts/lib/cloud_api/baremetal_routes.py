@@ -7,6 +7,7 @@ from urllib.parse import parse_qs
 
 import cloud_control_plane as cp
 import eu_baremetal
+import eu_baremetal_adapters as bm_adapters
 import eu_baremetal_catalog as bm_cat
 from cloud_api.common import RouteContext, _strict_bool, _strict_float, _strict_int
 
@@ -72,9 +73,34 @@ def _handle_offerings_get(handler, parsed) -> bool:
     return bool(handler._send(200, res))
 
 
+def _handle_provider_action(ctx: RouteContext, handler, parts: list[str], principal: dict) -> bool:
+    provider, action = parts[3], parts[4]
+    actor, role = _require_bm_admin(principal, allow_operator=action == "sync")
+    body = handler._read_json()
+    if action == "credentials":
+        secrets = body.get("credentials") if isinstance(body.get("credentials"), dict) else body
+        res = eu_baremetal.bind_provider_credentials(
+            ctx.plane, provider, secrets, vault_client=ctx.vault_client, actor=actor, role=role,
+        )
+        return bool(handler._send(200, res))
+    if action == "sync":
+        discovered = body.get("servers")
+        if not isinstance(discovered, list):
+            creds = body.get("credentials") if isinstance(body.get("credentials"), dict) else {}
+            try:
+                discovered = bm_adapters.discover_provider_servers(provider, creds)
+            except bm_adapters.ProviderAdapterError as exc:
+                raise eu_baremetal.BareMetalError(str(exc)) from None
+        res = eu_baremetal.sync_provider_inventory(ctx.plane, provider, discovered, actor=actor, role=role)
+        return bool(handler._send(200, res))
+    return False
+
+
 def _handle_providers_route(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
     if len(parts) == 3 and method == "GET":
         return bool(handler._send(200, eu_baremetal.list_provider_accounts(ctx.plane)))
+    if len(parts) == 5 and method == "POST":
+        return _handle_provider_action(ctx, handler, parts, principal)
     if len(parts) == 4 and method == "PUT":
         actor, role = _require_bm_admin(principal, allow_operator=False)
         body = handler._read_json()

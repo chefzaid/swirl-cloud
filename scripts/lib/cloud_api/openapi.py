@@ -967,6 +967,8 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/hosts/{id}/retire": {"post": {"summary": "Retire an empty hypervisor host"}},
     "/v1/baremetal/providers": {"get": {"summary": "List all 8 sovereign European dedicated-server providers, Vault bindings & EUR spend guardrails"}},
     "/v1/baremetal/providers/{provider}": {"put": {"summary": "Configure EU bare-metal provider budget ceiling, approval threshold & default DC/VLAN"}},
+    "/v1/baremetal/providers/{provider}/credentials": {"post": {"summary": "Validate and store write-only EU provider API credentials in HashiCorp Vault (never SQLite)"}},
+    "/v1/baremetal/providers/{provider}/sync": {"post": {"summary": "Discover and idempotently adopt already-owned dedicated servers from an EU provider account"}},
     "/v1/baremetal/offerings": {"get": {"summary": "Metal Radar: search, filter & rank European bare-metal SKUs (+ optional live Hetzner Server Auction)"}},
     "/v1/baremetal/recommend": {"post": {"summary": "Workload-to-Metal Auto-Matcher with kubelet + 30% Longhorn + N+1 failover headroom math"}},
     "/v1/baremetal/topology/analyze": {"post": {"summary": "Cross-Provider Anti-Correlation & EU Sovereignty Topology Resilience Advisor"}},

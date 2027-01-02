@@ -97,6 +97,7 @@ DOCS_PYTHON_LIBS = (
     "scripts/lib/data_act_exit.py",
     "scripts/lib/env_clone.py",
     "scripts/lib/eu_baremetal.py",
+    "scripts/lib/eu_baremetal_adapters.py",
     "scripts/lib/eu_baremetal_catalog.py",
     "scripts/lib/jml_lifecycle.py",
     "scripts/lib/live_webhook_worker.py",
