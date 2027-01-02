@@ -105,6 +105,13 @@ def _validate_capacity_inputs(low_free_ratio: float, monthly_hardware_ceiling_eu
         raise cp.ControlPlaneError("Capacity ratios and hardware ceiling/spend must be finite valid numbers")
 
 
+def _pick_affordable_server_sku(region: str, arch: str, preferred_provider: str, budget_remaining: float):
+    candidates = [item for item in PROVIDER_SERVER_CATALOG if region in item["regions"] and item["arch"] == arch]
+    candidates.sort(key=lambda item: (0 if item["provider"] == preferred_provider else 1, item["monthly_eur"]))
+    affordable = [item for item in candidates if item["monthly_eur"] <= budget_remaining]
+    return affordable[0] if affordable else None
+
+
 def evaluate_region_capacity(
     plane,
     region: str,
@@ -118,10 +125,8 @@ def evaluate_region_capacity(
     """Inspect free CPU/RAM ratios in a region and recommend a ceiling-safe server SKU."""
     _validate_capacity_inputs(low_free_ratio, monthly_hardware_ceiling_eur, current_hardware_spend_eur)
     hosts = [
-        dict(h)
-        for h in plane.conn.execute(
-            "SELECT * FROM hosts WHERE region=? AND status='ready' ORDER BY name ASC",
-            (region,),
+        dict(h) for h in plane.conn.execute(
+            "SELECT * FROM hosts WHERE region=? AND status='ready' ORDER BY name ASC", (region,),
         ).fetchall()
     ]
     usage = plane._host_usage_map()
@@ -129,41 +134,21 @@ def evaluate_region_capacity(
     used_vcpu = sum(float(usage.get(h["id"], {}).get("vcpu", 0.0)) for h in hosts)
     total_mem = sum(int(h["total_memory_mib"]) for h in hosts)
     used_mem = sum(int(usage.get(h["id"], {}).get("memory_mib", 0)) for h in hosts)
-
     free_vcpu_ratio = round((total_vcpu - used_vcpu) / total_vcpu, 4) if total_vcpu > 0 else 0.0
     free_mem_ratio = round((total_mem - used_mem) / total_mem, 4) if total_mem > 0 else 0.0
     needs_capacity = (not hosts) or (free_vcpu_ratio < low_free_ratio) or (free_mem_ratio < low_free_ratio)
-
     budget_remaining = round(float(monthly_hardware_ceiling_eur) - float(current_hardware_spend_eur), 2)
     result = {
-        "region": region,
-        "ready_hosts": len(hosts),
-        "free_vcpu_ratio": free_vcpu_ratio,
-        "free_memory_ratio": free_mem_ratio,
-        "low_free_ratio": low_free_ratio,
-        "needs_capacity": needs_capacity,
-        "budget_remaining_eur": budget_remaining,
-        "recommended_sku": None,
-        "status": "sufficient",
+        "region": region, "ready_hosts": len(hosts), "free_vcpu_ratio": free_vcpu_ratio,
+        "free_memory_ratio": free_mem_ratio, "low_free_ratio": low_free_ratio,
+        "needs_capacity": needs_capacity, "budget_remaining_eur": budget_remaining,
+        "recommended_sku": None, "status": "sufficient",
     }
     if not needs_capacity:
         return result
-
-    candidates = [
-        item for item in PROVIDER_SERVER_CATALOG
-        if region in item["regions"] and item["arch"] == arch
-    ]
-    candidates.sort(
-        key=lambda item: (0 if item["provider"] == preferred_provider else 1, item["monthly_eur"])
-    )
-    affordable = [item for item in candidates if item["monthly_eur"] <= budget_remaining]
-    if not affordable:
-        result["status"] = "ceiling_blocked"
-        return result
-
-    chosen = affordable[0]
+    chosen = _pick_affordable_server_sku(region, arch, preferred_provider, budget_remaining)
     result["recommended_sku"] = chosen
-    result["status"] = "order_proposed"
+    result["status"] = "order_proposed" if chosen else "ceiling_blocked"
     return result
 
 

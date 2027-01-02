@@ -77,65 +77,47 @@ def _write_ndjson_gz(path, rows):
     return count
 
 
+def _fetch_sealed_rows(plane, start_iso: str, end_iso: str, org_id):
+    audit_sql = "SELECT * FROM audit_events WHERE timestamp >= ? AND timestamp < ?"
+    audit_params = [start_iso, end_iso]
+    meter_sql = "SELECT * FROM metering_intervals WHERE started_at < ? AND (ended_at IS NULL OR ended_at >= ?)"
+    meter_params = [end_iso, start_iso]
+    if org_id:
+        audit_sql += " AND org_id = ?"
+        audit_params.append(org_id)
+        meter_sql += " AND org_id = ?"
+        meter_params.append(org_id)
+    audit_rows = [dict(r) for r in plane.conn.execute(audit_sql + " ORDER BY timestamp ASC, id ASC", audit_params).fetchall()]
+    meter_rows = [dict(r) for r in plane.conn.execute(meter_sql + " ORDER BY started_at ASC, id ASC", meter_params).fetchall()]
+    return audit_rows, meter_rows
+
+
 def seal_control_plane_day(plane, output_dir, *, day=None, org_id=None):
     """Export one UTC day of audit_events and metering_intervals into a chained seal directory."""
     day_str, start_iso, end_iso = _day_bounds(day)
     root = Path(output_dir)
-    root.mkdir(parents=True, exist_ok=True)
     day_dir = root / day_str
     day_dir.mkdir(parents=True, exist_ok=True)
-
     prior_dirs = [p for p in _sorted_day_dirs(root) if p.name < day_str and (p / MANIFEST_NAME).exists()]
     prev_day = prior_dirs[-1].name if prior_dirs else None
     prev_sha = sha256_file(prior_dirs[-1] / MANIFEST_NAME) if prior_dirs else None
-
-    audit_sql = "SELECT * FROM audit_events WHERE timestamp >= ? AND timestamp < ?"
-    audit_params = [start_iso, end_iso]
-    if org_id:
-        audit_sql += " AND org_id = ?"
-        audit_params.append(org_id)
-    audit_sql += " ORDER BY timestamp ASC, id ASC"
-    audit_rows = [dict(r) for r in plane.conn.execute(audit_sql, audit_params).fetchall()]
-
-    meter_sql = "SELECT * FROM metering_intervals WHERE started_at < ? AND (ended_at IS NULL OR ended_at >= ?)"
-    meter_params = [end_iso, start_iso]
-    if org_id:
-        meter_sql += " AND org_id = ?"
-        meter_params.append(org_id)
-    meter_sql += " ORDER BY started_at ASC, id ASC"
-    meter_rows = [dict(r) for r in plane.conn.execute(meter_sql, meter_params).fetchall()]
-
+    audit_rows, meter_rows = _fetch_sealed_rows(plane, start_iso, end_iso, org_id)
     audit_file = day_dir / "audit_events.ndjson.gz"
     meter_file = day_dir / "metering_intervals.ndjson.gz"
-    audit_count = _write_ndjson_gz(audit_file, audit_rows)
-    meter_count = _write_ndjson_gz(meter_file, meter_rows)
-
     manifest = {
-        "schemaVersion": 1,
-        "source": "swirl-cloud-control-plane",
-        "day": day_str,
-        "org_id": org_id,
-        "previous_day": prev_day,
-        "previous_manifest_sha256": prev_sha,
+        "schemaVersion": 1, "source": "swirl-cloud-control-plane", "day": day_str,
+        "org_id": org_id, "previous_day": prev_day, "previous_manifest_sha256": prev_sha,
         "files": {
-            "audit_events.ndjson.gz": {
-                "sha256": sha256_file(audit_file),
-                "count": audit_count,
-            },
-            "metering_intervals.ndjson.gz": {
-                "sha256": sha256_file(meter_file),
-                "count": meter_count,
-            },
+            "audit_events.ndjson.gz": {"sha256": sha256_file(audit_file) if _write_ndjson_gz(audit_file, audit_rows) >= 0 else "", "count": len(audit_rows)},
+            "metering_intervals.ndjson.gz": {"sha256": sha256_file(meter_file) if _write_ndjson_gz(meter_file, meter_rows) >= 0 else "", "count": len(meter_rows)},
         },
     }
     manifest_path = day_dir / MANIFEST_NAME
     with _safe_open_write(manifest_path, 0o600) as handle:
         handle.write((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return {
-        "day": day_str,
-        "manifest_path": str(manifest_path),
-        "manifest_sha256": sha256_file(manifest_path),
-        "manifest": manifest,
+        "day": day_str, "manifest_path": str(manifest_path),
+        "manifest_sha256": sha256_file(manifest_path), "manifest": manifest,
     }
 
 

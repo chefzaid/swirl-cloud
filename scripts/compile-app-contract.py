@@ -532,32 +532,24 @@ def compile_argocd_project(cfg, *, repo_url, argocd_namespace="infra"):
         dev_policies.append(f"p, proj:{proj}:developer, applications, sync, {proj}/{name}-{env}, allow")
         dev_policies.append(f"p, proj:{proj}:developer, applications, action/*, {proj}/{name}-{env}, allow")
     return {
-        "apiVersion": "argoproj.io/v1alpha1",
-        "kind": "AppProject",
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject",
         "metadata": {
-            "name": proj,
-            "namespace": argocd_namespace,
+            "name": proj, "namespace": argocd_namespace,
             "labels": {"swirl.cloud/application": name, "swirl.cloud/isolation": "per-app-namespace"},
         },
         "spec": {
             "description": f"Isolated project for {name} (TODO §64 / ADR 0037)",
             "sourceRepos": [repo_url],
-            "destinations": [
-                {"name": "in-cluster", "namespace": f"apps-{name}-{env}"}
-                for env in cfg["environments"]
-            ],
+            "destinations": [{"name": "in-cluster", "namespace": f"apps-{name}-{env}"} for env in cfg["environments"]],
             "clusterResourceWhitelist": [],
             "namespaceResourceBlacklist": [
-                {"group": "", "kind": "ResourceQuota"},
-                {"group": "", "kind": "LimitRange"},
+                {"group": "", "kind": "ResourceQuota"}, {"group": "", "kind": "LimitRange"},
                 {"group": "rbac.authorization.k8s.io", "kind": "Role"},
                 {"group": "rbac.authorization.k8s.io", "kind": "RoleBinding"},
             ],
             "roles": [
                 {
-                    "name": "owner",
-                    "description": f"Owners of {name}",
-                    "groups": [f"project-{name}-owner"],
+                    "name": "owner", "description": f"Owners of {name}", "groups": [f"project-{name}-owner"],
                     "policies": [
                         f"p, proj:{proj}:owner, applications, get, {proj}/*, allow",
                         f"p, proj:{proj}:owner, applications, sync, {proj}/*, allow",
@@ -566,18 +558,13 @@ def compile_argocd_project(cfg, *, repo_url, argocd_namespace="infra"):
                     ],
                 },
                 {
-                    "name": "developer",
-                    "description": f"Developers of {name} (non-prod sync, read-only prod)",
-                    "groups": [f"project-{name}-developer"],
-                    "policies": dev_policies,
+                    "name": "developer", "description": f"Developers of {name} (non-prod sync, read-only prod)",
+                    "groups": [f"project-{name}-developer"], "policies": dev_policies,
                 },
                 {
-                    "name": "viewer",
-                    "description": f"Read-only viewers of {name} (sees no other application)",
+                    "name": "viewer", "description": f"Read-only viewers of {name} (sees no other application)",
                     "groups": [f"project-{name}-viewer"],
-                    "policies": [
-                        f"p, proj:{proj}:viewer, applications, get, {proj}/*, allow",
-                    ],
+                    "policies": [f"p, proj:{proj}:viewer, applications, get, {proj}/*, allow"],
                 },
             ],
         },

@@ -96,48 +96,29 @@ def run_isolated_dr_drill(
     ns_clean = str(sandbox_namespace or "").strip().lower()
     if not _SANDBOX_NS_RE.fullmatch(ns_clean) or ns_clean in _PROTECTED_NAMESPACES:
         raise DrPolicyError(f"DR drill must run in a valid isolated sandbox namespace, refusing {sandbox_namespace!r}")
-    if (
-        isinstance(measured_rto_seconds, bool)
-        or not math.isfinite(float(measured_rto_seconds))
-        or float(measured_rto_seconds) < 0.0
-    ):
+    if isinstance(measured_rto_seconds, bool) or not math.isfinite(float(measured_rto_seconds)) or float(measured_rto_seconds) < 0.0:
         raise DrPolicyError(f"measured_rto_seconds must be a finite non-negative number, got {measured_rto_seconds!r}")
     if not re.fullmatch(r"[0-9a-f]{64}", str(expected_payload_sha256 or "")):
         raise DrPolicyError("expected_payload_sha256 must be a 64-char lowercase hex SHA-256 digest")
-
-    raw_age = (drill_started_at - backup_created_at).total_seconds()
-    if raw_age < 0.0:
+    backup_age_seconds = (drill_started_at - backup_created_at).total_seconds()
+    if backup_age_seconds < 0.0:
         raise DrPolicyError("backup_created_at cannot be later than drill_started_at")
-    backup_age_seconds = raw_age
     rpo_met = backup_age_seconds <= pairing["target_rpo_seconds"]
     rto_met = float(measured_rto_seconds) <= pairing["target_rto_seconds"]
-
-    # Standby host decrypts ONLY with customer-authorized key; fails if key withdrawn
     recovered_bytes = hyok_mgr.decrypt_asset(encrypted_backup_envelope, use_memory_cache=False)
     actual_sha = hashlib.sha256(recovered_bytes).hexdigest()
     integrity_ok = hmac.compare_digest(actual_sha, str(expected_payload_sha256))
-
-    passed = bool(rpo_met and rto_met and integrity_ok)
     record = {
-        "schemaVersion": 1,
-        "recordType": "dr-drill-record-v1",
-        "org_id": pairing["org_id"],
-        "primary_offer": pairing["primary_offer"],
-        "standby_offer": pairing["standby_offer"],
-        "primary_site": pairing["primary_site"],
-        "standby_site": pairing["standby_site"],
-        "sandbox_namespace": ns_clean,
-        "production_dns_untouched": True,
+        "schemaVersion": 1, "recordType": "dr-drill-record-v1", "org_id": pairing["org_id"],
+        "primary_offer": pairing["primary_offer"], "standby_offer": pairing["standby_offer"],
+        "primary_site": pairing["primary_site"], "standby_site": pairing["standby_site"],
+        "sandbox_namespace": ns_clean, "production_dns_untouched": True,
         "drill_started_at": drill_started_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "backup_age_seconds": round(backup_age_seconds, 2),
-        "target_rpo_seconds": pairing["target_rpo_seconds"],
-        "rpo_met": rpo_met,
-        "measured_rto_seconds": round(float(measured_rto_seconds), 2),
-        "target_rto_seconds": pairing["target_rto_seconds"],
-        "rto_met": rto_met,
-        "integrity_verified": integrity_ok,
-        "recovered_payload_sha256": actual_sha,
-        "passed": passed,
+        "backup_age_seconds": round(backup_age_seconds, 2), "target_rpo_seconds": pairing["target_rpo_seconds"],
+        "rpo_met": rpo_met, "measured_rto_seconds": round(float(measured_rto_seconds), 2),
+        "target_rto_seconds": pairing["target_rto_seconds"], "rto_met": rto_met,
+        "integrity_verified": integrity_ok, "recovered_payload_sha256": actual_sha,
+        "passed": bool(rpo_met and rto_met and integrity_ok),
     }
     record["evidence_sha256"] = cv.sha256_canonical_json(record)
     return record

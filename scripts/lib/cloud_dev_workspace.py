@@ -126,6 +126,21 @@ def _build_workspace_netpol(ws_name: str, ns: str, labels: dict, validated_cidrs
     }
 
 
+def _validate_dev_workspace_inputs(org, project, developer, repo_url, size, idle_timeout_minutes, image, storage_class):
+    org, project, developer = _slug(org, "org"), _slug(project, "project"), _slug(developer, "developer")
+    if size not in WORKSPACE_SIZES:
+        raise DevWorkspaceError(f"Unknown workspace size {size!r}; allowed: {sorted(WORKSPACE_SIZES)}")
+    if not isinstance(repo_url, str) or not repo_url.startswith("https://") or any(ord(c) < 32 or ord(c) == 127 for c in repo_url):
+        raise DevWorkspaceError("repo_url must use https:// without control characters")
+    parsed_repo = urlparse(repo_url)
+    if not parsed_repo.hostname or parsed_repo.username or parsed_repo.password:
+        raise DevWorkspaceError("repo_url must be a credential-free https:// URL")
+    if isinstance(idle_timeout_minutes, bool) or not (5 <= int(idle_timeout_minutes) <= 480):
+        raise DevWorkspaceError("idle_timeout_minutes must be between 5 and 480")
+    cv.validate_digest_image(image, label="Workspace container image", error_cls=DevWorkspaceError)
+    return org, project, developer, cv.validate_slug(storage_class, "storage_class", error_cls=DevWorkspaceError)
+
+
 def compile_dev_workspace(
     *,
     org: str,
@@ -140,26 +155,12 @@ def compile_dev_workspace(
     image: str = DEFAULT_IMAGE,
 ) -> list[dict]:
     """Compile a hardened, idle-culled cloud dev workspace for a developer."""
-    org = _slug(org, "org")
-    project = _slug(project, "project")
-    developer = _slug(developer, "developer")
-    if size not in WORKSPACE_SIZES:
-        raise DevWorkspaceError(f"Unknown workspace size {size!r}; allowed: {sorted(WORKSPACE_SIZES)}")
-    if not isinstance(repo_url, str) or not repo_url.startswith("https://") or any(ord(c) < 32 or ord(c) == 127 for c in repo_url):
-        raise DevWorkspaceError("repo_url must use https:// without control characters")
-    parsed_repo = urlparse(repo_url)
-    if not parsed_repo.hostname or parsed_repo.username or parsed_repo.password:
-        raise DevWorkspaceError("repo_url must be a credential-free https:// URL")
-    if isinstance(idle_timeout_minutes, bool) or not (5 <= int(idle_timeout_minutes) <= 480):
-        raise DevWorkspaceError("idle_timeout_minutes must be between 5 and 480")
-    cv.validate_digest_image(image, label="Workspace container image", error_cls=DevWorkspaceError)
-
-    storage_class = cv.validate_slug(storage_class, "storage_class", error_cls=DevWorkspaceError)
+    org, project, developer, storage_class = _validate_dev_workspace_inputs(
+        org, project, developer, repo_url, size, idle_timeout_minutes, image, storage_class,
+    )
     validated_cidrs = _validate_workspace_egress(allowed_egress_cidrs)
     secret_path = _validate_workspace_vault_path(org, project, developer, vault_secret_path)
-
-    ns = f"tenant-{org}-{project}"
-    ws_name = f"cde-{developer}"
+    ns, ws_name = f"tenant-{org}-{project}", f"cde-{developer}"
     secret_name = f"{ws_name}-env"
     labels = {
         "app.kubernetes.io/name": "swirl-dev-workspace", "app.kubernetes.io/instance": ws_name,
@@ -176,13 +177,11 @@ def compile_dev_workspace(
         },
     }
     stateful_set = _build_workspace_statefulset(
-        ws_name=ws_name, ns=ns, labels=labels, repo_url=repo_url,
-        idle_timeout_minutes=idle_timeout_minutes, image=image,
-        secret_name=secret_name, sz=WORKSPACE_SIZES[size], storage_class=storage_class,
+        ws_name=ws_name, ns=ns, labels=labels, repo_url=repo_url, idle_timeout_minutes=idle_timeout_minutes,
+        image=image, secret_name=secret_name, sz=WORKSPACE_SIZES[size], storage_class=storage_class,
     )
     service = {
-        "apiVersion": "v1", "kind": "Service",
-        "metadata": {"name": ws_name, "namespace": ns, "labels": labels},
+        "apiVersion": "v1", "kind": "Service", "metadata": {"name": ws_name, "namespace": ns, "labels": labels},
         "spec": {"type": "ClusterIP", "selector": {"app.kubernetes.io/instance": ws_name}, "ports": [{"name": "http", "port": 8080, "targetPort": 8080, "protocol": "TCP"}]},
     }
     return [external_secret, stateful_set, service, _build_workspace_netpol(ws_name, ns, labels, validated_cidrs)]
