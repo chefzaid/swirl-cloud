@@ -572,12 +572,7 @@ class WorkloadsMixin:
         }
 
     def analyze_deployment_log_errors(
-        self,
-        namespace: str,
-        deployment: str,
-        *,
-        tail_lines: int = 250,
-        previous: bool = False,
+        self, namespace: str, deployment: str, *, tail_lines: int = 250, previous: bool = False,
     ) -> dict[str, Any]:
         """Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures (Sentry-lite)."""
         agg = self.get_deployment_logs(namespace, deployment, tail_lines=tail_lines, previous=previous)
@@ -590,40 +585,27 @@ class WorkloadsMixin:
                 continue
             sev, norm, pod_name, ts_str, msg = parsed
             counts[sev] += 1
-            key = (sev, norm)
-            g = groups.setdefault(key, {
-                "signature": norm,
-                "severity": sev,
-                "count": 0,
-                "affectedPods": set(),
-                "sampleLine": msg[:260],
-                "lastSeen": ts_str,
+            g = groups.setdefault((sev, norm), {
+                "signature": norm, "severity": sev, "count": 0,
+                "affectedPods": set(), "sampleLine": msg[:260], "lastSeen": ts_str,
             })
             g["count"] += 1
             if pod_name:
                 g["affectedPods"].add(pod_name)
             if ts_str and ts_str > g["lastSeen"]:
                 g["lastSeen"] = ts_str
-
         sev_rank = {"fatal": 0, "error": 1, "warn": 2}
         sigs = [
             {**g, "affectedPods": sorted(g["affectedPods"])}
             for g in sorted(groups.values(), key=lambda x: (sev_rank.get(x["severity"], 9), -x["count"]))
         ]
         return {
-            "available": True,
-            "namespace": agg["namespace"],
-            "deployment": agg["deployment"],
-            "podsScanned": agg["podsScanned"],
-            "previous": bool(previous),
-            "analyzedAt": _utc_now_iso(),
+            "available": True, "namespace": agg["namespace"], "deployment": agg["deployment"],
+            "podsScanned": agg["podsScanned"], "previous": bool(previous), "analyzedAt": _utc_now_iso(),
             "summary": {
-                "totalLinesScanned": len(raw_lines),
-                "podsScannedCount": len(agg["podsScanned"]),
-                "fatalCount": counts["fatal"],
-                "errorCount": counts["error"],
-                "warnCount": counts["warn"],
-                "uniqueSignatures": len(sigs),
+                "totalLinesScanned": len(raw_lines), "podsScannedCount": len(agg["podsScanned"]),
+                "fatalCount": counts["fatal"], "errorCount": counts["error"],
+                "warnCount": counts["warn"], "uniqueSignatures": len(sigs),
             },
             "signatures": sigs[:25],
         }
@@ -1718,18 +1700,13 @@ class WorkloadsMixin:
 
     @_require_k8s(summary={}, containers=[])
     def analyze_pod_rightsizing(
-        self,
-        *,
-        actual_cpu_map: dict[tuple[str, str, str], float] | None = None,
+        self, *, actual_cpu_map: dict[tuple[str, str, str], float] | None = None,
         actual_mem_mib_map: dict[tuple[str, str, str], float] | None = None,
     ) -> dict[str, Any]:
         """Compare live Prometheus container CPU/RAM usage against K8s requests & limits to flag OOM-risk, throttling, and over-provisioned containers."""
-        cpu_m = actual_cpu_map or {}
-        mem_m = actual_mem_mib_map or {}
+        cpu_m, mem_m = actual_cpu_map or {}, actual_mem_mib_map or {}
         pods_raw = self._request("GET", "/api/v1/pods")
-        rows = []
-        reclaim_mem_mib = 0.0
-        reclaim_cpu_mc = 0.0
+        rows, reclaim_mem_mib, reclaim_cpu_mc = [], 0.0, 0.0
         for p in pods_raw.get("items") or []:
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -1740,17 +1717,13 @@ class WorkloadsMixin:
                 cname = str(c.get("name") or "")
                 res = c.get("resources") or {}
                 reqs, lims = res.get("requests") or {}, res.get("limits") or {}
-                req_cpu = round(self._parse_cpu_cores(reqs.get("cpu")) * 1000.0, 1)
-                lim_cpu = round(self._parse_cpu_cores(lims.get("cpu")) * 1000.0, 1)
-                req_mem = round(self._parse_mem_gib(reqs.get("memory")) * 1024.0, 1)
-                lim_mem = round(self._parse_mem_gib(lims.get("memory")) * 1024.0, 1)
-                act_cpu = cpu_m.get((ns, pname, cname))
-                act_mem = mem_m.get((ns, pname, cname))
+                req_cpu, lim_cpu = round(self._parse_cpu_cores(reqs.get("cpu")) * 1000.0, 1), round(self._parse_cpu_cores(lims.get("cpu")) * 1000.0, 1)
+                req_mem, lim_mem = round(self._parse_mem_gib(reqs.get("memory")) * 1024.0, 1), round(self._parse_mem_gib(lims.get("memory")) * 1024.0, 1)
+                act_cpu, act_mem = cpu_m.get((ns, pname, cname)), mem_m.get((ns, pname, cname))
                 status, advice, mem_lim_pct, cpu_lim_pct, save_m, save_c = self._classify_container_rightsizing(
                     req_cpu, lim_cpu, req_mem, lim_mem, act_cpu, act_mem,
                 )
-                reclaim_mem_mib += save_m
-                reclaim_cpu_mc += save_c
+                reclaim_mem_mib, reclaim_cpu_mc = reclaim_mem_mib + save_m, reclaim_cpu_mc + save_c
                 rows.append({
                     "namespace": ns, "pod": pname, "container": cname, "status": status,
                     "actualCpuMillicores": act_cpu, "reqCpuMillicores": req_cpu, "limCpuMillicores": lim_cpu,
@@ -1759,16 +1732,13 @@ class WorkloadsMixin:
                 })
         rank = {"oom-risk": 0, "cpu-throttled": 1, "over-provisioned": 2, "missing-limits": 3, "right-sized": 4}
         rows.sort(key=lambda r: (rank.get(r["status"], 9), -(r["memLimitPct"] or 0.0), -(r["reqMemoryMiB"] or 0.0), r["namespace"], r["pod"]))
+        counts = {s: sum(1 for r in rows if r["status"] == s) for s in rank}
         return {
             "available": True,
             "summary": {
-                "totalContainers": len(rows),
-                "oomRisk": sum(1 for r in rows if r["status"] == "oom-risk"),
-                "cpuThrottled": sum(1 for r in rows if r["status"] == "cpu-throttled"),
-                "overProvisioned": sum(1 for r in rows if r["status"] == "over-provisioned"),
-                "missingLimits": sum(1 for r in rows if r["status"] == "missing-limits"),
-                "rightSized": sum(1 for r in rows if r["status"] == "right-sized"),
-                "reclaimableMemoryGiB": round(reclaim_mem_mib / 1024.0, 2),
+                "totalContainers": len(rows), "oomRisk": counts["oom-risk"], "cpuThrottled": counts["cpu-throttled"],
+                "overProvisioned": counts["over-provisioned"], "missingLimits": counts["missing-limits"],
+                "rightSized": counts["right-sized"], "reclaimableMemoryGiB": round(reclaim_mem_mib / 1024.0, 2),
                 "reclaimableCpuCores": round(reclaim_cpu_mc / 1000.0, 2),
             },
             "containers": rows,

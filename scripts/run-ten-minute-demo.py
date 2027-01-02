@@ -98,7 +98,6 @@ def _demo_steps_onboarding_and_db(base_url, org_id, project_id, admin_headers, p
         st2, _ = _http_json(base_url, "POST", "/v1/directory", headers=admin_headers, body={"org_id": org_id, "project_id": project_id, "display_name": "Demo Shop"})
         assert st2 in (200, 201)
         return {"actor": me["actor"], "role": me["role"], "org_id": org_id, "project_id": project_id}
-
     record("sign_in", "Sign in via SSO and create organization/project", step_sign_in)
 
     def step_add_colleague():
@@ -111,7 +110,6 @@ def _demo_steps_onboarding_and_db(base_url, org_id, project_id, admin_headers, p
         key_id = key_res.get("id") or key_res.get("key_id") or key_obj.get("id")
         assert key_id, f"Missing API key id in response: {key_res}"
         return {"key_id": key_id, "colleague_role": c_me["role"], "_headers": colleague_headers}
-
     colleague_headers = record("add_colleague", "Add colleague with scoped developer credentials", step_add_colleague).pop("_headers")
 
     def step_deploy_app():
@@ -119,23 +117,13 @@ def _demo_steps_onboarding_and_db(base_url, org_id, project_id, admin_headers, p
         assert st == 200 and preview.get("swirl_app_yaml") and preview.get("gitlab_ci_yaml")
         st2, mkt = _http_json(base_url, "POST", f"/v1/projects/{org_id}/{project_id}/marketplace/install-plan", headers=colleague_headers, body={"app_id": "grist", "environment": "int"})
         assert st2 == 200 and mkt.get("yaml")
-        st3, dep = _http_json(
-            base_url, "POST", f"/v1/projects/{org_id}/{project_id}/deployments", headers=colleague_headers,
-            body={"app_name": "demo-shop", "env": "dev", "git_sha": "11111111", "image_digest": "sha256:" + "a" * 64, "trivy_status": "passed"},
-        )
+        st3, dep = _http_json(base_url, "POST", f"/v1/projects/{org_id}/{project_id}/deployments", headers=colleague_headers, body={"app_name": "demo-shop", "env": "dev", "git_sha": "11111111", "image_digest": "sha256:" + "a" * 64, "trivy_status": "passed"})
         assert st3 == 201
         return {"v1_deployment_id": dep["deployment"]["id"], "marketplace_app": "grist"}
-
     dep_info = record("deploy_app", "Deploy application from Git contract and marketplace", step_deploy_app)
 
     def step_database():
-        st, db_res = _http_json(
-            base_url, "POST", f"/v1/projects/{org_id}/{project_id}/resources", headers=admin_headers,
-            body={
-                "kind": "postgres", "name": "demo-shop-db", "size": "pg-standard-2", "region": "eu-west-1",
-                "spec": {"postgresVersion": "17", "storageSize": "20Gi", "backupDestinationPath": f"s3://{org_id}-backups/demo-shop-db"},
-            },
-        )
+        st, db_res = _http_json(base_url, "POST", f"/v1/projects/{org_id}/{project_id}/resources", headers=admin_headers, body={"kind": "postgres", "name": "demo-shop-db", "size": "pg-standard-2", "region": "eu-west-1", "spec": {"postgresVersion": "17", "storageSize": "20Gi", "backupDestinationPath": f"s3://{org_id}-backups/demo-shop-db"}})
         assert st == 202
         if plane is not None:
             plane.reconcile_all()
@@ -144,7 +132,6 @@ def _demo_steps_onboarding_and_db(base_url, org_id, project_id, admin_headers, p
         res_state = fetched["resource"].get("actual_state") or fetched["resource"].get("status")
         assert st2 == 200 and res_state in ("running", "ready", "active"), f"Unexpected DB state: {fetched}"
         return {"database_id": db_id, "state": res_state}
-
     db_info = record("provision_database", "Provision managed PostgreSQL 17 database", step_database)
     return colleague_headers, dep_info, db_info
 

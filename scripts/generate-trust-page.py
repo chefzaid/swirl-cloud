@@ -166,21 +166,24 @@ def _render_trust_tables_sections(model):
     return blocks
 
 
+_TRUST_HTML_STYLE = (
+    "<style>body{font-family:system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#111}"
+    "table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #ddd;padding:.5rem;text-align:left}"
+    "section{margin:2rem 0}.btn{display:inline-block;padding:.6rem 1rem;background:#0b5fff;color:#fff;text-decoration:none;border-radius:4px}</style>\n"
+)
+
+
 def render_trust_html(model):
     """Render a zero-external-dependency, strictly HTML-escaped static Trust Page."""
     e = html.escape
-    org = e(model["organizationName"])
-    blocks = []
-
+    org, blocks = e(model["organizationName"]), []
     if "hosting" in model:
         h = model["hosting"]
         blocks.append(
             f"<section id='hosting'><h2>Data Hosting &amp; Sovereignty</h2>"
             f"<p><strong>Hosting location:</strong> {e(h['country'])}</p>"
-            f"<p><strong>Sovereignty profile:</strong> {e(h['sovereigntyMode'])}</p>"
-            f"<p>{e(h['dataResidency'])}</p></section>"
+            f"<p><strong>Sovereignty profile:</strong> {e(h['sovereigntyMode'])}</p><p>{e(h['dataResidency'])}</p></section>"
         )
-
     if "availability" in model:
         a = model["availability"]
         val = f"{a['twelveMonthPct']:.3f}%" if a["twelveMonthPct"] is not None else "Pending initial 12-month window"
@@ -188,36 +191,27 @@ def render_trust_html(model):
             f"<section id='availability'><h2>Availability (12 Months)</h2>"
             f"<p><strong>Measured:</strong> {e(val)} (Target: {e(str(a['targetPct']))}%)</p></section>"
         )
-
     if "drills" in model:
         d = model["drills"]
         blocks.append(
             f"<section id='drills'><h2>Independent Testing &amp; Recovery Drills</h2><ul>"
             f"<li><strong>Last restore drill:</strong> {e(str(d.get('lastRestoreDrill') or 'Scheduled'))}</li>"
             f"<li><strong>Last penetration test:</strong> {e(str(d.get('lastPentest') or 'Scheduled'))}</li>"
-            f"<li><strong>Last audit seal:</strong> {e(str(d.get('lastEvidenceSeal') or 'Daily automated'))}</li>"
-            f"</ul></section>"
+            f"<li><strong>Last audit seal:</strong> {e(str(d.get('lastEvidenceSeal') or 'Daily automated'))}</li></ul></section>"
         )
-
     blocks.extend(_render_trust_tables_sections(model))
-
     if "assurancePack" in model:
         ap = model["assurancePack"]
         mail = e(ap["contactEmail"])
         blocks.append(
-            f"<section id='assurance'><h2>Assurance Pack</h2>"
-            f"<p>{e(ap['description'])}</p>"
+            f"<section id='assurance'><h2>Assurance Pack</h2><p>{e(ap['description'])}</p>"
             f"<p><a class='btn' href='mailto:{mail}?subject=Assurance%20Pack%20Request'>Request Assurance Pack</a></p></section>"
         )
-
     body = "\n".join(blocks)
     return (
         "<!DOCTYPE html>\n<html lang='en'>\n<head>\n<meta charset='utf-8'>\n"
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n"
-        f"<title>{org} — Trust Center</title>\n"
-        "<style>body{font-family:system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#111}"
-        "table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #ddd;padding:.5rem;text-align:left}"
-        "section{margin:2rem 0}.btn{display:inline-block;padding:.6rem 1rem;background:#0b5fff;color:#fff;text-decoration:none;border-radius:4px}</style>\n"
+        f"<title>{org} — Trust Center</title>\n{_TRUST_HTML_STYLE}"
         f"</head>\n<body>\n<header><h1>{org} — Trust Center</h1>"
         f"<p>Generated from platform compliance evidence on {e(model['generatedAt'])}.</p></header>\n"
         f"<main>\n{body}\n</main>\n</body>\n</html>\n"

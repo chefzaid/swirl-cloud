@@ -947,15 +947,13 @@ class PlatformMixin:
             name = (n.get("metadata") or {}).get("name", "")
             alloc = (n.get("status") or {}).get("allocatable") or {}
             node_map[name] = {
-                "name": name,
-                "allocatableCpuCores": round(self._parse_cpu_cores(alloc.get("cpu")), 2),
+                "name": name, "allocatableCpuCores": round(self._parse_cpu_cores(alloc.get("cpu")), 2),
                 "allocatableMemoryGiB": round(self._parse_mem_gib(alloc.get("memory")), 2),
                 "allocatablePods": int(float(alloc.get("pods") or 110)),
                 "requestedCpuCores": 0.0, "requestedMemoryGiB": 0.0,
                 "limitCpuCores": 0.0, "limitMemoryGiB": 0.0, "activePods": 0,
             }
         ns_map = self._accumulate_pod_capacity(pods_raw.get("items") or [], node_map)
-
         nodes_out = []
         for nd in sorted(node_map.values(), key=lambda x: x["name"]):
             for k in ("requestedCpuCores", "requestedMemoryGiB", "limitCpuCores", "limitMemoryGiB"):
@@ -963,14 +961,11 @@ class PlatformMixin:
             nd["cpuRequestPct"] = _pct(nd["requestedCpuCores"], nd["allocatableCpuCores"], empty=0.0)
             nd["memoryRequestPct"] = _pct(nd["requestedMemoryGiB"], nd["allocatableMemoryGiB"], empty=0.0)
             nodes_out.append(nd)
-
         ns_out = [
             {
                 "namespace": s["namespace"], "activePods": s["activePods"],
-                "requestedCpuCores": round(s["requestedCpuCores"], 2),
-                "requestedMemoryGiB": round(s["requestedMemoryGiB"], 2),
-                "limitCpuCores": round(s["limitCpuCores"], 2),
-                "limitMemoryGiB": round(s["limitMemoryGiB"], 2),
+                "requestedCpuCores": round(s["requestedCpuCores"], 2), "requestedMemoryGiB": round(s["requestedMemoryGiB"], 2),
+                "limitCpuCores": round(s["limitCpuCores"], 2), "limitMemoryGiB": round(s["limitMemoryGiB"], 2),
             }
             for s in sorted(ns_map.values(), key=lambda x: (-x["requestedMemoryGiB"], x["namespace"]))
         ]
@@ -980,17 +975,14 @@ class PlatformMixin:
         req_cpu_tot = round(sum(s["requestedCpuCores"] for s in ns_out), 2)
         req_mem_tot = round(sum(s["requestedMemoryGiB"] for s in ns_out), 2)
         active_pods_tot = sum(s["activePods"] for s in ns_out)
-        cpu_pct = _pct(req_cpu_tot, alloc_cpu, empty=0.0)
-        mem_pct = _pct(req_mem_tot, alloc_mem, empty=0.0)
-        pod_pct = _pct(active_pods_tot, alloc_pods, empty=0.0)
+        cpu_pct, mem_pct, pod_pct = _pct(req_cpu_tot, alloc_cpu, empty=0.0), _pct(req_mem_tot, alloc_mem, empty=0.0), _pct(active_pods_tot, alloc_pods, empty=0.0)
         peak_pct = max(cpu_pct, mem_pct, pod_pct)
         status = "tight" if peak_pct >= 85.0 else ("watch" if peak_pct >= 70.0 else "healthy")
         return _ok_resp({
             "totals": {
                 "allocatableCpuCores": alloc_cpu, "requestedCpuCores": req_cpu_tot, "cpuRequestPct": cpu_pct,
                 "allocatableMemoryGiB": alloc_mem, "requestedMemoryGiB": req_mem_tot, "memoryRequestPct": mem_pct,
-                "allocatablePods": alloc_pods, "activePods": active_pods_tot, "podUsagePct": pod_pct,
-                "headroomStatus": status,
+                "allocatablePods": alloc_pods, "activePods": active_pods_tot, "podUsagePct": pod_pct, "headroomStatus": status,
             },
             "nodes": nodes_out, "namespaces": ns_out,
         })

@@ -666,39 +666,32 @@ def _add_live_parsers(sub):
     lwi.add_argument("namespace")
     lwi.add_argument("kind", choices=("deployment", "statefulset", "daemonset"))
     lwi.add_argument("name")
-
     ldl = _ns_arg("deployment-logs", "deployment", "Aggregate chronologically merged logs across all pods of a Deployment")
     ldl.add_argument("--tail", type=int, default=100)
     ldl.add_argument("--previous", action="store_true")
     ldl.add_argument("--raw", action="store_true")
-
     ll = _ns_arg("logs", "pod", "Fetch live pod container logs")
     ll.add_argument("--tail", type=int, default=100)
     ll.add_argument("--container")
     ll.add_argument("--previous", action="store_true", help="Fetch previous terminated container logs (--previous)")
     ll.add_argument("--raw", action="store_true", help="Print raw log lines instead of JSON wrapper")
-
     _ns_arg("pod-detail", "pod", "Inspect live pod status, container resources/security, volumes, and events")
     _ns_arg("delete-pod", "pod", "Safely delete a controller-owned pod in apps/apps-int/apps-uat/corp for recreation")
-
     le = _ns_arg("exec", "pod", "Execute an audited command inside a live app pod (prod requires JIT grant)")
     le.add_argument("--cmd", required=True, help="Shell/diagnostic command string to execute")
     le.add_argument("--container")
     le.add_argument("--jit", dest="jit_grant_id", help="Approved JIT grant ID (required for prod namespaces)")
-
     _ns_arg("restart", "deployment", "Trigger a rolling restart on a live Kubernetes Deployment")
     _ns_arg("scale", "deployment", "Scale a live non-prod Kubernetes Deployment").add_argument("--replicas", type=int, required=True)
     live_sub.add_parser("app-timeline", help="Show unified change & incident timeline (Argo CD deploys, K8s events, audit) for a live application").add_argument("application", help="Application name (e.g. shop, orders-prod)")
     live_sub.add_parser("argocd-details", help="Inspect a live Argo CD Application's managed resources, OutOfSync/Degraded items, conditions, and deployment history").add_argument("application", help="Argo CD Application name (e.g. swirl-cloud)")
     _ns_arg("trigger-cronjob", "name", "Trigger a manual one-off Job from a live CronJob")
     _ns_arg("sync-secret", "name", "Trigger an immediate ExternalSecret Vault sync (apps/apps-int/apps-uat/corp only)")
-
     lrt = live_sub.add_parser("route-trace", help="Trace a live published HTTPS route end-to-end across Probe, Ingress, Service, Pods, and NetworkPolicies")
     lrt.add_argument("namespace")
     lrt.add_argument("--host", default="")
     lrt.add_argument("--service", default="")
     live_sub.add_parser("trends", help="Show live Prometheus time-series telemetry trends (CPU, RAM, HTTP RPS, latency, disk)").add_argument("--window", choices=("1h", "6h", "24h", "7d"), default="6h")
-
     _add_live_ops_parsers(live_sub, _ns_arg)
 
 
@@ -707,14 +700,8 @@ def _add_baremetal_parsers(sub):
     bm_sub = bm_p.add_subparsers(dest="action", required=True)
     bm_sub.add_parser("providers", help="List all 8 EU dedicated providers, Vault paths & spend guardrails")
     off = bm_sub.add_parser("offerings", help="Metal Radar: filter & rank EU bare-metal offerings")
-    off.add_argument("--provider")
-    off.add_argument("--country")
-    off.add_argument("--min-cores", type=int, default=0)
-    off.add_argument("--min-ram-gib", type=int, default=0)
-    off.add_argument("--max-monthly-eur", type=float)
-    off.add_argument("--gpu", action="store_true")
-    off.add_argument("--auction-only", action="store_true")
-    off.add_argument("--sort-by", default="monthly_eur")
+    for flag, kw in (("--provider", {}), ("--country", {}), ("--min-cores", {"type": int, "default": 0}), ("--min-ram-gib", {"type": int, "default": 0}), ("--max-monthly-eur", {"type": float}), ("--gpu", {"action": "store_true"}), ("--auction-only", {"action": "store_true"}), ("--sort-by", {"default": "monthly_eur"})):
+        off.add_argument(flag, **kw)
     rec = bm_sub.add_parser("recommend", help="Workload-to-Metal Auto-Matcher")
     rec.add_argument("--role", dest="workload_role", required=True, choices=sorted(bm_cat.WORKLOAD_PROFILES))
     rec.add_argument("--nodes", type=int)
@@ -723,16 +710,8 @@ def _add_baremetal_parsers(sub):
     bm_sub.add_parser("topology", help="Score cross-provider anti-correlation & EU sovereignty")
     bm_sub.add_parser("servers", help="List provisioned & adopted bare-metal dedicated servers")
     prov = bm_sub.add_parser("provision", help="Dry-run plan, order, or adopt a European dedicated server")
-    prov.add_argument("--provider", required=True)
-    prov.add_argument("--sku", required=True)
-    prov.add_argument("--hostname", required=True)
-    prov.add_argument("--datacenter", default="")
-    prov.add_argument("--k3s-role", default="worker")
-    prov.add_argument("--disk-layout", default="raid1-nvme-luks")
-    prov.add_argument("--mode", choices=("order", "adopt"), default="order")
-    prov.add_argument("--vlan-id", default="")
-    prov.add_argument("--approved-by", default="")
-    prov.add_argument("--dry-run", action="store_true")
+    for flag, kw in (("--provider", {"required": True}), ("--sku", {"required": True}), ("--hostname", {"required": True}), ("--datacenter", {"default": ""}), ("--k3s-role", {"default": "worker"}), ("--disk-layout", {"default": "raid1-nvme-luks"}), ("--mode", {"choices": ("order", "adopt"), "default": "order"}), ("--vlan-id", {"default": ""}), ("--approved-by", {"default": ""}), ("--dry-run", {"action": "store_true"})):
+        prov.add_argument(flag, **kw)
     dec = bm_sub.add_parser("decommission", help="Drain, cryptographically wipe & emit SHA-256 destruction cert")
     dec.add_argument("server_id")
     dec.add_argument("--wipe-method", default="nvme-crypto-erase")
@@ -745,18 +724,15 @@ def _add_baremetal_parsers(sub):
     bmc = bm_sub.add_parser("bmc", help="Issue a time-boxed (<=60m) audited out-of-band BMC/KVM session")
     bmc.add_argument("server_id")
     bmc.add_argument("--ttl-minutes", type=int, default=30)
-    netp = bm_sub.add_parser("network-plan", help="Render provider-native L2 VLAN (vRack/RPN/vSwitch) & WireGuard mesh plan")
-    netp.add_argument("--provider")
+    bm_sub.add_parser("network-plan", help="Render provider-native L2 VLAN (vRack/RPN/vSwitch) & WireGuard mesh plan").add_argument("--provider")
     bm_sub.add_parser("tofu-export", help="Export active EU bare-metal fleet as secret-free OpenTofu HCL")
     ai_p = bm_sub.add_parser("ansible-inventory", help="Export active EU bare-metal fleet as secret-free Ansible INI inventory")
     ai_p.add_argument("--include-quarantined", action="store_true")
     ai_p.add_argument("--ansible-user", default="swirl")
     bm_sub.add_parser("wipe-certificates", help="List SHA-256 sealed ISO 27001 / GDPR Art. 17 wipe certificates")
     bm_sub.add_parser("summary", help="Summarize EU bare-metal physical capacity, EUR spend & sovereignty")
-    bis = bm_sub.add_parser("burn-in-script", help="Generate read-only SSH hardware burn-in probe script for a server")
-    bis.add_argument("server_id")
-    op = bm_sub.add_parser("order-payload", help="Compile secret-free provider REST order payload & live preflight checks")
-    op.add_argument("server_id")
+    bm_sub.add_parser("burn-in-script", help="Generate read-only SSH hardware burn-in probe script for a server").add_argument("server_id")
+    bm_sub.add_parser("order-payload", help="Compile secret-free provider REST order payload & live preflight checks").add_argument("server_id")
     _add_baremetal_advisor_parsers(bm_sub)
 
 
@@ -1916,59 +1892,21 @@ def _run_local_project_ops(plane, args):
 
 
 def _local_baremetal_planning_handlers(plane, args):
+    g = lambda k, d=None: getattr(args, k, d)
     return {
         "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(plane),
-        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(plane, target_rtt_ms=getattr(args, "target_rtt_ms", 15.0)),
-        "renewals": lambda: eu_baremetal.build_renewal_calendar(
-            plane,
-            refresh_horizon_months=getattr(args, "refresh_horizon_months", 36),
-            notice_lead_days=getattr(args, "notice_lead_days", 30),
-        ),
-        "migration-plan": lambda: eu_baremetal.build_migration_plan(
-            plane,
-            target_provider=getattr(args, "target_provider", ""),
-            max_monthly_eur=getattr(args, "max_monthly_eur", None),
-        ),
-        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
-            workload=getattr(args, "workload", "general"),
-            provider=getattr(args, "provider", ""),
-            max_monthly_eur=getattr(args, "max_monthly_eur", None),
-            limit=getattr(args, "limit", 25),
-        ),
-        "dr-simulate": lambda: eu_baremetal.simulate_dr_failover(
-            plane,
-            scenario=getattr(args, "scenario", "provider"),
-            target=getattr(args, "target", ""),
-        ),
-        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
-            plane,
-            months=getattr(args, "months", 24),
-            growth_nodes_per_quarter=getattr(args, "growth_per_quarter", 1),
-            vat_pct=getattr(args, "vat_pct", 20.0),
-            avg_growth_node_eur=getattr(args, "avg_node_eur", 89.0),
-        ),
-        "firmware-audit": lambda: eu_baremetal.build_firmware_audit(
-            plane, require_secure_boot=not bool(getattr(args, "allow_no_secure_boot", False)),
-        ),
-        "rfp-pack": lambda: eu_baremetal.build_procurement_rfp_pack(
-            org_name=getattr(args, "org_name", "Sovereign EU Platform"), node_count=getattr(args, "nodes", 3),
-            min_cores=getattr(args, "min_cores", 8), min_ram_gib=getattr(args, "min_ram_gib", 64),
-            min_storage_gib=getattr(args, "min_storage_gib", 900), max_unit_monthly_eur=getattr(args, "max_unit_eur", None),
-        ),
-        "rack-plan": lambda: eu_baremetal.build_rack_power_plan(
-            plane, rack_u=getattr(args, "rack_u", 42),
-            voltage_v=getattr(args, "voltage_v", 230), pdu_breaker_amps=getattr(args, "pdu_amps", 16.0),
-        ),
-        "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(
-            plane, require_eu_owned=not bool(getattr(args, "allow_non_eu_parent", False)),
-        ),
-        "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(
-            plane, max_wear_pct=getattr(args, "max_wear_pct", 80.0),
-        ),
-        "wireguard-mesh": lambda: eu_baremetal.build_wireguard_mesh_configs(
-            plane, listen_port=getattr(args, "port", 51820),
-            mtu=getattr(args, "mtu", 1420), rotation_days=getattr(args, "rotation_days", 90),
-        ),
+        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(plane, target_rtt_ms=g("target_rtt_ms", 15.0)),
+        "renewals": lambda: eu_baremetal.build_renewal_calendar(plane, refresh_horizon_months=g("refresh_horizon_months", 36), notice_lead_days=g("notice_lead_days", 30)),
+        "migration-plan": lambda: eu_baremetal.build_migration_plan(plane, target_provider=g("target_provider", ""), max_monthly_eur=g("max_monthly_eur")),
+        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(workload=g("workload", "general"), provider=g("provider", ""), max_monthly_eur=g("max_monthly_eur"), limit=g("limit", 25)),
+        "dr-simulate": lambda: eu_baremetal.simulate_dr_failover(plane, scenario=g("scenario", "provider"), target=g("target", "")),
+        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(plane, months=g("months", 24), growth_nodes_per_quarter=g("growth_per_quarter", 1), vat_pct=g("vat_pct", 20.0), avg_growth_node_eur=g("avg_node_eur", 89.0)),
+        "firmware-audit": lambda: eu_baremetal.build_firmware_audit(plane, require_secure_boot=not bool(g("allow_no_secure_boot", False))),
+        "rfp-pack": lambda: eu_baremetal.build_procurement_rfp_pack(org_name=g("org_name", "Sovereign EU Platform"), node_count=g("nodes", 3), min_cores=g("min_cores", 8), min_ram_gib=g("min_ram_gib", 64), min_storage_gib=g("min_storage_gib", 900), max_unit_monthly_eur=g("max_unit_eur")),
+        "rack-plan": lambda: eu_baremetal.build_rack_power_plan(plane, rack_u=g("rack_u", 42), voltage_v=g("voltage_v", 230), pdu_breaker_amps=g("pdu_amps", 16.0)),
+        "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(plane, require_eu_owned=not bool(g("allow_non_eu_parent", False))),
+        "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(plane, max_wear_pct=g("max_wear_pct", 80.0)),
+        "wireguard-mesh": lambda: eu_baremetal.build_wireguard_mesh_configs(plane, listen_port=g("port", 51820), mtu=g("mtu", 1420), rotation_days=g("rotation_days", 90)),
     }
 
 

@@ -131,32 +131,16 @@ def _compile_egress_rules(egress_rules: list[dict] | None, *, allow_smtp_25: boo
 
 
 def compile_security_group(
-    *,
-    org: str,
-    project: str,
-    name: str,
-    target_type: str = "vm",
-    target_value: str | dict = "",
-    ingress_rules: list[dict] | None = None,
-    egress_rules: list[dict] | None = None,
-    allow_world_admin: bool = False,
-    justification: str = "",
-    allow_smtp_port_25: bool = False,
+    *, org: str, project: str, name: str, target_type: str = "vm", target_value: str | dict = "",
+    ingress_rules: list[dict] | None = None, egress_rules: list[dict] | None = None,
+    allow_world_admin: bool = False, justification: str = "", allow_smtp_port_25: bool = False,
 ) -> dict:
     """Compile a stateful security group into a default-deny NetworkPolicy."""
-    org = _validate_slug(org, "org")
-    project = _validate_slug(project, "project")
-    name = _validate_slug(name, "name")
-    namespace = f"tenant-{org}-{project}"
+    org, project, name = _validate_slug(org, "org"), _validate_slug(project, "project"), _validate_slug(name, "name")
     selector = _build_selector(target_type=target_type, target_value=target_value)
-
-    allow_world_admin_flag = allow_world_admin is True
-    allow_smtp_25_flag = allow_smtp_port_25 is True
-    compiled_ingress = _compile_ingress_rules(
-        ingress_rules, allow_world_admin=allow_world_admin_flag, justification=justification
-    )
+    allow_world_admin_flag, allow_smtp_25_flag = allow_world_admin is True, allow_smtp_port_25 is True
+    compiled_ingress = _compile_ingress_rules(ingress_rules, allow_world_admin=allow_world_admin_flag, justification=justification)
     compiled_egress = _compile_egress_rules(egress_rules, allow_smtp_25=allow_smtp_25_flag)
-
     annotations = {
         "swirl-cloud.io/firewall-stateful": "true",
         "swirl-cloud.io/firewall-target-type": target_type,
@@ -164,25 +148,16 @@ def compile_security_group(
     }
     if allow_world_admin_flag and str(justification or "").strip():
         annotations["swirl-cloud.io/world-admin-justification"] = str(justification).strip()
-
     return {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
+        "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
         "metadata": {
-            "name": f"sg-{name}",
-            "namespace": namespace,
+            "name": f"sg-{name}", "namespace": f"tenant-{org}-{project}",
             "labels": {
                 "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-                "swirl-cloud.io/org": org,
-                "swirl-cloud.io/project": project,
+                "swirl-cloud.io/org": org, "swirl-cloud.io/project": project,
                 "swirl-cloud.io/security-group": name,
             },
             "annotations": annotations,
         },
-        "spec": {
-            "podSelector": selector,
-            "policyTypes": ["Ingress", "Egress"],
-            "ingress": compiled_ingress,
-            "egress": compiled_egress,
-        },
+        "spec": {"podSelector": selector, "policyTypes": ["Ingress", "Egress"], "ingress": compiled_ingress, "egress": compiled_egress},
     }
