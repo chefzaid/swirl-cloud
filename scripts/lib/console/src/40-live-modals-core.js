@@ -63,16 +63,13 @@ function _filterPodLogLines(rawLogs, rawQuery) {
 
 function openLivePodLogsModal(pod) {
   const pre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
-  let rawLogs = "";
-  let stopAutoTail = () => {};
-
+  let [rawLogs, stopAutoTail] = ["", () => {}];
   const controls = _createPodLogsControls(pod, {
     onFilter: () => { pre.textContent = _filterPodLogLines(rawLogs, filterIn.value); },
     onRefresh: () => fetchLogs(false),
     onPrevChange: () => { if (controls.prevCb.checked) stopAutoTail(); fetchLogs(false); },
   });
   const { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar } = controls;
-
   async function fetchLogs(silent = false) {
     if (!silent) pre.textContent = t("loading");
     try {
@@ -83,11 +80,8 @@ function openLivePodLogsModal(pod) {
       rawLogs = r.logs || "";
       pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
       if (silent) pre.scrollTop = pre.scrollHeight;
-    } catch (e) {
-      if (!silent) pre.textContent = `Error loading live logs: ${e.message}`;
-    }
+    } catch (e) { if (!silent) pre.textContent = `Error loading live logs: ${e.message}`; }
   }
-
   stopAutoTail = _bindPodLogsAutoTail(autoBtn, fetchLogs);
   openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, divBox(toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)),
@@ -711,37 +705,26 @@ function openProbeHistoryModal(targetUrl) {
 
 function openClusterChangesModal() {
   let hrs = 24;
-  const holder = cardSub("Scanning recent Argo CD syncs, ReplicaSet rollouts, and Warning events…");
-  const winBar = filterPills("margin-bottom:10px");
+  const [holder, winBar] = [cardSub("Scanning recent Argo CD syncs, ReplicaSet rollouts, and Warning events…"), filterPills("margin-bottom:10px")];
   async function loadChanges() {
     winBar.textContent = "";
-    for (const hOpt of [6, 24, 72]) {
-      winBar.appendChild(filterPill(`Last ${hOpt}h`, hrs === hOpt, () => { hrs = hOpt; loadChanges(); }));
-    }
+    for (const hOpt of [6, 24, 72]) winBar.appendChild(filterPill(`Last ${hOpt}h`, hrs === hOpt, () => { hrs = hOpt; loadChanges(); }));
     holder.textContent = `Scanning cluster changes in the last ${hrs}h…`;
     try {
       const res = await apiGet(`/v1/live/workloads/changes?hours=${hrs}`);
-      const sm = res.summary || {};
-      const rows = res.changes || [];
+      const [sm, rows] = [res.summary || {}, res.changes || []];
       holder.textContent = "";
       holder.appendChild(kpiRow(kpiCard("Total Changes", String(sm.totalChanges || 0), `Window: ${res.hours || hrs}h`),
         kpiCard("Argo CD Syncs", String(sm.argocdSyncs || 0), `ReplicaSet rollouts: ${sm.replicaSetRollouts || 0}`),
         kpiCard("Warning Events", String(sm.warningEvents || 0), sm.warningEvents ? "Inspect below" : "Quiet cluster"),
       ));
       holder.appendChild(rows.length ? buildTable(["Timestamp", "Type", "Namespace / Resource", "Detail"], rows.slice(0, 60).map((c) => [
-        formatDate(c.timestamp),
-        cellPill(c.category, c.severity === "warning" ? "warn" : "muted"),
-        cellMonoMd(`${c.namespace}/${c.resource}`, true),
-        spanText(c.detail, "font-size:12px"),
+        formatDate(c.timestamp), cellPill(c.category, c.severity === "warning" ? "warn" : "muted"),
+        cellMonoMd(`${c.namespace}/${c.resource}`, true), spanText(c.detail, "font-size:12px"),
       ])) : callout(`No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.`, "ok"));
-    } catch (e) {
-      holder.textContent = "";
-      holder.appendChild(renderActionableError(e));
-    }
+    } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
-  openModal("What Changed Recently? — SRE Cluster Change Timeline", el("div", {}, winBar, holder), [
-    btn(t("close"), closeModal),
-  ]);
+  openModal("What Changed Recently? — SRE Cluster Change Timeline", el("div", {}, winBar, holder), [btn(t("close"), closeModal)]);
   loadChanges();
 }
 
@@ -1124,37 +1107,24 @@ async function openWeeklyOpsModal() {
 
 function openEventsTimelineModal() {
   let evType = "";
-  const holder = cardSub("Loading chronological Kubernetes events…");
-  const bar = filterPills("margin-bottom:10px");
+  const [holder, bar] = [cardSub("Loading chronological Kubernetes events…"), filterPills("margin-bottom:10px")];
   async function loadEv() {
     bar.textContent = "";
-    for (const [val, lbl] of [["", "All"], ["Warning", "Warnings Only"], ["Normal", "Normal Only"]]) {
-      bar.appendChild(filterPill(lbl, evType === val, () => { evType = val; loadEv(); }));
-    }
+    for (const [val, lbl] of [["", "All"], ["Warning", "Warnings Only"], ["Normal", "Normal Only"]]) bar.appendChild(filterPill(lbl, evType === val, () => { evType = val; loadEv(); }));
     holder.textContent = "Querying live Kubernetes events…";
     try {
       const qs = evType ? `?type=${encodeURIComponent(evType)}&limit=80` : "?limit=80";
       const res = await apiGet(`/v1/live/events/timeline${qs}`);
-      const sm = res.summary || {};
-      const rows = res.events || [];
+      const [sm, rows] = [res.summary || {}, res.events || []];
       holder.textContent = "";
-      holder.appendChild(kpiRow(kpiCard("Matched Events", String(sm.totalMatched || 0), `${sm.warningCount || 0} Warning · ${sm.normalCount || 0} Normal`),
-      ));
+      holder.appendChild(kpiRow(kpiCard("Matched Events", String(sm.totalMatched || 0), `${sm.warningCount || 0} Warning · ${sm.normalCount || 0} Normal`)));
       holder.appendChild(rows.length ? buildTable(["Time", "Type", "Namespace / Object", "Reason (×)", "Message"], rows.slice(0, 60).map((e) => [
-        formatDate(e.timestamp),
-        cellPill(e.type, e.type === "Warning" ? "warn" : "muted"),
-        cellMonoSm(`${e.namespace}/${e.kind}/${e.object}`, true),
-        `${e.reason} (×${e.count})`,
-        spanText(e.message, "font-size:11px"),
+        formatDate(e.timestamp), cellPill(e.type, e.type === "Warning" ? "warn" : "muted"),
+        cellMonoSm(`${e.namespace}/${e.kind}/${e.object}`, true), `${e.reason} (×${e.count})`, spanText(e.message, "font-size:11px"),
       ])) : callout("No matching Kubernetes events.", "ok"));
-    } catch (e) {
-      holder.textContent = "";
-      holder.appendChild(renderActionableError(e));
-    }
+    } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
-  openModal("Live Kubernetes Events Timeline", el("div", {}, bar, holder), [
-    btn(t("close"), closeModal),
-  ]);
+  openModal("Live Kubernetes Events Timeline", el("div", {}, bar, holder), [btn(t("close"), closeModal)]);
   loadEv();
 }
 

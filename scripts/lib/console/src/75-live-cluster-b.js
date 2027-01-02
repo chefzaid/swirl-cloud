@@ -256,33 +256,22 @@ async function renderLiveTabCves(slot, ctx) {
     apiGetLive("/v1/live/workloads/hygiene", { summary: {}, workloads: [] }),
     apiGetLive("/v1/live/images", { summary: {}, images: [] }),
   ]);
-  if (!vul.available) {
-    slot.appendChild(cardBox(callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`)));
-    return;
-  }
-  const sm = vul.summary || {};
-  const wks = vul.workloads || [];
+  if (!vul.available) { slot.appendChild(cardBox(callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`))); return; }
+  const [sm, wks] = [vul.summary || {}, vul.workloads || []];
   const { vSearch, wSlot } = _buildCvesWorkloadTable(wks);
-
   slot.appendChild(kpiRow(kpiCard("Image Critical CVEs", String(sm.imageCritical || 0), `${sm.imageHigh || 0} High across ${sm.workloadsWithFindings || 0} workloads`),
     kpiCard("Host Critical CVEs", String(sm.hostCritical || 0), `${sm.hostHigh || 0} High (${sm.hostTotal || 0} total host findings)`),
     kpiCard("Trivy DB Updated", sm.trivyDbUpdatedIso ? formatDate(sm.trivyDbUpdatedIso) : "—", "In-cluster Trivy Operator"),
     kpiCard("Export Report", "JSON", "Live Prometheus snapshot"),
   ));
   slot.appendChild(cardBox(cardHeader(`Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)`, "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces.", pageActions(
-    vSearch,
-    btnSm("Security Posture", _openCvesSecurityPostureModal, "btn btn-sm btn-primary"),
-    btnSm("Runtime Stack BOM", _openCvesRuntimesModal),
-    btnSm("Privilege Scan", _openCvesPrivilegesModal),
-    btnSm("Rotation Calendar", _openCvesRotationCalendarModal),
-    btnSm("SA Token Audit", _openCvesServiceAccountsModal),
-    btnSm("Image Policy Audit", _openCvesImagePolicyModal),
+    vSearch, btnSm("Security Posture", _openCvesSecurityPostureModal, "btn btn-sm btn-primary"), btnSm("Runtime Stack BOM", _openCvesRuntimesModal),
+    btnSm("Privilege Scan", _openCvesPrivilegesModal), btnSm("Rotation Calendar", _openCvesRotationCalendarModal),
+    btnSm("SA Token Audit", _openCvesServiceAccountsModal), btnSm("Image Policy Audit", _openCvesImagePolicyModal),
     btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")),
   )), wSlot));
   slot.appendChild(_renderHostCvesDetailsCard(vul.hostVulnerabilities || []));
-  _renderCvesHardeningCard(slot, hard);
-  _renderCvesHygieneCard(slot, hygRes);
-  _renderCvesImagesCard(slot, imgRes);
+  _renderCvesHardeningCard(slot, hard); _renderCvesHygieneCard(slot, hygRes); _renderCvesImagesCard(slot, imgRes);
 }
 
 function _openDatastoresForecastModal() {

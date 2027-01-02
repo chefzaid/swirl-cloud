@@ -191,29 +191,21 @@ async function renderLiveTabApps360(slot, ctx) {
     apiGetLive("/v1/live/apps/environments", { summary: {}, families: [] }),
     apiGetLive("/v1/live/routing/traffic?window=1h", { services: [] }),
   ]);
-  if (!a360.available) {
-    slot.appendChild(cardBox(callout("Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access.")));
-    return;
-  }
+  if (!a360.available) { slot.appendChild(cardBox(callout("Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access."))); return; }
   _renderApps360EnvMatrix(slot, envMat);
-  const sm = a360.summary || {};
-  const list = a360.applications || [];
-  const envSel = selStyled("max-width:160px",
-    optEl("", `All envs (${list.length})`), optEl("prod", "Production"), optEl("uat", "UAT"), optEl("int", "Integration"), optEl("corp", "Corp"),
-  );
-  const qIn = searchInput("Search applications or URLs…", "max-width:240px");
-  const cardsGrid = grid2();
+  const [sm, list] = [a360.summary || {}, a360.applications || []];
+  const [envSel, qIn, cardsGrid] = [
+    selStyled("max-width:160px", optEl("", `All envs (${list.length})`), optEl("prod", "Production"), optEl("uat", "UAT"), optEl("int", "Integration"), optEl("corp", "Corp")),
+    searchInput("Search applications or URLs…", "max-width:240px"), grid2(),
+  ];
   function paintApps360() {
-    const ef = envSel.value;
-    const q = qIn.value.trim().toLowerCase();
+    const [ef, q] = [envSel.value, qIn.value.trim().toLowerCase()];
     const rows = list.filter((a) => (!ef || a.environment === ef) && (!q || `${a.name} ${a.namespace} ${(a.urls || []).join(" ")}`.toLowerCase().includes(q)));
     cardsGrid.textContent = "";
     if (!rows.length) { cardsGrid.appendChild(cardSub("No deployed applications match the current filter.")); return; }
     for (const a of rows) cardsGrid.appendChild(_buildApp360Card(a, appTrf));
   }
-  envSel.addEventListener("change", paintApps360);
-  qIn.addEventListener("input", paintApps360);
-  paintApps360();
+  envSel.addEventListener("change", paintApps360); qIn.addEventListener("input", paintApps360); paintApps360();
   slot.appendChild(cardMb(cardHeader(
     `Live Deployed Applications 360° (${sm.totalApps || 0} apps)`,
     `${sm.healthyApps || 0}/${sm.totalApps || 0} Synced & Healthy · ${sm.totalPodsReady || 0}/${sm.totalPods || 0} pods ready · ${sm.totalCpuMillicores != null ? `${sm.totalCpuMillicores}m CPU · ${sm.totalMemoryMiB} MiB RAM` : "Live Argo CD + K8s + Prometheus join"}`,

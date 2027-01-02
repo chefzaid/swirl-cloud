@@ -282,8 +282,7 @@ function _createLiveAuditChrome(apiPath, loadingText) {
 }
 
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
-  let latestPayload = null;
-  let prevSummary = null;
+  let [latestPayload, prevSummary] = [null, null];
   const { metaBar, deltaBar, bodySlot, rawPre, wrap } = _createLiveAuditChrome(apiPath, loadingText);
   const load = async () => {
     const t0 = Date.now();
@@ -292,21 +291,16 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     try {
       const res = await apiGet(apiPath);
       const nextSummary = (res && typeof res.summary === "object" && res.summary) ? res.summary : null;
-      if (prevSummary && nextSummary) {
-        deltaBar.style.display = "block";
-        deltaBar.textContent = _formatAuditSummaryDelta(prevSummary, nextSummary);
-      }
+      if (prevSummary && nextSummary) { deltaBar.style.display = "block"; deltaBar.textContent = _formatAuditSummaryDelta(prevSummary, nextSummary); }
       if (nextSummary) prevSummary = Object.assign({}, nextSummary);
-      latestPayload = res;
-      rawPre.textContent = JSON.stringify(res, null, 2);
+      latestPayload = res; rawPre.textContent = JSON.stringify(res, null, 2);
       if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${Date.now() - t0}ms`;
       bodySlot.textContent = "";
       renderBody(bodySlot, res);
       _attachAuditTableControls(bodySlot, exportSlug);
     } catch (e) {
       if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
-      bodySlot.textContent = "";
-      bodySlot.appendChild(renderActionableError(e));
+      bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e));
     }
   };
   const { autoBtn, stopAuto } = _createAuditAutoRefreshToggle(wrap, load);
