@@ -37,18 +37,7 @@ def _load_checkout_and_contract(checkout_path: Path):
     return checkout, contract
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--application", required=True, help="Application name from its onboarding contract")
-    parser.add_argument("--project", required=True, help="Existing GitLab namespace/project")
-    parser.add_argument("--checkout", required=True, type=Path, help="Application checkout with its published configuration")
-    args = parser.parse_args()
-    if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", args.application):
-        parser.error("Application must be a lowercase Kubernetes name of at most 40 characters")
-    if not os.environ.get("GITLAB_ADMIN_TOKEN"):
-        # Borrow the installer's short-lived admin token. The shell revokes it on
-        # exit, even after a Python error, and never prints, saves or passes it as an argument.
-        command = '''set -euo pipefail
+_EPHEMERAL_TOKEN_SHELL = '''set -euo pipefail
 info() { printf '[INFO] %s\\n' "$*" >&2; }
 fail() { printf '[ERROR] %s\\n' "$*" >&2; exit 1; }
 source "$1"
@@ -58,13 +47,25 @@ trap gitlab_revoke_ephemeral_admin_token EXIT
 gitlab_acquire_admin_token
 python3 "$@"
 '''
-        return subprocess.run(["bash", "-c", command, "application-delivery",
-            str(ROOT / "scripts/lib/gitlab-admin-token.sh"), str(Path(__file__).resolve()), *sys.argv[1:]], check=False,
-            env={**os.environ, "GITLAB_BOOTSTRAP_TOKEN_NAME": "swirl-cloud-application-delivery-" + uuid.uuid4().hex}).returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--application", required=True, help="Application name from its onboarding contract")
+    parser.add_argument("--project", required=True, help="Existing GitLab namespace/project")
+    parser.add_argument("--checkout", required=True, type=Path, help="Application checkout with its published configuration")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", args.application):
+        parser.error("Application must be a lowercase Kubernetes name of at most 40 characters")
+    if not os.environ.get("GITLAB_ADMIN_TOKEN"):
+        return subprocess.run(
+            ["bash", "-c", _EPHEMERAL_TOKEN_SHELL, "application-delivery",
+             str(ROOT / "scripts/lib/gitlab-admin-token.sh"), str(Path(__file__).resolve()), *sys.argv[1:]],
+            check=False, env={**os.environ, "GITLAB_BOOTSTRAP_TOKEN_NAME": "swirl-cloud-application-delivery-" + uuid.uuid4().hex},
+        ).returncode
     spec = importlib.util.spec_from_file_location("repository_operations", ROOT / "scripts/onboard-repositories.py")
     operations = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(operations)
-    # Keep the API adapter's already-redacted operational errors concise.
     global OPERATION_ERRORS
     OPERATION_ERRORS = (operations.ReplicationError,)
     installed = operations.platform_context(required=True)
@@ -72,12 +73,13 @@ python3 "$@"
         api = operations.API(os.environ.get("GITLAB_URL", installed["GITLAB_PUBLIC_URL"]).rstrip("/") + "/api/v4",
                              {"PRIVATE-TOKEN": os.environ["GITLAB_ADMIN_TOKEN"]})
         project = api.call("GET", "projects/" + quote(args.project, safe=""))
-        context = {"APPLICATION_NAME": args.application, "GITLAB_PROJECT_ID": str(project["id"]),
+        context = {
+            "APPLICATION_NAME": args.application, "GITLAB_PROJECT_ID": str(project["id"]),
             "GITLAB_PROJECT_PATH": project["path_with_namespace"], "PUBLIC_DOMAIN": installed["PLATFORM_DOMAIN"],
             "INTERNAL_DNS_ZONE": installed["INTERNAL_DNS_ZONE"],
-            "GITLAB_REPOSITORY_URL": "http://gitlab." + installed["INTERNAL_DNS_ZONE"] + "/" + project["path_with_namespace"] + ".git"}
-        def kubectl(*arguments, **kwargs):
-            return operations.Replicator.kubectl(None, *arguments, **kwargs)
+            "GITLAB_REPOSITORY_URL": "http://gitlab." + installed["INTERNAL_DNS_ZONE"] + "/" + project["path_with_namespace"] + ".git",
+        }
+        kubectl = lambda *arguments, **kwargs: operations.Replicator.kubectl(None, *arguments, **kwargs)
         document = kubectl("get", "configmap", "deployment-environments", "-n", "infra", "--ignore-not-found", "-o", "json")
         targets = {}
         if document:

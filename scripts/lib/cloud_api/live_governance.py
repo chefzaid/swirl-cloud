@@ -889,12 +889,10 @@ def _sec_posture(ctx, self, parsed):
 
 
 def _sec_audit_pack(ctx, self, parsed):
-    k8s_client, kc_client, prom_base = ctx.k8s_client, ctx.kc_client, ctx.prom_base
-    ts_iso = utc_now_iso()
-    hard_s = ctx.k8s_summary("audit_workload_hardening")
+    k8s_client, kc_client, prom_base, ts_iso = ctx.k8s_client, ctx.kc_client, ctx.prom_base, utc_now_iso()
+    hard_s, imgs_s = ctx.k8s_summary("audit_workload_hardening"), ctx.k8s_summary("list_running_images")
     np_a = ctx.k8s_call("list_network_policies", default={"namespaceSummary": [], "policies": []})
     np_ns = np_a.get("namespaceSummary") or []
-    imgs_s = ctx.k8s_summary("list_running_images")
     bvs_a = (ctx.k8s_call("list_backups_and_snapshots", default={})).get("backupVolumes") or []
     offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
     iam_users = []
@@ -912,8 +910,7 @@ def _sec_audit_pack(ctx, self, parsed):
     tls13_cnt, https_cnt, min_cert_days = pm["tls13_cnt"], pm["https_cnt"], pm["min_cert_days"]
     comp_total = comp_pass + comp_warn + comp_fail
     evidence = {
-        "schemaVersion": "1.0",
-        "generatedAt": ts_iso,
+        "schemaVersion": "1.0", "generatedAt": ts_iso,
         "frameworks": ["ISO 27001", "SecNumCloud", "NIS2", "DORA", "SOC 2", "GDPR"],
         "pillars": {
             "complianceChecks": {"passing": comp_pass, "noEvidence": comp_warn, "failing": comp_fail, "total": comp_total, "passingPct": round((comp_pass / comp_total) * 100.0, 1) if comp_total else None},
@@ -925,13 +922,11 @@ def _sec_audit_pack(ctx, self, parsed):
             "supplyChain": {"uniqueImages": imgs_s.get("uniqueImages", 0), "digestPinned": imgs_s.get("digestPinned", 0), "sovereignRegistry": imgs_s.get("sovereignRegistry", 0)},
         },
     }
-    integrity_sha = sha256_canonical_json(evidence)
-    p = evidence["pillars"]
+    integrity_sha, p = sha256_canonical_json(evidence), evidence["pillars"]
     md_pack = "\n".join([
         "# Swirl Cloud — Live Compliance & Sovereignty Audit Evidence Package",
         f"_Generated {ts_iso} · Integrity SHA-256: `{integrity_sha}`_", "",
-        "## Scope",
-        "- Frameworks: ISO 27001, SecNumCloud, NIS2, DORA, SOC 2, GDPR",
+        "## Scope", "- Frameworks: ISO 27001, SecNumCloud, NIS2, DORA, SOC 2, GDPR",
         "- Source: Live in-cluster telemetry (Kubernetes API, Prometheus, Keycloak Admin API; zero Secret values read)", "",
         "## Live Control Pillars",
         f"1. **Automated Compliance Checks:** `{p['complianceChecks']['passing']}/{p['complianceChecks']['total']}` passing (`{p['complianceChecks']['failing']}` failing)",

@@ -153,16 +153,8 @@ def evaluate_region_capacity(
 
 
 def propose_host_order(
-    plane,
-    *,
-    region: str,
-    sku: str,
-    monthly_hardware_ceiling_eur: float,
-    current_hardware_spend_eur: float,
-    reason: str = "low regional headroom",
-    actor: str = "capacity-planner",
-    role: str = "admin",
-    now=None,
+    plane, *, region: str, sku: str, monthly_hardware_ceiling_eur: float, current_hardware_spend_eur: float,
+    reason: str = "low regional headroom", actor: str = "capacity-planner", role: str = "admin", now=None,
 ) -> dict:
     """Create a pending provider host order strictly under the monthly hardware spending ceiling."""
     ensure_capacity_order_schema(plane)
@@ -171,12 +163,9 @@ def propose_host_order(
     if region not in spec["regions"]:
         raise cp.ControlPlaneError(f"SKU {sku!r} is not available in region {region!r}")
     if (
-        isinstance(monthly_hardware_ceiling_eur, bool)
-        or isinstance(current_hardware_spend_eur, bool)
-        or not math.isfinite(float(monthly_hardware_ceiling_eur))
-        or not math.isfinite(float(current_hardware_spend_eur))
-        or float(monthly_hardware_ceiling_eur) < 0
-        or float(current_hardware_spend_eur) < 0
+        isinstance(monthly_hardware_ceiling_eur, bool) or isinstance(current_hardware_spend_eur, bool)
+        or not math.isfinite(float(monthly_hardware_ceiling_eur)) or not math.isfinite(float(current_hardware_spend_eur))
+        or float(monthly_hardware_ceiling_eur) < 0 or float(current_hardware_spend_eur) < 0
     ):
         raise cp.ControlPlaneError("Hardware ceiling and current spend must be finite non-negative numbers")
     projected = round(float(current_hardware_spend_eur) + float(spec["monthly_eur"]), 2)
@@ -185,23 +174,17 @@ def propose_host_order(
             f"Hardware order {sku} ({spec['monthly_eur']:.2f} EUR) would push spend to "
             f"{projected:.2f} EUR > ceiling {float(monthly_hardware_ceiling_eur):.2f} EUR"
         )
-
-    order_id = cp.new_id("ord")
-    ts = cp.iso(now)
+    order_id, ts = cp.new_id("ord"), cp.iso(now)
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
         plane.conn.execute(
-            """INSERT INTO capacity_orders
-               (id, region, provider, sku, arch, monthly_eur, status, requested_by,
-                approved_by, host_id, reason, created_at, decided_at)
-               VALUES (?, ?, ?, ?, ?, ?, 'pending_approval', ?, NULL, NULL, ?, ?, NULL)""",
+            "INSERT INTO capacity_orders (id, region, provider, sku, arch, monthly_eur, status, requested_by, "
+            "approved_by, host_id, reason, created_at, decided_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'pending_approval', ?, NULL, NULL, ?, ?, NULL)",
             (order_id, region, spec["provider"], sku, spec["arch"], spec["monthly_eur"], actor, reason, ts),
         )
         rec = dict(plane.conn.execute("SELECT * FROM capacity_orders WHERE id=?", (order_id,)).fetchone())
-        plane._record_audit(
-            actor, role, "capacity.order.propose", "platform", "platform", order_id,
-            None, rec, "allowed", reason, now,
-        )
+        plane._record_audit(actor, role, "capacity.order.propose", "platform", "platform", order_id, None, rec, "allowed", reason, now)
         plane.conn.execute("COMMIT")
         return rec
     except Exception:

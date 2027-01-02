@@ -132,40 +132,30 @@ def _build_snapshot_metering(plane, snap: list) -> dict:
 
 
 def _finops_create_invoice(ctx, self, parsed, principal):
-    plane = ctx.plane
-    actor, role = principal["actor"], principal["role"]
+    plane, actor, role = ctx.plane, principal["actor"], principal["role"]
     ctx.make_require_live_admin(principal)()
     _ensure_live_finops_schema(plane)
-    body = self._read_json()
-    now_dt = datetime.now(timezone.utc)
+    body, now_dt = self._read_json(), datetime.now(timezone.utc)
     period = str(body.get("billing_period") or now_dt.strftime("%Y-%m")).strip()
     if len(period) != 7 or period[4] != "-" or not (period[:4].isdigit() and period[5:].isdigit()):
         raise ValueError("billing_period must be formatted as YYYY-MM")
-    metering = _collect_live_metering(ctx)
-    source = "live-prometheus"
+    metering, source = _collect_live_metering(ctx), "live-prometheus"
     if not metering.get("available"):
         snap = body.get("namespaces")
         if not isinstance(snap, list) or not snap:
             raise ValueError(f"Live Prometheus metering unavailable ({metering.get('reason')}); cannot seal empty invoice")
-        source = "snapshot"
-        metering = _build_snapshot_metering(plane, snap)
+        source, metering = "snapshot", _build_snapshot_metering(plane, snap)
     unit_rates, totals, ns_rows = metering["unitRatesEur"], metering["totals"], metering["namespaces"]
-    total_eur = float(totals.get("estimatedMonthlyEur") or 0.0)
-    invoice_currency = cloud_rate_card.currency(plane.conn)
+    total_eur, invoice_currency = float(totals.get("estimatedMonthlyEur") or 0.0), cloud_rate_card.currency(plane.conn)
     seal_payload = json.dumps(
         {"billing_period": period, "currency": invoice_currency, "source": source, "unit_rates_eur": unit_rates, "totals": totals, "namespaces": ns_rows},
         sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")
     digest = hashlib.sha256(seal_payload).hexdigest()
-    invoice_id = f"INV-{period.replace('-', '')}-{digest[:8].upper()}"
-    created_at = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    invoice_id, created_at = f"INV-{period.replace('-', '')}-{digest[:8].upper()}", now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     plane.conn.execute(
-        """
-        INSERT OR REPLACE INTO live_metered_invoices
-        (invoice_id, billing_period, currency, total_eur, unit_rates_json,
-         totals_json, namespaces_json, sha256, source, created_by, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
+        "INSERT OR REPLACE INTO live_metered_invoices (invoice_id, billing_period, currency, total_eur, unit_rates_json, "
+        "totals_json, namespaces_json, sha256, source, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (invoice_id, period, invoice_currency, total_eur, json.dumps(unit_rates, sort_keys=True), json.dumps(totals, sort_keys=True), json.dumps(ns_rows, sort_keys=True), digest, source, actor, created_at),
     )
     plane._record_audit(

@@ -148,57 +148,32 @@ def _compile_edge_middlewares(
 
 
 def compile_edge_rules(
-    *,
-    app_name: str,
-    namespace: str,
-    env: str = "prod",
-    ip_allowlist: list[str] | None = None,
-    rate_limit: dict | None = None,
-    max_body_bytes: int | None = None,
-    cors: dict | None = None,
-    staff_gate: bool | None = None,
-    allow_public_preview: bool = False,
-    sticky_sessions: bool = False,
-    grpc_backend: bool = False,
+    *, app_name: str, namespace: str, env: str = "prod", ip_allowlist: list[str] | None = None,
+    rate_limit: dict | None = None, max_body_bytes: int | None = None, cors: dict | None = None,
+    staff_gate: bool | None = None, allow_public_preview: bool = False,
+    sticky_sessions: bool = False, grpc_backend: bool = False,
 ) -> dict:
     """Compile validated edge rules into Traefik Middleware manifests and route options."""
-    app_name = _slug(app_name, "app_name")
-    namespace = _slug(namespace, "namespace")
+    app_name, namespace, env_norm = _slug(app_name, "app_name"), _slug(namespace, "namespace"), str(env).strip().lower()
     if namespace in RESERVED_NAMESPACES:
         raise EdgeRulesError(f"Edge rules cannot target reserved platform namespace {namespace!r}")
-    env_norm = str(env).strip().lower()
-
     if not isinstance(allow_public_preview, bool):
         raise EdgeRulesError("allow_public_preview must be a boolean")
     if staff_gate is not None and not isinstance(staff_gate, bool):
         raise EdgeRulesError("staff_gate must be a boolean or null")
     if not isinstance(sticky_sessions, bool) or not isinstance(grpc_backend, bool):
         raise EdgeRulesError("sticky_sessions and grpc_backend must be booleans")
-
-    # Previews default to staff-only unless explicitly opted out
     effective_staff_gate = (bool(staff_gate), not allow_public_preview)[env_norm == "preview" and staff_gate is None]
-    labels = {
-        "app.kubernetes.io/name": app_name,
-        "app.kubernetes.io/managed-by": "swirl-cloud",
-        "swirl-cloud.io/env": env_norm,
-    }
+    labels = {"app.kubernetes.io/name": app_name, "app.kubernetes.io/managed-by": "swirl-cloud", "swirl-cloud.io/env": env_norm}
     manifests, middleware_refs = _compile_edge_middlewares(
-        app_name=app_name,
-        namespace=namespace,
-        labels=labels,
-        effective_staff_gate=effective_staff_gate,
-        ip_allowlist=ip_allowlist,
-        rate_limit=rate_limit,
-        max_body_bytes=max_body_bytes,
-        cors=cors,
+        app_name=app_name, namespace=namespace, labels=labels, effective_staff_gate=effective_staff_gate,
+        ip_allowlist=ip_allowlist, rate_limit=rate_limit, max_body_bytes=max_body_bytes, cors=cors,
     )
     service_options = {
         "scheme": ("http", "h2c")[grpc_backend],
         "sticky": (None, {"cookie": {"httpOnly": True, "secure": True, "sameSite": "lax"}})[sticky_sessions],
     }
     return {
-        "staff_gate_enabled": effective_staff_gate,
-        "middleware_refs": middleware_refs,
-        "service_options": service_options,
-        "manifests": manifests,
+        "staff_gate_enabled": effective_staff_gate, "middleware_refs": middleware_refs,
+        "service_options": service_options, "manifests": manifests,
     }

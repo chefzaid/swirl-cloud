@@ -58,55 +58,27 @@ def plan_deployment_waves(services: list[dict]) -> dict:
     if not services:
         raise DeploymentOrderError("At least one service is required")
     by_name = _index_and_validate_services(services)
-
-    # Compute waves respecting both stage order and intra-stage DAG dependencies
     waves: list[dict] = []
     completed: set[str] = set()
     wave_number = 0
-
     for stage in STAGES:
         pending = {name for name, s in by_name.items() if s["stage"] == stage}
         while pending:
-            ready = sorted(
-                name for name in pending
-                if all(dep in completed for dep in by_name[name]["depends_on"])
-            )
+            ready = sorted(name for name in pending if all(dep in completed for dep in by_name[name]["depends_on"]))
             if not ready:
-                raise DeploymentOrderError(
-                    f"Dependency cycle detected in stage {stage!r} among {sorted(pending)}"
-                )
-            waves.append(
-                {
-                    "wave": wave_number,
-                    "stage": stage,
-                    "argocd_sync_wave": str(wave_number),
-                    "services": ready,
-                    "wait_for_healthy": True,
-                }
-            )
+                raise DeploymentOrderError(f"Dependency cycle detected in stage {stage!r} among {sorted(pending)}")
+            waves.append({
+                "wave": wave_number, "stage": stage, "argocd_sync_wave": str(wave_number),
+                "services": ready, "wait_for_healthy": True,
+            })
             completed.update(ready)
             pending.difference_update(ready)
             wave_number += 1
-
-    stop_waves = [
-        {
-            "wave": idx,
-            "stage": w["stage"],
-            "services": list(reversed(w["services"])),
-        }
-        for idx, w in enumerate(reversed(waves))
-    ]
-    sync_wave_annotations = {
-        svc: w["argocd_sync_wave"]
-        for w in waves
-        for svc in w["services"]
-    }
-
+    stop_waves = [{"wave": idx, "stage": w["stage"], "services": list(reversed(w["services"]))} for idx, w in enumerate(reversed(waves))]
+    sync_wave_annotations = {svc: w["argocd_sync_wave"] for w in waves for svc in w["services"]}
     return {
-        "total_services": len(by_name),
-        "start_waves": waves,
-        "stop_waves": stop_waves,
-        "argocd_sync_waves": sync_wave_annotations,
+        "total_services": len(by_name), "start_waves": waves,
+        "stop_waves": stop_waves, "argocd_sync_waves": sync_wave_annotations,
     }
 
 

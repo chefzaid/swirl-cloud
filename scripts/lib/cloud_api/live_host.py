@@ -89,59 +89,35 @@ def _collect_host_systemd_units(ctx, now_ts: float) -> list[dict]:
 
 
 def _prom_host_maintenance(ctx, parsed):
-    now_ts = time.time()
-    _one_f = ctx.prom_scalar
+    now_ts, _one_f = time.time(), ctx.prom_scalar
     units = _collect_host_systemd_units(ctx, now_ts)
-
     aide_counts = ctx.prom_label_map("swirl_cloud_aide_entries", 'change', as_int=True)
     aide_ts = _one_f("swirl_cloud_aide_report_timestamp_seconds")
-
-    seal_ts = _one_f("swirl_cloud_audit_seal_last_success_timestamp_seconds")
-    seal_docs = _one_f("swirl_cloud_audit_seal_day_documents")
-    ev_ts = _one_f("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
+    seal_ts, seal_docs = _one_f("swirl_cloud_audit_seal_last_success_timestamp_seconds"), _one_f("swirl_cloud_audit_seal_day_documents")
+    ev_ts, rc_dur = _one_f("swirl_cloud_evidence_pack_last_success_timestamp_seconds"), _one_f("swirl_cloud_restore_check_duration_seconds")
     rc_rows = ctx.query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
     rc_ts = prom_val(rc_rows[0]) if rc_rows else None
     rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
-    rc_dur = _one_f("swirl_cloud_restore_check_duration_seconds")
-
     mail_up = _one_f("swirl_cloud_mail_relay_up")
-    mail_q = _one_f("swirl_cloud_mail_relay_queue_messages")
-    mail_snd = _one_f("swirl_cloud_mail_relay_configured_senders")
-
-    mail_q_int = opt_int(mail_q) or 0
-    mail_snd_int = opt_int(mail_snd) or 0
+    mail_q_int = opt_int(_one_f("swirl_cloud_mail_relay_queue_messages")) or 0
+    mail_snd_int = opt_int(_one_f("swirl_cloud_mail_relay_configured_senders")) or 0
     failed_units = sum(1 for u in units if not u["healthy"])
     return {
         "summary": {
-            "systemdUnitsTotal": len(units),
-            "systemdUnitsHealthy": len(units) - failed_units,
-            "systemdUnitsFailed": failed_units,
-            "aideChangedTotal": sum(aide_counts.values()),
-            "mailRelayUp": bool(mail_up is not None and mail_up >= 1.0),
-            "mailQueueMessages": mail_q_int,
+            "systemdUnitsTotal": len(units), "systemdUnitsHealthy": len(units) - failed_units,
+            "systemdUnitsFailed": failed_units, "aideChangedTotal": sum(aide_counts.values()),
+            "mailRelayUp": bool(mail_up is not None and mail_up >= 1.0), "mailQueueMessages": mail_q_int,
         },
         "systemdUnits": units,
-        "integrity": {
-            "aideReportAt": _fmt_epoch_iso(aide_ts),
-            "aideAgeHours": _fmt_age_hours(now_ts, aide_ts),
-            "aideEntries": aide_counts,
-        },
+        "integrity": {"aideReportAt": _fmt_epoch_iso(aide_ts), "aideAgeHours": _fmt_age_hours(now_ts, aide_ts), "aideEntries": aide_counts},
         "backups": {
-            "auditSealLastSuccessAt": _fmt_epoch_iso(seal_ts),
-            "auditSealAgeHours": _fmt_age_hours(now_ts, seal_ts),
-            "auditSealDayDocuments": opt_int(seal_docs),
-            "evidencePackLastSuccessAt": _fmt_epoch_iso(ev_ts),
-            "evidencePackAgeDays": _fmt_age_days(now_ts, ev_ts),
-            "restoreDrillLastSuccessAt": _fmt_epoch_iso(rc_ts),
-            "restoreDrillAgeDays": _fmt_age_days(now_ts, rc_ts),
-            "restoreDrillDatabase": rc_db,
+            "auditSealLastSuccessAt": _fmt_epoch_iso(seal_ts), "auditSealAgeHours": _fmt_age_hours(now_ts, seal_ts),
+            "auditSealDayDocuments": opt_int(seal_docs), "evidencePackLastSuccessAt": _fmt_epoch_iso(ev_ts),
+            "evidencePackAgeDays": _fmt_age_days(now_ts, ev_ts), "restoreDrillLastSuccessAt": _fmt_epoch_iso(rc_ts),
+            "restoreDrillAgeDays": _fmt_age_days(now_ts, rc_ts), "restoreDrillDatabase": rc_db,
             "restoreDrillDurationSeconds": opt_round(rc_dur, 1),
         },
-        "mailRelay": {
-            "up": bool(mail_up is not None and mail_up >= 1.0),
-            "queueMessages": mail_q_int,
-            "configuredSenders": mail_snd_int,
-        },
+        "mailRelay": {"up": bool(mail_up is not None and mail_up >= 1.0), "queueMessages": mail_q_int, "configuredSenders": mail_snd_int},
     }
 
 
