@@ -50,14 +50,7 @@ def _group_valid_login_events(events: list[dict[str, Any]]) -> dict[str, list[di
     return by_user
 
 
-def detect_impossible_travel(
-    events: list[dict[str, Any]],
-    *,
-    max_plausible_kmh: float = 900.0,
-    min_distance_km: float = 150.0,
-    vpn_egress_ips: set[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Scan login events per user and return `ImpossibleTravelDetected` findings."""
+def _validate_travel_thresholds(max_plausible_kmh: float, min_distance_km: float) -> None:
     if (
         isinstance(max_plausible_kmh, bool)
         or not math.isfinite(float(max_plausible_kmh))
@@ -70,6 +63,17 @@ def detect_impossible_travel(
         or float(min_distance_km) < 0
     ):
         raise ValueError(f"min_distance_km must be a non-negative finite number, got {min_distance_km!r}")
+
+
+def detect_impossible_travel(
+    events: list[dict[str, Any]],
+    *,
+    max_plausible_kmh: float = 900.0,
+    min_distance_km: float = 150.0,
+    vpn_egress_ips: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Scan login events per user and return `ImpossibleTravelDetected` findings."""
+    _validate_travel_thresholds(max_plausible_kmh, min_distance_km)
     vpn_ips = {str(ip).strip() for ip in (vpn_egress_ips or set()) if str(ip).strip()}
     by_user = _group_valid_login_events(events)
 

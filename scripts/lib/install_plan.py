@@ -93,11 +93,16 @@ def k3s_row(values, k3s, version, pinned):
             "reinstall" if values.get("INSTALL_K3S", "").lower() in ("true", "yes", "1", "y") else "keep")
 
 
+def _missing_release_row(name, want, reachable):
+    if reachable:
+        return (name, MISSING, "not installed", "install" if want else "skip")
+    return (name, SKIPPED, "cluster not reachable", "install" if want else "skip")
+
+
 def release_row(contract, name, pin, current, want, reachable):
     """A Helm release against its pinned chart version."""
     if not current:
-        return (name, MISSING if reachable else SKIPPED, "not installed" if reachable else "cluster not reachable",
-                "install" if want else "skip")
+        return _missing_release_row(name, want, reachable)
     chart_version = current["chart"].rsplit("-", 1)[-1]
     if current.get("status") != "deployed":
         state, detail = FAILED, f"Helm release {current.get('status')}"
@@ -183,6 +188,23 @@ def _last_run_row(state_dir):
             "resume by rerunning (stages are idempotent)" if record.get("code") else "-")
 
 
+def _helm_release_rows(contract, values, releases, reachable):
+    rows = []
+    for name, component, pin, release, _namespace in (
+            ("Longhorn storage", "INSTALL_LONGHORN", "DEFAULT_LONGHORN_CHART_VERSION", "longhorn", "longhorn-system"),
+            ("Traefik ingress", "INSTALL_INGRESS", "DEFAULT_TRAEFIK_CHART_VERSION", "traefik", "infra"),
+            ("Vault", "INSTALL_VAULT_STACK", "DEFAULT_VAULT_CHART_VERSION", "vault", "infra"),
+            ("External Secrets", "INSTALL_VAULT_STACK", "DEFAULT_EXTERNAL_SECRETS_CHART_VERSION", "external-secrets", "infra"),
+            ("Argo CD", "INSTALL_ARGOCD", "DEFAULT_ARGOCD_CHART_VERSION", "argocd", "infra")):
+        rows.append(release_row(contract, name, pin, releases.get(release), selected(values, component), reachable))
+    # cert-manager issues the certificates of TLS_SOURCE=acme (ADR 0042).
+    acme = tls_source(values) == "acme"
+    if acme or releases.get("cert-manager"):
+        rows.append(release_row(contract, "cert-manager (ACME certificates)", "DEFAULT_CERT_MANAGER_CHART_VERSION",
+                                releases.get("cert-manager"), acme and selected(values, "INSTALL_INGRESS"), reachable))
+    return rows
+
+
 def plan(root, values, state_dir):
     contract = platform_contract(root)
     rows = []
@@ -199,18 +221,7 @@ def plan(root, values, state_dir):
         rows.append(nodes)
     rows.insert(1, k3s_row(values, k3s, version, pinned))
 
-    for name, component, pin, release, namespace in (
-            ("Longhorn storage", "INSTALL_LONGHORN", "DEFAULT_LONGHORN_CHART_VERSION", "longhorn", "longhorn-system"),
-            ("Traefik ingress", "INSTALL_INGRESS", "DEFAULT_TRAEFIK_CHART_VERSION", "traefik", "infra"),
-            ("Vault", "INSTALL_VAULT_STACK", "DEFAULT_VAULT_CHART_VERSION", "vault", "infra"),
-            ("External Secrets", "INSTALL_VAULT_STACK", "DEFAULT_EXTERNAL_SECRETS_CHART_VERSION", "external-secrets", "infra"),
-            ("Argo CD", "INSTALL_ARGOCD", "DEFAULT_ARGOCD_CHART_VERSION", "argocd", "infra")):
-        rows.append(release_row(contract, name, pin, releases.get(release), selected(values, component), reachable))
-    # cert-manager issues the certificates of TLS_SOURCE=acme (ADR 0042).
-    acme = tls_source(values) == "acme"
-    if acme or releases.get("cert-manager"):
-        rows.append(release_row(contract, "cert-manager (ACME certificates)", "DEFAULT_CERT_MANAGER_CHART_VERSION",
-                                releases.get("cert-manager"), acme and selected(values, "INSTALL_INGRESS"), reachable))
+    rows.extend(_helm_release_rows(contract, values, releases, reachable))
 
     for name, component, apps, namespace in (
             ("Data stores", "DEPLOY_DATA_STORES", contract.get("DATASTORE_WAIT_APPS", ""), "infra"),

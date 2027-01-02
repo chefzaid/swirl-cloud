@@ -94,6 +94,14 @@ def set_telemetry_enabled(
     return cur
 
 
+def _check_telemetry_string(value: str, path: str) -> None:
+    for label, pat in FORBIDDEN_VALUE_PATTERNS:
+        if pat.search(value):
+            raise TelemetryPolicyError(
+                f"Privacy violation ({label}) detected in telemetry field {path!r}"
+            )
+
+
 def _scan_telemetry_privacy(obj, path: str = "") -> None:
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -102,11 +110,7 @@ def _scan_telemetry_privacy(obj, path: str = "") -> None:
         for idx, v in enumerate(obj):
             _scan_telemetry_privacy(v, f"{path}[{idx}]")
     elif isinstance(obj, str):
-        for label, pat in FORBIDDEN_VALUE_PATTERNS:
-            if pat.search(obj):
-                raise TelemetryPolicyError(
-                    f"Privacy violation ({label}) detected in telemetry field {path!r}"
-                )
+        _check_telemetry_string(obj, path)
 
 
 def validate_telemetry_payload(payload: dict) -> dict:

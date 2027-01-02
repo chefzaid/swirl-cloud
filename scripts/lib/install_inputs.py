@@ -427,16 +427,16 @@ def applies(item, values):
 
 def check_value(item, value):
     if item.kind == "bool":
-        return None if value.lower() in TRUE + FALSE else "must be true or false"
-    if item.kind == "int":
-        return None if WHOLE_NUMBER.fullmatch(value) else "must be a whole number"
+        return "must be true or false" if value.lower() not in TRUE + FALSE else None
+    if item.kind == "int" and not WHOLE_NUMBER.fullmatch(value):
+        return "must be a whole number"
     if item.kind == "choice" and value not in item.choices:
         return "must be one of: " + ", ".join(item.choices)
     if item.kind == "emails" and not all(EMAIL.fullmatch(part) for part in value.split()):
         return "must be space-separated email addresses"
     if item.kind == "list" and any(not part or any(c.isspace() for c in part) for part in value.split(",")):
         return "must be a comma-separated list without spaces or empty entries"
-    if item.pattern is not None and not item.pattern.fullmatch(value):
+    if item.kind != "int" and item.pattern is not None and not item.pattern.fullmatch(value):
         return "has an invalid format"
     return None
 
@@ -481,6 +481,20 @@ def address_problems(values):
     return problems
 
 
+def _relationship_problems(values):
+    problems = []
+    for left, right in (("K3S_CONTROL_PLANE_HOSTS", "K3S_CONTROL_PLANE_IPS"), ("K3S_WORKER_HOSTS", "K3S_WORKER_IPS")):
+        if values.get(left) and values.get(right):
+            problems.append(f"{left}/{right}: use only one")
+    if values.get("TLS_SOURCE") == "cloudflare" and not cloudflare(values):
+        problems.append("TLS_SOURCE: cloudflare needs CONFIGURE_CLOUDFLARE=true")
+    if values.get("TLS_SOURCE") in ("acme", "self-signed") and cloudflare(values):
+        problems.append("TLS_SOURCE: with Cloudflare the certificate comes from its Origin CA (cloudflare)")
+    if values.get("INTERNAL_DNS_ZONE") and values.get("INTERNAL_DNS_ZONE") == values.get("PLATFORM_DOMAIN"):
+        problems.append("INTERNAL_DNS_ZONE: must differ from PLATFORM_DOMAIN")
+    return problems
+
+
 def validate(values):
     """Return every problem in a parsed value mapping; an empty list means valid."""
     referenced = {item.name for reference, item in SECRET_FILES.items() if values.get(reference)}
@@ -496,15 +510,7 @@ def validate(values):
     problems.extend(count_problems(values, counts))
     problems.extend(address_problems(values))
     problems.extend(api_vip_problems(values))
-    for left, right in (("K3S_CONTROL_PLANE_HOSTS", "K3S_CONTROL_PLANE_IPS"), ("K3S_WORKER_HOSTS", "K3S_WORKER_IPS")):
-        if values.get(left) and values.get(right):
-            problems.append(f"{left}/{right}: use only one")
-    if values.get("TLS_SOURCE") == "cloudflare" and not cloudflare(values):
-        problems.append("TLS_SOURCE: cloudflare needs CONFIGURE_CLOUDFLARE=true")
-    if values.get("TLS_SOURCE") in ("acme", "self-signed") and cloudflare(values):
-        problems.append("TLS_SOURCE: with Cloudflare the certificate comes from its Origin CA (cloudflare)")
-    if values.get("INTERNAL_DNS_ZONE") and values.get("INTERNAL_DNS_ZONE") == values.get("PLATFORM_DOMAIN"):
-        problems.append("INTERNAL_DNS_ZONE: must differ from PLATFORM_DOMAIN")
+    problems.extend(_relationship_problems(values))
     problems.extend(backup_problems(values))
     problems.extend(storage_problems(values, counts))
     return problems
@@ -624,6 +630,17 @@ def merge_secrets(values, text):
     return merged, problems
 
 
+def _file_permission_problems(path, info):
+    problems = []
+    if not stat.S_ISREG(info.st_mode):
+        problems.append(f"{path}: must be a regular file")
+    if info.st_mode & 0o077:
+        problems.append(f"{path}: must not be accessible by group or others (chmod 600)")
+    if info.st_uid not in (os.getuid(), 0):
+        problems.append(f"{path}: must be owned by the installing user")
+    return problems
+
+
 def read(path, *, check_permissions=True, secrets_text=None):
     """Read and validate a file; raise InputError listing every problem."""
     path = Path(path)
@@ -632,14 +649,7 @@ def read(path, *, check_permissions=True, secrets_text=None):
         text = path.read_text()
     except (OSError, UnicodeError):
         raise InputError([f"{path}: cannot be read"]) from None
-    problems = []
-    if check_permissions:
-        if not stat.S_ISREG(info.st_mode):
-            problems.append(f"{path}: must be a regular file")
-        if info.st_mode & 0o077:
-            problems.append(f"{path}: must not be accessible by group or others (chmod 600)")
-        if info.st_uid not in (os.getuid(), 0):
-            problems.append(f"{path}: must be owned by the installing user")
+    problems = _file_permission_problems(path, info) if check_permissions else []
     if any(ord(c) < 32 and c not in "\n\t\r" for c in text):
         problems.append(f"{path}: contains control characters")
     values, parse_problems = parse(text)

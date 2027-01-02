@@ -38,6 +38,19 @@ def _logout_grafana(base, cookie, opener):
         print(f"[WARN] Grafana sign-out failed ({error}); the session expires on its own.", file=sys.stderr)
 
 
+def _grafana_get(base, cookie, opener, path):
+    request = urllib.request.Request(base + path, headers={"Cookie": cookie, "Accept": "application/json"})
+    try:
+        with opener.open(request, timeout=30) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise RuntimeError(f"Grafana response for {path} exceeded {MAX_RESPONSE_BYTES} byte safety limit")
+            return response.status, json.loads(raw or b"null")
+    except urllib.error.HTTPError as error:
+        with error:
+            return error.code, None
+
+
 @contextmanager
 def session(base, password, user="admin", opener=OPENER):
     """A get(path) -> (status, JSON or None) signed in to Grafana at base for the block."""
@@ -54,19 +67,7 @@ def session(base, password, user="admin", opener=OPENER):
     if not cookie:
         raise RuntimeError("Grafana's sign-in returned no session")
 
-    def get(path):
-        request = urllib.request.Request(base + path, headers={"Cookie": cookie, "Accept": "application/json"})
-        try:
-            with opener.open(request, timeout=30) as response:
-                raw = response.read(MAX_RESPONSE_BYTES + 1)
-                if len(raw) > MAX_RESPONSE_BYTES:
-                    raise RuntimeError(f"Grafana response for {path} exceeded {MAX_RESPONSE_BYTES} byte safety limit")
-                return response.status, json.loads(raw or b"null")
-        except urllib.error.HTTPError as error:
-            with error:
-                return error.code, None
-
     try:
-        yield get
+        yield lambda path: _grafana_get(base, cookie, opener, path)
     finally:
         _logout_grafana(base, cookie, opener)

@@ -360,19 +360,8 @@ class LiveGitLabClient:
             target_branch=target_branch,
         )
 
-    def open_observability_mr(
-        self,
-        *,
-        kind: str,
-        name: str,
-        yaml_content: str,
-        actor: str = "admin",
-        target_branch: str = "main",
-    ) -> dict[str, Any]:
-        """Open a GitOps Merge Request on the platform repo for an alert-rule or log-drain YAML."""
-        if not self.gitops_project:
-            raise LiveGitLabError("GITLAB_GITOPS_PROJECT is not configured", status_code=503)
-        target_branch = _validate_git_ref(target_branch, "target branch")
+    @staticmethod
+    def _validate_observability_mr_inputs(kind: str, name: str, yaml_content: str) -> tuple[str, str, str, str]:
         k = (kind or "").strip().lower()
         if k not in ("alert-rule", "log-drain"):
             raise LiveGitLabError("kind must be 'alert-rule' or 'log-drain'", status_code=400)
@@ -389,6 +378,22 @@ class LiveGitLabClient:
             if k == "alert-rule"
             else f"k8s/files/log-drains/{slug}.yaml"
         )
+        return k, slug, content, file_path
+
+    def open_observability_mr(
+        self,
+        *,
+        kind: str,
+        name: str,
+        yaml_content: str,
+        actor: str = "admin",
+        target_branch: str = "main",
+    ) -> dict[str, Any]:
+        """Open a GitOps Merge Request on the platform repo for an alert-rule or log-drain YAML."""
+        if not self.gitops_project:
+            raise LiveGitLabError("GITLAB_GITOPS_PROJECT is not configured", status_code=503)
+        target_branch = _validate_git_ref(target_branch, "target branch")
+        k, slug, content, file_path = self._validate_observability_mr_inputs(kind, name, yaml_content)
         proj_enc = quote(self.gitops_project, safe="")
         try:
             self._api("GET", f"/projects/{proj_enc}/repository/files/{quote(file_path, safe='')}?ref={quote(target_branch, safe='')}")
@@ -424,6 +429,32 @@ class LiveGitLabClient:
                 fallback_match = m
         return fallback_match
 
+    def _remove_group_member(self, uid: int, username: str, level: Any) -> dict[str, Any]:
+        try:
+            self._api("DELETE", f"/groups/{quote(self.group_path, safe='')}/members/{uid}")
+            return {
+                "available": True,
+                "group": self.group_path,
+                "found": True,
+                "userId": uid,
+                "username": username,
+                "accessLevel": level,
+                "removed": True,
+                "status": "removed",
+            }
+        except LiveGitLabError as exc:
+            return {
+                "available": True,
+                "group": self.group_path,
+                "found": True,
+                "userId": uid,
+                "username": username,
+                "accessLevel": level,
+                "removed": False,
+                "status": "insufficient_token_scope" if exc.status_code == 403 else "removal_failed",
+                "note": "Keycloak OIDC sign-in is disabled and active SSO sessions terminated; Developer-scoped Console token cannot remove direct GitLab members" if exc.status_code == 403 else str(exc),
+            }
+
     def offboard_user_by_email(self, email: str) -> dict[str, Any]:
         """Audit and revoke direct GitLab group membership for a JML leaver (graceful on Developer scope)."""
         if not self.available:
@@ -452,32 +483,7 @@ class LiveGitLabClient:
         uid = matched.get("id")
         if isinstance(uid, bool) or not isinstance(uid, int) or uid <= 0:
             return {"available": True, "group": self.group_path, "found": False, "removed": False, "status": "invalid_member_id"}
-        username = matched.get("username", "")
-        level = matched.get("access_level")
-        try:
-            self._api("DELETE", f"/groups/{quote(self.group_path, safe='')}/members/{uid}")
-            return {
-                "available": True,
-                "group": self.group_path,
-                "found": True,
-                "userId": uid,
-                "username": username,
-                "accessLevel": level,
-                "removed": True,
-                "status": "removed",
-            }
-        except LiveGitLabError as exc:
-            return {
-                "available": True,
-                "group": self.group_path,
-                "found": True,
-                "userId": uid,
-                "username": username,
-                "accessLevel": level,
-                "removed": False,
-                "status": "insufficient_token_scope" if exc.status_code == 403 else "removal_failed",
-                "note": "Keycloak OIDC sign-in is disabled and active SSO sessions terminated; Developer-scoped Console token cannot remove direct GitLab members" if exc.status_code == 403 else str(exc),
-            }
+        return self._remove_group_member(uid, matched.get("username", ""), matched.get("access_level"))
 
     def list_pipelines(self, *, per_project: int = 4) -> dict[str, Any]:
         if not self.available:
@@ -579,28 +585,29 @@ class LiveGitLabClient:
         ]
         return {"available": True, "projectId": pid, "pipelineId": plid, "count": len(jobs), "jobs": jobs}
 
+    def _fetch_job_trace_raw(self, path: str, headers: dict[str, str]) -> str:
+        if self._transport is not None:
+            status, text = self._transport("GET", path, None, headers)
+            if status >= 400:
+                raise LiveGitLabError(f"GitLab API GET {path} failed ({status}): {text[:240]}", status_code=status)
+            return text
+        req = Request(f"{self.base_url}/api/v4{path}", headers=headers, method="GET")
+        try:
+            with urlopen(req, timeout=self._timeout) as resp:
+                return resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
+        except HTTPError as exc:
+            with exc:
+                raise LiveGitLabError(f"GitLab API {exc.code}: failed to fetch job trace", status_code=exc.code) from exc
+        except URLError as exc:
+            raise LiveGitLabError(f"GitLab API unreachable: {exc.reason}", status_code=503) from exc
+
     def get_job_trace(self, project_id: int, job_id: int, *, tail_chars: int = 48_000) -> dict[str, Any]:
         pid = _require_pos_int(project_id, "project_id")
         jid = _require_pos_int(job_id, "job_id")
         if not self.available:
             raise LiveGitLabError("GitLab API credentials are not configured", status_code=503)
         headers = {"PRIVATE-TOKEN": self._token, "Accept": "text/plain"}
-        path = f"/projects/{pid}/jobs/{jid}/trace"
-        if self._transport is not None:
-            status, text = self._transport("GET", path, None, headers)
-            if status >= 400:
-                raise LiveGitLabError(f"GitLab API GET {path} failed ({status}): {text[:240]}", status_code=status)
-            raw = text
-        else:
-            req = Request(f"{self.base_url}/api/v4{path}", headers=headers, method="GET")
-            try:
-                with urlopen(req, timeout=self._timeout) as resp:
-                    raw = resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
-            except HTTPError as exc:
-                with exc:
-                    raise LiveGitLabError(f"GitLab API {exc.code}: failed to fetch job trace", status_code=exc.code) from exc
-            except URLError as exc:
-                raise LiveGitLabError(f"GitLab API unreachable: {exc.reason}", status_code=503) from exc
+        raw = self._fetch_job_trace_raw(f"/projects/{pid}/jobs/{jid}/trace", headers)
         clean = ANSI_RE.sub("", raw or "").replace("\r", "")
         if isinstance(tail_chars, bool):
             raise LiveGitLabError("tail_chars must be an integer", status_code=400)
@@ -706,6 +713,17 @@ class LiveGitLabClient:
             "projects": out,
         }
 
+    @staticmethod
+    def _branch_is_stale(branch: dict[str, Any], now_dt: dt.datetime, stale_days: int) -> bool:
+        c_date = str((branch.get("commit") or {}).get("committed_date") or "")
+        if not c_date:
+            return False
+        try:
+            age_d = (now_dt - dt.datetime.fromisoformat(c_date.replace("Z", "+00:00"))).total_seconds() / 86400.0
+            return age_d >= float(stale_days)
+        except ValueError:
+            return False
+
     def _inspect_project_branches(
         self, pid: Any, def_branch: str, now_dt: dt.datetime, stale_days: int
     ) -> tuple[int, int, int, bool, list[str]]:
@@ -722,16 +740,10 @@ class LiveGitLabClient:
                     continue
                 if b.get("merged"):
                     merged_cnt += 1
-                c_date = str((b.get("commit") or {}).get("committed_date") or "")
-                if c_date:
-                    try:
-                        age_d = (now_dt - dt.datetime.fromisoformat(c_date.replace("Z", "+00:00"))).total_seconds() / 86400.0
-                        if age_d >= float(stale_days):
-                            stale_cnt += 1
-                            if len(stale_names) < 5:
-                                stale_names.append(bname)
-                    except ValueError:
-                        pass
+                if self._branch_is_stale(b, now_dt, stale_days):
+                    stale_cnt += 1
+                    if len(stale_names) < 5:
+                        stale_names.append(bname)
         except LiveGitLabError:
             pass
         return br_total, stale_cnt, merged_cnt, def_protected, stale_names
