@@ -110,6 +110,8 @@ hist = m.cloud_billing.load_and_validate_price_history(
     catalog_path={str(app_dir / 'cloud-sizes.json')!r},
 )
 assert hist['schemaVersion'] == 1
+import auditor_room
+assert 'docs-libs.pkg.xz/' in auditor_room.__file__, auditor_room.__file__
 """
             p2 = subprocess.run([sys.executable, "-c", api_code], capture_output=True, text=True, check=False)
             self.assertEqual(p2.returncode, 0, msg=p2.stderr + p2.stdout)

@@ -407,7 +407,7 @@ def _pkg_xz_loader_module(xz_name: str, extra_xz_names: tuple[str, ...] = ("docs
         "    zf = zipfile.ZipFile(io.BytesIO(raw))\n"
         "    for nm in zf.namelist():\n"
         "        _ARC_TO_ZF.setdefault(nm, zf)\n"
-        "        _ARC_TO_BASE.setdefault(nm, path.parent)\n"
+        "        _ARC_TO_BASE.setdefault(nm, path)\n"
         "    return zf\n\n"
         "class _MemZipLoader(importlib.abc.Loader):\n"
         "    def __init__(self, arc, is_pkg):\n"
