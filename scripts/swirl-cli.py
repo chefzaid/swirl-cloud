@@ -39,6 +39,8 @@ import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
 import cloud_validation as cv  # noqa: E402
 import cozystack_driver  # noqa: E402
+import eu_baremetal  # noqa: E402
+import eu_baremetal_catalog as bm_cat  # noqa: E402
 
 KIND_MAP = {
     "vm": "vm",
@@ -690,6 +692,43 @@ def _add_live_parsers(sub):
     _add_live_ops_parsers(live_sub, _ns_arg)
 
 
+def _add_baremetal_parsers(sub):
+    bm_p = sub.add_parser("baremetal", help="Sovereign European bare-metal dedicated server provisioning (§68)")
+    bm_sub = bm_p.add_subparsers(dest="action", required=True)
+    bm_sub.add_parser("providers", help="List all 8 EU dedicated providers, Vault paths & spend guardrails")
+    off = bm_sub.add_parser("offerings", help="Metal Radar: filter & rank EU bare-metal offerings")
+    off.add_argument("--provider")
+    off.add_argument("--country")
+    off.add_argument("--min-cores", type=int, default=0)
+    off.add_argument("--min-ram-gib", type=int, default=0)
+    off.add_argument("--max-monthly-eur", type=float)
+    off.add_argument("--gpu", action="store_true")
+    off.add_argument("--auction-only", action="store_true")
+    off.add_argument("--sort-by", default="monthly_eur")
+    rec = bm_sub.add_parser("recommend", help="Workload-to-Metal Auto-Matcher")
+    rec.add_argument("--role", dest="workload_role", required=True, choices=sorted(bm_cat.WORKLOAD_PROFILES))
+    rec.add_argument("--nodes", type=int)
+    rec.add_argument("--max-total-eur", type=float)
+    rec.add_argument("--country")
+    bm_sub.add_parser("topology", help="Score cross-provider anti-correlation & EU sovereignty")
+    bm_sub.add_parser("servers", help="List provisioned & adopted bare-metal dedicated servers")
+    prov = bm_sub.add_parser("provision", help="Dry-run plan, order, or adopt a European dedicated server")
+    prov.add_argument("--provider", required=True)
+    prov.add_argument("--sku", required=True)
+    prov.add_argument("--hostname", required=True)
+    prov.add_argument("--datacenter", default="")
+    prov.add_argument("--k3s-role", default="worker")
+    prov.add_argument("--disk-layout", default="raid1-nvme-luks")
+    prov.add_argument("--mode", choices=("order", "adopt"), default="order")
+    prov.add_argument("--vlan-id", default="")
+    prov.add_argument("--approved-by", default="")
+    prov.add_argument("--dry-run", action="store_true")
+    dec = bm_sub.add_parser("decommission", help="Drain, cryptographically wipe & emit SHA-256 destruction cert")
+    dec.add_argument("server_id")
+    dec.add_argument("--wipe-method", default="nvme-crypto-erase")
+    dec.add_argument("--cancel-billing", action="store_true")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", help="Path to local durable control-plane SQLite database")
@@ -709,6 +748,7 @@ def build_parser():
     _add_resource_kind_parsers(sub)
     _add_platform_parsers(sub)
     _add_live_parsers(sub)
+    _add_baremetal_parsers(sub)
     return parser
 
 
@@ -1381,12 +1421,47 @@ def _run_remote_project_ops(cmd, args, base, proj_prefix):
     return None
 
 
+def _run_remote_baremetal(args, base):
+    act = args.action
+    simple = {
+        "providers": ("GET", "/v1/baremetal/providers", None),
+        "servers": ("GET", "/v1/baremetal/servers", None),
+        "topology": ("POST", "/v1/baremetal/topology/analyze", {"planned": []}),
+    }
+    if act in simple:
+        method, path, payload = simple[act]
+        return _print_json(_remote_request(base, method, path, payload=payload))
+    if act == "offerings":
+        return _print_json(_remote_request(base, "GET", "/v1/baremetal/offerings", query={
+            "provider": args.provider, "country": args.country, "min_cores": args.min_cores or None,
+            "min_ram_gib": args.min_ram_gib or None, "max_monthly_eur": args.max_monthly_eur,
+            "require_gpu": "true" if args.gpu else None, "auction_only": "true" if args.auction_only else None,
+            "sort_by": args.sort_by,
+        }))
+    if act == "recommend":
+        return _print_json(_remote_request(base, "POST", "/v1/baremetal/recommend", payload={
+            "workload_role": args.workload_role, "node_count": args.nodes,
+            "max_total_monthly_eur": args.max_total_eur, "preferred_country": args.country,
+        }))
+    if act == "provision":
+        return _print_json(_remote_request(base, "POST", "/v1/baremetal/servers", payload={
+            "provider": args.provider, "sku": args.sku, "hostname": args.hostname, "datacenter": args.datacenter,
+            "k3s_role": args.k3s_role, "disk_layout": args.disk_layout, "mode": args.mode,
+            "vlan_id": args.vlan_id, "approved_by": args.approved_by or None, "dry_run": args.dry_run,
+        }))
+    return _print_json(_remote_request(base, "POST", f"/v1/baremetal/servers/{_q(args.server_id)}/decommission", payload={
+        "wipe_method": args.wipe_method, "cancel_provider_billing": args.cancel_billing,
+    }))
+
+
 def _run_remote(args):
     base = args.api_url
     org_q = _q(args.org)
     proj_prefix = f"/v1/projects/{org_q}/{_q(args.project)}"
     cmd = args.command
 
+    if cmd == "baremetal":
+        return _run_remote_baremetal(args, base)
     cat_rc = _run_remote_catalog_or_ai(cmd, args, base, proj_prefix)
     if cat_rc is not None:
         return cat_rc
@@ -1595,8 +1670,31 @@ def _run_local_project_ops(plane, args):
     return None
 
 
+def _run_local_baremetal(plane, args):
+    act = args.action
+    if act == "providers":
+        return _print_json(eu_baremetal.list_provider_accounts(plane))
+    if act == "servers":
+        return _print_json({"items": eu_baremetal.list_servers(plane)})
+    if act == "topology":
+        nodes = [{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]
+        return _print_json(bm_cat.analyze_topology_resilience(nodes))
+    if act == "provision":
+        return _print_json(eu_baremetal.provision_server(
+            plane, provider=args.provider, sku=args.sku, hostname=args.hostname, datacenter=args.datacenter,
+            k3s_role=args.k3s_role, disk_layout=args.disk_layout, mode=args.mode, vlan_id=args.vlan_id,
+            approved_by=args.approved_by or None, dry_run=args.dry_run, actor=args.actor, role=args.role,
+        ))
+    return _print_json(eu_baremetal.decommission_server(
+        plane, args.server_id, wipe_method=args.wipe_method,
+        cancel_provider_billing=args.cancel_billing, actor=args.actor, role=args.role,
+    ))
+
+
 def _run_local(plane, args):
     cmd = args.command
+    if cmd == "baremetal":
+        return _run_local_baremetal(plane, args)
     if cmd == "rate-card":
         return _run_local_rate_card(plane, args)
     proj_rc = _run_local_project_ops(plane, args)
@@ -1622,7 +1720,24 @@ def _run_local_db_main(args):
         plane.close()
 
 
+def _run_offline_baremetal_command(args):
+    if args.action == "offerings":
+        return _print_json(bm_cat.search_offerings(
+            provider=args.provider, country=args.country, min_cores=args.min_cores,
+            min_ram_gib=args.min_ram_gib, max_monthly_eur=args.max_monthly_eur,
+            require_gpu=args.gpu, auction_only=args.auction_only, sort_by=args.sort_by,
+        ))
+    if args.action == "recommend":
+        return _print_json(bm_cat.recommend_for_workload(
+            args.workload_role, node_count=args.nodes,
+            max_total_monthly_eur=args.max_total_eur, preferred_country=args.country,
+        ))
+    return None
+
+
 def _run_offline_catalog_command(args):
+    if args.command == "baremetal":
+        return _run_offline_baremetal_command(args)
     if args.command == "sizes":
         return _print_json(cloud_sizes.list_sizes(args.category))
     if args.command == "price-promise":

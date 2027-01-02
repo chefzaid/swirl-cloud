@@ -26,6 +26,8 @@ import cloud_rate_card  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_validation  # noqa: E402
 import console_governance  # noqa: E402
+import eu_baremetal  # noqa: E402
+import eu_baremetal_catalog as bm_cat  # noqa: E402
 
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -164,6 +166,51 @@ _TOOL_SPECS = [
             "type": "object",
             "properties": {"framework": {"type": "string"}},
         },
+    },
+    {
+        "name": "swirl_baremetal_providers",
+        "description": "Read-only list of all 8 sovereign European dedicated-server providers, Vault credential paths, and monthly EUR spend guardrails.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_baremetal_offerings",
+        "description": "Read-only Metal Radar search across European bare-metal dedicated server offerings (OVHcloud, Scaleway, Hetzner, Leaseweb, Ikoula, IONOS, Contabo, Redfish BYO).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string"},
+                "country": {"type": "string"},
+                "min_cores": {"type": "integer"},
+                "min_ram_gib": {"type": "integer"},
+                "max_monthly_eur": {"type": "number"},
+                "require_gpu": {"type": "boolean"},
+                "sort_by": {"type": "string", "enum": ["monthly_eur", "eur_per_core", "eur_per_gib_ram", "delivery_minutes"]},
+            },
+        },
+    },
+    {
+        "name": "swirl_baremetal_recommend",
+        "description": "Read-only Workload-to-Metal Auto-Matcher recommending EU dedicated servers with Swirl Cloud kubelet, 30% Longhorn, and N+1 failover headroom math.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["workload_role"],
+            "properties": {
+                "workload_role": {"type": "string", "enum": sorted(bm_cat.WORKLOAD_PROFILES)},
+                "node_count": {"type": "integer"},
+                "max_total_monthly_eur": {"type": "number"},
+                "preferred_country": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "swirl_baremetal_topology",
+        "description": "Read-only cross-provider anti-correlation & EU sovereignty topology resilience score across active bare-metal servers.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_baremetal_servers",
+        "description": "Read-only list of provisioned and adopted European bare-metal dedicated servers.",
+        "inputSchema": {"type": "object", "properties": {}},
     },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
@@ -1405,6 +1452,26 @@ class McpServer:
         "swirl_list_deployments": lambda self, a: (self._enforce("resource.list"), {"items": console_governance.list_deployments(self.plane, org_id=self.principal["org_id"], project_id=self.principal["project_id"], actor=self.principal["actor"], role=self.principal["role"])})[1],
         "swirl_manage_ephemeral_preview": _mcp_manage_ephemeral_preview,
         "swirl_list_compliance_controls": _mcp_list_compliance_controls,
+        "swirl_baremetal_providers": lambda self, a: eu_baremetal.list_provider_accounts(self.plane),
+        "swirl_baremetal_offerings": lambda self, a: bm_cat.search_offerings(
+            provider=a.get("provider"), country=a.get("country"),
+            min_cores=_strict_int(a.get("min_cores"), 0, "min_cores"),
+            min_ram_gib=_strict_int(a.get("min_ram_gib"), 0, "min_ram_gib"),
+            max_monthly_eur=float(a["max_monthly_eur"]) if a.get("max_monthly_eur") is not None else None,
+            require_gpu=bool(a.get("require_gpu", False)),
+            sort_by=str(a.get("sort_by") or "monthly_eur"),
+        ),
+        "swirl_baremetal_recommend": lambda self, a: bm_cat.recommend_for_workload(
+            str(a.get("workload_role") or ""),
+            node_count=_strict_int(a.get("node_count"), 3, "node_count") if a.get("node_count") is not None else None,
+            max_total_monthly_eur=float(a["max_total_monthly_eur"]) if a.get("max_total_monthly_eur") is not None else None,
+            preferred_country=a.get("preferred_country"),
+        ),
+        "swirl_baremetal_topology": lambda self, a: bm_cat.analyze_topology_resilience([
+            {"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]}
+            for s in eu_baremetal.list_servers(self.plane)
+        ]),
+        "swirl_baremetal_servers": lambda self, a: {"items": eu_baremetal.list_servers(self.plane)},
     }
 
     def _live_readonly_query(self, name, args):

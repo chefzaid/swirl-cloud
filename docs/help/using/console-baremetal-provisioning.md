@@ -1,0 +1,43 @@
+---
+title: "Console: European bare-metal dedicated servers"
+description: Compare, order, or adopt dedicated EU servers across OVHcloud, Scaleway, Hetzner, Leaseweb, Ikoula, IONOS, Contabo, and Redfish BYO racks.
+order: 10
+updated: 2027-01-02
+---
+
+Swirl Cloud is built for **real physical dedicated servers in Europe**, not hyperscaler VM clouds. Open **EU Bare-Metal Provisioner** (`G` then `B`) in the Web Console to compare hardware across eight European hosters, check cross-provider resilience, provision or adopt servers with strict EUR spend guardrails, gate new hardware through a burn-in check, and decommission servers with SHA-256 cryptographic destruction certificates.
+
+## Supported European dedicated-server providers
+
+All eight adapters enforce EU/EEA datacenters only and keep provider API credentials strictly in HashiCorp Vault (`secret/data/infra/baremetal-providers/<provider>` — never in SQLite, Git, or logs):
+
+- **OVHcloud Baremetal** (`FR`/`DE`/`PL` — `GRA`, `RBX`, `SBG`, `LIM`, `WAW`): vRack L2 VLANs, Additional IPs, IPMI KVM, ISO 27001 / HDS / SecNumCloud-adjacent.
+- **Scaleway Bare Metal** (`FR`/`NL`/`PL` — `fr-par-1/2`, `nl-ams-1`, `pl-waw-2`): Elastic Metal & Dedibox, Private Networks L2, BMC KVM-over-IP.
+- **Hetzner Dedicated** (`DE`/`FI` — `FSN1`, `NBG1`, `HEL1`): Robot API, **live Server Auction (Serverbörse)** zero-setup-fee bargain feed, vSwitch L2 VLAN, `installimage` unattended RAID/LUKS, Rescue System.
+- **Leaseweb Bare Metal** (`NL`/`DE` — `AMS-01`, `FRA-10`): 10–25 Gbps uplinks, Private Networking VLAN, IPMI/iDRAC/iLO.
+- **Ikoula Dedicated** (`FR` — `RMS1` Reims): French sovereign ISO 27001 / HDS dedicated servers.
+- **IONOS Bare Metal** (`DE`/`FR`/`ES` — `de/fra`, `de/txl`, `fr/par`, `es/vit`): ISO 27001 / BSI C5 dedicated servers and Private LAN.
+- **Contabo Bare Metal** (`DE` — `EU-NUE`, `EU-MUC`, `EU-DUS`): high-RAM/NVMe dedicated value servers.
+- **Generic Colocation / BYO Bare Metal** (`redfish-byo`): DMTF Redfish v1 + IPMI SOL + iPXE netboot for customer-owned racks.
+
+## Five-tab Console workflow
+
+1. **Metal Radar & Auction:** filter offerings by hoster, EU country, GPU, ECC RAM, zero setup fee, or click **Fetch Live Hetzner Auction** to pull current Serverbörse deals; rank by `€/month`, `€/core`, `€/GiB RAM`, or delivery ETA.
+2. **Workload Auto-Matcher:** choose a Swirl Cloud role (`Control Plane HA`, `KubeVirt Hypervisor`, `Longhorn NVMe Storage`, `Sovereign AI / GPU`, `Dedicated Client Tenant`, or `Off-Site DR Standby`), node count, and optional EUR cap to get exact allocatable RAM, N-1 survival, and Longhorn 30%-reserve storage headroom math.
+3. **Sovereignty & Anti-Correlation Advisor:** scores your active dedicated fleet (`0–100`, Grade `A–F`) and flags single-hoster, single-datacenter, or non-EU blast-radius concentration.
+4. **Dedicated Fleet & Day-2 Cockpit:** inspect every ordered or adopted server, copy its **Bootstrap Kit** (cloud-init, `scripts/lib/node-enrollment.sh`, and secret-free OpenTofu HCL), run the **Hardware Burn-In Gate** (NVMe SMART, wear `< 80%`, ECC RAM, `/dev/kvm`, NTP — auto-enrolling into `/v1/hosts` on pass or quarantining with a pre-filled provider RMA ticket on fail), run audited **Power / Rescue / OS Reinstall** actions, open a time-boxed `<= 60 min` **BMC / KVM** session, or execute a **Safe Decommission & Cryptographic Wipe**.
+5. **Providers, Vault & Wipe Certs:** configure per-provider monthly EUR budget ceilings, dual-person approval thresholds (orders exceeding the threshold require a distinct `approved_by` approver), default EU datacenters and VLANs, and download SHA-256 sealed **ISO 27001 / GDPR Art. 17** media destruction certificates.
+
+## CLI and read-only MCP parity
+
+```bash
+# Compare offerings and match a 3-node HA control plane
+python3 scripts/swirl-cli.py baremetal offerings --sort-by eur_per_core
+python3 scripts/swirl-cli.py baremetal recommend --role control-plane-ha --nodes 3
+
+# Dry-run cost & bootstrap check against a live API
+python3 scripts/swirl-cli.py --api-url https://cloud.example.eu baremetal provision \
+  --provider hetzner --sku hetzner-auction-epyc-64g --hostname bm-fsn-01 --datacenter FSN1 --dry-run
+```
+
+AI coding agents connected via `scripts/cloud-mcp.py` receive read-only discovery tools (`swirl_baremetal_providers`, `swirl_baremetal_offerings`, `swirl_baremetal_recommend`, `swirl_baremetal_topology`, `swirl_baremetal_servers`) and can never place paid hardware orders unilaterally.
