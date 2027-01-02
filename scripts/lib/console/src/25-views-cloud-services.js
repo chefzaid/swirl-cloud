@@ -204,9 +204,7 @@ function _renderProjectApiKeysSlot(slot, keysRes) {
 }
 
 async function renderKeys(container) {
-  container.appendChild(pageHeader(t("navKeys"), t("keysDesc"), "overview", [
-    btn("+ Create API Key", _openCreateApiKeyModal, "btn btn-primary"),
-  ]));
+  container.appendChild(pageHeader(t("navKeys"), t("keysDesc"), "overview", [btn("+ Create API Key", _openCreateApiKeyModal, "btn btn-primary")]));
   const tokIn = el("input", { type: "password", value: state.token, placeholder: "Optional swirl_k_* or OIDC JWT override (kept in memory only)" });
   container.appendChild(cardBox(
     cardHeader("Current Session & Authentication"),
@@ -215,26 +213,13 @@ async function renderKeys(container) {
       formField("Bearer Token Override (Optional)", divStyled("display:flex;gap:6px", tokIn, btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }))),
     ),
   ));
-
-  const liveKeySlot = divBox();
-  container.appendChild(liveKeySlot);
-  _renderLiveIdentityVaultCard(liveKeySlot);
-
-  const slot = loadingCard();
-  const sshSlot = loadingCard();
-  container.appendChild(slot);
-  container.appendChild(sshSlot);
-  const [keysRes, sshRes] = await Promise.allSettled([
-    apiGet(`${scopeBase()}/keys`),
-    apiGetOr("/me/ssh-keys", { items: [] }),
-  ]);
+  const [liveKeySlot, slot, sshSlot] = [divBox(), loadingCard(), loadingCard()];
+  container.appendChild(liveKeySlot); _renderLiveIdentityVaultCard(liveKeySlot);
+  container.appendChild(slot); container.appendChild(sshSlot);
+  const [keysRes, sshRes] = await Promise.allSettled([apiGet(`${scopeBase()}/keys`), apiGetOr("/me/ssh-keys", { items: [] })]);
   _renderProjectApiKeysSlot(slot, keysRes);
-  if (sshRes.status === "fulfilled") {
-    _renderSshKeysAndCaCards(container, sshSlot, (sshRes.value && sshRes.value.items) || []);
-  } else {
-    sshSlot.textContent = "";
-    sshSlot.appendChild(renderActionableError(sshRes.reason));
-  }
+  if (sshRes.status === "fulfilled") _renderSshKeysAndCaCards(container, sshSlot, (sshRes.value && sshRes.value.items) || []);
+  else { sshSlot.textContent = ""; sshSlot.appendChild(renderActionableError(sshRes.reason)); }
 }
 
 async function _openAuditActivityDigestModal() {
@@ -420,26 +405,15 @@ function renderRecycleBin(container) {
   } else {
     card.appendChild(buildTable(["Name", "ID", "Kind", "Size", "Deleted At", "Purge After", "Action"],
       state.deletedResources.map((r) => [
-        cellStrong(r.name),
-        cellMono(r.id),
-        r.kind,
-        r.size,
-        r.deleted_at,
-        r.purge_after,
-        el("button", {
-          class: "btn btn-sm btn-ok",
-          type: "button",
-          text: t("restore"),
-          onclick: async () => {
-            try {
-              await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/restore`, {});
-              await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-              toast(`Restored ${r.name} from Recycle Bin`, "ok");
-              await refreshCoreData();
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          },
-        }),
+        cellStrong(r.name), cellMono(r.id), r.kind, r.size, r.deleted_at, r.purge_after,
+        btnSm(t("restore"), async () => {
+          try {
+            await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/restore`, {});
+            await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+            toast(`Restored ${r.name} from Recycle Bin`, "ok");
+            await refreshCoreData(); renderView();
+          } catch (e) { toast(e.message, "err"); }
+        }, "btn btn-sm btn-ok"),
       ]),
     ));
   }
@@ -974,13 +948,13 @@ function _openPlatformModuleUninstallModal(m) {
 function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
   const platMods = modData.modules || [];
   const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
-  const modCatSel = selStyled("max-width:170px", optEl("", `All Categories (${platMods.length})`), ...modCategories.map((c) => optEl(c, c)));
-  const modSearchIn = searchInput("Filter modules, SPDX, toggle…", "max-width:240px");
-  const modGridSlot = divBox();
+  const [modCatSel, modSearchIn, modGridSlot] = [
+    selStyled("max-width:170px", optEl("", `All Categories (${platMods.length})`), ...modCategories.map((c) => optEl(c, c))),
+    searchInput("Filter modules, SPDX, toggle…", "max-width:240px"), divBox(),
+  ];
   function paintPlatformModules() {
     modGridSlot.textContent = "";
-    const cat = modCatSel.value;
-    const q = modSearchIn.value.trim().toLowerCase();
+    const [cat, q] = [modCatSel.value, modSearchIn.value.trim().toLowerCase()];
     const filtered = platMods.filter((m) => (!cat || m.category === cat) && (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)));
     if (!filtered.length) { modGridSlot.appendChild(cardSub("No platform modules match your filter.")); return; }
     modGridSlot.appendChild(grid3(filtered.map((m) => {
@@ -992,16 +966,11 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
         ),
         choiceDesc(`Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB`),
         choiceDesc(`Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}`, "margin-top:3px"),
-        actionRow("margin-top:10px",
-          btnSm("Plan Install", () => _openPlatformModuleInstallPlanModal(m), "btn btn-primary btn-sm"),
-          btnSm("Plan Uninstall", () => _openPlatformModuleUninstallModal(m)),
-        ),
+        actionRow("margin-top:10px", btnSm("Plan Install", () => _openPlatformModuleInstallPlanModal(m), "btn btn-primary btn-sm"), btnSm("Plan Uninstall", () => _openPlatformModuleUninstallModal(m))),
       );
     })));
   }
-  modCatSel.addEventListener("change", paintPlatformModules);
-  modSearchIn.addEventListener("input", paintPlatformModules);
-  paintPlatformModules();
+  modCatSel.addEventListener("change", paintPlatformModules); modSearchIn.addEventListener("input", paintPlatformModules); paintPlatformModules();
   slot.appendChild(cardBox(cardHeader(`Platform Capability Catalog (${platMods.length} Sovereign Modules)`, `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).`, pageActions(modCatSel, modSearchIn)), modGridSlot));
 }
 
@@ -1308,32 +1277,24 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
 }
 
 function _renderAiGatewayEvaluatorCard(models) {
-  const gwModelSel = selBox(...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)),
-    optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"),
-  );
-  const gwClassSel = selBox(...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c)));
-  const gwUseIn = textInput("e.g. code-assistant or recruitment (Annex III)", "code-assistant");
-  const gwOwnerIn = textInput("Required for Annex III high-risk use cases");
-  const gwRefIn = textInput("Risk assessment ref (e.g. DPIA-2026-01)");
-  const gwErr = divBox();
-  const gwOut = divBox();
+  const gwModelSel = selBox(...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)), optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"));
+  const [gwClassSel, gwUseIn, gwOwnerIn, gwRefIn, gwErr, gwOut] = [
+    selBox(...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c))),
+    textInput("e.g. code-assistant or recruitment (Annex III)", "code-assistant"), textInput("Required for Annex III high-risk use cases"), textInput("Risk assessment ref (e.g. DPIA-2026-01)"), divBox(), divBox(),
+  ];
   return cardMt(
     cardHeader("Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator", null, cellPill("Zero Prompt Logging · Local-Only Confidential Routing", "ok")),
     gwErr,
     formRow(formField("Target Model", gwModelSel), formField("Data Classification", gwClassSel), formField("Declared Use Case", gwUseIn)),
     formRow(formField("Human Oversight Owner (Annex III)", gwOwnerIn), formField("Risk Assessment Reference", gwRefIn)),
     btnSm("Evaluate AI Gateway Policy & Art. 50 Headers", async () => {
-      gwErr.textContent = "";
-      gwOut.textContent = "";
+      gwErr.textContent = ""; gwOut.textContent = "";
       try {
         const r = await apiRequest("POST", "/ai/gateway/simulate", {
           project: state.project, model_id: gwModelSel.value, data_class: gwClassSel.value, use_case: gwUseIn.value.trim(),
           oversight_owner: gwOwnerIn.value.trim() || null, risk_assessment_ref: gwRefIn.value.trim() || null,
         });
-        gwOut.appendChild(divStyled("margin-top:10px",
-          callout(`Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached`, "ok"),
-          codeBox(JSON.stringify(r, null, 2)),
-        ));
+        gwOut.appendChild(divStyled("margin-top:10px", callout(`Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached`, "ok"), codeBox(JSON.stringify(r, null, 2))));
         toast("AI Gateway policy passed with EU AI Act Art. 50 headers", "ok");
       } catch (e) { gwErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),

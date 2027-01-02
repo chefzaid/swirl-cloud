@@ -980,31 +980,25 @@ async function _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vEr
 }
 
 function _renderLiveVaultKvCard(slot, envVal, appVal) {
-  const vAppIn = textInput("app slug (e.g. shop)", appVal || state.project || "shop");
-  const vEnvSel = selBox(...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null })));
-  const vSubIn = textInput("subpath (default: app)", "app");
-  const vKeyIn = textInput("SECRET_KEY_NAME");
-  const vValIn = el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" });
-  const vErr = divBox();
-  const vMetaSlot = cardSub("Click Load Vault Metadata to inspect current version & managed key names (values are never readable).", "margin:8px 0");
+  const [vAppIn, vEnvSel, vSubIn, vKeyIn] = [
+    textInput("app slug (e.g. shop)", appVal || state.project || "shop"),
+    selBox(...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null }))),
+    textInput("subpath (default: app)", "app"), textInput("SECRET_KEY_NAME"),
+  ];
+  const [vValIn, vErr, vMetaSlot] = [el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" }), divBox(), cardSub("Click Load Vault Metadata to inspect current version & managed key names (values are never readable).", "margin:8px 0")];
   const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
   const loadVaultMeta = () => _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot });
-
   slot.appendChild(cardBox(
     cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
-    vErr,
-    formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), fieldEnd(btnSm("Load Vault Metadata", loadVaultMeta))),
-    vMetaSlot,
-    formRow(formField("Secret Key Name", vKeyIn), formField("Secret Value (Write-Only)", vValIn)),
+    vErr, formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), fieldEnd(btnSm("Load Vault Metadata", loadVaultMeta))),
+    vMetaSlot, formRow(formField("Secret Key Name", vKeyIn), formField("Secret Value (Write-Only)", vValIn)),
     toolbarRow("",
       btnSm("Write / Patch Key to Live Vault", async () => {
         vErr.textContent = "";
         try {
           const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", secrets: { [vKeyIn.value.trim()]: vValIn.value }, patch: true });
-          vValIn.value = "";
-          vKeyIn.value = "";
-          toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok");
-          loadVaultMeta();
+          vValIn.value = ""; vKeyIn.value = "";
+          toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok"); loadVaultMeta();
         } catch (e) { vErr.appendChild(renderActionableError(e)); }
       }, "btn btn-primary btn-sm"),
       btn("Delete Vault Subpath", () => _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta), "btn btn-sm btn-danger"),
@@ -1387,22 +1381,19 @@ function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
 
 function _renderSupportAccessCard(slot, supRes) {
   const grants = supRes.items || [];
-  const sErr = divBox();
-  const engIn = textInput("engineer@support.example.eu");
-  const tktIn = textInput("", "ZAM-2026-1042");
-  const scopeSel = selBox(...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s)));
-  const ttlIn = numInput("120", { min: "15", max: "480" });
+  const [sErr, engIn, tktIn, scopeSel, ttlIn] = [
+    divBox(), textInput("engineer@support.example.eu"), textInput("", "ZAM-2026-1042"),
+    selBox(...["read-only-diagnostics", "cluster-maintenance", "database-recovery"].map((s) => optEl(s, s))), numInput("120", { min: "15", max: "480" }),
+  ];
   const supBase = `/orgs/${encodeURIComponent(state.org)}/support-access`;
   slot.appendChild(cardBox(
     cardHeader(`Customer-Approved Support Access Grants (${grants.length})`, null, cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok")),
-    sErr,
-    formRow(formField("Vendor Engineer", engIn), formField("Support Ticket Ref", tktIn), formField("Allowed Scope", scopeSel), formField("TTL Minutes (15-480)", ttlIn)),
+    sErr, formRow(formField("Vendor Engineer", engIn), formField("Support Ticket Ref", tktIn), formField("Allowed Scope", scopeSel), formField("TTL Minutes (15-480)", ttlIn)),
     btnSm("Log Support Access Request", async () => {
       sErr.textContent = "";
       try {
         await apiRequest("POST", supBase, { vendor_engineer: engIn.value.trim(), ticket_ref: tktIn.value.trim(), scope: scopeSel.value, ttl_minutes: Number(ttlIn.value) || 120 });
-        toast("Support access request logged (awaiting customer-admin approval)", "ok");
-        renderView();
+        toast("Support access request logged (awaiting customer-admin approval)", "ok"); renderView();
       } catch (e) { sErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
     grants.length ? divStyled("margin-top:12px", buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"], grants.map((g) => [
@@ -1966,8 +1957,7 @@ function _renderDevTabApiExplorer(container) {
 }
 
 function _renderDevTabRunners(container, errSlot, outSlot) {
-  const lblIn = textInput("", "swirl-2x8-arm64");
-  const runners = state.resources.filter((r) => r.kind === "runner");
+  const [lblIn, runners] = [textInput("", "swirl-2x8-arm64"), state.resources.filter((r) => r.kind === "runner")];
   container.appendChild(cardBox(
     cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, pageActions(
       btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")),
@@ -1976,23 +1966,19 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
     callout("Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py).", "ok", "margin-bottom:10px"),
     errSlot,
     formRow(formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn), fieldEnd(btnSm("Resolve Runner Size & Arch", async () => {
-        errSlot.textContent = "";
-        outSlot.textContent = "";
-        try {
-          const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() });
-          outSlot.appendChild(callout(`Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM`, "ok", "margin-top:10px"));
-        } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-      }),
-    )),
+      errSlot.textContent = ""; outSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() });
+        outSlot.appendChild(callout(`Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM`, "ok", "margin-top:10px"));
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }))),
     outSlot,
     runners.length ? divStyled("margin-top:12px", buildTable(["Runner", "Size", "Region", "State", "Debug SSH"], runners.map((rn) => [
       cellStrong(rn.name), cellMono(rn.size), rn.region, statusPill(rn.actual_state),
       btnSm("Grant 30m Debug SSH", async () => {
         try {
           const g = await apiRequest("POST", `${scopeBase()}/runners/${encodeURIComponent(rn.id)}/debug-ssh`, { ttl_minutes: 30 });
-          openModal(`Audited CI Runner Debug SSH — ${rn.name}`, divBox(callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"),
-            codeBox(g.grant.command_hint),
-          ), [btnSm("Copy SSH Command", () => copyText(g.grant.command_hint, "SSH debug command")), btn(t("close"), closeModal)]);
+          openModal(`Audited CI Runner Debug SSH — ${rn.name}`, divBox(callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"), codeBox(g.grant.command_hint)), [btnSm("Copy SSH Command", () => copyText(g.grant.command_hint, "SSH debug command")), btn(t("close"), closeModal)]);
         } catch (e) { toast(e.message, "err"); }
       }),
     ]))) : cardSub("No disposable CI runners provisioned in this project yet.", "margin-top:10px"),
@@ -2000,36 +1986,26 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
 }
 
 function _buildCompiledCronJobActions(res, { isLive, namespace, appName, jobName, onApplied }) {
-  const cronDoc = (res.manifests || []).find((d) => d && d.kind === "CronJob");
-  const alertDoc = (res.manifests || []).find((d) => d && d.kind === "PrometheusRule");
+  const [cronDoc, alertDoc] = [(res.manifests || []).find((d) => d && d.kind === "CronJob"), (res.manifests || []).find((d) => d && d.kind === "PrometheusRule")];
   const actions = [btnSm("Copy YAML", () => copyText(res.yaml, "CronJob YAML"))];
-  if (isLive && cronDoc) {
-    actions.push(btnSm(`Apply CronJob Live to ${namespace}`, async () => {
-      try {
-        const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace, manifest: cronDoc });
-        toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok");
-        onApplied();
-      } catch (e) { toast(e.message, "err"); }
-    }, "btn btn-sm btn-primary"));
-  }
-  if (isLive && alertDoc) {
-    actions.push(btnSm("Apply Alert Rule Live", async () => {
-      try {
-        const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", {
-          namespace, manifest: { metadata: alertDoc.metadata || { name: jobName }, spec: alertDoc.spec || alertDoc },
-        });
-        toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
-      } catch (e) { toast(e.message, "err"); }
-    }));
-  }
-  if (state.me && state.me.live_gitlab && alertDoc) {
-    actions.push(btnSm("Open Alert GitOps MR", async () => {
-      try {
-        const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "alert-rule", name: `${appName}-${jobName}`.toLowerCase(), yaml: res.yaml });
-        toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-      } catch (e) { toast(e.message, "err"); }
-    }));
-  }
+  if (isLive && cronDoc) actions.push(btnSm(`Apply CronJob Live to ${namespace}`, async () => {
+    try {
+      const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace, manifest: cronDoc });
+      toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok"); onApplied();
+    } catch (e) { toast(e.message, "err"); }
+  }, "btn btn-sm btn-primary"));
+  if (isLive && alertDoc) actions.push(btnSm("Apply Alert Rule Live", async () => {
+    try {
+      const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", { namespace, manifest: { metadata: alertDoc.metadata || { name: jobName }, spec: alertDoc.spec || alertDoc } });
+      toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
+    } catch (e) { toast(e.message, "err"); }
+  }));
+  if (state.me && state.me.live_gitlab && alertDoc) actions.push(btnSm("Open Alert GitOps MR", async () => {
+    try {
+      const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "alert-rule", name: `${appName}-${jobName}`.toLowerCase(), yaml: res.yaml });
+      toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+    } catch (e) { toast(e.message, "err"); }
+  }));
   return actions;
 }
 

@@ -1684,13 +1684,11 @@ async function _renderFinopsRightsizing(container) {
     rSlot.textContent = "";
     if (!rs || !rs.available) { rSlot.appendChild(callout("Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics.")); return; }
     const [sm, list] = [rs.summary || {}, rs.containers || []];
-    const stSel = selStyled("max-width:190px",
-      optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`),
-      optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`),
-      optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`),
-    );
-    const nsSel = selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n)));
-    const tblSlot = divBox();
+    const [stSel, nsSel, tblSlot] = [
+      selStyled("max-width:190px", optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`), optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`), optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`)),
+      selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n))),
+      divBox(),
+    ];
     const paintRs = () => {
       tblSlot.textContent = "";
       tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!stSel.value || x.status === stSel.value) && (!nsSel.value || x.namespace === nsSel.value))));
