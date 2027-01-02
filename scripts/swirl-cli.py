@@ -852,6 +852,10 @@ def _add_baremetal_planning_parsers(bm_sub):
     rfp.add_argument("--min-ram-gib", type=int, default=64)
     rfp.add_argument("--min-storage-gib", type=int, default=900)
     rfp.add_argument("--max-unit-eur", type=float)
+    rp = bm_sub.add_parser("rack-plan", help="Plan EU dedicated-server rack U-height, dual-PSU A+B amps/kW & cooling")
+    rp.add_argument("--rack-u", type=int, default=42)
+    rp.add_argument("--voltage-v", type=int, default=230)
+    rp.add_argument("--pdu-amps", type=float, default=16.0)
 
 
 def build_parser():
@@ -1588,11 +1592,13 @@ def _remote_baremetal_planning_routes(args):
         }),
         "rfp-pack": ("GET", "/v1/baremetal/rfp-pack", None, {
             "org_name": getattr(args, "org_name", "Sovereign EU Platform"),
-            "nodes": getattr(args, "nodes", 3),
-            "min_cores": getattr(args, "min_cores", 8),
-            "min_ram_gib": getattr(args, "min_ram_gib", 64),
-            "min_storage_gib": getattr(args, "min_storage_gib", 900),
+            "nodes": getattr(args, "nodes", 3), "min_cores": getattr(args, "min_cores", 8),
+            "min_ram_gib": getattr(args, "min_ram_gib", 64), "min_storage_gib": getattr(args, "min_storage_gib", 900),
             "max_unit_eur": getattr(args, "max_unit_eur", None),
+        }),
+        "rack-plan": ("GET", "/v1/baremetal/rack-plan", None, {
+            "rack_u": getattr(args, "rack_u", 42), "voltage_v": getattr(args, "voltage_v", 230),
+            "pdu_amps": getattr(args, "pdu_amps", 16.0),
         }),
     }
 
@@ -1923,12 +1929,13 @@ def _local_baremetal_planning_handlers(plane, args):
             plane, require_secure_boot=not bool(getattr(args, "allow_no_secure_boot", False)),
         ),
         "rfp-pack": lambda: eu_baremetal.build_procurement_rfp_pack(
-            org_name=getattr(args, "org_name", "Sovereign EU Platform"),
-            node_count=getattr(args, "nodes", 3),
-            min_cores=getattr(args, "min_cores", 8),
-            min_ram_gib=getattr(args, "min_ram_gib", 64),
-            min_storage_gib=getattr(args, "min_storage_gib", 900),
-            max_unit_monthly_eur=getattr(args, "max_unit_eur", None),
+            org_name=getattr(args, "org_name", "Sovereign EU Platform"), node_count=getattr(args, "nodes", 3),
+            min_cores=getattr(args, "min_cores", 8), min_ram_gib=getattr(args, "min_ram_gib", 64),
+            min_storage_gib=getattr(args, "min_storage_gib", 900), max_unit_monthly_eur=getattr(args, "max_unit_eur", None),
+        ),
+        "rack-plan": lambda: eu_baremetal.build_rack_power_plan(
+            plane, rack_u=getattr(args, "rack_u", 42),
+            voltage_v=getattr(args, "voltage_v", 230), pdu_breaker_amps=getattr(args, "pdu_amps", 16.0),
         ),
     }
 

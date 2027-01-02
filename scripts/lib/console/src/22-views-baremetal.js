@@ -665,12 +665,24 @@ function _bmOpenRfpPackModal() {
   load();
 }
 
+function _bmOpenRackPlanModal() {
+  const [uIn, aIn, outSlot] = [el("input", { class: "input", type: "number", value: "42", min: "12", max: "48", style: "max-width:75px" }), el("input", { class: "input", type: "number", value: "16", min: "10", max: "63", style: "max-width:75px" }), divText("Sizing EU dedicated-server rack U-height, dual-PSU A+B amps & cooling…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/rack-plan?rack_u=${encodeURIComponent(uIn.value || "42")}&pdu_amps=${encodeURIComponent(aIn.value || "16")}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Rack U Footprint", `${r.rackUnitsUsed}/${r.rackUnitsTotal}U`, `${r.rackUnitsFree}U free · ${r.mode}`), kpiCard("Dual-PSU N+1 Load", `${r.nPlus1FailoverAmps}A / ${r.safeBreakerAmps80Pct}A`, `${r.totalLoadKw} kW load · ${r.totalPeakKw} kW peak`), kpiCard("ToR & Cooling", `${r.torDataPortsRequired}×10G + ${r.oobBmcPortsRequired} BMC`, `${r.totalCoolingBtuPerHour} BTU/h`)));
+    outSlot.appendChild(el("pre", { class: "code-box", style: "margin-top:8px;max-height:220px;overflow:auto", text: r.rackDiagramAscii || "" }));
+  };
+  openModal("EU Bare-Metal Rack Elevation, Dual-PSU Power & Colocation PDU Planner", divBox(_bmRow([el("label", { class: "card-sub", text: "Rack U:" }), uIn, el("label", { class: "card-sub", text: "PDU Amps (230V):" }), aIn, btnSm("Compute Rack Plan", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

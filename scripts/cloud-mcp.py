@@ -347,6 +347,11 @@ _TOOL_SPECS = [
         "description": "Read-only sovereign EU dedicated-server procurement RFP & multi-hoster quote generator (Markdown + JSON).",
         "inputSchema": {"type": "object", "properties": {"org_name": {"type": "string"}, "nodes": {"type": "integer"}, "min_cores": {"type": "integer"}, "min_ram_gib": {"type": "integer"}, "min_storage_gib": {"type": "integer"}}},
     },
+    {
+        "name": "swirl_baremetal_rack_plan",
+        "description": "Read-only EU dedicated-server rack elevation (U-height), dual-PSU A+B amps/kW, ToR ports & cooling BTU/h planner.",
+        "inputSchema": {"type": "object", "properties": {"rack_u": {"type": "integer"}, "voltage_v": {"type": "integer"}, "pdu_amps": {"type": "number"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1693,11 +1698,13 @@ class McpServer:
             self.plane, require_secure_boot=not bool(a.get("allow_no_secure_boot")),
         ),
         "swirl_baremetal_rfp_pack": lambda self, a: eu_baremetal.build_procurement_rfp_pack(
-            org_name=str(a.get("org_name") or "Sovereign EU Platform"),
-            node_count=int(a.get("nodes") or 3),
-            min_cores=int(a.get("min_cores") or 8),
-            min_ram_gib=int(a.get("min_ram_gib") or 64),
+            org_name=str(a.get("org_name") or "Sovereign EU Platform"), node_count=int(a.get("nodes") or 3),
+            min_cores=int(a.get("min_cores") or 8), min_ram_gib=int(a.get("min_ram_gib") or 64),
             min_storage_gib=int(a.get("min_storage_gib") or 900),
+        ),
+        "swirl_baremetal_rack_plan": lambda self, a: eu_baremetal.build_rack_power_plan(
+            self.plane, rack_u=int(a.get("rack_u") or 42),
+            voltage_v=int(a.get("voltage_v") or 230), pdu_breaker_amps=float(a.get("pdu_amps") or 16.0),
         ),
     }
 
