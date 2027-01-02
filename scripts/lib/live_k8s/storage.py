@@ -2305,22 +2305,26 @@ class StorageMixin:
             "storageClasses": rows,
         })
 
-    def audit_pvc_orphan_unbound_watch(self) -> dict[str, Any]:
-        """Detect Bound PersistentVolumeClaims currently mounted by ZERO active Pods (storage cost leak)."""
-        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/api/v1/pods", summary={}, orphans=[])
-        if err is not None:
-            return err
-        pvcs, pods = payloads
+    @staticmethod
+    def _collect_mounted_pvcs(pods: dict[str, Any]) -> set[tuple[str, str]]:
         mounted: set[tuple[str, str]] = set()
         for p in (pods.get("items") or []):
-            phase = str((p.get("status") or {}).get("phase") or "")
-            if phase in ("Succeeded", "Failed"):
+            if str((p.get("status") or {}).get("phase") or "") in ("Succeeded", "Failed"):
                 continue
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 pvc_ref = (v.get("persistentVolumeClaim") or {}).get("claimName")
                 if pvc_ref:
                     mounted.add((ns, str(pvc_ref)))
+        return mounted
+
+    def audit_pvc_orphan_unbound_watch(self) -> dict[str, Any]:
+        """Detect Bound PersistentVolumeClaims currently mounted by ZERO active Pods (storage cost leak)."""
+        payloads, err = self._fetch_k8s_multi("/api/v1/persistentvolumeclaims", "/api/v1/pods", summary={}, orphans=[])
+        if err is not None:
+            return err
+        pvcs, pods = payloads
+        mounted = self._collect_mounted_pvcs(pods)
         bound_total = 0
         orphan_gib = 0.0
         orphans: list[dict[str, Any]] = []

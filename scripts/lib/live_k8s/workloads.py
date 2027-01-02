@@ -168,7 +168,17 @@ class WorkloadsMixin:
         return {"available": True, "deployments": deployments, "statefulSets": statefulsets, "daemonSets": daemonsets, "pods": pods}
 
     @staticmethod
-    def _summarize_cronjob_jobs(items: list[dict[str, Any]]) -> tuple[dict[tuple[str, str], dict[str, Any]], list[dict[str, Any]]]:
+    def _cronjob_owner_name(meta: dict[str, Any]) -> str:
+        owner = (meta.get("labels") or {}).get("swirl-cloud.io/triggered-cronjob", "")
+        if owner:
+            return owner
+        for ref in meta.get("ownerReferences") or []:
+            if ref.get("kind") == "CronJob":
+                return ref.get("name", "")
+        return ""
+
+    @classmethod
+    def _summarize_cronjob_jobs(cls, items: list[dict[str, Any]]) -> tuple[dict[tuple[str, str], dict[str, Any]], list[dict[str, Any]]]:
         """Index most recent Job status per CronJob (ownerReference or manual trigger label)."""
         recent_jobs: dict[tuple[str, str], dict[str, Any]] = {}
         all_jobs: list[dict[str, Any]] = []
@@ -177,21 +187,9 @@ class WorkloadsMixin:
             j_ns = meta.get("namespace", "")
             if j_ns not in READABLE_NAMESPACES:
                 continue
-            owner_name = (meta.get("labels") or {}).get("swirl-cloud.io/triggered-cronjob", "")
-            if not owner_name:
-                for ref in meta.get("ownerReferences") or []:
-                    if ref.get("kind") == "CronJob":
-                        owner_name = ref.get("name", "")
-                        break
+            owner_name = cls._cronjob_owner_name(meta)
             st = j.get("status") or {}
-            if st.get("active"):
-                jstatus = "Active"
-            elif st.get("succeeded"):
-                jstatus = "Complete"
-            elif st.get("failed"):
-                jstatus = "Failed"
-            else:
-                jstatus = "Pending"
+            jstatus = "Active" if st.get("active") else ("Complete" if st.get("succeeded") else ("Failed" if st.get("failed") else "Pending"))
             all_jobs.append({
                 "namespace": j_ns,
                 "name": meta.get("name", ""),
@@ -1522,32 +1520,33 @@ class WorkloadsMixin:
         return bytes(hdr) + masked
 
     @staticmethod
-    def _read_ws_frame(sock: socket.socket, buf: bytearray) -> tuple[int, bytes] | None:
-        def _read_exact(n: int) -> bytes:
-            while len(buf) < n:
-                chunk = sock.recv(4096)
-                if not chunk:
-                    raise EOFError("WebSocket closed")
-                buf.extend(chunk)
-            out = bytes(buf[:n])
-            del buf[:n]
-            return out
+    def _read_ws_exact(sock: socket.socket, buf: bytearray, n: int) -> bytes:
+        while len(buf) < n:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise EOFError("WebSocket closed")
+            buf.extend(chunk)
+        out = bytes(buf[:n])
+        del buf[:n]
+        return out
 
+    @classmethod
+    def _read_ws_frame(cls, sock: socket.socket, buf: bytearray) -> tuple[int, bytes] | None:
         try:
-            b1, b2 = _read_exact(2)
+            b1, b2 = cls._read_ws_exact(sock, buf, 2)
         except (EOFError, socket.timeout):
             return None
         opcode = b1 & 0x0F
         masked = bool(b2 & 0x80)
         plen = b2 & 0x7F
         if plen == 126:
-            plen = struct.unpack("!H", _read_exact(2))[0]
+            plen = struct.unpack("!H", cls._read_ws_exact(sock, buf, 2))[0]
         elif plen == 127:
-            plen = struct.unpack("!Q", _read_exact(8))[0]
+            plen = struct.unpack("!Q", cls._read_ws_exact(sock, buf, 8))[0]
         if plen > MAX_EXEC_WS_FRAME_BYTES:
             raise LiveK8sError("Kubernetes exec WebSocket frame exceeds 1 MiB limit", status_code=502)
-        mask_key = _read_exact(4) if masked else b""
-        payload = _read_exact(plen) if plen else b""
+        mask_key = cls._read_ws_exact(sock, buf, 4) if masked else b""
+        payload = cls._read_ws_exact(sock, buf, plen) if plen else b""
         if masked:
             payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
         return opcode, payload

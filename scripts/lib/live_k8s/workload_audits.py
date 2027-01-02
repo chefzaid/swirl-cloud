@@ -17,37 +17,39 @@ class WorkloadAuditsMixin:
     """Read-only Kubernetes workload, CronJob, ConfigMap, and controller audits."""
 
     @staticmethod
-    def _check_workload_hardening_spec(kind: str, ns_name: str, item: dict[str, Any]) -> dict[str, Any]:
+    def _check_container_hardening_gaps(c: dict[str, Any], pod_nonroot: Any, pod_seccomp: str) -> list[str]:
+        cname = c.get("name", "")
+        csc = c.get("securityContext") or {}
+        gaps: list[str] = []
+        if csc.get("privileged") is True:
+            gaps.append(f"{cname}:privileged")
+        if csc.get("runAsNonRoot", pod_nonroot) is not True:
+            gaps.append(f"{cname}:runAsNonRoot")
+        if csc.get("allowPrivilegeEscalation") is not False:
+            gaps.append(f"{cname}:allowPrivilegeEscalation")
+        if csc.get("readOnlyRootFilesystem") is not True:
+            gaps.append(f"{cname}:readOnlyRootFilesystem")
+        dropped = [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]
+        if "ALL" not in dropped:
+            gaps.append(f"{cname}:dropAllCapabilities")
+        c_seccomp = (csc.get("seccompProfile") or {}).get("type", "") or pod_seccomp
+        if c_seccomp not in ("RuntimeDefault", "Localhost"):
+            gaps.append(f"{cname}:seccompProfile")
+        limits = (c.get("resources") or {}).get("limits") or {}
+        if not limits.get("cpu") or not limits.get("memory"):
+            gaps.append(f"{cname}:resourceLimits")
+        return gaps
+
+    @classmethod
+    def _check_workload_hardening_spec(cls, kind: str, ns_name: str, item: dict[str, Any]) -> dict[str, Any]:
         name = (item.get("metadata") or {}).get("name", "")
         pod_spec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
         pod_sc = pod_spec.get("securityContext") or {}
         pod_seccomp = (pod_sc.get("seccompProfile") or {}).get("type", "")
         pod_nonroot = pod_sc.get("runAsNonRoot")
         containers = pod_spec.get("containers") or []
-        gaps: list[str] = []
-        c_names: list[str] = []
-        for c in containers:
-            cname = c.get("name", "")
-            c_names.append(cname)
-            csc = c.get("securityContext") or {}
-            if csc.get("privileged") is True:
-                gaps.append(f"{cname}:privileged")
-            nonroot = csc.get("runAsNonRoot") if "runAsNonRoot" in csc else pod_nonroot
-            if nonroot is not True:
-                gaps.append(f"{cname}:runAsNonRoot")
-            if csc.get("allowPrivilegeEscalation") is not False:
-                gaps.append(f"{cname}:allowPrivilegeEscalation")
-            if csc.get("readOnlyRootFilesystem") is not True:
-                gaps.append(f"{cname}:readOnlyRootFilesystem")
-            dropped = [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]
-            if "ALL" not in dropped:
-                gaps.append(f"{cname}:dropAllCapabilities")
-            c_seccomp = (csc.get("seccompProfile") or {}).get("type", "") or pod_seccomp
-            if c_seccomp not in ("RuntimeDefault", "Localhost"):
-                gaps.append(f"{cname}:seccompProfile")
-            limits = (c.get("resources") or {}).get("limits") or {}
-            if not limits.get("cpu") or not limits.get("memory"):
-                gaps.append(f"{cname}:resourceLimits")
+        c_names = [c.get("name", "") for c in containers]
+        gaps = [g for c in containers for g in cls._check_container_hardening_gaps(c, pod_nonroot, pod_seccomp)]
         return {
             "namespace": ns_name,
             "kind": kind,
@@ -1748,6 +1750,13 @@ class WorkloadAuditsMixin:
             "byNamespace": rows,
         })
 
+    @staticmethod
+    def _detect_probe_handler(pr: dict[str, Any]) -> str:
+        for k in ("httpGet", "tcpSocket", "exec", "grpc"):
+            if pr.get(k) is not None:
+                return k
+        return "other"
+
     def audit_container_probes_detail(self) -> dict[str, Any]:
         """Classify container health probes by handler type (httpGet, tcpSocket, exec, grpc) and detect aggressive periodSeconds <= 5."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, probes=[])
@@ -1757,39 +1766,27 @@ class WorkloadAuditsMixin:
         aggressive = 0
         rows: list[dict[str, Any]] = []
         for ns, p in _iter_running_pods(raw):
-            meta = p.get("metadata") or {}
-            pod = str(meta.get("name") or "")
+            pod = str((p.get("metadata") or {}).get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 cn = str(c.get("name") or "")
                 for pk in ("livenessProbe", "readinessProbe", "startupProbe"):
                     pr = c.get(pk)
                     if not isinstance(pr, dict):
                         continue
-                    ptype = "other"
-                    for k in ("httpGet", "tcpSocket", "exec", "grpc"):
-                        if pr.get(k) is not None:
-                            ptype = k
-                            counts[k] += 1
-                            break
-                    per = int(pr.get("periodSeconds") or 10)
-                    tmo = int(pr.get("timeoutSeconds") or 1)
-                    if per <= 5:
-                        aggressive += 1
+                    ptype = self._detect_probe_handler(pr)
+                    if ptype in counts:
+                        counts[ptype] += 1
+                    per, tmo = int(pr.get("periodSeconds") or 10), int(pr.get("timeoutSeconds") or 1)
+                    aggressive += int(per <= 5)
                     if ptype == "exec" or per <= 5:
                         rows.append({
-                            "namespace": ns,
-                            "pod": pod,
-                            "container": cn,
-                            "probe": pk.replace("Probe", ""),
-                            "handler": ptype,
-                            "periodSec": per,
-                            "timeoutSec": tmo,
+                            "namespace": ns, "pod": pod, "container": cn,
+                            "probe": pk.replace("Probe", ""), "handler": ptype, "periodSec": per, "timeoutSec": tmo,
                         })
         rows.sort(key=lambda x: (x["periodSec"], x["handler"] != "exec", x["namespace"], x["pod"]))
-        tot = sum(counts.values())
         return _ok_resp({
             "summary": {
-                "probesTotal": tot,
+                "probesTotal": sum(counts.values()),
                 "httpGetCount": counts["httpGet"],
                 "tcpSocketCount": counts["tcpSocket"],
                 "execForkProbesCount": counts["exec"],
@@ -2230,34 +2227,30 @@ class WorkloadAuditsMixin:
             "deployments": rows[:60],
         })
 
+    @staticmethod
+    def _classify_job_state(st: dict[str, Any]) -> str:
+        if int(st.get("active") or 0) > 0:
+            return "Active"
+        if int(st.get("succeeded") or 0) > 0:
+            return "Succeeded"
+        if int(st.get("failed") or 0) > 0:
+            return "Failed"
+        return "Pending"
+
     def audit_job_ttl_and_completions(self) -> dict[str, Any]:
         """Audit Batch Jobs for ttlSecondsAfterFinished, backoffLimit & stale completed/failed Job buildup."""
         raw, _err = self._fetch_k8s_raw("/apis/batch/v1/jobs", summary={}, jobs=[])
         if _err is not None:
             return _err
         rows: list[dict[str, Any]] = []
-        with_ttl = active_c = succeeded_c = failed_c = 0
+        counts = {"Active": 0, "Succeeded": 0, "Failed": 0, "Pending": 0}
+        with_ttl = 0
         for jb in (raw.get("items") or []):
-            m = jb.get("metadata") or {}
-            sp = jb.get("spec") or {}
-            st = jb.get("status") or {}
+            m, sp, st = jb.get("metadata") or {}, jb.get("spec") or {}, jb.get("status") or {}
             ttl = sp.get("ttlSecondsAfterFinished")
-            if ttl is not None:
-                with_ttl += 1
-            act = int(st.get("active") or 0)
-            suc = int(st.get("succeeded") or 0)
-            fai = int(st.get("failed") or 0)
-            if act > 0:
-                active_c += 1
-                state_s = "Active"
-            elif suc > 0:
-                succeeded_c += 1
-                state_s = "Succeeded"
-            elif fai > 0:
-                failed_c += 1
-                state_s = "Failed"
-            else:
-                state_s = "Pending"
+            with_ttl += int(ttl is not None)
+            state_s = self._classify_job_state(st)
+            counts[state_s] += 1
             rows.append({
                 "namespace": str(m.get("namespace") or ""),
                 "job": str(m.get("name") or ""),
@@ -2267,14 +2260,13 @@ class WorkloadAuditsMixin:
                 "completions": int(sp.get("completions") if sp.get("completions") is not None else 1),
             })
         rows.sort(key=lambda x: (x["state"] != "Failed", x["ttlSeconds"] is not None, x["namespace"], x["job"]))
-        tot = len(rows)
         return _ok_resp({
             "summary": {
-                "jobsTotal": tot,
-                "activeJobs": active_c,
-                "succeededJobs": succeeded_c,
-                "failedJobs": failed_c,
-                "ttlConfiguredPct": _pct(with_ttl, tot),
+                "jobsTotal": len(rows),
+                "activeJobs": counts["Active"],
+                "succeededJobs": counts["Succeeded"],
+                "failedJobs": counts["Failed"],
+                "ttlConfiguredPct": _pct(with_ttl, len(rows)),
             },
             "jobs": rows[:60],
         })

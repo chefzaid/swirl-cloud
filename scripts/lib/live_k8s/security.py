@@ -256,9 +256,36 @@ class SecurityMixin:
         })
 
     @staticmethod
-    def _evaluate_pod_runtime_privileges(spec: dict[str, Any]) -> tuple[list[str], str, int, int, int, int]:
+    def _evaluate_container_privileges(
+        c: dict[str, Any], pod_sc: dict[str, Any], risky_caps: set[str]
+    ) -> tuple[list[str], str, int, int]:
+        csc = c.get("securityContext") or {}
+        cname = c.get("name")
+        risks: list[str] = []
+        sev = "info"
+        priv_cnt = root_cnt = 0
+        if csc.get("privileged"):
+            priv_cnt = 1
+            risks.append(f"{cname}:privileged")
+            sev = "critical"
+        uid = csc.get("runAsUser") if csc.get("runAsUser") is not None else pod_sc.get("runAsUser")
+        if uid == 0:
+            root_cnt = 1
+            risks.append(f"{cname}:uid0")
+            if sev != "critical":
+                sev = "warning"
+        added_caps = {str(cap).upper() for cap in ((csc.get("capabilities") or {}).get("add") or [])}
+        bad_caps = sorted(added_caps & risky_caps)
+        if bad_caps:
+            risks.append(f"{cname}:caps({','.join(bad_caps)})")
+            sev = "critical"
+        return risks, sev, priv_cnt, root_cnt
+
+    @classmethod
+    def _evaluate_pod_runtime_privileges(cls, spec: dict[str, Any]) -> tuple[list[str], str, int, int, int, int]:
         risky_caps = {"SYS_ADMIN", "NET_ADMIN", "ALL", "SYS_PTRACE", "DAC_OVERRIDE"}
         risks: list[str] = []
+        sev_rank = {"info": 0, "warning": 1, "critical": 2}
         sev = "info"
         priv_cnt = host_ns = host_path = root_cnt = 0
         if spec.get("hostNetwork") or spec.get("hostPID") or spec.get("hostIPC"):
@@ -269,26 +296,14 @@ class SecurityMixin:
         if hpaths:
             host_path = 1
             risks.append(f"hostPath({len(hpaths)})")
-            if sev != "critical":
-                sev = "warning"
+            sev = max(sev, "warning", key=sev_rank.__getitem__)
         pod_sc = spec.get("securityContext") or {}
         for c in (spec.get("containers") or []):
-            csc = c.get("securityContext") or {}
-            if csc.get("privileged"):
-                priv_cnt += 1
-                risks.append(f"{c.get('name')}:privileged")
-                sev = "critical"
-            uid = csc.get("runAsUser") if csc.get("runAsUser") is not None else pod_sc.get("runAsUser")
-            if uid == 0:
-                root_cnt += 1
-                risks.append(f"{c.get('name')}:uid0")
-                if sev != "critical":
-                    sev = "warning"
-            added_caps = {str(cap).upper() for cap in ((csc.get("capabilities") or {}).get("add") or [])}
-            bad_caps = sorted(added_caps & risky_caps)
-            if bad_caps:
-                risks.append(f"{c.get('name')}:caps({','.join(bad_caps)})")
-                sev = "critical"
+            c_risks, c_sev, c_priv, c_root = cls._evaluate_container_privileges(c, pod_sc, risky_caps)
+            risks.extend(c_risks)
+            priv_cnt += c_priv
+            root_cnt += c_root
+            sev = max(sev, c_sev, key=sev_rank.__getitem__)
         return risks, sev, priv_cnt, host_ns, host_path, root_cnt
 
     @_require_k8s(summary={}, findings=[])
