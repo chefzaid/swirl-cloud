@@ -308,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(30, len(bm_tools))
+        self.assertEqual(31, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -338,6 +338,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_benchmarks", {"workload": "database", "limit": 10}),
             ("swirl_baremetal_dr_simulate", {"scenario": "provider", "target": "hetzner"}),
             ("swirl_baremetal_budget_forecast", {"months": 24, "growth_per_quarter": 1, "vat_pct": 20.0}),
+            ("swirl_baremetal_firmware_audit", {}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -693,7 +694,15 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertGreater(bf_res["totalGrossWithVatEur"], bf_res["totalNetEur"])
         self.assertEqual(64, len(bf_res["forecastSha256"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, bmc, power, summary, burn-in-script)
+        # DMTF Redfish / IPMI Out-of-Band Firmware & BIOS Audit Advisor
+        self.assertIn("/v1/baremetal/firmware-audit", oa["paths"])
+        st_fw, fw_res = self._req("GET", "/v1/baremetal/firmware-audit")
+        self.assertEqual(200, st_fw)
+        self.assertEqual("active-fleet", fw_res["mode"])
+        self.assertGreaterEqual(fw_res["serverCount"], 1)
+        self.assertEqual(64, len(fw_res["auditSha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, firmware-audit, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -716,6 +725,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "benchmarks", "--workload", "database", "--limit", "5"],
             ["baremetal", "dr-simulate", "--scenario", "provider", "--target", "hetzner"],
             ["baremetal", "budget-forecast", "--months", "12", "--growth-per-quarter", "1"],
+            ["baremetal", "firmware-audit"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
