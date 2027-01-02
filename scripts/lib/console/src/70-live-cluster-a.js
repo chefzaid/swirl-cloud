@@ -1163,34 +1163,22 @@ function _buildIngressRouteTableRow(r, tlsGrades, gradeBtns) {
 }
 
 function _renderRoutingIngressesSection(slot, ings) {
-  const flatRoutes = [];
-  for (const ing of ings) {
-    for (const r of (ing.routes || [])) {
-      flatRoutes.push({ ns: ing.namespace, name: ing.name, host: r.host, path: r.path, svc: `${r.service}:${r.port}`, tls: r.tls });
-    }
-  }
-  const tlsGrades = new Map();
-  const gradeBtns = [];
+  const flatRoutes = ings.flatMap((ing) => (ing.routes || []).map((r) => ({ ns: ing.namespace, name: ing.name, host: r.host, path: r.path, svc: `${r.service}:${r.port}`, tls: r.tls })));
+  const [tlsGrades, gradeBtns] = [new Map(), []];
   const uniqueHosts = Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)));
   slot.appendChild(cardBox(cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(
     btnSm("Audit Service Mesh", _openServiceMeshAuditModal),
     btnSm(`Grade All (${uniqueHosts.length})`, async () => {
       try {
         toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
-        for (const item of gradeBtns) {
-          await _gradeIngressRouteCell(item.host, item.path, item.cell, tlsGrades);
-        }
+        for (const item of gradeBtns) await _gradeIngressRouteCell(item.host, item.path, item.cell, tlsGrades);
         toast(`Graded ${tlsGrades.size} Ingress route(s)`, "ok");
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary"),
-    btnSm("Export TLS Audit CSV", () => downloadCsv(
-      "swirl-ingress-tls-grades.csv",
-      ["Namespace", "Host", "Path", "Service", "Grade", "TLS", "HTTPStatus", "LatencyMs", "HeadersPresent"],
-      flatRoutes.map((r) => {
-        const g = tlsGrades.get(`${r.host}${r.path || "/"}`) || {};
-        return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
-      }),
-    )),
+    btnSm("Export TLS Audit CSV", () => downloadCsv("swirl-ingress-tls-grades.csv", ["Namespace", "Host", "Path", "Service", "Grade", "TLS", "HTTPStatus", "LatencyMs", "HeadersPresent"], flatRoutes.map((r) => {
+      const g = tlsGrades.get(`${r.host}${r.path || "/"}`) || {};
+      return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
+    }))),
   )), flatRoutes.length ? buildTable(
     ["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"],
     flatRoutes.map((r) => _buildIngressRouteTableRow(r, tlsGrades, gradeBtns)),
@@ -1557,22 +1545,15 @@ function _buildAlertmanagerSilencesCard(silences) {
 }
 
 function _renderAlertsActiveAndSilences(slot, al, silRes) {
-  const sm = al.summary || {};
-  const list = al.alerts || [];
-  const silences = (silRes && silRes.silences) || [];
-  const sevSel = selStyled("max-width:150px",
-    optEl("", "All severities"), optEl("critical", "Critical only"), optEl("warning", "Warning only"), optEl("info", "Info only"),
-  );
-  const tblSlot = divBox();
+  const [sm, list, silences] = [al.summary || {}, al.alerts || [], (silRes && silRes.silences) || []];
+  const [sevSel, tblSlot] = [selStyled("max-width:150px", optEl("", "All severities"), optEl("critical", "Critical only"), optEl("warning", "Warning only"), optEl("info", "Info only")), divBox()];
   function paintAlerts() {
-    const sv = sevSel.value;
-    const rows = list.filter((a) => !sv || a.severity === sv);
+    const rows = list.filter((a) => !sevSel.value || a.severity === sevSel.value);
     tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["State", "Severity", "Alert", "Target / Scope", "Summary", "Actions"], rows.map((a) => [
       cellPill(a.state, a.state === "firing" ? "err" : "warn"),
       cellPill(a.severity, a.severity === "critical" ? "err" : (a.severity === "warning" ? "warn" : "info")),
-      cellMono(a.alertname, true),
-      cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"),
+      cellMono(a.alertname, true), cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"),
       spanText(a.summary || a.description || "—"),
       pageActions(
         silRes && silRes.available ? btnSm("Silence", () => _openAlertSilenceModal(a)) : null,
@@ -1580,8 +1561,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
       ),
     ])) : callout("Zero matching active Prometheus alerts.", "ok"));
   }
-  sevSel.addEventListener("change", paintAlerts);
-  paintAlerts();
+  sevSel.addEventListener("change", paintAlerts); paintAlerts();
   slot.appendChild(kpiRow(kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`),
     kpiCard("Critical", String(sm.critical || 0), sm.critical ? "Immediate attention" : "0 critical alerts"),
     kpiCard("Active Silences", silRes && silRes.available ? String(silences.length) : "—", "Alertmanager v2"),

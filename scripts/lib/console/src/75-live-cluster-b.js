@@ -114,14 +114,10 @@ function _openCvesImagePolicyModal() {
 
 function _renderCvesHardeningCard(slot, hard) {
   if (!hard || !hard.available) return;
-  const hs = hard.summary || {};
-  const hlist = hard.workloads || [];
-  const hNsSel = selStyled("max-width:170px", optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
-  const hGapsOnly = checkInput(true);
-  const hSlot = divBox();
+  const [hs, hlist] = [hard.summary || {}, hard.workloads || []];
+  const [hNsSel, hGapsOnly, hSlot] = [selStyled("max-width:170px", optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n))), checkInput(true), divBox()];
   function paintHardening() {
-    const nf = hNsSel.value;
-    const rows = hlist.filter((w) => (!nf || w.namespace === nf) && (!hGapsOnly.checked || w.gapCount > 0));
+    const rows = hlist.filter((w) => (!hNsSel.value || w.namespace === hNsSel.value) && (!hGapsOnly.checked || w.gapCount > 0));
     hSlot.textContent = "";
     hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
       cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true),
@@ -129,9 +125,7 @@ function _renderCvesHardeningCard(slot, hard) {
       w.gaps.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : spanText("PSS-Restricted + limits OK", "color:var(--ok)"),
     ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
   }
-  hNsSel.addEventListener("change", paintHardening);
-  hGapsOnly.addEventListener("change", paintHardening);
-  paintHardening();
+  hNsSel.addEventListener("change", paintHardening); hGapsOnly.addEventListener("change", paintHardening); paintHardening();
   slot.appendChild(cardMt(
     cardHeader(`Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)`, `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.`, pageActions(
       el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"), hNsSel,
@@ -917,38 +911,23 @@ async function _openDrReportModal() {
 }
 
 function _openBackupRpoAuditModal() {
-  openAsyncAuditModal(
-    "Live Longhorn Off-Site Backup RPO Freshness Audit",
-    "Auditing off-site Longhorn backup RPO freshness across all persistent volumes…",
-    "/v1/live/storage/backups/audit",
-    (bSlot, res) => {
-      if (!res || !res.available) {
-        bSlot.appendChild(callout((res && res.reason) || "Backup RPO audit unavailable.", "warn"));
-        return;
-      }
-      const sm = res.summary || {};
-      const rows = res.volumes || [];
-      bSlot.appendChild(kpiRow(
-        kpiCard("Backup Coverage", `${sm.backupCoveragePct ?? 0}%`, `${sm.backedUpCount || 0} / ${sm.volumesTotal || 0} volumes`),
-        kpiCard("Fresh (<=26h)", String(sm.freshUnder26h || 0), `${sm.staleOver24h || 0} >24h · ${sm.staleOver72h || 0} >72h`),
-        kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`),
-      ));
-      bSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-        btnSm("Export CSV", () => downloadCsv(
-          "swirl-backup-rpo-audit.csv",
-          ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"],
-          rows.map((v) => [v.pvcRef, v.volume, v.state, v.actualGiB, v.rpoAgeHours ?? "", v.snapshotCount, v.status, v.lastBackupAt]),
-        )),
-      ));
-      bSlot.appendChild(buildTable(["PVC / Volume", "Actual GiB", "RPO Age", "Snapshots", "Status"], rows.slice(0, 50).map((v) => [
-        divBox(cellMonoMd(v.pvcRef || v.volume, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
-        `${v.actualGiB} GiB`,
-        v.rpoAgeHours != null ? `${v.rpoAgeHours}h` : "never",
-        String(v.snapshotCount || 0),
-        cellPill(v.status, v.status === "fresh" ? "ok" : (v.status === "stale-24h" ? "warn" : "err")),
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live Longhorn Off-Site Backup RPO Freshness Audit", "Auditing off-site Longhorn backup RPO freshness across all persistent volumes…", "/v1/live/storage/backups/audit", (bSlot, res) => {
+    if (!res || !res.available) { bSlot.appendChild(callout((res && res.reason) || "Backup RPO audit unavailable.", "warn")); return; }
+    const [sm, rows] = [res.summary || {}, res.volumes || []];
+    bSlot.appendChild(kpiRow(
+      kpiCard("Backup Coverage", `${sm.backupCoveragePct ?? 0}%`, `${sm.backedUpCount || 0} / ${sm.volumesTotal || 0} volumes`),
+      kpiCard("Fresh (<=26h)", String(sm.freshUnder26h || 0), `${sm.staleOver24h || 0} >24h · ${sm.staleOver72h || 0} >72h`),
+      kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`),
+    ));
+    bSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
+      btnSm("Export CSV", () => downloadCsv("swirl-backup-rpo-audit.csv", ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"], rows.map((v) => [v.pvcRef, v.volume, v.state, v.actualGiB, v.rpoAgeHours ?? "", v.snapshotCount, v.status, v.lastBackupAt]))),
+    ));
+    bSlot.appendChild(buildTable(["PVC / Volume", "Actual GiB", "RPO Age", "Snapshots", "Status"], rows.slice(0, 50).map((v) => [
+      divBox(cellMonoMd(v.pvcRef || v.volume, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
+      `${v.actualGiB} GiB`, v.rpoAgeHours != null ? `${v.rpoAgeHours}h` : "never", String(v.snapshotCount || 0),
+      cellPill(v.status, v.status === "fresh" ? "ok" : (v.status === "stale-24h" ? "warn" : "err")),
+    ])));
+  });
 }
 
 function _renderBackupsLonghornHealth(slot) {
@@ -1474,18 +1453,15 @@ function _renderNodesCapacityAndForecastCards(slot, capRes) {
   slot.appendChild(fcCard);
   apiGet("/v1/live/observability/capacity-forecast").then((fc) => {
     if (!fc || !fc.available || !(fc.dimensions || []).length) return;
-    const fs = fc.summary || {};
-    const dims = fc.dimensions || [];
+    const [fs, dims] = [fc.summary || {}, fc.dimensions || []];
     fcCard.style.display = "";
     fcCard.appendChild(cardHeader("Live 30-Day / 90-Day Linear Capacity Runway Forecast (Prometheus)", "Extrapolated via Prometheus predict_linear() over trailing 7-day telemetry to anticipate saturation weeks ahead.", pageActions(
       cellPill((fs.atRiskCount || 0) === 0 ? "90d Runway Healthy" : `${fs.atRiskCount} Dimension(s) At Risk`, (fs.atRiskCount || 0) === 0 ? "ok" : "warn"),
       btnSm("Export CSV", () => downloadCsv("swirl-capacity-forecast.csv", ["Dimension", "Current", "Forecast30d", "Forecast90d", "Unit", "DaysTo85Pct", "Status"], dims.map((d) => [d.label, d.current ?? "", d.forecast30d ?? "", d.forecast90d ?? "", d.unit, d.daysTo85Pct ?? "", d.status]))),
     )));
+    const fmtD = (v, u) => v != null ? `${v}${u === "%" ? "%" : ` ${u}`}` : "—";
     fcCard.appendChild(buildTable(["Capacity Dimension", "Current", "30-Day Forecast", "90-Day Forecast", "Est. Days to 85%", "Status"], dims.map((d) => [
-      cellStrong(d.label),
-      cellMono(d.current != null ? `${d.current}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—"),
-      cellMono(d.forecast30d != null ? `${d.forecast30d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—"),
-      cellMono(d.forecast90d != null ? `${d.forecast90d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—"),
+      cellStrong(d.label), cellMono(fmtD(d.current, d.unit)), cellMono(fmtD(d.forecast30d, d.unit)), cellMono(fmtD(d.forecast90d, d.unit)),
       cellMono(d.daysTo85Pct != null ? `${d.daysTo85Pct}d` : (d.unit === "%" ? ">90d / flat" : "—")),
       cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "warning" ? "warn" : "err")),
     ])));
@@ -1577,21 +1553,17 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
   for (const ev of allEvents) { const rsn = ev.reason || "Unknown"; reasonCounts[rsn] = (reasonCounts[rsn] || 0) + Number(ev.count || 1); }
   const topReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]).slice(0, 10);
   let activeReason = "";
-  const evTypeSel = selStyled("max-width:140px", optEl("", `All (${allEvents.length})`), optEl("Warning", `Warning (${allEvents.filter((e) => e.type === "Warning").length})`), optEl("Normal", `Normal (${allEvents.filter((e) => e.type !== "Warning").length})`));
-  const evNsSel = selStyled("max-width:170px", optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n)));
-  const evSearch = searchInput("Search object or message…", "max-width:210px");
-  const reasonBar = filterPills("margin-bottom:10px");
-  const evSlot = divBox();
+  const [evTypeSel, evNsSel, evSearch, reasonBar, evSlot] = [
+    selStyled("max-width:140px", optEl("", `All (${allEvents.length})`), optEl("Warning", `Warning (${allEvents.filter((e) => e.type === "Warning").length})`), optEl("Normal", `Normal (${allEvents.filter((e) => e.type !== "Warning").length})`)),
+    selStyled("max-width:170px", optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n))),
+    searchInput("Search object or message…", "max-width:210px"), filterPills("margin-bottom:10px"), divBox(),
+  ];
   function paintEvents() {
-    const tf = evTypeSel.value;
-    const nf = evNsSel.value;
-    const q = evSearch.value.trim().toLowerCase();
+    const [tf, nf, q] = [evTypeSel.value, evNsSel.value, evSearch.value.trim().toLowerCase()];
     reasonBar.textContent = "";
     if (topReasons.length) {
       reasonBar.appendChild(filterPill("All Reasons", !activeReason, () => { activeReason = ""; paintEvents(); }));
-      for (const [rsn, cnt] of topReasons) {
-        reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); }));
-      }
+      for (const [rsn, cnt] of topReasons) reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); }));
     }
     const rows = allEvents.filter((e) => (!tf || e.type === tf) && (!nf || e.namespace === nf) && (!activeReason || (e.reason || "Unknown") === activeReason) && (!q || `${e.object || ""} ${e.reason || ""} ${e.message || ""}`.toLowerCase().includes(q)));
     evSlot.textContent = "";
@@ -1599,10 +1571,7 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
       cellPill(ev.type || "Normal", ev.type === "Warning" ? "warn" : "muted"), ev.namespace || "—", cellMono(ev.object), ev.reason, String(ev.count || 1), formatDate(ev.lastTimestamp), ev.message,
     ])) : cardSub("Zero matching Kubernetes events."));
   }
-  evTypeSel.addEventListener("change", paintEvents);
-  evNsSel.addEventListener("change", paintEvents);
-  evSearch.addEventListener("input", paintEvents);
-  paintEvents();
+  evTypeSel.addEventListener("change", paintEvents); evNsSel.addEventListener("change", paintEvents); evSearch.addEventListener("input", paintEvents); paintEvents();
   slot.appendChild(cardBox(cardHeader(`Live Cluster Events Explorer (${allEvents.length})`, "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips.", pageActions(evTypeSel, evNsSel, evSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message]))))), reasonBar, evSlot));
 }
 
