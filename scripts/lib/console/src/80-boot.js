@@ -129,8 +129,7 @@ async function boot() {
   applyRuntimeBrandingToDom(brandMeta);
   Object.assign(state, {
     sizes: sz.sizes || {}, currency: sz.currency || "EUR", driverCaps: (capsMeta && capsMeta.kinds) || {},
-    regions: rg.regions || {}, images: im.images || {}, me,
-    docsSections: docsMeta.sections || [], docsArticles: docsMeta.articles || [], sshKeys: sshMeta.items || [],
+    regions: rg.regions || {}, images: im.images || {}, me, docsSections: docsMeta.sections || [], docsArticles: docsMeta.articles || [], sshKeys: sshMeta.items || [],
   });
   await refreshCoreData(); connectProjectStream();
   if (state.view === "docs" && state.docsActiveId) { await openDocArticle(state.docsActiveId); return; }

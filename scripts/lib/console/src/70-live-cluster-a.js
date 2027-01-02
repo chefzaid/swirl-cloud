@@ -527,18 +527,13 @@ function _buildCronJobRow(cj) {
   const stText = lj.status || (cj.lastSuccessfulTime ? "Complete" : "Never");
   const stClass = stText === "Complete" ? "pill-ok" : (stText === "Active" ? "pill-info" : (stText === "Failed" ? "pill-err" : "pill-muted"));
   return [
-    cj.namespace,
-    cellMono(cj.name, true),
-    el("code", { class: "mono", text: cj.schedule }),
+    cj.namespace, cellMono(cj.name, true), el("code", { class: "mono", text: cj.schedule }),
     cellPill(cj.suspend ? "Suspended" : "Active", cj.suspend ? "warn" : "ok"),
-    divBox(cellPill(stText, stClass),
-      cj.lastScheduleTime ? subSpan(formatDate(cj.lastScheduleTime), "margin-left:6px") : null,
-    ),
+    divBox(cellPill(stText, stClass), cj.lastScheduleTime ? subSpan(formatDate(cj.lastScheduleTime), "margin-left:6px") : null),
     cj.canTrigger ? btnSm("Run Now", async () => {
       try {
         const r = await apiRequest("POST", `/v1/live/cronjobs/${encodeURIComponent(cj.namespace)}/${encodeURIComponent(cj.name)}/trigger`, {});
-        toast(`Triggered live Job ${r.namespace}/${r.jobName}`, "ok");
-        renderView();
+        toast(`Triggered live Job ${r.namespace}/${r.jobName}`, "ok"); renderView();
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary") : cellPill("Read-only", "muted"),
   ];
@@ -591,25 +586,17 @@ function _openRoutingSliModal() {
 }
 
 function _openRoutingTlsComplianceModal() {
-  openAsyncAuditModal(
-    "Live HTTPS TLS 1.2/1.3 Compliance Audit",
-    "Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…",
-    "/v1/live/security/tls-compliance",
-    (tSlot, res) => {
-      const sm = res.summary || {};
-      const rows = res.endpoints || [];
-      tSlot.appendChild(kpiRow(
-        kpiCard("TLS Compliance", `${sm.compliancePct ?? 100}%`, `${sm.compliantCount || 0} / ${sm.endpointsTotal || 0} endpoints`),
-        kpiCard("TLS 1.3 / 1.2 / Legacy", `${sm.tls13Count || 0} / ${sm.tls12Count || 0} / ${sm.legacyTlsCount || 0}`, `Min cert: ${sm.minCertDaysRemaining ?? "—"}d`),
-      ));
-      tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
-        cellMonoMd(x.endpoint, true),
-        cellPill(x.tlsVersion, "info", true),
-        x.certDaysRemaining != null ? `${x.certDaysRemaining}d` : "—",
-        cellPill(x.status, x.status === "compliant" ? "ok" : "err"),
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live HTTPS TLS 1.2/1.3 Compliance Audit", "Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…", "/v1/live/security/tls-compliance", (tSlot, res) => {
+    const [sm, rows] = [res.summary || {}, res.endpoints || []];
+    tSlot.appendChild(kpiRow(
+      kpiCard("TLS Compliance", `${sm.compliancePct ?? 100}%`, `${sm.compliantCount || 0} / ${sm.endpointsTotal || 0} endpoints`),
+      kpiCard("TLS 1.3 / 1.2 / Legacy", `${sm.tls13Count || 0} / ${sm.tls12Count || 0} / ${sm.legacyTlsCount || 0}`, `Min cert: ${sm.minCertDaysRemaining ?? "—"}d`),
+    ));
+    tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
+      cellMonoMd(x.endpoint, true), cellPill(x.tlsVersion, "info", true),
+      x.certDaysRemaining != null ? `${x.certDaysRemaining}d` : "—", cellPill(x.status, x.status === "compliant" ? "ok" : "err"),
+    ])));
+  });
 }
 
 function _openRoutingPacketDropsModal() {
@@ -691,24 +678,13 @@ function _openRoutingEdgeAuditModal() {
 
 function _buildRoutingTrafficTable(svcs, win) {
   if (!svcs.length) return cardSub("No Traefik ingress traffic recorded in this window.");
-  return buildTable(
-    ["Namespace", "Backend Service", "5m RPS", `Requests (${win})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
-    svcs.slice(0, 25).map((s) => [
-      cellPillMono(s.namespace || "—"),
-      cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
-      cellMono(`${s.rps5m}/s`),
-      cellMono(String(s.requestsWindow)),
-      cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
-      divStyled("display:flex;gap:4px;align-items:center",
-        cellPill(`4xx:${s.count4xx}`, s.count4xx > 0 ? "muted" : "ok", true),
-        cellPill(`5xx:${s.count5xx}`, s.count5xx > 0 ? "err" : "ok", true),
-      ),
-      cellPill(s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—", s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "warn" : "muted", true),
-      s.namespace && s.serviceName
-        ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName))
-        : "—",
-    ]),
-  );
+  return buildTable(["Namespace", "Backend Service", "5m RPS", `Requests (${win})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"], svcs.slice(0, 25).map((s) => [
+    cellPillMono(s.namespace || "—"), cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
+    cellMono(`${s.rps5m}/s`), cellMono(String(s.requestsWindow)), cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
+    divStyled("display:flex;gap:4px;align-items:center", cellPill(`4xx:${s.count4xx}`, s.count4xx > 0 ? "muted" : "ok", true), cellPill(`5xx:${s.count5xx}`, s.count5xx > 0 ? "err" : "ok", true)),
+    cellPill(s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—", s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "warn" : "muted", true),
+    s.namespace && s.serviceName ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName)) : "—",
+  ]));
 }
 
 function _buildRoutingTrafficHeader(ts, svcs, win, wSel) {
@@ -738,8 +714,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
       const next = await apiGetOr(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`);
       if (next && next.available) paintTrafficCard(next);
     })));
-    trfSlot.textContent = "";
-    trfSlot.appendChild(_buildRoutingTrafficHeader(ts, svcs, win, wSel));
+    trfSlot.textContent = ""; trfSlot.appendChild(_buildRoutingTrafficHeader(ts, svcs, win, wSel));
     trfSlot.appendChild(kpiRow(
       kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${win})`),
       kpiCard("5xx Server Errors", String(ts.total5xx || 0), `${ts.error5xxPct ?? 0}% error rate`),
@@ -1048,8 +1023,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
     const [certPill, allCerts] = [(st) => st === "ok" ? "pill-ok" : (st === "warning" ? "pill-warn" : "pill-err"), _collectSortedCerts(trCerts, httpsCerts, k3sCerts)];
     slot.appendChild(cardMb(
       cardHeader("Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)", `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).`, pageActions(
-        btnSm("Export .ics Calendar", () => _exportCertsIcs(allCerts)),
-        btnSm("Export CSV", () => downloadCsv("swirl-live-certificates.csv", ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"], allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]))),
+        btnSm("Export .ics Calendar", () => _exportCertsIcs(allCerts)), btnSm("Export CSV", () => downloadCsv("swirl-live-certificates.csv", ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"], allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]))),
         cellPill((cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid"), (cs.expiredCount || 0) > 0 ? "err" : ((cs.expiringSoonCount || 0) > 0 ? "warn" : "ok")),
       )),
       kpiRow(
@@ -1126,11 +1100,7 @@ async function renderLiveTabRouting(slot, ctx) {
 }
 
 function _openAlertSilenceModal(presetAlert) {
-  const [nameIn, nsIn, cmtIn, errSlot] = [
-    textInput("e.g. HostMaintenanceServiceFailed", (presetAlert && presetAlert.alertname) || ""),
-    textInput("Optional namespace (blank = all)", (presetAlert && presetAlert.namespace) || ""),
-    textInput("Maintenance window / investigation ticket reference"), divBox(),
-  ];
+  const [nameIn, nsIn, cmtIn, errSlot] = [textInput("e.g. HostMaintenanceServiceFailed", (presetAlert && presetAlert.alertname) || ""), textInput("Optional namespace (blank = all)", (presetAlert && presetAlert.namespace) || ""), textInput("Maintenance window / investigation ticket reference"), divBox()];
   const durSel = selBox(optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"));
   openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", divBox(errSlot,
     formRow(formField("Alertname (exact match)", nameIn), formField("Namespace (optional)", nsIn)),
@@ -1150,8 +1120,7 @@ function _openAlertSilenceModal(presetAlert) {
 function _openAlertFatigueAuditModal() {
   openAsyncAuditModal("Live 7-Day Alert Fatigue & Flapping Leaderboard", "Computing 7-day Prometheus alert flapping and firing frequency…", "/v1/live/alerts/noise", (nSlot, res) => {
     if (!res || !res.available) { nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn")); return; }
-    const nsSm = res.summary || {};
-    const aRows = res.alerts || [];
+    const [nsSm, aRows] = [res.summary || {}, res.alerts || []];
     nSlot.appendChild(kpiRow(
       kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
       kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
@@ -1256,8 +1225,7 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
   const [sm, list, silences] = [al.summary || {}, al.alerts || [], (silRes && silRes.silences) || []];
   const [sevSel, tblSlot] = [selStyled("max-width:150px", optEl("", "All severities"), optEl("critical", "Critical only"), optEl("warning", "Warning only"), optEl("info", "Info only")), divBox()];
   function paintAlerts() {
-    const rows = list.filter((a) => !sevSel.value || a.severity === sevSel.value);
-    tblSlot.textContent = "";
+    const rows = list.filter((a) => !sevSel.value || a.severity === sevSel.value); tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["State", "Severity", "Alert", "Target / Scope", "Summary", "Actions"], rows.map((a) => [
       cellPill(a.state, a.state === "firing" ? "err" : "warn"), cellPill(a.severity, a.severity === "critical" ? "err" : (a.severity === "warning" ? "warn" : "info")),
       cellMono(a.alertname, true), cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"), spanText(a.summary || a.description || "—"),

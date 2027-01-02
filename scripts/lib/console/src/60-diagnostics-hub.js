@@ -817,8 +817,7 @@ async function _runDiagnosticsPillarSweep(sweepBanner) {
 
 async function _runDiagnosticsDomainSweep(sweepBanner, kind) {
   const spec = _DIAGNOSTICS_DOMAIN_SWEEPS[kind] || _DIAGNOSTICS_DOMAIN_SWEEPS.Host;
-  sweepBanner.textContent = "";
-  sweepBanner.appendChild(callout(`Running parallel live ${kind} sweep…`));
+  sweepBanner.textContent = ""; sweepBanner.appendChild(callout(`Running parallel live ${kind} sweep…`));
   const t0 = Date.now();
   try {
     const results = await Promise.all(spec.urls.map((u) => apiGet(u)));
@@ -831,10 +830,7 @@ async function _runDiagnosticsDomainSweep(sweepBanner, kind) {
       monoSpan(summaryTxt, "font-size:11px;flex:1"),
       _hubCopyBtn("Copy", () => lineOut, `${kind} sweep summary copied`),
     ));
-  } catch (e) {
-    sweepBanner.textContent = "";
-    sweepBanner.appendChild(renderActionableError(e));
-  }
+  } catch (e) { sweepBanner.textContent = ""; sweepBanner.appendChild(renderActionableError(e)); }
 }
 
 function _summarizeAll7Sweep([sec, sto, net, fin, obs, git, hst]) {
@@ -974,10 +970,7 @@ function _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, handlers) 
   searchInp.addEventListener("input", () => handlers.onQuery(searchInp.value));
   searchInp.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && searchInp.value) {
-      ev.preventDefault(); ev.stopPropagation();
-      searchInp.value = "";
-      handlers.onQuery("");
-      return;
+      ev.preventDefault(); ev.stopPropagation(); searchInp.value = ""; handlers.onQuery(""); return;
     }
     if (ev.key === "ArrowDown") {
       const firstCard = listSlot.querySelector('[role="button"]');
@@ -1145,8 +1138,7 @@ async function _fetchMergedDeploymentLogs(namespace, deployment, controls, metaL
 }
 
 function openLiveDeploymentLogsModal(namespace, deployment) {
-  const metaLine = cardSub("Merging logs across all pods…", "margin-bottom:8px");
-  const pre = codeBox(t("loading"), "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
+  const [metaLine, pre] = [cardSub("Merging logs across all pods…", "margin-bottom:8px"), codeBox(t("loading"), "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word")];
   let [rawLogs, stopAuto] = ["", () => {}];
   const controls = _createDeploymentLogsControls({
     onFilter: () => _paintMergedDeploymentLogs(pre, rawLogs, controls.podFilter, controls.filterIn),
@@ -1275,8 +1267,7 @@ async function openConsoleStatusModal() {
       apiGetLive("/v1/live/capabilities", { permissions: {} }),
       apiGetLive("/v1/live/health/matrix", { components: [] }), apiGetLive("/v1/live/readiness/summary"),
     ]);
-    holder.textContent = "";
-    const bk = (st && st.backends) || {};
+    holder.textContent = ""; const bk = (st && st.backends) || {};
     _renderConsoleStatusReadinessBanner(holder, rdy);
     holder.appendChild(kpiRow(kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
       kpiCard("OpenAPI Surface", `${st.openapiPaths ?? 0} paths`, "Zero-CDN CSP-strict SPA"),

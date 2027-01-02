@@ -108,8 +108,7 @@ function _renderCvesHardeningCard(slot, hard) {
   const [hs, hlist] = [hard.summary || {}, hard.workloads || []];
   const [hNsSel, hGapsOnly, hSlot] = [selStyled("max-width:170px", optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n))), checkInput(true), divBox()];
   function paintHardening() {
-    const rows = hlist.filter((w) => (!hNsSel.value || w.namespace === hNsSel.value) && (!hGapsOnly.checked || w.gapCount > 0));
-    hSlot.textContent = "";
+    const rows = hlist.filter((w) => (!hNsSel.value || w.namespace === hNsSel.value) && (!hGapsOnly.checked || w.gapCount > 0)); hSlot.textContent = "";
     hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
       cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true), cellPill(w.hardened ? "Hardened" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
       w.gaps.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : spanText("PSS-Restricted + limits OK", "color:var(--ok)"),
@@ -424,8 +423,7 @@ async function _openRegistryHygieneModal() {
   const holder = cardSub("Cross-referencing Container Registry repositories against running Kubernetes pods…");
   let cachedRh = null;
   openModal("Sovereign Container Registry Hygiene Audit", holder, [
-    btnSm("Export CSV", () => { if (cachedRh) downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location])); }),
-    btn(t("close"), closeModal),
+    btnSm("Export CSV", () => { if (cachedRh) downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location])); }), btn(t("close"), closeModal),
   ]);
   try {
     const rh = await apiGet("/v1/live/gitlab/registry/hygiene");
@@ -455,8 +453,7 @@ function _renderPipelinesRegistryCard(slot, regRes) {
   if (!regRes || !regRes.available) return;
   const [repos, gc, hideCache, regSlot] = [regRes.repositories || [], regRes.onlineGc || {}, checkInput(true), divBox()];
   function paintRepos() {
-    const rows = repos.filter((r) => !hideCache.checked || !r.isCache);
-    regSlot.textContent = "";
+    const rows = repos.filter((r) => !hideCache.checked || !r.isCache); regSlot.textContent = "";
     regSlot.appendChild(rows.length ? buildTable(["OCI Repository", "Type", "Location", "Action"], rows.map((r) => [
       cellMono(r.path, true), cellPill(r.isCache ? "build cache" : "image", r.isCache ? "muted" : "ok"), cellMonoMd(r.location),
       btnSm("Tags", () => _openRegistryRepoTagsModal(r)),
@@ -468,8 +465,7 @@ function _renderPipelinesRegistryCard(slot, regRes) {
       btnSm("Audit Usage vs Cluster", _openRegistryHygieneModal),
       el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"),
       gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null,
-    )),
-    regSlot,
+    )), regSlot,
   ));
 }
 
@@ -641,19 +637,14 @@ function _openArgocdDriftModal() {
 function _openArgocdBatchSyncModal(outOfSyncApps) {
   const body = divBox(callout(`This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.`, "warn", "margin-bottom:10px"),
     buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
-      cellStrong(a.name),
-      cellPill(a.syncStatus, "warn"),
-      cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
-      cellMono(a.revision || "?"),
+      cellStrong(a.name), cellPill(a.syncStatus, "warn"), cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"), cellMono(a.revision || "?"),
     ])),
   );
   openModal("Confirm Batch Argo CD Sync (OutOfSync Apps)", body, [
     btn(`Trigger Sync (${outOfSyncApps.length})`, async () => {
       try {
         const r = await apiRequest("POST", "/live/argocd/sync-outofsync", { dryRun: false });
-        closeModal();
-        toast(`Batch synced ${r.syncedCount || 0} OutOfSync app(s)${r.failedCount ? ` (${r.failedCount} failed)` : ""}`, r.failedCount ? "warn" : "ok");
-        renderView();
+        closeModal(); toast(`Batch synced ${r.syncedCount || 0} OutOfSync app(s)${r.failedCount ? ` (${r.failedCount} failed)` : ""}`, r.failedCount ? "warn" : "ok"); renderView();
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-primary"),
     btn(t("close"), closeModal),
@@ -902,15 +893,11 @@ async function _openPvcRestoreSandboxModal(p) {
     const bks = hist.backups || [];
     openModal(`Restore Off-Site Backup to Sandbox PVC — ${p.namespace}/${p.name}`, bks.length ? divBox(callout("Creates a new PVC (<name>-restored-...) beside the live volume using Retain VolumeSnapshotContent. Live data is never touched.", "info", "margin-bottom:10px"),
       buildTable(["Backup", "Created At", "Size", "Action"], bks.map((bk) => [
-        cellMono(bk.name),
-        formatDate(bk.createdAt),
-        bk.sizeBytes ? `${(bk.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
+        cellMono(bk.name), formatDate(bk.createdAt), bk.sizeBytes ? `${(bk.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
         btnSm("Restore Beside Live", async () => {
           try {
             const r = await apiRequest("POST", "/live/backups/restore", { namespace: p.namespace, pvc: p.name, backupName: bk.name });
-            closeModal();
-            toast(`Started sandboxed restore -> ${r.namespace}/${r.restoredPvc}`, "ok");
-            renderView();
+            closeModal(); toast(`Started sandboxed restore -> ${r.namespace}/${r.restoredPvc}`, "ok"); renderView();
           } catch (err) { toast(err.message, "err"); }
         }, "btn btn-sm btn-primary"),
       ])),
@@ -942,16 +929,11 @@ function _renderBackupsPvcsAndSnapshots(slot, bvs, pvcs, snaps) {
     ])),
   ));
   slot.appendChild(cardBox(cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`), buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => [
-    p.namespace,
-    divBox(cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
-    p.storageClass || "—",
-    p.capacity || "—",
-    _buildBackupPvcActions(p),
+    p.namespace, divBox(cellStrong(p.name), p.isRestoreSandbox ? el("span", { class: "pill pill-warn", style: "margin-left:6px", text: "RESTORE SANDBOX" }) : null),
+    p.storageClass || "—", p.capacity || "—", _buildBackupPvcActions(p),
   ]))));
   slot.appendChild(cardBox(cardHeader(`Live CSI VolumeSnapshots (${snaps.length})`), snaps.length ? buildTable(["Namespace", "Snapshot", "Source PVC", "Class", "Ready", "Created"], snaps.map((s) => [
-    s.namespace, s.name, s.sourcePvc, s.snapshotClass,
-    cellPill(s.readyToUse ? "Ready" : "Pending", s.readyToUse ? "ok" : "warn"),
-    formatDate(s.creationTime),
+    s.namespace, s.name, s.sourcePvc, s.snapshotClass, cellPill(s.readyToUse ? "Ready" : "Pending", s.readyToUse ? "ok" : "warn"), formatDate(s.creationTime),
   ])) : cardSub("No active CSI VolumeSnapshots yet. Use Take Snapshot Now on any Longhorn PVC above.")));
 }
 
@@ -1011,8 +993,7 @@ async function _openLiveDrainReadinessModal() {
 }
 
 function _renderIncidentPostmortemBody(bodyHolder, pm, hrs) {
-  const [sm, tl] = [pm.summary || {}, pm.timeline || []];
-  bodyHolder.textContent = "";
+  const [sm, tl] = [pm.summary || {}, pm.timeline || []]; bodyHolder.textContent = "";
   bodyHolder.appendChild(kpiRow(
     kpiCard("Timeline Events", String(sm.eventsTotal || 0), `Last ${pm.windowHours || hrs}h`),
     kpiCard("K8s Warnings", String(sm.k8sWarnings || 0), `${sm.oomKills || 0} OOMKill(s)`),
@@ -1321,10 +1302,7 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
   ];
   function paintEvents() {
     const [tf, nf, q] = [evTypeSel.value, evNsSel.value, evSearch.value.trim().toLowerCase()]; reasonBar.textContent = "";
-    if (topReasons.length) {
-      reasonBar.appendChild(filterPill("All Reasons", !activeReason, () => { activeReason = ""; paintEvents(); }));
-      topReasons.forEach(([rsn, cnt]) => reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); })));
-    }
+    if (topReasons.length) { reasonBar.appendChild(filterPill("All Reasons", !activeReason, () => { activeReason = ""; paintEvents(); })); topReasons.forEach(([rsn, cnt]) => reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); }))); }
     const rows = allEvents.filter((e) => (!tf || e.type === tf) && (!nf || e.namespace === nf) && (!activeReason || (e.reason || "Unknown") === activeReason) && (!q || `${e.object || ""} ${e.reason || ""} ${e.message || ""}`.toLowerCase().includes(q)));
     evSlot.textContent = ""; evSlot.appendChild(rows.length ? buildTable(["Type", "Namespace", "Object", "Reason", "Count", "Last Seen", "Message"], rows.slice(0, 80).map((ev) => [cellPill(ev.type || "Normal", ev.type === "Warning" ? "warn" : "muted"), ev.namespace || "—", cellMono(ev.object), ev.reason, String(ev.count || 1), formatDate(ev.lastTimestamp), ev.message])) : cardSub("Zero matching Kubernetes events."));
   }
