@@ -42,6 +42,16 @@ def _validate_switching_fees(switching_fee_eur: float, egress_fee_eur: float, ef
         )
 
 
+def _validate_transition_days(transition_days: int, extended_transition_reason: str | None) -> None:
+    if transition_days < 30:
+        raise DataActViolationError(f"Data Act Art. 25(2)(a): minimum transition period is 30d, got {transition_days}d")
+    if transition_days > 30:
+        if transition_days > 210:
+            raise DataActViolationError("Data Act Art. 25(4): extended transition may not exceed 7 months (210d)")
+        if not extended_transition_reason or not extended_transition_reason.strip():
+            raise DataActViolationError("Transition >30d requires explicit technical justification (Data Act Art. 25(4))")
+
+
 def _validate_switching_terms(
     notice_days: int,
     transition_days: int,
@@ -60,13 +70,7 @@ def _validate_switching_terms(
             raise DataActViolationError(f"{field_name} must be an integer, not boolean")
     if notice_days <= 0 or notice_days > 60:
         raise DataActViolationError(f"Data Act Art. 25(2)(d): maximum notice period is 2 months (60d), got {notice_days}d")
-    if transition_days < 30:
-        raise DataActViolationError(f"Data Act Art. 25(2)(a): minimum transition period is 30d, got {transition_days}d")
-    if transition_days > 30:
-        if transition_days > 210:
-            raise DataActViolationError("Data Act Art. 25(4): extended transition may not exceed 7 months (210d)")
-        if not extended_transition_reason or not extended_transition_reason.strip():
-            raise DataActViolationError("Transition >30d requires explicit technical justification (Data Act Art. 25(4))")
+    _validate_transition_days(transition_days, extended_transition_reason)
     if post_exit_retrieval_days < 30:
         raise DataActViolationError(
             f"Data Act Art. 25(2)(g): post-transition retrieval window must be >= 30d, got {post_exit_retrieval_days}d"

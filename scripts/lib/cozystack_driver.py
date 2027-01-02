@@ -365,7 +365,22 @@ def _pg_pooler_doc(name, ns, labels, *, pooler_name, instances, pooler_type, max
     }
 
 
-def _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec):
+def _build_barman_object_store(dest_path, secret_name, endpoint_url, *, wal_gzip=False):
+    store = {
+        "destinationPath": dest_path,
+        "s3Credentials": {
+            "accessKeyId": {"name": secret_name, "key": "ACCESS_KEY_ID"},
+            "secretAccessKey": {"name": secret_name, "key": "ACCESS_SECRET_KEY"},
+        },
+    }
+    if wal_gzip:
+        store["wal"] = {"compression": "gzip"}
+    if endpoint_url:
+        store["endpointURL"] = str(endpoint_url).strip()
+    return store
+
+
+def _apply_pg_bootstrap(pg_spec, name, spec):
     if spec.get("forkFromSnapshot"):
         snap_name = str(spec["forkFromSnapshot"]).strip()
         if not DNS_NAME_RE.fullmatch(snap_name):
@@ -383,15 +398,9 @@ def _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec):
         }
     elif spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
         secret_name = spec.get("sourceBackupSecret", f"{name}-restore-s3")
-        barman_src = {
-            "destinationPath": spec["sourceBackupPath"],
-            "s3Credentials": {
-                "accessKeyId": {"name": secret_name, "key": "ACCESS_KEY_ID"},
-                "secretAccessKey": {"name": secret_name, "key": "ACCESS_SECRET_KEY"},
-            },
-        }
-        if spec.get("sourceBackupEndpointURL"):
-            barman_src["endpointURL"] = str(spec["sourceBackupEndpointURL"]).strip()
+        barman_src = _build_barman_object_store(
+            spec["sourceBackupPath"], secret_name, spec.get("sourceBackupEndpointURL")
+        )
         pg_spec["bootstrap"] = {
             "recovery": {
                 "source": "origin-backup",
@@ -399,6 +408,10 @@ def _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec):
             }
         }
         pg_spec["externalClusters"] = [{"name": "origin-backup", "barmanObjectStore": barman_src}]
+
+
+def _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec):
+    _apply_pg_bootstrap(pg_spec, name, spec)
     if spec.get("replicaOf"):
         src_cluster = str(spec["replicaOf"]).strip()
         if not DNS_NAME_RE.fullmatch(src_cluster):
@@ -410,16 +423,9 @@ def _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec):
         }]
     if size_entry.get("pitr") and spec.get("backupDestinationPath"):
         backup_secret = spec.get("backupSecret", f"{name}-backup-s3")
-        barman_dst = {
-            "destinationPath": spec["backupDestinationPath"],
-            "s3Credentials": {
-                "accessKeyId": {"name": backup_secret, "key": "ACCESS_KEY_ID"},
-                "secretAccessKey": {"name": backup_secret, "key": "ACCESS_SECRET_KEY"},
-            },
-            "wal": {"compression": "gzip"},
-        }
-        if spec.get("backupEndpointURL"):
-            barman_dst["endpointURL"] = str(spec["backupEndpointURL"]).strip()
+        barman_dst = _build_barman_object_store(
+            spec["backupDestinationPath"], backup_secret, spec.get("backupEndpointURL"), wal_gzip=True
+        )
         pg_spec["backup"] = {
             "retentionPolicy": spec.get("retentionPolicy", "30d"),
             "barmanObjectStore": barman_dst,
@@ -1746,6 +1752,22 @@ class KubectlCozystackDriver:
         """List Kubernetes cluster nodes for live host capacity synchronization."""
         return (self.client._request("GET", "/api/v1/nodes") or {}).get("items") or []
 
+    def _delete_managed_items(self, api_version, plural, namespaced, selector):
+        for item in self._list(api_version, plural, selector):
+            meta = item.get("metadata") or {}
+            labels = meta.get("labels") or {}
+            # Skip controller-owned children (e.g. CDI-managed DataVolume/PVC or CNPG pods)
+            # whose ownerReferences garbage-collect them automatically with the parent resource.
+            if labels.get("app.kubernetes.io/managed-by") != FIELD_MANAGER:
+                continue
+            ns = meta.get("namespace") if namespaced else None
+            path = f"{_collection_path(api_version, plural, ns)}/{meta['name']}"
+            try:
+                self.client._request("DELETE", path)
+            except Exception as exc:  # noqa: BLE001
+                if getattr(exc, "status_code", None) != 404:
+                    raise
+
     def delete(self, resource_id):
         if not RESOURCE_ID_RE.fullmatch(str(resource_id or "")):
             raise ValueError(f"Invalid resource_id {resource_id!r}")
@@ -1753,20 +1775,7 @@ class KubectlCozystackDriver:
         for (api_version, kind), (plural, namespaced) in RESOURCE_TYPES.items():
             if kind in ("Namespace", "ResourceQuota") or not self._api_available(api_version):
                 continue
-            for item in self._list(api_version, plural, selector):
-                meta = item.get("metadata") or {}
-                labels = meta.get("labels") or {}
-                # Skip controller-owned children (e.g. CDI-managed DataVolume/PVC or CNPG pods)
-                # whose ownerReferences garbage-collect them automatically with the parent resource.
-                if labels.get("app.kubernetes.io/managed-by") != FIELD_MANAGER:
-                    continue
-                ns = meta.get("namespace") if namespaced else None
-                path = f"{_collection_path(api_version, plural, ns)}/{meta['name']}"
-                try:
-                    self.client._request("DELETE", path)
-                except Exception as exc:  # noqa: BLE001
-                    if getattr(exc, "status_code", None) != 404:
-                        raise
+            self._delete_managed_items(api_version, plural, namespaced, selector)
 
     def live_resource_ids(self):
         ids = set()

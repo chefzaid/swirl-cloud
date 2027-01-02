@@ -233,8 +233,31 @@ class EnvironmentServices(Services):
 
 
 class EnvironmentOnboarding:
-    def __init__(self, onboarding, checkout, contract, context):
+    def _prepare_environment_settings(self, checkout, contract, context, profile):
         from repository_onboarding import local_path, load_json, OnboardingError
+        pending_settings = []
+        for env, target in self.targets.items():
+            self.registrations[env] = self.registration(env)
+            settings_path = f"{contract['deployment']['settingsDirectory']}/{env}/settings.json"
+            settings_file = local_path(checkout.root, settings_path, existing=False)
+            settings = load_json(settings_file) if settings_file.exists() else {}
+            if set(settings) - {"appSubdomain", "trustedProxyCIDRs", "highAvailability", "databaseName", "databaseTimeouts",
+                                "observability"}:
+                raise OnboardingError("Unknown application environment setting")
+            database_timeouts(settings.get("databaseTimeouts"))
+            validate_observability(settings.get("observability"), setting=True)
+            if "appSubdomain" in settings and settings["appSubdomain"] != context["APP_SUBDOMAIN"]:
+                raise OnboardingError(f"Changing {env}'s saved application label requires an explicit hostname migration; "
+                                      "pinned deployments still need their existing DNS and identity callbacks")
+            settings.update(appSubdomain=context["APP_SUBDOMAIN"])
+            settings.setdefault("trustedProxyCIDRs", target["podCIDR"])
+            settings.setdefault("highAvailability", profile == "infra/overlays/ha")
+            pending_settings.append((settings_file, settings))
+            self.paths.append(settings_path)
+        return pending_settings
+
+    def __init__(self, onboarding, checkout, contract, context):
+        from repository_onboarding import local_path, OnboardingError
         self.onboarding, self.checkout, self.contract, self.context = onboarding, checkout, contract, context
         document = onboarding.kubectl("get", "configmap", "deployment-environments", "-n", "infra", "-o", "json")
         self.inventory = validate_inventory(json.loads(document["data"]["environments.json"]), allow_partial=True)
@@ -257,25 +280,7 @@ class EnvironmentOnboarding:
             raise OnboardingError("Version 2 supports the common runtime base and its HA profile")
         self.targets = {name: environment_context(self.inventory, name) for name in sorted(self.inventory["environments"])}
         self.registrations = {}
-        pending_settings = []
-        for env, target in self.targets.items():
-            self.registrations[env] = self.registration(env)
-            settings_path = f"{contract['deployment']['settingsDirectory']}/{env}/settings.json"
-            settings_file = local_path(checkout.root, settings_path, existing=False)
-            settings = load_json(settings_file) if settings_file.exists() else {}
-            if set(settings) - {"appSubdomain", "trustedProxyCIDRs", "highAvailability", "databaseName", "databaseTimeouts",
-                                "observability"}:
-                raise OnboardingError("Unknown application environment setting")
-            database_timeouts(settings.get("databaseTimeouts"))
-            validate_observability(settings.get("observability"), setting=True)
-            if "appSubdomain" in settings and settings["appSubdomain"] != context["APP_SUBDOMAIN"]:
-                raise OnboardingError(f"Changing {env}'s saved application label requires an explicit hostname migration; "
-                                      "pinned deployments still need their existing DNS and identity callbacks")
-            settings.update(appSubdomain=context["APP_SUBDOMAIN"])
-            settings.setdefault("trustedProxyCIDRs", target["podCIDR"])
-            settings.setdefault("highAvailability", profile == "infra/overlays/ha")
-            pending_settings.append((settings_file, settings))
-            self.paths.append(settings_path)
+        pending_settings = self._prepare_environment_settings(checkout, contract, context, profile)
         # Validate every saved label before changing public settings or shared
         # clients: only the selected environment will receive a new deployment.
         path.write_text(inventory_json(self.inventory) + "\n")

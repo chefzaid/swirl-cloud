@@ -69,6 +69,20 @@ def _sign_airgap_manifest(sign_key: str | pathlib.Path, namespace: str, manifest
     return manifest_path.with_suffix(".json.sig")
 
 
+def _record_airgap_feeds(feeds: dict[str, str | pathlib.Path]) -> dict[str, dict]:
+    recorded_feeds: dict[str, dict] = {}
+    for feed_name in sorted(feeds):
+        fpath = pathlib.Path(feeds[feed_name])
+        if fpath.is_symlink() or not fpath.is_file():
+            raise AirgapError(f"Feed {feed_name!r} artifact not found or symlinked: {fpath}")
+        recorded_feeds[feed_name] = {
+            "filename": fpath.name,
+            "sizeBytes": fpath.stat().st_size,
+            "sha256": _sha256_file(fpath),
+        }
+    return recorded_feeds
+
+
 def build_airgap_transfer_bundle(
     *,
     release_version: str,
@@ -92,16 +106,7 @@ def build_airgap_transfer_bundle(
     if bdir.is_symlink():
         raise AirgapError(f"Refusing to write air-gap bundle through symlinked directory: {bdir}")
     bdir.mkdir(parents=True, exist_ok=True)
-    recorded_feeds: dict[str, dict] = {}
-    for feed_name in sorted(feeds):
-        fpath = pathlib.Path(feeds[feed_name])
-        if fpath.is_symlink() or not fpath.is_file():
-            raise AirgapError(f"Feed {feed_name!r} artifact not found or symlinked: {fpath}")
-        recorded_feeds[feed_name] = {
-            "filename": fpath.name,
-            "sizeBytes": fpath.stat().st_size,
-            "sha256": _sha256_file(fpath),
-        }
+    recorded_feeds = _record_airgap_feeds(feeds)
 
     manifest: dict[str, object] = {
         "schemaVersion": 1,

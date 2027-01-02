@@ -746,21 +746,9 @@ def delete_user_ssh_key(plane: cp.CloudControlPlane, *, actor: str, key_id: str)
 
 
 # ---------- 6. Signed Application Deployments, Rollback & Sleep ----------
-def record_deployment(
-    plane: cp.CloudControlPlane,
-    *,
-    org_id: str,
-    project_id: str,
-    app_name: str,
-    env: str = "dev",
-    git_sha: str = "HEAD",
-    image_digest: str = "",
-    trivy_status: str = "passed",
-    actor: str = "developer",
-    role: str = "developer",
-) -> dict:
-    ensure_governance_schema(plane)
-    plane._enforce(actor, role, "resource.create", org_id, project_id)
+def _validate_deployment_inputs(
+    org_id: str, project_id: str, app_name: str, env: str, git_sha: str, image_digest: str, trivy_status: str, role: str
+) -> tuple[str, str, str, str]:
     app = str(app_name or "").strip().lower()
     env_n = str(env or "dev").strip().lower()
     if not app or len(app) > 64:
@@ -777,6 +765,27 @@ def record_deployment(
     digest = str(image_digest or "").strip() or f"sha256:{hashlib.sha256(f'{org_id}/{project_id}/{app}/{sha_clean}'.encode()).hexdigest()}"
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("image_digest must be pinned by a valid 64-hex sha256: digest")
+    return app, env_n, sha_clean, digest
+
+
+def record_deployment(
+    plane: cp.CloudControlPlane,
+    *,
+    org_id: str,
+    project_id: str,
+    app_name: str,
+    env: str = "dev",
+    git_sha: str = "HEAD",
+    image_digest: str = "",
+    trivy_status: str = "passed",
+    actor: str = "developer",
+    role: str = "developer",
+) -> dict:
+    ensure_governance_schema(plane)
+    plane._enforce(actor, role, "resource.create", org_id, project_id)
+    app, env_n, sha_clean, digest = _validate_deployment_inputs(
+        org_id, project_id, app_name, env, git_sha, image_digest, trivy_status, role
+    )
     dep_id = cp.new_id("dep")
     ts = cp.iso(None)
     plane.conn.execute("BEGIN IMMEDIATE")

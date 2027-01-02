@@ -31,6 +31,24 @@ class CustomEnvironmentError(ValueError):
     pass
 
 
+def _validate_env_namespace(name: str, kind: str, entry: dict, seen_namespaces: set[str]) -> str:
+    # Preserve legacy default namespaces for int/uat/prod; derive deterministic namespace otherwise
+    default_ns = "apps" if (name == "prod" and kind == "production") else f"apps-{name}"
+    namespace = str(entry.get("namespace") or default_ns).strip()
+    if not DNS_LABEL_RE.fullmatch(namespace):
+        raise CustomEnvironmentError(f"Invalid namespace {namespace!r} for environment {name!r}")
+    if namespace in RESERVED_PLATFORM_NAMESPACES:
+        raise CustomEnvironmentError(
+            f"Namespace {namespace!r} is reserved for platform infrastructure and cannot be assigned to environment {name!r}"
+        )
+    if namespace in seen_namespaces:
+        raise CustomEnvironmentError(
+            f"Duplicate namespace {namespace!r}: each deployment environment must have an isolated namespace"
+        )
+    seen_namespaces.add(namespace)
+    return namespace
+
+
 def _validate_single_environment(
     idx: int,
     entry: dict,
@@ -52,20 +70,7 @@ def _validate_single_environment(
         )
     seen.add(name)
 
-    # Preserve legacy default namespaces for int/uat/prod; derive deterministic namespace otherwise
-    default_ns = "apps" if (name == "prod" and kind == "production") else f"apps-{name}"
-    namespace = str(entry.get("namespace") or default_ns).strip()
-    if not DNS_LABEL_RE.fullmatch(namespace):
-        raise CustomEnvironmentError(f"Invalid namespace {namespace!r} for environment {name!r}")
-    if namespace in RESERVED_PLATFORM_NAMESPACES:
-        raise CustomEnvironmentError(
-            f"Namespace {namespace!r} is reserved for platform infrastructure and cannot be assigned to environment {name!r}"
-        )
-    if namespace in seen_namespaces:
-        raise CustomEnvironmentError(
-            f"Duplicate namespace {namespace!r}: each deployment environment must have an isolated namespace"
-        )
-    seen_namespaces.add(namespace)
+    namespace = _validate_env_namespace(name, kind, entry, seen_namespaces)
     return {
         "name": name,
         "kind": kind,

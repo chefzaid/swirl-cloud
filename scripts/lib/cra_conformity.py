@@ -32,8 +32,7 @@ class CraConformityError(ValueError):
     """Raised when a CRA conformity pack fails validation."""
 
 
-def build_cra_conformity_pack(
-    *,
+def _validate_cra_inputs(
     release_version: str,
     release_date: date,
     support_end_date: date,
@@ -41,9 +40,7 @@ def build_cra_conformity_pack(
     manufacturer_address: str,
     sbom_sha256: str,
     vex_sha256: str,
-    controls_path: pathlib.Path | None = None,
-) -> dict:
-    """Build a CRA Annex VII / Annex V supplier conformity pack validated against compliance-controls.yaml."""
+) -> None:
     if not str(release_version or "").strip():
         raise CraConformityError("release_version is required")
     if not str(manufacturer_name or "").strip() or not str(manufacturer_address or "").strip():
@@ -56,6 +53,24 @@ def build_cra_conformity_pack(
         )
     if not _SHA256_RE.fullmatch(str(sbom_sha256 or "")) or not _SHA256_RE.fullmatch(str(vex_sha256 or "")):
         raise CraConformityError("sbom_sha256 and vex_sha256 must be 64-character SHA-256 hex digests")
+
+
+def build_cra_conformity_pack(
+    *,
+    release_version: str,
+    release_date: date,
+    support_end_date: date,
+    manufacturer_name: str,
+    manufacturer_address: str,
+    sbom_sha256: str,
+    vex_sha256: str,
+    controls_path: pathlib.Path | None = None,
+) -> dict:
+    """Build a CRA Annex VII / Annex V supplier conformity pack validated against compliance-controls.yaml."""
+    _validate_cra_inputs(
+        release_version, release_date, support_end_date,
+        manufacturer_name, manufacturer_address, sbom_sha256, vex_sha256,
+    )
 
     cpath = controls_path or (ROOT / "k8s/files/compliance-controls.yaml")
     catalog = yaml.safe_load(cpath.read_text(encoding="utf-8"))

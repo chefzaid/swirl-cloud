@@ -41,20 +41,7 @@ class ElasticPolicy:
     scale_out_ci_queue_depth: int = 3
     idle_drain_minutes: int = 20
 
-    def validate(self) -> None:
-        spec = APPROVED_EU_PROVIDERS.get(self.provider)
-        if spec is None:
-            raise ValueError(
-                f"Provider {self.provider!r} is not an approved EU provider "
-                f"({sorted(APPROVED_EU_PROVIDERS)})"
-            )
-        if self.region not in spec["regions"]:
-            raise ValueError(
-                f"Region {self.region!r} is not an approved EU region for "
-                f"{self.provider} ({spec['regions']})"
-            )
-        if isinstance(self.max_burst_workers, bool) or self.max_burst_workers < 0 or self.max_burst_workers > 20:
-            raise ValueError(f"max_burst_workers out of bounds (0..20): {self.max_burst_workers}")
+    def _validate_limits_and_thresholds(self) -> None:
         if (
             isinstance(self.max_monthly_burst_budget_eur, bool)
             or not math.isfinite(float(self.max_monthly_burst_budget_eur))
@@ -75,6 +62,22 @@ class ElasticPolicy:
         ):
             if isinstance(val, bool) or not math.isfinite(float(val)) or not (0.0 < float(val) <= 1.0):
                 raise ValueError(f"{label} must be a finite number in (0, 1]")
+
+    def validate(self) -> None:
+        spec = APPROVED_EU_PROVIDERS.get(self.provider)
+        if spec is None:
+            raise ValueError(
+                f"Provider {self.provider!r} is not an approved EU provider "
+                f"({sorted(APPROVED_EU_PROVIDERS)})"
+            )
+        if self.region not in spec["regions"]:
+            raise ValueError(
+                f"Region {self.region!r} is not an approved EU region for "
+                f"{self.provider} ({spec['regions']})"
+            )
+        if isinstance(self.max_burst_workers, bool) or self.max_burst_workers < 0 or self.max_burst_workers > 20:
+            raise ValueError(f"max_burst_workers out of bounds (0..20): {self.max_burst_workers}")
+        self._validate_limits_and_thresholds()
 
 
 def _validate_elastic_inputs(

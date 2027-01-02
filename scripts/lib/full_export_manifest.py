@@ -98,6 +98,19 @@ def _record_export_artifact(base: Path, base_resolved: Path, item: object, seen_
     }
 
 
+def _normalize_export_exclusions(exclusions: list[dict] | None) -> list[dict]:
+    clean_exclusions = []
+    for exc in exclusions or []:
+        if not isinstance(exc, dict):
+            raise FullExportError("Every excluded item must be an object with path and reason")
+        epath = str(exc.get("path", "")).strip()
+        reason = str(exc.get("reason", "")).strip()
+        if not epath or not reason:
+            raise FullExportError("Every excluded item must declare both path and reason")
+        clean_exclusions.append({"path": epath, "reason": reason})
+    return clean_exclusions
+
+
 def build_export_manifest(
     *,
     export_dir: str | Path,
@@ -129,15 +142,7 @@ def build_export_manifest(
     if missing_domains:
         raise FullExportError(f"Export missing required domain(s): {', '.join(missing_domains)}")
 
-    clean_exclusions = []
-    for exc in exclusions or []:
-        if not isinstance(exc, dict):
-            raise FullExportError("Every excluded item must be an object with path and reason")
-        epath = str(exc.get("path", "")).strip()
-        reason = str(exc.get("reason", "")).strip()
-        if not epath or not reason:
-            raise FullExportError("Every excluded item must declare both path and reason")
-        clean_exclusions.append({"path": epath, "reason": reason})
+    clean_exclusions = _normalize_export_exclusions(exclusions)
 
     manifest = {
         "schemaVersion": 1,
@@ -158,14 +163,7 @@ def build_export_manifest(
     return manifest
 
 
-def _verify_export_manifest_entry(base: Path, base_resolved: Path, entry: object) -> tuple[str | None, str | None]:
-    """Validate one manifest file entry. Returns (verified_domain, error_message)."""
-    if not isinstance(entry, dict):
-        return None, "Manifest file entry must be an object"
-    domain = str(entry.get("domain", "")).strip()
-    if domain not in REQUIRED_DOMAINS:
-        return None, f"Unknown manifest export domain: {domain!r}"
-    rel = str(entry.get("path", "") or "").strip()
+def _resolve_manifest_file(base: Path, base_resolved: Path, rel: str) -> tuple[Path | None, str | None]:
     if not rel or rel.startswith("/") or ".." in Path(rel).parts:
         return None, f"Unsafe manifest relative path: {rel!r}"
     raw_path = base / rel
@@ -178,6 +176,20 @@ def _verify_export_manifest_entry(base: Path, base_resolved: Path, entry: object
         return None, f"Manifest path escapes export directory: {rel!r}"
     if not full_path.is_file():
         return None, f"Missing exported file: {rel}"
+    return full_path, None
+
+
+def _verify_export_manifest_entry(base: Path, base_resolved: Path, entry: object) -> tuple[str | None, str | None]:
+    """Validate one manifest file entry. Returns (verified_domain, error_message)."""
+    if not isinstance(entry, dict):
+        return None, "Manifest file entry must be an object"
+    domain = str(entry.get("domain", "")).strip()
+    if domain not in REQUIRED_DOMAINS:
+        return None, f"Unknown manifest export domain: {domain!r}"
+    rel = str(entry.get("path", "") or "").strip()
+    full_path, path_err = _resolve_manifest_file(base, base_resolved, rel)
+    if path_err is not None or full_path is None:
+        return None, path_err
     actual_hash = _sha256_file(full_path)
     claimed_hash = entry.get("sha256")
     if not isinstance(claimed_hash, str) or not _SHA256_RE.fullmatch(claimed_hash) or not hmac.compare_digest(actual_hash, claimed_hash):
@@ -187,23 +199,29 @@ def _verify_export_manifest_entry(base: Path, base_resolved: Path, entry: object
     return domain, None
 
 
-def verify_export_directory(export_dir: str | Path) -> dict:
-    """Verify an export directory completely offline against EXPORT-MANIFEST.json."""
-    base = Path(export_dir)
+def _load_export_manifest(base: Path) -> tuple[dict | None, dict | None]:
     if base.is_symlink() or not base.is_dir():
-        return {"passed": False, "verified_files": 0, "domains_verified": 0,
-                "failures": [f"Missing or symlinked export directory: {base}"]}
+        return None, {"passed": False, "verified_files": 0, "domains_verified": 0,
+                      "failures": [f"Missing or symlinked export directory: {base}"]}
     manifest_path = base / "EXPORT-MANIFEST.json"
     if not manifest_path.is_file() or manifest_path.is_symlink():
-        return {"passed": False, "verified_files": 0, "domains_verified": 0,
-                "failures": ["Missing or symlinked EXPORT-MANIFEST.json"]}
-
+        return None, {"passed": False, "verified_files": 0, "domains_verified": 0,
+                      "failures": ["Missing or symlinked EXPORT-MANIFEST.json"]}
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
-        return {"passed": False, "failures": [f"Malformed EXPORT-MANIFEST.json: {exc}"]}
+        return None, {"passed": False, "failures": [f"Malformed EXPORT-MANIFEST.json: {exc}"]}
     if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
-        return {"passed": False, "failures": ["EXPORT-MANIFEST.json must contain a files list"]}
+        return None, {"passed": False, "failures": ["EXPORT-MANIFEST.json must contain a files list"]}
+    return manifest, None
+
+
+def verify_export_directory(export_dir: str | Path) -> dict:
+    """Verify an export directory completely offline against EXPORT-MANIFEST.json."""
+    base = Path(export_dir)
+    manifest, err_result = _load_export_manifest(base)
+    if err_result is not None or manifest is None:
+        return err_result or {"passed": False, "failures": ["Malformed EXPORT-MANIFEST.json"]}
 
     failures: list[str] = []
     if not isinstance(manifest.get("customer_key_fingerprint"), str) or not manifest["customer_key_fingerprint"].strip():
