@@ -152,7 +152,7 @@ class LiveKeycloakClient:
             return text[:240] or f"HTTP {status}"
 
     def _admin_json(self, method: str, subpath: str, body: Any = None) -> tuple[int, Any]:
-        data = json.dumps(body).encode("utf-8") if body is not None else None
+        data = (body is not None and json.dumps(body).encode("utf-8")) or None
         path = f"/admin/realms/{quote(self.realm, safe='')}{subpath}"
         for attempt in range(2):
             tok = self._ensure_token()
@@ -209,12 +209,8 @@ class LiveKeycloakClient:
             q += f"&search={quote(search.strip(), safe='')}"
         _, raw_users = self._admin_json("GET", f"/users{q}")
         users = []
-        for u in raw_users or []:
-            uid = u.get("id", "")
-            # Skip internal service-account-* technical identities in human user view
-            uname = u.get("username", "")
-            if uname.startswith("service-account-"):
-                continue
+        for u in (x for x in (raw_users or []) if not x.get("username", "").startswith("service-account-")):
+            uid, uname = u.get("id", ""), u.get("username", "")
             ugroups = []
             if uid:
                 try:

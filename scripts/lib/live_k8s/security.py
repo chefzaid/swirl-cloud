@@ -232,13 +232,11 @@ class SecurityMixin:
                 "podsTokenDisabled": 0,
             })
             rec["podsCount"] += 1
-            if mounts_token:
-                rec["podsMountingToken"] += 1
-            else:
-                rec["podsTokenDisabled"] += 1
+            rec["podsMountingToken"] += int(mounts_token)
+            rec["podsTokenDisabled"] += int(not mounts_token)
         accounts = sorted(
             sa_map.values(),
-            key=lambda x: (0 if (x["isDefault"] and x["podsMountingToken"] > 0) else 1, -x["podsMountingToken"], x["namespace"], x["serviceAccount"]),
+            key=lambda x: (not (x["isDefault"] and x["podsMountingToken"] > 0), -x["podsMountingToken"], x["namespace"], x["serviceAccount"]),
         )
         score = 100
         if pods_total:
@@ -519,26 +517,29 @@ class SecurityMixin:
             wname = str(meta.get("name") or "")
             pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
             w_keys = w_sref = w_cmref = w_lit = 0
-            for c in (pspec.get("containers") or []):
-                cname = str(c.get("name") or "")
-                for e in (c.get("env") or []):
-                    ename = str(e.get("name") or "")
-                    vf = e.get("valueFrom") or {}
-                    w_keys += 1
-                    if "secretKeyRef" in vf:
-                        w_sref += 1
-                    elif "configMapKeyRef" in vf:
-                        w_cmref += 1
-                    elif not vf:
-                        w_lit += 1
-                        if _ENV_SECRET_KEY_RE.search(ename) and not _ENV_BENIGN_KEY_RE.search(ename) and str(e.get("value") or "").strip():
-                            suspicious.append({
-                                "namespace": ns,
-                                "workload": f"{kind_lbl}/{wname}",
-                                "container": cname,
-                                "keyName": ename,
-                                "issue": "Secret-like env key uses literal value instead of secretKeyRef (value never read)",
-                            })
+            env_pairs = (
+                (str(c.get("name") or ""), e)
+                for c in (pspec.get("containers") or [])
+                for e in (c.get("env") or [])
+            )
+            for cname, e in env_pairs:
+                ename = str(e.get("name") or "")
+                vf = e.get("valueFrom") or {}
+                w_keys += 1
+                if "secretKeyRef" in vf:
+                    w_sref += 1
+                elif "configMapKeyRef" in vf:
+                    w_cmref += 1
+                elif not vf:
+                    w_lit += 1
+                    if _ENV_SECRET_KEY_RE.search(ename) and not _ENV_BENIGN_KEY_RE.search(ename) and str(e.get("value") or "").strip():
+                        suspicious.append({
+                            "namespace": ns,
+                            "workload": f"{kind_lbl}/{wname}",
+                            "container": cname,
+                            "keyName": ename,
+                            "issue": "Secret-like env key uses literal value instead of secretKeyRef (value never read)",
+                        })
             tot_keys += w_keys
             tot_secret_refs += w_sref
             tot_cm_refs += w_cmref

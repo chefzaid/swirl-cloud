@@ -145,10 +145,9 @@ def validate_public_egress_cidrs(
             raise error_cls(f"{label} may not use 0.0.0.0/0, ::/0, or /1 split-world CIDRs")
         if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
             raise error_cls(f"{label} may not target loopback/link-local CIDR {raw!r}")
-        if net.version == 4 and any(net.overlaps(priv) for priv in CLUSTER_PRIVATE_NETS):
-            raise error_cls(f"{label} may not target internal cluster CIDR {raw!r}")
-        if net.version == 6 and any(net.overlaps(priv) for priv in CLUSTER_PRIVATE_V6_NETS):
-            raise error_cls(f"{label} may not target internal IPv6 CIDR {raw!r}")
+        priv_nets, fam = {4: (CLUSTER_PRIVATE_NETS, "cluster"), 6: (CLUSTER_PRIVATE_V6_NETS, "IPv6")}[net.version]
+        if any(net.overlaps(priv) for priv in priv_nets):
+            raise error_cls(f"{label} may not target internal {fam} CIDR {raw!r}")
         validated.append(str(net))
     return validated
 
@@ -284,6 +283,14 @@ def strict_int(
         raise error_cls(f"{label} must be an integer, got {value!r}") from exc
 
 
+def _check_base_subdirs(base: Path, target: Path, error_cls: type[Exception]) -> None:
+    cur = Path(base)
+    for part in target.relative_to(cur).parent.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise error_cls(f"Refusing symlinked output subdirectory: {cur}")
+
+
 def safe_write_text(
     path: Path | str,
     text: str,
@@ -298,11 +305,7 @@ def safe_write_text(
     """Write UTF-8 text safely with O_NOFOLLOW, refusing symlinked targets/ancestors."""
     target = Path(path)
     if base is not None:
-        cur = Path(base)
-        for part in target.relative_to(cur).parent.parts:
-            cur = cur / part
-            if cur.is_symlink():
-                raise error_cls(f"Refusing symlinked output subdirectory: {cur}")
+        _check_base_subdirs(base, target, error_cls)
     if check_parents and any(parent.is_symlink() for parent in target.parents):
         raise error_cls(f"Refusing to write {label} through symlink: {target}")
     if mkdir:

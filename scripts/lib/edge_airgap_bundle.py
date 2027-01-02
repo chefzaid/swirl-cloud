@@ -181,7 +181,7 @@ def _verify_airgap_feed_artifact(adir: pathlib.Path, adir_root: pathlib.Path, fe
         return f"Path traversal detected for {feed_name}: {fname!r}"
     if not fpath.is_file():
         return f"Missing feed artifact for {feed_name}: {fname}"
-    expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
+    expected_sha = isinstance(meta, dict) and meta.get("sha256")
     if not isinstance(expected_sha, str) or not _SHA256_HEX_RE.fullmatch(expected_sha):
         return f"Invalid SHA-256 digest in manifest for {feed_name} ({fname})"
     if not hmac.compare_digest(_sha256_file(fpath), expected_sha):
@@ -230,10 +230,11 @@ def verify_airgap_transfer_bundle(
         errors.append(f"Manifest missing required feeds: {', '.join(missing)}")
 
     adir_root = adir.resolve()
-    for feed_name, meta in sorted(feeds.items()):
-        err = _verify_airgap_feed_artifact(adir, adir_root, feed_name, meta)
-        if err is not None:
-            errors.append(err)
+    errors.extend(
+        err
+        for err in (_verify_airgap_feed_artifact(adir, adir_root, fn, mt) for fn, mt in sorted(feeds.items()))
+        if err is not None
+    )
 
     return len(errors) == 0, errors
 

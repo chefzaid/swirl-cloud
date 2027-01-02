@@ -80,12 +80,14 @@ def assessment_results(results, generated, version, platform=None):
                 observation["remarks"] = "\n".join(details[:10])
             observations.append(observation)
             observed.append({"observation-uuid": observation["uuid"]})
-        for duty in result.get("duties", []):
-            observation = {"uuid": stable_uuid("observation", result["id"], "duty", duty["id"], timestamp(generated)),
-                           "title": f"duty {duty['id']}", "description": f"Control-calendar duty {duty['id']}: {duty['status']}.",
-                           "methods": ["EXAMINE"], "collected": timestamp(generated)}
-            observations.append(observation)
-            observed.append({"observation-uuid": observation["uuid"]})
+        duty_obs = [
+            {"uuid": stable_uuid("observation", result["id"], "duty", duty["id"], timestamp(generated)),
+             "title": f"duty {duty['id']}", "description": f"Control-calendar duty {duty['id']}: {duty['status']}.",
+             "methods": ["EXAMINE"], "collected": timestamp(generated)}
+            for duty in result.get("duties", [])
+        ]
+        observations.extend(duty_obs)
+        observed.extend({"observation-uuid": obs["uuid"]} for obs in duty_obs)
         finding = {"uuid": stable_uuid("finding", result["id"], timestamp(generated)), "title": result["title"],
                    "description": f"{result['title']}: {result['status'].lower()} on {timestamp(generated)}.",
                    "props": [{"name": "status", "ns": NAMESPACE, "value": result["status"]}],
@@ -100,10 +102,7 @@ def assessment_results(results, generated, version, platform=None):
               "start": timestamp(generated), "end": timestamp(generated),
               "reviewed-controls": {"control-selections": [{"include-all": {}}]}}
     # OSCAL lists hold at least one item: an empty one is left out.
-    if observations:
-        result["observations"] = observations
-    if findings:
-        result["findings"] = findings
+    result.update({k: v for k, v in (("observations", observations), ("findings", findings)) if v})
     return {"assessment-results": {
         "uuid": stable_uuid("assessment-results", timestamp(generated)),
         "metadata": metadata("Swirl Cloud compliance assessment results", generated, version),
@@ -225,7 +224,7 @@ def connector_payload(results, generated, target="vanta", platform=None):
             records.append({
                 "uniqueId": f"swirl-cloud:{item['id']}",
                 "displayName": item.get("title", item["id"]),
-                "status": "PASSING" if passed else "FAILING",
+                "status": ("FAILING", "PASSING")[passed],
                 "lastEvaluatedAt": ts,
                 "checksTotal": len(item.get("checks") or []),
                 "checksPassing": sum(1 for c in (item.get("checks") or []) if c.get("status") == "PASS"),
@@ -242,9 +241,9 @@ def connector_payload(results, generated, target="vanta", platform=None):
             records.append({
                 "control_ref": item["id"],
                 "title": item.get("title", item["id"]),
-                "state": "compliant" if passed else "non_compliant",
+                "state": ("non_compliant", "compliant")[passed],
                 "observed_at": ts,
-                "proof_mode": "automated" if (item.get("checks") or []) else "manual",
+                "proof_mode": ("manual", "automated")[bool(item.get("checks"))],
             })
     return {
         "connector": tgt,

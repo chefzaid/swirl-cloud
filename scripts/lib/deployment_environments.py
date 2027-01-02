@@ -186,9 +186,7 @@ def validate_gateway(gateway):
         if not isinstance(gateway["nodeCIDRs"], list) or not gateway["nodeCIDRs"]:
             raise ValueError()
         networks = [ipaddress.ip_network(cidr, strict=True) for cidr in gateway["nodeCIDRs"]]
-        if any(network.version != 4 or not network.subnet_of(TAILSCALE_ADDRESSES) for network in networks):
-            raise ValueError()
-        if not any(address in network for network in networks):
+        if any(network.version != 4 or not network.subnet_of(TAILSCALE_ADDRESSES) for network in networks) or not any(address in network for network in networks):
             raise ValueError()
     except (ValueError, TypeError):
         raise InventoryError("Gateway address and nodeCIDRs must identify the platform's Tailscale nodes") from None
@@ -284,6 +282,14 @@ def allocate_node_networks(environment, target, allocated):
         allocated.append((environment, network))
 
 
+def _validate_remote_networks(environment, target, allocated):
+    if target.setdefault("encryptedTransportInterface", "tailscale0") != "tailscale0":
+        raise InventoryError("Application nodes must reach shared services over tailscale0")
+    if not isinstance(target.get("nodeCIDRs"), list) or not target["nodeCIDRs"]:
+        raise ValueError()
+    allocate_node_networks(environment, target, allocated)
+
+
 def validate_networks(environment, target, local, allocated):
     try:
         network = ipaddress.ip_network(target["podCIDR"], strict=True)
@@ -293,11 +299,7 @@ def validate_networks(environment, target, local, allocated):
             if "nodeCIDRs" in target or "encryptedTransportInterface" in target:
                 raise InventoryError("Local targets reuse platform networking; omit remote node and interface settings")
             return
-        if target.setdefault("encryptedTransportInterface", "tailscale0") != "tailscale0":
-            raise InventoryError("Application nodes must reach shared services over tailscale0")
-        if not isinstance(target.get("nodeCIDRs"), list) or not target["nodeCIDRs"]:
-            raise ValueError()
-        allocate_node_networks(environment, target, allocated)
+        _validate_remote_networks(environment, target, allocated)
     except InventoryError:
         # Already names the field at fault; the generic message below would hide it.
         raise

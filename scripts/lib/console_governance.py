@@ -137,8 +137,8 @@ def _validate_config_entry_inputs(
     if scope == "application" and not app.strip():
         raise ValueError("Scope 'application' requires app")
     tcs._validate_key(key)
-    norm_env = env.strip().lower() if scope != "project" else ""
-    norm_app = app.strip().lower() if scope == "application" else ""
+    norm_env = ("", env.strip().lower())[scope != "project"]
+    norm_app = ("", app.strip().lower())[scope == "application"]
     if norm_env == "prod" and role not in ("admin", "owner", "operator"):
         raise cp.AuthorizationError("Only org owners/admins may modify production config or secrets")
     if not isinstance(is_secret, bool):
@@ -674,7 +674,7 @@ def set_hyok_status(plane: cp.CloudControlPlane, *, org_id: str, new_status: str
         if cur.rowcount != 1:
             raise ValueError(f"HYOK binding for org {org_id!r} has been cryptographically destroyed and cannot be modified")
         updated = dict(plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone())
-        action = "hyok.kill_switch.withdraw" if new_status == "withdrawn" else "hyok.kill_switch.restore"
+        action = ("hyok.kill_switch.restore", "hyok.kill_switch.withdraw")[new_status == "withdrawn"]
         plane._record_audit(actor, role, action, org_id, "platform", org_id, dict(row), updated, "allowed", reason or action, None)
         plane.conn.execute("COMMIT")
         return updated
