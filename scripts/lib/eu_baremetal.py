@@ -2600,6 +2600,16 @@ def _build_dr_recovery_steps(scenario: str, target: str, failed: list[dict[str, 
     return steps
 
 
+def _dr_rto_and_verdict(failed: list[dict[str, Any]], surviving: list[dict[str, Any]], quorum_ok: bool, surv_cores: int, tot_cores: int) -> tuple[int, str]:
+    if not failed:
+        return 0, "SURVIVES-AUTOMATICALLY"
+    if not surviving:
+        return 120, "TOTAL-OUTAGE-OFFSITE-RESTORE"
+    if quorum_ok and surv_cores >= tot_cores * 0.5:
+        return 8, "SURVIVES-AUTOMATICALLY"
+    return (8 if quorum_ok else 45), "DEGRADED-MANUAL-RECOVERY"
+
+
 def simulate_dr_failover(
     plane: cp.CloudControlPlane,
     *,
@@ -2618,7 +2628,8 @@ def simulate_dr_failover(
         {"id": "bm-ref-2", "hostname": "eu-cp-hz-02", "provider": "hetzner", "datacenter": "FSN1", "country": "DE", "k3s_role": "control-plane", "cores": 8, "ram_gib": 64, "usable_storage_gib": 960},
         {"id": "bm-ref-3", "hostname": "eu-cp-scw-03", "provider": "scaleway", "datacenter": "fr-par-1", "country": "FR", "k3s_role": "control-plane", "cores": 8, "ram_gib": 64, "usable_storage_gib": 960},
     ]
-    tgt = str(target or "").strip() or (fleet[0]["provider"] if sc == "provider" else (fleet[0]["datacenter"] if sc == "datacenter" else fleet[0]["hostname"]))
+    default_key = {"provider": "provider", "datacenter": "datacenter", "server": "hostname"}[sc]
+    tgt = str(target or "").strip() or fleet[0][default_key]
     failed = [s for s in fleet if _matches_dr_failure(s, sc, tgt)]
     surviving = [s for s in fleet if not _matches_dr_failure(s, sc, tgt)]
     tot_cp = sum(1 for s in fleet if s["k3s_role"] == "control-plane")
@@ -2628,8 +2639,7 @@ def simulate_dr_failover(
     surv_cores = sum(int(s.get("cores") or 0) for s in surviving)
     tot_ram = max(1, sum(int(s.get("ram_gib") or 0) for s in fleet))
     surv_ram = sum(int(s.get("ram_gib") or 0) for s in surviving)
-    rto_min = 0 if not failed else (8 if quorum_ok and surviving else (45 if surviving else 120))
-    verdict = "SURVIVES-AUTOMATICALLY" if (quorum_ok and surv_cores >= tot_cores * 0.5) else ("DEGRADED-MANUAL-RECOVERY" if surviving else "TOTAL-OUTAGE-OFFSITE-RESTORE")
+    rto_min, verdict = _dr_rto_and_verdict(failed, surviving, quorum_ok, surv_cores, tot_cores)
     return {
         "mode": ("active-fleet", "reference-ha-fleet")[ref_mode],
         "scenario": sc, "target": tgt, "verdict": verdict,

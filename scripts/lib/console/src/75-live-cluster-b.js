@@ -65,22 +65,11 @@ function _openCvesRotationCalendarModal() {
 
 function _openCvesServiceAccountsModal() {
   openAsyncAuditModal("Live Kubernetes ServiceAccount Token Hygiene Audit", "Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…", "/v1/live/security/serviceaccounts", (sSlot, res) => {
-    if (!res || !res.available) { sSlot.appendChild(callout("ServiceAccount audit unavailable.", "warn")); return; }
-    const sSm = res.summary || {};
-    const accs = res.accounts || [];
-    sSlot.appendChild(kpiRow(
-      kpiCard("SA Hygiene Score", `${sSm.hygieneScore ?? 100} / 100`, `${sSm.podsAudited || 0} pods audited`),
-      kpiCard("Default SA w/ Token", String(sSm.defaultSaWithTokenPods || 0), "CIS 5.1.5 / 5.1.6 risk"),
-      kpiCard("Token Disabled", String(sSm.tokenDisabledPods || 0), `${sSm.customSaWithTokenPods || 0} dedicated SA`),
-    ));
-    sSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-      btnSm("Export CSV", () => downloadCsv("swirl-serviceaccounts-audit.csv", ["Namespace", "ServiceAccount", "IsDefault", "Pods", "MountingToken", "TokenDisabled"], accs.map((a) => [a.namespace, a.serviceAccount, a.isDefault ? "yes" : "no", a.podsCount, a.podsMountingToken, a.podsTokenDisabled]))),
-    ));
-    sSlot.appendChild(buildTable(["Namespace", "ServiceAccount", "Pods", "Mounting Token", "Token Disabled"], accs.slice(0, 60).map((a) => [
-      cellPillMono(a.namespace), cellMono(a.serviceAccount, true), String(a.podsCount),
-      cellPill(a.podsMountingToken, a.isDefault && a.podsMountingToken > 0 ? "warn" : "ok", true),
-      String(a.podsTokenDisabled),
-    ])));
+    if (!res || !res.available) return sSlot.appendChild(callout("ServiceAccount audit unavailable.", "warn"));
+    const [sSm, accs] = [res.summary || {}, res.accounts || []];
+    sSlot.appendChild(kpiRow(kpiCard("SA Hygiene Score", `${sSm.hygieneScore ?? 100} / 100`, `${sSm.podsAudited || 0} pods audited`), kpiCard("Default SA w/ Token", String(sSm.defaultSaWithTokenPods || 0), "CIS 5.1.5 / 5.1.6 risk"), kpiCard("Token Disabled", String(sSm.tokenDisabledPods || 0), `${sSm.customSaWithTokenPods || 0} dedicated SA`)));
+    sSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end", btnSm("Export CSV", () => downloadCsv("swirl-serviceaccounts-audit.csv", ["Namespace", "ServiceAccount", "IsDefault", "Pods", "MountingToken", "TokenDisabled"], accs.map((a) => [a.namespace, a.serviceAccount, a.isDefault ? "yes" : "no", a.podsCount, a.podsMountingToken, a.podsTokenDisabled])))));
+    sSlot.appendChild(buildTable(["Namespace", "ServiceAccount", "Pods", "Mounting Token", "Token Disabled"], accs.slice(0, 60).map((a) => [cellPillMono(a.namespace), cellMono(a.serviceAccount, true), String(a.podsCount), cellPill(a.podsMountingToken, a.isDefault && a.podsMountingToken > 0 ? "warn" : "ok", true), String(a.podsTokenDisabled)])));
   });
 }
 
@@ -107,19 +96,16 @@ function _renderCvesHardeningCard(slot, hard) {
   if (!hard || !hard.available) return;
   const [hs, hlist] = [hard.summary || {}, hard.workloads || []];
   const [hNsSel, hGapsOnly, hSlot] = [selStyled("max-width:170px", optEl("", "All namespaces"), ...Array.from(new Set(hlist.map((w) => w.namespace))).sort().map((n) => optEl(n, n))), checkInput(true), divBox()];
-  function paintHardening() {
+  const paintHardening = () => {
     const rows = hlist.filter((w) => (!hNsSel.value || w.namespace === hNsSel.value) && (!hGapsOnly.checked || w.gapCount > 0)); hSlot.textContent = "";
     hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
       cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true), cellPill(w.hardened ? "Hardened" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
       w.gaps.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : spanText("PSS-Restricted + limits OK", "color:var(--ok)"),
     ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
-  }
+  };
   hNsSel.addEventListener("change", paintHardening); hGapsOnly.addEventListener("change", paintHardening); paintHardening();
   slot.appendChild(cardMt(
-    cardHeader(`Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)`, `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.`, pageActions(
-      el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"), hNsSel,
-      btnSm("Export CSV", () => downloadCsv("swirl-workload-hardening.csv", ["Namespace", "Kind", "Workload", "Hardened", "GapCount", "Gaps"], hlist.map((w) => [w.namespace, w.kind, w.name, w.hardened, w.gapCount, (w.gaps || []).join("; ")]))),
-    )),
+    cardHeader(`Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)`, `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"), hNsSel, btnSm("Export CSV", () => downloadCsv("swirl-workload-hardening.csv", ["Namespace", "Kind", "Workload", "Hardened", "GapCount", "Gaps"], hlist.map((w) => [w.namespace, w.kind, w.name, w.hardened, w.gapCount, (w.gaps || []).join("; ")]))))),
     kpiRow(kpiCard("Fully Hardened", `${hs.fullyHardened || 0} / ${hs.totalWorkloads || 0}`, `${hs.complianceScorePct ?? 100}% score`), kpiCard("Non-Root / Privileged", `${hs.nonRootGaps || 0} / ${hs.privilegedCount || 0}`, "runAsNonRoot / privileged"), kpiCard("Read-Only FS / Caps", `${hs.readOnlyFsGaps || 0} / ${hs.capabilitiesGaps || 0}`, "readOnlyRootFs / drop ALL"), kpiCard("Seccomp / Limits", `${hs.seccompGaps || 0} / ${hs.resourceLimitGaps || 0}`, "RuntimeDefault / CPU+RAM")), hSlot,
   ));
 }
@@ -422,21 +408,12 @@ function _openPipelinesFailuresModal() {
 async function _openRegistryHygieneModal() {
   const holder = cardSub("Cross-referencing Container Registry repositories against running Kubernetes pods…");
   let cachedRh = null;
-  openModal("Sovereign Container Registry Hygiene Audit", holder, [
-    btnSm("Export CSV", () => { if (cachedRh) downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location])); }), btn(t("close"), closeModal),
-  ]);
+  openModal("Sovereign Container Registry Hygiene Audit", holder, [btnSm("Export CSV", () => { if (cachedRh) downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location])); }), btn(t("close"), closeModal)]);
   try {
     const rh = await apiGet("/v1/live/gitlab/registry/hygiene");
     cachedRh = rh; const sm = rh.summary || {}; holder.textContent = "";
-    holder.appendChild(kpiRow(
-      kpiCard("Active App Repos", String(sm.activeAppRepos || 0), `${sm.activeClusterPodsUsingRegistry || 0} running pods`),
-      kpiCard("Unused App Repos", String(sm.unusedAppRepos || 0), "Cleanup review candidates"),
-      kpiCard("Build Cache Repos", String(sm.cacheRepos || 0), `${sm.repositoriesTotal || 0} total`),
-    ));
-    holder.appendChild(buildTable(["Repository", "Status", "Running Pods", "Location"], (rh.repositories || []).map((r) => [
-      cellMono(r.path, true), cellPill(r.status, r.status === "active-in-cluster" ? "ok" : (r.status === "unused-in-cluster" ? "warn" : "muted")),
-      cellMono(String(r.activePodCount)), cellMonoSm(r.location),
-    ])));
+    holder.appendChild(kpiRow(kpiCard("Active App Repos", String(sm.activeAppRepos || 0), `${sm.activeClusterPodsUsingRegistry || 0} running pods`), kpiCard("Unused App Repos", String(sm.unusedAppRepos || 0), "Cleanup review candidates"), kpiCard("Build Cache Repos", String(sm.cacheRepos || 0), `${sm.repositoriesTotal || 0} total`)));
+    holder.appendChild(buildTable(["Repository", "Status", "Running Pods", "Location"], (rh.repositories || []).map((r) => [cellMono(r.path, true), cellPill(r.status, r.status === "active-in-cluster" ? "ok" : (r.status === "unused-in-cluster" ? "warn" : "muted")), cellMono(String(r.activePodCount)), cellMonoSm(r.location)])));
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit registry", "err")); }
 }
 
@@ -535,18 +512,11 @@ function _openPipelineJobsModal(p) {
     const jlist = jr.jobs || [];
     jSlot.appendChild(jlist.length ? buildTable(["Stage", "Job", "Status", "Duration", "Log"], jlist.map((j) => [
       j.stage, cellMono(j.name, true), _pipelineStatusBadge(j.status), `${j.durationSeconds || 0}s`,
-      pageActions(
-        btnSm("Trace", async () => {
-          const tPre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
-          openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [btnSm("Copy", () => copyText(tPre.textContent || "", `${j.name} trace`)), btn(t("close"), closeModal)]);
-          try {
-            const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`);
-            tPre.textContent = tr.trace || "(empty job trace)";
-            tPre.scrollTop = tPre.scrollHeight;
-          } catch (err) { tPre.textContent = `Error: ${err.message}`; }
-        }, "btn btn-sm btn-primary"),
-        j.webUrl && /^https:\/\//.test(j.webUrl) ? extLink(j.webUrl, "GitLab", "btn btn-sm") : null,
-      ),
+      pageActions(btnSm("Trace", async () => {
+        const tPre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
+        openModal(`CI Job Log — ${j.name} (#${j.id})`, tPre, [btnSm("Copy", () => copyText(tPre.textContent || "", `${j.name} trace`)), btn(t("close"), closeModal)]);
+        try { const tr = await apiGet(`/v1/live/gitlab/projects/${p.projectId}/jobs/${j.id}/trace`); tPre.textContent = tr.trace || "(empty job trace)"; tPre.scrollTop = tPre.scrollHeight; } catch (err) { tPre.textContent = `Error: ${err.message}`; }
+      }, "btn btn-sm btn-primary"), j.webUrl && /^https:\/\//.test(j.webUrl) ? extLink(j.webUrl, "GitLab", "btn btn-sm") : null),
     ])) : cardSub("No jobs reported for this pipeline."));
   });
 }
@@ -837,18 +807,13 @@ function _buildDbRestoreJobsTable(jobs, onChanged) {
   if (!jobs.length) return cardSub("No Console-triggered database restore verification jobs running or completed.");
   return buildTable(["Job", "Engine", "Database -> Sandbox", "Mode", "Status", "RTO", "Actions"], jobs.map((j) => [
     cellMono(j.name, true), cellPill(j.engine), cellMono(`${j.database} -> ${j.sandboxDatabase}`), j.mode,
-    cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")),
-    j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
+    cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")), j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
     divStyled("display:flex;gap:6px",
       j.podName ? btnSm("Logs", async () => {
-        try {
-          const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
-          openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [btn(t("close"), closeModal)]);
-        } catch (e) { toast(e.message, "err"); }
+        try { const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`); openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [btn(t("close"), closeModal)]); } catch (e) { toast(e.message, "err"); }
       }) : null,
       btn("Delete", async () => {
-        try { await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`); toast(`Deleted restore job ${j.name}`, "warn"); onChanged(); }
-        catch (e) { toast(e.message, "err"); }
+        try { await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`); toast(`Deleted restore job ${j.name}`, "warn"); onChanged(); } catch (e) { toast(e.message, "err"); }
       }, "btn btn-sm btn-danger"),
     ),
   ]));
@@ -994,23 +959,12 @@ async function _openLiveDrainReadinessModal() {
 
 function _renderIncidentPostmortemBody(bodyHolder, pm, hrs) {
   const [sm, tl] = [pm.summary || {}, pm.timeline || []]; bodyHolder.textContent = "";
-  bodyHolder.appendChild(kpiRow(
-    kpiCard("Timeline Events", String(sm.eventsTotal || 0), `Last ${pm.windowHours || hrs}h`),
-    kpiCard("K8s Warnings", String(sm.k8sWarnings || 0), `${sm.oomKills || 0} OOMKill(s)`),
-    kpiCard("Argo CD Deploys", String(sm.argocdDeployments || 0), "GitOps sync history"),
-    kpiCard("Operator Mutations", String(sm.operatorMutations || 0), "Audited actions"),
-  ));
+  bodyHolder.appendChild(kpiRow(kpiCard("Timeline Events", String(sm.eventsTotal || 0), `Last ${pm.windowHours || hrs}h`), kpiCard("K8s Warnings", String(sm.k8sWarnings || 0), `${sm.oomKills || 0} OOMKill(s)`), kpiCard("Argo CD Deploys", String(sm.argocdDeployments || 0), "GitOps sync history"), kpiCard("Operator Mutations", String(sm.operatorMutations || 0), "Audited actions")));
   bodyHolder.appendChild(tl.length ? buildTable(["Timestamp", "Source", "Severity", "Subject", "Detail"], tl.slice(0, 35).map((e) => [
-    cellMonoSm(formatDate(e.timestamp)), cellPillMono(e.source),
-    cellPill(e.severity, e.severity === "critical" ? "err" : (e.severity === "warn" ? "warn" : "info")),
+    cellMonoSm(formatDate(e.timestamp)), cellPillMono(e.source), cellPill(e.severity, e.severity === "critical" ? "err" : (e.severity === "warn" ? "warn" : "info")),
     cellMonoSm(e.subject, true), spanText(e.summary, "font-size:12px"),
   ])) : callout(`Zero warning events or disruptions in the last ${hrs} hour(s).`, "ok"));
-  if (pm.markdown) {
-    bodyHolder.appendChild(el("details", { style: "margin-top:10px" },
-      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Post-Mortem Markdown Template" }),
-      divStyled("margin-top:8px", renderSafeMarkdown(pm.markdown)),
-    ));
-  }
+  if (pm.markdown) bodyHolder.appendChild(el("details", { style: "margin-top:10px" }, el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Post-Mortem Markdown Template" }), divStyled("margin-top:8px", renderSafeMarkdown(pm.markdown))));
 }
 
 async function _openIncidentPostmortemModal() {

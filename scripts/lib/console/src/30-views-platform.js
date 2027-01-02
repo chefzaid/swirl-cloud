@@ -1566,20 +1566,13 @@ function _buildDevRunnerRow(rn) {
 function _renderDevTabRunners(container, errSlot, outSlot) {
   const [lblIn, runners] = [textInput("", "swirl-2x8-arm64"), state.resources.filter((r) => r.kind === "runner")];
   container.appendChild(cardBox(
-    cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, pageActions(
-      btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")),
-      btnSm("+ Launch CI Runner", () => openCreateView("runner"), "btn btn-primary btn-sm"),
-    )),
+    cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, pageActions(btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")), btnSm("+ Launch CI Runner", () => openCreateView("runner"), "btn btn-primary btn-sm"))),
     callout("Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py).", "ok", "margin-bottom:10px"),
     errSlot,
     formRow(formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn), fieldEnd(btnSm("Resolve Runner Size & Arch", async () => {
       errSlot.textContent = ""; outSlot.textContent = "";
-      try {
-        const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() });
-        outSlot.appendChild(callout(`Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM`, "ok", "margin-top:10px"));
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    }))),
-    outSlot,
+      try { const r = await apiRequest("POST", `${scopeBase()}/runners/parse-label`, { label: lblIn.value.trim() }); outSlot.appendChild(callout(`Mapped ${r.label} -> size=${r.size}, arch=${r.arch}, ${r.vcpu} vCPU / ${Math.round(r.memoryMiB / 1024)} GiB RAM`, "ok", "margin-top:10px")); } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }))), outSlot,
     runners.length ? divStyled("margin-top:12px", buildTable(["Runner", "Size", "Region", "State", "Debug SSH"], runners.map(_buildDevRunnerRow))) : cardSub("No disposable CI runners provisioned in this project yet.", "margin-top:10px"),
   ));
 }
@@ -1683,22 +1676,17 @@ function renderDevStudio(container) {
 }
 
 function _renderPartnerFleetCard(container) {
-  const [pidIn, instIn] = [el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" }), el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" })];
-  const fOut = cardSub("Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health).");
+  const [pidIn, instIn, fOut] = [el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" }), el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" }), cardSub("Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health).")];
   container.appendChild(cardBox(cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, checkRowBox("", pidIn, instIn,
     btnSm("Enroll Cluster", async () => {
       try {
         const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
-        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, divBox(callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"), codeBox(JSON.stringify(enr, null, 2))),
-          [btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
+        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, divBox(callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"), codeBox(JSON.stringify(enr, null, 2))), [btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }),
     btnSm("Inspect Fleet", async () => {
       fOut.textContent = t("loading");
-      try {
-        const r = await apiGet(`/fleet/health?partner_id=${encodeURIComponent(pidIn.value.trim())}`);
-        fOut.textContent = ""; fOut.appendChild(codeBox(JSON.stringify(r, null, 2)));
-      } catch (e) { fOut.textContent = ""; fOut.appendChild(renderActionableError(e)); }
+      try { const r = await apiGet(`/fleet/health?partner_id=${encodeURIComponent(pidIn.value.trim())}`); fOut.textContent = ""; fOut.appendChild(codeBox(JSON.stringify(r, null, 2))); } catch (e) { fOut.textContent = ""; fOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
   )), fOut));
 }
