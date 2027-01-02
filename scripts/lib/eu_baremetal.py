@@ -2714,3 +2714,68 @@ def build_budget_forecast(
         "schedule": schedule,
         "forecastSha256": sha256_canonical_json({"h": horizon, "g": growth_q, "vat": vat, "net": tot_net, "end": schedule[-1]["nodes"]}),
     }
+
+
+_PROVIDER_BMC_PROFILE: dict[str, dict[str, Any]] = {
+    "ovhcloud": {"oob": "OVH IPMI / SoL (TLS 1.3)", "redfish": False, "tpm2": True, "secureBoot": True, "managedBios": True},
+    "scaleway": {"oob": "Scaleway BMC KVM-over-IP", "redfish": True, "tpm2": True, "secureBoot": True, "managedBios": True},
+    "hetzner": {"oob": "Hetzner Robot + KVM Console", "redfish": False, "tpm2": True, "secureBoot": False, "managedBios": True},
+    "leaseweb": {"oob": "iDRAC / iLO Redfish v1.15", "redfish": True, "tpm2": True, "secureBoot": True, "managedBios": False},
+    "ikoula": {"oob": "IPMI / KVM over TLS", "redfish": False, "tpm2": True, "secureBoot": True, "managedBios": True},
+    "ionos": {"oob": "IONOS Bare Metal BMC", "redfish": True, "tpm2": True, "secureBoot": True, "managedBios": True},
+    "contabo": {"oob": "Contabo IPMI / Rescue", "redfish": False, "tpm2": False, "secureBoot": False, "managedBios": True},
+    "redfish-byo": {"oob": "DMTF Redfish v1 + IPMI SOL", "redfish": True, "tpm2": True, "secureBoot": True, "managedBios": False},
+}
+
+
+def _audit_server_firmware_row(srv: dict[str, Any], require_secure_boot: bool) -> dict[str, Any]:
+    prof = _PROVIDER_BMC_PROFILE.get(srv["provider"], _PROVIDER_BMC_PROFILE["redfish-byo"])
+    findings: list[str] = []
+    if require_secure_boot and not prof["secureBoot"]:
+        findings.append("UEFI Secure Boot disabled by hoster default; verify signed kernel/UKI policy.")
+    if not prof["tpm2"]:
+        findings.append("TPM 2.0 attestation unavailable; bind LUKS keys via Vault Clevis/Tang network unlock.")
+    if not prof["managedBios"]:
+        findings.append("Self-managed BMC/UEFI: verify Redfish TLS >=1.2, disable IPMI v1.5 cipher 0, and patch AMD PSP/Intel ME microcode.")
+    score = max(40, 100 - len(findings) * 18)
+    status = "compliant" if not findings else ("review" if score >= 75 else "action-required")
+    return {
+        "serverId": srv["id"], "hostname": srv["hostname"], "provider": srv["provider"],
+        "datacenter": srv["datacenter"], "oobInterface": prof["oob"],
+        "redfishSupported": prof["redfish"], "tpm2Available": prof["tpm2"],
+        "secureBootDefault": prof["secureBoot"], "providerManagedBios": prof["managedBios"],
+        "firmwareScore": score, "status": status, "findings": findings,
+        "remediation": (
+            "fwupdmgr refresh --force && fwupdmgr get-updates && dmidecode -t bios"
+            if not prof["managedBios"]
+            else "Verify hoster BIOS/microcode bulletin & run `dmesg | grep -i microcode`"
+        ),
+    }
+
+
+def build_firmware_audit(
+    plane: cp.CloudControlPlane,
+    *,
+    require_secure_boot: bool = True,
+) -> dict[str, Any]:
+    """Audit DMTF Redfish, IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene across EU servers."""
+    ensure_baremetal_schema(plane)
+    active = list_servers(plane, include_decommissioned=False)
+    ref_mode = not active
+    fleet = active or [
+        {"id": "bm-ref-ovh", "hostname": "eu-node-ovh-01", "provider": "ovhcloud", "datacenter": "GRA"},
+        {"id": "bm-ref-hz", "hostname": "eu-node-hz-02", "provider": "hetzner", "datacenter": "FSN1"},
+        {"id": "bm-ref-byo", "hostname": "eu-rack-byo-03", "provider": "redfish-byo", "datacenter": "PAR-COLO"},
+    ]
+    rows = [_audit_server_firmware_row(s, bool(require_secure_boot)) for s in fleet]
+    avg_score = round(sum(r["firmwareScore"] for r in rows) / max(1, len(rows)), 1)
+    compliant = sum(1 for r in rows if r["status"] == "compliant")
+    redfish_cnt = sum(1 for r in rows if r["redfishSupported"])
+    return {
+        "mode": ("active-fleet", "reference-3-hoster-fleet")[ref_mode],
+        "requireSecureBoot": bool(require_secure_boot),
+        "serverCount": len(rows), "compliantCount": compliant,
+        "actionCount": len(rows) - compliant, "redfishCapableCount": redfish_cnt,
+        "averageFirmwareScore": avg_score, "items": rows,
+        "auditSha256": sha256_canonical_json({"mode": ref_mode, "sb": bool(require_secure_boot), "scores": [(r["hostname"], r["firmwareScore"]) for r in rows]}),
+    }

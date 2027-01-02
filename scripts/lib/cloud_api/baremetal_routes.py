@@ -243,6 +243,41 @@ def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, part
     return False
 
 
+def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -> dict:
+    return {
+        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(ctx.plane),
+        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(
+            ctx.plane, target_rtt_ms=_qs_opt_float(qs, "target_rtt_ms") or 15.0,
+        ),
+        "renewals": lambda: eu_baremetal.build_renewal_calendar(
+            ctx.plane,
+            refresh_horizon_months=_qs_int(qs, "refresh_horizon_months") or 36,
+            notice_lead_days=_qs_int(qs, "notice_lead_days") or 30,
+        ),
+        "migration-plan": lambda: eu_baremetal.build_migration_plan(
+            ctx.plane,
+            target_provider=(qs.get("target_provider", [""])[0] or "").strip(),
+            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
+        ),
+        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
+            workload=(qs.get("workload", ["general"])[0] or "general").strip(),
+            provider=(qs.get("provider", [""])[0] or "").strip(),
+            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
+            limit=_qs_int(qs, "limit") or 25,
+        ),
+        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
+            ctx.plane,
+            months=_qs_int(qs, "months") or 24,
+            growth_nodes_per_quarter=_qs_int(qs, "growth_per_quarter") if "growth_per_quarter" in qs else 1,
+            vat_pct=_qs_opt_float(qs, "vat_pct") if "vat_pct" in qs else 20.0,
+            avg_growth_node_eur=_qs_opt_float(qs, "avg_node_eur") or 89.0,
+        ),
+        "firmware-audit": lambda: eu_baremetal.build_firmware_audit(
+            ctx.plane, require_secure_boot=not _qs_bool(qs, "allow_no_secure_boot"),
+        ),
+    }
+
+
 def _fleet_advisor_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -> dict:
     return {
         "scale-advisor": lambda: eu_baremetal.advise_baremetal_expansion(
@@ -276,33 +311,7 @@ def _fleet_advisor_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) ->
             storage_multiplier=_qs_opt_float(qs, "storage_multiplier") or 1.5,
             require_worm=not _qs_bool(qs, "allow_non_worm"),
         ),
-        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(ctx.plane),
-        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(
-            ctx.plane, target_rtt_ms=_qs_opt_float(qs, "target_rtt_ms") or 15.0,
-        ),
-        "renewals": lambda: eu_baremetal.build_renewal_calendar(
-            ctx.plane,
-            refresh_horizon_months=_qs_int(qs, "refresh_horizon_months") or 36,
-            notice_lead_days=_qs_int(qs, "notice_lead_days") or 30,
-        ),
-        "migration-plan": lambda: eu_baremetal.build_migration_plan(
-            ctx.plane,
-            target_provider=(qs.get("target_provider", [""])[0] or "").strip(),
-            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
-        ),
-        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
-            workload=(qs.get("workload", ["general"])[0] or "general").strip(),
-            provider=(qs.get("provider", [""])[0] or "").strip(),
-            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
-            limit=_qs_int(qs, "limit") or 25,
-        ),
-        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
-            ctx.plane,
-            months=_qs_int(qs, "months") or 24,
-            growth_nodes_per_quarter=_qs_int(qs, "growth_per_quarter") if "growth_per_quarter" in qs else 1,
-            vat_pct=_qs_opt_float(qs, "vat_pct") if "vat_pct" in qs else 20.0,
-            avg_growth_node_eur=_qs_opt_float(qs, "avg_node_eur") or 89.0,
-        ),
+        **_fleet_planning_read_dispatch(ctx, qs),
     }
 
 

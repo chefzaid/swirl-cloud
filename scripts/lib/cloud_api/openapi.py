@@ -1008,6 +1008,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/benchmarks": {"get": {"summary": "Rank EU dedicated server SKUs across 8 hosters by workload hardware benchmark & EUR price/performance index"}},
     "/v1/baremetal/dr-simulate": {"post": {"summary": "Simulate a server, datacenter, or full EU hoster outage and compute quorum survival, RTO & failover runbook"}},
     "/v1/baremetal/budget-forecast": {"get": {"summary": "Project 6-60 month EU bare-metal fleet spend, VAT, growth nodes & hyperscaler EUR savings trajectory"}},
+    "/v1/baremetal/firmware-audit": {"get": {"summary": "Audit DMTF Redfish, IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene across EU dedicated & BYO servers"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},
