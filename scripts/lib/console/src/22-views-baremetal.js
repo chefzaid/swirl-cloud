@@ -667,12 +667,24 @@ function _bmOpenRackPlanModal() {
   load();
 }
 
+function _bmOpenJurisdictionAuditModal() {
+  const outSlot = divText("Auditing EU hoster jurisdiction, Schrems II, CLOUD Act & DORA exit readiness…");
+  const load = async () => {
+    const r = await apiRequest("GET", "/baremetal/jurisdiction-audit");
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Sovereignty Score", `${r.fleetSovereigntyScore}/100 (Grade ${r.grade})`, `${r.mode}`), kpiCard("CLOUD Act Exposed", `${r.cloudActExposedCount} hoster(s)`, `${r.compliantProviders}/${r.providersEvaluated} compliant`), kpiCard("Audit SHA-256", String(r.auditSha256 || "").slice(0, 12), "GDPR Art. 28 · DORA")));
+    outSlot.appendChild(buildTable(["EU Hoster", "HQ", "CLOUD Act", "Certifications", "Score", "Status"], (r.items || []).map((x) => [cellStrong(x.displayName), x.hqCountry, cellPill(x.cloudActExposure.toUpperCase(), x.cloudActExposure === "none" ? "ok" : "err"), (x.certifications || []).join(", "), `${x.sovereigntyScore}`, cellPill(x.status.toUpperCase(), x.status === "compliant" ? "ok" : "warn")])));
+  };
+  openModal("EU Bare-Metal Sovereignty & Schrems II / CLOUD Act Legal Matrix", divBox(outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("Legal & Schrems II", _bmOpenJurisdictionAuditModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

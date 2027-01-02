@@ -352,6 +352,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU dedicated-server rack elevation (U-height), dual-PSU A+B amps/kW, ToR ports & cooling BTU/h planner.",
         "inputSchema": {"type": "object", "properties": {"rack_u": {"type": "integer"}, "voltage_v": {"type": "integer"}, "pdu_amps": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_jurisdiction_audit",
+        "description": "Read-only EU dedicated-server Schrems II, CLOUD Act, GDPR Art. 28 DPA & DORA exit legal risk matrix.",
+        "inputSchema": {"type": "object", "properties": {"allow_non_eu_parent": {"type": "boolean"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1705,6 +1710,9 @@ class McpServer:
         "swirl_baremetal_rack_plan": lambda self, a: eu_baremetal.build_rack_power_plan(
             self.plane, rack_u=int(a.get("rack_u") or 42),
             voltage_v=int(a.get("voltage_v") or 230), pdu_breaker_amps=float(a.get("pdu_amps") or 16.0),
+        ),
+        "swirl_baremetal_jurisdiction_audit": lambda self, a: eu_baremetal.build_jurisdiction_audit(
+            self.plane, require_eu_owned=not bool(a.get("allow_non_eu_parent")),
         ),
     }
 

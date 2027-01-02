@@ -856,6 +856,8 @@ def _add_baremetal_planning_parsers(bm_sub):
     rp.add_argument("--rack-u", type=int, default=42)
     rp.add_argument("--voltage-v", type=int, default=230)
     rp.add_argument("--pdu-amps", type=float, default=16.0)
+    ja = bm_sub.add_parser("jurisdiction-audit", help="Audit EU dedicated hosters for Schrems II, CLOUD Act & DORA exit")
+    ja.add_argument("--allow-non-eu-parent", action="store_true")
 
 
 def build_parser():
@@ -1600,6 +1602,9 @@ def _remote_baremetal_planning_routes(args):
             "rack_u": getattr(args, "rack_u", 42), "voltage_v": getattr(args, "voltage_v", 230),
             "pdu_amps": getattr(args, "pdu_amps", 16.0),
         }),
+        "jurisdiction-audit": ("GET", "/v1/baremetal/jurisdiction-audit", None, {
+            "allow_non_eu_parent": (None, "true")[bool(getattr(args, "allow_non_eu_parent", False))],
+        }),
     }
 
 
@@ -1936,6 +1941,9 @@ def _local_baremetal_planning_handlers(plane, args):
         "rack-plan": lambda: eu_baremetal.build_rack_power_plan(
             plane, rack_u=getattr(args, "rack_u", 42),
             voltage_v=getattr(args, "voltage_v", 230), pdu_breaker_amps=getattr(args, "pdu_amps", 16.0),
+        ),
+        "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(
+            plane, require_eu_owned=not bool(getattr(args, "allow_non_eu_parent", False)),
         ),
     }
 
