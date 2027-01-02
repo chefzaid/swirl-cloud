@@ -987,6 +987,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/blueprints/apply": {"post": {"summary": "Provision a multi-hoster sovereign EU physical cluster blueprint under spend & approval gates"}},
     "/v1/baremetal/network/plan": {"get": {"summary": "Render provider-native private L2 VLAN (vRack/RPN/vSwitch) & cross-provider WireGuard mesh plan"}},
     "/v1/baremetal/tofu-export": {"get": {"summary": "Export active European bare-metal fleet into secret-free declarative OpenTofu HCL"}},
+    "/v1/baremetal/ansible-inventory": {"get": {"summary": "Export active European bare-metal fleet into a secret-free Ansible INI inventory"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},

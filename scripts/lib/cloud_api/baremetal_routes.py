@@ -248,6 +248,13 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             "hcl": hcl,
             "hclSha256": eu_baremetal.sha256_canonical_json({"hcl": hcl}),
         }))
+    if sub == "ansible-inventory" and len(parts) == 3:
+        qs = parse_qs(parsed.query)
+        return bool(handler._send(200, eu_baremetal.render_ansible_inventory(
+            ctx.plane,
+            include_quarantined=_qs_bool(qs, "include_quarantined"),
+            ansible_user=(qs.get("ansible_user", ["swirl"])[0] or "swirl").strip(),
+        )))
     return False
 
 
