@@ -53,6 +53,11 @@ def _plat_me_ssh_ca_validate(handler, principal: dict) -> bool:
     return bool(handler._send(200, {"request": validated, "vault_cli": cli}))
 
 
+def _require_ssh_key_write(allowed_actions, verb: str) -> None:
+    if allowed_actions is not None and not (set(allowed_actions) & (cp.WRITE_ACTIONS | cp.ADMIN_ACTIONS)):
+        raise cp.AuthorizationError(f"Read-only API key cannot {verb} SSH keys")
+
+
 def _plat_me(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     plane = ctx.plane
     actor, allowed_actions = principal["actor"], principal.get("allowed_actions")
@@ -60,14 +65,12 @@ def _plat_me(ctx: RouteContext, handler, method: str, parsed, parts: list[str], 
         if method == "GET":
             return bool(handler._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)}))
         if method == "POST":
-            if allowed_actions is not None and not (set(allowed_actions) & (cp.WRITE_ACTIONS | cp.ADMIN_ACTIONS)):
-                raise cp.AuthorizationError("Read-only API key cannot add SSH keys")
+            _require_ssh_key_write(allowed_actions, "add")
             body = handler._read_json()
             k = console_governance.add_user_ssh_key(plane, actor=actor, name=body["name"], public_key=body["public_key"])
             return bool(handler._send(201, {"key": k}))
     if len(parts) == 4 and parts[2] == "ssh-keys" and method == "DELETE":
-        if allowed_actions is not None and not (set(allowed_actions) & (cp.WRITE_ACTIONS | cp.ADMIN_ACTIONS)):
-            raise cp.AuthorizationError("Read-only API key cannot delete SSH keys")
+        _require_ssh_key_write(allowed_actions, "delete")
         return bool(handler._send(200, console_governance.delete_user_ssh_key(plane, actor=actor, key_id=parts[3])))
     if parsed.path == "/v1/me/ssh-ca/validate" and method == "POST":
         return _plat_me_ssh_ca_validate(handler, principal)
@@ -156,20 +159,22 @@ def _plat_compliance(ctx: RouteContext, handler, method: str, parsed, parts: lis
         live = ctx.fetch_live_compliance()
         now_dt = datetime.now(timezone.utc)
         st_map = {2: "PASS", 1: "NO EVIDENCE", 0: "FAIL"}
+        default_chk_st = ("MANUAL", "NO EVIDENCE")[bool(live.get("available"))]
+        live_checks = live.get("checks") or {}
+        live_ctrls = live.get("controls") or {}
         eval_rows = []
         for c in (raw_ctrl.get("controls") or []):
             cid = c["id"]
-            chk_rows = []
-            for chk in (c.get("checks") or []):
-                cv_num = (live.get("checks") or {}).get(f"{cid}:{chk['id']}")
-                chk_rows.append({
+            chk_rows = [
+                {
                     "id": chk["id"],
                     "description": chk.get("description", ""),
                     "proves": chk.get("proves", "control"),
-                    "status": st_map.get(cv_num, "NO EVIDENCE" if live.get("available") else "MANUAL"),
-                })
-            c_num = (live.get("controls") or {}).get(cid)
-            c_status = st_map.get(c_num, "MANUAL" if not chk_rows else "NO EVIDENCE")
+                    "status": st_map.get(live_checks.get(f"{cid}:{chk['id']}"), default_chk_st),
+                }
+                for chk in (c.get("checks") or [])
+            ]
+            c_status = st_map.get(live_ctrls.get(cid), ("MANUAL", "NO EVIDENCE")[bool(chk_rows)])
             eval_rows.append({"id": cid, "title": c.get("title", cid), "status": c_status, "checks": chk_rows})
         if parsed.path == "/v1/compliance/connector":
             tgt = (parse_qs(parsed.query).get("target") or ["vanta"])[0]
@@ -217,9 +222,7 @@ def _import_compose_manifest(content: str, addons: list[str], secret_keys: list[
     for line in content.splitlines():
         low = line.strip().lower()
         if low.startswith("image:"):
-            for k, v in _IMPORT_ADDON_ALIASES.items():
-                if k in low and v not in addons:
-                    addons.append(v)
+            addons.extend(v for k, v in _IMPORT_ADDON_ALIASES.items() if k in low and v not in addons)
         m_port = _IMPORT_PORT_RE.search(low)
         if m_port:
             port = int(m_port.group(2))
@@ -258,12 +261,11 @@ def _apps_import_manifest(body: dict) -> dict:
     elif fmt == "compose":
         port = _import_compose_manifest(content, addons, secret_keys, port)
     else:
-        for line in content.splitlines():
-            s = line.strip()
-            if not s or s.startswith("#") or ":" not in s:
-                continue
-            pname, pcmd = s.split(":", 1)
-            processes[pname.strip()] = pcmd.strip()
+        processes = {
+            ln.split(":", 1)[0].strip(): ln.split(":", 1)[1].strip()
+            for ln in (raw.strip() for raw in content.splitlines())
+            if ln and not ln.startswith("#") and ":" in ln
+        }
     contract_lines = ["schemaVersion: 1", f"name: {app_name}", f"port: {port}", "exposure: public", "environments: [int, uat, prod]"]
     if addons:
         contract_lines.append(f"addons: [{', '.join(sorted(addons))}]")
@@ -388,7 +390,7 @@ def _plat_ai(ctx: RouteContext, handler, method: str, parsed, parts: list[str], 
         body = handler._read_json()
         cat_doc = ctx.load_bundle_json("ai-models.json", "config/ai-models.yaml")
         gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
-        op = gw.chat_completions if parsed.path.endswith("/chat/completions") else gw.embeddings
+        op = (gw.embeddings, gw.chat_completions)[parsed.path.endswith("/chat/completions")]
         try:
             resp = op(
                 plane.conn, body,

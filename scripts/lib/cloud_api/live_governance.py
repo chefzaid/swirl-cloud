@@ -46,12 +46,13 @@ def _drain_list_active_freezes(plane) -> list[dict]:
 
 
 def _build_drain_checklist(active_freezes, pvcs_list, stateful_impacts, pdb_blockers, single_node, nodes_list, single_rep):
+    has_frz, has_pdb, is_single = bool(active_freezes), bool(pdb_blockers), bool(single_node)
     return [
-        {"step": 1, "action": "Verify zero active Release Freezes", "status": "fail" if active_freezes else "pass", "detail": f"{len(active_freezes)} active freeze(s)" if active_freezes else "No active freeze"},
+        {"step": 1, "action": "Verify zero active Release Freezes", "status": ("pass", "fail")[has_frz], "detail": ("No active freeze", f"{len(active_freezes)} active freeze(s)")[has_frz]},
         {"step": 2, "action": "Create Alertmanager maintenance silence (15–30m)", "status": "manual", "detail": "Prevents paging storms during K3s restart"},
         {"step": 3, "action": "Verify Longhorn off-site backups idle & Vault unseal keys ready", "status": "info", "detail": f"{len(pvcs_list)} PVCs across {len(stateful_impacts)} StatefulSet(s); Vault auto-unseal / Shamir ready"},
-        {"step": 4, "action": "Check PDB eviction blockers", "status": "warn" if pdb_blockers else "pass", "detail": f"{len(pdb_blockers)} PDB(s) with disruptionsAllowed=0" if pdb_blockers else "0 PDB blockers"},
-        {"step": 5, "action": "Announce brief downtime window" if single_node else "Cordon & drain node", "status": "warn" if single_node else "pass", "detail": f"Single-node cluster ({len(nodes_list)} node): {len(single_rep)} single-replica Deployment(s) and {len(stateful_impacts)} StatefulSet(s) will restart briefly (~2–4m)" if single_node else f"{len(nodes_list)} nodes available for rolling eviction"},
+        {"step": 4, "action": "Check PDB eviction blockers", "status": ("pass", "warn")[has_pdb], "detail": ("0 PDB blockers", f"{len(pdb_blockers)} PDB(s) with disruptionsAllowed=0")[has_pdb]},
+        {"step": 5, "action": ("Cordon & drain node", "Announce brief downtime window")[is_single], "status": ("pass", "warn")[is_single], "detail": (f"{len(nodes_list)} nodes available for rolling eviction", f"Single-node cluster ({len(nodes_list)} node): {len(single_rep)} single-replica Deployment(s) and {len(stateful_impacts)} StatefulSet(s) will restart briefly (~2–4m)")[is_single]},
     ]
 
 
@@ -118,15 +119,16 @@ def _preflight_prom_gates(ctx, gate_fn) -> None:
         return
     try:
         crit_alerts = _fetch_critical_firing_alerts(ctx.prom_base)
-        gate_fn("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, "0 critical alerts firing" if not crit_alerts else f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")
+        crit_msg = ("0 critical alerts firing", f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")[bool(crit_alerts)]
+        gate_fn("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, crit_msg)
 
-        min_cd_v = ctx.prom_scalar("min((probe_ssl_earliest_cert_expiry - time()) / 86400)")
-        min_cd = round(min_cd_v, 1) if min_cd_v is not None else None
-        gate_fn("tls-expiry", "HTTPS TLS Certificates > 14d", min_cd is None or min_cd > 14.0, f"Earliest cert expires in {min_cd}d" if min_cd is not None else "No cert probe")
-
-        min_rw_v = ctx.prom_scalar("min(swirl_cloud_capacity:volume_days_until_full)")
-        min_rw = round(min_rw_v, 1) if min_rw_v is not None else None
-        gate_fn("storage-runway", "PVC Storage Fill Runway > 3d", min_rw is None or min_rw > 3.0, f"Shortest PVC runway: {min_rw}d" if min_rw is not None else "No imminent PVC fill", blocking=False)
+        for gid, title, expr, thresh, fmt, fallback, blocking in (
+            ("tls-expiry", "HTTPS TLS Certificates > 14d", "min((probe_ssl_earliest_cert_expiry - time()) / 86400)", 14.0, "Earliest cert expires in {}d", "No cert probe", True),
+            ("storage-runway", "PVC Storage Fill Runway > 3d", "min(swirl_cloud_capacity:volume_days_until_full)", 3.0, "Shortest PVC runway: {}d", "No imminent PVC fill", False),
+        ):
+            raw_v = ctx.prom_scalar(expr)
+            val = round(raw_v, 1) if raw_v is not None else None
+            gate_fn(gid, title, val is None or val > thresh, (fallback, fmt.format(val))[val is not None], blocking=blocking)
     except Exception:
         pass
 
@@ -463,13 +465,13 @@ def _domains_scorecard_entries(ctx):
     arg_ok = sum(1 for a in arg_apps if str(a.get("syncStatus") or "") == "Synced" and str(a.get("healthStatus") or "") == "Healthy")
     return [
         {"domain": "Compute", "score": round(float(unr.get("readyPct", 100.0)), 1), "detail": f"{unr.get('readyPct', 100.0)}% pods ready"},
-        {"domain": "Storage", "score": 100.0 if att.get("degradedCount", 0) == 0 else max(0.0, 100.0 - att.get("degradedCount", 0) * 20.0), "detail": f"{att.get('degradedCount', 0)} degraded volumes"},
+        {"domain": "Storage", "score": max(0.0, 100.0 - att.get("degradedCount", 0) * 20.0), "detail": f"{att.get('degradedCount', 0)} degraded volumes"},
         {"domain": "Network", "score": round(float(tlsp.get("tlsCoveragePct", 100.0)), 1), "detail": f"{tlsp.get('tlsCoveragePct', 100.0)}% TLS coverage"},
-        {"domain": "Security", "score": round(min(100.0, (float(img.get("immutablePct", 100.0)) * 0.5) + (50.0 if eh.get("suspiciousLiteralCount", 0) == 0 else 25.0)), 1), "detail": f"{img.get('immutablePct', 100.0)}% immutable · {eh.get('suspiciousLiteralCount', 0)} env leaks"},
-        {"domain": "Observability", "score": 100.0 if prom_base else 50.0, "detail": "Prometheus live" if prom_base else "offline"},
+        {"domain": "Security", "score": round(min(100.0, (float(img.get("immutablePct", 100.0)) * 0.5) + (25.0, 50.0)[eh.get("suspiciousLiteralCount", 0) == 0]), 1), "detail": f"{img.get('immutablePct', 100.0)}% immutable · {eh.get('suspiciousLiteralCount', 0)} env leaks"},
+        {"domain": "Observability", "score": (50.0, 100.0)[bool(prom_base)], "detail": ("offline", "Prometheus live")[bool(prom_base)]},
         {"domain": "GitOps", "score": round((arg_ok / len(arg_apps)) * 100.0, 1) if arg_apps else 100.0, "detail": f"{arg_ok}/{len(arg_apps)} Argo CD apps Synced+Healthy"},
-        {"domain": "Host", "score": 100.0 if nd.get("nodesWithPressure", 0) == 0 else 65.0, "detail": f"{nd.get('nodesWithPressure', 0)} nodes with pressure"},
-        {"domain": "Governance", "score": 100.0 if nsh.get("terminatingCount", 0) == 0 else 70.0, "detail": f"{nsh.get('namespacesTotal', 0)} active namespaces"},
+        {"domain": "Host", "score": (65.0, 100.0)[nd.get("nodesWithPressure", 0) == 0], "detail": f"{nd.get('nodesWithPressure', 0)} nodes with pressure"},
+        {"domain": "Governance", "score": (70.0, 100.0)[nsh.get("terminatingCount", 0) == 0], "detail": f"{nsh.get('namespacesTotal', 0)} active namespaces"},
     ]
 
 
@@ -729,7 +731,7 @@ def _compute_dora_ci_metrics(gl_client):
     durs = _parse_pipeline_durations(pls)
     avg_ci_s = round(sum(durs) / len(durs), 1) if durs else None
     p95_ci_s = round(durs[int(0.95 * (len(durs) - 1))], 1) if durs else None
-    lt_tier = "Elite" if (avg_ci_s is not None and avg_ci_s < 3600) else ("High" if (avg_ci_s is not None and avg_ci_s < 86400) else "Medium")
+    lt_tier = ("Medium", "High", "Elite")[int(avg_ci_s is not None and avg_ci_s < 86400) + int(avg_ci_s is not None and avg_ci_s < 3600)]
     return pl_ok, pl_fail, pl_done, cfr_pct, cfr_tier, durs, avg_ci_s, p95_ci_s, lt_tier
 
 

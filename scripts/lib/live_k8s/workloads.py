@@ -1036,10 +1036,9 @@ class WorkloadsMixin:
             raise LiveK8sError(f"Applied {kind_key} payload exceeds 64 KiB limit", status_code=400)
         if kind_key == "log-drain":
             cls._validate_log_drain_urls(manifest, spec_text)
-        prefix = "swirl-alert-" if kind_key == "alert-rule" else "swirl-drain-"
+        prefix, data_key = {"alert-rule": ("swirl-alert-", "alerts.yml")}.get(kind_key, ("swirl-drain-", "drain.yaml"))
         cm_name = name if name.startswith(prefix) else f"{prefix}{name}"[:63].rstrip("-")
         validated_name = _valid_name(cm_name, "configmap name")
-        data_key = "alerts.yml" if kind_key == "alert-rule" else "drain.yaml"
         cm_manifest = {
             "apiVersion": "v1",
             "kind": "ConfigMap",
@@ -1417,11 +1416,10 @@ class WorkloadsMixin:
             body_hint = leftover[:240].decode("utf-8", errors="replace")
             code = 403 if " 403 " in status_line else (404 if (map_404 and " 404 " in status_line) else 502)
             raise LiveK8sError(f"{label} rejected ({status_line}): {body_hint}", status_code=code)
-        resp_hdrs: dict[str, str] = {}
-        for line in hdr_lines[1:]:
-            if ":" in line:
-                k, v = line.split(":", 1)
-                resp_hdrs[k.strip().lower()] = v.strip()
+        resp_hdrs = {
+            k.strip().lower(): v.strip()
+            for k, v in (line.split(":", 1) for line in hdr_lines[1:] if ":" in line)
+        }
         if resp_hdrs.get("sec-websocket-accept") != expected_accept:
             raise LiveK8sError(f"{label} handshake failed Sec-WebSocket-Accept verification", status_code=502)
         return leftover, resp_hdrs.get("sec-websocket-protocol", "")
@@ -1562,9 +1560,9 @@ class WorkloadsMixin:
             plen = struct.unpack("!Q", cls._read_ws_exact(sock, buf, 8))[0]
         if plen > MAX_EXEC_WS_FRAME_BYTES:
             raise LiveK8sError("Kubernetes exec WebSocket frame exceeds 1 MiB limit", status_code=502)
-        mask_key = cls._read_ws_exact(sock, buf, 4) if masked else b""
-        payload = cls._read_ws_exact(sock, buf, plen) if plen else b""
-        if masked:
+        mask_key = (masked and cls._read_ws_exact(sock, buf, 4)) or b""
+        payload = (plen and cls._read_ws_exact(sock, buf, plen)) or b""
+        if mask_key:
             payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
         return opcode, payload
 
@@ -1748,7 +1746,7 @@ class WorkloadsMixin:
             parts_adv.append(f"RAM req {int(req_mem)} -> {rec_mem_mib} MiB")
         if save_c >= 50:
             parts_adv.append(f"CPU req {int(req_cpu)}m -> {rec_cpu_mc}m")
-        advice = "Reclaimable headroom: " + (", ".join(parts_adv) if parts_adv else "low utilization vs request")
+        advice = "Reclaimable headroom: " + (", ".join(parts_adv) or "low utilization vs request")
         return advice, save_m, save_c
 
     @classmethod

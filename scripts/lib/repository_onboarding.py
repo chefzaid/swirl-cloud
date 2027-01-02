@@ -295,9 +295,9 @@ def collect_inputs(contract, base, previous, supplied, interactive):
         secret = item.get("secret", False)
         value = input_value(name, item, secret, context, previous, supplied, interactive)
         check_input_value(name, item, value)
-        (secrets if secret else context)[name] = value
+        (context, secrets)[bool(secret)][name] = value
         if name == "APP_SUBDOMAIN":
-            context["APP_HOST"] = base["PUBLIC_DOMAIN"] if value == "@" else value + "." + base["PUBLIC_DOMAIN"]
+            context["APP_HOST"] = (value + "." + base["PUBLIC_DOMAIN"], base["PUBLIC_DOMAIN"])[value == "@"]
     if "APP_HOST" not in context:
         raise OnboardingError("Declare the public APP_SUBDOMAIN input")
     return context, secrets
@@ -574,6 +574,17 @@ def check_rule_grants(groups, resources, verbs):
 CI_JOB = {"kind": "ServiceAccount", "name": "gitlab-ci-job", "namespace": "gitlab-runners"}
 
 
+def _check_binding_subject(subject, roles, role_name):
+    if subject == CI_JOB:
+        if any(set(rule.get("verbs", [])) - READ for rule in roles[role_name].get("rules", [])):
+            raise OnboardingError("The CI job account may only be bound to a Role that reads")
+        return
+    if (not isinstance(subject, dict) or subject.get("kind") != "ServiceAccount" or not isinstance(subject.get("name"), str)
+            or not LABEL.match(subject["name"]) or subject.get("namespace", "apps") != "apps"
+            or set(subject) - {"kind", "name", "namespace", "apiGroup"} or subject.get("apiGroup", "") != ""):
+        raise OnboardingError("Bootstrap RoleBindings may only bind service accounts in apps (or the CI job account to a reading Role)")
+
+
 def check_binding(binding, roles):
     if set(binding) - {"apiVersion", "kind", "metadata", "roleRef", "subjects"}:
         raise OnboardingError("A bootstrap RoleBinding must only name roleRef and subjects")
@@ -584,14 +595,7 @@ def check_binding(binding, roles):
     if not isinstance(subjects, list) or not subjects:
         raise OnboardingError("A bootstrap RoleBinding needs subjects")
     for subject in subjects:
-        if subject == CI_JOB:
-            if any(set(rule.get("verbs", [])) - READ for rule in roles[ref["name"]].get("rules", [])):
-                raise OnboardingError("The CI job account may only be bound to a Role that reads")
-            continue
-        if (not isinstance(subject, dict) or subject.get("kind") != "ServiceAccount" or not isinstance(subject.get("name"), str)
-                or not LABEL.match(subject["name"]) or subject.get("namespace", "apps") != "apps"
-                or set(subject) - {"kind", "name", "namespace", "apiGroup"} or subject.get("apiGroup", "") != ""):
-            raise OnboardingError("Bootstrap RoleBindings may only bind service accounts in apps (or the CI job account to a reading Role)")
+        _check_binding_subject(subject, roles, ref["name"])
 
 
 def check_external_secret(resource, application):
@@ -612,6 +616,19 @@ def check_external_secret(resource, application):
         raise OnboardingError(f"A bootstrap ExternalSecret may only read {prefix}... through vault-backend")
 
 
+def _check_bootstrap_namespace(resource, metadata):
+    if resource["kind"] == "Namespace":
+        if metadata != {"name": "apps"} or set(resource) - {"apiVersion", "kind", "metadata"}:
+            raise OnboardingError("Application bootstrap can only create the apps namespace, unlabelled")
+        return
+    if metadata.setdefault("namespace", "apps") != "apps":
+        if resource["kind"] == "ExternalSecret" and metadata["namespace"] == "infra":
+            raise OnboardingError(f"Application bootstrap resources must stay in apps: ExternalSecret {metadata['name']} "
+                                  "is in infra, and onboarding creates the Argo CD repository credential itself; "
+                                  "remove that file from bootstrap")
+        raise OnboardingError("Application bootstrap resources must stay in apps")
+
+
 def check_bootstrap_resource(resource):
     """A supported kind and API version, a valid name, and apps as its namespace (or itself)."""
     if not isinstance(resource, dict) or resource.get("kind") not in BOOTSTRAP_API:
@@ -621,15 +638,7 @@ def check_bootstrap_resource(resource):
     metadata = resource.get("metadata")
     if not isinstance(metadata, dict) or not isinstance(metadata.get("name"), str) or not LABEL.match(metadata["name"]):
         raise OnboardingError("Bootstrap resources need a valid metadata.name")
-    if resource["kind"] == "Namespace":
-        if metadata != {"name": "apps"} or set(resource) - {"apiVersion", "kind", "metadata"}:
-            raise OnboardingError("Application bootstrap can only create the apps namespace, unlabelled")
-    elif metadata.setdefault("namespace", "apps") != "apps":
-        if resource["kind"] == "ExternalSecret" and metadata["namespace"] == "infra":
-            raise OnboardingError(f"Application bootstrap resources must stay in apps: ExternalSecret {metadata['name']} "
-                                  "is in infra, and onboarding creates the Argo CD repository credential itself; "
-                                  "remove that file from bootstrap")
-        raise OnboardingError("Application bootstrap resources must stay in apps")
+    _check_bootstrap_namespace(resource, metadata)
 
 
 def bootstrap_resources(root, contract, application=None):
@@ -646,13 +655,15 @@ def bootstrap_resources(root, contract, application=None):
             check_bootstrap_resource(resource)
             resources.append(resource)
     roles = {item["metadata"]["name"]: item for item in resources if item["kind"] == "Role"}
+    validators = {
+        "Role": check_role,
+        "RoleBinding": lambda r: check_binding(r, roles),
+        **({"ExternalSecret": lambda r: check_external_secret(r, application)} if application is not None else {}),
+    }
     for resource in resources:
-        if resource["kind"] == "Role":
-            check_role(resource)
-        elif resource["kind"] == "RoleBinding":
-            check_binding(resource, roles)
-        elif resource["kind"] == "ExternalSecret" and application is not None:
-            check_external_secret(resource, application)
+        fn = validators.get(resource["kind"])
+        if fn is not None:
+            fn(resource)
     return resources
 
 
@@ -956,10 +967,13 @@ class Onboarding:
         for page in range(1, 51):
             batch = self.api.call("GET", f"projects/{project_id}/pipelines?" + urlencode({
                 "sha": intent["sha"], "source": "api", "per_page": 100, "page": page}))
-            for pipeline in batch:
-                variables = self.api.call("GET", f"projects/{project_id}/pipelines/{pipeline['id']}/variables")
-                if any(item.get("key") == "ONBOARDING_RUN_ID" and item.get("value") == intent["id"] for item in variables):
-                    candidates.append(pipeline)
+            candidates.extend(
+                pipeline for pipeline in batch
+                if any(
+                    item.get("key") == "ONBOARDING_RUN_ID" and item.get("value") == intent["id"]
+                    for item in self.api.call("GET", f"projects/{project_id}/pipelines/{pipeline['id']}/variables")
+                )
+            )
             if len(batch) < 100:
                 break
         else:
