@@ -408,22 +408,14 @@ function _openPipelinesFailuresModal() {
   openAsyncAuditModal("Live GitLab CI Failure & Flaky Project Forensics", "Analyzing recent GitLab CI pipeline success rates and failed branches…", "/v1/live/gitlab/ci/failures", (fSlot, res) => {
     if (!res || !res.available) { fSlot.appendChild(callout((res && res.reason) || "GitLab CI failure forensics unavailable.", "warn")); return; }
     const [smF, projs, fails] = [res.summary || {}, res.projects || [], res.recentFailures || []];
-    fSlot.appendChild(kpiRow(
-      kpiCard("Overall CI Pass Rate", `${smF.overallSuccessRatePct ?? 100}%`, `${smF.pipelinesScanned || 0} recent pipelines`),
-      kpiCard("Failed Pipelines", String(smF.failedCount || 0), `${smF.projectsTracked || 0} projects scanned`),
-    ));
+    fSlot.appendChild(kpiRow(kpiCard("Overall CI Pass Rate", `${smF.overallSuccessRatePct ?? 100}%`, `${smF.pipelinesScanned || 0} recent pipelines`), kpiCard("Failed Pipelines", String(smF.failedCount || 0), `${smF.projectsTracked || 0} projects scanned`)));
     if (projs.length) {
       fSlot.appendChild(cardSub("Per-Project CI Success Rate", "font-weight:600;margin-bottom:6px"));
-      fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [
-        cellMono(p.project, true), cellPill(`${p.successRatePct}%`, p.successRatePct >= 90 ? "ok" : (p.successRatePct >= 75 ? "warn" : "err"), true),
-        String(p.success), cellPill(p.failed, p.failed > 0 ? "err" : "ok", true), String(p.canceled),
-      ])));
+      fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [cellMono(p.project, true), cellPill(`${p.successRatePct}%`, p.successRatePct >= 90 ? "ok" : (p.successRatePct >= 75 ? "warn" : "err"), true), String(p.success), cellPill(p.failed, p.failed > 0 ? "err" : "ok", true), String(p.canceled)])));
     }
     if (fails.length) {
       fSlot.appendChild(cardSub("Recent Failed Pipelines", "font-weight:600;margin:12px 0 6px"));
-      fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
-        /^https:\/\//.test(f.webUrl || "") ? extLink(f.webUrl, `#${f.id}`) : `#${f.id}`, cellMono(f.project, true), cellMono(`${f.ref} @ ${f.sha}`), formatDate(f.createdAt),
-      ])));
+      fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [/^https:\/\//.test(f.webUrl || "") ? extLink(f.webUrl, `#${f.id}`) : `#${f.id}`, cellMono(f.project, true), cellMono(`${f.ref} @ ${f.sha}`), formatDate(f.createdAt)])));
     }
   });
 }
@@ -609,26 +601,16 @@ function _renderPipelinesListCard(slot, plRes) {
 
 async function renderLiveTabPipelines(slot, ctx) {
   const [plRes, runRes, doraRes, mrRes, regRes] = await Promise.all([
-    apiGetLive("/v1/live/gitlab/pipelines", { pipelines: [], summary: {} }),
-    apiGetLive("/v1/live/gitlab/runners", { summary: {}, runners: [] }),
-    apiGetLive("/v1/live/dora/metrics"),
-    apiGetLive("/v1/live/gitlab/merge-requests", { mergeRequests: [] }),
-    apiGetLive("/v1/live/gitlab/registry", { repositories: [] }),
+    apiGetLive("/v1/live/gitlab/pipelines", { pipelines: [], summary: {} }), apiGetLive("/v1/live/gitlab/runners", { summary: {}, runners: [] }),
+    apiGetLive("/v1/live/dora/metrics"), apiGetLive("/v1/live/gitlab/merge-requests", { mergeRequests: [] }), apiGetLive("/v1/live/gitlab/registry", { repositories: [] }),
   ]);
-  _renderPipelinesDoraCard(slot, doraRes);
-  _renderPipelinesMrRadarCard(slot);
+  _renderPipelinesDoraCard(slot, doraRes); _renderPipelinesMrRadarCard(slot);
   if (runRes && runRes.available && runRes.summary) {
     const rs = runRes.summary;
-    slot.appendChild(kpiRow(kpiCard("CI Runner Capacity", `${rs.activeJobs || 0} / ${rs.totalSlots || 0} busy`, `${rs.runnerPools || 0} active runner pool(s)`),
-      kpiCard("24h CI Jobs", String(rs.jobs24h || 0), `${rs.passRate24hPct ?? 100}% pass · ${rs.failedJobs24h || 0} failed`),
-      kpiCard("Runner Queue P90", rs.queueP90Seconds != null ? `${rs.queueP90Seconds}s` : "—", "6h CI job wait SLI"),
-      kpiCard("Live Pipelines", String((plRes.pipelines || []).length), "Recent across platform repos"),
-    ));
+    slot.appendChild(kpiRow(kpiCard("CI Runner Capacity", `${rs.activeJobs || 0} / ${rs.totalSlots || 0} busy`, `${rs.runnerPools || 0} active runner pool(s)`), kpiCard("24h CI Jobs", String(rs.jobs24h || 0), `${rs.passRate24hPct ?? 100}% pass · ${rs.failedJobs24h || 0} failed`), kpiCard("Runner Queue P90", rs.queueP90Seconds != null ? `${rs.queueP90Seconds}s` : "—", "6h CI job wait SLI"), kpiCard("Live Pipelines", String((plRes.pipelines || []).length), "Recent across platform repos")));
   }
   if (!plRes.available) { slot.appendChild(cardBox(callout("Live GitLab API credentials not configured."))); return; }
-  _renderPipelinesListCard(slot, plRes);
-  _renderPipelinesMergeRequestsCard(slot, mrRes);
-  _renderPipelinesRegistryCard(slot, regRes);
+  _renderPipelinesListCard(slot, plRes); _renderPipelinesMergeRequestsCard(slot, mrRes); _renderPipelinesRegistryCard(slot, regRes);
 }
 
 function _openArgocdVelocityModal() {
@@ -725,22 +707,13 @@ function _renderArgocdOpenMrsCard(slot) {
 
 function _buildArgocdFleetRow(a) {
   return [
-    cellStrong(a.name),
-    cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
-    cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
-    divStyled("display:flex;gap:6px;align-items:center",
-      cellMono(`${a.targetRevision || "HEAD"} @ ${a.revision || "?"}`),
-      a.revision ? btnSm("Copy", () => copyText(a.revision)) : null,
-    ),
+    cellStrong(a.name), cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"), cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
+    divStyled("display:flex;gap:6px;align-items:center", cellMono(`${a.targetRevision || "HEAD"} @ ${a.revision || "?"}`), a.revision ? btnSm("Copy", () => copyText(a.revision)) : null),
     formatDate(a.finishedAt),
     pageActions(
       btnSm("Inspect Resources", () => openLiveArgocdDetailsModal(a.name)),
       btnSm("Hard Refresh & Sync", async () => {
-        try {
-          await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
-          toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok");
-          renderView();
-        } catch (e) { toast(e.message, "err"); }
+        try { await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true }); toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
       }, "btn btn-sm btn-primary"),
       (a.history && a.history.length > 1) ? btnSm("Rollback", () => _openArgocdRollbackModal(a)) : null,
     ),
@@ -748,24 +721,16 @@ function _buildArgocdFleetRow(a) {
 }
 
 async function renderLiveTabArgocd(slot, ctx) {
-  const { argo } = ctx;
-  const apps = argo.applications || [];
-  const argoMet = await apiGetLive("/v1/live/argocd/metrics", { summary: {} });
+  const [apps, argoMet] = [(ctx.argo && ctx.argo.applications) || [], await apiGetLive("/v1/live/argocd/metrics", { summary: {} })];
   if (argoMet && argoMet.available && argoMet.summary) {
     const am = argoMet.summary;
-    slot.appendChild(kpiRow(kpiCard("GitOps Reconcile P95", am.reconcileP95Seconds != null ? `${am.reconcileP95Seconds}s` : "—", `${am.reconcilePerSec ?? 0} reconciles/s`),
-      kpiCard("Git Fetch P95", am.gitFetchP95Ms != null ? `${am.gitFetchP95Ms} ms` : "—", `${am.gitFailures24h || 0} ls-remote failures (24h)`),
-      kpiCard("24h GitOps Syncs", `${am.syncsSucceeded24h || 0} OK / ${am.syncsFailed24h || 0} Fail`, "Argo CD controller sync ledger"),
-      kpiCard("Kube API P95", am.kubectlP95Ms != null ? `${am.kubectlP95Ms} ms` : "—", "Controller kubectl request latency"),
-    ));
+    slot.appendChild(kpiRow(kpiCard("GitOps Reconcile P95", am.reconcileP95Seconds != null ? `${am.reconcileP95Seconds}s` : "—", `${am.reconcilePerSec ?? 0} reconciles/s`), kpiCard("Git Fetch P95", am.gitFetchP95Ms != null ? `${am.gitFetchP95Ms} ms` : "—", `${am.gitFailures24h || 0} ls-remote failures (24h)`), kpiCard("24h GitOps Syncs", `${am.syncsSucceeded24h || 0} OK / ${am.syncsFailed24h || 0} Fail`, "Argo CD controller sync ledger"), kpiCard("Kube API P95", am.kubectlP95Ms != null ? `${am.kubectlP95Ms} ms` : "—", "Controller kubectl request latency")));
   }
   const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
   slot.appendChild(cardBox(cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(
     cellPill(outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync`, outOfSyncApps.length === 0 ? "ok" : "warn"),
     outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => _openArgocdBatchSyncModal(outOfSyncApps), "btn btn-sm btn-primary") : null,
-    btnSm("Deploy Velocity", _openArgocdVelocityModal),
-    btnSm("Fleet Drift Audit", _openArgocdDriftModal),
-    btnSm("Release Pre-Flight", openReleasePreflightModal),
+    btnSm("Deploy Velocity", _openArgocdVelocityModal), btnSm("Fleet Drift Audit", _openArgocdDriftModal), btnSm("Release Pre-Flight", openReleasePreflightModal),
     btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))),
   )), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map(_buildArgocdFleetRow))));
   _renderArgocdOpenMrsCard(slot);
@@ -1177,27 +1142,12 @@ function _openWarningEventsRadarModal() {
 }
 
 function _openNamespaceDirectoryModal() {
-  openAsyncAuditModal(
-    "Live Kubernetes Namespace Multi-Tenant Directory",
-    "Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…",
-    "/v1/live/namespaces/summary",
-    (nSlot, res) => {
-      const sm = res.summary || {};
-      const rows = res.namespaces || [];
-      nSlot.appendChild(kpiRow(
-        kpiCard("Active Namespaces", String(sm.namespacesActive || 0), `${sm.totalPods || 0} pods · ${sm.totalDeployments || 0} deployments`),
-        kpiCard("Services / Ingresses", `${sm.totalServices || 0} / ${sm.totalIngresses || 0}`, "Scoped cluster view"),
-      ));
-      nSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-        btnSm("Export CSV", () => downloadCsv("swirl-namespaces-summary.csv", ["Namespace", "PodsRunning", "PodsTotal", "Deployments", "StatefulSets", "Services", "Ingresses", "NetworkPolicies"], rows.map((r) => [r.namespace, r.podsRunning, r.podsTotal, r.deployments, r.statefulSets, r.services, r.ingresses, r.networkPolicies]))),
-      ));
-      nSlot.appendChild(buildTable(["Namespace", "Pods (Run/Tot)", "Deploy / STS", "Services", "Ingresses", "NetPols"], rows.map((r) => [
-        cellMono(r.namespace, true), `${r.podsRunning} / ${r.podsTotal}`, `${r.deployments} / ${r.statefulSets}`,
-        String(r.services), String(r.ingresses),
-        cellPill(r.networkPolicies, r.networkPolicies > 0 ? "ok" : "warn", true),
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live Kubernetes Namespace Multi-Tenant Directory", "Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…", "/v1/live/namespaces/summary", (nSlot, res) => {
+    const [sm, rows] = [res.summary || {}, res.namespaces || []];
+    nSlot.appendChild(kpiRow(kpiCard("Active Namespaces", String(sm.namespacesActive || 0), `${sm.totalPods || 0} pods · ${sm.totalDeployments || 0} deployments`), kpiCard("Services / Ingresses", `${sm.totalServices || 0} / ${sm.totalIngresses || 0}`, "Scoped cluster view")));
+    nSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end", btnSm("Export CSV", () => downloadCsv("swirl-namespaces-summary.csv", ["Namespace", "PodsRunning", "PodsTotal", "Deployments", "StatefulSets", "Services", "Ingresses", "NetworkPolicies"], rows.map((r) => [r.namespace, r.podsRunning, r.podsTotal, r.deployments, r.statefulSets, r.services, r.ingresses, r.networkPolicies])))));
+    nSlot.appendChild(buildTable(["Namespace", "Pods (Run/Tot)", "Deploy / STS", "Services", "Ingresses", "NetPols"], rows.map((r) => [cellMono(r.namespace, true), `${r.podsRunning} / ${r.podsTotal}`, `${r.deployments} / ${r.statefulSets}`, String(r.services), String(r.ingresses), cellPill(r.networkPolicies, r.networkPolicies > 0 ? "ok" : "warn", true)])));
+  });
 }
 
 function _openPdbCoverageAuditModal() {
@@ -1250,19 +1200,15 @@ function _buildNodesControlPlaneAuditButtons() {
 
 function _renderNodesControlPlaneCard(slot, cpTel) {
   if (!cpTel || !cpTel.available) return;
-  const dns = cpTel.coredns || {};
-  const api = cpTel.apiserver || {};
-  const rcodes = dns.rcodes1h || {};
+  const [dns, api, rcodes] = [cpTel.coredns || {}, cpTel.apiserver || {}, (cpTel.coredns && cpTel.coredns.rcodes1h) || {}];
   slot.appendChild(cardMb(cardHeader("Live Kubernetes Control Plane — CoreDNS & K3s API Server Telemetry", `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}`, pageActions(
     btnSm("What Changed?", openClusterChangesModal), btnSm("Namespace Density", openClusterDensityModal), btnSm("Kernel & PSI", openHostKernelModal), btnSm("Exit Forensics", openTerminationReasonsModal), btnSm("Cert Digest", openExecutiveDigestModal), btnSm("Vault ES Map", openVaultEsMapModal), btnSm("Alert Routing", openAlertRoutingModal), btnSm("Git Branches", openGitLabBranchesModal), btnSm("Registries", openImageRegistriesModal), btnSm("Unready Pods", openUnreadyPodsModal), btnSm("Pending Alerts", openPromAlertsStateModal), btnSm("Self-Check", openControlPlaneSelfCheckModal), btnSm("Quota Fit", openQuotaHeadroomModal), btnSm("CIS Caps", openLinuxCapsModal), btnSm("IAM Policy", openIamRealmPolicyModal), btnSm("Targets Triage", openPromTargetsHealthModal), btnSm("Asset CMDB", openInventoryExportModal), btnSm("Workload SAs", openWorkloadsSaModal), btnSm("Prom TSDB", openPromTsdbModal), btnSm("Weekly Brief", openWeeklyOpsModal), btnSm("Events Timeline", openEventsTimelineModal), btnSm("PullPolicy Audit", openImageAgesModal), btnSm("Prom Ingestion", openPromIngestionModal), btnSm("Latency Bench", openBackendLatencyModal), btnSm("RAM Breakdown", openHostMemBreakdownModal), btnSm("CM Usage", openConfigMapUsageModal), btnSm("Argo Gov", openArgoGovModal), btnSm("API Directory", openCapabilitiesDirModal), btnSm("PSS Labels", openPssLabelsModal), btnSm("Strategies", openDeployStrategiesModal), btnSm("Cron Durations", openCronJobDurationsModal), btnSm("Silences Audit", openSilencesAuditModal), btnSm("SLA Budget", openSloSummaryModal), btnSm("Stability Rank", openWorkloadStabilityModal), btnSm("Host Inodes", openHostFilesystemsModal), btnSm("Cert Issuers", openCertIssuersModal), btnSm("Alert Domains", openAlertCoverageModal), btnSm("Obs Pipeline", openObsCoverageModal),
     btnSm("Diagnostics Hub (682)", openDiagnosticsHubModal, "btn btn-sm btn-primary"),
     el("button", { class: "btn btn-sm", type: "button", text: "★ Pinned", title: "Open Diagnostics Hub filtered directly to your starred favorites", onclick: () => openDiagnosticsHubModal("Pinned") }),
     el("button", { class: "btn btn-sm", type: "button", text: "⏱ Recent", title: "Open Diagnostics Hub filtered directly to your recently opened audits", onclick: () => openDiagnosticsHubModal("Recent") }),
     btnSm("8-Domain Score", openPlatformScorecardModal), btnSm("Exec Pulse", openExecPulseModal), btnSm("Readiness Cert", openPlatformCertModal),
-    ..._buildNodesControlPlaneAuditButtons(),
-    btnSm("ExternalSecrets Audit", _openExternalSecretsAuditModal),
-    btnSm("Post-Mortem Timeline", _openIncidentPostmortemModal, "btn btn-sm btn-primary"),
-    btnSm("Reboot / Drain Readiness", _openLiveDrainReadinessModal),
+    ..._buildNodesControlPlaneAuditButtons(), btnSm("ExternalSecrets Audit", _openExternalSecretsAuditModal),
+    btnSm("Post-Mortem Timeline", _openIncidentPostmortemModal, "btn btn-sm btn-primary"), btnSm("Reboot / Drain Readiness", _openLiveDrainReadinessModal),
     cellPill((dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL`, (dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "ok" : "warn"),
   )), kpiGrid(
     kpiCard("CoreDNS Query Rate", `${dns.queriesPerSec ?? 0} req/s`, dns.p95LatencyMs != null ? `P95 latency: ${dns.p95LatencyMs} ms` : "In-cluster DNS"),
@@ -1395,15 +1341,13 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
     selStyled("max-width:170px", optEl("", "All namespaces"), ...evNsSet.map((n) => optEl(n, n))), searchInput("Search object or message…", "max-width:210px"), filterPills("margin-bottom:10px"), divBox(),
   ];
   function paintEvents() {
-    const [tf, nf, q] = [evTypeSel.value, evNsSel.value, evSearch.value.trim().toLowerCase()];
-    reasonBar.textContent = "";
+    const [tf, nf, q] = [evTypeSel.value, evNsSel.value, evSearch.value.trim().toLowerCase()]; reasonBar.textContent = "";
     if (topReasons.length) {
       reasonBar.appendChild(filterPill("All Reasons", !activeReason, () => { activeReason = ""; paintEvents(); }));
       topReasons.forEach(([rsn, cnt]) => reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); })));
     }
     const rows = allEvents.filter((e) => (!tf || e.type === tf) && (!nf || e.namespace === nf) && (!activeReason || (e.reason || "Unknown") === activeReason) && (!q || `${e.object || ""} ${e.reason || ""} ${e.message || ""}`.toLowerCase().includes(q)));
-    evSlot.textContent = "";
-    evSlot.appendChild(rows.length ? buildTable(["Type", "Namespace", "Object", "Reason", "Count", "Last Seen", "Message"], rows.slice(0, 80).map((ev) => [cellPill(ev.type || "Normal", ev.type === "Warning" ? "warn" : "muted"), ev.namespace || "—", cellMono(ev.object), ev.reason, String(ev.count || 1), formatDate(ev.lastTimestamp), ev.message])) : cardSub("Zero matching Kubernetes events."));
+    evSlot.textContent = ""; evSlot.appendChild(rows.length ? buildTable(["Type", "Namespace", "Object", "Reason", "Count", "Last Seen", "Message"], rows.slice(0, 80).map((ev) => [cellPill(ev.type || "Normal", ev.type === "Warning" ? "warn" : "muted"), ev.namespace || "—", cellMono(ev.object), ev.reason, String(ev.count || 1), formatDate(ev.lastTimestamp), ev.message])) : cardSub("Zero matching Kubernetes events."));
   }
   evTypeSel.addEventListener("change", paintEvents); evNsSel.addEventListener("change", paintEvents); evSearch.addEventListener("input", paintEvents); paintEvents();
   slot.appendChild(cardBox(cardHeader(`Live Cluster Events Explorer (${allEvents.length})`, "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips.", pageActions(evTypeSel, evNsSel, evSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message]))))), reasonBar, evSlot));
