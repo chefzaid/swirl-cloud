@@ -217,6 +217,40 @@ def _load_refresh_vault_creds(data, args, target):
     return admin, role
 
 
+_PSQL_ENV = 'IFS= read -r PGPASSWORD; export PGPASSWORD; export PGCONNECT_TIMEOUT=10;'
+
+
+def _dump_and_build_refresh_sql(run, pod, admin, source, target, anonymize):
+    dump = run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",
+                _PSQL_ENV + ' exec pg_dump --no-owner --no-privileges -h postgres.infra.svc.cluster.local -U "$1" -d "$2"',
+                "pg_dump", admin["username"], source["database"]], input=admin["password"] + "\n",
+               capture_output=True, text=True, timeout=3600)
+    if dump.returncode:
+        raise SystemExit("pg_dump of the production database failed: " + (dump.stderr.strip().splitlines() or ["?"])[-1][:300])
+    try:
+        return refresh_sql(target["username"], target["database"], dump.stdout, anonymize)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+
+
+def _execute_refresh_sql(run, pod, admin, role, target, sql):
+    def psql(user, password, text):
+        return run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",
+                    _PSQL_ENV + ' exec psql -X -q -v ON_ERROR_STOP=1 -h postgres.infra.svc.cluster.local -U "$1" -d "$2"',
+                    "psql", user, target["database"]], input=password + "\n" + text,
+                   capture_output=True, text=True, timeout=3600)
+
+    quiet = psql(admin["username"], admin["password"], logging_sql(target["username"], target["database"], True))
+    if quiet.returncode:
+        raise SystemExit("Could not turn statement logging off for the refresh; nothing was changed")
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        result = psql(role["username"], role["password"], sql)
+    finally:
+        psql(admin["username"], admin["password"], logging_sql(target["username"], target["database"], False))
+    return started, result
+
+
 def main(argv=None, run=subprocess.run):
     args = _parse_refresh_args(argv)
     spec = importlib.util.spec_from_file_location("application_data", ROOT / "scripts/configure-application-data.py")
@@ -232,32 +266,8 @@ def main(argv=None, run=subprocess.run):
     confirm(args, source, target)
     admin, role = _load_refresh_vault_creds(data, args, target)
     pod = data.postgres_target()
-    psql_env = 'IFS= read -r PGPASSWORD; export PGPASSWORD; export PGCONNECT_TIMEOUT=10;'
-    dump = run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",
-                psql_env + ' exec pg_dump --no-owner --no-privileges -h postgres.infra.svc.cluster.local -U "$1" -d "$2"',
-                "pg_dump", admin["username"], source["database"]], input=admin["password"] + "\n",
-               capture_output=True, text=True, timeout=3600)
-    if dump.returncode:
-        raise SystemExit("pg_dump of the production database failed: " + (dump.stderr.strip().splitlines() or ["?"])[-1][:300])
-    try:
-        sql = refresh_sql(target["username"], target["database"], dump.stdout, anonymize)
-    except ValueError as error:
-        raise SystemExit(str(error)) from None
-
-    def psql(user, password, text):
-        return run(["kubectl", "-n", "infra", "exec", "-i", pod, "--", "sh", "-ec",
-                    psql_env + ' exec psql -X -q -v ON_ERROR_STOP=1 -h postgres.infra.svc.cluster.local -U "$1" -d "$2"',
-                    "psql", user, target["database"]], input=password + "\n" + text,
-                   capture_output=True, text=True, timeout=3600)
-
-    quiet = psql(admin["username"], admin["password"], logging_sql(target["username"], target["database"], True))
-    if quiet.returncode:
-        raise SystemExit("Could not turn statement logging off for the refresh; nothing was changed")
-    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    try:
-        result = psql(role["username"], role["password"], sql)
-    finally:
-        psql(admin["username"], admin["password"], logging_sql(target["username"], target["database"], False))
+    sql = _dump_and_build_refresh_sql(run, pod, admin, source, target, anonymize)
+    started, result = _execute_refresh_sql(run, pod, admin, role, target, sql)
     record = {"application": args.application, "from": source["database"], "to": target["database"], "started": started,
               "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"), "operator": getpass.getuser(),
               "anonymize_sha256": hashlib.sha256(anonymize.encode()).hexdigest(),

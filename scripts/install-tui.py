@@ -322,6 +322,23 @@ def _cleanup_logged_process(process):
             process.wait()
 
 
+def _stream_logged_process(process, log, redactor, stdin_data):
+    if stdin_data is not None:
+        try:
+            process.stdin.write(stdin_data.encode())
+        except BrokenPipeError:
+            pass
+        finally:
+            process.stdin.close()
+    while chunk := os.read(process.stdout.fileno(), 4096):
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.flush()
+        log.write(redactor.feed(ANSI.sub("", chunk.decode(errors="replace"))).encode())
+        log.flush()
+    log.write(redactor.feed("", final=True).encode())
+    return process.wait()
+
+
 def run_logged(title, command, env=None, stdin_data=None):
     """Run a command on the terminal; its output is also saved to a private log.
 
@@ -339,20 +356,7 @@ def run_logged(title, command, env=None, stdin_data=None):
                                    stdin=subprocess.PIPE if stdin_data is not None else None,
                                    env={**os.environ, **(env or {})})
         try:
-            if stdin_data is not None:
-                try:
-                    process.stdin.write(stdin_data.encode())
-                except BrokenPipeError:
-                    pass
-                finally:
-                    process.stdin.close()
-            while chunk := os.read(process.stdout.fileno(), 4096):
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.flush()
-                log.write(redactor.feed(ANSI.sub("", chunk.decode(errors="replace"))).encode())
-                log.flush()
-            log.write(redactor.feed("", final=True).encode())
-            code = process.wait()
+            code = _stream_logged_process(process, log, redactor, stdin_data)
         finally:
             _cleanup_logged_process(process)
     record = {"title": title, "code": code, "log": str(log_path), "finished": f"{datetime.now():%Y-%m-%d %H:%M}"}
@@ -724,19 +728,7 @@ def offer_save(dialog, values, output):
         save(dialog, values, output)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help=f"input file (default: {DEFAULT_OUTPUT})")
-    parser.add_argument("--lang", choices=("en", "fr", "de"), help="hub language (default: SWIRL_CLOUD_LANG, else English)")
-    args = parser.parse_args()
-    if args.lang:
-        set_language(args.lang)
-    output = args.output.expanduser().resolve()
-    if ROOT in output.parents:
-        raise SystemExit("Keep the input file outside the repository checkout; it contains credentials.")
-    values, origin = load_values(output)
-    REDACT[:] = secret_values(values)
-    dialog = Dialog(f"Swirl Cloud setup  |  {output}")
+def _run_hub_loop(dialog, values, origin, output):
     default = "status" if unit_exists(K3S_UNIT) and output.exists() else "overview"
     steps = hub_steps(dialog, values, origin, output)
     while True:
@@ -755,6 +747,22 @@ def main():
                 default = NEXT_STEP.get(choice, default)
         except Cancelled:
             continue
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help=f"input file (default: {DEFAULT_OUTPUT})")
+    parser.add_argument("--lang", choices=("en", "fr", "de"), help="hub language (default: SWIRL_CLOUD_LANG, else English)")
+    args = parser.parse_args()
+    if args.lang:
+        set_language(args.lang)
+    output = args.output.expanduser().resolve()
+    if ROOT in output.parents:
+        raise SystemExit("Keep the input file outside the repository checkout; it contains credentials.")
+    values, origin = load_values(output)
+    REDACT[:] = secret_values(values)
+    dialog = Dialog(f"Swirl Cloud setup  |  {output}")
+    _run_hub_loop(dialog, values, origin, output)
 
 
 if __name__ == "__main__":

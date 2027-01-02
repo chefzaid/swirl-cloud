@@ -74,6 +74,16 @@ def own_role(role, base, owner, environment):
     return role == owner if environment else (role == base or role.startswith(base + "_"))
 
 
+def _validate_adopt_role(role, application, base, owner, environment, login, claimed):
+    own = own_role(role, base, owner, environment)
+    if not _PG_ROLE_RE.fullmatch(role) or role in PLATFORM_ROLES or role == login or not own:
+        allowed = owner if environment else f"{base} or {base}_..."
+        raise ServiceError(f"--adopt-role {role}: only {allowed} roles of this application can be adopted")
+    other = holder(role, [*claimed, application])
+    if other != application:
+        raise ServiceError(f"--adopt-role {role}: named after the application {other}, not {application}")
+
+
 def names(application, adopt, environment=None, claimed=()):
     """The login's name and the roles it may adopt, refused unless each is the
     application's own: named after it, not one of the platform's, and not named
@@ -90,13 +100,7 @@ def names(application, adopt, environment=None, claimed=()):
     if base in PLATFORM_ROLES:
         raise ServiceError(f"{application} is a platform name; its database roles are the platform's")
     for role in adopt:
-        own = own_role(role, base, owner, environment)
-        if not _PG_ROLE_RE.fullmatch(role) or role in PLATFORM_ROLES or role == login or not own:
-            allowed = owner if environment else f"{base} or {base}_..."
-            raise ServiceError(f"--adopt-role {role}: only {allowed} roles of this application can be adopted")
-        other = holder(role, [*claimed, application])
-        if other != application:
-            raise ServiceError(f"--adopt-role {role}: named after the application {other}, not {application}")
+        _validate_adopt_role(role, application, base, owner, environment, login, claimed)
     return login, list(dict.fromkeys(adopt))
 
 

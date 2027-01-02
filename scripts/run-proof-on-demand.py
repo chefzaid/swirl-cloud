@@ -310,6 +310,26 @@ def _load_proof_manifest(root: Path) -> tuple[dict | None, str | None]:
     return manifest, None
 
 
+def _validate_proof_report_hash(root, root_resolved, manifest):
+    report_path = root / manifest["file"]
+    if report_path.is_symlink() or not report_path.is_file() or not report_path.resolve().is_relative_to(root_resolved):
+        return None, "invalid or symlinked proof report path"
+    actual_sha = hashlib.sha256(report_path.read_bytes()).hexdigest()
+    if not hmac.compare_digest(actual_sha, manifest["sha256"]):
+        return None, "proof-report.json sha256 mismatch"
+    return report_path, None
+
+
+def _parse_proof_report_json(report_path):
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, f"malformed proof report JSON: {exc}"
+    if not isinstance(report, dict):
+        return None, "proof report must be a JSON object"
+    return report, None
+
+
 def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
     root = Path(bundle_dir)
     if root.is_symlink() or not root.is_dir():
@@ -319,24 +339,18 @@ def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
     if err is not None:
         return {"valid": False, "error": err}
 
-    report_path = root / manifest["file"]
-    if report_path.is_symlink() or not report_path.is_file() or not report_path.resolve().is_relative_to(root_resolved):
-        return {"valid": False, "error": "invalid or symlinked proof report path"}
-    actual_sha = hashlib.sha256(report_path.read_bytes()).hexdigest()
-    if not hmac.compare_digest(actual_sha, manifest["sha256"]):
-        return {"valid": False, "error": "proof-report.json sha256 mismatch"}
+    report_path, hash_err = _validate_proof_report_hash(root, root_resolved, manifest)
+    if hash_err is not None:
+        return {"valid": False, "error": hash_err}
 
     if allowed_signers:
         sig_err = _verify_proof_signature(root, root_resolved, manifest, report_path, allowed_signers)
         if sig_err is not None:
             return {"valid": False, "error": sig_err}
 
-    try:
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return {"valid": False, "error": f"malformed proof report JSON: {exc}"}
-    if not isinstance(report, dict):
-        return {"valid": False, "error": "proof report must be a JSON object"}
+    report, parse_err = _parse_proof_report_json(report_path)
+    if parse_err is not None:
+        return {"valid": False, "error": parse_err}
     return {"valid": report.get("passed") is True, "total": report.get("total", 0), "signed": manifest.get("signed") is True}
 
 

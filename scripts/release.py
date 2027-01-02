@@ -540,6 +540,19 @@ def _parse_sha256sums(sums_path):
     return listed, problems
 
 
+def _run_ssh_keygen_verify(manifest_path, signature, allowed_signers, signer):
+    with manifest_path.open("rb") as manifest:
+        try:
+            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer, "-n",
+                                     SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest, capture_output=True,
+                                    text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            print("FAIL: ssh-keygen signature verification timed out")
+            return 1
+    print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
+    return result.returncode
+
+
 def _verify_bundle_signature(path, allowed_signers, signer):
     signature = path / "SHA256SUMS.sig"
     if signature.is_symlink():
@@ -554,16 +567,7 @@ def _verify_bundle_signature(path, allowed_signers, signer):
     if str(allowed_signers).startswith("-") or not str(signer or "").strip() or str(signer).startswith("-"):
         print("FAIL: invalid --allowed-signers or --signer argument")
         return 1
-    with (path / "SHA256SUMS").open("rb") as manifest:
-        try:
-            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer, "-n",
-                                     SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest, capture_output=True,
-                                    text=True, timeout=30)
-        except subprocess.TimeoutExpired:
-            print("FAIL: ssh-keygen signature verification timed out")
-            return 1
-    print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
-    return result.returncode
+    return _run_ssh_keygen_verify(path / "SHA256SUMS", signature, allowed_signers, signer)
 
 
 def verify(path, allowed_signers, signer):

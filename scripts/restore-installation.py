@@ -203,6 +203,30 @@ def _apply_restore_steps(plan: dict) -> None:
     plan["rto_seconds"] = round(time.monotonic() - started, 2)
 
 
+def _validate_restore_args(args):
+    archive_path = Path(args.archive).resolve()
+    kit_path = Path(args.recovery_kit).resolve() if args.recovery_kit else None
+    if kit_path is not None and not kit_path.is_file():
+        raise ValueError(f"Recovery kit not found: {kit_path}")
+    if args.apply and args.confirm != args.target_domain:
+        raise ValueError(
+            f"--apply requires --confirm {args.target_domain} to prevent accidental host overwrite"
+        )
+    if args.apply and os.geteuid() != 0:
+        raise ValueError("--apply requires root privileges (run via sudo or ./install.sh --restore)")
+    return archive_path, kit_path
+
+
+def _print_restore_plan(inv, plan, *, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(plan, indent=2))
+        return
+    print(f"Whole-installation restore plan for {plan['target_domain']} "
+          f"(datastore={inv['datastore']}, sha256_verified={inv['checksum']['verified']}, steps={len(plan['steps'])})")
+    for idx, step in enumerate(plan["steps"], start=1):
+        print(f"  {idx}. [{step['phase']}] {step['description']}")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--archive", required=True, help="Path to nightly recovery .tar.gz archive")
@@ -214,28 +238,12 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        archive_path = Path(args.archive).resolve()
-        kit_path = Path(args.recovery_kit).resolve() if args.recovery_kit else None
-        if kit_path is not None and not kit_path.is_file():
-            raise ValueError(f"Recovery kit not found: {kit_path}")
-        if args.apply and args.confirm != args.target_domain:
-            raise ValueError(
-                f"--apply requires --confirm {args.target_domain} to prevent accidental host overwrite"
-            )
-        if args.apply and os.geteuid() != 0:
-            raise ValueError("--apply requires root privileges (run via sudo or ./install.sh --restore)")
+        archive_path, kit_path = _validate_restore_args(args)
         inv = inspect_archive(archive_path)
         plan = build_installation_restore_plan(inv, recovery_kit=kit_path, target_domain=args.target_domain)
         if args.apply:
             _apply_restore_steps(plan)
-
-        if args.json:
-            print(json.dumps(plan, indent=2))
-        else:
-            print(f"Whole-installation restore plan for {plan['target_domain']} "
-                  f"(datastore={inv['datastore']}, sha256_verified={inv['checksum']['verified']}, steps={len(plan['steps'])})")
-            for idx, step in enumerate(plan["steps"], start=1):
-                print(f"  {idx}. [{step['phase']}] {step['description']}")
+        _print_restore_plan(inv, plan, as_json=args.json)
         return 0
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

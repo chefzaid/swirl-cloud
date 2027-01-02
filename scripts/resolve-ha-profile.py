@@ -81,7 +81,7 @@ def redis_auth_profile(previous, supplied):
             "extraVolumes": volumes}
 
 
-def shared_data_profile(previous, supplied):
+def _merge_application_data(previous, supplied):
     previous_data = previous.get("applicationData", {})
     if not isinstance(previous_data, dict):
         raise ValueError("Stored applicationData must be a mapping")
@@ -90,6 +90,11 @@ def shared_data_profile(previous, supplied):
         if not isinstance(supplied["applicationData"], dict):
             raise ValueError("applicationData must be a mapping")
         selected.update(supplied["applicationData"])
+    return previous_data, selected
+
+
+def shared_data_profile(previous, supplied):
+    previous_data, selected = _merge_application_data(previous, supplied)
     if not selected:
         return {}
     if set(selected) - {"enabled", "kafkaBrokers"} or type(selected.get("enabled")) is not bool:
