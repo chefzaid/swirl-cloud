@@ -739,6 +739,9 @@ def _add_baremetal_parsers(sub):
     netp.add_argument("--provider")
     bm_sub.add_parser("tofu-export", help="Export active EU bare-metal fleet as secret-free OpenTofu HCL")
     bm_sub.add_parser("wipe-certificates", help="List SHA-256 sealed ISO 27001 / GDPR Art. 17 wipe certificates")
+    bm_sub.add_parser("summary", help="Summarize EU bare-metal physical capacity, EUR spend & sovereignty")
+    bis = bm_sub.add_parser("burn-in-script", help="Generate read-only SSH hardware burn-in probe script for a server")
+    bis.add_argument("server_id")
 
 
 def build_parser():
@@ -1435,6 +1438,8 @@ def _run_remote_project_ops(cmd, args, base, proj_prefix):
 
 def _run_remote_baremetal_server_action(args, base):
     act = args.action
+    if act == "burn-in-script":
+        return _print_json(_remote_request(base, "GET", f"/v1/baremetal/servers/{_q(args.server_id)}/burn-in-script"))
     if act == "power":
         return _print_json(_remote_request(base, "POST", f"/v1/baremetal/servers/{_q(args.server_id)}/power", payload={
             "action": args.power_action, "reason": args.reason, "live_dispatch": args.live_dispatch,
@@ -1456,6 +1461,7 @@ def _run_remote_baremetal(args, base):
         "topology": ("POST", "/v1/baremetal/topology/analyze", {"planned": []}),
         "tofu-export": ("GET", "/v1/baremetal/tofu-export", None),
         "wipe-certificates": ("GET", "/v1/baremetal/wipe-certificates", None),
+        "summary": ("GET", "/v1/baremetal/summary", None),
     }
     if act in simple:
         method, path, payload = simple[act]
@@ -1700,23 +1706,18 @@ def _run_local_project_ops(plane, args):
 
 
 def _run_local_baremetal_read(plane, args):
-    act = args.action
-    if act == "providers":
-        return _print_json(eu_baremetal.list_provider_accounts(plane))
-    if act == "servers":
-        return _print_json({"items": eu_baremetal.list_servers(plane)})
-    if act == "network-plan":
-        return _print_json(eu_baremetal.render_private_network_plan(plane, provider=args.provider))
-    if act == "tofu-export":
-        fleet = eu_baremetal.list_servers(plane, include_decommissioned=False)
-        return _print_json({"serverCount": len(fleet), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fleet)})
-    if act == "wipe-certificates":
-        certs = eu_baremetal.list_wipe_certificates(plane)
-        return _print_json({"count": len(certs), "items": certs})
-    if act == "topology":
-        nodes = [{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]
-        return _print_json(bm_cat.analyze_topology_resilience(nodes))
-    return None
+    handlers = {
+        "providers": lambda: eu_baremetal.list_provider_accounts(plane),
+        "servers": lambda: {"items": eu_baremetal.list_servers(plane)},
+        "summary": lambda: eu_baremetal.summarize_fleet_finops(plane),
+        "network-plan": lambda: eu_baremetal.render_private_network_plan(plane, provider=args.provider),
+        "tofu-export": lambda: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})(eu_baremetal.list_servers(plane, include_decommissioned=False)),
+        "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(plane)),
+        "topology": lambda: bm_cat.analyze_topology_resilience([{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]),
+        "burn-in-script": lambda: eu_baremetal.render_burn_in_collector_script(eu_baremetal.get_server(plane, args.server_id)),
+    }
+    fn = handlers.get(args.action)
+    return _print_json(fn()) if fn is not None else None
 
 
 def _run_local_baremetal(plane, args):

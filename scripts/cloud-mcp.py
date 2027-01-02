@@ -212,6 +212,26 @@ _TOOL_SPECS = [
         "description": "Read-only list of provisioned and adopted European bare-metal dedicated servers.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_baremetal_summary",
+        "description": "Read-only EU bare-metal fleet physical capacity (cores, RAM, NVMe, GPUs), active monthly EUR spend, and sovereignty summary.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_baremetal_network_plan",
+        "description": "Read-only provider-native private L2 VLAN (vRack/RPN/vSwitch) and cross-provider WireGuard mesh topology plan.",
+        "inputSchema": {"type": "object", "properties": {"provider": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_baremetal_tofu_export",
+        "description": "Read-only export of active European bare-metal servers as secret-free declarative OpenTofu HCL.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_baremetal_wipe_certificates",
+        "description": "Read-only list of SHA-256 sealed ISO 27001 / GDPR Art. 17 bare-metal cryptographic wipe certificates.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1472,6 +1492,10 @@ class McpServer:
             for s in eu_baremetal.list_servers(self.plane)
         ]),
         "swirl_baremetal_servers": lambda self, a: {"items": eu_baremetal.list_servers(self.plane)},
+        "swirl_baremetal_summary": lambda self, a: eu_baremetal.summarize_fleet_finops(self.plane),
+        "swirl_baremetal_network_plan": lambda self, a: eu_baremetal.render_private_network_plan(self.plane, provider=a.get("provider")),
+        "swirl_baremetal_tofu_export": lambda self, a: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})(eu_baremetal.list_servers(self.plane)),
+        "swirl_baremetal_wipe_certificates": lambda self, a: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(self.plane)),
     }
 
     def _live_readonly_query(self, name, args):
