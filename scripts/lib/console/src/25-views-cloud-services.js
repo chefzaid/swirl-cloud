@@ -105,17 +105,14 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
 }
 
 function _buildSshCaSignerCard() {
-  const caPrinIn = textInput("", "ubuntu");
-  const caTtlIn = numInput("28800", { min: "60", max: "28800" });
-  const caOut = divBox();
+  const [caPrinIn, caTtlIn, caOut] = [textInput("", "ubuntu"), numInput("28800", { min: "60", max: "28800" }), divBox()];
   return cardBox(
     cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")),
     formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), fieldEnd(btnSm("Validate & Generate Vault Sign CLI", async () => {
       caOut.textContent = "";
       try {
         const r = await apiRequest("POST", "/me/ssh-ca/validate", {
-          principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-          ttl_seconds: Number(caTtlIn.value) || 28800,
+          principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean), ttl_seconds: Number(caTtlIn.value) || 28800,
         });
         caOut.appendChild(divStyled("margin-top:10px",
           actionRow("margin-bottom:6px", cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
@@ -243,9 +240,8 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
   const [deniedCnt, uniqActors] = [items.length - allowedCnt, new Set(items.map((e) => e.actor).filter(Boolean)).size];
   function paintAudit() {
     visibleRows = _filterAuditEvents(items, resFilter, catSel.value, qIn.value.trim().toLowerCase());
-    resPills.textContent = "";
+    resPills.textContent = ""; tblSlot.textContent = "";
     [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]].forEach(([fid, flbl]) => resPills.appendChild(filterPill(flbl, resFilter === fid, () => { resFilter = fid; paintAudit(); })));
-    tblSlot.textContent = "";
     tblSlot.appendChild(visibleRows.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow)) : emptyState(mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events."));
   }
   qIn.addEventListener("input", paintAudit); catSel.addEventListener("change", paintAudit); paintAudit();
@@ -340,24 +336,20 @@ function renderRegions(container) {
 
 function renderRecycleBin(container) {
   container.appendChild(pageHeader(t("navRecycle"), t("recycleDesc"), "resources", []));
-  const card = cardBox();
-  if (!state.deletedResources.length) {
-    card.appendChild(emptyState("Recycle Bin is empty. Soft-deleted resources appear here for 7 days before permanent purge."));
-  } else {
-    card.appendChild(buildTable(["Name", "ID", "Kind", "Size", "Deleted At", "Purge After", "Action"],
-      state.deletedResources.map((r) => [
-        cellStrong(r.name), cellMono(r.id), r.kind, r.size, r.deleted_at, r.purge_after,
-        btnSm(t("restore"), async () => {
-          try {
-            await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/restore`, {});
-            await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-            toast(`Restored ${r.name} from Recycle Bin`, "ok");
-            await refreshCoreData(); renderView();
-          } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-ok"),
-      ]),
-    ));
-  }
+  const card = cardBox(state.deletedResources.length ? buildTable(
+    ["Name", "ID", "Kind", "Size", "Deleted At", "Purge After", "Action"],
+    state.deletedResources.map((r) => [
+      cellStrong(r.name), cellMono(r.id), r.kind, r.size, r.deleted_at, r.purge_after,
+      btnSm(t("restore"), async () => {
+        try {
+          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/restore`, {});
+          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+          toast(`Restored ${r.name} from Recycle Bin`, "ok");
+          await refreshCoreData(); renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-ok"),
+    ]),
+  ) : emptyState("Recycle Bin is empty. Soft-deleted resources appear here for 7 days before permanent purge."));
   container.appendChild(card);
 }
 
@@ -371,43 +363,31 @@ function resolveDocTarget(href, currentSection) {
   if (raw.startsWith("https://")) return { kind: "external", url: raw };
   if (raw.startsWith("#")) return { kind: "anchor", anchor: docHeadingSlug(raw.slice(1)) };
   const hashIdx = raw.indexOf("#");
-  const pathPart = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
-  const anchor = hashIdx >= 0 ? docHeadingSlug(raw.slice(hashIdx + 1)) : "";
+  const [pathPart, anchor] = [hashIdx >= 0 ? raw.slice(0, hashIdx) : raw, hashIdx >= 0 ? docHeadingSlug(raw.slice(hashIdx + 1)) : ""];
   if (!pathPart.endsWith(".md")) return null;
   const clean = pathPart.replace(/^\.\//, "");
-  let targetId = "";
-  if (clean.startsWith("../")) {
-    targetId = clean.slice(3).replace(/\.md$/, "");
-  } else if (clean.includes("/")) {
-    targetId = clean.replace(/\.md$/, "");
-  } else if (currentSection) {
-    targetId = `${currentSection}/${clean.replace(/\.md$/, "")}`;
-  } else {
-    targetId = clean.replace(/\.md$/, "");
-  }
+  const slug = (clean.startsWith("../") ? clean.slice(3) : clean).replace(/\.md$/, "");
+  const targetId = (clean.startsWith("../") || clean.includes("/") || !currentSection) ? slug : `${currentSection}/${slug}`;
   return { kind: "internal", articleId: targetId, anchor };
 }
 
 function _renderInlineMarkdownLink(p, currentSection) {
   const mid = p.indexOf("](");
   const [label, href] = [p.slice(1, mid), p.slice(mid + 2, -1)];
-  const resolved = resolveDocTarget(href, currentSection);
-  const body = renderInlineMarkdown(label, currentSection, false);
+  const [resolved, body] = [resolveDocTarget(href, currentSection), renderInlineMarkdown(label, currentSection, false)];
   if (!resolved) return body;
-  let attrs = null;
-  if (resolved.kind === "external") {
-    attrs = { class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" };
-  } else if (resolved.kind === "anchor") {
-    attrs = {
+  const attrsByKind = {
+    external: () => ({ class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" }),
+    anchor: () => ({
       class: "doc-link", href: `#doc-h-${resolved.anchor}`,
       onclick: (ev) => { ev.preventDefault(); const node = document.getElementById(`doc-h-${resolved.anchor}`); if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" }); },
-    };
-  } else if (resolved.kind === "internal") {
-    attrs = {
+    }),
+    internal: () => ({
       class: "doc-link", href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
       onclick: (ev) => { ev.preventDefault(); openDocArticle(resolved.articleId, resolved.anchor); },
-    };
-  }
+    }),
+  };
+  const attrs = attrsByKind[resolved.kind] ? attrsByKind[resolved.kind]() : null;
   return attrs ? el("a", attrs, body) : body;
 }
 
@@ -693,8 +673,7 @@ function _renderContractGitlabOnboardBar(previewSlot, appNameIn, res) {
   if (!state.me || !state.me.live_gitlab) return;
   const glProjSel = selStyled("max-width:300px", optEl("", "Loading GitLab projects…"));
   apiGet("/v1/live/gitlab/projects").then((gp) => {
-    glProjSel.textContent = "";
-    (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
+    glProjSel.textContent = ""; (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
   }).catch(() => {});
   previewSlot.appendChild(toolbarRow("margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px",
     divBox(cellStrong("Live GitLab Onboarding MR"), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
@@ -704,9 +683,8 @@ function _renderContractGitlabOnboardBar(previewSlot, appNameIn, res) {
           project: glProjSel.value, app_name: appNameIn.value.trim(), swirl_app_yaml: res.swirl_app_yaml, gitlab_ci_yaml: res.gitlab_ci_yaml,
         });
         toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-        openModal(`GitLab Onboarding MR !${mr.iid} Opened`, divBox(callout(`Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.`, "ok"),
-          codeBox(mr.webUrl),
-        ), [btnSm("Copy MR URL", () => copyText(mr.webUrl, "MR URL")), btn(t("close"), closeModal)]);
+        openModal(`GitLab Onboarding MR !${mr.iid} Opened`, divBox(callout(`Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.`, "ok"), codeBox(mr.webUrl)),
+          [btnSm("Copy MR URL", () => copyText(mr.webUrl, "MR URL")), btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary")),
   ));
@@ -961,14 +939,11 @@ function _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData) {
 
 async function renderAppsMarketplace(container) {
   container.appendChild(pageHeader(t("navApps"), t("appsDesc"), "resources", []));
-  _renderMarketplacePackagesCard(container);
-  _renderMarketplaceImportCard(container);
-  const slot = divText(t("loading"));
-  container.appendChild(slot);
+  _renderMarketplacePackagesCard(container); _renderMarketplaceImportCard(container);
+  const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [rtData, addonData, mktData, modData, modLive, depData, prvData] = await Promise.all([
-      apiGet("/catalog/runtimes"),
-      apiGet("/catalog/addons"),
+      apiGet("/catalog/runtimes"), apiGet("/catalog/addons"),
       apiGetOr("/catalog/marketplace-apps", { apps: [] }),
       apiGet("/catalog/modules").catch(() => ({ modules: [], summary: {} })),
       (state.me && state.me.live_k8s) ? apiGet("/v1/live/catalog/status").catch(() => ({ statuses: {} })) : Promise.resolve({ statuses: {} }),
@@ -1070,8 +1045,7 @@ function _hydrateAiPlaygroundModels(pgModelSel, pgMetaPill) {
 function _renderAiPlaygroundAndUsage(slot, models) {
   const pgModelSel = selBox(...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
   const [pgTempIn, pgMaxTokIn] = [numInput("0.2", { min: "0", max: "2", step: "0.1" }), numInput("256", { min: "16", max: "4096" })];
-  const pgPromptIn = textArea("Ask the sovereign EU model anything (zero external egress, metered in EUR)...", { rows: "3" });
-  const [pgReplyBox, pgMetaPill] = [divStyled("margin-top:10px"), cellPill("OpenAI-compatible · Zero Egress")];
+  const [pgPromptIn, pgReplyBox, pgMetaPill] = [textArea("Ask the sovereign EU model anything (zero external egress, metered in EUR)...", { rows: "3" }), divStyled("margin-top:10px"), cellPill("OpenAI-compatible · Zero Egress")];
   _hydrateAiPlaygroundModels(pgModelSel, pgMetaPill);
   slot.appendChild(cardMt(
     cardHeader("Sovereign AI Inference Playground", null, pgMetaPill),
@@ -1079,10 +1053,7 @@ function _renderAiPlaygroundAndUsage(slot, models) {
     formField("Prompt", pgPromptIn),
     el("div", { class: "btn-row" },
       btnSm("Run Sovereign Completion", () => _runAiPlaygroundCompletion(pgModelSel, pgTempIn, pgMaxTokIn, pgPromptIn, pgReplyBox), "btn btn-sm btn-primary"),
-      btnSm("Copy OpenAI cURL", () => copyText(
-        `curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`,
-        "OpenAI cURL",
-      )),
+      btnSm("Copy OpenAI cURL", () => copyText(`curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`, "OpenAI cURL")),
     ),
     pgReplyBox,
   ));
@@ -1360,13 +1331,11 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
   });
   const statusPillBtn = (key, label) => filterPill(label, stFilter === key, () => { state.complianceStatus = stFilter === key ? "all" : key; renderView(); });
   slot.appendChild(cardBox(
-    toolbarRow("",
-      filterPills("", filterPill(`All (${controls.length})`, state.complianceFw === "all" && stFilter === "all", () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); }),
-        statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
-        state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
-      ),
-      searchIn,
-    ),
+    toolbarRow("", filterPills("",
+      filterPill(`All (${controls.length})`, state.complianceFw === "all" && stFilter === "all", () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); }),
+      statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
+      state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
+    ), searchIn),
     buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => _buildComplianceControlRow(c, liveOk, liveCtrls)), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) }),
   ));
 }

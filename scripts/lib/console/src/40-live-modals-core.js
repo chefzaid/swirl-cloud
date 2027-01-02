@@ -21,22 +21,14 @@ function _createPodLogsControls(pod, handlers) {
 function _bindPodLogsAutoTail(autoBtn, fetchLogs, intervalSec = 3) {
   let autoTimer = null;
   function stopAutoTail() {
-    if (autoTimer) {
-      clearInterval(autoTimer);
-      autoTimer = null;
-      autoBtn.textContent = `Auto-Tail (${intervalSec}s): OFF`;
-      autoBtn.className = "btn btn-sm";
-    }
+    if (!autoTimer) return;
+    clearInterval(autoTimer); autoTimer = null;
+    autoBtn.textContent = `Auto-Tail (${intervalSec}s): OFF`; autoBtn.className = "btn btn-sm";
   }
   autoBtn.onclick = () => {
-    if (autoTimer) {
-      stopAutoTail();
-    } else {
-      autoBtn.textContent = `Auto-Tail (${intervalSec}s): ON`;
-      autoBtn.className = "btn btn-sm btn-primary";
-      fetchLogs(true);
-      autoTimer = setInterval(() => fetchLogs(true), intervalSec * 1000);
-    }
+    if (autoTimer) { stopAutoTail(); return; }
+    autoBtn.textContent = `Auto-Tail (${intervalSec}s): ON`; autoBtn.className = "btn btn-sm btn-primary";
+    fetchLogs(true); autoTimer = setInterval(() => fetchLogs(true), intervalSec * 1000);
   };
   return stopAutoTail;
 }
@@ -176,10 +168,7 @@ function _openIamSecurityAuditModal() {
       kpiCard("MFA Coverage", `${sm.mfaCoveragePct ?? 0}%`, `${sm.enabledUsers || 0} enabled users`),
       kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`),
     ));
-    if (!findings.length) {
-      aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok"));
-      return;
-    }
+    if (!findings.length) { aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok")); return; }
     aSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
       btnSm("Export CSV", () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation]))),
     ));
@@ -196,15 +185,13 @@ function _openIamUserSessionsModal(u) {
     btn("Force Sign-Out All Sessions", async () => {
       try {
         await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/logout`, {});
-        closeModal();
-        toast(`Revoked all active SSO sessions for ${u.username}`, "warn");
+        closeModal(); toast(`Revoked all active SSO sessions for ${u.username}`, "warn");
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-danger"),
     btn(t("close"), closeModal),
   ]);
   apiGet(`/v1/live/iam/users/${encodeURIComponent(u.id)}/sessions`).then((sr) => {
-    const slist = sr.sessions || [];
-    sSlot.textContent = "";
+    const slist = sr.sessions || []; sSlot.textContent = "";
     sSlot.appendChild(slist.length ? buildTable(["IP Address", "Clients", "Started", "Last Access"], slist.map((s) => [
       cellMono(s.ipAddress || "—"), (s.clients || []).join(", ") || "—",
       s.startTimestamp ? formatDate(new Date(s.startTimestamp * 1000).toISOString()) : "—",
@@ -327,8 +314,7 @@ async function renderLiveIam(container) {
         apiGet(`/v1/live/iam/users${q ? `?search=${encodeURIComponent(q)}` : ""}`),
         apiGet("/v1/live/iam/groups"), apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
       ]);
-      cachedGroups = gRes.groups || [];
-      _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam);
+      cachedGroups = gRes.groups || []; _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
   container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
@@ -482,9 +468,8 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
       (res.containers || []).forEach((c) => _appendEnvKeysContainerSection(holder, c));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
-  cmpSel.addEventListener("change", loadKeys);
+  cmpSel.addEventListener("change", loadKeys); loadKeys();
   openModal(`Zero-Secret Env Keys — ${namespace}/${deployment}`, el("div", {}, divStyled("display:flex;gap:8px;align-items:center;margin-bottom:10px", subSpan("Cross-env parity:"), cmpSel), holder), [btn(t("close"), closeModal)]);
-  loadKeys();
 }
 
 function _renderLonghornRecurringJobsBody(slot, res) {
@@ -720,19 +705,14 @@ function openGitLabBranchesModal() {
 
 function openAlertRoutingModal() {
   openLiveAuditModal("Alertmanager Notification Routing Tree & Receivers", "Inspecting live Alertmanager notification routing tree and receivers…", "/v1/live/alerts/routing", "alerts-routing", (slot, res) => {
-    const sm = res.summary || {};
-    const recvs = res.receivers || [];
-    const routes = res.routeSummary || [];
-    if (!res.available) {
-      slot.appendChild(callout(res.reason || "Alertmanager not configured.", "warn"));
-      return;
-    }
-    slot.appendChild(kpiRow(kpiCard("Receivers", String(sm.receiversCount || 0), `${sm.activeChannelReceivers || 0} active · ${sm.nullReceivers || 0} null/sink`),
+    const [sm, recvs, routes] = [res.summary || {}, res.receivers || [], res.routeSummary || []];
+    if (!res.available) { slot.appendChild(callout(res.reason || "Alertmanager not configured.", "warn")); return; }
+    slot.appendChild(kpiRow(
+      kpiCard("Receivers", String(sm.receiversCount || 0), `${sm.activeChannelReceivers || 0} active · ${sm.nullReceivers || 0} null/sink`),
       kpiCard("Inhibit Rules", String(sm.inhibitRulesCount || 0), `Alertmanager v${res.version || "?"} (${res.clusterStatus || "ready"})`),
     ));
     slot.appendChild(buildTable(["Receiver Name", "Configured Channels"], recvs.map((r) => [
-      cellMono(r.name, true),
-      (r.channels || []).length ? (r.channels || []).join(", ") : "(null / sink receiver)",
+      cellMono(r.name, true), (r.channels || []).length ? (r.channels || []).join(", ") : "(null / sink receiver)",
     ])));
     if (routes.length) {
       slot.appendChild(cardSub("Live Route Directives (Credentials Redacted)", "font-weight:600;margin:12px 0 6px"));
@@ -938,31 +918,25 @@ async function openWeeklyOpsModal() {
   try {
     const res = await apiGet("/v1/live/reports/weekly-ops");
     cachedMd = res.markdown || "";
-    const m = res.metrics || {};
-    slot.textContent = "";
-    slot.appendChild(kpiRow(kpiCard("7d Deploy Velocity", `${m.argocdDeploys7d || 0} deploys`, `${m.argocdActiveApps7d || 0} active Argo CD apps`),
+    const m = res.metrics || {}; slot.textContent = "";
+    slot.appendChild(kpiRow(
+      kpiCard("7d Deploy Velocity", `${m.argocdDeploys7d || 0} deploys`, `${m.argocdActiveApps7d || 0} active Argo CD apps`),
       kpiCard("Pod Readiness / NetPol", `${m.podReadinessPct ?? 100}%`, `NetPol ${m.netpolIngressPct ?? 100}% · Img ${m.imagePolicyScore ?? 100}`),
       kpiCard("Storage / Backups", `${m.longhornActualGiB ?? 0} GiB`, `Thin ${m.longhornThinUsagePct ?? 0}% · Backup ${m.backupPolicyCoveragePct ?? 0}%`),
     ));
     slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  } catch (e) { slot.textContent = ""; slot.appendChild(renderActionableError(e)); }
 }
 
 function openEventsTimelineModal() {
   let evType = "";
   const [holder, bar] = [cardSub("Loading chronological Kubernetes events…"), filterPills("margin-bottom:10px")];
   async function loadEv() {
-    bar.textContent = "";
+    bar.textContent = ""; holder.textContent = "Querying live Kubernetes events…";
     for (const [val, lbl] of [["", "All"], ["Warning", "Warnings Only"], ["Normal", "Normal Only"]]) bar.appendChild(filterPill(lbl, evType === val, () => { evType = val; loadEv(); }));
-    holder.textContent = "Querying live Kubernetes events…";
     try {
-      const qs = evType ? `?type=${encodeURIComponent(evType)}&limit=80` : "?limit=80";
-      const res = await apiGet(`/v1/live/events/timeline${qs}`);
-      const [sm, rows] = [res.summary || {}, res.events || []];
-      holder.textContent = "";
+      const res = await apiGet(`/v1/live/events/timeline${evType ? `?type=${encodeURIComponent(evType)}&limit=80` : "?limit=80"}`);
+      const [sm, rows] = [res.summary || {}, res.events || []]; holder.textContent = "";
       holder.appendChild(kpiRow(kpiCard("Matched Events", String(sm.totalMatched || 0), `${sm.warningCount || 0} Warning · ${sm.normalCount || 0} Normal`)));
       holder.appendChild(rows.length ? buildTable(["Time", "Type", "Namespace / Object", "Reason (×)", "Message"], rows.slice(0, 60).map((e) => [
         formatDate(e.timestamp), cellPill(e.type, e.type === "Warning" ? "warn" : "muted"),
@@ -970,8 +944,7 @@ function openEventsTimelineModal() {
       ])) : callout("No matching Kubernetes events.", "ok"));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
-  openModal("Live Kubernetes Events Timeline", el("div", {}, bar, holder), [btn(t("close"), closeModal)]);
-  loadEv();
+  openModal("Live Kubernetes Events Timeline", el("div", {}, bar, holder), [btn(t("close"), closeModal)]); loadEv();
 }
 
 function openImageAgesModal() {

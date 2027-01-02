@@ -198,14 +198,13 @@ async function renderTopology(container) {
       apiGetLive("/v1/live/topology/graph", { summary: {}, nodes: [], edges: [] }),
     ]);
     slot.textContent = "";
-    const isLight = state.theme === "light";
+    const lt = state.theme === "light";
     const pal = {
-      strokeMuted: isLight ? "#c4bcd6" : "#3a3548", fillCard: isLight ? "#ffffff" : "#1c1a22", fillVpc: isLight ? "#f0e8fa" : "#251c35",
-      inkMain: isLight ? "#1a181f" : "#f3f2f6", inkSub: isLight ? "#5e5770" : "#a39db3", plum: "#6a33a6", orange: "#e8650f",
-      okColor: isLight ? "#15803d" : "#4ade80", errColor: isLight ? "#b91c1c" : "#f87171",
+      strokeMuted: lt ? "#c4bcd6" : "#3a3548", fillCard: lt ? "#ffffff" : "#1c1a22", fillVpc: lt ? "#f0e8fa" : "#251c35",
+      inkMain: lt ? "#1a181f" : "#f3f2f6", inkSub: lt ? "#5e5770" : "#a39db3", plum: "#6a33a6", orange: "#e8650f",
+      okColor: lt ? "#15803d" : "#4ade80", errColor: lt ? "#b91c1c" : "#f87171",
     };
-    _renderTopologyDepGraph(slot, liveGraph);
-    _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal);
+    _renderTopologyDepGraph(slot, liveGraph); _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal);
     _renderTopologyProjectVpcMap(slot, peerData.items || [], pal);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
@@ -354,8 +353,7 @@ function renderVpn(container) {
     listen_port: Number(listenPortIn.value) || 51820, mtu: Number(mtuIn.value) || 1420, apply: Boolean(applyLive),
   });
   container.appendChild(cardBox(
-    cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", () => _generateSampleWireGuardKey(peerKeyIn))),
-    errSlot,
+    cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", () => _generateSampleWireGuardKey(peerKeyIn))), errSlot,
     formRow(formField("Tunnel Name", nameIn), formField("Project VPC CIDR", projCidrIn), formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn)),
     formRow(formField("Peer Endpoint (host:port)", endpointIn), formField("Tunnel /30 CIDR", tunnelCidrIn), formField("Listen UDP Port", listenPortIn), formField("MTU (1280-1420)", mtuIn)),
     fieldStyled("margin-bottom:12px", "Remote Peer X25519 Public Key (44-char base64)", peerKeyIn),
@@ -620,14 +618,12 @@ async function _openExitProofModal() {
   let cachedMd = "";
   openModal("Swirl Cloud — EU Data Act Live Exit & Portability Checklist", eSlot, [
     btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-eu-data-act-exit-proof.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
-    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }),
-    btn(t("close"), closeModal),
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }), btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/exit/checklist");
     cachedMd = res.markdown || "";
-    const sm = res.summary || {};
-    eSlot.textContent = "";
+    const sm = res.summary || {}; eSlot.textContent = "";
     eSlot.appendChild(kpiRow(
       kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`),
       kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
@@ -858,20 +854,18 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
   const [vValIn, vErr, vMetaSlot] = [el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" }), divBox(), cardSub("Click Load Vault Metadata to inspect current version & managed key names (values are never readable).", "margin:8px 0")];
   const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
   const loadVaultMeta = () => _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot });
+  const writeVaultKey = async () => {
+    vErr.textContent = "";
+    try {
+      const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", secrets: { [vKeyIn.value.trim()]: vValIn.value }, patch: true });
+      vValIn.value = ""; vKeyIn.value = ""; toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok"); loadVaultMeta();
+    } catch (e) { vErr.appendChild(renderActionableError(e)); }
+  };
   slot.appendChild(cardBox(
     cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
     vErr, formRow(formField("Application Slug", vAppIn), formField("Environment", vEnvSel), formField("Secret Subpath", vSubIn), fieldEnd(btnSm("Load Vault Metadata", loadVaultMeta))),
     vMetaSlot, formRow(formField("Secret Key Name", vKeyIn), formField("Secret Value (Write-Only)", vValIn)),
-    toolbarRow("",
-      btnSm("Write / Patch Key to Live Vault", async () => {
-        vErr.textContent = "";
-        try {
-          const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", secrets: { [vKeyIn.value.trim()]: vValIn.value }, patch: true });
-          vValIn.value = ""; vKeyIn.value = ""; toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok"); loadVaultMeta();
-        } catch (e) { vErr.appendChild(renderActionableError(e)); }
-      }, "btn btn-primary btn-sm"),
-      btn("Delete Vault Subpath", () => _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta), "btn btn-sm btn-danger"),
-    ),
+    toolbarRow("", btnSm("Write / Patch Key to Live Vault", writeVaultKey, "btn btn-primary btn-sm"), btn("Delete Vault Subpath", () => _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta), "btn btn-sm btn-danger")),
     _renderVaultBulkDotenvSection(vaultUrl, vSubIn, vErr, loadVaultMeta),
   ));
 }
@@ -1595,20 +1589,14 @@ async function _authorizeDevExecSession(errSlot, outSlot, payload) {
 }
 
 function _renderDevTabExec(container, errSlot, outSlot) {
-  const actSel = selBox(...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
-  const envSel = selBox(...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
-  const tgtIn = textInput("", `${state.project}-web`);
-  const [dbCb, persCb] = [checkInput(), checkInput()];
+  const [actSel, envSel] = [selBox(...["logs", "shell", "port-forward"].map((x) => optEl(x, x))), selBox(...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)))];
+  const [tgtIn, dbCb, persCb] = [textInput("", `${state.project}-web`), checkInput(), checkInput()];
   let lastJitGrant = null;
   container.appendChild(_buildDevJitGrantCard((grant) => { lastJitGrant = grant; }));
   container.appendChild(cardBox(
-    cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")),
-    errSlot,
+    cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")), errSlot,
     formRow(formField("Action", actSel), formField("Environment", envSel), formField("Target App / DB", tgtIn)),
-    checkRowBox("margin-bottom:10px",
-      checkRow(dbCb, "Target is a database"),
-      checkRow(persCb, "Using personal short-lived DB login"),
-    ),
+    checkRowBox("margin-bottom:10px", checkRow(dbCb, "Target is a database"), checkRow(persCb, "Using personal short-lived DB login")),
     btn("Authorize Session & Generate CLI Command", () => _authorizeDevExecSession(errSlot, outSlot, {
       action: actSel.value, env: envSel.value, target: tgtIn.value.trim(),
       is_database: dbCb.checked, personal_db_login: persCb.checked, jit_grant: envSel.value === "prod" ? lastJitGrant : null,
@@ -1840,10 +1828,8 @@ function _renderPartnerFleetCard(container) {
     btnSm("Enroll Cluster", async () => {
       try {
         const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
-        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, divBox(
-          callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"),
-          codeBox(JSON.stringify(enr, null, 2)),
-        ), [btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
+        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, divBox(callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"), codeBox(JSON.stringify(enr, null, 2))),
+          [btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }),
     btnSm("Inspect Fleet", async () => {
