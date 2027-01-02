@@ -89,19 +89,15 @@ function _attachAuditTableFilter(tbl, tbody, exportSlug) {
   const allRows = Array.from(tbody.rows);
   const [fCount, fInp] = [monoSpan(`${allRows.length}/${allRows.length} rows`, "font-size:11px;color:var(--muted)"), el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` })];
   fInp.addEventListener("input", () => {
-    const fq = fInp.value.trim().toLowerCase();
-    let shown = 0;
+    const fq = fInp.value.trim().toLowerCase(); let shown = 0;
     allRows.forEach((tr) => { const match = !fq || (tr.textContent || "").toLowerCase().includes(fq); tr.style.display = match ? "" : "none"; if (match) shown += 1; });
     fCount.textContent = `${shown}/${allRows.length} rows`;
   });
-  const fCsvBtn = el("button", {
-    class: "btn btn-sm", type: "button", text: "CSV Visible", title: "Export currently filtered and sorted rows to CSV",
-    onclick: () => {
-      const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0]) ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim()) : [];
-      const visRows = Array.from(tbody.rows).filter((tr) => tr.style.display !== "none").map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
-      downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows); toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
-    },
-  });
+  const fCsvBtn = el("button", { class: "btn btn-sm", type: "button", text: "CSV Visible", title: "Export currently filtered and sorted rows to CSV", onclick: () => {
+    const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0]) ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim()) : [];
+    const visRows = Array.from(tbody.rows).filter((tr) => tr.style.display !== "none").map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
+    downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows); toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
+  } });
   if (tbl.parentNode) tbl.parentNode.insertBefore(toolbarRow("margin-bottom:8px", fInp, fCount, fCsvBtn), tbl);
 }
 
@@ -249,8 +245,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
   };
   const [{ autoBtn, stopAuto }, btns] = [_createAuditAutoRefreshToggle(wrap, load), _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre })];
   const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); };
-  _bindAuditModalShortcuts(wrap, bodySlot, { reload: load, ...btns, backHub, autoBtn });
-  openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto })); load();
+  _bindAuditModalShortcuts(wrap, bodySlot, { reload: load, ...btns, backHub, autoBtn }); openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto })); load();
 }
 
 function openPriorityAuditModal() {

@@ -121,7 +121,7 @@ async function boot() {
     state.view = "docs";
     const sub = window.location.pathname.split("/console/docs/")[1] || "";
     if (sub && sub.includes("/")) state.docsActiveId = sub.replace(/\/+$/, "");
-  } else { applyUrlHash(); }
+  } else applyUrlHash();
   const [sz, rg, im, me, docsMeta, sshMeta, brandMeta, capsMeta] = await Promise.all([
     apiGetOr("/sizes", { sizes: {} }), apiGetOr("/regions", { regions: {} }), apiGetOr("/images", { images: {} }), apiGetOr("/me"),
     apiGetOr("/docs", { sections: [], articles: [] }), apiGetOr("/me/ssh-keys", { items: [] }), apiGetOr("/branding", { active: false }), apiGetOr("/driver/capabilities", { kinds: {} }),
@@ -132,8 +132,7 @@ async function boot() {
     regions: rg.regions || {}, images: im.images || {}, me, docsSections: docsMeta.sections || [], docsArticles: docsMeta.articles || [], sshKeys: sshMeta.items || [],
   });
   await refreshCoreData(); connectProjectStream();
-  if (state.view === "docs" && state.docsActiveId) { await openDocArticle(state.docsActiveId); return; }
-  renderView();
+  return (state.view === "docs" && state.docsActiveId) ? openDocArticle(state.docsActiveId) : renderView();
 }
 
 /* ---------- Wire Global Chrome Controls ---------- */

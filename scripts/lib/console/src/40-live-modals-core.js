@@ -63,20 +63,17 @@ function openLivePodLogsModal(pod) {
 function _renderPodDetailMetricsSection(bodySlot, pod) {
   const [metricsGrid, winBar] = [grid3Styled("margin-bottom:12px", cardSub("Loading live pod CPU, memory & network telemetry…")), divStyled("display:flex;gap:4px")];
   let podWin = "1h";
-  async function loadPodMetrics(win) {
+  const loadPodMetrics = async (win) => {
     podWin = win;
     for (const b of winBar.querySelectorAll("button")) b.className = b.dataset.win === win ? "btn btn-sm btn-primary" : "btn btn-sm";
     try {
       const pm = await apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/metrics?window=${encodeURIComponent(win)}`);
       metricsGrid.textContent = "";
-      if (!pm.available || !(pm.series || []).length) { metricsGrid.appendChild(cardSub("Live pod Prometheus metrics not available.")); return; }
+      if (!pm.available || !(pm.series || []).length) return metricsGrid.appendChild(cardSub("Live pod Prometheus metrics not available."));
       for (const s of pm.series) metricsGrid.appendChild(renderTrendChartCard(s));
     } catch (e) { metricsGrid.textContent = ""; metricsGrid.appendChild(cardSub(e.message)); }
-  }
-  for (const w of ["1h", "6h", "24h"]) {
-    const winBtn = el("button", { class: w === podWin ? "btn btn-sm btn-primary" : "btn btn-sm", type: "button", text: w, onclick: () => loadPodMetrics(w) });
-    winBtn.dataset.win = w; winBar.appendChild(winBtn);
-  }
+  };
+  for (const w of ["1h", "6h", "24h"]) { const wb = el("button", { class: w === podWin ? "btn btn-sm btn-primary" : "btn btn-sm", type: "button", text: w, onclick: () => loadPodMetrics(w) }); wb.dataset.win = w; winBar.appendChild(wb); }
   bodySlot.appendChild(toolbarRow("margin:8px 0 6px", subHeading("Live Resource Telemetry (Prometheus)", "margin:0"), winBar));
   bodySlot.appendChild(metricsGrid); loadPodMetrics("1h");
 }
@@ -115,24 +112,20 @@ function openLivePodDetailModal(pod) {
 }
 
 function _openIamInviteModal(cachedGroups, onDone) {
-  const [uIn, eIn, fnIn, lnIn] = [textInput("e.g. jane.doe"), el("input", { type: "email", placeholder: "jane.doe@example.eu" }), textInput("Jane"), textInput("Doe")];
-  const [totpCb, mailCb, mErr] = [checkInput(true), checkInput(true), divBox()];
+  const [uIn, eIn, fnIn, lnIn, totpCb, mailCb, mErr] = [textInput("e.g. jane.doe"), el("input", { type: "email", placeholder: "jane.doe@example.eu" }), textInput("Jane"), textInput("Doe"), checkInput(true), checkInput(true), divBox()];
   const gChecks = cachedGroups.map((g) => { const cb = el("input", { type: "checkbox", value: g.id }); return { cb, row: checkRow(cb, `${g.name} (${g.memberCount})`) }; });
   openModal("Invite User to Live Keycloak Realm", divBox(mErr,
     formRow(formField("Username", uIn), formField("Email", eIn)), formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
     checkRow(totpCb, "Require MFA (TOTP Authenticator) on first login", "margin:8px 0"),
     checkRow(mailCb, "Send Keycloak invite & password setup email", "margin-bottom:10px"),
     gChecks.length ? formField("Assign Realm Groups", divStyled("max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px", ...gChecks.map((x) => x.row))) : null,
-  ), [
-    btn(t("cancel"), closeModal),
-    btn("Create & Invite User", async () => {
-      mErr.textContent = "";
-      try {
-        const res = await apiRequest("POST", "/v1/live/iam/users", { username: uIn.value.trim(), email: eIn.value.trim(), firstName: fnIn.value.trim(), lastName: lnIn.value.trim(), groupIds: gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value), requireTotp: totpCb.checked, sendEmail: mailCb.checked });
-        closeModal(); toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok"); onDone();
-      } catch (err) { mErr.appendChild(renderActionableError(err)); }
-    }, "btn btn-primary"),
-  ]);
+  ), [btn(t("cancel"), closeModal), btn("Create & Invite User", async () => {
+    mErr.textContent = "";
+    try {
+      const res = await apiRequest("POST", "/v1/live/iam/users", { username: uIn.value.trim(), email: eIn.value.trim(), firstName: fnIn.value.trim(), lastName: lnIn.value.trim(), groupIds: gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value), requireTotp: totpCb.checked, sendEmail: mailCb.checked });
+      closeModal(); toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok"); onDone();
+    } catch (err) { mErr.appendChild(renderActionableError(err)); }
+  }, "btn btn-primary")]);
 }
 
 function _openIamGroupEditor(user, cachedGroups, onDone) {
@@ -179,12 +172,8 @@ function _openIamUserSessionsModal(u) {
   const sSlot = divText(t("loading"));
   openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
     btn("Force Sign-Out All Sessions", async () => {
-      try {
-        await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/logout`, {});
-        closeModal(); toast(`Revoked all active SSO sessions for ${u.username}`, "warn");
-      } catch (e) { toast(e.message, "err"); }
-    }, "btn btn-sm btn-danger"),
-    btn(t("close"), closeModal),
+      try { await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/logout`, {}); closeModal(); toast(`Revoked all active SSO sessions for ${u.username}`, "warn"); } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-danger"), btn(t("close"), closeModal),
   ]);
   apiGet(`/v1/live/iam/users/${encodeURIComponent(u.id)}/sessions`).then((sr) => {
     const slist = sr.sessions || []; sSlot.textContent = "";
