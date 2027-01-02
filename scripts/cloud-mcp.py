@@ -362,6 +362,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU dedicated-server NVMe SMART wear %, ECC error posture, KVM readiness & RMA fleet matrix.",
         "inputSchema": {"type": "object", "properties": {"max_wear_pct": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_wireguard_mesh",
+        "description": "Read-only zero-secret WireGuard full-mesh wg0.conf peer template & Vault key rotation planner for EU dedicated servers.",
+        "inputSchema": {"type": "object", "properties": {"port": {"type": "integer"}, "mtu": {"type": "integer"}, "rotation_days": {"type": "integer"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1721,6 +1726,10 @@ class McpServer:
         ),
         "swirl_baremetal_burn_in_summary": lambda self, a: eu_baremetal.build_burn_in_summary(
             self.plane, max_wear_pct=float(a.get("max_wear_pct") or 80.0),
+        ),
+        "swirl_baremetal_wireguard_mesh": lambda self, a: eu_baremetal.build_wireguard_mesh_configs(
+            self.plane, listen_port=int(a.get("port") or 51820),
+            mtu=int(a.get("mtu") or 1420), rotation_days=int(a.get("rotation_days") or 90),
         ),
     }
 

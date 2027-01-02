@@ -864,6 +864,10 @@ def _add_baremetal_governance_parsers(bm_sub):
     ja.add_argument("--allow-non-eu-parent", action="store_true")
     bs = bm_sub.add_parser("burn-in-summary", help="Summarize EU dedicated-server NVMe SMART wear pct, ECC & RMA burn-in matrix")
     bs.add_argument("--max-wear-pct", type=float, default=80.0)
+    wg = bm_sub.add_parser("wireguard-mesh", help="Generate zero-secret WireGuard full-mesh wg0.conf templates & Vault rotation plan")
+    wg.add_argument("--port", type=int, default=51820)
+    wg.add_argument("--mtu", type=int, default=1420)
+    wg.add_argument("--rotation-days", type=int, default=90)
 
 
 def build_parser():
@@ -1614,6 +1618,10 @@ def _remote_baremetal_planning_routes(args):
         "burn-in-summary": ("GET", "/v1/baremetal/burn-in-summary", None, {
             "max_wear_pct": getattr(args, "max_wear_pct", 80.0),
         }),
+        "wireguard-mesh": ("GET", "/v1/baremetal/wireguard-mesh", None, {
+            "port": getattr(args, "port", 51820), "mtu": getattr(args, "mtu", 1420),
+            "rotation_days": getattr(args, "rotation_days", 90),
+        }),
     }
 
 
@@ -1956,6 +1964,10 @@ def _local_baremetal_planning_handlers(plane, args):
         ),
         "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(
             plane, max_wear_pct=getattr(args, "max_wear_pct", 80.0),
+        ),
+        "wireguard-mesh": lambda: eu_baremetal.build_wireguard_mesh_configs(
+            plane, listen_port=getattr(args, "port", 51820),
+            mtu=getattr(args, "mtu", 1420), rotation_days=getattr(args, "rotation_days", 90),
         ),
     }
 

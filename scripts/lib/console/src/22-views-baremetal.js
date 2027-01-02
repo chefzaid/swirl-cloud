@@ -692,12 +692,25 @@ function _bmOpenBurnInSummaryModal() {
   load();
 }
 
+function _bmOpenWireguardMeshModal() {
+  const [portIn, mtuIn, outSlot] = [el("input", { class: "input", type: "number", value: "51820", min: "1024", max: "65535", style: "max-width:95px" }), el("input", { class: "input", type: "number", value: "1420", min: "1280", max: "1420", style: "max-width:85px" }), divText("Generating zero-secret WireGuard full-mesh wg0.conf peer templates…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/wireguard-mesh?port=${encodeURIComponent(portIn.value || "51820")}&mtu=${encodeURIComponent(mtuIn.value || "1420")}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Mesh Topology", `${r.nodeCount} nodes · ${r.totalPeerLinks} links`, `${r.overlayCidr} · ${r.mode}`), kpiCard("Vault Rotation", `Every ${r.keyRotationDays}d`, "Zero private keys in output"), kpiCard("Mesh SHA-256", String(r.meshSha256 || "").slice(0, 12), `UDP ${r.listenPort} · MTU ${r.mtu}`)));
+    const first = (r.configs || [])[0];
+    if (first) outSlot.appendChild(el("pre", { class: "code-box", style: "margin-top:8px;max-height:220px;overflow:auto", text: first.wg0Conf }));
+  };
+  openModal("EU Bare-Metal Private WireGuard Mesh & Vault Rotation Planner", divBox(_bmRow([el("label", { class: "card-sub", text: "UDP Port:" }), portIn, el("label", { class: "card-sub", text: "MTU:" }), mtuIn, btnSm("Render Mesh", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("Legal & Schrems II", _bmOpenJurisdictionAuditModal), btnSm("Burn-In Matrix", _bmOpenBurnInSummaryModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("Legal & Schrems II", _bmOpenJurisdictionAuditModal), btnSm("Burn-In Matrix", _bmOpenBurnInSummaryModal), btnSm("WireGuard Mesh", _bmOpenWireguardMeshModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
