@@ -1234,6 +1234,90 @@ def render_ansible_inventory(
     }
 
 
+def _hyperscaler_monthly_equiv(cores: int, ram_gib: int, storage_gib: int, gpu_count: int) -> float:
+    """Transparent EU hyperscaler on-demand equivalent estimate (EUR/mo)."""
+    return round(cores * 19.5 + ram_gib * 2.4 + storage_gib * 0.095 + gpu_count * 920.0, 2)
+
+
+def _compare_single_offering(off: dict[str, Any], months: int) -> dict[str, Any]:
+    setup = float(off.get("setupFeeEur") or 0.0)
+    monthly = float(off["monthlyEur"])
+    total_tco = round(setup + monthly * months, 2)
+    eff_monthly = round(total_tco / months, 2)
+    hyper_mo = _hyperscaler_monthly_equiv(int(off["cores"]), int(off["ramGib"]), int(off["storageGib"]), int(off.get("gpuCount") or 0))
+    hyper_tco = round(hyper_mo * months, 2)
+    savings_eur = round(max(0.0, hyper_tco - total_tco), 2)
+    savings_pct = round((savings_eur / hyper_tco) * 100.0, 1) if hyper_tco > 0 else 0.0
+    return {
+        "sku": off["sku"], "provider": off["provider"], "providerDisplayName": off["providerDisplayName"],
+        "family": off["family"], "cores": off["cores"], "ramGib": off["ramGib"], "storageGib": off["storageGib"],
+        "gpuCount": off.get("gpuCount", 0), "ecc": bool(off.get("ecc")), "deliveryMinutes": off.get("deliveryMinutes", 15),
+        "setupFeeEur": setup, "monthlyEur": monthly, "effectiveMonthlyEur": eff_monthly, "tcoEur": total_tco,
+        "hyperscalerMonthlyEur": hyper_mo, "hyperscalerTcoEur": hyper_tco,
+        "savingsEur": savings_eur, "savingsPct": savings_pct,
+        "eurPerCore": round(eff_monthly / max(1, int(off["cores"])), 2),
+        "eurPerGibRam": round(eff_monthly / max(1, int(off["ramGib"])), 2),
+    }
+
+
+def compare_offerings_tco(
+    skus: list[str] | None = None,
+    *,
+    months: int = 12,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Compare 2-6 EU dedicated-server SKUs side-by-side on TCO, unit economics & hyperscaler savings."""
+    horizon = max(1, min(60, int(months or 12)))
+    all_offs = bm_cat.search_offerings(catalog_path=catalog_path)["items"]
+    by_sku = {o["sku"]: o for o in all_offs}
+    wanted = [str(s).strip() for s in (skus or []) if str(s).strip()]
+    if not wanted:
+        selected = sorted(all_offs, key=lambda o: o["monthlyEur"])[:4]
+    else:
+        missing = [s for s in wanted if s not in by_sku]
+        if missing:
+            raise BareMetalError(f"Unknown bare-metal SKU(s): {missing}")
+        selected = [by_sku[s] for s in wanted[:6]]
+    rows = [_compare_single_offering(o, horizon) for o in selected]
+    best_tco = min(rows, key=lambda r: r["tcoEur"])["sku"] if rows else None
+    best_core = min(rows, key=lambda r: r["eurPerCore"])["sku"] if rows else None
+    return {
+        "months": horizon, "count": len(rows), "bestTcoSku": best_tco, "bestEurPerCoreSku": best_core,
+        "items": rows, "comparisonSha256": sha256_canonical_json({"months": horizon, "items": rows}),
+    }
+
+
+def compute_fleet_tco(plane: cp.CloudControlPlane, *, months: int = 12) -> dict[str, Any]:
+    """Compute active EU dedicated fleet TCO vs equivalent hyperscaler cloud spend."""
+    ensure_baremetal_schema(plane)
+    horizon = max(1, min(60, int(months or 12)))
+    servers = list_servers(plane, include_decommissioned=False)
+    by_prov: dict[str, dict[str, Any]] = {}
+    tot_mo = 0.0
+    tot_hyper_mo = 0.0
+    for s in servers:
+        mo = float(s["monthly_eur"])
+        h_mo = _hyperscaler_monthly_equiv(int(s["cores"]), int(s["ram_gib"]), int(s["usable_storage_gib"]), int(s["gpu_count"]))
+        tot_mo += mo
+        tot_hyper_mo += h_mo
+        p = by_prov.setdefault(s["provider"], {"provider": s["provider"], "servers": 0, "monthlyEur": 0.0, "hyperscalerMonthlyEur": 0.0})
+        p["servers"] += 1
+        p["monthlyEur"] = round(p["monthlyEur"] + mo, 2)
+        p["hyperscalerMonthlyEur"] = round(p["hyperscalerMonthlyEur"] + h_mo, 2)
+    bm_tco = round(tot_mo * horizon, 2)
+    hyper_tco = round(tot_hyper_mo * horizon, 2)
+    savings_tco = round(max(0.0, hyper_tco - bm_tco), 2)
+    return {
+        "months": horizon, "activeServers": len(servers),
+        "bareMetalMonthlyEur": round(tot_mo, 2), "bareMetalTcoEur": bm_tco,
+        "hyperscalerMonthlyEur": round(tot_hyper_mo, 2), "hyperscalerTcoEur": hyper_tco,
+        "savingsTcoEur": savings_tco,
+        "savingsPct": round((savings_tco / hyper_tco) * 100.0, 1) if hyper_tco > 0 else 0.0,
+        "byProvider": sorted(by_prov.values(), key=lambda x: x["provider"]),
+        "tcoSha256": sha256_canonical_json({"months": horizon, "bmTco": bm_tco, "hyperTco": hyper_tco, "servers": len(servers)}),
+    }
+
+
 def sync_provider_inventory(
     plane: cp.CloudControlPlane,
     provider: str,

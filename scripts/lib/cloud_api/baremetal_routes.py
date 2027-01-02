@@ -225,6 +225,10 @@ def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, part
         if isinstance(body.get("planned"), list):
             nodes.extend(n for n in body["planned"] if isinstance(n, dict))
         return bool(handler._send(200, bm_cat.analyze_topology_resilience(nodes)))
+    if len(parts) == 3 and parts[2] == "compare" and method == "POST":
+        body = handler._read_json()
+        skus = body.get("skus") if isinstance(body.get("skus"), list) else None
+        return bool(handler._send(200, eu_baremetal.compare_offerings_tco(skus, months=_strict_int(body, "months", 12))))
     return False
 
 
@@ -255,6 +259,9 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             include_quarantined=_qs_bool(qs, "include_quarantined"),
             ansible_user=(qs.get("ansible_user", ["swirl"])[0] or "swirl").strip(),
         )))
+    if sub == "tco" and len(parts) == 3:
+        months = _qs_int(parse_qs(parsed.query), "months") or 12
+        return bool(handler._send(200, eu_baremetal.compute_fleet_tco(ctx.plane, months=months)))
     return False
 
 
