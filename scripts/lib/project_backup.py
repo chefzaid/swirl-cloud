@@ -132,17 +132,9 @@ def _remap_sandbox_manifest(
 
 
 def plan_sandbox_restore(
-    backup: dict[str, Any],
-    *,
-    sandbox_suffix: str,
-    sandbox_domain: str,
+    backup: dict[str, Any], *, sandbox_suffix: str, sandbox_domain: str,
 ) -> dict[str, Any]:
-    """Plan a self-service restore into an isolated sandbox namespace.
-
-    Remaps namespace, Ingress hostnames, Vault ExternalSecret paths, and
-    database restore targets so a sandbox restore can NEVER hijack production
-    traffic or overwrite production secrets/databases.
-    """
+    """Plan an isolated sandbox restore remapping namespace, Ingress hosts, Vault paths & DB targets."""
     if not isinstance(sandbox_suffix, str) or not _DNS_LABEL_RE.fullmatch(sandbox_suffix):
         raise ValueError(f"Invalid sandbox_suffix: {sandbox_suffix!r}")
     project_name = str(backup.get("project") or "")
@@ -154,45 +146,20 @@ def plan_sandbox_restore(
     target_ns = f"{project_name}-sandbox-{sandbox_suffix}"[:63].rstrip("-")
     if target_ns == backup["sourceNamespace"]:
         raise ValueError("Sandbox namespace must differ from sourceNamespace")
-
     remapped_hosts: list[str] = []
     remapped_manifests = [
-        _remap_sandbox_manifest(
-            raw,
-            target_ns=target_ns,
-            sandbox_suffix=sandbox_suffix,
-            clean_domain=clean_domain,
-            remapped_hosts=remapped_hosts,
-        )
+        _remap_sandbox_manifest(raw, target_ns=target_ns, sandbox_suffix=sandbox_suffix, clean_domain=clean_domain, remapped_hosts=remapped_hosts)
         for raw in backup["manifests"]
     ]
-
     db_restores = [
-        {
-            "engine": db["engine"],
-            "sourceDatabase": db["name"],
-            "targetDatabase": f"{db['name']}_sandbox_{sandbox_suffix.replace('-', '_')}",
-            "dumpSha256": db["sha256"],
-        }
+        {"engine": db["engine"], "sourceDatabase": db["name"], "targetDatabase": f"{db['name']}_sandbox_{sandbox_suffix.replace('-', '_')}", "dumpSha256": db["sha256"]}
         for db in backup["databases"]
     ]
-    volume_restores = [
-        {
-            "pvc": vol["pvc"],
-            "snapshotId": vol["snapshotId"],
-            "targetNamespace": target_ns,
-        }
-        for vol in backup["volumes"]
-    ]
+    volume_restores = [{"pvc": vol["pvc"], "snapshotId": vol["snapshotId"], "targetNamespace": target_ns} for vol in backup["volumes"]]
     return {
-        "mode": "sandbox-restore",
-        "sourceNamespace": backup["sourceNamespace"],
-        "targetNamespace": target_ns,
-        "backupSha256": backup["sha256"],
-        "remappedHosts": remapped_hosts,
-        "manifests": remapped_manifests,
-        "databaseRestores": db_restores,
-        "volumeRestores": volume_restores,
+        "mode": "sandbox-restore", "sourceNamespace": backup["sourceNamespace"], "targetNamespace": target_ns,
+        "backupSha256": backup["sha256"], "remappedHosts": remapped_hosts, "manifests": remapped_manifests,
+        "databaseRestores": db_restores, "volumeRestores": volume_restores,
     }
 
 

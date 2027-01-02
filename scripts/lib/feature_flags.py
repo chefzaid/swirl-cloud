@@ -22,11 +22,27 @@ class FeatureFlagError(ValueError):
     """Raised when feature-flag project or toggle specifications are invalid."""
 
 
+def _build_flag_env_binding(app: str, env_name: str, url: str) -> tuple[dict, dict]:
+    if not DNS_LABEL_RE.fullmatch(env_name):
+        raise FeatureFlagError(f"Invalid environment name {env_name!r}")
+    vault_path, ns, sec_name = f"apps/{app}/{env_name}/feature-flags", f"apps-{app}-{env_name}", f"{app}-feature-flags"
+    binding = {"environment": env_name, "unleashEnvironment": f"{app}-{env_name}", "vaultPath": vault_path, "sdkApiUrl": url, "evaluationMode": "local-in-memory"}
+    ext_secret = {
+        "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
+        "metadata": {
+            "name": sec_name, "namespace": ns,
+            "labels": {"app.kubernetes.io/name": app, "app.kubernetes.io/managed-by": "swirl-feature-flags", "swirl.cloud/environment": env_name},
+        },
+        "spec": {
+            "refreshInterval": "1h", "secretStoreRef": {"kind": "ClusterSecretStore", "name": f"vault-backend-{env_name}"},
+            "target": {"name": sec_name, "creationPolicy": "Owner"}, "dataFrom": [{"extract": {"key": vault_path}}],
+        },
+    }
+    return binding, ext_secret
+
+
 def compile_feature_flag_claim(
-    *,
-    app_name: str,
-    environments: list[str] | None = None,
-    unleash_url: str = "http://unleash.infra.svc.cluster.local:4242/api",
+    *, app_name: str, environments: list[str] | None = None, unleash_url: str = "http://unleash.infra.svc.cluster.local:4242/api",
 ) -> dict:
     """Compile Unleash project/environment bindings and Vault ExternalSecrets for an application."""
     app = str(app_name or "").strip().lower()
@@ -38,52 +54,13 @@ def compile_feature_flag_claim(
         raise FeatureFlagError(f"Invalid unleash_url {unleash_url!r}")
     if environments is not None and not isinstance(environments, (list, tuple)):
         raise FeatureFlagError("environments must be a list of environment names")
-    raw_envs = list(environments or ["int", "uat", "prod"])
-    envs = [str(env).strip().lower() for env in raw_envs]
+    envs = [str(env).strip().lower() for env in list(environments or ["int", "uat", "prod"])]
     if not envs or len(set(envs)) != len(envs):
         raise FeatureFlagError("environments must be a non-empty list of unique environment names")
-
-    bindings = []
-    external_secrets = []
-    for e in envs:
-        if not DNS_LABEL_RE.fullmatch(e):
-            raise FeatureFlagError(f"Invalid environment name {e!r}")
-        vault_path = f"apps/{app}/{e}/feature-flags"
-        ns = f"apps-{app}-{e}"
-        sec_name = f"{app}-feature-flags"
-        bindings.append({
-            "environment": e,
-            "unleashEnvironment": f"{app}-{e}",
-            "vaultPath": vault_path,
-            "sdkApiUrl": url,
-            "evaluationMode": "local-in-memory",
-        })
-        external_secrets.append({
-            "apiVersion": "external-secrets.io/v1",
-            "kind": "ExternalSecret",
-            "metadata": {
-                "name": sec_name,
-                "namespace": ns,
-                "labels": {
-                    "app.kubernetes.io/name": app,
-                    "app.kubernetes.io/managed-by": "swirl-feature-flags",
-                    "swirl.cloud/environment": e,
-                },
-            },
-            "spec": {
-                "refreshInterval": "1h",
-                "secretStoreRef": {"kind": "ClusterSecretStore", "name": f"vault-backend-{e}"},
-                "target": {"name": sec_name, "creationPolicy": "Owner"},
-                "dataFrom": [{"extract": {"key": vault_path}}],
-            },
-        })
-
+    pairs = [_build_flag_env_binding(app, e, url) for e in envs]
     return {
-        "provider": "unleash",
-        "licence": "Apache-2.0",
-        "projectId": app,
-        "environments": bindings,
-        "externalSecrets": external_secrets,
+        "provider": "unleash", "licence": "Apache-2.0", "projectId": app,
+        "environments": [b for b, _ in pairs], "externalSecrets": [s for _, s in pairs],
     }
 
 

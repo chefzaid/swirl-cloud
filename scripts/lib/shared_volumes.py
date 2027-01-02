@@ -84,54 +84,27 @@ def render_shared_volume_claim(
     namespace: str | None = None,
 ) -> dict:
     """Validate project volume_gib quota and render a ReadWriteMany PVC with backup labels."""
-    sc, gib, ns = _validate_shared_volume_inputs(
-        org_id, project_id, name, size_gib, storage_class, backup_group, namespace
-    )
-
+    sc, gib, ns = _validate_shared_volume_inputs(org_id, project_id, name, size_gib, storage_class, backup_group, namespace)
     quota = plane.get_quota(org_id, project_id)
-    used_gib = int(quota["used"]["volume_gib"])
-    limit_gib = int(quota["limits"]["volume_gib"])
+    used_gib, limit_gib = int(quota["used"]["volume_gib"]), int(quota["limits"]["volume_gib"])
     if used_gib + gib > limit_gib:
-        raise cp.QuotaExceededError(
-            f"Shared volume {gib} GiB exceeds project volume_gib quota ({used_gib}+{gib} > {limit_gib})"
-        )
-
+        raise cp.QuotaExceededError(f"Shared volume {gib} GiB exceeds project volume_gib quota ({used_gib}+{gib} > {limit_gib})")
     labels = {
-        "swirl.cloud/org": org_id,
-        "swirl.cloud/project": project_id,
-        "swirl.cloud/volume-mode": "shared-rwx",
-        "swirl.cloud/backup-enabled": "true",
+        "swirl.cloud/org": org_id, "swirl.cloud/project": project_id,
+        "swirl.cloud/volume-mode": "shared-rwx", "swirl.cloud/backup-enabled": "true",
     }
     if sc["supports_longhorn_backup"]:
         labels[f"recurring-job-group.longhorn.io/{backup_group}"] = "enabled"
-
+    advisory = (
+        "Prefer S3 object storage (bucket claim) for new stateless workloads; "
+        "use RWX shared file volumes for multi-replica POSIX file uploads or legacy CMS media."
+    )
     pvc = {
-        "apiVersion": "v1",
-        "kind": "PersistentVolumeClaim",
-        "metadata": {
-            "name": name,
-            "namespace": ns,
-            "labels": labels,
-            "annotations": {
-                "swirl.cloud/object-storage-advisory": (
-                    "Prefer S3 object storage (bucket claim) for new stateless workloads; "
-                    "use RWX shared file volumes for multi-replica POSIX file uploads or legacy CMS media."
-                ),
-            },
-        },
-        "spec": {
-            "accessModes": ["ReadWriteMany"],
-            "storageClassName": storage_class,
-            "resources": {"requests": {"storage": f"{gib}Gi"}},
-        },
+        "apiVersion": "v1", "kind": "PersistentVolumeClaim",
+        "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": {"swirl.cloud/object-storage-advisory": advisory}},
+        "spec": {"accessModes": ["ReadWriteMany"], "storageClassName": storage_class, "resources": {"requests": {"storage": f"{gib}Gi"}}},
     }
-
     return {
-        "pvc": pvc,
-        "storageClass": storage_class,
-        "protocol": sc["protocol"],
-        "sizeGiB": gib,
-        "quotaAfterGiB": used_gib + gib,
-        "quotaLimitGiB": limit_gib,
-        "advisory": pvc["metadata"]["annotations"]["swirl.cloud/object-storage-advisory"],
+        "pvc": pvc, "storageClass": storage_class, "protocol": sc["protocol"], "sizeGiB": gib,
+        "quotaAfterGiB": used_gib + gib, "quotaLimitGiB": limit_gib, "advisory": advisory,
     }

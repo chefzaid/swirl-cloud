@@ -176,15 +176,7 @@ def _safe_int(value: object, default: int) -> int:
 
 
 def audit_vault_custody(state: dict) -> dict:
-    """Audit Vault key custody against the five invariants of TODO §63.
-
-    Returns `disk_and_archive_cannot_open_vault = True` only when:
-      1. Unseal keys are off-host (Shamir threshold >= 2 or external auto-unseal) and no key files sit on disk
-      2. Nightly backup archives contain zero unseal keys or root tokens
-      3. The permanent bootstrap root token has been revoked
-      4. Evidence packs are signed by the dedicated Transit signer (not root token)
-      5. Vault serves internal TLS on its cluster listener
-    """
+    """Audit Vault key custody against the five invariants of TODO §63."""
     seal_type = str(state.get("seal_type") or "shamir").strip().lower()
     key_threshold = _safe_int(state.get("key_threshold"), 1)
     key_shares = _safe_int(state.get("key_shares"), 1)
@@ -193,48 +185,25 @@ def audit_vault_custody(state: dict) -> dict:
     root_revoked = state.get("root_token_revoked") is True
     signer_mode = str(state.get("evidence_signer_mode") or "root-token").strip().lower()
     listener_tls = state.get("listener_tls_enabled") is True
-
+    auto_or_split = seal_type in ("transit", "awskms", "gcpckms", "azurekeyvault", "pkcs11", "ocikms") or (key_shares >= 3 and 2 <= key_threshold <= key_shares)
     checks = {
-        "unseal_keys_off_host": (
-            (
-                seal_type in ("transit", "awskms", "gcpckms", "azurekeyvault", "pkcs11", "ocikms")
-                or (key_shares >= 3 and 2 <= key_threshold <= key_shares)
-            )
-            and len(disk_leaks) == 0
-        ),
+        "unseal_keys_off_host": auto_or_split and len(disk_leaks) == 0,
         "archive_free_of_vault_keys": len(archive_leaks) == 0,
         "root_token_revoked": root_revoked and len(disk_leaks) == 0,
         "dedicated_evidence_signer": signer_mode == "dedicated-transit-key",
         "listener_tls_enabled": listener_tls,
     }
-    findings = []
-    if not checks["unseal_keys_off_host"]:
-        findings.append(
-            f"Unseal material is not separated from host (seal={seal_type}, {key_threshold}-of-{key_shares}, disk_leaks={disk_leaks})"
-        )
-    if not checks["archive_free_of_vault_keys"]:
-        findings.append(f"Backup archive contains Vault key/root material: {archive_leaks}")
-    if not checks["root_token_revoked"]:
-        findings.append("Permanent bootstrap root token is still active or stored on disk")
-    if not checks["dedicated_evidence_signer"]:
-        findings.append(f"Compliance evidence signing uses {signer_mode!r} instead of 'dedicated-transit-key'")
-    if not checks["listener_tls_enabled"]:
-        findings.append("Vault cluster listener is serving plain HTTP without internal TLS (ADR 0056)")
-
-    # Core Done-when invariant: disk + archive copy alone cannot unseal or open Vault
-    cannot_open = (
-        checks["unseal_keys_off_host"]
-        and checks["archive_free_of_vault_keys"]
-        and checks["root_token_revoked"]
+    msgs = (
+        ("unseal_keys_off_host", f"Unseal material is not separated from host (seal={seal_type}, {key_threshold}-of-{key_shares}, disk_leaks={disk_leaks})"),
+        ("archive_free_of_vault_keys", f"Backup archive contains Vault key/root material: {archive_leaks}"),
+        ("root_token_revoked", "Permanent bootstrap root token is still active or stored on disk"),
+        ("dedicated_evidence_signer", f"Compliance evidence signing uses {signer_mode!r} instead of 'dedicated-transit-key'"),
+        ("listener_tls_enabled", "Vault cluster listener is serving plain HTTP without internal TLS (ADR 0056)"),
     )
+    findings = [msg for key, msg in msgs if not checks[key]]
+    cannot_open = checks["unseal_keys_off_host"] and checks["archive_free_of_vault_keys"] and checks["root_token_revoked"]
     return {
-        "seal_type": seal_type,
-        "key_shares": key_shares,
-        "key_threshold": key_threshold,
-        "checks": checks,
-        "disk_leaks": disk_leaks,
-        "archive_leaks": archive_leaks,
-        "disk_and_archive_cannot_open_vault": cannot_open,
-        "fully_hardened": all(checks.values()),
-        "findings": findings,
+        "seal_type": seal_type, "key_shares": key_shares, "key_threshold": key_threshold,
+        "checks": checks, "disk_leaks": disk_leaks, "archive_leaks": archive_leaks,
+        "disk_and_archive_cannot_open_vault": cannot_open, "fully_hardened": all(checks.values()), "findings": findings,
     }

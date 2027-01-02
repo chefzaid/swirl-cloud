@@ -994,14 +994,7 @@ def _resolve_live_clients(live_k8s, live_vault, live_keycloak, live_gitlab):
 
 
 def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None, sync_state=None):
-    """Build an HTTP handler bound to a CloudControlPlane and token map.
-
-    Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
-    optional Keycloak OIDC RS256/ES256 bearer JWTs verified against JWKS, and
-    optional Traefik OAuth2-Proxy ForwardAuth headers when trust_forward_auth=True.
-    Optionally serves the zero-CDN static Web Console at /console/ with strict CSP.
-    tokens: {bearer_token: {"actor": str, "role": str, "allowed_actions": set|None, "tag_scope": dict|None}}
-    """
+    """Build an HTTP handler bound to a CloudControlPlane, auth verifiers, and live backends."""
     limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=300, window_seconds=60.0)
     sync_state = sync_state if sync_state is not None else {}
     console_root = Path(console_dir).resolve() if console_dir else None
@@ -1010,35 +1003,16 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     am_base = (alertmanager_url or os.environ.get("ALERTMANAGER_URL") or "").rstrip("/")
     k8s_client, vault_client, kc_client, gl_client = _resolve_live_clients(live_k8s, live_vault, live_keycloak, live_gitlab)
     bundle_dirs = (docs_root, Path(plane.catalog_path).parent)
-    api_stats = {
-        "requests": 0,
-        "ok2xx": 0,
-        "err4xx": 0,
-        "err5xx": 0,
-        "gzipSavedBytes": 0,
-        "cache304": 0,
-        "routes": {},
-    }
+    api_stats = {"requests": 0, "ok2xx": 0, "err4xx": 0, "err5xx": 0, "gzipSavedBytes": 0, "cache304": 0, "routes": {}}
     route_ctx = RouteContext(
-        plane=plane,
-        k8s_client=k8s_client,
-        gl_client=gl_client,
-        kc_client=kc_client,
-        vault_client=vault_client,
-        prom_base=prom_base,
-        am_base=am_base,
-        docs_root=docs_root,
-        webhook_transport=webhook_transport,
-        api_started_at=time.time(),
-        api_stats=api_stats,
-        api_stats_lock=threading.Lock(),
+        plane=plane, k8s_client=k8s_client, gl_client=gl_client, kc_client=kc_client, vault_client=vault_client,
+        prom_base=prom_base, am_base=am_base, docs_root=docs_root, webhook_transport=webhook_transport,
+        api_started_at=time.time(), api_stats=api_stats, api_stats_lock=threading.Lock(),
         query_prom_instant=functools.partial(_query_prom_instant, prom_base),
         fetch_live_compliance=functools.partial(_fetch_live_compliance, prom_base),
         load_bundle_json=functools.partial(_load_bundle_json, bundle_dirs),
         load_module_catalog=functools.partial(_load_module_catalog, bundle_dirs),
-        root_dir=ROOT,
-        cloud_bill_quote=cloud_bill_quote,
-        import_vmware=import_vmware,
+        root_dir=ROOT, cloud_bill_quote=cloud_bill_quote, import_vmware=import_vmware,
         fetch_cluster_observability=functools.partial(_fetch_cluster_observability, prom_base),
         load_help_docs=functools.partial(_load_help_docs, bundle_dirs),
         price_history_path=price_history_path,
@@ -1047,14 +1021,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         "Handler",
         (_CloudApiHandler,),
         {
-            "_route_ctx": route_ctx,
-            "_limiter": limiter,
-            "_tokens": tokens,
-            "_oidc_verifier": oidc_verifier,
-            "_trust_forward_auth": bool(trust_forward_auth),
-            "_sync_state": sync_state,
-            "_console_root": console_root,
-            "_console_asset_cache": {},
+            "_route_ctx": route_ctx, "_limiter": limiter, "_tokens": tokens, "_oidc_verifier": oidc_verifier,
+            "_trust_forward_auth": bool(trust_forward_auth), "_sync_state": sync_state,
+            "_console_root": console_root, "_console_asset_cache": {},
         },
     )
 
