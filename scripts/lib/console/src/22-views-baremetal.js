@@ -392,16 +392,12 @@ function _bmRenderProvidersTab(slot, provData, wipeCerts, refreshAll) {
 }
 
 async function renderBareMetal(container) {
-  const activeTab = state.baremetalTab || "radar";
-  const refreshAll = () => renderBareMetal(container);
+  const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
-    btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
-    btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal),
-    btnSm("Enrolled Hosts →", () => navigate("hosts")),
-    btnSm("Refresh", refreshAll),
+    btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal),
+    btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
-  const slot = divText(t("loading"));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) =>
     el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } })
   )));

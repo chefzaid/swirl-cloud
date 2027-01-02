@@ -1504,16 +1504,15 @@ function _renderFinopsBenchmarkCallout(mSlot, tot, fc) {
 
 function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
   const [tot, rows] = [m.totals || {}, m.namespaces || []];
-  const fc = (posture && posture.available && posture.finopsComparison) || {};
   const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
-  mSlot.appendChild(kpiRow(kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
+  mSlot.appendChild(kpiRow(
+    kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
     kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
     kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
     kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
   ));
-  _renderFinopsBenchmarkCallout(mSlot, tot, fc);
-  mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap",
-    periodIn,
+  _renderFinopsBenchmarkCallout(mSlot, tot, (posture && posture.available && posture.finopsComparison) || {});
+  const actions = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap", periodIn,
     btnSm("Seal & Issue Monthly Invoice", async () => {
       try {
         const inv = (await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() })).invoice || {};
@@ -1525,10 +1524,10 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
       downloadCsv("swirl-live-namespace-metering.csv", ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur]));
       toast("Downloaded live namespace metering CSV", "ok");
     }),
-  )), buildTable(
-    ["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"],
-    rows.map((r) => [cellMono(r.namespace, true), String(r.pods), `${r.cpuCores} vCPU`, `${r.memoryGiB} GiB`, `${r.storageGiB} GiB`, cellPill(formatEur(r.estimatedMonthlyEur))]),
-  )));
+  );
+  mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", actions),
+    buildTable(["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"], rows.map((r) => [cellMono(r.namespace, true), String(r.pods), `${r.cpuCores} vCPU`, `${r.memoryGiB} GiB`, `${r.storageGiB} GiB`, cellPill(formatEur(r.estimatedMonthlyEur))])),
+  ));
 }
 
 async function _renderFinopsLiveMetering(container) {

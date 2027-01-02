@@ -498,26 +498,18 @@ async function _openDrainManifestsModal(d) {
   try {
     const m = await apiGet(`${scopeBase()}/drains/${encodeURIComponent(d.id)}/manifests`);
     const drainBtns = [btnSm("Copy YAML", () => copyText(m.yaml, "Drain manifests"))];
-    if (state.me && state.me.live_k8s) {
-      drainBtns.push(btnSm("Apply Live (apps-int)", async () => {
-        try {
-          const ap = await apiRequest("POST", "/v1/live/apply/log-drain", {
-            namespace: "apps-int",
-            manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml },
-          });
-          toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok");
-          closeModal();
-        } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-primary"));
-    }
-    if (state.me && state.me.live_gitlab) {
-      drainBtns.push(btnSm("Open GitOps MR", async () => {
-        try {
-          const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
-          toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-        } catch (e) { toast(e.message, "err"); }
-      }));
-    }
+    if (state.me && state.me.live_k8s) drainBtns.push(btnSm("Apply Live (apps-int)", async () => {
+      try {
+        const ap = await apiRequest("POST", "/v1/live/apply/log-drain", { namespace: "apps-int", manifest: { metadata: { name: d.name }, spec: { endpoint_url: d.endpoint_url, drain_type: d.drain_type }, yaml: m.yaml } });
+        toast(`${ap.action} live log drain ${ap.namespace}/${ap.name}`, "ok"); closeModal();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"));
+    if (state.me && state.me.live_gitlab) drainBtns.push(btnSm("Open GitOps MR", async () => {
+      try {
+        const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "log-drain", name: d.name, yaml: m.yaml });
+        toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }));
     drainBtns.push(btn(t("close"), closeModal));
     openModal(`Drain Manifests: ${d.name}`, codeBox(m.yaml), drainBtns);
   } catch (e) { toast(e.message, "err"); }
@@ -603,12 +595,8 @@ function _renderTenantAlertsCard() {
 }
 
 function _renderSharedRwxCard() {
-  const rwxNameIn = textInput("shared-media", `${state.project}-shared-media`);
-  const rwxSizeIn = numInput("25", { min: "5", max: "2000" });
-  const rwxScSel = selBox(optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"),
-    optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"),
-  );
-  const rwxOut = divBox();
+  const [rwxNameIn, rwxSizeIn, rwxOut] = [textInput("shared-media", `${state.project}-shared-media`), numInput("25", { min: "5", max: "2000" }), divBox()];
+  const rwxScSel = selBox(optEl("longhorn-rwx", "longhorn-rwx (NFSv4 Share Manager + Longhorn backup)"), optEl("nas-nfs", "nas-nfs (External NAS NFSv4)"));
   return cardBox(
     cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")),
     formRow(formField("Volume Claim Name", rwxNameIn), formField("Size (GiB)", rwxSizeIn), formField("RWX StorageClass", rwxScSel)),
@@ -617,11 +605,7 @@ function _renderSharedRwxCard() {
       try {
         const r = await apiRequest("POST", `${scopeBase()}/volumes/shared-rwx`, { name: rwxNameIn.value.trim(), size_gib: Number(rwxSizeIn.value) || 25, storage_class: rwxScSel.value });
         rwxOut.appendChild(divStyled("margin-top:10px",
-          actionRow("margin-bottom:8px",
-            cellPill(`Protocol: ${r.protocol}`, "ok"),
-            cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`),
-            btnSm("Copy PVC YAML", () => copyText(r.yaml, "RWX PVC YAML")),
-          ),
+          actionRow("margin-bottom:8px", cellPill(`Protocol: ${r.protocol}`, "ok"), cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`), btnSm("Copy PVC YAML", () => copyText(r.yaml, "RWX PVC YAML"))),
           cardSub(r.advisory, "margin-bottom:6px"),
           renderCodeBox(r.yaml, "yaml"),
         ));
@@ -698,18 +682,15 @@ const _VMWARE_SAMPLE_CSV = [
 
 function renderVmwareMigration(container) {
   container.appendChild(pageHeader(t("navVmware"), t("vmwareDesc"), "vmware", []));
-  const csvIn = textArea("", { rows: "7" });
-  csvIn.value = _VMWARE_SAMPLE_CSV;
+  const csvIn = textArea("", { rows: "7" }); csvIn.value = _VMWARE_SAMPLE_CSV;
   const [nsIn, vcUrlIn] = [textInput("", `tenant-${state.org}-${state.project}`), textInput("https://vcenter.corp.example (optional for CDI VDDK)")];
   const [vcSecIn, vcThumbIn, errSlot, outSlot] = [textInput("vcenter-creds (optional Secret ref)"), textInput("AA:BB:CC:... (optional SHA-1 thumbprint)"), divBox(), divBox()];
   async function runPlan(applyLive) {
     errSlot.textContent = ""; outSlot.textContent = "";
     try {
       const res = await apiRequest("POST", "/migrations/vmware/plan", {
-        org_id: state.org, project_id: state.project, csv_text: csvIn.value,
-        namespace: nsIn.value.trim() || `tenant-${state.org}-${state.project}`,
-        vcenter_url: vcUrlIn.value.trim() || undefined, vcenter_secret_ref: vcSecIn.value.trim() || undefined,
-        vcenter_thumbprint: vcThumbIn.value.trim() || undefined, apply: Boolean(applyLive),
+        org_id: state.org, project_id: state.project, csv_text: csvIn.value, namespace: nsIn.value.trim() || `tenant-${state.org}-${state.project}`,
+        vcenter_url: vcUrlIn.value.trim() || undefined, vcenter_secret_ref: vcSecIn.value.trim() || undefined, vcenter_thumbprint: vcThumbIn.value.trim() || undefined, apply: Boolean(applyLive),
       });
       _renderVmwareMigrationResult(outSlot, res);
       toast(res.applied ? `Applied ${res.applied_count} CDI/KubeVirt migration objects live` : `Planned migration for ${res.vm_count} VMware VMs`, "ok");
@@ -1150,26 +1131,19 @@ function _buildHierarchicalDotenvDetails(cErr, scopeSel, envIn, appIn, envVal, o
 }
 
 function _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, onChanged) {
-  const cErr = divBox();
+  const [cErr, secCb] = [divBox(), checkInput()];
   const scopeSel = selBox(optEl("project", "project (all envs)"), el("option", { value: "environment", text: "environment (overrides project)", selected: "selected" }), optEl("application", "application (overrides env)"));
-  const envIn = textInput("int / uat / prod", envVal);
-  const appIn = textInput("app name (for application scope)", appVal);
-  const keyIn = textInput("UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)");
-  const valIn = textInput("Value (auto-masked if secret)");
-  const secCb = checkInput();
+  const [envIn, appIn, keyIn, valIn] = [textInput("int / uat / prod", envVal), textInput("app name (for application scope)", appVal), textInput("UPPER_SNAKE_CASE (e.g. LOG_LEVEL or API_TOKEN)"), textInput("Value (auto-masked if secret)")];
   slot.appendChild(cardBox(
     cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, checkRowBox("", envFilterSel, appFilterIn, btnSm("Resolve", onChanged))),
-    cErr,
-    formRow(formField("Scope", scopeSel), formField("Environment", envIn), formField("App (if app scope)", appIn)),
-    formRow(formField("Key (UPPER_SNAKE_CASE)", keyIn), formField("Value", valIn)),
+    cErr, formRow(formField("Scope", scopeSel), formField("Environment", envIn), formField("App (if app scope)", appIn)), formRow(formField("Key (UPPER_SNAKE_CASE)", keyIn), formField("Value", valIn)),
     toolbarRow("",
       checkRow(secCb, "Write-only secret (stored as SHA-256 only, never shown again)"),
       btnSm("Save Config Entry", async () => {
         cErr.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/config`, { scope: scopeSel.value, env: envIn.value.trim(), app: appIn.value.trim(), key: keyIn.value.trim(), value: valIn.value, is_secret: secCb.checked });
-          toast(`Saved ${keyIn.value.trim()}`, "ok");
-          onChanged();
+          toast(`Saved ${keyIn.value.trim()}`, "ok"); onChanged();
         } catch (e) { cErr.appendChild(renderActionableError(e)); }
       }, "btn btn-primary btn-sm"),
     ),
@@ -1266,21 +1240,18 @@ async function renderConfigWebhooks(container) {
   container.appendChild(pageHeader(t("navConfigWebhooks"), t("configWebhooksDesc"), "config-webhooks", [
     (state.me && state.me.live_k8s) ? btnSm("ConfigMap Size & Leak Audit", _openConfigMapAuditModal) : null,
   ].filter(Boolean)));
-  const envFilterSel = selStyled("max-width:140px", ...["int", "uat", "prod"].map((e) => optEl(e, e)));
-  const appFilterIn = el("input", { type: "text", value: "", placeholder: "Optional app filter (e.g. web)", style: "max-width:200px" });
-  const slot = divText(t("loading"));
+  const [envFilterSel, appFilterIn, slot] = [
+    selStyled("max-width:140px", ...["int", "uat", "prod"].map((e) => optEl(e, e))),
+    el("input", { type: "text", value: "", placeholder: "Optional app filter (e.g. web)", style: "max-width:200px" }),
+    divText(t("loading")),
+  ];
   container.appendChild(slot);
-
   async function loadAll() {
     slot.textContent = t("loading");
     try {
-      const envVal = envFilterSel.value || "int";
-      const appVal = appFilterIn.value.trim();
+      const [envVal, appVal] = [envFilterSel.value || "int", appFilterIn.value.trim()];
       const qs = `?env=${encodeURIComponent(envVal)}${appVal ? `&app=${encodeURIComponent(appVal)}` : ""}`;
-      const [cfg, wh] = await Promise.all([
-        apiGet(`${scopeBase()}/config${qs}`),
-        apiGetOr(`${scopeBase()}/webhooks`, { items: [] }),
-      ]);
+      const [cfg, wh] = await Promise.all([apiGet(`${scopeBase()}/config${qs}`), apiGetOr(`${scopeBase()}/webhooks`, { items: [] })]);
       slot.textContent = "";
       if (state.me && state.me.live_vault) _renderLiveVaultKvCard(slot, envVal, appVal);
       if (state.me && state.me.live_k8s) await _renderLiveAppConfigMapsCard(slot, loadAll);
@@ -1910,9 +1881,7 @@ function _buildDevApiRows(rows) {
 function _renderDevApiSpecCard(expCard, spec) {
   expCard.textContent = "";
   const [paths, entries] = [(spec && spec.paths) || {}, []];
-  for (const [p, ops] of Object.entries(paths)) {
-    for (const [m, meta] of Object.entries(ops || {})) entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" });
-  }
+  Object.entries(paths).forEach(([p, ops]) => Object.entries(ops || {}).forEach(([m, meta]) => entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" })));
   entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
   const [mSel, qIn, domPills, tblSlot] = [
     selStyled("max-width:120px", optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm))),
@@ -1922,7 +1891,7 @@ function _renderDevApiSpecCard(expCard, spec) {
   const domDefs = [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]];
   function paintApi() {
     domPills.textContent = "";
-    for (const [did, dlbl] of domDefs) domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); }));
+    domDefs.forEach(([did, dlbl]) => domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); })));
     const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase());
     tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], _buildDevApiRows(rows)) : cardSub("No matching OpenAPI endpoints."));
@@ -1944,6 +1913,18 @@ function _renderDevTabApiExplorer(container) {
     .catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
 }
 
+function _buildDevRunnerRow(rn) {
+  return [
+    cellStrong(rn.name), cellMono(rn.size), rn.region, statusPill(rn.actual_state),
+    btnSm("Grant 30m Debug SSH", async () => {
+      try {
+        const g = await apiRequest("POST", `${scopeBase()}/runners/${encodeURIComponent(rn.id)}/debug-ssh`, { ttl_minutes: 30 });
+        openModal(`Audited CI Runner Debug SSH — ${rn.name}`, divBox(callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"), codeBox(g.grant.command_hint)), [btnSm("Copy SSH Command", () => copyText(g.grant.command_hint, "SSH debug command")), btn(t("close"), closeModal)]);
+      } catch (e) { toast(e.message, "err"); }
+    }),
+  ];
+}
+
 function _renderDevTabRunners(container, errSlot, outSlot) {
   const [lblIn, runners] = [textInput("", "swirl-2x8-arm64"), state.resources.filter((r) => r.kind === "runner")];
   container.appendChild(cardBox(
@@ -1961,15 +1942,7 @@ function _renderDevTabRunners(container, errSlot, outSlot) {
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     }))),
     outSlot,
-    runners.length ? divStyled("margin-top:12px", buildTable(["Runner", "Size", "Region", "State", "Debug SSH"], runners.map((rn) => [
-      cellStrong(rn.name), cellMono(rn.size), rn.region, statusPill(rn.actual_state),
-      btnSm("Grant 30m Debug SSH", async () => {
-        try {
-          const g = await apiRequest("POST", `${scopeBase()}/runners/${encodeURIComponent(rn.id)}/debug-ssh`, { ttl_minutes: 30 });
-          openModal(`Audited CI Runner Debug SSH — ${rn.name}`, divBox(callout(`Session ${g.grant.session_id} expires ${formatDate(g.grant.expires_at)} (logged to audit_events)`, "ok"), codeBox(g.grant.command_hint)), [btnSm("Copy SSH Command", () => copyText(g.grant.command_hint, "SSH debug command")), btn(t("close"), closeModal)]);
-        } catch (e) { toast(e.message, "err"); }
-      }),
-    ]))) : cardSub("No disposable CI runners provisioned in this project yet.", "margin-top:10px"),
+    runners.length ? divStyled("margin-top:12px", buildTable(["Runner", "Size", "Region", "State", "Debug SSH"], runners.map(_buildDevRunnerRow))) : cardSub("No disposable CI runners provisioned in this project yet.", "margin-top:10px"),
   ));
 }
 
@@ -2089,29 +2062,23 @@ function renderDevStudio(container) {
 }
 
 function _renderPartnerFleetCard(container) {
-  const pidIn = el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" });
-  const instIn = el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" });
+  const [pidIn, instIn] = [el("input", { type: "text", value: "nordic-msp", style: "max-width:200px" }), el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" })];
   const fOut = cardSub("Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health).");
-  container.appendChild(cardBox(cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, checkRowBox("",
-    pidIn,
-    instIn,
+  container.appendChild(cardBox(cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, checkRowBox("", pidIn, instIn,
     btnSm("Enroll Cluster", async () => {
       try {
         const enr = await apiRequest("POST", "/fleet/enroll", { installation_id: instIn.value.trim(), partner_id: pidIn.value.trim() });
-        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, divBox(callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"),
+        openModal(`Enrolled Fleet Cluster — ${enr.installation_id}`, divBox(
+          callout("HMAC-SHA256 heartbeat signing secret (shown once). Send signed zero-PII JSON POSTs to /v1/fleet/heartbeat with X-Swirl-Installation-Id & X-Swirl-Signature-256.", "ok", "margin-bottom:8px"),
           codeBox(JSON.stringify(enr, null, 2)),
-        ), [
-          btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"),
-          btn(t("close"), closeModal),
-        ]);
+        ), [btnSm("Copy Secret", () => copyText(enr.hmac_secret, "Fleet HMAC secret"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
       } catch (e) { toast(e.message, "err"); }
     }),
     btnSm("Inspect Fleet", async () => {
       fOut.textContent = t("loading");
       try {
         const r = await apiGet(`/fleet/health?partner_id=${encodeURIComponent(pidIn.value.trim())}`);
-        fOut.textContent = "";
-        fOut.appendChild(codeBox(JSON.stringify(r, null, 2)));
+        fOut.textContent = ""; fOut.appendChild(codeBox(JSON.stringify(r, null, 2)));
       } catch (e) { fOut.textContent = ""; fOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
   )), fOut));

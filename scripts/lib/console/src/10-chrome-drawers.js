@@ -1158,20 +1158,16 @@ function _createVmSerialWsController(res, initialSession, protoBadge, termOut, i
     let { ticket, session: { websocket_path: wsPath } } = initialSession;
     if (ticketConsumed) {
       const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
-      ticket = fresh.ticket;
-      wsPath = fresh.session.websocket_path;
+      ({ ticket, session: { websocket_path: wsPath } } = fresh);
     }
     ticketConsumed = true;
     if (typeof window.WebSocket !== "function") { protoBadge.textContent = "WebSocket unsupported in this browser"; return; }
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    protoBadge.textContent = "connecting...";
-    termOut.textContent = "";
+    protoBadge.textContent = "connecting..."; termOut.textContent = "";
     activeWs = new window.WebSocket(`${proto}//${window.location.host}${wsPath}`, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
     _bindVmSerialSocketEvents(activeWs, { protoBadge, termOut, inputEl, onClear: () => { activeWs = null; } });
   };
-  const sendLine = () => {
-    if (activeWs && activeWs.readyState === 1) { activeWs.send(`${inputEl.value}\n`); inputEl.value = ""; }
-  };
+  const sendLine = () => { if (activeWs && activeWs.readyState === 1) { activeWs.send(`${inputEl.value}\n`); inputEl.value = ""; } };
   return { connect, disconnect, sendLine };
 }
 
@@ -1583,30 +1579,25 @@ function openPgReplicasModal(res) {
 
 function openPgUpgradeModal(res) {
   const curVer = String((res.spec && (res.spec.pgVersion || res.spec.postgresVersion || res.spec.majorVersion)) || "18");
-  const verSel = selBox(optEl("17", "PostgreSQL 17"),
-    optEl("18", "PostgreSQL 18 (latest)"),
-  );
+  const verSel = selBox(optEl("17", "PostgreSQL 17"), optEl("18", "PostgreSQL 18 (latest)"));
   if (curVer === "17") verSel.value = "18";
-  const dryCb = checkInput(true);
-  const outSlot = divBox();
-  openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, divBox(formRow(formField("Target Major Version", verSel)),
+  const [dryCb, outSlot] = [checkInput(true), divBox()];
+  openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, divBox(
+    formRow(formField("Target Major Version", verSel)),
     checkRow(dryCb, "Preflight dry-run only (check extension & version skew safety)", "margin-bottom:10px"),
     outSlot,
   ), [
     btn(t("close"), closeModal),
     btn("Run Upgrade / Preflight", async () => {
-        outSlot.textContent = "";
-        try {
-          const r = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/upgrade`, {
-            target_version: verSel.value,
-            dry_run: dryCb.checked,
-          });
-          if (!dryCb.checked) await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          outSlot.appendChild(codeBox(JSON.stringify(r, null, 2)));
-          toast(dryCb.checked ? "Major upgrade preflight passed" : `Upgraded ${res.name} to PostgreSQL ${verSel.value}`, "ok");
-          if (!dryCb.checked) { await refreshCoreData(); renderView(); }
-        } catch (err) { outSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      outSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/upgrade`, { target_version: verSel.value, dry_run: dryCb.checked });
+        if (!dryCb.checked) await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+        outSlot.appendChild(codeBox(JSON.stringify(r, null, 2)));
+        toast(dryCb.checked ? "Major upgrade preflight passed" : `Upgraded ${res.name} to PostgreSQL ${verSel.value}`, "ok");
+        if (!dryCb.checked) { await refreshCoreData(); renderView(); }
+      } catch (err) { outSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 
@@ -1747,26 +1738,20 @@ async function _submitPitrClone(res, nameIn, timeIn, errSlot) {
 }
 
 function openPitrModal(res) {
-  const nameIn = textInput("", `${res.name}-pitr`);
   const fmtAgo = (mins) => new Date(Date.now() - mins * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
-  const timeIn = textInput("", fmtAgo(5));
-  const sliderLbl = monoSpan("5 min ago", "color:var(--primary-ink)");
-  const slider = el("input", { type: "range", min: "1", max: "1440", value: "5" });
+  const [nameIn, timeIn, errSlot] = [textInput("", `${res.name}-pitr`), textInput("", fmtAgo(5)), divBox()];
+  const [sliderLbl, slider] = [monoSpan("5 min ago", "color:var(--primary-ink)"), el("input", { type: "range", min: "1", max: "1440", value: "5" })];
   const applyMins = (m) => {
-    slider.value = String(m);
-    timeIn.value = fmtAgo(m);
+    slider.value = String(m); timeIn.value = fmtAgo(m);
     sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`;
   };
   slider.addEventListener("input", () => applyMins(Number(slider.value)));
-  const errSlot = divBox();
   openModal(`PostgreSQL PITR Clone — ${res.name}`, divBox(errSlot,
     callout("Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary.", "ok"),
     el("div", { class: "field", style: "margin-bottom:10px" },
       el("label", null, spanText("Recovery Timeline Slider (last 24h):"), sliderLbl),
       slider,
-      filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) =>
-        filterPill(lbl, false, () => applyMins(m)),
-      )),
+      filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) => filterPill(lbl, false, () => applyMins(m)))),
     ),
     formRow(formField("New Cloned Cluster Name", nameIn), formField("Target UTC Timestamp (ISO-8601)", timeIn)),
   ), [

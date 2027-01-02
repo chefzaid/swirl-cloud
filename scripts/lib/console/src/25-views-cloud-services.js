@@ -117,20 +117,16 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
     const [jwks, roles, vk, eso, esList, cm] = [(oidc && oidc.keys) || [], (dbr && dbr.roles) || [], (vst && vst.vault) || {}, (vst && vst.eso) || {}, (vst && vst.externalSecrets) || [], (certs && certs.summary) || {}];
     const vState = vk.sealed === false ? `UNSEALED ${vk.version ? `v${vk.version}` : ""}`.trim() : (vk.sealed === true ? "SEALED" : "Vault KMS");
     liveKeySlot.appendChild(cardMb(
-      cardHeader(
-        "Live Platform Cryptographic Identity, Vault KMS & PKI Posture",
+      cardHeader("Live Platform Cryptographic Identity, Vault KMS & PKI Posture",
         `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.`,
-        pageActions(btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }), btnSm("Live IAM / OIDC", () => navigate("live-iam"))),
-      ),
+        pageActions(btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }), btnSm("Live IAM / OIDC", () => navigate("live-iam")))),
       kpiRow(
         kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"),
         kpiCard("Vault ExternalSecrets", `${eso.readyTotal || 0} / ${eso.total || 0}`, eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h · ${eso.syncErrors24h || 0} err` : "Synced via ESO"),
         kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"),
         kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
       ),
-      jwks.length ? divStyled("margin-bottom:12px", buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [
-        cellMono(String(k.kid || "—").slice(0, 24)), cellPill(k.alg || "—"), cellMono(k.kty || "—"), k.use || "—",
-      ]))) : null,
+      jwks.length ? divStyled("margin-bottom:12px", buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [cellMono(String(k.kid || "—").slice(0, 24)), cellPill(k.alg || "—"), cellMono(k.kty || "—"), k.use || "—"]))) : null,
       esList.length ? _buildExternalSecretsSyncSection(eso, esList) : null,
     ));
   }).catch(() => {});
@@ -286,13 +282,9 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
   function paintAudit() {
     visibleRows = _filterAuditEvents(items, resFilter, catSel.value, qIn.value.trim().toLowerCase());
     resPills.textContent = "";
-    for (const [fid, flbl] of [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]]) {
-      resPills.appendChild(filterPill(flbl, resFilter === fid, () => { resFilter = fid; paintAudit(); }));
-    }
+    [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]].forEach(([fid, flbl]) => resPills.appendChild(filterPill(flbl, resFilter === fid, () => { resFilter = fid; paintAudit(); })));
     tblSlot.textContent = "";
-    tblSlot.appendChild(visibleRows.length
-      ? buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow))
-      : emptyState(mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events."));
+    tblSlot.appendChild(visibleRows.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow)) : emptyState(mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events."));
   }
   qIn.addEventListener("input", paintAudit); catSel.addEventListener("change", paintAudit); paintAudit();
   slot.appendChild(cardHeader(`Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})`, "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded.", pageActions(
@@ -930,6 +922,18 @@ function _openPlatformModuleUninstallModal(m) {
   ]);
 }
 
+function _buildPlatformModuleCard(m, st) {
+  return cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
+    actionRow("margin-bottom:6px",
+      (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted"),
+      cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
+    ),
+    choiceDesc(`Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB`),
+    choiceDesc(`Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}`, "margin-top:3px"),
+    actionRow("margin-top:10px", btnSm("Plan Install", () => _openPlatformModuleInstallPlanModal(m), "btn btn-primary btn-sm"), btnSm("Plan Uninstall", () => _openPlatformModuleUninstallModal(m))),
+  );
+}
+
 function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
   const platMods = modData.modules || [];
   const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
@@ -941,19 +945,7 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
     modGridSlot.textContent = "";
     const [cat, q] = [modCatSel.value, modSearchIn.value.trim().toLowerCase()];
     const filtered = platMods.filter((m) => (!cat || m.category === cat) && (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)));
-    if (!filtered.length) { modGridSlot.appendChild(cardSub("No platform modules match your filter.")); return; }
-    modGridSlot.appendChild(grid3(filtered.map((m) => {
-      const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
-      return cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
-        actionRow("margin-bottom:6px",
-          (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted"),
-          cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
-        ),
-        choiceDesc(`Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB`),
-        choiceDesc(`Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}`, "margin-top:3px"),
-        actionRow("margin-top:10px", btnSm("Plan Install", () => _openPlatformModuleInstallPlanModal(m), "btn btn-primary btn-sm"), btnSm("Plan Uninstall", () => _openPlatformModuleUninstallModal(m))),
-      );
-    })));
+    modGridSlot.appendChild(filtered.length ? grid3(filtered.map((m) => _buildPlatformModuleCard(m, (modLive && modLive.statuses && modLive.statuses[m.slug]) || null))) : cardSub("No platform modules match your filter."));
   }
   modCatSel.addEventListener("change", paintPlatformModules); modSearchIn.addEventListener("input", paintPlatformModules); paintPlatformModules();
   slot.appendChild(cardBox(cardHeader(`Platform Capability Catalog (${platMods.length} Sovereign Modules)`, `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).`, pageActions(modCatSel, modSearchIn)), modGridSlot));
