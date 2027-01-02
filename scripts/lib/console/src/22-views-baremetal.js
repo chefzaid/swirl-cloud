@@ -229,6 +229,27 @@ function _bmOpenAnsibleInventoryModal() {
   }).catch((e) => toast(String(e.message || e), "err"));
 }
 
+function _bmOpenTcoBenchmarkModal() {
+  const [mSel, outSlot] = [el("select", { class: "input", style: "max-width:160px" }, _bmOptionList([["12", "12-Month TCO"], ["24", "24-Month TCO"], ["36", "36-Month TCO"]])), divText("Computing EU bare-metal vs hyperscaler TCO…")];
+  const load = async () => {
+    const months = Number(mSel.value || 12);
+    const [tco, cmp] = await Promise.all([apiRequest("GET", `/baremetal/tco?months=${months}`), apiRequest("POST", "/baremetal/compare", { months })]);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(
+      kpiCard(`Active Fleet (${months}m)`, `${tco.bareMetalTcoEur} €`, `${tco.bareMetalMonthlyEur} €/mo · ${tco.activeServers} server(s)`),
+      kpiCard(`Hyperscaler Equiv (${months}m)`, `${tco.hyperscalerTcoEur} €`, `${tco.hyperscalerMonthlyEur} €/mo`),
+      kpiCard("Sovereign Savings", `${tco.savingsTcoEur} €`, `${tco.savingsPct}% lower than hyperscaler cloud`),
+    ));
+    outSlot.appendChild(cardSub(`Top EU Dedicated Deals Side-by-Side (${months}m TCO · Best TCO: ${cmp.bestTcoSku || "—"} · Best €/core: ${cmp.bestEurPerCoreSku || "—"})`));
+    outSlot.appendChild(buildTable(["SKU", "Provider", "Hardware", `${months}m TCO`, "Hyperscaler", "Savings"], (cmp.items || []).map((r) => [
+      cellStrong(r.sku), r.providerDisplayName, `${r.cores}C / ${r.ramGib}G`, `${r.tcoEur} € (${r.effectiveMonthlyEur}€/mo)`, `${r.hyperscalerTcoEur} €`, cellPill(`-${r.savingsPct}% (${r.savingsEur}€)`, "ok"),
+    ])));
+  };
+  mSel.addEventListener("change", load);
+  openModal("EU Bare-Metal TCO & Hyperscaler Benchmark", divBox(formField("Horizon", mSel), outSlot), [btnSm("Refresh", load)]);
+  load();
+}
+
 function _bmBuildRadarRows(items, provMap, refreshAll) {
   return (items || []).map((o) => [
     divBox(cellStrong(o.sku), cardSub(`${o.providerDisplayName} · ${o.family}${o.auction ? " ★ AUCTION" : ""}`)),
@@ -436,8 +457,9 @@ async function renderBareMetal(container) {
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"),
-    btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal),
-    btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
+    btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
+    btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal),
+    btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
   container.appendChild(slot);

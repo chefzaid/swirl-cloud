@@ -751,6 +751,11 @@ def _add_baremetal_parsers(sub):
     bpp = bm_sub.add_parser("blueprint-plan", help="Preview a multi-hoster EU cluster blueprint EUR cost, resilience & HCL")
     bpp.add_argument("--blueprint", required=True, choices=sorted(eu_baremetal.CLUSTER_BLUEPRINTS))
     bpp.add_argument("--prefix", default="eu-prod")
+    cmp_p = bm_sub.add_parser("compare", help="Compare 2-6 EU dedicated SKUs side-by-side on TCO & hyperscaler savings")
+    cmp_p.add_argument("--skus", default="", help="Comma-separated SKU list (defaults to top 4 cheapest EU offers)")
+    cmp_p.add_argument("--months", type=int, default=12)
+    tco_p = bm_sub.add_parser("tco", help="Compute active EU dedicated fleet 12m/36m TCO vs hyperscaler equivalent")
+    tco_p.add_argument("--months", type=int, default=12)
 
 
 def build_parser():
@@ -1477,6 +1482,8 @@ def _run_remote_baremetal(args, base):
         "blueprint-plan": ("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": getattr(args, "blueprint", ""), "prefix": getattr(args, "prefix", "eu-prod")}, None),
         "network-plan": ("GET", "/v1/baremetal/network/plan", None, {"provider": getattr(args, "provider", None)}),
         "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": "true" if getattr(args, "include_quarantined", False) else None, "ansible_user": getattr(args, "ansible_user", "swirl")}),
+        "tco": ("GET", "/v1/baremetal/tco", None, {"months": getattr(args, "months", 12)}),
+        "compare": ("POST", "/v1/baremetal/compare", {"skus": [s.strip() for s in str(getattr(args, "skus", "")).split(",") if s.strip()] or None, "months": getattr(args, "months", 12)}, None),
         "recommend": ("POST", "/v1/baremetal/recommend", {"workload_role": getattr(args, "workload_role", ""), "node_count": getattr(args, "nodes", None), "max_total_monthly_eur": getattr(args, "max_total_eur", None), "preferred_country": getattr(args, "country", None)}, None),
         "provision": ("POST", "/v1/baremetal/servers", {
             "provider": getattr(args, "provider", ""), "sku": getattr(args, "sku", ""), "hostname": getattr(args, "hostname", ""),
@@ -1732,6 +1739,11 @@ def _run_local_baremetal_read(plane, args):
         "order-payload": lambda: eu_baremetal.build_server_order_payload(plane, args.server_id),
         "blueprints": lambda: eu_baremetal.list_cluster_blueprints(),
         "blueprint-plan": lambda: eu_baremetal.plan_cluster_blueprint(plane, args.blueprint, prefix=args.prefix),
+        "tco": lambda: eu_baremetal.compute_fleet_tco(plane, months=getattr(args, "months", 12)),
+        "compare": lambda: eu_baremetal.compare_offerings_tco(
+            [s.strip() for s in str(getattr(args, "skus", "")).split(",") if s.strip()] or None,
+            months=getattr(args, "months", 12),
+        ),
     }
     fn = handlers.get(args.action)
     return _print_json(fn()) if fn is not None else None

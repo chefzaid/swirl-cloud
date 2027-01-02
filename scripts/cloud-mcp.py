@@ -242,6 +242,16 @@ _TOOL_SPECS = [
         "description": "Read-only export of active European bare-metal servers as a secret-free Ansible INI inventory grouped by K3s role.",
         "inputSchema": {"type": "object", "properties": {"include_quarantined": {"type": "boolean"}, "ansible_user": {"type": "string"}}},
     },
+    {
+        "name": "swirl_baremetal_compare",
+        "description": "Read-only side-by-side TCO, unit-economics & hyperscaler savings comparison across 2-6 EU dedicated-server SKUs.",
+        "inputSchema": {"type": "object", "properties": {"skus": {"type": "array", "items": {"type": "string"}}, "months": {"type": "integer"}}},
+    },
+    {
+        "name": "swirl_baremetal_tco",
+        "description": "Read-only 12m/36m TCO & hyperscaler cloud savings benchmark for the active European bare-metal dedicated fleet.",
+        "inputSchema": {"type": "object", "properties": {"months": {"type": "integer"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1510,6 +1520,8 @@ class McpServer:
         "swirl_baremetal_ansible_inventory": lambda self, a: eu_baremetal.render_ansible_inventory(
             self.plane, include_quarantined=bool(a.get("include_quarantined")), ansible_user=str(a.get("ansible_user") or "swirl"),
         ),
+        "swirl_baremetal_compare": lambda self, a: eu_baremetal.compare_offerings_tco(a.get("skus"), months=int(a.get("months") or 12)),
+        "swirl_baremetal_tco": lambda self, a: eu_baremetal.compute_fleet_tco(self.plane, months=int(a.get("months") or 12)),
     }
 
     def _live_readonly_query(self, name, args):
