@@ -116,9 +116,7 @@ def probe_policy(label, container):
 def embedded_syntax(doc):
     if doc["kind"] != "ConfigMap":
         return
-    for name, content in doc.get("data", {}).items():
-        if not isinstance(content, str):
-            continue
+    for name, content in ((k, v) for k, v in doc.get("data", {}).items() if isinstance(v, str)):
         if name.endswith(".py"):
             compile(content, name, "exec")
         elif name.endswith(".sh"):
@@ -228,16 +226,22 @@ def container_references(namespace, container, volumes, owner, reference):
     """A container's mounts name pod volumes; its environment names ConfigMaps and Secrets (and their keys)."""
     for mount in container.get("volumeMounts", []) + container.get("volumeDevices", []):
         require(mount["name"] in volumes, f"{owner}/{container['name']}: missing volume {mount['name']}")
-    for entry in container.get("env", []):
-        for resource, field in (("ConfigMap", "configMapKeyRef"), ("Secret", "secretKeyRef")):
-            value = entry.get("valueFrom", {}).get(field)
-            if value:
-                reference(resource, namespace, value["name"], owner, value["key"], value.get("optional", False))
-    for entry in container.get("envFrom", []):
-        for resource, field in (("ConfigMap", "configMapRef"), ("Secret", "secretRef")):
-            if field in entry:
-                value = entry[field]
-                reference(resource, namespace, value["name"], owner, optional=value.get("optional", False))
+    env_refs = (
+        (resource, entry.get("valueFrom", {}).get(field))
+        for entry in container.get("env", [])
+        for resource, field in (("ConfigMap", "configMapKeyRef"), ("Secret", "secretKeyRef"))
+    )
+    for resource, value in env_refs:
+        if value:
+            reference(resource, namespace, value["name"], owner, value["key"], value.get("optional", False))
+    env_from_refs = (
+        (resource, entry[field])
+        for entry in container.get("envFrom", [])
+        for resource, field in (("ConfigMap", "configMapRef"), ("Secret", "secretRef"))
+        if field in entry
+    )
+    for resource, value in env_from_refs:
+        reference(resource, namespace, value["name"], owner, optional=value.get("optional", False))
 
 
 def pod_references(doc, spec, owner, reference):
@@ -680,9 +684,8 @@ def soc_forwarding(runtime, label, host):
     mounts = {mount["mountPath"]: mount.get("subPath") for container in daemonset["containers"]
               for mount in container.get("volumeMounts", []) if mount["name"] == "config"}
     sections = fluent_bit_sections(config["fluent-bit.conf"])
-    for kind, keys in sections:
-        if kind in ("FILTER", "OUTPUT"):
-            require("name" in keys and ("match" in keys or "match_regex" in keys), f"{label}: Fluent Bit {kind} without Name or Match")
+    for kind, keys in ((k, v) for k, v in sections if k in ("FILTER", "OUTPUT")):
+        require("name" in keys and ("match" in keys or "match_regex" in keys), f"{label}: Fluent Bit {kind} without Name or Match")
     emitters = [keys["emitter_name"] for _, keys in sections if "emitter_name" in keys]
     require(len(emitters) == len(set(emitters)), f"{label}: Fluent Bit emitter names repeat")
     outputs = [keys for kind, keys in sections if kind == "OUTPUT" and keys["name"] == "syslog"]

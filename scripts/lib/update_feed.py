@@ -54,10 +54,13 @@ class UpdateReleaseEntry:
             raise ValueError("CRA Annex I requires security updates to be provided free of charge")
         if not _SHA256_RE.fullmatch(self.bundle_sha256) or not _SHA256_RE.fullmatch(self.vex_sha256):
             raise ValueError("bundle_sha256 and vex_sha256 must be 64-char hex SHA-256 digests")
-        if self.trivy_db_sha256 and not _SHA256_RE.fullmatch(self.trivy_db_sha256):
-            raise ValueError("trivy_db_sha256 must be a 64-char hex SHA-256 digest")
-        if self.clamav_cvd_sha256 and not _SHA256_RE.fullmatch(self.clamav_cvd_sha256):
-            raise ValueError("clamav_cvd_sha256 must be a 64-char hex SHA-256 digest")
+        bad_opt = next(
+            (label for val, label in ((self.trivy_db_sha256, "trivy_db_sha256"), (self.clamav_cvd_sha256, "clamav_cvd_sha256"))
+             if val and not _SHA256_RE.fullmatch(val)),
+            None,
+        )
+        if bad_opt is not None:
+            raise ValueError(f"{bad_opt} must be a 64-char hex SHA-256 digest")
         pub = datetime.fromisoformat(self.published_at.replace("Z", "+00:00"))
         end = datetime.fromisoformat(self.support_until.replace("Z", "+00:00"))
         if end <= pub:
@@ -103,22 +106,21 @@ def build_signed_update_feed(
     if not releases:
         raise ValueError("Update feed must contain at least one release entry")
 
-    entries = []
-    for rel in releases:
+    def _serialize_entry(rel: UpdateReleaseEntry) -> dict[str, Any]:
         rel.validate()
-        entries.append(
-            {
-                "version": rel.version,
-                "releaseType": rel.release_type,
-                "publishedAt": rel.published_at,
-                "supportUntil": rel.support_until,
-                "bundleSha256": rel.bundle_sha256,
-                "vexSha256": rel.vex_sha256,
-                "trivyDbSha256": rel.trivy_db_sha256 or None,
-                "clamavCvdSha256": rel.clamav_cvd_sha256 or None,
-                "freeOfCharge": rel.free_of_charge,
-            }
-        )
+        return {
+            "version": rel.version,
+            "releaseType": rel.release_type,
+            "publishedAt": rel.published_at,
+            "supportUntil": rel.support_until,
+            "bundleSha256": rel.bundle_sha256,
+            "vexSha256": rel.vex_sha256,
+            "trivyDbSha256": rel.trivy_db_sha256 or None,
+            "clamavCvdSha256": rel.clamav_cvd_sha256 or None,
+            "freeOfCharge": rel.free_of_charge,
+        }
+
+    entries = [_serialize_entry(rel) for rel in releases]
 
     feed_obj = {
         "schemaVersion": 1,
@@ -230,36 +232,13 @@ def decide_update_action(
     rtype = release.get("releaseType")
     if rtype not in ("security", "feature"):
         raise ValueError(f"Unknown releaseType {rtype!r}; expected 'security' or 'feature'")
-    if rtype == "feature":
-        return {
-            "action": "await-admin-approval",
-            "version": version,
-            "rollbackPointRequired": True,
-            "reason": "feature releases require explicit administrator approval",
-        }
-    if auto_security_updates_enabled is not True:
-        return {
-            "action": "notify-opted-out",
-            "version": version,
-            "rollbackPointRequired": True,
-            "reason": "administrator opted out of automatic security updates (recorded in evidence pack)",
-        }
-    if _is_postponed(postponed_until, now_iso):
-        return {
-            "action": "postponed",
-            "version": version,
-            "postponedUntil": postponed_until,
-            "rollbackPointRequired": True,
-        }
-    if in_maintenance_window is not True:
-        return {
-            "action": "defer-to-maintenance-window",
-            "version": version,
-            "rollbackPointRequired": True,
-        }
-    return {
-        "action": "auto-apply-with-rollback-guard",
-        "version": version,
-        "rollbackPointRequired": True,
-        "autoRollbackOnFailedHealthCheck": True,
-    }
+    decisions = (
+        (rtype == "feature", {"action": "await-admin-approval", "version": version, "rollbackPointRequired": True, "reason": "feature releases require explicit administrator approval"}),
+        (auto_security_updates_enabled is not True, {"action": "notify-opted-out", "version": version, "rollbackPointRequired": True, "reason": "administrator opted out of automatic security updates (recorded in evidence pack)"}),
+        (_is_postponed(postponed_until, now_iso), {"action": "postponed", "version": version, "postponedUntil": postponed_until, "rollbackPointRequired": True}),
+        (in_maintenance_window is not True, {"action": "defer-to-maintenance-window", "version": version, "rollbackPointRequired": True}),
+    )
+    return next(
+        (payload for matched, payload in decisions if matched),
+        {"action": "auto-apply-with-rollback-guard", "version": version, "rollbackPointRequired": True, "autoRollbackOnFailedHealthCheck": True},
+    )

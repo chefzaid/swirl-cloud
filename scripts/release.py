@@ -287,13 +287,12 @@ def vex(items, text, timestamp):
     day = timestamp[:10]
     images = [i for i in items["images"] if not i["name"].endswith(CHART_DEFAULT_IMAGE)]
     statements, stale = [], []
-    for entry in (yaml.safe_load(text) or {}).get("exceptions") or []:
-        if entry["expires"] < day:
-            continue
+    for entry in (e for e in ((yaml.safe_load(text) or {}).get("exceptions") or []) if e["expires"] >= day):
         products = (chart_image_product(entry, items["charts"]) if entry.get("chart") else
                     [{"@id": purl(i)} for i in images if i["name"] == entry["image"] or i["name"].endswith("/" + entry["image"])])
         if not products:
-            stale.append(f"{entry['image']} {entry['vulnerability']}" + (f" (chart {entry['chart']})" if entry.get("chart") else ""))
+            chart_note = ("", f" (chart {entry.get('chart')})")[bool(entry.get("chart"))]
+            stale.append(f"{entry['image']} {entry['vulnerability']}{chart_note}")
             continue
         statement = {"vulnerability": {"name": entry["vulnerability"]}, "products": products, "status": entry["status"],
                      "timestamp": f"{entry['triaged']}T00:00:00Z"}
@@ -481,7 +480,7 @@ def bundle(ref, output_dir, sign_key):
     write_file(target / "THIRD_PARTY_NOTICES", third_party)
     write_file(target / "vex.openvex.json", vex_document)
     write_file(target / "sbom.cdx.json", json.dumps(sbom(items, timestamp), indent=2))
-    write_file(target / "images.txt", "".join(f"{i['name']}{':' + i['version'] if i['version'] else ''}@{i['digest']}\n"
+    write_file(target / "images.txt", "".join(f"{i['name']}{('', ':' + i['version'])[bool(i['version'])]}@{i['digest']}\n"
                                                  for i in items["images"]))
     notes = [f"# Swirl Cloud {version}", "", f"Commit `{commit}`, {timestamp}.", "",
              f"## Changes since {previous or 'the first commit'}", ""] + [f"- {s}" for s in changelog(previous, commit)]
@@ -513,9 +512,7 @@ def bundle(ref, output_dir, sign_key):
 def _parse_sha256sums(sums_path):
     listed = {}
     problems = []
-    for raw_line in sums_path.read_text(encoding="utf-8").splitlines():
-        if not raw_line.strip():
-            continue
+    for raw_line in (ln for ln in sums_path.read_text(encoding="utf-8").splitlines() if ln.strip()):
         if "  " not in raw_line:
             problems.append(f"malformed SHA256SUMS line: {raw_line!r}")
             continue

@@ -67,7 +67,7 @@ def validate_observability(value, *, setting=False):
     from repository_onboarding import OnboardingError
     if value is None:
         return {}
-    keys = set(OBSERVABILITY) | ({"traceSampleRate"} if setting else set())
+    keys = set(OBSERVABILITY) | (set(), {"traceSampleRate"})[bool(setting)]
     if not isinstance(value, dict) or set(value) - keys:
         raise OnboardingError('"observability" takes ' + ", ".join(f'"{key}"' for key in sorted(keys)))
     for key in OBSERVABILITY:
@@ -101,6 +101,25 @@ def check_alerts_path(alerts):
         raise OnboardingError('"alerts" names a YAML file under infra/, such as infra/alerts.yaml')
 
 
+def _load_application_alert_rules(application, root, path, namespaces, default_alerts_runbook_url):
+    from application_alerts import AlertRulesError, validate
+    from default_app_alerts import render_default_application_alerts
+    from repository_onboarding import OnboardingError, local_path
+    if not path:
+        try:
+            return render_default_application_alerts(
+                app_name=application,
+                namespaces=sorted(namespaces),
+                runbook_base_url=default_alerts_runbook_url,
+            )
+        except (AlertRulesError, ValueError) as error:
+            raise OnboardingError(f"default alerts: {error}") from None
+    try:
+        return validate(local_path(root, path).read_text(), application, namespaces)
+    except (AlertRulesError, OSError) as error:
+        raise OnboardingError(f"{path}: {error}") from None
+
+
 def publish_application_alerts(
     kubectl,
     application,
@@ -116,29 +135,14 @@ def publish_application_alerts(
     without a rules file, uses default_app_alerts when default_alerts_runbook_url
     is supplied, else deletes the ConfigMap. namespaces are the application's own
     namespaces on the shared cluster, the only ones its rules may read."""
-    from application_alerts import AlertRulesError, validate
-    from default_app_alerts import render_default_application_alerts
-    from repository_onboarding import OnboardingError, local_path
+    from repository_onboarding import OnboardingError
     name = "application-alerts-" + application
     source_label = path or "default-alerts"
-    if not path:
-        if not default_alerts_runbook_url:
-            if not dry_run:
-                kubectl("delete", "configmap", name, "-n", "infra", "--ignore-not-found")
-            return None
-        try:
-            rules = render_default_application_alerts(
-                app_name=application,
-                namespaces=sorted(namespaces),
-                runbook_base_url=default_alerts_runbook_url,
-            )
-        except (AlertRulesError, ValueError) as error:
-            raise OnboardingError(f"default alerts: {error}") from None
-    else:
-        try:
-            rules = validate(local_path(root, path).read_text(), application, namespaces)
-        except (AlertRulesError, OSError) as error:
-            raise OnboardingError(f"{path}: {error}") from None
+    if not path and not default_alerts_runbook_url:
+        if not dry_run:
+            kubectl("delete", "configmap", name, "-n", "infra", "--ignore-not-found")
+        return None
+    rules = _load_application_alert_rules(application, root, path, namespaces, default_alerts_runbook_url)
     # A rule Prometheus cannot load would stop it at its next start: check with
     # the promtool of the running server first.
     check = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/prometheus", "-c", "prometheus",
@@ -219,16 +223,14 @@ class EnvironmentServices(Services):
         new_host = application_hostname(self.target, subdomain)
         client_id = self.context["APPLICATION_NAME"] + "-" + self.target["environment"] + "-web"
         desired["clientId"] = client_id
-        for field in ("rootUrl", "baseUrl", "webOrigins", "redirectUris"):
-            if field in desired:
-                value = desired[field]
-                desired[field] = value.replace(old_host, new_host) if isinstance(value, str) else [item.replace(old_host, new_host) for item in value]
+        for field in (f for f in ("rootUrl", "baseUrl", "webOrigins", "redirectUris") if f in desired):
+            value = desired[field]
+            desired[field] = value.replace(old_host, new_host) if isinstance(value, str) else [item.replace(old_host, new_host) for item in value]
         logout = desired["attributes"].get("post.logout.redirect.uris")
         if logout:
             desired["attributes"]["post.logout.redirect.uris"] = logout.replace(old_host, new_host)
-        for mapper in desired.get("protocolMappers", []):
-            if mapper["protocolMapper"] == "oidc-audience-mapper":
-                mapper["config"]["included.client.audience"] = client_id
+        for mapper in (m for m in desired.get("protocolMappers", []) if m["protocolMapper"] == "oidc-audience-mapper"):
+            mapper["config"]["included.client.audience"] = client_id
         return realm, desired
 
 

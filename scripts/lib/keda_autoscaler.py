@@ -42,8 +42,8 @@ def _build_kafka_trigger(kafka_trigger: dict) -> dict:
     raw_act_lag = kafka_trigger.get("activation_lag_threshold", 1)
     if isinstance(raw_lag, bool) or isinstance(raw_act_lag, bool):
         raise KedaAutoscalerError("Kafka lag thresholds must be integers, not booleans")
-    lag = int(raw_lag if raw_lag is not None else 100)
-    act_lag = int(raw_act_lag if raw_act_lag is not None else 1)
+    lag = int((100, raw_lag)[raw_lag is not None])
+    act_lag = int((1, raw_act_lag)[raw_act_lag is not None])
     bootstrap = str(kafka_trigger.get("bootstrap_servers") or "kafka.infra.svc.cluster.local:9094").strip()
     auth_ref = str(kafka_trigger.get("auth_ref") or "").strip()
     if not BOOTSTRAP_RE.fullmatch(bootstrap):
@@ -82,7 +82,7 @@ def _build_http_rps_trigger(http_rps_trigger: dict, *, app_name: str, namespace:
     if isinstance(raw_rps, bool):
         raise KedaAutoscalerError("http_rps_trigger.target_rps must be a finite number > 0")
     try:
-        rps = float(raw_rps if raw_rps is not None else 20)
+        rps = float((20, raw_rps)[raw_rps is not None])
     except (TypeError, ValueError):
         raise KedaAutoscalerError("http_rps_trigger.target_rps must be a finite number > 0") from None
     if not math.isfinite(rps) or rps <= 0:
@@ -137,6 +137,19 @@ def _build_office_hours_cron_trigger(office_hours_cron: dict, *, min_r: int, max
     }
 
 
+def _validate_replica_bounds(env_n: str, min_replicas: int, max_replicas: int, cooldown_period: int, allow_prod_scale_to_zero: bool) -> tuple[int, int]:
+    if isinstance(min_replicas, bool) or isinstance(max_replicas, bool) or isinstance(cooldown_period, bool):
+        raise KedaAutoscalerError("min_replicas, max_replicas, and cooldown_period must be integers, not booleans")
+    min_r, max_r = int(min_replicas), int(max_replicas)
+    if min_r < 0 or max_r < 1 or max_r > MAX_REPLICAS_CEILING or max_r < min_r:
+        raise KedaAutoscalerError(f"Replica bounds invalid (min={min_r}, max={max_r}, ceiling={MAX_REPLICAS_CEILING})")
+    if env_n == "prod" and min_r == 0 and allow_prod_scale_to_zero is not True:
+        raise KedaAutoscalerError("Refusing scale-to-zero (min_replicas=0) in prod without allow_prod_scale_to_zero=True")
+    if int(cooldown_period) < 30 or int(cooldown_period) > 3600:
+        raise KedaAutoscalerError("cooldown_period must be between 30 and 3600 seconds")
+    return min_r, max_r
+
+
 def _validate_scaled_object_bounds(
     app_name: str, namespace: str, env: str, min_replicas: int, max_replicas: int, cooldown_period: int, allow_prod_scale_to_zero: bool
 ) -> tuple[str, int, int]:
@@ -147,15 +160,7 @@ def _validate_scaled_object_bounds(
     env_n = str(env or "").strip().lower()
     if env_n not in ("dev", "int", "uat", "staging", "prod"):
         raise KedaAutoscalerError(f"Invalid env {env!r}")
-    if isinstance(min_replicas, bool) or isinstance(max_replicas, bool) or isinstance(cooldown_period, bool):
-        raise KedaAutoscalerError("min_replicas, max_replicas, and cooldown_period must be integers, not booleans")
-    min_r, max_r = int(min_replicas), int(max_replicas)
-    if min_r < 0 or max_r < 1 or max_r > MAX_REPLICAS_CEILING or max_r < min_r:
-        raise KedaAutoscalerError(f"Replica bounds invalid (min={min_r}, max={max_r}, ceiling={MAX_REPLICAS_CEILING})")
-    if env_n == "prod" and min_r == 0 and allow_prod_scale_to_zero is not True:
-        raise KedaAutoscalerError("Refusing scale-to-zero (min_replicas=0) in prod without allow_prod_scale_to_zero=True")
-    if int(cooldown_period) < 30 or int(cooldown_period) > 3600:
-        raise KedaAutoscalerError("cooldown_period must be between 30 and 3600 seconds")
+    min_r, max_r = _validate_replica_bounds(env_n, min_replicas, max_replicas, cooldown_period, allow_prod_scale_to_zero)
     return env_n, min_r, max_r
 
 

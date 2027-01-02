@@ -55,6 +55,12 @@ class HTTP:
         headers["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
         return (urlencode(data) if form else json.dumps(data)).encode()
 
+    @staticmethod
+    def _decode_response(content, raw):
+        if raw:
+            return content
+        return json.loads(content) if content else None
+
     def request(self, method, path, data=None, *, missing=False, form=False, raw=False):
         headers = dict(self.headers)
         body = self._encode_body(data, form, headers)
@@ -64,9 +70,7 @@ class HTTP:
                 content = response.read(4 * 1024 * 1024 + 1)
                 if len(content) > 4 * 1024 * 1024:
                     raise ServiceError("Service response exceeded the onboarding size limit")
-                if raw:
-                    return content
-                return json.loads(content) if content else None
+                return self._decode_response(content, raw)
         except HTTPError as error:
             status = error.code
             # Inspect only the known Vault CAS marker; never expose error bodies.
@@ -738,9 +742,8 @@ class Services:
                     if stored.get("gitlab_project") not in (None, self.project):
                         raise ServiceError("The registry credential path belongs to another GitLab project")
                     self._registry_valid(stored, self._tokens())
-                for item in contract.get("vault", []):
-                    if item["path"] == path:
-                        self._fields(item["fields"], stored)
+                for item in (i for i in contract.get("vault", []) if i["path"] == path):
+                    self._fields(item["fields"], stored)
 
     def provision(self, contract, checkout):
         paths, client = self._validate(contract, checkout)
@@ -756,6 +759,10 @@ class Services:
                 outcomes["identity"] = self._identity(api, client)
         return outcomes
 
+    @staticmethod
+    def _dns_write_target(base, existing):
+        return ("PUT", base + "/" + quote(existing["id"], safe="")) if existing else ("POST", base)
+
     def publish_dns(self, contract):
         dns = self._dns_read(contract)
         if dns is None:
@@ -769,10 +776,8 @@ class Services:
                        "proxied": True, "comment": self.owner}
             if existing and all(existing.get(key) == value for key, value in desired.items()):
                 continue
-            if existing:
-                self._cf_call(api, "PUT", base + "/" + quote(existing["id"], safe=""), desired)
-            else:
-                self._cf_call(api, "POST", base, desired)
+            method, url = self._dns_write_target(base, existing)
+            self._cf_call(api, method, url, desired)
             changed.append(host)
         # Acknowledged writes must also be visible through the provider API.
         for host in records:
