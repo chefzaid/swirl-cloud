@@ -195,16 +195,11 @@ function _renderOverviewLiveHero(container, me) {
 }
 
 function _renderOverviewLiveTrendsCard(container) {
-  const trendsCard = cardMb();
-  const trendsGrid = grid3(cardSub("Loading live Prometheus time-series…"));
+  const [trendsCard, trendsGrid, winBtns] = [cardMb(), grid3(cardSub("Loading live Prometheus time-series…")), pageActions()];
   state.trendWindow = state.trendWindow || "6h";
-  const winBtns = pageActions();
   async function loadTrends(win) {
-    state.trendWindow = win;
-    winBtns.textContent = "";
-    for (const wopt of ["1h", "6h", "24h", "7d"]) {
-      winBtns.appendChild(filterPill(wopt, state.trendWindow === wopt, () => loadTrends(wopt)));
-    }
+    state.trendWindow = win; winBtns.textContent = "";
+    for (const wopt of ["1h", "6h", "24h", "7d"]) winBtns.appendChild(filterPill(wopt, state.trendWindow === wopt, () => loadTrends(wopt)));
     const tr = await apiGetLive(`/v1/live/metrics/trends?window=${encodeURIComponent(win)}`, { series: [] });
     trendsGrid.textContent = "";
     if (!tr || !tr.available || !(tr.series || []).length) { trendsCard.style.display = "none"; return; }
@@ -212,9 +207,7 @@ function _renderOverviewLiveTrendsCard(container) {
     for (const s of tr.series) trendsGrid.appendChild(renderTrendChartCard(s));
   }
   trendsCard.appendChild(cardHeader("Live Cluster Telemetry Trends (Prometheus Time-Series)", "Real-time CPU, memory, Traefik ingress RPS, synthetic probe latency, network throughput, and NVMe disk utilization.", winBtns));
-  trendsCard.appendChild(trendsGrid);
-  container.appendChild(trendsCard);
-  loadTrends(state.trendWindow);
+  trendsCard.appendChild(trendsGrid); container.appendChild(trendsCard); loadTrends(state.trendWindow);
 }
 
 function _buildTopConsumerRow(r, idx, maxVal, m) {
@@ -569,24 +562,16 @@ function _buildCreateKindControls(kind) {
 }
 
 function _renderCreateImpactBox(nameIn, regSel, deltaEur) {
-  const usedEur = Number((state.quota && state.quota.used && state.quota.used.monthly_eur) || 0);
-  const ceilEur = Number((state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur) || 0);
-  const cliPre = codeBox();
-  const tofuPre = codeBox("", "margin-top:6px");
+  const [usedEur, ceilEur, cliPre, tofuPre] = [Number((state.quota && state.quota.used && state.quota.used.monthly_eur) || 0), Number((state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur) || 0), codeBox(), codeBox("", "margin-top:6px")];
   function updateCli() {
     const nm = nameIn.value.trim() || `app-${state.createKind}-01`;
     const tfId = nm.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_|_$/g, "") || "res";
     cliPre.textContent = `python3 scripts/swirl-cli.py --org ${state.org} --project ${state.project} create --kind ${state.createKind} --name ${nm} --size ${state.createSize} --region ${regSel.value || "eu-west-1"}`;
     tofuPre.textContent = `resource "swirlcloud_${state.createKind}" "${tfId}" {\n  name   = "${nm}"\n  size   = "${state.createSize}"\n  region = "${regSel.value || "eu-west-1"}"\n}`;
   }
-  nameIn.addEventListener("input", updateCli);
-  regSel.addEventListener("change", updateCli);
-  updateCli();
+  nameIn.addEventListener("input", updateCli); regSel.addEventListener("change", updateCli); updateCli();
   return el("div", { class: "impact-box" },
-    miniHeader("margin-bottom:6px",
-      cellStrong(`Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})`),
-      pageActions(btnSm(`${t("copy")} CLI`, () => copyText(cliPre.textContent)), btnSm("Copy OpenTofu", () => copyText(tofuPre.textContent, "OpenTofu HCL"))),
-    ),
+    miniHeader("margin-bottom:6px", cellStrong(`Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})`), pageActions(btnSm(`${t("copy")} CLI`, () => copyText(cliPre.textContent)), btnSm("Copy OpenTofu", () => copyText(tofuPre.textContent, "OpenTofu HCL")))),
     meter(usedEur + deltaEur, ceilEur || 1), cliPre, tofuPre,
   );
 }
@@ -739,38 +724,23 @@ function _renderProjectResourcesCard(container) {
 }
 
 function _renderResourcesSyncBar(container) {
-  const syncBar = cardStyled("margin-bottom:14px;padding:10px 14px");
-  const capsMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
-  const readyKinds = Object.entries(capsMap).filter(([, v]) => v && v.available).map(([k]) => k);
-  const totalKinds = Object.keys(capsMap).length;
-  const syncMeta = subSpan("Checking live reconciler…");
+  const [syncBar, capsMap, syncMeta] = [cardStyled("margin-bottom:14px;padding:10px 14px"), (state.driverCapabilities && state.driverCapabilities.kinds) || {}, subSpan("Checking live reconciler…")];
+  const [readyKinds, totalKinds] = [Object.entries(capsMap).filter(([, v]) => v && v.available).map(([k]) => k), Object.keys(capsMap).length];
   syncBar.appendChild(divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
-    divStyled("display:flex;align-items:center;gap:8px;flex-wrap:wrap",
-      cellPill(`Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}`, state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"),
-      cellPill(totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready"),
-      syncMeta,
-    ),
+    divStyled("display:flex;align-items:center;gap:8px;flex-wrap:wrap", cellPill(`Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}`, state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"), cellPill(totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready"), syncMeta),
     monoSpan(readyKinds.length ? readyKinds.sort().join(", ") : "", "font-size:11.5px;color:var(--muted)"),
   ));
   container.appendChild(syncBar);
   apiGet("/sync/status").then((st) => {
     const lr = (st && st.last_resources) || {};
-    syncMeta.textContent = lr.checkedAt
-      ? `Last live sync: ${formatDate(lr.checkedAt)} · ${lr.synced || 0} synced · ${lr.errors || 0} errors`
-      : `Background sync active (${st.driver || "kubectl"})`;
+    syncMeta.textContent = lr.checkedAt ? `Last live sync: ${formatDate(lr.checkedAt)} · ${lr.synced || 0} synced · ${lr.errors || 0} errors` : `Background sync active (${st.driver || "kubectl"})`;
   }).catch(() => { syncMeta.textContent = "On-demand sync available"; });
 }
 
 function renderResources(container) {
   container.appendChild(pageHeader(t("navResources"), t("resourcesDesc"), "resources", [
     btnSm("Sync Live State", async () => {
-      try {
-        const s = await apiRequest("POST", "/sync/run", {});
-        const r = s.resources || {};
-        toast(`Synced ${r.synced || 0} live resource(s) via ${s.driver || "driver"} (${r.errors || 0} errors)`, "ok");
-        await refreshCoreData();
-        renderView();
-      } catch (e) { toast(String(e.message || e), "err"); }
+      try { const s = await apiRequest("POST", "/sync/run", {}); const r = s.resources || {}; toast(`Synced ${r.synced || 0} live resource(s) via ${s.driver || "driver"} (${r.errors || 0} errors)`, "ok"); await refreshCoreData(); renderView(); } catch (e) { toast(String(e.message || e), "err"); }
     }),
     btnSm(t("exportJson"), () => downloadBlob(`${state.org}-${state.project}-resources.json`, JSON.stringify(state.resources, null, 2), "application/json")),
     btnSm(t("exportCsv"), () => downloadCsv(`${state.org}-${state.project}-resources.csv`, ["id", "kind", "name", "size", "region", "state", "monthly_eur"], state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur]))),
@@ -778,29 +748,19 @@ function renderResources(container) {
   ]));
   _renderResourcesSyncBar(container);
   if (state.createOpen) renderCreatePanel(container);
-  const liveResSlot = divBox();
-  container.appendChild(liveResSlot);
-  _renderLiveWorkloadsCard(liveResSlot);
-  _renderProjectResourcesCard(container);
+  const liveResSlot = divBox(); container.appendChild(liveResSlot); _renderLiveWorkloadsCard(liveResSlot); _renderProjectResourcesCard(container);
 }
 
 function _buildDirectoryOrgCard(org) {
   return cardBox(
-    el("div", { class: "card-header" }, divBox(
-      el("h3", { class: "card-title" }, spanText(`Organization: ${org.org_id}`), org.suspended ? statusPill("suspended") : statusPill("active")),
-      cardSub(`${org.active_resources} active resources · ${formatEur(org.monthly_eur)}`),
-    )),
+    el("div", { class: "card-header" }, divBox(el("h3", { class: "card-title" }, spanText(`Organization: ${org.org_id}`), org.suspended ? statusPill("suspended") : statusPill("active")), cardSub(`${org.active_resources} active resources · ${formatEur(org.monthly_eur)}`))),
     buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"], org.projects.map((p) => {
       const isActive = state.org === p.org_id && state.project === p.project_id;
       return [
         divBox(cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
         cellPill(p.environment || "dev"), p.default_region || "eu-west-1", p.active_resources, p.deleted_resources, formatEur(p.monthly_eur),
         btnSm(isActive ? "Active" : "Switch", async () => {
-          try {
-            state.org = p.org_id; state.project = p.project_id;
-            safeStorageSet("swirl_console_org", state.org); safeStorageSet("swirl_console_project", state.project);
-            await refreshCoreData(); navigate("overview");
-          } catch (e) { toast(e.message, "err"); }
+          try { state.org = p.org_id; state.project = p.project_id; safeStorageSet("swirl_console_org", state.org); safeStorageSet("swirl_console_project", state.project); await refreshCoreData(); navigate("overview"); } catch (e) { toast(e.message, "err"); }
         }, `btn btn-sm${isActive ? " btn-ok" : " btn-primary"}`),
       ];
     })),
@@ -836,23 +796,15 @@ function _renderSnapshotsDrScorecard(slot, drRes) {
 }
 
 function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
-  const bvs = (drRes && drRes.volumes && drRes.volumes.length) ? drRes.volumes : (liveBk.backupVolumes || []);
-  const snaps = liveBk.snapshots || [];
-  const pvcs = liveBk.pvcs || [];
+  const [bvs, snaps, pvcs] = [(drRes && drRes.volumes && drRes.volumes.length) ? drRes.volumes : (liveBk.backupVolumes || []), liveBk.snapshots || [], liveBk.pvcs || []];
   slot.appendChild(cardMb(cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length}) & CSI VolumeSnapshots (${snaps.length})`, `${pvcs.length} live Longhorn PVCs attached. Take live CSI snapshots or launch sandboxed volume restores directly in Live Cluster Ops.`, pageActions(
     btnSm("Export CSV", () => downloadCsv("swirl-live-backups.csv", ["Volume", "LastBackup", "LastBackupAt", "AgeHours", "Fresh", "DataStoredBytes"], bvs.map((b) => [b.name, b.lastBackupName, b.lastBackupAt, b.ageHours ?? "", b.fresh ? "yes" : "no", b.dataStoredBytes ?? b.dataStored ?? ""]))),
     btnSm("Manage Backups & Restores", () => { state.liveTab = "backups"; navigate("live-cluster"); }, "btn btn-sm btn-primary"),
   )), bvs.length ? buildTable(["Longhorn Volume / PVC", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
     const sz = b.dataStoredBytes ?? b.sizeBytes ?? b.dataStored ?? 0;
     return [
-      divBox(cellMono(b.pvcRef || b.name, true),
-        b.pvcRef ? el("div", { class: "mono card-sub", text: b.name }) : null,
-      ),
-      cellMono(b.lastBackupName || "—"),
-      divStyled("display:flex;gap:6px;align-items:center;flex-wrap:wrap",
-        spanText(formatDate(b.lastBackupAt)),
-        b.ageHours != null ? cellPill(`${b.ageHours}h ago`, b.fresh ? "ok" : "warn") : null,
-      ),
+      divBox(cellMono(b.pvcRef || b.name, true), b.pvcRef ? el("div", { class: "mono card-sub", text: b.name }) : null), cellMono(b.lastBackupName || "—"),
+      divStyled("display:flex;gap:6px;align-items:center;flex-wrap:wrap", spanText(formatDate(b.lastBackupAt)), b.ageHours != null ? cellPill(`${b.ageHours}h ago`, b.fresh ? "ok" : "warn") : null),
       sz ? `${(Number(sz) / (1024 * 1024)).toFixed(1)} MiB` : "—",
     ];
   })) : cardSub("No off-site Longhorn backup volumes reported yet.")));
@@ -999,23 +951,13 @@ function _exportClusterGovernanceCsv(pcs, pdbs, scs) {
 
 function _renderClusterGovernanceCard(slot, liveGov) {
   if (!(liveGov && liveGov.available)) return;
-  const [pcs, pdbs, lrs, scs] = [liveGov.priorityClasses || [], liveGov.podDisruptionBudgets || [], liveGov.limitRanges || [], liveGov.storageClasses || []];
+  const [pcs, pdbs, lrs, scs, gs] = [liveGov.priorityClasses || [], liveGov.podDisruptionBudgets || [], liveGov.limitRanges || [], liveGov.storageClasses || [], liveGov.summary || {}];
   if (!pcs.length && !pdbs.length && !scs.length) return;
-  const gs = liveGov.summary || {};
   slot.appendChild(cardMb(
-    cardHeader("Live Cluster Scheduling Governance, Disruption Guards & Storage Classes",
-      `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`,
-      btnSm("Export Governance CSV", () => _exportClusterGovernanceCsv(pcs, pdbs, scs))),
+    cardHeader("Live Cluster Scheduling Governance, Disruption Guards & Storage Classes", `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`, btnSm("Export Governance CSV", () => _exportClusterGovernanceCsv(pcs, pdbs, scs))),
     pcs.length ? divStyled("margin-bottom:12px", subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods))]))) : null,
-    pdbs.length ? divStyled("margin-bottom:12px", subHeading(`PodDisruptionBudgets (${pdbs.length})`), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
-      cellPillMono(p.namespace), cellMono(p.name, true), cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
-      `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
-    ]))) : null,
-    scs.length ? divStyled("margin-bottom:10px", subHeading(`StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})`), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
-      divStyled("display:flex;gap:6px;align-items:center", cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
-      cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
-      cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"), cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
-    ]))) : null,
+    pdbs.length ? divStyled("margin-bottom:12px", subHeading(`PodDisruptionBudgets (${pdbs.length})`), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [cellPillMono(p.namespace), cellMono(p.name, true), cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`), `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info")]))) : null,
+    scs.length ? divStyled("margin-bottom:10px", subHeading(`StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})`), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [divStyled("display:flex;gap:6px;align-items:center", cellMono(s.name, true), s.isDefault ? cellPill("default") : null), cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`, cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"), cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted")]))) : null,
     _buildClusterLimitRangesStrip(lrs),
   ));
 }
@@ -1131,15 +1073,10 @@ function _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn) {
 }
 
 function _buildRateCardTransferControls(card, canEdit, submit) {
-  const exportBtn = btnSm("Export JSON", () => downloadFile("swirl-rate-card.json", JSON.stringify({
-    currency: card.currency,
-    metering: Object.fromEntries(card.metering.map((m) => [m.key, m.value])),
-    prices: card.sizes.filter((s) => s.overridden).map((s) => ({ category: s.category, name: s.name, monthlyEur: s.monthlyEur })),
-  }, null, 2) + "\n", "application/json"));
+  const exportBtn = btnSm("Export JSON", () => downloadFile("swirl-rate-card.json", JSON.stringify({ currency: card.currency, metering: Object.fromEntries(card.metering.map((m) => [m.key, m.value])), prices: card.sizes.filter((s) => s.overridden).map((s) => ({ category: s.category, name: s.name, monthlyEur: s.monthlyEur })) }, null, 2) + "\n", "application/json"));
   const fileIn = el("input", { type: "file", accept: "application/json,.json", style: "display:none" });
   fileIn.addEventListener("change", async () => {
-    const f = fileIn.files && fileIn.files[0];
-    if (!f) return;
+    const f = fileIn.files && fileIn.files[0]; if (!f) return;
     try {
       const parsed = JSON.parse(await f.text());
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
@@ -1149,8 +1086,7 @@ function _buildRateCardTransferControls(card, canEdit, submit) {
     } catch (e) { toast(`Import failed: ${e.message}`, "err"); }
     fileIn.value = "";
   });
-  const importBtn = el("button", { class: "btn btn-sm", type: "button", text: "Import JSON", disabled: !canEdit, onclick: () => fileIn.click() });
-  return { exportBtn, importBtn, fileIn };
+  return { exportBtn, importBtn: el("button", { class: "btn btn-sm", type: "button", text: "Import JSON", disabled: !canEdit, onclick: () => fileIn.click() }), fileIn };
 }
 
 function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
@@ -1212,14 +1148,11 @@ async function _submitRateCardUpdate(body, label) {
 }
 
 async function renderRateCard(container) {
-  const [canEdit, slot] = [["owner", "admin"].includes(state.me && state.me.role), divText(t("loading"))];
-  container.appendChild(slot);
+  const [canEdit, slot] = [["owner", "admin"].includes(state.me && state.me.role), divText(t("loading"))]; container.appendChild(slot);
   let card;
-  try { card = await apiGet("/pricing/rate-card"); }
-  catch (e) { slot.textContent = ""; slot.appendChild(callout(`Rate card unavailable: ${e.message}`, "err")); return; }
+  try { card = await apiGet("/pricing/rate-card"); } catch (e) { slot.textContent = ""; slot.appendChild(callout(`Rate card unavailable: ${e.message}`, "err")); return; }
   slot.textContent = "";
-  const [priceInputs, meterInputs, status] = [new Map(), new Map(), cardSub("", "margin-top:8px")];
-  const currencyIn = el("input", { type: "text", value: card.currency, maxlength: "3", style: "width:90px;text-transform:uppercase", disabled: !canEdit, "aria-label": "Currency code" });
+  const [priceInputs, meterInputs, status, currencyIn] = [new Map(), new Map(), cardSub("", "margin-top:8px"), el("input", { type: "text", value: card.currency, maxlength: "3", style: "width:90px;text-transform:uppercase", disabled: !canEdit, "aria-label": "Currency code" })];
   const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
   const { saveBtn, resetBtn } = _buildRateCardMutationButtons(card, canEdit, changedPayload, _submitRateCardUpdate);
   const updateStatus = () => {
@@ -1230,8 +1163,7 @@ async function renderRateCard(container) {
   };
   const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, _submitRateCardUpdate);
   container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), checkRowBox("margin-bottom:12px", el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn, subSpan("Labels every price; amounts are not converted.")), subHeading("Live metering unit rates", "margin:6px 0"), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
-  currencyIn.addEventListener("input", updateStatus);
-  container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus)); updateStatus();
+  currencyIn.addEventListener("input", updateStatus); container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus)); updateStatus();
 }
 
 function _renderFinopsEfficiencyCard(effSlot) {
@@ -1542,8 +1474,7 @@ function _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn) {
 }
 
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
-  const [liveOhSlot, ohNsSel] = [divStyled("margin-top:14px"), selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"))];
-  const [ohDepIn, ohRepIn, ohLiveErr, ohLiveTableSlot] = [textInput("e.g. storefront-web"), numInput("1", { min: "1", max: "10" }), divBox(), divBox()];
+  const [liveOhSlot, ohNsSel, ohDepIn, ohRepIn, ohLiveErr, ohLiveTableSlot] = [divStyled("margin-top:14px"), selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)")), textInput("e.g. storefront-web"), numInput("1", { min: "1", max: "10" }), divBox(), divBox()];
   async function loadLiveOfficeHours() {
     ohLiveTableSlot.textContent = "";
     try {
@@ -1560,8 +1491,7 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
       toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok"); await loadLiveOfficeHours();
     } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary"))), ohLiveTableSlot));
-  loadLiveOfficeHours();
-  return liveOhSlot;
+  loadLiveOfficeHours(); return liveOhSlot;
 }
 
 function _renderFinopsOfficeHoursResult(ohOut, res) {

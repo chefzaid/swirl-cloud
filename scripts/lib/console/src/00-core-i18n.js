@@ -552,23 +552,14 @@ function _appendTrendChartSeries(svg, pts, w, h, padX, padY, color, isLight) {
 function renderTrendChartCard(s) {
   const pts = Array.isArray(s.points) ? s.points : [];
   const [color, w, h, padX, padY, isLight] = [s.color || "#6a33a6", 320, 86, 6, 10, state.theme === "light"];
-  const gridColor = isLight ? "#e5e0f0" : "#2d293a";
-  const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:86px;display:block", role: "img", "aria-label": `${s.label} trend` });
-  for (const frac of [0.25, 0.5, 0.75]) {
-    const gy = padY + (h - padY * 2) * frac;
-    svg.appendChild(svgEl("line", { x1: padX, y1: gy, x2: w - padX, y2: gy, stroke: gridColor, "stroke-width": 1, "stroke-dasharray": "3 3" }));
-  }
+  const [gridColor, svg] = [isLight ? "#e5e0f0" : "#2d293a", svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:86px;display:block", role: "img", "aria-label": `${s.label} trend` })];
+  for (const frac of [0.25, 0.5, 0.75]) svg.appendChild(svgEl("line", { x1: padX, y1: padY + (h - padY * 2) * frac, x2: w - padX, y2: padY + (h - padY * 2) * frac, stroke: gridColor, "stroke-width": 1, "stroke-dasharray": "3 3" }));
   _appendTrendChartSeries(svg, pts, w, h, padX, padY, color, isLight);
   const fmt = (v) => (v === null || v === undefined ? "—" : `${v} ${s.unit || ""}`.trim());
   return el("div", { class: "card", style: "padding:12px 14px;margin-bottom:0" },
-    el("div", { style: "display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px" },
-      el("span", { style: "font-size:12px;font-weight:600;color:var(--muted)", text: s.label }),
-      el("strong", { class: "mono", style: `font-size:15px;color:${color}`, text: fmt(s.current) }),
-    ),
+    el("div", { style: "display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px" }, el("span", { style: "font-size:12px;font-weight:600;color:var(--muted)", text: s.label }), el("strong", { class: "mono", style: `font-size:15px;color:${color}`, text: fmt(s.current) })),
     svg,
-    el("div", { class: "mono", style: "display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px" },
-      el("span", { text: `Min ${fmt(s.min)}` }), el("span", { text: `Avg ${fmt(s.avg)}` }), el("span", { text: `Max ${fmt(s.max)}` }),
-    ),
+    el("div", { class: "mono", style: "display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px" }, el("span", { text: `Min ${fmt(s.min)}` }), el("span", { text: `Avg ${fmt(s.avg)}` }), el("span", { text: `Max ${fmt(s.max)}` })),
   );
 }
 

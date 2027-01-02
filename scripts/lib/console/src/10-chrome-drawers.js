@@ -889,25 +889,16 @@ function _loadCachedLiveSearchCommands(goLiveTab) {
 
 function openCommandPalette() {
   const goLiveTab = (tabId) => { state.liveTab = tabId; navigate("live-cluster"); };
-  const commands = _buildCommandPaletteEntries(goLiveTab);
-  const input = el("input", { type: "text", placeholder: (state.me && state.me.live_k8s) ? "Search views, docs, live pods, deployments, Argo CD apps…" : t("cmdPlaceholder"), autofocus: true });
-  const listEl = el("div", { class: "cmd-list" });
+  const [commands, input, listEl] = [_buildCommandPaletteEntries(goLiveTab), el("input", { type: "text", placeholder: (state.me && state.me.live_k8s) ? "Search views, docs, live pods, deployments, Argo CD apps…" : t("cmdPlaceholder"), autofocus: true }), el("div", { class: "cmd-list" })];
   let liveCommands = [];
   function paint(q) {
     listEl.textContent = "";
     const term = q.trim().toLowerCase();
-    const pool = term ? [...commands, ...liveCommands] : commands;
-    pool.filter((c) => !term || c.label.toLowerCase().includes(term) || c.key.toLowerCase().includes(term)).slice(0, 40).forEach((c) => {
-      listEl.appendChild(el("button", { class: "cmd-item", type: "button", onclick: () => { closeModal(); c.run(); } }, spanText(c.label), el("kbd", { text: c.key })));
-    });
+    (term ? [...commands, ...liveCommands] : commands).filter((c) => !term || c.label.toLowerCase().includes(term) || c.key.toLowerCase().includes(term)).slice(0, 40).forEach((c) => listEl.appendChild(el("button", { class: "cmd-item", type: "button", onclick: () => { closeModal(); c.run(); } }, spanText(c.label), el("kbd", { text: c.key }))));
   }
-  input.addEventListener("input", () => paint(input.value));
-  paint("");
-  openModal("Command Palette (Ctrl/Cmd + K)", divBox(input, listEl), []);
-  setTimeout(() => input.focus(), 20);
-  if (state.me && state.me.live_k8s) {
-    _loadCachedLiveSearchCommands(goLiveTab).then((items) => { liveCommands = items; if (input.value.trim()) paint(input.value); });
-  }
+  input.addEventListener("input", () => paint(input.value)); paint("");
+  openModal("Command Palette (Ctrl/Cmd + K)", divBox(input, listEl), []); setTimeout(() => input.focus(), 20);
+  if (state.me && state.me.live_k8s) _loadCachedLiveSearchCommands(goLiveTab).then((items) => { liveCommands = items; if (input.value.trim()) paint(input.value); });
 }
 
 /* ---------- Sidebar, Topbar & Scope Controls ---------- */
@@ -916,21 +907,11 @@ function _sidebarNavGroups() {
   const item = (id, icon, key, extra) => Object.assign({ id, icon, label: t(key) }, extra || {});
   const grp = (key, items) => ({ label: t(key), items });
   return [
-    grp("grpPlatform", [
-      item("overview", "OV", "navOverview"), item("live-cluster", "K8", "navLiveCluster", { badge: (state.me && state.me.live_k8s) ? "LIVE" : null }),
-      item("live-iam", "ID", "navLiveIam", { badge: (state.me && state.me.live_keycloak) ? "LIVE" : null }),
-      item("directory", "PR", "navDirectory", { badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null }),
-    ]),
-    grp("grpInfra", [
-      item("resources", "RS", "navResources", { badge: state.resources.length || null }), item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"),
-      item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
-    ]),
+    grp("grpPlatform", [item("overview", "OV", "navOverview"), item("live-cluster", "K8", "navLiveCluster", { badge: (state.me && state.me.live_k8s) ? "LIVE" : null }), item("live-iam", "ID", "navLiveIam", { badge: (state.me && state.me.live_keycloak) ? "LIVE" : null }), item("directory", "PR", "navDirectory", { badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null })]),
+    grp("grpInfra", [item("resources", "RS", "navResources", { badge: state.resources.length || null }), item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"), item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal")]),
     grp("grpApps", [item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"), item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub")]),
     grp("grpFinops", [item("finops", "EU", "navFinops"), item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }), item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys")]),
-    grp("grpSecurity", [
-      item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"), item("audit", "AU", "navAudit"),
-      item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"), item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }), item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
-    ]),
+    grp("grpSecurity", [item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"), item("audit", "AU", "navAudit"), item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"), item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }), item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null })]),
   ];
 }
 
@@ -956,26 +937,13 @@ function renderSidebar() {
 }
 
 function renderScopeSelectors() {
-  const orgSel = document.getElementById("org-select");
-  const projSel = document.getElementById("project-select");
-  orgSel.textContent = "";
-  projSel.textContent = "";
-
-  const orgMap = new Map();
+  const [orgSel, projSel, orgMap] = [document.getElementById("org-select"), document.getElementById("project-select"), new Map()];
+  orgSel.textContent = ""; projSel.textContent = "";
   state.directory.forEach((o) => orgMap.set(o.org_id, o.projects.map((p) => p.project_id)));
   if (!orgMap.has(state.org)) orgMap.set(state.org, [state.project]);
   if (!orgMap.get(state.org).includes(state.project)) orgMap.get(state.org).push(state.project);
-
-  Array.from(orgMap.keys()).sort().forEach((o) => {
-    const opt = optEl(o, o);
-    if (o === state.org) opt.selected = true;
-    orgSel.appendChild(opt);
-  });
-  (orgMap.get(state.org) || [state.project]).slice().sort().forEach((p) => {
-    const opt = optEl(p, p);
-    if (p === state.project) opt.selected = true;
-    projSel.appendChild(opt);
-  });
+  Array.from(orgMap.keys()).sort().forEach((o) => { const opt = optEl(o, o); if (o === state.org) opt.selected = true; orgSel.appendChild(opt); });
+  (orgMap.get(state.org) || [state.project]).slice().sort().forEach((p) => { const opt = optEl(p, p); if (p === state.project) opt.selected = true; projSel.appendChild(opt); });
 }
 
 function _paintTopbarRttStatus(rttBtn, lat) {
@@ -1054,20 +1022,11 @@ function renderTopbarMeta() {
   document.getElementById("cmd-trigger-label").textContent = t("cmdTrigger");
   document.getElementById("btn-new-proj").textContent = t("newProject");
   document.getElementById("theme-toggle").textContent = state.theme === "dark" ? "Light" : "Dark";
-
-  const driver = (state.me && state.me.driver) || "memory";
-  const liveK8s = Boolean(state.me && state.me.live_k8s);
-  const pill = document.getElementById("mode-pill");
-  pill.textContent = "";
-  pill.className = `mode-pill ${(driver === "kubectl" || liveK8s) ? "live" : "sandbox"}`;
+  const [driver, liveK8s, pill, badge] = [(state.me && state.me.driver) || "memory", Boolean(state.me && state.me.live_k8s), document.getElementById("mode-pill"), document.getElementById("session-badge")];
+  pill.textContent = ""; pill.className = `mode-pill ${(driver === "kubectl" || liveK8s) ? "live" : "sandbox"}`;
   pill.appendChild(el("span", { class: "mode-dot" }));
-  pill.appendChild(document.createTextNode(
-    driver === "kubectl" ? "LIVE · kubectl" : (liveK8s ? "LIVE K3S · IaaS Sandbox" : "SANDBOX · memory")
-  ));
-
-  const badge = document.getElementById("session-badge");
+  pill.appendChild(document.createTextNode(driver === "kubectl" ? "LIVE · kubectl" : (liveK8s ? "LIVE K3S · IaaS Sandbox" : "SANDBOX · memory")));
   badge.textContent = state.me ? `${state.me.actor} (${state.me.role})` : "Guest / API key";
-
   if (liveK8s) _mountTopbarPulsePills(pill, badge);
   _renderTopbarModeBanner(driver, liveK8s);
 }
@@ -1278,24 +1237,13 @@ function _buildConnStringBox(res) {
 function _renderResourceDrawerOverview(body, res) {
   body.textContent = "";
   const errSlot = divBox();
-  body.appendChild(errSlot);
-  body.appendChild(_buildResourceDrawerActions(res, errSlot));
-  body.appendChild(kpiGrid(
-    kpiCard("Fixed Price", formatEur(res.monthly_eur)),
-    kpiCard("Desired / Actual", `${res.desired_state} / ${res.actual_state}`, "", null, "font-size:16px"),
-  ));
+  body.appendChild(errSlot); body.appendChild(_buildResourceDrawerActions(res, errSlot));
+  body.appendChild(kpiGrid(kpiCard("Fixed Price", formatEur(res.monthly_eur)), kpiCard("Desired / Actual", `${res.desired_state} / ${res.actual_state}`, "", null, "font-size:16px")));
   if (res.endpoints && Object.keys(res.endpoints).length) {
-    body.appendChild(cardMb(
-      miniHeader("", cellStrong("Live Synced Endpoints"), cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok")),
-      buildTable(["Endpoint Field", "Live Value"], Object.entries(res.endpoints).map(([k, v]) => [cellMono(k), cellMono(typeof v === "object" ? JSON.stringify(v) : String(v))])),
-    ));
+    body.appendChild(cardMb(miniHeader("", cellStrong("Live Synced Endpoints"), cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok")), buildTable(["Endpoint Field", "Live Value"], Object.entries(res.endpoints).map(([k, v]) => [cellMono(k), cellMono(typeof v === "object" ? JSON.stringify(v) : String(v))]))));
   }
-  const connBox = _buildConnStringBox(res);
-  if (connBox) body.appendChild(connBox);
-  body.appendChild(cardBox(
-    el("div", { class: "card-title", text: "Specifications & Metadata" }),
-    renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json"),
-  ));
+  const connBox = _buildConnStringBox(res); if (connBox) body.appendChild(connBox);
+  body.appendChild(cardBox(el("div", { class: "card-title", text: "Specifications & Metadata" }), renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json")));
 }
 
 async function _renderResourceDrawerMetrics(body, base) {
@@ -1416,22 +1364,15 @@ function openResizeModal(res) {
 }
 
 function openRebuildModal(res) {
-  const sel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
-  const [sshIn, errSlot] = [textInput("Optional new SSH public key (ssh-ed25519 ...)"), divBox()];
-  openModal(`Rebuild VM ${res.name}`, divBox(errSlot,
-    callout("Replaces the root disk from a verified checksum image while keeping attached data volumes and VPC networking intact.", "warn"),
-    fieldStyled("margin-bottom:10px", "Official Verified Image", sel), formField("SSH Public Key Override (optional)", sshIn),
-  ), [
+  const [sel, sshIn, errSlot] = [selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`))), textInput("Optional new SSH public key (ssh-ed25519 ...)"), divBox()];
+  openModal(`Rebuild VM ${res.name}`, divBox(errSlot, callout("Replaces the root disk from a verified checksum image while keeping attached data volumes and VPC networking intact.", "warn"), fieldStyled("margin-bottom:10px", "Official Verified Image", sel), formField("SSH Public Key Override (optional)", sshIn)), [
     btn(t("cancel"), closeModal),
     btn(t("rebuild"), async () => {
       errSlot.textContent = "";
       try {
         await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/rebuild`, { image: sel.value, ssh_public_key: sshIn.value.trim() || undefined });
-        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-        closeModal(); toast(`${res.name} rebuilt with ${sel.value}`, "ok");
-        await refreshCoreData();
-        const updated = state.resources.find((r) => r.id === res.id);
-        if (updated) openResourceDrawer(updated, "overview");
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {}); closeModal(); toast(`${res.name} rebuilt with ${sel.value}`, "ok"); await refreshCoreData();
+        const updated = state.resources.find((r) => r.id === res.id); if (updated) openResourceDrawer(updated, "overview");
         renderView();
       } catch (err) { errSlot.appendChild(renderActionableError(err)); }
     }, "btn btn-primary"),
@@ -1561,22 +1502,14 @@ async function openPgMetricsModal(res) {
 
 function _renderK8sNodePoolsTable(tblSlot, res, items, errSlot, onReload) {
   tblSlot.textContent = "";
-  if (!items.length) {
-    tblSlot.appendChild(cardSub("Only default CAPI worker pool active. Add dedicated CPU or GPU node pools below."));
-    return;
-  }
+  if (!items.length) { tblSlot.appendChild(cardSub("Only default CAPI worker pool active. Add dedicated CPU or GPU node pools below.")); return; }
   tblSlot.appendChild(buildTable(["Pool", "VM Size", "Replicas", "GPUs", "Action"], items.map((p) => [
-    cellMono(p.name, true),
-    cellMono(p.vmSize || p.vm_size || "vm-standard-2"),
-    String(p.replicas || 1),
-    String(p.gpus || 0),
+    cellMono(p.name, true), cellMono(p.vmSize || p.vm_size || "vm-standard-2"), String(p.replicas || 1), String(p.gpus || 0),
     btn("Delete", async () => {
       errSlot.textContent = "";
       try {
         await apiRequest("DELETE", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools/${encodeURIComponent(p.name)}`);
-        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-        toast(`Removed node pool ${p.name}`, "ok");
-        await onReload();
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {}); toast(`Removed node pool ${p.name}`, "ok"); await onReload();
       } catch (err) { errSlot.appendChild(renderActionableError(err)); }
     }, "btn btn-sm btn-danger"),
   ])));
@@ -1598,48 +1531,31 @@ async function _saveK8sNodePool(res, { pNameIn, pSizeSel, pRepIn, pGpuIn }, errS
 }
 
 async function openK8sNodePoolsModal(res) {
-  const body = divText("Loading worker node pools…");
-  const errSlot = divBox();
-  const pNameIn = textInput("pool-name", "workers-app");
-  const pSizeSel = selBox(...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))));
-  const pRepIn = numInput("2", { min: "1", max: "20" });
-  const pGpuIn = numInput("0", { min: "0", max: "8" });
-  const tblSlot = divBox();
+  const [body, errSlot, tblSlot] = [divText("Loading worker node pools…"), divBox(), divBox()];
+  const [pNameIn, pSizeSel, pRepIn, pGpuIn] = [textInput("pool-name", "workers-app"), selBox(...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`)))), numInput("2", { min: "1", max: "20" }), numInput("0", { min: "0", max: "8" })];
   async function loadPools() {
     const r = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`);
     _renderK8sNodePoolsTable(tblSlot, res, r.items || [], errSlot, loadPools);
   }
   openModal(`Managed Kubernetes Node Pools — ${res.name}`, body, [btn(t("close"), closeModal)]);
-  body.textContent = "";
-  body.appendChild(errSlot);
-  body.appendChild(tblSlot);
-  body.appendChild(el("div", { class: "form-row", style: "margin-top:12px" },
-    formField("Pool Name", pNameIn), formField("Worker VM Size", pSizeSel), formField("Replicas", pRepIn), formField("GPUs/Node", pGpuIn),
-  ));
+  body.textContent = ""; body.appendChild(errSlot); body.appendChild(tblSlot);
+  body.appendChild(el("div", { class: "form-row", style: "margin-top:12px" }, formField("Pool Name", pNameIn), formField("Worker VM Size", pSizeSel), formField("Replicas", pRepIn), formField("GPUs/Node", pGpuIn)));
   body.appendChild(btnSm("Add / Update Node Pool", () => _saveK8sNodePool(res, { pNameIn, pSizeSel, pRepIn, pGpuIn }, errSlot, loadPools), "btn btn-sm btn-primary"));
   loadPools().catch((err) => errSlot.appendChild(renderActionableError(err)));
 }
 
 function openK8sUpgradeModal(res) {
   const curVer = String((res.spec && res.spec.version) || "v1.30.2");
-  const verIn = textInput("e.g. v1.31.0 (+1 minor max skew)", curVer);
-  const errSlot = divBox();
-  openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, divBox(errSlot,
-    callout("Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools."),
-    fieldStyled("margin-top:8px", "Target Kubernetes Version", verIn),
-  ), [
+  const [verIn, errSlot] = [textInput("e.g. v1.31.0 (+1 minor max skew)", curVer), divBox()];
+  openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, divBox(errSlot, callout("Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools."), fieldStyled("margin-top:8px", "Target Kubernetes Version", verIn)), [
     btn(t("cancel"), closeModal),
     btn("Start Rolling Upgrade", async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/k8s-upgrade`, { target_version: verIn.value.trim() });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          closeModal();
-          toast(`Upgraded ${res.name} to ${verIn.value.trim()}`, "ok");
-          await refreshCoreData();
-          renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/k8s-upgrade`, { target_version: verIn.value.trim() });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {}); closeModal(); toast(`Upgraded ${res.name} to ${verIn.value.trim()}`, "ok"); await refreshCoreData(); renderView();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 
@@ -1660,25 +1576,14 @@ async function _submitPitrClone(res, nameIn, timeIn, errSlot) {
 
 function openPitrModal(res) {
   const fmtAgo = (mins) => new Date(Date.now() - mins * 60_000).toISOString().replace(/\.\d+Z$/, "Z");
-  const [nameIn, timeIn, errSlot] = [textInput("", `${res.name}-pitr`), textInput("", fmtAgo(5)), divBox()];
-  const [sliderLbl, slider] = [monoSpan("5 min ago", "color:var(--primary-ink)"), el("input", { type: "range", min: "1", max: "1440", value: "5" })];
-  const applyMins = (m) => {
-    slider.value = String(m); timeIn.value = fmtAgo(m);
-    sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`;
-  };
+  const [nameIn, timeIn, errSlot, sliderLbl, slider] = [textInput("", `${res.name}-pitr`), textInput("", fmtAgo(5)), divBox(), monoSpan("5 min ago", "color:var(--primary-ink)"), el("input", { type: "range", min: "1", max: "1440", value: "5" })];
+  const applyMins = (m) => { slider.value = String(m); timeIn.value = fmtAgo(m); sliderLbl.textContent = m >= 60 ? `${(m / 60).toFixed(1)}h ago` : `${m} min ago`; };
   slider.addEventListener("input", () => applyMins(Number(slider.value)));
   openModal(`PostgreSQL PITR Clone — ${res.name}`, divBox(errSlot,
     callout("Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary.", "ok"),
-    el("div", { class: "field", style: "margin-bottom:10px" },
-      el("label", null, spanText("Recovery Timeline Slider (last 24h):"), sliderLbl),
-      slider,
-      filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) => filterPill(lbl, false, () => applyMins(m)))),
-    ),
+    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", null, spanText("Recovery Timeline Slider (last 24h):"), sliderLbl), slider, filterPills("margin-top:6px", ...[[5, "-5 min"], [60, "-1 hour"], [360, "-6 hours"], [1440, "-24 hours"]].map(([m, lbl]) => filterPill(lbl, false, () => applyMins(m))))),
     formRow(formField("New Cloned Cluster Name", nameIn), formField("Target UTC Timestamp (ISO-8601)", timeIn)),
-  ), [
-    btn(t("cancel"), closeModal),
-    btn(t("pitr"), () => _submitPitrClone(res, nameIn, timeIn, errSlot), "btn btn-primary"),
-  ]);
+  ), [btn(t("cancel"), closeModal), btn(t("pitr"), () => _submitPitrClone(res, nameIn, timeIn, errSlot), "btn btn-primary")]);
 }
 
 function openCreateSnapshotModal(res) {
