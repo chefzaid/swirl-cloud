@@ -49,6 +49,19 @@ def _safe_filename(name: str) -> str:
     return name
 
 
+def _stage_configmap_files(cm: dict, target_dir: Path, prefix: str, checksums: dict[str, str]) -> None:
+    for fname, content in sorted(cm["data"].items()):
+        _safe_filename(fname)
+        raw = content.encode("utf-8")
+        _safe_write_bytes(target_dir / fname, raw)
+        checksums[f"{prefix}/{fname}"] = hashlib.sha256(raw).hexdigest()
+    for fname, b64 in sorted((cm.get("binaryData") or {}).items()):
+        _safe_filename(fname)
+        raw = base64.b64decode(b64)
+        _safe_write_bytes(target_dir / fname, raw)
+        checksums[f"{prefix}/{fname}"] = hashlib.sha256(raw).hexdigest()
+
+
 def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
     """Write Containerfile, /app, /app-docs, and deterministic MANIFEST.json into output_dir."""
     sync_mod = _load_sync_module()
@@ -66,29 +79,8 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
     docs_dir.mkdir(parents=True, exist_ok=True)
 
     checksums: dict[str, str] = {}
-    for fname, content in sorted(bundle_cm["data"].items()):
-        _safe_filename(fname)
-        raw = content.encode("utf-8")
-        _safe_write_bytes(app_dir / fname, raw)
-        checksums[f"app/{fname}"] = hashlib.sha256(raw).hexdigest()
-
-    for fname, b64 in sorted((bundle_cm.get("binaryData") or {}).items()):
-        _safe_filename(fname)
-        raw = base64.b64decode(b64)
-        _safe_write_bytes(app_dir / fname, raw)
-        checksums[f"app/{fname}"] = hashlib.sha256(raw).hexdigest()
-
-    for fname, content in sorted(docs_cm["data"].items()):
-        _safe_filename(fname)
-        raw = content.encode("utf-8")
-        _safe_write_bytes(docs_dir / fname, raw)
-        checksums[f"app-docs/{fname}"] = hashlib.sha256(raw).hexdigest()
-
-    for fname, b64 in sorted((docs_cm.get("binaryData") or {}).items()):
-        _safe_filename(fname)
-        raw = base64.b64decode(b64)
-        _safe_write_bytes(docs_dir / fname, raw)
-        checksums[f"app-docs/{fname}"] = hashlib.sha256(raw).hexdigest()
+    _stage_configmap_files(bundle_cm, app_dir, "app", checksums)
+    _stage_configmap_files(docs_cm, docs_dir, "app-docs", checksums)
 
     containerfile = "\n".join([
         f"FROM {BASE_IMAGE}",

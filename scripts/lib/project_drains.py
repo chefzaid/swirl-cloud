@@ -135,6 +135,39 @@ def list_project_drains(plane, org_id, project_id):
     return out
 
 
+def _render_drain_netpol(cname, ns, labels, drain):
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {
+            "name": f"{cname}-egress",
+            "namespace": ns,
+            "labels": labels,
+            "annotations": {"swirl.cloud/allowed-drain-host": drain["endpoint_host"]},
+        },
+        "spec": {
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": cname}},
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [],
+            "egress": [
+                {
+                    "to": [{
+                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                        "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+                    }],
+                    "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+                },
+                {
+                    "to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [
+                        "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+                    ]}}],
+                    "ports": [{"protocol": "TCP", "port": drain["endpoint_port"]}],
+                },
+            ],
+        },
+    }
+
+
 def render_project_drain_manifests(drain):
     """Render namespace-isolated drain ConfigMap, Vault ExternalSecret and egress NetworkPolicy."""
     org_id = drain["org_id"]
@@ -178,37 +211,7 @@ def render_project_drain_manifests(drain):
             "dataFrom": [{"extract": {"key": drain["vault_secret_path"]}}],
         },
     }
-    netpol = {
-        "apiVersion": "networking.k8s.io/v1",
-        "kind": "NetworkPolicy",
-        "metadata": {
-            "name": f"{cname}-egress",
-            "namespace": ns,
-            "labels": labels,
-            "annotations": {"swirl.cloud/allowed-drain-host": drain["endpoint_host"]},
-        },
-        "spec": {
-            "podSelector": {"matchLabels": {"app.kubernetes.io/name": cname}},
-            "policyTypes": ["Ingress", "Egress"],
-            "ingress": [],
-            "egress": [
-                {
-                    "to": [{
-                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                        "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-                    }],
-                    "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-                },
-                {
-                    "to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [
-                        "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
-                    ]}}],
-                    "ports": [{"protocol": "TCP", "port": drain["endpoint_port"]}],
-                },
-            ],
-        },
-    }
-    return [cm, ext_secret, netpol]
+    return [cm, ext_secret, _render_drain_netpol(cname, ns, labels, drain)]
 
 
 def export_drains_for_external_inventory(plane):

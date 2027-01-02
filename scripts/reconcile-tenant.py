@@ -179,6 +179,29 @@ def validate_tenant(spec):
     }
 
 
+def _render_tenant_netpol(ns_name):
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": "default-deny-cross-tenant", "namespace": ns_name},
+        "spec": {
+            "podSelector": {},
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [
+                {"from": [{"podSelector": {}}]},
+                {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}}}]},
+            ],
+            "egress": [
+                {"to": [{"podSelector": {}}]},
+                {
+                    "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
+                    "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+                },
+            ],
+        },
+    }
+
+
 def _render_tenant_env_manifests(slug, env, cfg):
     ns_name = f"tenant-{slug}-{env}"
     labels = {
@@ -192,11 +215,7 @@ def _render_tenant_env_manifests(slug, env, cfg):
     if cfg.get("untrustedWorkloads"):
         labels["swirl.cloud/untrusted-workload"] = "true"
     return ns_name, [
-        {
-            "apiVersion": "v1",
-            "kind": "Namespace",
-            "metadata": {"name": ns_name, "labels": labels},
-        },
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns_name, "labels": labels}},
         {
             "apiVersion": "v1",
             "kind": "ResourceQuota",
@@ -217,41 +236,10 @@ def _render_tenant_env_manifests(slug, env, cfg):
             "kind": "LimitRange",
             "metadata": {"name": f"{slug}-limits", "namespace": ns_name},
             "spec": {
-                "limits": [{
-                    "type": "Container",
-                    "default": {"cpu": "500m", "memory": "512Mi"},
-                    "defaultRequest": {"cpu": "100m", "memory": "128Mi"},
-                }]
+                "limits": [{"type": "Container", "default": {"cpu": "500m", "memory": "512Mi"}, "defaultRequest": {"cpu": "100m", "memory": "128Mi"}}]
             },
         },
-        {
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
-            "metadata": {"name": "default-deny-cross-tenant", "namespace": ns_name},
-            "spec": {
-                "podSelector": {},
-                "policyTypes": ["Ingress", "Egress"],
-                "ingress": [
-                    {"from": [{"podSelector": {}}]},
-                    {
-                        "from": [{
-                            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
-                            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
-                        }],
-                    },
-                ],
-                "egress": [
-                    {"to": [{"podSelector": {}}]},
-                    {
-                        "to": [{
-                            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-                        }],
-                        "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-                    },
-                ],
-            },
-        },
+        _render_tenant_netpol(ns_name),
     ]
 
 

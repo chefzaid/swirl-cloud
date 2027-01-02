@@ -166,6 +166,23 @@ class SovereignAiGateway:
             "X-Swirl-AI-Act-Notice": "EU-AI-Act-Art-50-Machine-Readable-Mark",
         }
 
+    def _charge_project_budget(self, project: str, model: dict, prompt_tokens: int, completion_tokens: int, monthly_budget_eur: float) -> float:
+        p_tok = _non_negative_int(prompt_tokens, "prompt_tokens")
+        c_tok = _non_negative_int(completion_tokens, "completion_tokens")
+        budget = _non_negative_float(monthly_budget_eur, "monthly_budget_eur")
+        cost_eur = round(
+            (p_tok / 1_000_000.0) * model["eur_per_1m_input_tokens"]
+            + (c_tok / 1_000_000.0) * model["eur_per_1m_output_tokens"],
+            6,
+        )
+        spent = self.project_spend_eur.get(project, 0.0)
+        if round(spent + cost_eur, 6) > budget:
+            raise AiGatewayPolicyError(
+                f"Project {project!r} AI monthly budget exceeded ({spent + cost_eur:.4f} EUR > {budget:.2f} EUR)"
+            )
+        self.project_spend_eur[project] = round(spent + cost_eur, 6)
+        return cost_eur
+
     def authorize_and_meter(
         self,
         *,
@@ -193,49 +210,21 @@ class SovereignAiGateway:
             raise AiGatewayPolicyError(f"Model {model_id!r} is not on the gateway allowlist")
 
         uc_info = validate_use_case(
-            use_case=use_case,
-            oversight_owner=oversight_owner,
-            risk_assessment_ref=risk_assessment_ref,
+            use_case=use_case, oversight_owner=oversight_owner, risk_assessment_ref=risk_assessment_ref,
         )
         self._check_sovereignty_routing(model_id, model, data_class, allow_non_eu_public)
-
-        p_tok = _non_negative_int(prompt_tokens, "prompt_tokens")
-        c_tok = _non_negative_int(completion_tokens, "completion_tokens")
-        budget = _non_negative_float(monthly_budget_eur, "monthly_budget_eur")
-        cost_eur = round(
-            (p_tok / 1_000_000.0) * model["eur_per_1m_input_tokens"]
-            + (c_tok / 1_000_000.0) * model["eur_per_1m_output_tokens"],
-            6,
-        )
-        spent = self.project_spend_eur.get(project, 0.0)
-        if round(spent + cost_eur, 6) > budget:
-            raise AiGatewayPolicyError(
-                f"Project {project!r} AI monthly budget exceeded "
-                f"({spent + cost_eur:.4f} EUR > {budget:.2f} EUR)"
-            )
-        self.project_spend_eur[project] = round(spent + cost_eur, 6)
+        cost_eur = self._charge_project_budget(project, model, prompt_tokens, completion_tokens, monthly_budget_eur)
 
         ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         # Metadata-only log: zero prompt/completion content stored by default
         log_entry = {
-            "timestamp": ts,
-            "project": project,
-            "actor": actor,
-            "model_id": model_id,
-            "hosting": model["hosting"],
-            "data_class": data_class,
-            "use_case": uc_info["use_case"],
-            "prompt_tokens": int(prompt_tokens),
-            "completion_tokens": int(completion_tokens),
-            "cost_eur": cost_eur,
-            "prompt_content_logged": False,
+            "timestamp": ts, "project": project, "actor": actor, "model_id": model_id,
+            "hosting": model["hosting"], "data_class": data_class, "use_case": uc_info["use_case"],
+            "prompt_tokens": int(prompt_tokens), "completion_tokens": int(completion_tokens),
+            "cost_eur": cost_eur, "prompt_content_logged": False,
         }
         self.metadata_logs.append(log_entry)
-
         return {
-            "allowed": True,
-            "cost_eur": cost_eur,
-            "project_spent_eur": self.project_spend_eur[project],
-            "response_headers": self._build_art50_headers(model_id, model),
-            "log_entry": log_entry,
+            "allowed": True, "cost_eur": cost_eur, "project_spent_eur": self.project_spend_eur[project],
+            "response_headers": self._build_art50_headers(model_id, model), "log_entry": log_entry,
         }

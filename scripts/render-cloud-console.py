@@ -63,6 +63,41 @@ def _load_asset(filename: str) -> str:
     raise FileNotFoundError(f"Console asset {filename!r} not found beside {here}")
 
 
+_CONSOLE_MAIN_COL_HTML = (
+    '    <div class="main-col">\n'
+    '      <header class="topbar">\n'
+    '        <div class="topbar-left">\n'
+    '          <div class="scope-picker" aria-label="Organization and project scope">\n'
+    '            <select id="org-select" class="scope-select" aria-label="Organization"></select>\n'
+    '            <span class="scope-sep">/</span>\n'
+    '            <select id="project-select" class="scope-select" aria-label="Project"></select>\n'
+    '            <button id="btn-new-proj" class="btn btn-sm" type="button">+ Project</button>\n'
+    '          </div>\n'
+    '          <button id="cmd-trigger" class="cmd-trigger" type="button">\n'
+    '            <span id="cmd-trigger-label">Quick actions</span>\n'
+    '            <kbd>Ctrl K</kbd>\n'
+    '          </button>\n'
+    '        </div>\n'
+    '        <div class="topbar-right">\n'
+    '          <button id="mode-pill" class="mode-pill sandbox" type="button" title="Operating mode"></button>\n'
+    '          <span id="session-badge" class="mono" style="color:var(--muted)"></span>\n'
+    '          <button id="theme-toggle" class="btn btn-sm" type="button">Light</button>\n'
+    '          <button id="help-toggle" class="help-btn" type="button" title="Contextual Guide" aria-label="Contextual Guide">?</button>\n'
+    '        </div>\n'
+    '      </header>\n'
+    '      <div id="mode-banner" class="mode-banner hidden" role="status"></div>\n'
+    '      <main id="content" class="content"></main>\n'
+    '    </div>\n'
+    '  </div>\n'
+    '  <div id="drawer-root"></div>\n'
+    '  <div id="modal-root"></div>\n'
+    '  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>\n'
+    '  <script src="/console/console.js"></script>\n'
+    '</body>\n'
+    '</html>\n'
+)
+
+
 def _build_console_index_html(
     *,
     brand_name: str,
@@ -103,37 +138,7 @@ def _build_console_index_html(
         '        <span class="sidebar-footer-text mono">API /v1.1 · Zero-CDN</span>\n'
         '      </div>\n'
         '    </aside>\n'
-        '    <div class="main-col">\n'
-        '      <header class="topbar">\n'
-        '        <div class="topbar-left">\n'
-        '          <div class="scope-picker" aria-label="Organization and project scope">\n'
-        '            <select id="org-select" class="scope-select" aria-label="Organization"></select>\n'
-        '            <span class="scope-sep">/</span>\n'
-        '            <select id="project-select" class="scope-select" aria-label="Project"></select>\n'
-        '            <button id="btn-new-proj" class="btn btn-sm" type="button">+ Project</button>\n'
-        '          </div>\n'
-        '          <button id="cmd-trigger" class="cmd-trigger" type="button">\n'
-        '            <span id="cmd-trigger-label">Quick actions</span>\n'
-        '            <kbd>Ctrl K</kbd>\n'
-        '          </button>\n'
-        '        </div>\n'
-        '        <div class="topbar-right">\n'
-        '          <button id="mode-pill" class="mode-pill sandbox" type="button" title="Operating mode"></button>\n'
-        '          <span id="session-badge" class="mono" style="color:var(--muted)"></span>\n'
-        '          <button id="theme-toggle" class="btn btn-sm" type="button">Light</button>\n'
-        '          <button id="help-toggle" class="help-btn" type="button" title="Contextual Guide" aria-label="Contextual Guide">?</button>\n'
-        '        </div>\n'
-        '      </header>\n'
-        '      <div id="mode-banner" class="mode-banner hidden" role="status"></div>\n'
-        '      <main id="content" class="content"></main>\n'
-        '    </div>\n'
-        '  </div>\n'
-        '  <div id="drawer-root"></div>\n'
-        '  <div id="modal-root"></div>\n'
-        '  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>\n'
-        '  <script src="/console/console.js"></script>\n'
-        '</body>\n'
-        '</html>\n'
+        + _CONSOLE_MAIN_COL_HTML
     )
 
 

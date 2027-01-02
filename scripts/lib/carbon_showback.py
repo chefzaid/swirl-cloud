@@ -100,39 +100,16 @@ def _build_carbon_node_map(nodes: list[dict], workloads: list[dict], pue: float)
     return node_map, total_kwh
 
 
-def compute_carbon_showback(
-    *,
-    nodes: list[dict],
-    workloads: list[dict],
-    country: str = "FR",
-    pue: float = 1.2,
-    intensity_override: dict | None = None,
-) -> dict:
-    """Allocate monthly kWh and Scope 2 kgCO2e across namespaces and workloads.
-
-    Each node entry: {node, average_watts, allocatable_cpu, allocatable_memory_gib}.
-    Each workload entry: {node, namespace, workload, cpu_cores, memory_gib}.
-    Idle server energy is reported explicitly so allocated + idle == total server kWh.
-    """
-    if not nodes:
-        raise CarbonShowbackError("At least one node power measurement is required")
-    grid = dict(intensity_override) if intensity_override else lookup_grid_intensity(country)
-    gco2 = _finite_float(grid["gco2_per_kwh"], "gco2_per_kwh", minimum=0.0)
-    node_map, total_kwh = _build_carbon_node_map(nodes, workloads, pue)
-
+def _allocate_workload_carbon(workloads: list[dict], node_map: dict, gco2: float) -> tuple[dict[str, float], list[dict], float]:
     ns_kwh: dict[str, float] = {}
     wl_rows = []
     allocated_kwh = 0.0
     for w in workloads:
         nid = str(w["node"])
         nm = node_map[nid]
-        cpu_denom = max(nm["cpu_cap"], nm["used_cpu"])
-        mem_denom = max(nm["mem_cap"], nm["used_mem"])
-        cpu_share = _finite_float(w.get("cpu_cores", 0.0), "cpu_cores", minimum=0.0) / cpu_denom
-        mem_share = _finite_float(w.get("memory_gib", 0.0), "memory_gib", minimum=0.0) / mem_denom
-        share = CPU_WEIGHT * cpu_share + MEM_WEIGHT * mem_share
-        wkwh = nm["kwh"] * share
-        wkg = wkwh * gco2 / 1000.0
+        cpu_share = _finite_float(w.get("cpu_cores", 0.0), "cpu_cores", minimum=0.0) / max(nm["cpu_cap"], nm["used_cpu"])
+        mem_share = _finite_float(w.get("memory_gib", 0.0), "memory_gib", minimum=0.0) / max(nm["mem_cap"], nm["used_mem"])
+        wkwh = nm["kwh"] * (CPU_WEIGHT * cpu_share + MEM_WEIGHT * mem_share)
         ns = str(w["namespace"])
         ns_kwh[ns] = ns_kwh.get(ns, 0.0) + wkwh
         allocated_kwh += wkwh
@@ -141,23 +118,31 @@ def compute_carbon_showback(
             "namespace": ns,
             "workload": str(w.get("workload") or "unknown"),
             "kwh_monthly": round(wkwh, 4),
-            "kgco2e_monthly": round(wkg, 4),
+            "kgco2e_monthly": round(wkwh * gco2 / 1000.0, 4),
         })
+    return ns_kwh, wl_rows, allocated_kwh
 
+
+def compute_carbon_showback(
+    *,
+    nodes: list[dict],
+    workloads: list[dict],
+    country: str = "FR",
+    pue: float = 1.2,
+    intensity_override: dict | None = None,
+) -> dict:
+    """Allocate monthly kWh and Scope 2 kgCO2e across namespaces and workloads."""
+    if not nodes:
+        raise CarbonShowbackError("At least one node power measurement is required")
+    grid = dict(intensity_override) if intensity_override else lookup_grid_intensity(country)
+    gco2 = _finite_float(grid["gco2_per_kwh"], "gco2_per_kwh", minimum=0.0)
+    node_map, total_kwh = _build_carbon_node_map(nodes, workloads, pue)
+    ns_kwh, wl_rows, allocated_kwh = _allocate_workload_carbon(workloads, node_map, gco2)
     idle_kwh = max(0.0, total_kwh - allocated_kwh)
-    total_kg = total_kwh * gco2 / 1000.0
-    allocated_kg = allocated_kwh * gco2 / 1000.0
-    idle_kg = idle_kwh * gco2 / 1000.0
-
     namespaces_out = [
-        {
-            "namespace": ns,
-            "kwh_monthly": round(kwh, 4),
-            "kgco2e_monthly": round(kwh * gco2 / 1000.0, 4),
-        }
+        {"namespace": ns, "kwh_monthly": round(kwh, 4), "kgco2e_monthly": round(kwh * gco2 / 1000.0, 4)}
         for ns, kwh in sorted(ns_kwh.items())
     ]
-
     return {
         "country": grid.get("country", country),
         "gco2_per_kwh": gco2,
@@ -167,9 +152,9 @@ def compute_carbon_showback(
         "total_kwh_monthly": round(total_kwh, 4),
         "allocated_kwh_monthly": round(allocated_kwh, 4),
         "idle_kwh_monthly": round(idle_kwh, 4),
-        "total_kgco2e_monthly": round(total_kg, 4),
-        "allocated_kgco2e_monthly": round(allocated_kg, 4),
-        "idle_kgco2e_monthly": round(idle_kg, 4),
+        "total_kgco2e_monthly": round(total_kwh * gco2 / 1000.0, 4),
+        "allocated_kgco2e_monthly": round(allocated_kwh * gco2 / 1000.0, 4),
+        "idle_kgco2e_monthly": round(idle_kwh * gco2 / 1000.0, 4),
         "conserves_energy_total": abs((allocated_kwh + idle_kwh) - total_kwh) < 1e-6,
         "namespaces": namespaces_out,
         "workloads": wl_rows,

@@ -173,14 +173,7 @@ def evaluate_governance_registers(
     }
 
 
-def _render_auditor_room_html(
-    *,
-    organization: str,
-    framework_name: str,
-    qa_portal_url: str,
-    gov: dict,
-    mapped_controls: list[dict],
-) -> str:
+def _render_auditor_room_tables(gov: dict, mapped_controls: list[dict]) -> tuple[str, str, str, str, str]:
     esc = html.escape
     ctrl_rows = "\n".join(
         f"<tr><td><code>{esc(c['id'])}</code></td><td>{esc(c['title'])}</td>"
@@ -192,33 +185,46 @@ def _render_auditor_room_html(
             f"<tr><td>{esc(p['title'])}</td><td>{esc(p['version'])}</td><td>{p['acceptance_rate']:.0%}</td></tr>"
             for p in gov["policies"]
         )
-        or "<tr><td colspan=\"3\">No policies registered.</td></tr>"
+        or '<tr><td colspan="3">No policies registered.</td></tr>'
     )
-    people_info = gov["people"]
     supplier_rows = (
         "\n".join(
             f"<tr><td>{esc(s['name'])}</td><td>{esc(s['data_class'])}</td>"
             f"<td>{esc(s['certificate'])}</td><td><code>{esc(s['review_due_date'])}</code></td>"
-            f"<td>{'Overdue' if s['overdue'] else 'Current'}</td></tr>"
+            f"<td>{('Current', 'Overdue')[bool(s['overdue'])]}</td></tr>"
             for s in gov["suppliers"]
         )
-        or "<tr><td colspan=\"5\">No suppliers registered.</td></tr>"
+        or '<tr><td colspan="5">No suppliers registered.</td></tr>'
     )
     risk_rows = (
         "\n".join(
             f"<tr><td><code>{esc(r['id'])}</code></td><td>{esc(r['title'])}</td>"
             f"<td>{esc(r['owner'] or 'Unassigned')}</td><td>{esc(r['treatment'])}</td>"
             f"<td><code>{esc(r['review_due_date'])}</code></td>"
-            f"<td>{'Overdue' if r['overdue'] else 'Current'}</td></tr>"
+            f"<td>{('Current', 'Overdue')[bool(r['overdue'])]}</td></tr>"
             for r in gov["risks"]
         )
-        or "<tr><td colspan=\"6\">No risks registered.</td></tr>"
+        or '<tr><td colspan="6">No risks registered.</td></tr>'
     )
     finding_items = (
         "".join(f"<li>{esc(f)}</li>" for f in gov["findings"])
         if gov["findings"]
         else "<li>None — all governance registers current.</li>"
     )
+    return ctrl_rows, pol_rows, supplier_rows, risk_rows, finding_items
+
+
+def _render_auditor_room_html(
+    *,
+    organization: str,
+    framework_name: str,
+    qa_portal_url: str,
+    gov: dict,
+    mapped_controls: list[dict],
+) -> str:
+    esc = html.escape
+    people_info = gov["people"]
+    ctrl_rows, pol_rows, supplier_rows, risk_rows, finding_items = _render_auditor_room_tables(gov, mapped_controls)
     return f"""<!doctype html>
 <html lang="en">
 <head>
