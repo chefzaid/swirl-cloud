@@ -144,6 +144,20 @@ def _verify_publisher_signature(
             raise MarketplaceError(f"Publisher signature verification failed: {res.stderr.strip()}")
 
 
+def _validate_package_identity(pkg: dict, trusted_publishers: set[str]) -> str:
+    if not PUBLISHER_RE.fullmatch(str(pkg["id"])):
+        raise MarketplaceError(f"Invalid package id {pkg['id']!r}")
+    _parse_ver(pkg["version"])
+    if not EMAIL_RE.fullmatch(str(pkg["supportEmail"])):
+        raise MarketplaceError(f"Invalid supportEmail {pkg['supportEmail']!r}")
+    publisher = str(pkg["publisher"])
+    if not PUBLISHER_RE.fullmatch(publisher):
+        raise MarketplaceError(f"Invalid publisher identity {publisher!r}")
+    if publisher not in trusted_publishers:
+        raise MarketplaceError(f"Publisher {publisher!r} is not in this installation's trusted_publishers list")
+    return publisher
+
+
 def validate_marketplace_package(
     pkg: dict,
     *,
@@ -155,17 +169,7 @@ def validate_marketplace_package(
     for req in ("id", "version", "publisher", "supportEmail", "licence", "chartRef", "image"):
         if not str(pkg.get(req, "")).strip():
             raise MarketplaceError(f"Package missing required field {req!r}")
-    if not PUBLISHER_RE.fullmatch(str(pkg["id"])):
-        raise MarketplaceError(f"Invalid package id {pkg['id']!r}")
-    _parse_ver(pkg["version"])
-    if not EMAIL_RE.fullmatch(str(pkg["supportEmail"])):
-        raise MarketplaceError(f"Invalid supportEmail {pkg['supportEmail']!r}")
-
-    publisher = str(pkg["publisher"])
-    if not PUBLISHER_RE.fullmatch(publisher):
-        raise MarketplaceError(f"Invalid publisher identity {publisher!r}")
-    if publisher not in trusted_publishers:
-        raise MarketplaceError(f"Publisher {publisher!r} is not in this installation's trusted_publishers list")
+    publisher = _validate_package_identity(pkg, trusted_publishers)
     if str(allowed_signers_file).startswith("-") or not NAMESPACE_RE.fullmatch(str(namespace or "")):
         raise MarketplaceError("Invalid allowed_signers_file path or signature namespace")
 

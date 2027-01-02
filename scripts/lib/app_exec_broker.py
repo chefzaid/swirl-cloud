@@ -174,6 +174,17 @@ class AppExecBroker:
         elif env_norm not in NON_PROD_ENVS:
             raise ExecBrokerError(f"Unknown environment {env_norm!r}")
 
+    @staticmethod
+    def _validate_session_inputs(actor: str, target: str, action: str, caller_projects) -> None:
+        if not isinstance(actor, str) or not actor.strip():
+            raise ExecBrokerAuthError("Session actor must be non-empty")
+        if not isinstance(target, str) or not target.strip():
+            raise ExecBrokerError("Session target must be non-empty")
+        if action not in ALLOWED_ACTIONS:
+            raise ExecBrokerError(f"Unsupported action {action!r}")
+        if isinstance(caller_projects, (str, bytes)) or not isinstance(caller_projects, (set, frozenset, list, tuple)):
+            raise ExecBrokerAuthError("caller_projects must be a set or list of project identifiers")
+
     def start_session(
         self,
         *,
@@ -190,17 +201,10 @@ class AppExecBroker:
         now: datetime | None = None,
     ) -> dict:
         ts = _utc(now)
-        if not isinstance(actor, str) or not actor.strip():
-            raise ExecBrokerAuthError("Session actor must be non-empty")
-        if not isinstance(target, str) or not target.strip():
-            raise ExecBrokerError("Session target must be non-empty")
-        if action not in ALLOWED_ACTIONS:
-            raise ExecBrokerError(f"Unsupported action {action!r}")
+        self._validate_session_inputs(actor, target, action, caller_projects)
         env_norm = str(env).strip().lower()
         target_kind_norm = str(target_kind or "").strip().lower()
 
-        if isinstance(caller_projects, (str, bytes)) or not isinstance(caller_projects, (set, frozenset, list, tuple)):
-            raise ExecBrokerAuthError("caller_projects must be a set or list of project identifiers")
         ctx = dict(actor=actor, role=role, action=action, project=project, env=env_norm, target=target, now=ts)
         if project not in set(caller_projects):
             self._deny_session(**ctx, reason="project_not_assigned", message=f"Caller {actor!r} is not a member of project {project!r}")

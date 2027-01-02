@@ -79,7 +79,7 @@ RESERVED_NAMESPACES = frozenset({
 NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 
-def refuse_production(args):
+def _validate_game_day_args(args):
     if not NS_RE.fullmatch(str(args.namespace or "")):
         raise SystemExit(f"Invalid namespace {args.namespace!r}")
     if args.namespace in RESERVED_NAMESPACES:
@@ -95,6 +95,10 @@ def refuse_production(args):
         raise SystemExit(f"Invalid --node {args.node!r}")
     if args.volume and not NAME_RE.fullmatch(args.volume):
         raise SystemExit(f"Invalid --volume {args.volume!r}")
+
+
+def refuse_production(args):
+    _validate_game_day_args(args)
     labels = kubectl_json("get", "namespace", args.namespace)["metadata"].get("labels", {})
     environment = labels.get("swirl-cloud.io/application-environment")
     if environment == "prod" or (environment is None and not args.force):

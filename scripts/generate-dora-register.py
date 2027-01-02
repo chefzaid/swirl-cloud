@@ -357,6 +357,18 @@ def _validate_dora_cross_refs(loaded):
     return errors
 
 
+def _load_dora_table(root, fname, expected_cols):
+    fpath = root / fname
+    if fpath.is_symlink() or not fpath.is_file():
+        return None, f"Missing or invalid required table {fname}"
+    with open(fpath, "r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames != expected_cols:
+            return None, f"{fname}: columns {reader.fieldnames} != expected {expected_cols}"
+        rows = list(reader)
+        return rows, (f"{fname}: table has zero rows" if not rows else None)
+
+
 def validate_dora_register(register_dir):
     """Validate all 5 ESA DORA Register of Information CSV tables and cross-table references."""
     root = Path(register_dir)
@@ -366,18 +378,10 @@ def validate_dora_register(register_dir):
     loaded = {}
 
     for fname, expected_cols in TABLE_SCHEMAS.items():
-        fpath = root / fname
-        if fpath.is_symlink() or not fpath.is_file():
-            errors.append(f"Missing or invalid required table {fname}")
-            continue
-        with open(fpath, "r", encoding="utf-8", newline="") as handle:
-            reader = csv.DictReader(handle)
-            if reader.fieldnames != expected_cols:
-                errors.append(f"{fname}: columns {reader.fieldnames} != expected {expected_cols}")
-                continue
-            rows = list(reader)
-            if not rows:
-                errors.append(f"{fname}: table has zero rows")
+        rows, err = _load_dora_table(root, fname, expected_cols)
+        if err:
+            errors.append(err)
+        if rows is not None:
             loaded[fname] = rows
 
     if not errors:

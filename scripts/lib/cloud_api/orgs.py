@@ -408,6 +408,21 @@ def _org_policy_route(plane, self, method, principal, target_org: str) -> bool:
     return False
 
 
+def _org_suspend_action(plane, self, action: str, principal: dict, target_org: str) -> bool:
+    if principal.get("org_id"):
+        raise cp.AuthorizationError("Project-scoped API keys cannot perform platform org actions")
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    body = self._read_json()
+    if action == "suspend":
+        return self._send(200, plane.suspend_organization(
+            target_org, reason=body.get("reason", "policy-action"),
+            actor=actor, role=role, allowed_actions=allowed_actions,
+        ))
+    return self._send(200, plane.unsuspend_organization(
+        target_org, actor=actor, role=role, allowed_actions=allowed_actions,
+    ))
+
+
 def _org_admin_actions(ctx, self, method, parts, principal, target_org: str) -> bool:
     if len(parts) != 4:
         return False
@@ -422,17 +437,7 @@ def _org_admin_actions(ctx, self, method, parts, principal, target_org: str) -> 
     if action == "policy":
         return _org_policy_route(plane, self, method, principal, target_org)
     if method == "POST" and action in ("suspend", "unsuspend"):
-        if principal.get("org_id"):
-            raise cp.AuthorizationError("Project-scoped API keys cannot perform platform org actions")
-        body = self._read_json()
-        if action == "suspend":
-            return self._send(200, plane.suspend_organization(
-                target_org, reason=body.get("reason", "policy-action"),
-                actor=actor, role=role, allowed_actions=allowed_actions,
-            ))
-        return self._send(200, plane.unsuspend_organization(
-            target_org, actor=actor, role=role, allowed_actions=allowed_actions,
-        ))
+        return _org_suspend_action(plane, self, action, principal, target_org)
     return False
 
 

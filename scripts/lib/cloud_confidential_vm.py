@@ -164,15 +164,12 @@ def _check_sev_snp_policy_and_tcb(
     return measurement, reported_tcb, errors
 
 
-def verify_sev_snp_attestation(
+def _validate_sev_snp_inputs(
     report: dict,
-    *,
     vcek_public_key: ec.EllipticCurvePublicKey,
     allowed_measurements: set[str],
     expected_nonce: str,
-    min_tcb: dict[str, int] | None = None,
-) -> dict:
-    """Verify ECDSA-P384 VCEK signature, no-debug policy, measurement, TCB floor, and nonce."""
+) -> set[str]:
     if not isinstance(report, dict) or not report.get("signature_b64"):
         raise AttestationError("Attestation report missing VCEK signature")
     if not isinstance(expected_nonce, str) or not expected_nonce.strip():
@@ -182,9 +179,21 @@ def verify_sev_snp_attestation(
     valid_measurements = {str(m) for m in allowed_measurements if str(m).strip()}
     if not valid_measurements:
         raise AttestationError("allowed_measurements must contain at least one non-empty measurement")
-
     if not isinstance(vcek_public_key.curve, ec.SECP384R1):
         raise AttestationError("AMD SEV-SNP VCEK public key must use NIST P-384 (SECP384R1)")
+    return valid_measurements
+
+
+def verify_sev_snp_attestation(
+    report: dict,
+    *,
+    vcek_public_key: ec.EllipticCurvePublicKey,
+    allowed_measurements: set[str],
+    expected_nonce: str,
+    min_tcb: dict[str, int] | None = None,
+) -> dict:
+    """Verify ECDSA-P384 VCEK signature, no-debug policy, measurement, TCB floor, and nonce."""
+    valid_measurements = _validate_sev_snp_inputs(report, vcek_public_key, allowed_measurements, expected_nonce)
 
     try:
         sig = base64.b64decode(str(report["signature_b64"]).encode("ascii"), validate=True)

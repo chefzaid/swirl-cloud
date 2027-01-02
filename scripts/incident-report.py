@@ -200,9 +200,9 @@ def collect(start, end):
         errors.append(f"Prometheus retention: {error}")
     evidence["prometheus_covers_window"] = retained
     step = max(60, int((end - start).total_seconds() // 600))
-    sources = [("alerts", lambda: alerts(start, end, step)) if retained else None,
+    sources = [(retained and ("alerts", lambda: alerts(start, end, step))) or None,
                ("availability", lambda: availability_prometheus(start, end) if retained else availability_reports(start, end)),
-               ("restarts_syncs", lambda: restarts_and_syncs(start, end)) if retained else None,
+               (retained and ("restarts_syncs", lambda: restarts_and_syncs(start, end))) or None,
                ("identity", lambda: identity(start, end)), ("kubernetes", lambda: kubernetes_audit(start, end)),
                ("findings", lambda: findings(start, end)), ("events", lambda: kubernetes_events(start, end))]
     for source in filter(None, sources):

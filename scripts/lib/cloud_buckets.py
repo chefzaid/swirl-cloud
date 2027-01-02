@@ -279,48 +279,49 @@ def _require_lifecycle_int(value, field_name: str, *, minimum: int, maximum: int
     return value
 
 
+def _compile_single_lifecycle_rule(raw: object, seen_ids: set[str]) -> dict:
+    if not isinstance(raw, dict):
+        raise CloudBucketError("Each lifecycle rule must be a JSON object")
+    rid = str(raw.get("id", "")).strip()
+    if not rid or rid in seen_ids:
+        raise CloudBucketError(f"Duplicate or missing lifecycle rule id {rid!r}")
+    seen_ids.add(rid)
+    prefix = str(raw.get("prefix", ""))
+    expire_days = raw.get("expiration_days")
+    noncurrent_days = raw.get("noncurrent_version_expiration_days")
+    abort_days = _require_lifecycle_int(
+        raw.get("abort_incomplete_multipart_days", 7),
+        "abort_incomplete_multipart_days",
+        minimum=1,
+        maximum=30,
+    )
+    if expire_days is None and noncurrent_days is None:
+        raise CloudBucketError(f"Lifecycle rule {rid!r} must define expiration_days or noncurrent_version_expiration_days")
+    entry: dict = {
+        "ID": rid,
+        "Status": "Enabled",
+        "Filter": {"Prefix": prefix},
+        "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": abort_days},
+    }
+    if expire_days is not None:
+        entry["Expiration"] = {
+            "Days": _require_lifecycle_int(expire_days, "expiration_days", minimum=1),
+        }
+    if noncurrent_days is not None:
+        entry["NoncurrentVersionExpiration"] = {
+            "NoncurrentDays": _require_lifecycle_int(
+                noncurrent_days, "noncurrent_version_expiration_days", minimum=1
+            ),
+        }
+    return entry
+
+
 def compile_lifecycle_rules(rules: list[dict]) -> dict:
     """Validate and compile S3 lifecycle configuration rules."""
     if not isinstance(rules, list) or not rules:
         raise CloudBucketError("At least one lifecycle rule is required")
     seen_ids: set[str] = set()
-    compiled = []
-    for raw in rules:
-        if not isinstance(raw, dict):
-            raise CloudBucketError("Each lifecycle rule must be a JSON object")
-        rid = str(raw.get("id", "")).strip()
-        if not rid or rid in seen_ids:
-            raise CloudBucketError(f"Duplicate or missing lifecycle rule id {rid!r}")
-        seen_ids.add(rid)
-        prefix = str(raw.get("prefix", ""))
-        expire_days = raw.get("expiration_days")
-        noncurrent_days = raw.get("noncurrent_version_expiration_days")
-        abort_days = _require_lifecycle_int(
-            raw.get("abort_incomplete_multipart_days", 7),
-            "abort_incomplete_multipart_days",
-            minimum=1,
-            maximum=30,
-        )
-        if expire_days is None and noncurrent_days is None:
-            raise CloudBucketError(f"Lifecycle rule {rid!r} must define expiration_days or noncurrent_version_expiration_days")
-        entry: dict = {
-            "ID": rid,
-            "Status": "Enabled",
-            "Filter": {"Prefix": prefix},
-            "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": abort_days},
-        }
-        if expire_days is not None:
-            entry["Expiration"] = {
-                "Days": _require_lifecycle_int(expire_days, "expiration_days", minimum=1),
-            }
-        if noncurrent_days is not None:
-            entry["NoncurrentVersionExpiration"] = {
-                "NoncurrentDays": _require_lifecycle_int(
-                    noncurrent_days, "noncurrent_version_expiration_days", minimum=1
-                ),
-            }
-        compiled.append(entry)
-    return {"Rules": compiled}
+    return {"Rules": [_compile_single_lifecycle_rule(raw, seen_ids) for raw in rules]}
 
 
 def _sign_presign(

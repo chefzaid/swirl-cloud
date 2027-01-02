@@ -24,6 +24,16 @@ class UpdateCheckpointError(ValueError):
     """Raised when an update offer or checkpoint policy is invalid."""
 
 
+def _validate_offer_security_meta(offer: dict) -> tuple[bool, list]:
+    raw_sec = offer.get("is_security_fix", False)
+    if not isinstance(raw_sec, bool):
+        raise UpdateCheckpointError("is_security_fix must be a boolean")
+    raw_cves = offer.get("cves")
+    if raw_cves is not None and (isinstance(raw_cves, (str, bytes)) or not isinstance(raw_cves, (list, tuple, set))):
+        raise UpdateCheckpointError("cves must be a list of CVE identifiers")
+    return raw_sec, list(raw_cves or [])
+
+
 def validate_offer(offer: dict) -> dict:
     """Validate an application update offer and enforce digest pinning."""
     if not isinstance(offer, dict):
@@ -42,12 +52,7 @@ def validate_offer(offer: dict) -> dict:
         raise UpdateCheckpointError("Both from_image and to_image must be pinned with @sha256:<64-hex>")
     if not summary:
         raise UpdateCheckpointError("Update offer must include a human-readable changelog summary")
-    raw_sec = offer.get("is_security_fix", False)
-    if not isinstance(raw_sec, bool):
-        raise UpdateCheckpointError("is_security_fix must be a boolean")
-    raw_cves = offer.get("cves")
-    if raw_cves is not None and (isinstance(raw_cves, (str, bytes)) or not isinstance(raw_cves, (list, tuple, set))):
-        raise UpdateCheckpointError("cves must be a list of CVE identifiers")
+    is_security_fix, cves = _validate_offer_security_meta(offer)
     return {
         "app": app,
         "from_version": from_ver,
@@ -55,8 +60,8 @@ def validate_offer(offer: dict) -> dict:
         "from_image": from_img,
         "to_image": to_img,
         "summary": summary,
-        "is_security_fix": raw_sec,
-        "cves": list(raw_cves or []),
+        "is_security_fix": is_security_fix,
+        "cves": cves,
     }
 
 

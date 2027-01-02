@@ -41,6 +41,19 @@ class AgentTaskSpec:
     ai_model: str = "local/qwen2.5-coder-32b"
     data_classification: str = "confidential"
 
+    def _validate_budget_and_routing(self) -> None:
+        if (
+            isinstance(self.max_budget_eur, bool)
+            or not math.isfinite(float(self.max_budget_eur))
+            or self.max_budget_eur <= 0
+            or self.max_budget_eur > 5.0
+        ):
+            raise ValueError("max_budget_eur must be a finite number within (0, 5.0] EUR per task")
+        if str(self.data_classification or "").strip().lower() in {"confidential", "restricted"} and not self.ai_model.startswith("local/"):
+            raise ValueError(
+                f"Confidential/restricted data ({self.data_classification}) must route strictly to a local/ model"
+            )
+
     def validate(self) -> None:
         if not self.task_id or not self.project:
             raise ValueError("task_id and project are required")
@@ -56,17 +69,7 @@ class AgentTaskSpec:
         norm_role = str(self.project_role or "").strip().lower()
         if not norm_role or norm_role in PRIVILEGED_ROLES:
             raise ValueError(f"Agent task role {self.project_role!r} is overly privileged")
-        if (
-            isinstance(self.max_budget_eur, bool)
-            or not math.isfinite(float(self.max_budget_eur))
-            or self.max_budget_eur <= 0
-            or self.max_budget_eur > 5.0
-        ):
-            raise ValueError("max_budget_eur must be a finite number within (0, 5.0] EUR per task")
-        if str(self.data_classification or "").strip().lower() in {"confidential", "restricted"} and not self.ai_model.startswith("local/"):
-            raise ValueError(
-                f"Confidential/restricted data ({self.data_classification}) must route strictly to a local/ model"
-            )
+        self._validate_budget_and_routing()
 
 
 def execute_agent_task(

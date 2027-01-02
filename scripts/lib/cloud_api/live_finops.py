@@ -539,29 +539,27 @@ def _prom_finops_pod_memory_headroom(ctx, parsed):
     }
 
 
+def _build_cpu_saturation_row(k, u: float, lim: float, req: float) -> dict:
+    sat = round((u / lim) * 100.0, 1) if lim > 0 else None
+    rpct = round((u / req) * 100.0, 1) if req > 0 else None
+    return {
+        "namespace": k[0],
+        "pod": k[1],
+        "container": k[2],
+        "usageMilli": int(round(u * 1000.0)),
+        "requestMilli": int(round(req * 1000.0)) if req > 0 else None,
+        "limitMilli": int(round(lim * 1000.0)) if lim > 0 else None,
+        "limitSaturationPct": sat,
+        "requestUtilPct": rpct,
+    }
+
+
 def _prom_finops_cpu_saturation_top(ctx, parsed):
     use_c = _container_prom_map(ctx, 'sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
     lim_c = _container_prom_map(ctx, 'sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
     req_c = _container_prom_map(ctx, 'sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
-    rows_cs = []
-    over80 = 0
-    for k, u in use_c.items():
-        lim = lim_c.get(k, 0.0)
-        req = req_c.get(k, 0.0)
-        sat = round((u / lim) * 100.0, 1) if lim > 0 else None
-        rpct = round((u / req) * 100.0, 1) if req > 0 else None
-        if sat is not None and sat >= 80.0:
-            over80 += 1
-        rows_cs.append({
-            "namespace": k[0],
-            "pod": k[1],
-            "container": k[2],
-            "usageMilli": int(round(u * 1000.0)),
-            "requestMilli": int(round(req * 1000.0)) if req > 0 else None,
-            "limitMilli": int(round(lim * 1000.0)) if lim > 0 else None,
-            "limitSaturationPct": sat,
-            "requestUtilPct": rpct,
-        })
+    rows_cs = [_build_cpu_saturation_row(k, u, lim_c.get(k, 0.0), req_c.get(k, 0.0)) for k, u in use_c.items()]
+    over80 = sum(1 for r in rows_cs if r["limitSaturationPct"] is not None and r["limitSaturationPct"] >= 80.0)
     rows_cs.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["usageMilli"]))
     peak = max((x["limitSaturationPct"] for x in rows_cs if x["limitSaturationPct"] is not None), default=0.0)
     return {

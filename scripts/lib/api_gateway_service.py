@@ -142,6 +142,18 @@ def revoke_consumer_key(
     return {"id": consumer_id, "revoked_at": ts}
 
 
+def _validate_json_body_schema(req_body: dict, body: object) -> tuple[int, str | None]:
+    schema = (((req_body.get("content") or {}).get("application/json") or {}).get("schema") or {})
+    required_fields = schema.get("required") or []
+    if required_fields and not isinstance(body, dict):
+        return 400, "Request body must be a JSON object"
+    if isinstance(body, dict):
+        missing = [f for f in required_fields if f not in body]
+        if missing:
+            return 400, f"Missing required body fields: {', '.join(missing)}"
+    return 200, None
+
+
 def validate_openapi_request(openapi_spec: dict, method: str, path: str, body: dict | None = None) -> tuple[int, str | None]:
     """Validate an incoming request against an OpenAPI 3.0/3.1 document."""
     paths = openapi_spec.get("paths") or {}
@@ -156,17 +168,7 @@ def validate_openapi_request(openapi_spec: dict, method: str, path: str, body: d
     if req_body.get("required") and body is None:
         return 400, f"Request body required for {method.upper()} {path}"
     if body is not None:
-        schema = (
-            ((req_body.get("content") or {}).get("application/json") or {}).get("schema")
-            or {}
-        )
-        required_fields = schema.get("required") or []
-        if required_fields and not isinstance(body, dict):
-            return 400, "Request body must be a JSON object"
-        if isinstance(body, dict):
-            missing = [f for f in required_fields if f not in body]
-            if missing:
-                return 400, f"Missing required body fields: {', '.join(missing)}"
+        return _validate_json_body_schema(req_body, body)
     return 200, None
 
 

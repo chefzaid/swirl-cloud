@@ -279,13 +279,13 @@ def _prom_host_tcp_errors(ctx, parsed):
     udp_errs = _qnum("sum(increase(node_netstat_Udp_InErrors[1h]))")
     retrans_pct = round((retrans / out_segs) * 100.0, 3) if out_segs > 0 else 0.0
     counters = [
-        {"metric": "TCP Retransmitted Segments (1h)", "value": retrans, "status": "warn" if retrans_pct >= 1.0 else "ok"},
+        {"metric": "TCP Retransmitted Segments (1h)", "value": retrans, "status": ("ok", "warn")[retrans_pct >= 1.0]},
         {"metric": "TCP Outgoing Segments (1h)", "value": out_segs, "status": "ok"},
-        {"metric": "TCP InErrs (1h)", "value": in_errs, "status": "err" if in_errs > 0 else "ok"},
-        {"metric": "TCP ListenOverflows (1h)", "value": listen_ovf, "status": "warn" if listen_ovf > 100 else "ok"},
-        {"metric": "TCP ListenDrops (1h)", "value": listen_drp, "status": "warn" if listen_drp > 100 else "ok"},
-        {"metric": "TCP Timeouts (1h)", "value": tcp_tmo, "status": "warn" if tcp_tmo > 500 else "ok"},
-        {"metric": "UDP InErrors (1h)", "value": udp_errs, "status": "err" if udp_errs > 0 else "ok"},
+        {"metric": "TCP InErrs (1h)", "value": in_errs, "status": ("ok", "err")[in_errs > 0]},
+        {"metric": "TCP ListenOverflows (1h)", "value": listen_ovf, "status": ("ok", "warn")[listen_ovf > 100]},
+        {"metric": "TCP ListenDrops (1h)", "value": listen_drp, "status": ("ok", "warn")[listen_drp > 100]},
+        {"metric": "TCP Timeouts (1h)", "value": tcp_tmo, "status": ("ok", "warn")[tcp_tmo > 500]},
+        {"metric": "UDP InErrors (1h)", "value": udp_errs, "status": ("ok", "err")[udp_errs > 0]},
     ]
     return {
         "summary": {
