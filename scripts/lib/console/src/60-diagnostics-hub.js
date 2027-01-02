@@ -850,8 +850,7 @@ function _summarizeAll7Sweep([sec, sto, net, fin, obs, git, hst]) {
 }
 
 async function _runDiagnosticsAll7Sweep(sweepBanner) {
-  sweepBanner.textContent = "";
-  sweepBanner.appendChild(callout("Running consolidated All-7 Domain Executive Sweep in parallel…"));
+  sweepBanner.textContent = ""; sweepBanner.appendChild(callout("Running consolidated All-7 Domain Executive Sweep in parallel…"));
   const t0 = Date.now();
   try {
     const items = _summarizeAll7Sweep(await Promise.all([
@@ -867,10 +866,7 @@ async function _runDiagnosticsAll7Sweep(sweepBanner) {
       ...items.map(([k, ok, txt]) => el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, style: "font-size:10.5px", text: `${k}: ${txt}` })),
       _hubCopyBtn("Copy MD", () => mdLines, "All-7 executive sweep Markdown copied"),
     ));
-  } catch (e) {
-    sweepBanner.textContent = "";
-    sweepBanner.appendChild(renderActionableError(e));
-  }
+  } catch (e) { sweepBanner.textContent = ""; sweepBanner.appendChild(renderActionableError(e)); }
 }
 
 const _DIAG_HUB_PIN_KEY = "swirl_console_pinned_audits_v1";
@@ -1041,20 +1037,16 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const sweepBanner = divStyled("margin-bottom:10px");
   const { topRow, searchInp } = _buildDiagnosticsHubTopRow(catalog.length, sweepBanner);
   const [chipBar, statusLine, listSlot] = [divStyled("display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px"), el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" }), el("div", { class: "hub-grid" })];
-  const launchItem = (item) => { recordRecent(item.title); closeModal(); item.run(); };
-  const togglePin = (title) => { pinnedSet.has(title) ? pinnedSet.delete(title) : pinnedSet.add(title); savePins(); renderChips(); renderList(); };
+  const [launchItem, togglePin] = [(item) => { recordRecent(item.title); closeModal(); item.run(); }, (title) => { pinnedSet.has(title) ? pinnedSet.delete(title) : pinnedSet.add(title); savePins(); renderChips(); renderList(); }];
   const renderChips = () => _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, prefs.getRecent().length, (c) => { activeCat = c; renderChips(); renderList(); });
   const renderList = () => {
-    const recentList = prefs.getRecent();
-    lastFiltered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
+    const recentList = prefs.getRecent(); lastFiltered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
     _renderDiagnosticsHubStatusLine(statusLine, { filteredCount: lastFiltered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList, onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); }, onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); } });
     _renderDiagnosticsHubList(listSlot, lastFiltered, activeCat, { pinnedSet, togglePin, launchItem });
   };
   const wrap = divBox(sweepBanner, topRow, chipBar, statusLine, listSlot);
   _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, { onQuery: (q) => { query = q; renderList(); }, onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); }, getFirstFiltered: () => lastFiltered[0] || null, onLaunch: launchItem });
-  renderChips(); renderList();
-  openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, _buildDiagnosticsHubFooter(catalog));
-  setTimeout(() => searchInp.focus(), 20);
+  renderChips(); renderList(); openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, _buildDiagnosticsHubFooter(catalog)); setTimeout(() => searchInp.focus(), 20);
 }
 
 function _renderDeploymentErrorsBody(holder, res) {
@@ -1336,20 +1328,14 @@ function _renderRouteTraceBlastRadiusSlot(namespace, serviceName) {
 }
 
 function _renderRouteTraceBody(holder, namespace, serviceName, tr) {
-  const pr = tr.probe || {};
-  const sv = tr.service || null;
-  const np = tr.networkPolicy || {};
-  const pods = tr.backingPods || [];
-  holder.appendChild(kpiRow(kpiCard("1. HTTPS Edge Probe", pr.up != null ? (pr.up ? `UP (${pr.statusCode || 200})` : "DOWN") : "Internal / Unprobed", pr.latencyMs != null ? `${pr.latencyMs} ms · ${pr.tlsVersion || "TLS"} · ${pr.slo6hPct ?? "—"}% 6h SLO` : (pr.certDaysRemaining != null ? `Cert ${pr.certDaysRemaining}d left` : "No external probe")),
+  const [pr, sv, np, pods] = [tr.probe || {}, tr.service || null, tr.networkPolicy || {}, tr.backingPods || []];
+  holder.appendChild(kpiRow(
+    kpiCard("1. HTTPS Edge Probe", pr.up != null ? (pr.up ? `UP (${pr.statusCode || 200})` : "DOWN") : "Internal / Unprobed", pr.latencyMs != null ? `${pr.latencyMs} ms · ${pr.tlsVersion || "TLS"} · ${pr.slo6hPct ?? "—"}% 6h SLO` : (pr.certDaysRemaining != null ? `Cert ${pr.certDaysRemaining}d left` : "No external probe")),
     kpiCard("2. Ingress Route", `${(tr.ingresses || []).length} rule(s)`, tr.host || "—"),
     kpiCard("3. Service & Endpoints", sv ? `${sv.readyEndpoints} Ready` : "Not Found", sv ? `${sv.clusterIP || "Headless"} · ${(sv.ports || []).slice(0, 2).join(", ")}` : tr.serviceName || "—"),
     kpiCard("4. Zero-Trust NetPol", `${np.policyCount || 0} Policies`, np.defaultDenyIngress ? "Default-Deny Ingress Enforced" : "Open Ingress"),
   ));
-  if ((tr.ingresses || []).length) {
-    holder.appendChild(divStyled("margin-bottom:10px", buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [
-      cellMono(r.ingress, true), r.ingressClass, cellMono(`${r.host}${r.path}`), cellMono(`${r.service}:${r.port}`), cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
-    ]))));
-  }
+  if ((tr.ingresses || []).length) holder.appendChild(divStyled("margin-bottom:10px", buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [cellMono(r.ingress, true), r.ingressClass, cellMono(`${r.host}${r.path}`), cellMono(`${r.service}:${r.port}`), cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn")]))));
   if (tr.host) holder.appendChild(_renderRouteTraceHttpsGradeSlot(tr.host));
   holder.appendChild(cardSub(`5. Backing Pods in ${namespace} (${pods.length})`, "font-weight:600;margin-bottom:6px"));
   holder.appendChild(_renderRouteTraceBlastRadiusSlot(namespace, serviceName));

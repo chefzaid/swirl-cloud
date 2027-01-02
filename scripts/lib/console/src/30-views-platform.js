@@ -299,19 +299,14 @@ function renderFirewalls(container) {
   container.appendChild(pageHeader(t("navFirewalls"), t("firewallsDesc"), "firewalls", [btnSm("Inspect All Live NetworkPolicies", () => { state.liveTab = "routing"; navigate("live-cluster"); })]));
   const [liveFwSlot, ingList, egList, errSlot, outSlot] = [divBox(), divBox(), divBox(), divBox(), divBox()];
   container.appendChild(liveFwSlot); _renderLiveFirewallSummaryCard(liveFwSlot);
-  const ingressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }, { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" }];
-  const egressRules = [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }];
-  const fields = _buildFirewallFormFields();
+  const [ingressRules, egressRules, fields] = [[{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }, { protocol: "TCP", port: 22, end_port: 22, cidr: "10.0.0.0/8" }], [{ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }], _buildFirewallFormFields()];
   _renderFirewallRuleList(ingList, ingressRules); _renderFirewallRuleList(egList, egressRules);
-  const runCompile = (applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot);
-  const canLive = Boolean(state.me && state.me.driver === "kubectl");
+  const [runCompile, canLive] = [(applyLive) => _compileFirewallRules(_buildFirewallRulePayload(fields, ingressRules, egressRules), applyLive, errSlot, outSlot), Boolean(state.me && state.me.driver === "kubectl")];
   container.appendChild(cardBox(
     cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot,
     formRow(formField("Security Group Name", fields.nameIn), formField("Target Scope", fields.targetTypeSel), formField("Target ID or key=value", fields.targetValIn)),
-    miniHeader("margin-top:10px", cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"), btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); _renderFirewallRuleList(ingList, ingressRules); })),
-    ingList,
-    miniHeader("margin-top:14px", cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"), btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); })),
-    egList,
+    miniHeader("margin-top:10px", cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"), btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); _renderFirewallRuleList(ingList, ingressRules); })), ingList,
+    miniHeader("margin-top:14px", cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"), btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); _renderFirewallRuleList(egList, egressRules); })), egList,
     el("div", { class: "form-row", style: "margin-top:12px" }, checkRow(fields.allowWorldCb, "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)"), checkRow(fields.allowSmtpCb, "Override outbound SMTP port 25 abuse block")),
     fieldStyled("margin-bottom:12px", "Security Justification (audited)", fields.justIn),
     pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", { class: "btn", type: "button", text: canLive ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)", disabled: !canLive || (state.me && state.me.role === "viewer"), onclick: () => runCompile(true) })),
@@ -949,21 +944,14 @@ async function _openConfigMapDriftModal() {
   openModal("Live Multi-Environment ConfigMap Drift Matrix (INT / UAT / PROD)", holder, [
     btnSm("Export Drift CSV", () => {
       if (!cachedDiff) return;
-      const rows = (cachedDiff.families || []).flatMap((f) => (f.diffs || []).map((d) => [f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""]));
-      downloadCsv("swirl-configmap-drift.csv", ["Family", "Envs", "Key", "DiffKind", "MissingIn", "INT", "UAT", "PROD"], rows);
+      downloadCsv("swirl-configmap-drift.csv", ["Family", "Envs", "Key", "DiffKind", "MissingIn", "INT", "UAT", "PROD"], (cachedDiff.families || []).flatMap((f) => (f.diffs || []).map((d) => [f.family, (f.environments || []).join("/"), d.key, d.kind, (d.missingIn || []).join(";"), (d.values || {}).int ?? "", (d.values || {}).uat ?? "", (d.values || {}).prod ?? ""])));
     }), btn(t("close"), closeModal),
   ]);
   try {
     const df = await apiGet("/v1/live/configmaps/diff"); cachedDiff = df;
     const [sm, fams] = [df.summary || {}, df.families || []]; holder.textContent = "";
-    holder.appendChild(kpiRow(
-      kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`), kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`),
-      kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"), kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),
-    ));
-    holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
-      cellMono(f.family, true), cellMono((f.environments || []).join(" · ")), cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
-      `${f.inSyncKeys} / ${f.totalKeys}`, _buildConfigMapDriftFamilyDetails(f),
-    ])) : cardSub("No application ConfigMaps found."));
+    holder.appendChild(kpiRow(kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`), kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`), kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"), kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values")));
+    holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [cellMono(f.family, true), cellMono((f.environments || []).join(" · ")), cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")), `${f.inSyncKeys} / ${f.totalKeys}`, _buildConfigMapDriftFamilyDetails(f)])) : cardSub("No application ConfigMaps found."));
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to diff ConfigMaps", "err")); }
 }
 
@@ -971,24 +959,13 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
   const cmRes = await apiGetLive("/v1/live/configmaps", { configMaps: [] });
   if (!cmRes || !cmRes.available) return;
   const cms = cmRes.configMaps || [];
-  const cmNsSel = selStyled("max-width:160px", optEl("", `All app namespaces (${cms.length})`), ...Array.from(new Set(cms.map((c) => c.namespace))).sort().map((n) => optEl(n, n)));
-  const cmSlot = divBox();
+  const [cmNsSel, cmSlot] = [selStyled("max-width:160px", optEl("", `All app namespaces (${cms.length})`), ...Array.from(new Set(cms.map((c) => c.namespace))).sort().map((n) => optEl(n, n))), divBox()];
   const paintCms = () => {
-    const rows = cms.filter((c) => !cmNsSel.value || c.namespace === cmNsSel.value);
-    cmSlot.textContent = "";
-    cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
-      cellPill(c.namespace, "muted"), cellMono(c.name, true),
-      divStyled("display:flex;gap:4px;flex-wrap:wrap", (c.keys || []).slice(0, 6).map((k) => cellPill(k, "info", true))),
-      btnSm("Inspect / Edit", () => _openLiveConfigMapModal(c, onChanged)),
-    ])) : cardSub("No application ConfigMaps found in this namespace."));
+    const rows = cms.filter((c) => !cmNsSel.value || c.namespace === cmNsSel.value); cmSlot.textContent = "";
+    cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [cellPill(c.namespace, "muted"), cellMono(c.name, true), divStyled("display:flex;gap:4px;flex-wrap:wrap", (c.keys || []).slice(0, 6).map((k) => cellPill(k, "info", true))), btnSm("Inspect / Edit", () => _openLiveConfigMapModal(c, onChanged))])) : cardSub("No application ConfigMaps found in this namespace."));
   };
   cmNsSel.addEventListener("change", paintCms); paintCms();
-  slot.appendChild(cardBox(
-    cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", pageActions(
-      cmNsSel, btnSm("Env Drift Diff", _openConfigMapDriftModal, "btn btn-sm btn-primary"),
-      btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))),
-    )), cmSlot,
-  ));
+  slot.appendChild(cardBox(cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", pageActions(cmNsSel, btnSm("Env Drift Diff", _openConfigMapDriftModal, "btn btn-sm btn-primary"), btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))))), cmSlot));
 }
 
 function _buildHierarchicalConfigTable(cfg, onChanged) {
@@ -1084,10 +1061,7 @@ function _buildWebhookRowActions(w, onChanged) {
   const whBase = `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`;
   return pageActions(
     btnSm("Dry-Run Preview", async () => {
-      try {
-        const p = await apiRequest("POST", `${whBase}/test`, {});
-        openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")), btn(t("close"), closeModal)]);
-      } catch (e) { toast(e.message, "err"); }
+      try { const p = await apiRequest("POST", `${whBase}/test`, {}); openModal(`Signed Test-Ping Preview: ${w.name}`, codeBox(JSON.stringify(p, null, 2)), [btnSm("Copy JSON", () => copyText(JSON.stringify(p, null, 2), "Signed webhook payload")), btn(t("close"), closeModal)]); } catch (e) { toast(e.message, "err"); }
     }),
     btnSm("Send Live POST", async () => {
       try {
@@ -1097,10 +1071,7 @@ function _buildWebhookRowActions(w, onChanged) {
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary"),
     btnSm("Deliveries", () => _openWebhookDeliveriesModal(w, whBase)), btnSm("Retries", () => _openWebhookRetriesModal(w, whBase)),
-    btn(t("delete"), async () => {
-      try { await apiRequest("DELETE", whBase); toast(`Deleted webhook ${w.name}`, "warn"); onChanged(); }
-      catch (e) { toast(e.message, "err"); }
-    }, "btn btn-sm btn-danger"),
+    btn(t("delete"), async () => { try { await apiRequest("DELETE", whBase); toast(`Deleted webhook ${w.name}`, "warn"); onChanged(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
   );
 }
 
@@ -1558,27 +1529,18 @@ async function _compileDevEdgeRules(fields, { isLive, errSlot, outSlot, onApplie
 }
 
 function _renderDevTabEdge(container, errSlot, outSlot) {
-  const fields = {
-    app: textInput("", `${state.project}-web`),
-    env: selBox(...["prod", "uat", "int", "preview"].map((x) => optEl(x, x))),
-    ns: selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x))),
-    ip: textInput("Optional CIDRs (comma-separated)", "198.51.100.0/24"),
-    avg: numInput("100"), burst: numInput("200"), staff: checkInput(),
-  };
+  const fields = { app: textInput("", `${state.project}-web`), env: selBox(...["prod", "uat", "int", "preview"].map((x) => optEl(x, x))), ns: selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x))), ip: textInput("Optional CIDRs (comma-separated)", "198.51.100.0/24"), avg: numInput("100"), burst: numInput("200"), staff: checkInput() };
   const [liveSlot, isLive] = [divBox(), Boolean(state.me && state.me.live_k8s)];
   const loadManagedMiddlewares = () => { if (isLive) _loadManagedTraefikMiddlewares(fields.ns, liveSlot); };
   fields.ns.onchange = loadManagedMiddlewares;
   container.appendChild(cardBox(
-    cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")),
-    errSlot,
+    cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")), errSlot,
     formRow(formField("App Name", fields.app), formField("Environment", fields.env), formField("Live Cluster Namespace", fields.ns), formField("IP Allowlist CIDRs", fields.ip)),
     formRow(formField("Rate Limit Average (/s)", fields.avg), formField("Rate Limit Burst", fields.burst)),
     checkRow(fields.staff, "Require Keycloak staff sign-in gate (oauth2-proxy-staff)", "margin-bottom:10px"),
     btn("Compile Traefik Middlewares", () => _compileDevEdgeRules(fields, { isLive, errSlot, outSlot, onApplied: loadManagedMiddlewares }), "btn btn-primary"),
   ));
-  container.appendChild(outSlot);
-  container.appendChild(liveSlot);
-  loadManagedMiddlewares();
+  container.appendChild(outSlot); container.appendChild(liveSlot); loadManagedMiddlewares();
 }
 
 function _renderDevTabClones(container, errSlot, outSlot) {
@@ -1719,10 +1681,7 @@ function _renderDevApiSpecCard(expCard, spec) {
   const [paths, entries] = [(spec && spec.paths) || {}, []];
   Object.entries(paths).forEach(([p, ops]) => Object.entries(ops || {}).forEach(([m, meta]) => entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" })));
   entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-  const [mSel, qIn, domPills, tblSlot] = [
-    selStyled("max-width:120px", optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm))),
-    searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px"), filterPills("margin-bottom:10px"), divBox(),
-  ];
+  const [mSel, qIn, domPills, tblSlot] = [selStyled("max-width:120px", optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm))), searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px"), filterPills("margin-bottom:10px"), divBox()];
   let domFilter = "all";
   const domDefs = [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]];
   function paintApi() {
@@ -1731,10 +1690,7 @@ function _renderDevApiSpecCard(expCard, spec) {
     tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], _buildDevApiRows(rows)) : cardSub("No matching OpenAPI endpoints."));
   }
   mSel.addEventListener("change", paintApi); qIn.addEventListener("input", paintApi); paintApi();
-  expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(
-    mSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
-    btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")),
-  )));
+  expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(mSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))), btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")))));
   expCard.appendChild(domPills); expCard.appendChild(tblSlot);
 }
 
@@ -1783,22 +1739,13 @@ function _buildCompiledCronJobActions(res, { isLive, namespace, appName, jobName
   const [cronDoc, alertDoc] = [(res.manifests || []).find((d) => d && d.kind === "CronJob"), (res.manifests || []).find((d) => d && d.kind === "PrometheusRule")];
   const actions = [btnSm("Copy YAML", () => copyText(res.yaml, "CronJob YAML"))];
   if (isLive && cronDoc) actions.push(btnSm(`Apply CronJob Live to ${namespace}`, async () => {
-    try {
-      const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace, manifest: cronDoc });
-      toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok"); onApplied();
-    } catch (e) { toast(e.message, "err"); }
+    try { const applied = await apiRequest("POST", "/v1/live/apply/cronjob", { namespace, manifest: cronDoc }); toast(`${applied.action} live CronJob ${applied.namespace}/${applied.name}`, "ok"); onApplied(); } catch (e) { toast(e.message, "err"); }
   }, "btn btn-sm btn-primary"));
   if (isLive && alertDoc) actions.push(btnSm("Apply Alert Rule Live", async () => {
-    try {
-      const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", { namespace, manifest: { metadata: alertDoc.metadata || { name: jobName }, spec: alertDoc.spec || alertDoc } });
-      toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok");
-    } catch (e) { toast(e.message, "err"); }
+    try { const applied = await apiRequest("POST", "/v1/live/apply/alert-rule", { namespace, manifest: { metadata: alertDoc.metadata || { name: jobName }, spec: alertDoc.spec || alertDoc } }); toast(`${applied.action} live alert rule ${applied.namespace}/${applied.name}`, "ok"); } catch (e) { toast(e.message, "err"); }
   }));
   if (state.me && state.me.live_gitlab && alertDoc) actions.push(btnSm("Open Alert GitOps MR", async () => {
-    try {
-      const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "alert-rule", name: `${appName}-${jobName}`.toLowerCase(), yaml: res.yaml });
-      toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
-    } catch (e) { toast(e.message, "err"); }
+    try { const mr = await apiRequest("POST", "/v1/live/gitlab/observability-mr", { kind: "alert-rule", name: `${appName}-${jobName}`.toLowerCase(), yaml: res.yaml }); toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok"); } catch (e) { toast(e.message, "err"); }
   }));
   return actions;
 }

@@ -301,14 +301,9 @@ function _renderOrgTransparencyCard(slot, doc, entries) {
 
 async function renderTransparency(container) {
   container.appendChild(pageHeader(t("navTransparency"), t("transparencyDesc"), "transparency", []));
-  const slot = divText(t("loading"));
-  container.appendChild(slot);
+  const slot = divText(t("loading")); container.appendChild(slot);
   try {
-    const [doc, maint, liveAud] = await Promise.all([
-      apiGet(`/orgs/${encodeURIComponent(state.org)}/transparency-log`),
-      apiGetLive("/v1/live/host/maintenance", { backups: {} }),
-      apiGetOr("/v1/live/audit?limit=100", { items: [] }),
-    ]);
+    const [doc, maint, liveAud] = await Promise.all([apiGet(`/orgs/${encodeURIComponent(state.org)}/transparency-log`), apiGetLive("/v1/live/host/maintenance", { backups: {} }), apiGetOr("/v1/live/audit?limit=100", { items: [] })]);
     const [entries, bk, liveOps] = [doc.entries || [], (maint && maint.backups) || {}, (liveAud && liveAud.items) || []];
     slot.textContent = "";
     if (maint && maint.available) {
@@ -900,8 +895,7 @@ function _buildDeploymentTimelineRow(d, onReload) {
 }
 
 function _renderMarketplaceDeploymentsCard(slot, depData) {
-  const [depAppIn, depEnvSel, depShaIn] = [textInput("app-name", "orders-api"), selBox(optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod")), textInput("git SHA", "a91f4c2")];
-  const [depTblSlot, depErr, waveOut] = [divBox(), divBox(), divBox()];
+  const [depAppIn, depEnvSel, depShaIn, depTblSlot, depErr, waveOut] = [textInput("app-name", "orders-api"), selBox(optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod")), textInput("git SHA", "a91f4c2"), divBox(), divBox(), divBox()];
   const reloadDeployments = async () => paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []);
   function paintDeployments(rows) {
     depTblSlot.textContent = "";
@@ -916,10 +910,7 @@ function _renderMarketplaceDeploymentsCard(slot, depData) {
     } catch (e) { waveOut.appendChild(renderActionableError(e)); }
   })), depErr, formRow(formField("App", depAppIn), formField("Environment", depEnvSel), formField("Git SHA", depShaIn), fieldEnd(btnSm("Record Signed Release", async () => {
     depErr.textContent = "";
-    try {
-      await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() });
-      toast("Signed deployment revision recorded", "ok"); await reloadDeployments();
-    } catch (e) { depErr.appendChild(renderActionableError(e)); }
+    try { await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() }); toast("Signed deployment revision recorded", "ok"); await reloadDeployments(); } catch (e) { depErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary btn-sm"))), depTblSlot, waveOut));
 }
 
@@ -949,21 +940,15 @@ function _renderMarketplaceLivePreviewsCard(slot, { prvAppIn, prvMrIn, prvTtlIn 
   const livePrvSlot = cardSub(t("loading"));
   const loadLivePreviews = async () => {
     try {
-      const rows = (await apiGet("/v1/live/previews")).previews || [];
-      livePrvSlot.textContent = "";
+      const rows = (await apiGet("/v1/live/previews")).previews || []; livePrvSlot.textContent = "";
       livePrvSlot.appendChild(rows.length ? buildTable(["Namespace", "App", "MR", "Phase", "Expires", "Action"], rows.map((p) => [
         cellMono(p.namespace), p.app || "—", p.mrNumber ? `!${p.mrNumber}` : "—", cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"), formatDate(p.expiresAt),
-        btn("Delete Live Namespace", async () => {
-          try { await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`); toast(`Deleted live preview namespace ${p.namespace}`, "warn"); loadLivePreviews(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger"),
+        btn("Delete Live Namespace", async () => { try { await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`); toast(`Deleted live preview namespace ${p.namespace}`, "warn"); loadLivePreviews(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
       ])) : cardSub("No live K3s preview-* namespaces active."));
     } catch (e) { livePrvSlot.textContent = ""; livePrvSlot.appendChild(renderActionableError(e)); }
   };
   slot.appendChild(cardBox(cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
-    try {
-      const res = await apiRequest("POST", "/v1/live/previews", { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value) || 1, ttl_hours: Number(prvTtlIn.value) || 48 });
-      toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok"); loadLivePreviews();
-    } catch (e) { toast(e.message, "err"); }
+    try { const res = await apiRequest("POST", "/v1/live/previews", { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value) || 1, ttl_hours: Number(prvTtlIn.value) || 48 }); toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok"); loadLivePreviews(); } catch (e) { toast(e.message, "err"); }
   }, "btn btn-sm btn-primary"))), livePrvSlot));
   loadLivePreviews();
 }
