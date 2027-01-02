@@ -1664,6 +1664,18 @@ function _renderPromScrapeJobsModal(jSlot, res) {
   ])));
 }
 
+function _renderPromRulePerfModal(rSlot, res) {
+  const sm = res.summary || {};
+  rSlot.appendChild(kpiRow(
+    kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
+    kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
+  ));
+  rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], (res.groups || []).map((g) => [
+    cellMonoMd(g.name, true), String(g.rulesCount), `${g.intervalSeconds}s`, cellMono(`${g.evaluationMs} ms`), `${g.intervalBudgetPct}%`,
+    cellPill(g.status, g.status === "ok" ? "ok" : (g.status === "watch" ? "warn" : "err")),
+  ])));
+}
+
 function _buildPrometheusDiagnosticsButtons() {
   return [
     btnSm("Scrape Job Samples", () => openAsyncAuditModal(
@@ -1676,17 +1688,7 @@ function _buildPrometheusDiagnosticsButtons() {
       "Live Prometheus Rule Group Evaluation Latency",
       "Profiling Prometheus rule group evaluation durations…",
       "/v1/live/prometheus/rules-perf",
-      (rSlot, res) => {
-        const sm = res.summary || {};
-        rSlot.appendChild(kpiRow(
-          kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
-          kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
-        ));
-        rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], (res.groups || []).map((g) => [
-          cellMonoMd(g.name, true), String(g.rulesCount), `${g.intervalSeconds}s`, cellMono(`${g.evaluationMs} ms`), `${g.intervalBudgetPct}%`,
-          cellPill(g.status, g.status === "ok" ? "ok" : (g.status === "watch" ? "warn" : "err")),
-        ])));
-      },
+      _renderPromRulePerfModal,
     )),
     btnSm("TSDB Cardinality", () => openAsyncAuditModal(
       "Live Prometheus TSDB Metric Cardinality Inspector",

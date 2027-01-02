@@ -1927,37 +1927,41 @@ function _buildDevApiRows(rows) {
   });
 }
 
+function _renderDevApiSpecCard(expCard, spec) {
+  expCard.textContent = "";
+  const [paths, entries] = [(spec && spec.paths) || {}, []];
+  for (const [p, ops] of Object.entries(paths)) {
+    for (const [m, meta] of Object.entries(ops || {})) entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" });
+  }
+  entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
+  const [mSel, qIn, domPills, tblSlot] = [
+    selStyled("max-width:120px", optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm))),
+    searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px"), filterPills("margin-bottom:10px"), divBox(),
+  ];
+  let domFilter = "all";
+  const domDefs = [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]];
+  function paintApi() {
+    domPills.textContent = "";
+    for (const [did, dlbl] of domDefs) domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); }));
+    const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase());
+    tblSlot.textContent = "";
+    tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], _buildDevApiRows(rows)) : cardSub("No matching OpenAPI endpoints."));
+  }
+  mSel.addEventListener("change", paintApi); qIn.addEventListener("input", paintApi); paintApi();
+  expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(
+    mSel, qIn,
+    btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
+    btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")),
+  )));
+  expCard.appendChild(domPills); expCard.appendChild(tblSlot);
+}
+
 function _renderDevTabApiExplorer(container) {
   const expCard = loadingCard();
   container.appendChild(expCard);
-  apiGet("/openapi.json").then((spec) => {
-    expCard.textContent = "";
-    const [paths, entries] = [(spec && spec.paths) || {}, []];
-    for (const [p, ops] of Object.entries(paths)) {
-      for (const [m, meta] of Object.entries(ops || {})) entries.push({ method: m.toUpperCase(), path: p, summary: (meta && meta.summary) || "" });
-    }
-    entries.sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
-    const [mSel, qIn, domPills, tblSlot] = [
-      selStyled("max-width:120px", optEl("", `All (${entries.length})`), ...["GET", "POST", "PATCH", "PUT", "DELETE"].map((mm) => optEl(mm, mm))),
-      searchInput("Search path or summary (e.g. /v1/live/)…", "max-width:260px"), filterPills("margin-bottom:10px"), divBox(),
-    ];
-    let domFilter = "all";
-    const domDefs = [["all", `All (${entries.length})`], ["live", `Live Ops (${entries.filter((e) => e.path.startsWith("/v1/live/")).length})`], ["security", "Security / IAM / Vault"], ["compliance", "Compliance / Audit"], ["mutations", "Mutations (POST/PATCH/DEL)"]];
-    function paintApi() {
-      domPills.textContent = "";
-      for (const [did, dlbl] of domDefs) domPills.appendChild(filterPill(dlbl, domFilter === did, () => { domFilter = did; paintApi(); }));
-      const rows = _filterDevApiEntries(entries, mSel.value, domFilter, qIn.value.trim().toLowerCase());
-      tblSlot.textContent = "";
-      tblSlot.appendChild(rows.length ? buildTable(["Method", "Endpoint Path", "Summary", "Try / Copy"], _buildDevApiRows(rows)) : cardSub("No matching OpenAPI endpoints."));
-    }
-    mSel.addEventListener("change", paintApi); qIn.addEventListener("input", paintApi); paintApi();
-    expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(
-      mSel, qIn,
-      btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
-      btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")),
-    )));
-    expCard.appendChild(domPills); expCard.appendChild(tblSlot);
-  }).catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
+  apiGet("/openapi.json")
+    .then((spec) => _renderDevApiSpecCard(expCard, spec))
+    .catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
 }
 
 function _renderDevTabRunners(container, errSlot, outSlot) {

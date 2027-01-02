@@ -141,21 +141,22 @@ function _renderCvesHardeningCard(slot, hard) {
   ));
 }
 
+function _buildCvesHygieneRow(w) {
+  return [
+    cellPill(w.namespace, "muted"), cellMono(`${w.kind}/${w.name}`, true),
+    cellPill(`${w.scorePct}%`, w.scorePct >= 100 ? "ok" : (w.scorePct >= 75 ? "warn" : "err"), true),
+    w.issues.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.issues.slice(0, 6).map((g) => cellPillMono(g))) : spanText("Probes + Requests/Limits + Pinned OK", "color:var(--ok)"),
+    btnSm("Inspect", () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name)),
+  ];
+}
+
 function _renderCvesHygieneCard(slot, hygRes) {
   if (!hygRes || !hygRes.available) return;
-  const ys = hygRes.summary || {};
-  const ylist = hygRes.workloads || [];
-  const yIssuesOnly = checkInput(true);
-  const ySlot = divBox();
+  const [ys, ylist, yIssuesOnly, ySlot] = [hygRes.summary || {}, hygRes.workloads || [], checkInput(true), divBox()];
   function paintHygiene() {
     const rows = ylist.filter((w) => !yIssuesOnly.checked || w.issueCount > 0);
     ySlot.textContent = "";
-    ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
-      cellPill(w.namespace, "muted"), cellMono(`${w.kind}/${w.name}`, true),
-      cellPill(`${w.scorePct}%`, w.scorePct >= 100 ? "ok" : (w.scorePct >= 75 ? "warn" : "err"), true),
-      w.issues.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.issues.slice(0, 6).map((g) => cellPillMono(g))) : spanText("Probes + Requests/Limits + Pinned OK", "color:var(--ok)"),
-      btnSm("Inspect", () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name)),
-    ])) : callout("100% of workloads pass all SRE production-readiness hygiene checks.", "ok"));
+    ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map(_buildCvesHygieneRow)) : callout("100% of workloads pass all SRE production-readiness hygiene checks.", "ok"));
   }
   yIssuesOnly.addEventListener("change", paintHygiene);
   paintHygiene();
@@ -349,33 +350,30 @@ function _renderDatastoresLoggingCard(slot, logTel) {
   ) : null));
 }
 
+function _buildLonghornVolumeRow(v) {
+  const [fsPct, rwDays] = [v.fsUsedPct != null ? v.fsUsedPct : v.usedPct, v.daysUntilFull];
+  const hotVol = (fsPct >= 75) || (rwDays != null && rwDays <= 14);
+  return [
+    cellPill(v.namespace || "—", "muted"),
+    cellMono(v.pvc || v.volume, true),
+    cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
+    `${v.actualGiB} / ${v.capacityGiB} GiB`,
+    divStyled("min-width:130px",
+      meter(v.fsUsedGiB != null ? v.fsUsedGiB : v.actualGiB, v.capacityGiB || 1),
+      el("div", { class: `mono ${hotVol ? "pill pill-warn" : ""}`, style: "font-size:11px;margin-top:2px", text: `${fsPct}%${rwDays != null ? ` · ${rwDays}d runway` : ""}` }),
+    ),
+    cellMono(v.node || "—"),
+  ];
+}
+
 function _renderDatastoresLonghornVolumesCard(slot, lhVols, sm) {
   const vNsSet = Array.from(new Set(lhVols.map((v) => v.namespace).filter(Boolean))).sort();
-  const vNsSel = selStyled("max-width:170px",
-    optEl("", "All namespaces"),
-    ...vNsSet.map((n) => optEl(n, n)),
-  );
-  const vSlot = divBox();
+  const [vNsSel, vSlot] = [selStyled("max-width:170px", optEl("", "All namespaces"), ...vNsSet.map((n) => optEl(n, n))), divBox()];
   function paintVols() {
     const nf = vNsSel.value;
     const rows = lhVols.filter((v) => !nf || v.namespace === nf);
     vSlot.textContent = "";
-    vSlot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Robustness", "Actual / Provisioned", "FS Used / Fill Runway", "Node"], rows.map((v) => {
-      const fsPct = v.fsUsedPct != null ? v.fsUsedPct : v.usedPct;
-      const rwDays = v.daysUntilFull;
-      const hotVol = (fsPct >= 75) || (rwDays != null && rwDays <= 14);
-      return [
-        cellPill(v.namespace || "—", "muted"),
-        cellMono(v.pvc || v.volume, true),
-        cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
-        `${v.actualGiB} / ${v.capacityGiB} GiB`,
-        divStyled("min-width:130px",
-          meter(v.fsUsedGiB != null ? v.fsUsedGiB : v.actualGiB, v.capacityGiB || 1),
-          el("div", { class: `mono ${hotVol ? "pill pill-warn" : ""}`, style: "font-size:11px;margin-top:2px", text: `${fsPct}%${rwDays != null ? ` · ${rwDays}d runway` : ""}` }),
-        ),
-        cellMono(v.node || "—"),
-      ];
-    })) : cardSub("No Longhorn volumes match this filter."));
+    vSlot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Robustness", "Actual / Provisioned", "FS Used / Fill Runway", "Node"], rows.map(_buildLonghornVolumeRow)) : cardSub("No Longhorn volumes match this filter."));
   }
   vNsSel.addEventListener("change", paintVols);
   paintVols();

@@ -1592,22 +1592,23 @@ vm.runInContext(`(async () => {
                 for end in range(start + 1, len(lines)):
                     if lines[end] == "}":
                         length = end - start + 1
-                        if length >= 33:
+                        if length >= 32:
                             long_js.append(f"{js_path.name}:{start + 1} {m.group(1)} ({length}L)")
                         break
-        self.assertEqual([], long_js, f"Console JS functions >= 33L: {long_js}")
+        self.assertEqual([], long_js, f"Console JS functions >= 32L: {long_js}")
 
         branch_nodes = (_ast.If, _ast.For, _ast.AsyncFor, _ast.While, _ast.ExceptHandler, _ast.With, _ast.AsyncWith, _ast.IfExp)
         complex_py = []
-        py_paths = sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "scripts/lib").rglob("*.py"))
-        for py_path in py_paths:
+        top_py_paths = sorted((ROOT / "scripts").glob("*.py"))
+        lib_py_paths = sorted((ROOT / "scripts/lib").rglob("*.py"))
+        for py_path, limit in [(p, 8) for p in top_py_paths] + [(p, 9) for p in lib_py_paths]:
             tree = _ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
             for node in _ast.walk(tree):
                 if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
                     br = sum(1 for n in _ast.walk(node) if isinstance(n, branch_nodes))
-                    if br >= 9:
-                        complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br})")
-        self.assertEqual([], complex_py, f"Python functions with br >= 9: {complex_py}")
+                    if br >= limit:
+                        complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br} >= {limit})")
+        self.assertEqual([], complex_py, f"Python functions exceeding branch limit: {complex_py}")
 
     def test_no_undefined_python_names_in_scripts(self):
         import ast as _ast

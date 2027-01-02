@@ -593,37 +593,36 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
   loadKeys();
 }
 
+function _renderLonghornRecurringJobsBody(slot, res) {
+  const [sm, jobs, uncov] = [res.summary || {}, res.jobs || [], res.uncoveredVolumes || []];
+  if (!res.available) {
+    slot.appendChild(callout(res.error || "Longhorn RecurringJobs not readable.", "warn"));
+    return;
+  }
+  slot.appendChild(kpiRow(kpiCard("Recurring Jobs", String(sm.totalJobs || 0), `${sm.backupJobs || 0} backup · ${sm.snapshotJobs || 0} snap · ${sm.trimJobs || 0} trim`),
+    kpiCard("Backup Policy Coverage", `${sm.coveragePct ?? 0}%`, `${sm.backupCoveredVolumes || 0} / ${sm.totalVolumes || 0} volumes covered`),
+    kpiCard("Uncovered Volumes", String(sm.uncoveredVolumes || 0), sm.uncoveredVolumes ? "No matching backup job" : "All volumes protected"),
+  ));
+  slot.appendChild(jobs.length ? buildTable(["Job Name", "Task", "Cron", "Retain", "Groups", "Matched Vols"], jobs.map((j) => [
+    cellMono(j.name, true), cellPill(j.task, String(j.task || "").includes("backup") ? "ok" : "muted"),
+    cellMono(j.cron), String(j.retain), cellMonoSm((j.groups || []).join(", ") || "—"), String(j.matchedVolumes),
+  ])) : callout("No Longhorn RecurringJob policies configured.", "warn"));
+  if (uncov.length) {
+    slot.appendChild(cardSub(`Volumes Without Matching Backup RecurringJob (${uncov.length})`, "font-weight:600;margin:12px 0 6px"));
+    slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [
+      cellMonoMd(u.pvc, true), u.state, String(u.sizeGiB), cellMonoSm((u.groups || []).join(", ") || "none"),
+    ])));
+  }
+}
+
 function openLonghornRecurringJobsModal() {
-  openLiveAuditModal("Longhorn Recurring Jobs & Backup Policy Coverage", "Loading Longhorn RecurringJob schedules and volume backup coverage…", "/v1/live/storage/recurring-jobs", "storage-recurring-jobs", (slot, res) => {
-    const sm = res.summary || {};
-    const jobs = res.jobs || [];
-    const uncov = res.uncoveredVolumes || [];
-    if (!res.available) {
-      slot.appendChild(callout(res.error || "Longhorn RecurringJobs not readable.", "warn"));
-      return;
-    }
-    slot.appendChild(kpiRow(kpiCard("Recurring Jobs", String(sm.totalJobs || 0), `${sm.backupJobs || 0} backup · ${sm.snapshotJobs || 0} snap · ${sm.trimJobs || 0} trim`),
-      kpiCard("Backup Policy Coverage", `${sm.coveragePct ?? 0}%`, `${sm.backupCoveredVolumes || 0} / ${sm.totalVolumes || 0} volumes covered`),
-      kpiCard("Uncovered Volumes", String(sm.uncoveredVolumes || 0), sm.uncoveredVolumes ? "No matching backup job" : "All volumes protected"),
-    ));
-    slot.appendChild(jobs.length ? buildTable(["Job Name", "Task", "Cron", "Retain", "Groups", "Matched Vols"], jobs.map((j) => [
-      cellMono(j.name, true),
-      cellPill(j.task, String(j.task || "").includes("backup") ? "ok" : "muted"),
-      cellMono(j.cron),
-      String(j.retain),
-      cellMonoSm((j.groups || []).join(", ") || "—"),
-      String(j.matchedVolumes),
-    ])) : callout("No Longhorn RecurringJob policies configured.", "warn"));
-    if (uncov.length) {
-      slot.appendChild(cardSub(`Volumes Without Matching Backup RecurringJob (${uncov.length})`, "font-weight:600;margin:12px 0 6px"));
-      slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [
-        cellMonoMd(u.pvc, true),
-        u.state,
-        String(u.sizeGiB),
-        cellMonoSm((u.groups || []).join(", ") || "none"),
-      ])));
-    }
-  });
+  openLiveAuditModal(
+    "Longhorn Recurring Jobs & Backup Policy Coverage",
+    "Loading Longhorn RecurringJob schedules and volume backup coverage…",
+    "/v1/live/storage/recurring-jobs",
+    "storage-recurring-jobs",
+    _renderLonghornRecurringJobsBody,
+  );
 }
 
 function openPodVolumeMountsModal() {

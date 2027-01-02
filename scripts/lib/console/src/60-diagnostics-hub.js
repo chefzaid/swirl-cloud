@@ -988,6 +988,20 @@ function _buildDiagnosticsHubTopRow(catalogLength, sweepBanner) {
   return { topRow, searchInp };
 }
 
+function _registerDiagnosticsHubWindowHooks(searchInp, wrap, cats, handlers) {
+  if (typeof window === "undefined") return;
+  window._swirlHubSelectCatByIndex = (idx) => {
+    if (!wrap.isConnected || idx < 0 || idx >= cats.length) return false;
+    handlers.onSelectCat(cats[idx]);
+    return true;
+  };
+  window._swirlHubFocusSearch = () => {
+    if (!wrap.isConnected) return false;
+    searchInp.focus(); searchInp.select();
+    return true;
+  };
+}
+
 function _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, handlers) {
   searchInp.addEventListener("input", () => handlers.onQuery(searchInp.value));
   searchInp.addEventListener("keydown", (ev) => {
@@ -1007,18 +1021,7 @@ function _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, handlers) 
       if (firstItem) { ev.preventDefault(); handlers.onLaunch(firstItem); }
     }
   });
-  if (typeof window !== "undefined") {
-    window._swirlHubSelectCatByIndex = (idx) => {
-      if (!wrap.isConnected || idx < 0 || idx >= cats.length) return false;
-      handlers.onSelectCat(cats[idx]);
-      return true;
-    };
-    window._swirlHubFocusSearch = () => {
-      if (!wrap.isConnected) return false;
-      searchInp.focus(); searchInp.select();
-      return true;
-    };
-  }
+  _registerDiagnosticsHubWindowHooks(searchInp, wrap, cats, handlers);
 }
 
 function _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, recentLen, onSelect) {
@@ -1197,32 +1200,40 @@ function _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn) {
   pre.textContent = filtered.length ? filtered.join("\n") : "(no matching log lines)";
 }
 
+async function _fetchMergedDeploymentLogs(namespace, deployment, controls, metaLine, pre, silent) {
+  if (!silent) pre.textContent = t("loading");
+  try {
+    const qs = new URLSearchParams({ tail: controls.tailSel.value });
+    if (controls.prevCb.checked) qs.set("previous", "true");
+    const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/logs?${qs.toString()}`);
+    const rawLogs = r.logs || "";
+    const podsScanned = r.podsScanned || [];
+    _syncDeploymentLogsPodOptions(controls.podFilter, podsScanned);
+    metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${podsScanned.length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
+    _paintMergedDeploymentLogs(pre, rawLogs, controls.podFilter, controls.filterIn);
+    if (silent) pre.scrollTop = pre.scrollHeight;
+    return rawLogs;
+  } catch (e) {
+    if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`;
+    return null;
+  }
+}
+
 function openLiveDeploymentLogsModal(namespace, deployment) {
   const metaLine = cardSub("Merging logs across all pods…", "margin-bottom:8px");
   const pre = codeBox(t("loading"), "max-height:58vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
   let [rawLogs, stopAuto] = ["", () => {}];
   const controls = _createDeploymentLogsControls({
-    onFilter: () => _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn),
+    onFilter: () => _paintMergedDeploymentLogs(pre, rawLogs, controls.podFilter, controls.filterIn),
     onRefresh: () => loadMerged(false),
     onPrevChange: () => { if (controls.prevCb.checked) stopAuto(); loadMerged(false); },
   });
-  const { tailSel, podFilter, filterIn, prevCb, autoBtn, toolbar } = controls;
   async function loadMerged(silent = false) {
-    if (!silent) pre.textContent = t("loading");
-    try {
-      const qs = new URLSearchParams({ tail: tailSel.value });
-      if (prevCb.checked) qs.set("previous", "true");
-      const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/logs?${qs.toString()}`);
-      rawLogs = r.logs || "";
-      const podsScanned = r.podsScanned || [];
-      _syncDeploymentLogsPodOptions(podFilter, podsScanned);
-      metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${podsScanned.length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
-      _paintMergedDeploymentLogs(pre, rawLogs, podFilter, filterIn);
-      if (silent) pre.scrollTop = pre.scrollHeight;
-    } catch (e) { if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`; }
+    const next = await _fetchMergedDeploymentLogs(namespace, deployment, controls, metaLine, pre, silent);
+    if (next !== null) rawLogs = next;
   }
-  stopAuto = _bindPodLogsAutoTail(autoBtn, loadMerged, 5);
-  openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, divBox(metaLine, toolbar, pre), [
+  stopAuto = _bindPodLogsAutoTail(controls.autoBtn, loadMerged, 5);
+  openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, divBox(metaLine, controls.toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),
     btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")),
     btn(t("close"), closeModal),
@@ -1591,26 +1602,27 @@ function _renderArgocdResourceSummary(holder, d, sm, conditions) {
   }
 }
 
+function _buildArgocdResourceRow(r) {
+  return [
+    cellMono(r.kind),
+    r.namespace || "cluster",
+    cellMono(r.name, true),
+    cellPill(r.status, r.status === "Synced" ? "ok" : "warn"),
+    r.health ? cellPill(r.health, r.health === "Healthy" ? "ok" : "warn") : "—",
+    spanText(r.healthMessage || "—", "font-size:12px;color:var(--muted)"),
+  ];
+}
+
 function _renderArgocdResourceTreeBody(holder, appName, d) {
-  const sm = d.summary || {};
-  const resources = d.resources || [];
-  const conditions = d.conditions || [];
+  const [sm, resources, conditions] = [d.summary || {}, d.resources || [], d.conditions || []];
   const onlyIssues = checkInput((sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0);
   const qIn = searchInput("Filter Kind / Namespace / Name…", "max-width:240px");
   const tblSlot = divStyled("max-height:360px;overflow:auto;margin-top:8px");
   function paintRes() {
-    const q = qIn.value.trim().toLowerCase();
-    const io = onlyIssues.checked;
+    const [q, io] = [qIn.value.trim().toLowerCase(), onlyIssues.checked];
     const rows = resources.filter((r) => (!io || r.status !== "Synced" || (r.health && r.health !== "Healthy")) && (!q || `${r.kind} ${r.namespace} ${r.name} ${r.healthMessage}`.toLowerCase().includes(q)));
     tblSlot.textContent = "";
-    tblSlot.appendChild(rows.length ? buildTable(["Kind", "Namespace", "Name", "Sync", "Health", "Message"], rows.slice(0, 200).map((r) => [
-      cellMono(r.kind),
-      r.namespace || "cluster",
-      cellMono(r.name, true),
-      cellPill(r.status, r.status === "Synced" ? "ok" : "warn"),
-      r.health ? cellPill(r.health, r.health === "Healthy" ? "ok" : "warn") : "—",
-      spanText(r.healthMessage || "—", "font-size:12px;color:var(--muted)"),
-    ])) : callout("All managed resources are Synced and Healthy.", "ok"));
+    tblSlot.appendChild(rows.length ? buildTable(["Kind", "Namespace", "Name", "Sync", "Health", "Message"], rows.slice(0, 200).map(_buildArgocdResourceRow)) : callout("All managed resources are Synced and Healthy.", "ok"));
   }
   onlyIssues.addEventListener("change", paintRes);
   qIn.addEventListener("input", paintRes);
