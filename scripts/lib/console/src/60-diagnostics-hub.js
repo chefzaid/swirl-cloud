@@ -796,22 +796,19 @@ function _hubCopyBtn(label, getText, okMsg) {
 }
 
 async function _runDiagnosticsPillarSweep(sweepBanner) {
-  sweepBanner.textContent = "";
-  sweepBanner.appendChild(callout("Running parallel 6-pillar live executive sweep across Pulse, Scorecard, Prom Jobs, ExternalSecrets, PVCs & Host Thermals…"));
+  sweepBanner.textContent = ""; sweepBanner.appendChild(callout("Running parallel 6-pillar live executive sweep across Pulse, Scorecard, Prom Jobs, ExternalSecrets, PVCs & Host Thermals…"));
   const t0 = Date.now();
   try {
     const [pulse, sc, jobs, es, pvc, therm] = await Promise.all([
       apiGet("/v1/live/executive/pulse"), apiGet("/v1/live/platform/domains-scorecard"),
       apiGet("/v1/live/prometheus/jobs-up"), apiGet("/v1/live/vault/es-freshness"),
-      apiGet("/v1/live/storage/pvc-health"), apiGet("/v1/live/host/thermals-fds"),
-    ]);
+      apiGet("/v1/live/storage/pvc-health"), apiGet("/v1/live/host/thermals-fds")]);
     const [scSm, jbSm, esSm, pvSm, thSm] = [sc.summary || {}, jobs.summary || {}, es.summary || {}, pvc.summary || {}, therm.summary || {}];
     const allGreen = pulse.status === "green" && jbSm.allUp !== false && esSm.failedCount === 0 && pvSm.allBound !== false;
     sweepBanner.textContent = "";
     sweepBanner.appendChild(el("div", { class: `callout ${allGreen ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" },
       cellStrong(`6-Pillar Sweep (${Date.now() - t0}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}`),
-      cellMonoSm(`Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C`),
-    ));
+      cellMonoSm(`Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C`)));
   } catch (e) { sweepBanner.textContent = ""; sweepBanner.appendChild(renderActionableError(e)); }
 }
 
@@ -852,16 +849,14 @@ async function _runDiagnosticsAll7Sweep(sweepBanner) {
     const items = _summarizeAll7Sweep(await Promise.all([
       "/v1/live/security/pod-host-pid-ipc-net-summary", "/v1/live/storage/pvc-resize-conditions",
       "/v1/live/network/ingress-tls-hosts-matrix", "/v1/live/finops/namespace-memory-limits-slack",
-      "/v1/live/observability/prom-targets-by-job-health", "/v1/live/argocd/governance", "/v1/live/host/memory-swap-and-zram",
-    ].map((u) => apiGet(u))));
+      "/v1/live/observability/prom-targets-by-job-health", "/v1/live/argocd/governance", "/v1/live/host/memory-swap-and-zram"].map((u) => apiGet(u))));
     const [passCnt, ms] = [items.filter((x) => x[1]).length, Date.now() - t0];
     const mdLines = [`### Swirl Cloud All-7 Domain Executive Sweep (${passCnt}/7 GREEN · ${ms}ms)`, ...items.map(([k, ok, txt]) => `- **${k}**: ${ok ? "GREEN" : "REVIEW"} — ${txt}`)].join("\n");
     sweepBanner.textContent = "";
     sweepBanner.appendChild(el("div", { class: `callout ${passCnt === 7 ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between" },
       cellStrong(`All-7 Executive (${passCnt}/7 · ${ms}ms):`),
       ...items.map(([k, ok, txt]) => el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, style: "font-size:10.5px", text: `${k}: ${txt}` })),
-      _hubCopyBtn("Copy MD", () => mdLines, "All-7 executive sweep Markdown copied"),
-    ));
+      _hubCopyBtn("Copy MD", () => mdLines, "All-7 executive sweep Markdown copied")));
   } catch (e) { sweepBanner.textContent = ""; sweepBanner.appendChild(renderActionableError(e)); }
 }
 
@@ -1016,9 +1011,8 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const { pinnedSet, savePins, recordRecent } = prefs;
   const cats = ["All", "Pinned", "Recent", ...Array.from(new Set(catalog.map((c) => c.cat)))];
   let [activeCat, query, lastFiltered] = [initialCat || "All", "", []];
-  const sweepBanner = divStyled("margin-bottom:10px");
+  const [sweepBanner, chipBar, statusLine, listSlot] = [divStyled("margin-bottom:10px"), divStyled("display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px"), el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" }), el("div", { class: "hub-grid" })];
   const { topRow, searchInp } = _buildDiagnosticsHubTopRow(catalog.length, sweepBanner);
-  const [chipBar, statusLine, listSlot] = [divStyled("display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px"), el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" }), el("div", { class: "hub-grid" })];
   const [launchItem, togglePin] = [(item) => { recordRecent(item.title); closeModal(); item.run(); }, (title) => { pinnedSet.has(title) ? pinnedSet.delete(title) : pinnedSet.add(title); savePins(); renderChips(); renderList(); }];
   const renderChips = () => _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, prefs.getRecent().length, (c) => { activeCat = c; renderChips(); renderList(); });
   const renderList = () => {
@@ -1032,23 +1026,19 @@ function openDiagnosticsHubModal(initialCat = "All") {
 }
 
 function _renderDeploymentErrorsBody(holder, res) {
-  const [sm, sigs] = [res.summary || {}, res.signatures || []];
-  holder.textContent = "";
+  const [sm, sigs] = [res.summary || {}, res.signatures || []]; holder.textContent = "";
   holder.appendChild(kpiRow(
     kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
     kpiCard("Fatal / Crash", String(sm.fatalCount || 0), "PANIC / OOM / CrashLoop"),
     kpiCard("Errors", String(sm.errorCount || 0), "Exception / 5xx / Refused"),
-    kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`),
-  ));
+    kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`)));
   if (!sigs.length) { holder.appendChild(callout(`Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).`, "ok")); return; }
   holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => [
     cellPill(String(s.severity || "").toUpperCase(), s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted")),
     cellMono(`${s.count}×`, true), cellMonoSm(String((s.affectedPods || []).length)),
     divBox(monoDiv(s.signature, "font-size:12px;word-break:break-word"), el("details", { style: "margin-top:4px" },
       el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
-      codeBox(s.sampleLine || "", "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word"),
-    )),
-  ])));
+      codeBox(s.sampleLine || "", "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word")))])));
 }
 
 function openLiveDeploymentErrorsModal(namespace, deployment) {
@@ -1143,23 +1133,16 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
 }
 
 function _buildWorkloadContainerSpecCard(c) {
-  const sc = c.securityContext || {};
-  const pr = c.probes || {};
+  const [sc, pr] = [c.securityContext || {}, c.probes || {}];
   return cardMb(
-    miniHeader("",
-      cellMono(`Container: ${c.name}`, true),
-      cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),
-    ),
+    miniHeader("", cellMono(`Container: ${c.name}`, true),
+      cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn")),
     monoDiv(c.image || "—", "font-size:12px;margin-bottom:6px;word-break:break-all"),
     cardSub(`Ports: ${(c.ports || []).join(", ") || "—"} · Req: ${JSON.stringify(c.requests || {})} · Lim: ${JSON.stringify(c.limits || {})} · Probes: live=${pr.liveness || "—"} ready=${pr.readiness || "—"}`, "margin-bottom:8px"),
-    (c.envFrom && c.envFrom.length) ? divStyled("margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap",
-      ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true)),
-    ) : null,
+    (c.envFrom && c.envFrom.length) ? divStyled("margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap", ...c.envFrom.map((ef) => cellPill(`envFrom ${ef.kind}: ${ef.name}`, "info", true))) : null,
     (c.envKeys && c.envKeys.length) ? el("details", null,
       el("summary", { style: "cursor:pointer;font-size:12px;color:var(--muted)", text: `Environment Variable Key Sources (${c.envKeys.length} keys — values redacted)` }),
-      divStyled("margin-top:6px", buildTable(["Env Key", "Source"], c.envKeys.map((ek) => [cellMono(ek.name, true), cellMono(ek.source)]))),
-    ) : null,
-  );
+      divStyled("margin-top:6px", buildTable(["Env Key", "Source"], c.envKeys.map((ek) => [cellMono(ek.name, true), cellMono(ek.source)])))) : null);
 }
 
 async function openLiveWorkloadDetailModal(namespace, kind, name) {
@@ -1363,9 +1346,7 @@ function _renderTriagePlaybooksSection(holder, rb) {
 
 async function openLiveIncidentTriageModal() {
   const holder = cardSub("Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…");
-  openModal("Live Automated Incident Triage & Health Score", holder, [
-    btnSm("Download Diagnostic Snapshot", downloadLiveDiagnosticsSnapshot), btn(t("close"), closeModal),
-  ]);
+  openModal("Live Automated Incident Triage & Health Score", holder, [btnSm("Download Diagnostic Snapshot", downloadLiveDiagnosticsSnapshot), btn(t("close"), closeModal)]);
   try {
     const [tr, rb] = await Promise.all([apiGet("/v1/live/incidents/triage"), apiGetLive("/v1/live/incidents/runbooks", { playbooks: [] })]);
     holder.textContent = "";
@@ -1374,10 +1355,8 @@ async function openLiveIncidentTriageModal() {
     holder.appendChild(kpiRow(kpiCard("Cluster Health Score", `${tr.healthScore ?? 100} / 100`, `Status: ${tr.status || "healthy"}`),
       kpiCard("Critical Findings", String(sm.critical || 0), "Immediate attention"),
       kpiCard("Warnings / Watch", String(sm.warning || 0), "Proactive maintenance"),
-      rb && rb.available ? kpiCard("Matched Playbooks", String((rb.playbooks || []).length), `${rb.activeAnomalyPlaybooks || 0} active anomaly`) : null,
-    ));
-    _renderTriageFindingsSection(holder, tr);
-    _renderTriagePlaybooksSection(holder, rb);
+      rb && rb.available ? kpiCard("Matched Playbooks", String((rb.playbooks || []).length), `${rb.activeAnomalyPlaybooks || 0} active anomaly`) : null));
+    _renderTriageFindingsSection(holder, tr); _renderTriagePlaybooksSection(holder, rb);
   } catch (e) { holder.textContent = ""; holder.appendChild(errCallout(e.message)); }
 }
 

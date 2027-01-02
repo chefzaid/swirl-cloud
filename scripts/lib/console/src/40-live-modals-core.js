@@ -51,13 +51,11 @@ function openLivePodLogsModal(pod) {
       const qs = new URLSearchParams({ tail: tailSel.value });
       if (contSel.value) qs.set("container", contSel.value); if (prevCb.checked) qs.set("previous", "true");
       rawLogs = (await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`)).logs || "";
-      pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
-      if (silent) pre.scrollTop = pre.scrollHeight;
+      pre.textContent = _filterPodLogLines(rawLogs, filterIn.value); if (silent) pre.scrollTop = pre.scrollHeight;
     } catch (e) { if (!silent) pre.textContent = `Error loading live logs: ${e.message}`; }
   }
   stopAutoTail = _bindPodLogsAutoTail(autoBtn, fetchLogs);
-  openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, divBox(toolbar, pre), [btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)), btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")), btn(t("close"), closeModal)], stopAutoTail);
-  fetchLogs(false);
+  openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, divBox(toolbar, pre), [btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)), btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")), btn(t("close"), closeModal)], stopAutoTail); fetchLogs(false);
 }
 
 function _renderPodDetailMetricsSection(bodySlot, pod) {
@@ -129,8 +127,7 @@ function _openIamInviteModal(cachedGroups, onDone) {
 }
 
 function _openIamGroupEditor(user, cachedGroups, onDone) {
-  const memberIds = new Set((user.groups || []).map((g) => g.id));
-  const listWrap = divBox();
+  const [memberIds, listWrap] = [new Set((user.groups || []).map((g) => g.id)), divBox()];
   cachedGroups.forEach((g) => {
     const isMem = memberIds.has(g.id);
     listWrap.appendChild(toolbarRow("padding:6px 0;border-bottom:1px solid var(--border)",
@@ -138,12 +135,9 @@ function _openIamGroupEditor(user, cachedGroups, onDone) {
       btnSm(isMem ? "Remove" : "Add", async () => {
         try {
           await apiRequest(isMem ? "DELETE" : "PUT", `/v1/live/iam/users/${encodeURIComponent(user.id)}/groups/${encodeURIComponent(g.id)}`, isMem ? undefined : {});
-          toast(`${isMem ? "Removed" : "Added"} ${user.username} ${isMem ? "from" : "to"} ${g.name}`, isMem ? "warn" : "ok");
-          closeModal();
-          onDone();
+          toast(`${isMem ? "Removed" : "Added"} ${user.username} ${isMem ? "from" : "to"} ${g.name}`, isMem ? "warn" : "ok"); closeModal(); onDone();
         } catch (err) { toast(err.message, "err"); }
-      }, isMem ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary"),
-    ));
+      }, isMem ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary")));
   });
   openModal(`Manage Groups — ${user.username}`, listWrap, [btn(t("close"), closeModal)]);
 }
@@ -155,16 +149,13 @@ function _openIamSecurityAuditModal() {
     aSlot.appendChild(kpiRow(
       kpiCard("IAM Security Score", `${res.score ?? 0} / 100`, `${sm.findingsCount || 0} finding(s)`),
       kpiCard("MFA Coverage", `${sm.mfaCoveragePct ?? 0}%`, `${sm.enabledUsers || 0} enabled users`),
-      kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`),
-    ));
+      kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`)));
     if (!findings.length) { aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok")); return; }
     aSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-      btnSm("Export CSV", () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation]))),
-    ));
+      btnSm("Export CSV", () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation])))));
     aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
       cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
-      cellMonoMd(f.control, true), f.detail, spanText(f.remediation, "font-size:12px;color:var(--muted)"),
-    ])));
+      cellMonoMd(f.control, true), f.detail, spanText(f.remediation, "font-size:12px;color:var(--muted)")])));
   });
 }
 
@@ -382,9 +373,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
   openModal(`Live Rollout Tracker — ${namespace}/${deployment}`, bodySlot, [
     btnSm("Refresh Now", refreshRollout),
     btnSm("Revision History", () => { stopPoll(); _openDeploymentRevisionHistoryModal(namespace, deployment); }),
-    btnSm("Env Keys & Diff", () => { stopPoll(); openLiveDeploymentEnvKeysModal(namespace, deployment); }),
-    btn(t("close"), closeModal),
-  ], stopPoll);
+    btnSm("Env Keys & Diff", () => { stopPoll(); openLiveDeploymentEnvKeysModal(namespace, deployment); }), btn(t("close"), closeModal)], stopPoll);
   refreshRollout(); pollTimer = setInterval(refreshRollout, 2500);
 }
 
@@ -560,16 +549,12 @@ function _renderRoutingOrphansBody(slot, res) {
   const [sm, broken, empty] = [res.summary || {}, res.brokenIngresses || [], res.emptyServices || []];
   slot.appendChild(kpiRow(kpiCard("Routing Integrity", `${sm.routingIntegrityPct ?? 100}%`, `${sm.totalIngressBackends || 0} Ingress backend(s)`),
     kpiCard("Broken Ingress Routes", String(sm.brokenIngressBackends || 0), sm.brokenIngressBackends ? "503 risk" : "All routes backed"),
-    kpiCard("Zero-Endpoint Services", String(sm.emptyServices || 0), `${sm.totalServices || 0} Services checked`),
-  ));
+    kpiCard("Zero-Endpoint Services", String(sm.emptyServices || 0), `${sm.totalServices || 0} Services checked`)));
   if (broken.length) {
     slot.appendChild(cardSub(`Broken Ingress Backends (${broken.length})`, "font-weight:600;margin-bottom:6px"));
     slot.appendChild(buildTable(["Namespace / Ingress", "Host / Path", "Service", "Issue"], broken.map((b) => [
-      cellMonoSm(`${b.namespace}/${b.ingress}`, true), cellMonoSm(`${b.host}${b.path}`), cellMono(b.service), cellPill(b.issue, "err"),
-    ])));
-  } else {
-    slot.appendChild(callout(`100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.`, "ok", "margin-bottom:10px"));
-  }
+      cellMonoSm(`${b.namespace}/${b.ingress}`, true), cellMonoSm(`${b.host}${b.path}`), cellMono(b.service), cellPill(b.issue, "err")])));
+  } else slot.appendChild(callout(`100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.`, "ok", "margin-bottom:10px"));
   if (empty.length) {
     slot.appendChild(cardSub(`Zero-Endpoint Services (${empty.length})`, "font-weight:600;margin:10px 0 6px"));
     slot.appendChild(buildTable(["Namespace", "Service", "Type", "Issue"], empty.slice(0, 30).map((s) => [cellMono(s.namespace), cellMono(s.service, true), s.type, s.issue])));
@@ -738,21 +723,14 @@ function openControlPlaneSelfCheckModal() {
 
 function openIamRealmPolicyModal() {
   openLiveAuditModal("Keycloak Realm OIDC Crypto & MFA Policy Audit", "Inspecting Keycloak OIDC discovery crypto policy and live MFA posture…", "/v1/live/iam/realm-policy", "iam-realm-policy", (slot, res) => {
-    if (!res.available) {
-      slot.appendChild(callout(res.reason || "Keycloak not configured.", "warn"));
-      return;
-    }
-    const o = res.oidc || {};
-    const p = res.posture || {};
+    if (!res.available) { slot.appendChild(callout(res.reason || "Keycloak not configured.", "warn")); return; }
+    const [o, p] = [res.oidc || {}, res.posture || {}];
     slot.appendChild(kpiRow(kpiCard("MFA Coverage", `${p.mfaCoveragePct ?? 0}%`, `${p.mfaEnrolled || 0} / ${p.enabledUsers || 0} enabled users`),
       kpiCard("Admin MFA", `${p.adminsWithMfa || 0} / ${p.adminUsers || 0}`, `${p.disabledUsers || 0} disabled account(s)`),
-      kpiCard("PKCE S256 / JWKS", o.pkceS256Supported ? "Enforced" : "Missing", `${o.jwksKeysCount || 0} signing key(s)`),
-    ));
+      kpiCard("PKCE S256 / JWKS", o.pkceS256Supported ? "Enforced" : "Missing", `${o.jwksKeysCount || 0} signing key(s)`)));
     slot.appendChild(buildTable(["OIDC Control", "Live Value"], [
-      ["Issuer", cellMonoMd(o.issuer || "—")],
-      ["ID Token Signing Algs", cellMonoSm((o.signingAlgs || []).join(", ") || "—")],
-      ["Grant Types", cellMonoSm((o.grantTypes || []).join(", ") || "—")],
-    ]));
+      ["Issuer", cellMonoMd(o.issuer || "—")], ["ID Token Signing Algs", cellMonoSm((o.signingAlgs || []).join(", ") || "—")],
+      ["Grant Types", cellMonoSm((o.grantTypes || []).join(", ") || "—")]]));
   });
 }
 
@@ -856,9 +834,7 @@ async function openWeeklyOpsModal() {
   const slot = cardSub("Compiling SHA-256 Weekly SRE & CTO Operations Brief…");
   let cachedMd = "";
   openModal("Weekly SRE & CTO Operations Brief (SHA-256)", slot, [
-    btnSm("Copy Weekly Brief Markdown", () => { if (cachedMd) copyText(cachedMd, "Weekly Operations Brief"); }, "btn btn-sm btn-primary"),
-    btn(t("close"), closeModal),
-  ]);
+    btnSm("Copy Weekly Brief Markdown", () => { if (cachedMd) copyText(cachedMd, "Weekly Operations Brief"); }, "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
   try {
     const res = await apiGet("/v1/live/reports/weekly-ops");
     cachedMd = res.markdown || "";
@@ -866,8 +842,7 @@ async function openWeeklyOpsModal() {
     slot.appendChild(kpiRow(
       kpiCard("7d Deploy Velocity", `${m.argocdDeploys7d || 0} deploys`, `${m.argocdActiveApps7d || 0} active Argo CD apps`),
       kpiCard("Pod Readiness / NetPol", `${m.podReadinessPct ?? 100}%`, `NetPol ${m.netpolIngressPct ?? 100}% · Img ${m.imagePolicyScore ?? 100}`),
-      kpiCard("Storage / Backups", `${m.longhornActualGiB ?? 0} GiB`, `Thin ${m.longhornThinUsagePct ?? 0}% · Backup ${m.backupPolicyCoveragePct ?? 0}%`),
-    ));
+      kpiCard("Storage / Backups", `${m.longhornActualGiB ?? 0} GiB`, `Thin ${m.longhornThinUsagePct ?? 0}% · Backup ${m.backupPolicyCoveragePct ?? 0}%`)));
     slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
   } catch (e) { slot.textContent = ""; slot.appendChild(renderActionableError(e)); }
 }
@@ -1148,21 +1123,12 @@ function openShutdownSafetyModal() {
 
 function openGitLabHygieneModal() {
   openLiveAuditModal("GitLab Repository Visibility & Privacy Hygiene", "Checking GitLab repository visibility and zero-public-leak compliance…", "/v1/live/gitlab/hygiene", "gitlab-hygiene", (slot, res) => {
-    if (!res.available) {
-      slot.appendChild(callout(res.reason || "GitLab API not configured.", "warn"));
-      return;
-    }
-    const sm = res.summary || {};
-    const rows = res.projects || [];
+    if (!res.available) { slot.appendChild(callout(res.reason || "GitLab API not configured.", "warn")); return; }
+    const [sm, rows] = [res.summary || {}, res.projects || []];
     slot.appendChild(kpiRow(kpiCard("Projects Audited", String(sm.projectsTotal || 0), `${sm.archivedCount || 0} archived`),
-      kpiCard("Public Exposure Leaks", String(sm.publicExposureCount || 0), sm.privateOnlyCompliant ? "100% Private/Internal" : "Review public repos!"),
-    ));
+      kpiCard("Public Exposure Leaks", String(sm.publicExposureCount || 0), sm.privateOnlyCompliant ? "100% Private/Internal" : "Review public repos!")));
     slot.appendChild(buildTable(["Project", "Visibility", "Default Branch", "Last Activity"], rows.map((p) => [
-      cellMono(p.project, true),
-      cellPill(p.visibility, p.visibility === "public" ? "err" : "ok"),
-      cellMono(p.defaultBranch),
-      formatDate(p.lastActivityAt),
-    ])));
+      cellMono(p.project, true), cellPill(p.visibility, p.visibility === "public" ? "err" : "ok"), cellMono(p.defaultBranch), formatDate(p.lastActivityAt)])));
   });
 }
 

@@ -66,8 +66,7 @@ async function _copyAuditClipboard(text, okMsg) {
 
 function _attachAuditTableSort(tbl, tbody) {
   if (!tbl.tHead || !tbl.tHead.rows || !tbl.tHead.rows[0] || tbody.rows.length < 2) return;
-  const ths = Array.from(tbl.tHead.rows[0].cells);
-  let [sortCol, sortAsc] = [-1, true];
+  const ths = Array.from(tbl.tHead.rows[0].cells); let [sortCol, sortAsc] = [-1, true];
   ths.forEach((th, idx) => {
     if (th.dataset) th.dataset.sortLabel = th.textContent || "";
     th.style.cursor = "pointer"; th.title = "Click to sort column";
@@ -179,16 +178,14 @@ function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload,
   let showRaw = false;
   const mkBtn = (text, tip, onclick) => el("button", { class: "btn btn-sm", type: "button", text, title: tip, onclick });
   const rawBtn = mkBtn("Raw JSON (J)", "Toggle Raw JSON / Formatted view (keyboard shortcut: J)", () => {
-    showRaw = !showRaw;
-    bodySlot.style.display = showRaw ? "none" : ""; rawPre.style.display = showRaw ? "block" : "none";
+    showRaw = !showRaw; bodySlot.style.display = showRaw ? "none" : ""; rawPre.style.display = showRaw ? "block" : "none";
     rawBtn.textContent = showRaw ? "Formatted (J)" : "Raw JSON (J)"; rawBtn.className = showRaw ? "btn btn-sm btn-primary" : "btn btn-sm";
   });
   const copyMdBtn = mkBtn("Copy MD (C)", "Copy Markdown summary to clipboard (keyboard shortcut: C)", () => _copyAuditSummaryMarkdown(title, apiPath, getPayload()));
   const exportCsvBtn = mkBtn("Export CSV (V)", "Download live audit CSV table (keyboard shortcut: V)", () => _exportAuditPayloadCsv(getPayload(), exportSlug));
   const exportJsonBtn = mkBtn("Export JSON (E)", "Download live audit JSON (keyboard shortcut: E)", () => {
     const p = getPayload(); if (!p) return;
-    downloadFile(`swirl-${exportSlug}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`, JSON.stringify(p, null, 2), "application/json");
-    toast(`Exported swirl-${exportSlug}.json`, "ok");
+    downloadFile(`swirl-${exportSlug}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`, JSON.stringify(p, null, 2), "application/json"); toast(`Exported swirl-${exportSlug}.json`, "ok");
   });
   const copyJsonBtn = mkBtn("Copy JSON (O)", "Copy full live audit JSON to clipboard (keyboard shortcut: O)", () => { const p = getPayload(); if (p) _copyAuditClipboard(JSON.stringify(p, null, 2), "Live audit JSON copied to clipboard"); });
   const copyCurlBtn = mkBtn("Copy cURL (U)", "Copy API cURL command to clipboard (keyboard shortcut: U)", () => _copyAuditClipboard(_buildAuditCurlCmd(apiPath), "API cURL command copied to clipboard"));
@@ -244,8 +241,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     } catch (e) { setMeta("error"); bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); }
   };
   const [{ autoBtn, stopAuto }, btns] = [_createAuditAutoRefreshToggle(wrap, load), _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre })];
-  const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); };
-  _bindAuditModalShortcuts(wrap, bodySlot, { reload: load, ...btns, backHub, autoBtn }); openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto })); load();
+  const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); }; _bindAuditModalShortcuts(wrap, bodySlot, { reload: load, ...btns, backHub, autoBtn }); openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto })); load();
 }
 
 function openPriorityAuditModal() {
