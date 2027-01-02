@@ -1605,9 +1605,9 @@ vm.runInContext(`(async () => {
             for node in _ast.walk(tree):
                 if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
                     br = sum(1 for n in _ast.walk(node) if isinstance(n, branch_nodes))
-                    if br >= 8:
-                        complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br} >= 8)")
-        self.assertEqual([], complex_py, f"Python functions with br >= 8: {complex_py}")
+                    if br >= 7:
+                        complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br} >= 7)")
+        self.assertEqual([], complex_py, f"Python functions with br >= 7: {complex_py}")
 
     def test_no_undefined_python_names_in_scripts(self):
         import ast as _ast

@@ -308,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(24, len(bm_tools))
+        self.assertEqual(25, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -332,6 +332,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_backup_placement", {"retention_days": 60}),
             ("swirl_baremetal_incidents", {}),
             ("swirl_baremetal_sla_audit", {}),
+            ("swirl_baremetal_latency_matrix", {"target_rtt_ms": 15.0}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -627,7 +628,18 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertEqual(5, ovh_sla["creditPct"])
         self.assertEqual(64, len(sla_res["auditSha256"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, bmc, power, summary, burn-in-script)
+        # EU Datacenter Latency, IXP Peering & Quorum Matrix
+        self.assertIn("/v1/baremetal/latency-matrix", oa["paths"])
+        st_lat, lat_res = self._req("GET", "/v1/baremetal/latency-matrix?target_rtt_ms=15")
+        self.assertEqual(200, st_lat)
+        self.assertEqual("active-fleet", lat_res["mode"])
+        self.assertGreaterEqual(lat_res["siteCount"], 2)
+        self.assertGreaterEqual(lat_res["pairCount"], 1)
+        self.assertGreater(lat_res["maxRttMs"], 0)
+        self.assertEqual(64, len(lat_res["matrixSha256"]))
+        self.assertTrue(all(p["replicationMode"] in ("sync-quorum", "async-dr") for p in lat_res["pairs"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -644,6 +656,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "incident-add", "--provider", "hetzner", "--downtime-minutes", "50", "--summary", "FSN1 switch reboot"],
             ["baremetal", "incidents"],
             ["baremetal", "sla-audit"],
+            ["baremetal", "latency-matrix", "--target-rtt-ms", "15"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
