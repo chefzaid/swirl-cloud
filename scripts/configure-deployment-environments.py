@@ -752,6 +752,24 @@ def shared_tls_store_guard(target, context):
             raise ValueError("The shared Traefik TLSStore must use the inventory platform certificate")
 
 
+def _probe_local_ingress(platform, target, context, check, tls_cert):
+    # Check this namespace's certificate without modifying Traefik's global default.
+    hostname = application_hostname(context, "registration-check")
+    ingress_name = "registration-check-" + os.urandom(4).hex()
+    tls = {"hosts": [hostname]}
+    if not uses_central_tls(context):
+        tls["secretName"] = context["tlsSecretName"]
+    ingress = object_("Ingress", ingress_name, namespace=context["namespace"], api=NETWORKING_API, spec={
+        "ingressClassName": "traefik", "tls": [tls],
+        "rules": [{"host": hostname, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": {"service": {"name": ingress_name, "port": {"number": 80}}}}]}}]})
+    trust = ingress_trust(tls_cert)
+    try:
+        target.apply(ingress)
+        probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": hostname}, secret={CA_KEY: trust})
+    finally:
+        target.call("delete", "ingress", ingress_name, "-n", context["namespace"], "--ignore-not-found", NO_WAIT)
+
+
 def register_local(args, inventory, context, platform, target, identity):
     """Add namespaces to an existing platform without replacing any shared controller."""
     current = platform.get("configmap", "deployment-environments", "infra", optional=True)
@@ -799,25 +817,9 @@ def register_local(args, inventory, context, platform, target, identity):
     check = (ROOT / "config/application-cluster/check-connectivity.py").read_text()
     probe(platform, "infra", check, {"mode": "api", "server": context["server"], "namespace": context["namespace"]},
           secret={"token": argo_token, CA_KEY: base64.b64decode(identity["caData"]).decode()})
-    ca = None
-    if services["vault"].get("caSecretName"):
-        ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode()
+    ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode() if services["vault"].get("caSecretName") else None
     probe(target, context["namespace"], check, {"mode": "dependencies", "services": services}, secret={CA_KEY: ca} if ca else None)
-    # Check this namespace's certificate without modifying Traefik's global default.
-    hostname = application_hostname(context, "registration-check")
-    ingress_name = "registration-check-" + os.urandom(4).hex()
-    tls = {"hosts": [hostname]}
-    if not uses_central_tls(context):
-        tls["secretName"] = context["tlsSecretName"]
-    ingress = object_("Ingress", ingress_name, namespace=context["namespace"], api=NETWORKING_API, spec={
-        "ingressClassName": "traefik", "tls": [tls],
-        "rules": [{"host": hostname, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": {"service": {"name": ingress_name, "port": {"number": 80}}}}]}}]})
-    trust = ingress_trust(args.tls_cert)
-    try:
-        target.apply(ingress)
-        probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": hostname}, secret={CA_KEY: trust})
-    finally:
-        target.call("delete", "ingress", ingress_name, "-n", context["namespace"], "--ignore-not-found", NO_WAIT)
+    _probe_local_ingress(platform, target, context, check, args.tls_cert)
     platform.apply(argo_project(context, inventory["platform"]["domain"], inventory["platform"]["internalDomain"]))
     registration = cluster_registration(context, identity, argo_token)
     publish_registration(platform, target, registration, current, updated, token_name, pending)

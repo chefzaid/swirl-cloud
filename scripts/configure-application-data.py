@@ -632,6 +632,24 @@ def reconcile_environment(api, args, inventory, admin_password):
     print(_format_reconcile_summary(args, spec, database_ready))
 
 
+def _reconcile_with_vault(api, args, inventory):
+    if args.prepare_legacy_auth:
+        prepare_legacy_redis(api)
+        print("Legacy Redis credentials staged. Migrate existing trusted clients to application-redis-legacy-auth, then prepare and activate the authenticated profile.")
+        return
+    if args.prepare_auth:
+        prepare_auth(api, args, inventory)
+        return
+    admin, _ = Services._kv_get(api, REDIS_ADMIN_PATH)
+    if not admin.get("password"):
+        raise ServiceError("Prepare shared Redis authentication and apply the application-data Helm profile first")
+    require_ready(inventory, admin["password"])
+    if args.check:
+        print("Shared Redis authentication and Kafka application listeners are ready.")
+        return
+    reconcile_environment(api, args, inventory, admin["password"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", "--inventory", dest="config", required=True)
@@ -670,21 +688,7 @@ def main():
     services = Services(None, kubectl, {"APPLICATION_NAME": args.application or "application-data",
                         "GITLAB_PROJECT_ID": "data", "GITLAB_PROJECT_PATH": "application-data"})
     with services._vault() as api:
-        if args.prepare_legacy_auth:
-            prepare_legacy_redis(api)
-            print("Legacy Redis credentials staged. Migrate existing trusted clients to application-redis-legacy-auth, then prepare and activate the authenticated profile.")
-            return
-        if args.prepare_auth:
-            prepare_auth(api, args, inventory)
-            return
-        admin, _ = Services._kv_get(api, REDIS_ADMIN_PATH)
-        if not admin.get("password"):
-            raise ServiceError("Prepare shared Redis authentication and apply the application-data Helm profile first")
-        require_ready(inventory, admin["password"])
-        if args.check:
-            print("Shared Redis authentication and Kafka application listeners are ready.")
-            return
-        reconcile_environment(api, args, inventory, admin["password"])
+        _reconcile_with_vault(api, args, inventory)
 
 
 if __name__ == "__main__":

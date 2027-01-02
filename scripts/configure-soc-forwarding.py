@@ -42,6 +42,22 @@ def kubectl(*args, stdin=None):
     return result.stdout
 
 
+def _encode_ca_file(ca_file: str) -> str:
+    ca_path = Path(ca_file)
+    if ca_path.is_symlink():
+        raise SocError(f"Refusing symlinked CA bundle file: {ca_path}")
+    pem = ca_path.read_text()
+    if "PRIVATE KEY-----" in pem:
+        raise SocError(f"{ca_file} must hold only CA certificates, never a private key")
+    if "-----BEGIN CERTIFICATE-----" not in pem:
+        raise SocError(f"{ca_file} holds no PEM certificate")
+    try:
+        ssl.create_default_context(cadata=pem)
+    except ssl.SSLError as error:
+        raise SocError(f"{ca_file} holds an invalid PEM certificate: {error}") from None
+    return base64.b64encode(pem.encode()).decode()
+
+
 def settings(args):
     """Validated settings, as the installer records them (the CA base64-encoded)."""
     if not HOST.fullmatch(args.host or "") or ".." in args.host:
@@ -51,21 +67,7 @@ def settings(args):
     sources = args.sources.split(",")
     if not sources or any(source not in SOURCES for source in sources):
         raise SocError(f"--sources must list {', '.join(SOURCES)}, separated by commas")
-    ca = ""
-    if args.ca_file:
-        ca_path = Path(args.ca_file)
-        if ca_path.is_symlink():
-            raise SocError(f"Refusing symlinked CA bundle file: {ca_path}")
-        pem = ca_path.read_text()
-        if "PRIVATE KEY-----" in pem:
-            raise SocError(f"{args.ca_file} must hold only CA certificates, never a private key")
-        if "-----BEGIN CERTIFICATE-----" not in pem:
-            raise SocError(f"{args.ca_file} holds no PEM certificate")
-        try:
-            ssl.create_default_context(cadata=pem)
-        except ssl.SSLError as error:
-            raise SocError(f"{args.ca_file} holds an invalid PEM certificate: {error}") from None
-        ca = base64.b64encode(pem.encode()).decode()
+    ca = _encode_ca_file(args.ca_file) if args.ca_file else ""
     return {"SOC_SYSLOG_HOST": args.host, "SOC_SYSLOG_PORT": str(args.port),
             "SOC_SYSLOG_SOURCES": ",".join(dict.fromkeys(sources)), "SOC_SYSLOG_CA": ca}
 

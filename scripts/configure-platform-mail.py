@@ -98,14 +98,19 @@ def sender_name(args, identity):
     return name
 
 
-def settings_from(args, identity, administrator_email):
-    """Validate the relay settings; missing sender values default from the installation identity."""
-    host = (args.host or "").strip().lower()
+def _validate_relay_host(raw_host: str) -> str:
+    host = (raw_host or "").strip().lower()
     try:
         ipaddress.ip_address(host)
     except ValueError:
         if not HOST.fullmatch(host):
             raise ServiceError("--host must be the relay's DNS name or IP address") from None
+    return host
+
+
+def settings_from(args, identity, administrator_email):
+    """Validate the relay settings; missing sender values default from the installation identity."""
+    host = _validate_relay_host(args.host)
     port = default_port(args.tls) if args.port is None else args.port
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ServiceError("--port must be between 1 and 65535")

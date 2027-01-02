@@ -382,6 +382,22 @@ def print_summary(args, result, path, chat_requested):
               f"{', '.join(args.reply_sender)}" + ("; email worker deployed" if args.email_worker else ""))
 
 
+def _apply_odoo_vault_integration(api, services, path, args, token, chat_requested):
+    stored, version = Services._kv_get(api, path)
+    smtp_password = resend_password(api, services, args) if chat_requested else None
+    params = parameters(args.application, args.website_origin, stored, rotate=args.rotate, revoke_previous=args.revoke_previous)
+    result = provision(params)
+    key = result["key"] or params["key"]
+    verify(key)
+    if result["key"]:
+        stored = dict(stored, url=LOCAL_URL, database="odoo", login=params["login"], apiKey=key)
+        Services._kv_write(api, path, stored, version)
+        stored, version = Services._kv_get(api, path)
+    if chat_requested:
+        configure_chat(api, path, stored, version, token, args, smtp_password)
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--application", required=True, help="The website's application name, as in its Vault apps/<name>/ paths")
@@ -417,18 +433,7 @@ def main():
     services = Services(None, kubectl, {"APPLICATION_NAME": args.application,
                         "GITLAB_PROJECT_ID": "odoo", "GITLAB_PROJECT_PATH": "odoo-website"})
     with services._vault() as api:
-        stored, version = Services._kv_get(api, path)
-        smtp_password = resend_password(api, services, args) if chat_requested else None
-        params = parameters(args.application, args.website_origin, stored, rotate=args.rotate, revoke_previous=args.revoke_previous)
-        result = provision(params)
-        key = result["key"] or params["key"]
-        verify(key)
-        if result["key"]:
-            stored = dict(stored, url=LOCAL_URL, database="odoo", login=params["login"], apiKey=key)
-            Services._kv_write(api, path, stored, version)
-            stored, version = Services._kv_get(api, path)
-        if chat_requested:
-            configure_chat(api, path, stored, version, token, args, smtp_password)
+        result = _apply_odoo_vault_integration(api, services, path, args, token, chat_requested)
     print_summary(args, result, path, chat_requested)
 
 

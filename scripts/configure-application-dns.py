@@ -156,6 +156,24 @@ def refuse_foreign_records(addresses, address, owner):
         raise ServiceError("Existing DNS points elsewhere or has another owner; migrate that record explicitly before onboarding")
 
 
+def _issue_and_apply_origin_cert(directory, api, target, certificate_kube, certificate_namespace):
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", target["domain"]):
+        raise ServiceError("Target domain must be a valid lowercase DNS name")
+    # ECDSA until the Origin CA issues post-quantum certificates (ADR 0038).
+    run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(directory / KEY_FILE)])
+    csr = run(["openssl", "req", "-new", "-key", str(directory / KEY_FILE), "-subj", "/CN=*." + target["domain"]])
+    issued = cf(api, "POST", "/certificates", {"hostnames": [target["domain"], "*." + target["domain"]],
+        "requested_validity": 365, "request_type": "origin-ecc", "csr": csr})["result"]
+    (directory / CERTIFICATE_FILE).write_text(issued["certificate"])
+    if not certificate_valid(directory, target["domain"]):
+        raise ServiceError("Cloudflare returned an invalid origin certificate")
+    resource = {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": {
+        "name": target["tlsSecretName"], "namespace": certificate_namespace, "labels": {"app.kubernetes.io/managed-by": "swirl-cloud"}},
+        "data": {key: base64.b64encode((directory / key).read_bytes()).decode() for key in (CERTIFICATE_FILE, KEY_FILE)}}
+    # Server-side apply keeps private keys out of last-applied annotations.
+    run([*certificate_kube, "apply", "--server-side", "--field-manager=application-origin", "-f", "-"], data=json.dumps(resource))
+
+
 def reconcile_certificate(args, api, target, certificate_kube, certificate_namespace, hostname):
     """Keep a valid origin certificate or issue one; False when --check stops after its prerequisites."""
     with tempfile.TemporaryDirectory(prefix="application-origin-") as temporary:
@@ -174,21 +192,7 @@ def reconcile_certificate(args, api, target, certificate_kube, certificate_names
             print(f"[READY] Cloudflare prerequisites for {hostname}")
             return False
         if not valid:
-            if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", target["domain"]):
-                raise ServiceError("Target domain must be a valid lowercase DNS name")
-            # ECDSA until the Origin CA issues post-quantum certificates (ADR 0038).
-            run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(directory / KEY_FILE)])
-            csr = run(["openssl", "req", "-new", "-key", str(directory / KEY_FILE), "-subj", "/CN=*." + target["domain"]])
-            issued = cf(api, "POST", "/certificates", {"hostnames": [target["domain"], "*." + target["domain"]],
-                "requested_validity": 365, "request_type": "origin-ecc", "csr": csr})["result"]
-            (directory / CERTIFICATE_FILE).write_text(issued["certificate"])
-            if not certificate_valid(directory, target["domain"]):
-                raise ServiceError("Cloudflare returned an invalid origin certificate")
-            resource = {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/tls", "metadata": {
-                "name": target["tlsSecretName"], "namespace": certificate_namespace, "labels": {"app.kubernetes.io/managed-by": "swirl-cloud"}},
-                "data": {key: base64.b64encode((directory / key).read_bytes()).decode() for key in (CERTIFICATE_FILE, KEY_FILE)}}
-            # Server-side apply keeps private keys out of last-applied annotations.
-            run([*certificate_kube, "apply", "--server-side", "--field-manager=application-origin", "-f", "-"], data=json.dumps(resource))
+            _issue_and_apply_origin_cert(directory, api, target, certificate_kube, certificate_namespace)
     return True
 
 

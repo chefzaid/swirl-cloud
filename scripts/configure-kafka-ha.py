@@ -400,21 +400,24 @@ class Migration:
             self.publish("dynamic", profile(cluster_id, "dynamic"))
         self.expand()
 
+    def _admit_extra_controllers(self, cluster_id):
+        self.publish("expanded-started", profile(cluster_id, "expanded"))
+        self.apply_profile(profile(cluster_id, "expanded"))
+        for ordinal in [1, 2]:
+            node_id = 3000 + ordinal
+            if node_id not in voter_ids(self.status()):
+                self.wait(lambda node_id=node_id: caught_up(self.admin("kafka-metadata-quorum", "describe", "--replication"), node_id),
+                          "New controller did not catch up as an observer")
+                self.tool(f"kafka-controller-{ordinal}", ["/opt/kafka/bin/kafka-metadata-quorum.sh", "--command-config", "/etc/kafka/server.properties",
+                          "--bootstrap-controller", "kafka-controller-0.kafka-controller.infra.svc.cluster.local:9093", "add-controller"])
+                self.wait(lambda node_id=node_id: node_id in voter_ids(self.status()), "New controller was not admitted to the voter set")
+        require(voter_ids(self.status()) == CONTROLLERS, "Unexpected controller membership")
+        self.publish("expanded", profile(cluster_id, "expanded"))
+
     def expand(self):
         cluster_id = self.state["clusterId"]
         if self.state["phase"] in {"dynamic", "expanded-started"}:
-            self.publish("expanded-started", profile(cluster_id, "expanded"))
-            self.apply_profile(profile(cluster_id, "expanded"))
-            for ordinal in [1, 2]:
-                node_id = 3000 + ordinal
-                if node_id not in voter_ids(self.status()):
-                    self.wait(lambda node_id=node_id: caught_up(self.admin("kafka-metadata-quorum", "describe", "--replication"), node_id),
-                              "New controller did not catch up as an observer")
-                    self.tool(f"kafka-controller-{ordinal}", ["/opt/kafka/bin/kafka-metadata-quorum.sh", "--command-config", "/etc/kafka/server.properties",
-                              "--bootstrap-controller", "kafka-controller-0.kafka-controller.infra.svc.cluster.local:9093", "add-controller"])
-                    self.wait(lambda node_id=node_id: node_id in voter_ids(self.status()), "New controller was not admitted to the voter set")
-            require(voter_ids(self.status()) == CONTROLLERS, "Unexpected controller membership")
-            self.publish("expanded", profile(cluster_id, "expanded"))
+            self._admit_extra_controllers(cluster_id)
         if self.state["phase"] == "activating":
             self.finish_active()
             return
