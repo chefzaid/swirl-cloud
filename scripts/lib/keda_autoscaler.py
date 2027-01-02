@@ -165,15 +165,8 @@ def _validate_scaled_object_bounds(
 
 
 def compile_scaled_object(
-    *,
-    app_name: str,
-    namespace: str,
-    env: str,
-    min_replicas: int = 1,
-    max_replicas: int = 5,
-    cooldown_period: int = 300,
-    kafka_trigger: dict | None = None,
-    http_rps_trigger: dict | None = None,
+    *, app_name: str, namespace: str, env: str, min_replicas: int = 1, max_replicas: int = 5,
+    cooldown_period: int = 300, kafka_trigger: dict | None = None, http_rps_trigger: dict | None = None,
     office_hours_cron: dict | None = None,
     prometheus_address: str = "http://prometheus.infra.svc.cluster.local:9090",
     allow_prod_scale_to_zero: bool = False,
@@ -182,42 +175,24 @@ def compile_scaled_object(
     env_n, min_r, max_r = _validate_scaled_object_bounds(
         app_name, namespace, env, min_replicas, max_replicas, cooldown_period, allow_prod_scale_to_zero
     )
-
     triggers: list[dict] = []
     if kafka_trigger:
         triggers.append(_build_kafka_trigger(kafka_trigger))
     if http_rps_trigger:
-        triggers.append(_build_http_rps_trigger(
-            http_rps_trigger, app_name=app_name, namespace=namespace, prometheus_address=prometheus_address,
-        ))
+        triggers.append(_build_http_rps_trigger(http_rps_trigger, app_name=app_name, namespace=namespace, prometheus_address=prometheus_address))
     if office_hours_cron:
         triggers.append(_build_office_hours_cron_trigger(office_hours_cron, min_r=min_r, max_r=max_r))
-
     if not triggers:
         raise KedaAutoscalerError("At least one trigger (kafka_trigger, http_rps_trigger, or office_hours_cron) is required")
-
     return {
-        "apiVersion": "keda.sh/v1alpha1",
-        "kind": "ScaledObject",
+        "apiVersion": "keda.sh/v1alpha1", "kind": "ScaledObject",
         "metadata": {
-            "name": f"{app_name}-autoscale",
-            "namespace": namespace,
-            "labels": {
-                "app.kubernetes.io/name": app_name,
-                "app.kubernetes.io/managed-by": "swirl-cloud",
-                "swirl-cloud.io/environment": env_n,
-            },
+            "name": f"{app_name}-autoscale", "namespace": namespace,
+            "labels": {"app.kubernetes.io/name": app_name, "app.kubernetes.io/managed-by": "swirl-cloud", "swirl-cloud.io/environment": env_n},
         },
         "spec": {
-            "scaleTargetRef": {
-                "apiVersion": "apps/v1",
-                "kind": "Deployment",
-                "name": app_name,
-            },
-            "minReplicaCount": min_r,
-            "maxReplicaCount": max_r,
-            "cooldownPeriod": int(cooldown_period),
-            "pollingInterval": 15,
-            "triggers": triggers,
+            "scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": app_name},
+            "minReplicaCount": min_r, "maxReplicaCount": max_r,
+            "cooldownPeriod": int(cooldown_period), "pollingInterval": 15, "triggers": triggers,
         },
     }

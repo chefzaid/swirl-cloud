@@ -805,25 +805,18 @@ def _proj_vpn(ctx, self, method, parsed, parts, principal, org_id, project_id, s
     plane._enforce(principal["actor"], principal["role"], "resource.list", org_id, project_id, allowed_actions=principal.get("allowed_actions"))
     body = self._read_json()
     vpn_name = body.get("name") or "office-vpn"
-    local_pk = (body.get("local_public_key") or "").strip()
-    if not local_pk:
-        local_pk = base64.b64encode(hashlib.sha256(f"{org_id}/{project_id}/{vpn_name}/v1".encode("utf-8")).digest()).decode("ascii")
+    local_pk = (body.get("local_public_key") or "").strip() or base64.b64encode(hashlib.sha256(f"{org_id}/{project_id}/{vpn_name}/v1".encode("utf-8")).digest()).decode("ascii")
     remotes = body.get("remote_cidrs") or []
     if isinstance(remotes, str):
         remotes = [r.strip() for r in remotes.split(",") if r.strip()]
     tun_cidr = body.get("tunnel_cidr") or "169.254.250.0/30"
-    listen_port = _strict_int(body, "listen_port", 51820)
-    mtu = _strict_int(body, "mtu", 1420)
-    keepalive = _strict_int(body, "persistent_keepalive", 25)
-    key_gen = _strict_int(body, "key_generation", 1)
+    listen_port, mtu = _strict_int(body, "listen_port", 51820), _strict_int(body, "mtu", 1420)
+    keepalive, key_gen = _strict_int(body, "persistent_keepalive", 25), _strict_int(body, "key_generation", 1)
     manifests = cloud_vpn.render_site_to_site_vpn(
-        org=org_id, project=project_id, name=vpn_name,
-        project_cidr=body.get("project_cidr") or "10.42.0.0/24",
-        remote_cidrs=remotes, peer_public_key=body.get("peer_public_key") or "",
-        peer_endpoint=body.get("peer_endpoint") or "", local_public_key=local_pk,
-        tunnel_cidr=tun_cidr, listen_port=listen_port, mtu=mtu,
-        persistent_keepalive=keepalive, key_generation=key_gen,
-        allow_default_route=_strict_bool(body, "allow_default_route", False),
+        org=org_id, project=project_id, name=vpn_name, project_cidr=body.get("project_cidr") or "10.42.0.0/24",
+        remote_cidrs=remotes, peer_public_key=body.get("peer_public_key") or "", peer_endpoint=body.get("peer_endpoint") or "",
+        local_public_key=local_pk, tunnel_cidr=tun_cidr, listen_port=listen_port, mtu=mtu,
+        persistent_keepalive=keepalive, key_generation=key_gen, allow_default_route=_strict_bool(body, "allow_default_route", False),
     )
     cm_data = manifests[1]["data"]
     tun_net = ipaddress.IPv4Network(tun_cidr, strict=True)
@@ -839,11 +832,9 @@ def _proj_vpn(ctx, self, method, parsed, parts, principal, org_id, project_id, s
     if body.get("apply"):
         ok = _apply_live_tenant_manifests(
             plane, self, org_id, project_id, principal, manifests,
-            driver_error="Live WireGuard VPN apply requires --driver kubectl",
-            audit_action="vpn.apply", resource_id=f"vpn-{vpn_name}",
-            audit_meta={"name": vpn_name, "manifests": len(manifests), "key_generation": key_gen},
-            audit_reason="WireGuard VPN gateway reconciled live",
-            required_apis=("external-secrets.io/v1",),
+            driver_error="Live WireGuard VPN apply requires --driver kubectl", audit_action="vpn.apply",
+            resource_id=f"vpn-{vpn_name}", audit_meta={"name": vpn_name, "manifests": len(manifests), "key_generation": key_gen},
+            audit_reason="WireGuard VPN gateway reconciled live", required_apis=("external-secrets.io/v1",),
         )
         if ok is None:
             return True

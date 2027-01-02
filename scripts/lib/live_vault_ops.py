@@ -219,60 +219,34 @@ class LiveVaultClient:
         }
 
     def write_app_secrets(
-        self,
-        app: str,
-        env: str,
-        secrets: dict[str, str],
-        *,
-        subkey: str = "app",
-        actor: str = "admin",
-        patch: bool = True,
+        self, app: str, env: str, secrets: dict[str, str],
+        *, subkey: str = "app", actor: str = "admin", patch: bool = True,
     ) -> dict[str, Any]:
         """Write or patch write-only secret keys directly into Vault KV v2 (secret/data/apps/...)."""
         if not isinstance(patch, bool):
             raise LiveVaultError("patch must be a boolean", status_code=400)
         a, e, s = _valid_app_env(app, env, subkey)
-        cleaned = _valid_secret_keys(secrets)
-        tok = self._ensure_token()
+        cleaned, tok = _valid_secret_keys(secrets), self._ensure_token()
         path = f"/v1/{self.mount}/data/apps/{a}/{e}/{s}"
-
         if patch:
-            status, payload = self._raw_request(
-                "PATCH", path, {"data": cleaned}, token=tok, content_type="application/merge-patch+json",
-            )
+            status, payload = self._raw_request("PATCH", path, {"data": cleaned}, token=tok, content_type="application/merge-patch+json")
             if status == 404:
-                # Secret path does not exist yet -> create via POST
                 status, payload = self._raw_request("POST", path, {"data": cleaned}, token=tok)
         else:
             status, payload = self._raw_request("POST", path, {"data": cleaned}, token=tok)
-
         if status >= 400:
-            errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
-            raise LiveVaultError(f"Vault secret write failed: {errs}", status_code=status)
-
+            raise LiveVaultError(f"Vault secret write failed: {'; '.join(payload.get('errors') or [f'HTTP {status}'])}", status_code=status)
         version = int((payload.get("data") or {}).get("version") or 1)
-        # Update custom_metadata with the list of managed key names (NEVER values!) so the UI can display keys safely.
-        meta_now = self.get_secret_metadata(a, e, s)
-        existing_keys = set(meta_now.get("managedKeys") or [])
+        existing_keys = set(self.get_secret_metadata(a, e, s).get("managedKeys") or [])
         all_keys = sorted(existing_keys | set(cleaned.keys())) if patch else sorted(cleaned.keys())
         self._raw_request(
-            "POST",
-            f"/v1/{self.mount}/metadata/apps/{a}/{e}/{s}",
-            {
-                "custom_metadata": {
-                    "managed_keys": ",".join(all_keys)[:512],
-                    "updated_by": actor[:120],
-                    "managed_by": "cloud-control-plane",
-                }
-            },
+            "POST", f"/v1/{self.mount}/metadata/apps/{a}/{e}/{s}",
+            {"custom_metadata": {"managed_keys": ",".join(all_keys)[:512], "updated_by": actor[:120], "managed_by": "cloud-control-plane"}},
             token=tok,
         )
         return {
-            "path": f"apps/{a}/{e}/{s}",
-            "version": version,
-            "writtenKeys": sorted(cleaned.keys()),
-            "managedKeys": all_keys,
-            "writtenAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "path": f"apps/{a}/{e}/{s}", "version": version, "writtenKeys": sorted(cleaned.keys()),
+            "managedKeys": all_keys, "writtenAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "plaintextReturned": False,
         }
 

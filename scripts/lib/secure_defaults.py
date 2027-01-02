@@ -173,61 +173,34 @@ def validate_recorded_decisions(decisions: list[dict] | dict | None) -> dict[str
 
 
 def evaluate_secure_defaults(
-    observed: dict,
-    recorded_decisions: list[dict] | dict | None = None,
-    *,
-    today: date | None = None,
+    observed: dict, recorded_decisions: list[dict] | dict | None = None, *, today: date | None = None,
 ) -> dict:
     """Evaluate observed installation posture against the 7 secure-by-default controls."""
     if not isinstance(observed, dict):
         raise SecureDefaultsError("Observed installation posture must be a mapping")
-    ref_day = today or date.today()
-    decisions = validate_recorded_decisions(recorded_decisions)
-
+    ref_day, decisions = today or date.today(), validate_recorded_decisions(recorded_decisions)
     results = []
-    counts = {
-        "enforced": 0,
-        "accepted_exception": 0,
-        "expired_exception": 0,
-        "unrecorded_deviation": 0,
-    }
-
+    counts = {"enforced": 0, "accepted_exception": 0, "expired_exception": 0, "unrecorded_deviation": 0}
     for spec in SECURE_BY_DEFAULT_CONTROLS:
-        cid = spec["id"]
-        actual = observed.get(cid)
-        expected = spec["expected"]
-        decision = decisions.get(cid)
-
+        cid, expected = spec["id"], spec["expected"]
+        actual, decision = observed.get(cid), decisions.get(cid)
         if type(actual) is type(expected) and actual == expected:
             status = "enforced"
         elif decision is not None:
-            review_day = date.fromisoformat(decision["review_by"])
-            status = "accepted_exception" if review_day >= ref_day else "expired_exception"
+            status = "accepted_exception" if date.fromisoformat(decision["review_by"]) >= ref_day else "expired_exception"
         else:
             status = "unrecorded_deviation"
-
         counts[status] += 1
         results.append({
-            "id": cid,
-            "title": spec["title"],
-            "compliance_control": spec["compliance_control"],
-            "expected": expected,
-            "observed": actual,
-            "status": status,
+            "id": cid, "title": spec["title"], "compliance_control": spec["compliance_control"],
+            "expected": expected, "observed": actual, "status": status,
             "decision": (None, decision)[status in ("accepted_exception", "expired_exception")],
             "remediation": (spec["remediation"], None)[status == "enforced"],
         })
-
-    compliant = counts["unrecorded_deviation"] == 0 and counts["expired_exception"] == 0
-    zero_exception_default = counts["enforced"] == len(SECURE_BY_DEFAULT_CONTROLS)
-
     return {
-        "evaluated_on": ref_day.isoformat(),
-        "total_controls": len(SECURE_BY_DEFAULT_CONTROLS),
-        "counts": counts,
-        "compliant": compliant,
-        "zero_exception_default": zero_exception_default,
-        "controls": results,
+        "evaluated_on": ref_day.isoformat(), "total_controls": len(SECURE_BY_DEFAULT_CONTROLS),
+        "counts": counts, "compliant": counts["unrecorded_deviation"] == 0 and counts["expired_exception"] == 0,
+        "zero_exception_default": counts["enforced"] == len(SECURE_BY_DEFAULT_CONTROLS), "controls": results,
     }
 
 

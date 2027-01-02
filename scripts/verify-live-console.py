@@ -914,58 +914,30 @@ def _assert_verify_checks(checks: dict) -> None:
 
 
 def _collect_catalog_and_preview_checks(get_json, post_json) -> dict:
-    health = get_json("/v1/health", auth=False)
-    openapi = get_json("/v1/openapi.json", auth=False)
-    docs = get_json("/v1/docs", auth=False)
-    addons = get_json("/v1/catalog/addons", auth=False)
-    mkt = get_json("/v1/catalog/marketplace-apps", auth=False)
-    ai = get_json("/v1/catalog/ai-models", auth=False)
-    runtimes = get_json("/v1/catalog/runtimes", auth=False)
-    price_promise = get_json("/v1/price-promise", auth=False)
-    rate_card = get_json("/v1/pricing/rate-card", auth=True)
-    driver_caps = get_json("/v1/driver/capabilities", auth=True)
-    sync_status = get_json("/v1/sync/status", auth=True)
-    drift_status = get_json("/v1/drift/status", auth=True)
-    image_manifests = get_json("/v1/images/manifests", auth=True)
-    ai_openai_models = get_json("/v1/ai/openai/models", auth=True)
-    ai_usage = get_json("/v1/ai/usage", auth=True)
-    catalog_packages = get_json("/v1/catalog/packages", auth=True)
-    catalog_modules = get_json("/v1/catalog/modules", auth=True)
+    health, openapi, docs = get_json("/v1/health", auth=False), get_json("/v1/openapi.json", auth=False), get_json("/v1/docs", auth=False)
+    addons, mkt, ai, runtimes = get_json("/v1/catalog/addons", auth=False), get_json("/v1/catalog/marketplace-apps", auth=False), get_json("/v1/catalog/ai-models", auth=False), get_json("/v1/catalog/runtimes", auth=False)
+    price_promise, rate_card = get_json("/v1/price-promise", auth=False), get_json("/v1/pricing/rate-card", auth=True)
+    driver_caps, sync_status, drift_status = get_json("/v1/driver/capabilities", auth=True), get_json("/v1/sync/status", auth=True), get_json("/v1/drift/status", auth=True)
+    image_manifests, ai_openai_models, ai_usage = get_json("/v1/images/manifests", auth=True), get_json("/v1/ai/openai/models", auth=True), get_json("/v1/ai/usage", auth=True)
+    catalog_packages, catalog_modules = get_json("/v1/catalog/packages", auth=True), get_json("/v1/catalog/modules", auth=True)
     catalog_module_slugs = {m.get("slug") for m in (catalog_modules.get("modules") or [])}
-    rag_docs = get_json("/v1/projects/acme/smoke/rag/documents", auth=True)
-    focus_export = get_json("/v1/projects/acme/smoke/focus", auth=True)
-    ai_deploy_preview = post_json("/v1/projects/acme/smoke/ai/deploy-model", {
-        "model_id": "mistral-small-3.1-24b", "quantization": "q4_k_m", "air_gapped": True,
-    })
-    ai_train_preview = post_json("/v1/projects/acme/smoke/ai/training/compile", {
-        "name": "probe-lora", "base_model": "mistral-small-3.1-24b", "dataset_uri": "s3://acme-smoke/ds.jsonl", "gpus": 1,
-    })
-    vmware_preview = post_json("/v1/migrations/vmware/plan", {
-        "org_id": "acme", "project_id": "smoke",
-        "vms": [{"name": "probe-vm", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096, "disks_gib": [40]}],
-    })
+    rag_docs, focus_export = get_json("/v1/projects/acme/smoke/rag/documents", auth=True), get_json("/v1/projects/acme/smoke/focus", auth=True)
+    ai_deploy_preview = post_json("/v1/projects/acme/smoke/ai/deploy-model", {"model_id": "mistral-small-3.1-24b", "quantization": "q4_k_m", "air_gapped": True})
+    ai_train_preview = post_json("/v1/projects/acme/smoke/ai/training/compile", {"name": "probe-lora", "base_model": "mistral-small-3.1-24b", "dataset_uri": "s3://acme-smoke/ds.jsonl", "gpus": 1})
+    vmware_preview = post_json("/v1/migrations/vmware/plan", {"org_id": "acme", "project_id": "smoke", "vms": [{"name": "probe-vm", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096, "disks_gib": [40]}]})
     return {
-        "health_ok": health.get("status") == "ok",
-        "openapi_paths": len(openapi.get("paths") or {}),
-        "help_articles": int(docs.get("total") or 0),
-        "addons_count": len(addons.get("addons") or []),
-        "marketplace_apps": int(mkt.get("count") or 0),
-        "ai_models": len(ai.get("models") or []),
-        "runtimes_count": len(runtimes.get("runtimes") or {}),
-        "price_promise_ok": bool(price_promise.get("promise")),
-        "rate_card_currency": str(rate_card.get("currency") or ""),
-        "driver_kinds": len(driver_caps.get("kinds") or {}),
+        "health_ok": health.get("status") == "ok", "openapi_paths": len(openapi.get("paths") or {}),
+        "help_articles": int(docs.get("total") or 0), "addons_count": len(addons.get("addons") or []),
+        "marketplace_apps": int(mkt.get("count") or 0), "ai_models": len(ai.get("models") or []),
+        "runtimes_count": len(runtimes.get("runtimes") or {}), "price_promise_ok": bool(price_promise.get("promise")),
+        "rate_card_currency": str(rate_card.get("currency") or ""), "driver_kinds": len(driver_caps.get("kinds") or {}),
         "driver_available_kinds": sum(1 for v in (driver_caps.get("kinds") or {}).values() if v.get("available")),
-        "sync_driver": str(sync_status.get("driver") or ""),
-        "drift_in_sync": bool(drift_status.get("in_sync")),
-        "golden_image_manifests": int(image_manifests.get("count") or 0),
-        "ai_openai_models": len(ai_openai_models.get("data") or []),
-        "ai_usage_has_eur": "total_cost_eur" in ai_usage,
-        "catalog_packages_ok": isinstance(catalog_packages.get("items"), list),
+        "sync_driver": str(sync_status.get("driver") or ""), "drift_in_sync": bool(drift_status.get("in_sync")),
+        "golden_image_manifests": int(image_manifests.get("count") or 0), "ai_openai_models": len(ai_openai_models.get("data") or []),
+        "ai_usage_has_eur": "total_cost_eur" in ai_usage, "catalog_packages_ok": isinstance(catalog_packages.get("items"), list),
         "catalog_modules_count": len(catalog_module_slugs),
         "catalog_modules_parity": {"qdrant", "ferretdb", "runner-broker"}.issubset(catalog_module_slugs),
-        "rag_documents_ok": isinstance(rag_docs.get("items"), list),
-        "focus_columns": len(focus_export.get("columns") or []),
+        "rag_documents_ok": isinstance(rag_docs.get("items"), list), "focus_columns": len(focus_export.get("columns") or []),
         "ai_deploy_manifests": len(ai_deploy_preview.get("manifests") or []),
         "ai_training_manifests": len(ai_train_preview.get("manifests") or []),
         "vmware_plan_vms": len(vmware_preview.get("vms") or []),

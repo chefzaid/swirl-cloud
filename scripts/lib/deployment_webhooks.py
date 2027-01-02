@@ -134,30 +134,15 @@ class DeploymentEventDispatcher:
         return dispatched
 
     def emit(
-        self,
-        *,
-        event_type: str,
-        project: str,
-        env: str,
-        app: str,
-        revision: str,
-        actor: str,
-        message: str = "",
-        now: datetime | None = None,
+        self, *, event_type: str, project: str, env: str, app: str,
+        revision: str, actor: str, message: str = "", now: datetime | None = None,
     ) -> dict:
         if event_type not in ALLOWED_EVENTS:
             raise WebhookError(f"Unsupported event_type {event_type!r}")
-        if (
-            not isinstance(project, str) or not project.strip()
-            or not isinstance(env, str) or not env.strip()
-            or not isinstance(app, str) or not app.strip()
-        ):
+        if not all(isinstance(v, str) and v.strip() for v in (project, env, app)):
             raise WebhookError("project, env, and app must be non-empty strings")
         ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        key = (project, env, app)
-
-        suppressed = False
-        recovered = False
+        key, suppressed, recovered = (project, env, app), False, False
         if event_type == "deployment.failed":
             if key in self._failing_keys:
                 suppressed = True
@@ -166,27 +151,15 @@ class DeploymentEventDispatcher:
         elif event_type == "deployment.succeeded" and key in self._failing_keys:
             self._failing_keys.remove(key)
             recovered = True
-
         payload = {
-            "event": event_type,
-            "timestamp": ts,
-            "project": project,
-            "env": env,
-            "app": app,
-            "revision": revision,
-            "actor": actor,
-            "message": message,
-            "recovered": recovered,
+            "event": event_type, "timestamp": ts, "project": project, "env": env,
+            "app": app, "revision": revision, "actor": actor, "message": message, "recovered": recovered,
         }
         body_bytes = cv.canonical_json(payload).encode("utf-8")
-        annotation = build_grafana_annotation(payload)
         dispatched = [] if suppressed else self._dispatch_webhook_subscriptions(
             event_type=event_type, project=project, env=env, body_bytes=body_bytes,
         )
-
         return {
-            "suppressed_duplicate_failure": suppressed,
-            "recovered": recovered,
-            "dispatched": dispatched,
-            "grafana_annotation": annotation,
+            "suppressed_duplicate_failure": suppressed, "recovered": recovered,
+            "dispatched": dispatched, "grafana_annotation": build_grafana_annotation(payload),
         }

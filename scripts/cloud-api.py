@@ -663,8 +663,7 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
     def _handle_vm_console_ws(self, parsed, parts):
         if not self._check_public_rate_limit("vm-console"):
             return
-        plane = self._route_ctx.plane
-        k8s_client = self._route_ctx.k8s_client
+        plane, k8s_client = self._route_ctx.plane, self._route_ctx.k8s_client
         resource_id, protocol = parts[2], parts[4]
         validated = self._validate_vm_console_ws_upgrade(parsed, protocol, k8s_client)
         if validated is None:
@@ -672,47 +671,27 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         ws_key, ticket, echo_proto = validated
         try:
             session = cloud_console_session.redeem_console_ticket(
-                plane,
-                ticket,
-                expected_resource_id=resource_id,
-                expected_protocol=protocol,
+                plane, ticket, expected_resource_id=resource_id, expected_protocol=protocol,
             )
         except cp.AuthorizationError as exc:
             return self._send(401, {"error": str(exc)})
-        upstream_sock = None
-        close_reason = "closed"
+        upstream_sock, close_reason = None, "closed"
         try:
             try:
-                upstream_sock, leftover, _selected = k8s_client.open_websocket_subresource(
-                    session["kubevirt_subresource"],
-                )
+                upstream_sock, leftover, _selected = k8s_client.open_websocket_subresource(session["kubevirt_subresource"])
             except live_k8s_ops.LiveK8sError as exc:
                 close_reason = "upstream_connect_failed"
                 return self._send(exc.status_code, {"error": str(exc)})
             accept = cloud_console_session.websocket_accept_key(ws_key)
-            resp_lines = [
-                "HTTP/1.1 101 Switching Protocols",
-                "Upgrade: websocket",
-                "Connection: Upgrade",
-                f"Sec-WebSocket-Accept: {accept}",
-            ]
+            resp_lines = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade", f"Sec-WebSocket-Accept: {accept}"]
             if echo_proto:
                 resp_lines.append(f"Sec-WebSocket-Protocol: {echo_proto}")
             resp_lines.extend(["", ""])
             self.connection.sendall("\r\n".join(resp_lines).encode("ascii"))
             self.close_connection = True
-            remaining_ttl = max(
-                5.0,
-                min(
-                    float(cloud_console_session.MAX_TTL_SECONDS),
-                    (cp.parse_iso(session["expires_at"]) - cp.utcnow()).total_seconds(),
-                ),
-            )
+            remaining_ttl = max(5.0, min(float(cloud_console_session.MAX_TTL_SECONDS), (cp.parse_iso(session["expires_at"]) - cp.utcnow()).total_seconds()))
             stats = cloud_console_session.proxy_websocket_streams(
-                self.connection,
-                upstream_sock,
-                initial_upstream_bytes=leftover,
-                max_duration_seconds=remaining_ttl,
+                self.connection, upstream_sock, initial_upstream_bytes=leftover, max_duration_seconds=remaining_ttl,
             )
             close_reason = stats.get("reason") or "closed"
             return

@@ -97,15 +97,9 @@ def _validate_hetzner_ssh_cidrs(ssh_allowed_cidrs: list[str] | None) -> list[str
 
 
 def build_provider_tfvars(
-    *,
-    provider: str,
-    cluster_name: str,
-    region: str,
-    ssh_public_key: str,
-    private_cidr: str = "10.20.0.0/24",
-    node_count: int = 1,
-    ssh_allowed_cidrs: list[str] | None = None,
-    service_name: str = "",
+    *, provider: str, cluster_name: str, region: str, ssh_public_key: str,
+    private_cidr: str = "10.20.0.0/24", node_count: int = 1,
+    ssh_allowed_cidrs: list[str] | None = None, service_name: str = "",
 ) -> dict:
     """Validate EU provider inputs and render secret-free OpenTofu tfvars + env var contract."""
     prov = str(provider or "generic").strip().lower()
@@ -114,42 +108,17 @@ def build_provider_tfvars(
     if not CLUSTER_NAME_RE.fullmatch(str(cluster_name or "").strip()):
         raise EuProviderError(f"Invalid cluster_name {cluster_name!r}")
     if prov == "generic":
-        return {
-            "provider": "generic",
-            "module_path": None,
-            "tfvars": {},
-            "required_env_vars": [],
-            "note": "Generic already-installed server path requires no OpenTofu provisioning.",
-        }
-
+        return {"provider": "generic", "module_path": None, "tfvars": {}, "required_env_vars": [], "note": "Generic already-installed server path requires no OpenTofu provisioning."}
     spec = EU_PROVIDER_CATALOG[prov]
-    reg, raw_ssh_key, net, module_path = _validate_common_provider_inputs(
-        prov, spec, region, ssh_public_key, private_cidr, node_count
-    )
-
+    reg, raw_ssh_key, net, module_path = _validate_common_provider_inputs(prov, spec, region, ssh_public_key, private_cidr, node_count)
     if prov == "ovhcloud":
         if not service_name.strip():
             raise EuProviderError("OVHcloud requires service_name (Public Cloud project ID)")
-        tfvars = {
-            "service_name": service_name.strip(),
-            "cluster_name": cluster_name.strip(),
-            "region": reg,
-            "private_cidr": str(net),
-            "ssh_public_key": raw_ssh_key,
-        }
+        tfvars = {"service_name": service_name.strip(), "cluster_name": cluster_name.strip(), "region": reg, "private_cidr": str(net), "ssh_public_key": raw_ssh_key}
     else:
         tfvars = {
-            "cluster_name": cluster_name.strip(),
-            "location": reg,
-            "node_count": int(node_count),
-            "private_cidr": str(net),
-            "ssh_public_key": raw_ssh_key,
+            "cluster_name": cluster_name.strip(), "location": reg, "node_count": int(node_count),
+            "private_cidr": str(net), "ssh_public_key": raw_ssh_key,
             "ssh_allowed_cidrs": _validate_hetzner_ssh_cidrs(ssh_allowed_cidrs),
         }
-
-    return {
-        "provider": prov,
-        "module_path": str(module_path.relative_to(ROOT)),
-        "tfvars": tfvars,
-        "required_env_vars": list(spec["required_env_vars"]),
-    }
+    return {"provider": prov, "module_path": str(module_path.relative_to(ROOT)), "tfvars": tfvars, "required_env_vars": list(spec["required_env_vars"])}
