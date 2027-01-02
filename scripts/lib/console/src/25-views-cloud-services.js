@@ -406,7 +406,7 @@ function renderRegions(container) {
     const ct = (cap && cap.totals) || {};
     liveRegSlot.appendChild(cardMb(cardHeader(`Live Sovereign Bare-Metal Cluster Footprint (${sum.nodes.length} Active Node${sum.nodes.length === 1 ? "" : "s"})`, `Nodes: ${sum.nodes.map((n) => `${n.name} (${n.kubeletVersion})`).join(", ")} · EU Jurisdiction · Zero US-cloud control-plane dependency.`, cellPill(`Headroom: ${ct.headroomStatus || "healthy"}`, "ok")), kpiGrid(kpiCard("Active Compute", `${ct.requestedCpuCores ?? "—"} / ${ct.allocatableCpuCores ?? "—"} CPU`, `${ct.requestedMemoryGiB ?? "—"} / ${ct.allocatableMemoryGiB ?? "—"} GiB RAM`), kpiCard("Grid Carbon Intensity", fc.gridCarbonGco2PerKwh != null ? `${Math.round(fc.gridCarbonGco2PerKwh)} gCO2/kWh` : "—", fc.gridCarbonSource || "EU low-carbon grid"), kpiCard("AWS eu-west-3 Equiv.", fc.awsEuWest3CapacityEur != null ? `${fc.awsEuWest3CapacityEur} EUR/mo` : "—", fc.awsEuWest3AllocatedEur != null ? `Allocated equiv: ${fc.awsEuWest3AllocatedEur} EUR/mo` : "Hyperscaler benchmark"), kpiCard("Active Pods", `${ct.activePods ?? "—"} / ${ct.allocatablePods ?? "—"}`, `${ct.podUsagePct ?? "—"}% of cluster slots`))));
   }).catch(() => {});
-  const grid = el("div", { class: "grid-3" }, Object.entries(state.regions).map(([rid, r]) =>
+  const grid = grid3(Object.entries(state.regions).map(([rid, r]) =>
     cardBox(cardHeader(rid, null, cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info")), divText(`${r.name} (${r.country})`, "font-weight:600;margin-bottom:4px"), cardSub(`Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union`))
   ));
   container.appendChild(grid);
@@ -914,11 +914,11 @@ function _renderMarketplaceAppsCard(slot, mktData) {
     mktGridSlot.textContent = "";
     const q = mktSearchIn.value.trim().toLowerCase();
     const visible = mktApps.filter((a) => !q || `${a.name} ${a.category} ${a.licence} ${a.desc}`.toLowerCase().includes(q));
-    mktGridSlot.appendChild(el("div", { class: "grid-3" }, visible.map((a) =>
+    mktGridSlot.appendChild(grid3(visible.map((a) =>
       cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(a.name), cellPill(a.licence, "ok")),
         actionRow("margin-bottom:6px", cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
-        el("div", { class: "choice-desc", text: a.desc }),
-        el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
+        choiceDesc(a.desc),
+        choiceDesc(`Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}`, "margin-top:4px"),
         el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: "1-Click Signed Install Plan", onclick: () => _openMarketplaceAppInstallPlanModal(a) }),
       ),
     )));
@@ -983,15 +983,15 @@ function _renderPlatformModulesCatalogCard(slot, modData, modLive) {
     const q = modSearchIn.value.trim().toLowerCase();
     const filtered = platMods.filter((m) => (!cat || m.category === cat) && (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)));
     if (!filtered.length) { modGridSlot.appendChild(cardSub("No platform modules match your filter.")); return; }
-    modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) => {
+    modGridSlot.appendChild(grid3(filtered.map((m) => {
       const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
       return cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(m.name), cellPill(m.spdxLicence || "OSS")),
         actionRow("margin-bottom:6px",
           (st && st.installed) ? cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn") : cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted"),
           cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
         ),
-        el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),
-        el("div", { class: "choice-desc", style: "margin-top:3px", text: `Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}` }),
+        choiceDesc(`Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB`),
+        choiceDesc(`Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}`, "margin-top:3px"),
         actionRow("margin-top:10px",
           btnSm("Plan Install", () => _openPlatformModuleInstallPlanModal(m), "btn btn-primary btn-sm"),
           btnSm("Plan Uninstall", () => _openPlatformModuleUninstallModal(m)),
@@ -1009,11 +1009,11 @@ function _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addo
   _renderMarketplaceAppsCard(slot, mktData);
   _renderPlatformModulesCatalogCard(slot, modData, modLive);
   const addons = addonData.addons || [];
-  slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
+  slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), grid3(addons.map((a) =>
     cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(a.displayName || a.name), cellPill(a.licence || "OSS")),
       actionRow("margin-bottom:8px", statusPill(a.status || "active"), cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted")),
-      el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
-      el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
+      choiceDesc(`Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}`),
+      choiceDesc(`Exit: ${(a.exitExport && a.exitExport.method) || "standard"}`, "margin-top:4px"),
       a.catalogCategory ? el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: `Provision ${a.name} in ${state.project}`, onclick: () => openCreateView(a.catalogCategory) }) : null,
     )
   ))));
@@ -1573,10 +1573,10 @@ function _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw) {
       class: `choice-card${state.complianceFw === fk ? " selected" : ""}`, type: "button",
       onclick: () => { state.complianceFw = state.complianceFw === fk ? "all" : fk; renderView(); },
     },
-      el("div", { class: "choice-title" }, spanText(frameworks[fk]), cellPill(fk.toUpperCase())),
+      choiceTitle(spanText(frameworks[fk]), cellPill(fk.toUpperCase())),
       el("div", { class: "kpi-value", style: "font-size:20px;margin:2px 0", text: passPct !== null ? `${passPct}% passing` : `${counts[fk] || 0} controls` }),
       passPct !== null ? meter(passPct, 100) : null,
-      el("div", { class: "choice-desc", text: proofPct !== null ? `${counts[fk] || 0} controls · ${proofPct}% control-proved` : `${counts[fk] || 0} mapped controls` }),
+      choiceDesc(proofPct !== null ? `${counts[fk] || 0} controls · ${proofPct}% control-proved` : `${counts[fk] || 0} mapped controls`),
     );
   })));
 }

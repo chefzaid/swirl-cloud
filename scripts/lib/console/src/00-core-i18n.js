@@ -941,6 +941,24 @@ function grid2(...children) {
   return el("div", { class: "grid-2" }, ...children);
 }
 
+function grid3(...children) {
+  return el("div", { class: "grid-3" }, ...children);
+}
+
+function grid3Styled(style, ...children) {
+  return el("div", { class: "grid-3", style }, ...children);
+}
+
+function choiceTitle(...children) {
+  return el("div", { class: "choice-title" }, ...children);
+}
+
+function choiceDesc(text = "", style = "") {
+  const attrs = { class: "choice-desc", text: String(text ?? "") };
+  if (style) attrs.style = style;
+  return el("div", attrs);
+}
+
 function textInput(placeholder = "", value = "", extra = null) {
   const attrs = { type: "text" };
   if (placeholder) attrs.placeholder = placeholder;

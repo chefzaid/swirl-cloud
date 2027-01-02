@@ -247,7 +247,7 @@ function _renderOverviewLiveHero(container, me) {
       cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
     )),
     liveKpiSlot,
-    el("div", { class: "grid-3" }, [
+    grid3([
       { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
       { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
       { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
@@ -255,8 +255,8 @@ function _renderOverviewLiveHero(container, me) {
       { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
       { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
     ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
-      el("div", { class: "choice-title" }, spanText(c.title), cellPill(c.tag, "ok")),
-      el("div", { class: "choice-desc", text: c.desc }),
+      choiceTitle(spanText(c.title), cellPill(c.tag, "ok")),
+      choiceDesc(c.desc),
     ))),
   ));
   _populateOverviewLiveKpis(liveKpiSlot);
@@ -264,7 +264,7 @@ function _renderOverviewLiveHero(container, me) {
 
 function _renderOverviewLiveTrendsCard(container) {
   const trendsCard = cardMb();
-  const trendsGrid = el("div", { class: "grid-3" }, cardSub("Loading live Prometheus time-series…"));
+  const trendsGrid = grid3(cardSub("Loading live Prometheus time-series…"));
   state.trendWindow = state.trendWindow || "6h";
   const winBtns = pageActions();
   async function loadTrends(win) {
@@ -388,10 +388,10 @@ function _renderOverviewQuotasAndLaunchers(container) {
   const launchers = RESOURCE_CATALOG.filter((r) => ["vm", "network", "postgres", "kubernetes", "bucket"].includes(r.kind));
   container.appendChild(cardBox(
     cardHeader("Quick Launch", "Pick a building block to preview its fixed EUR/mo cost and IaC output before ordering."),
-    el("div", { class: "grid-3" }, launchers.map((r) =>
+    grid3(launchers.map((r) =>
       el("button", { class: "launcher-card", type: "button", onclick: () => openCreateView(r.kind) },
-        el("div", { class: "choice-title" }, spanText(loc(r.name)), cellPill(r.icon)),
-        el("div", { class: "choice-desc", text: loc(r.desc) }),
+        choiceTitle(spanText(loc(r.name)), cellPill(r.icon)),
+        choiceDesc(loc(r.desc)),
       ),
     )),
   ));
@@ -542,13 +542,13 @@ function _formatSizeSpecDesc(s) {
 
 function _buildCreateKindAndSizeGrids(card) {
   const kindCap = (kind) => state.driverCaps[kind] || { available: true, missing: [] };
-  card.appendChild(el("div", { class: "grid-3", style: "margin-bottom:14px" }, RESOURCE_CATALOG.map((item) =>
+  card.appendChild(grid3Styled("margin-bottom:14px", RESOURCE_CATALOG.map((item) =>
     el("button", {
       class: `choice-card${state.createKind === item.kind ? " selected" : ""}`, type: "button",
       onclick: () => { state.createKind = item.kind; state.createSize = ""; renderView(); },
     },
-      el("div", { class: "choice-title" }, spanText(loc(item.name)), kindCap(item.kind).available ? cellPill(item.icon) : cellPill("operator missing", "warn")),
-      el("div", { class: "choice-desc", text: loc(item.desc) }),
+      choiceTitle(spanText(loc(item.name)), kindCap(item.kind).available ? cellPill(item.icon) : cellPill("operator missing", "warn")),
+      choiceDesc(loc(item.desc)),
     ),
   )));
   if (!kindCap(state.createKind).available) {
@@ -560,13 +560,13 @@ function _buildCreateKindAndSizeGrids(card) {
   const sizes = state.sizes[state.createKind] || [{ name: "standard", monthlyEur: 0 }];
   if (!state.createSize || !sizes.some((s) => s.name === state.createSize)) state.createSize = sizes[0].name;
   const activeSizeObj = sizes.find((s) => s.name === state.createSize) || sizes[0];
-  card.appendChild(el("div", { class: "grid-3", style: "margin-bottom:14px" }, sizes.map((s) =>
+  card.appendChild(grid3Styled("margin-bottom:14px", sizes.map((s) =>
     el("button", {
       class: `choice-card${state.createSize === s.name ? " selected" : ""}`, type: "button",
       onclick: () => { state.createSize = s.name; renderView(); },
     },
-      el("div", { class: "choice-title" }, cellMono(s.name), el("span", { class: "choice-price", text: formatEur(s.monthlyEur) })),
-      el("div", { class: "choice-desc", text: _formatSizeSpecDesc(s) }),
+      choiceTitle(cellMono(s.name), el("span", { class: "choice-price", text: formatEur(s.monthlyEur) })),
+      choiceDesc(_formatSizeSpecDesc(s)),
     ),
   )));
   return activeSizeObj;

@@ -92,7 +92,7 @@ function openLivePodLogsModal(pod) {
 }
 
 function _renderPodDetailMetricsSection(bodySlot, pod) {
-  const metricsGrid = el("div", { class: "grid-3", style: "margin-bottom:12px" }, cardSub("Loading live pod CPU, memory & network telemetry…"));
+  const metricsGrid = grid3Styled("margin-bottom:12px", cardSub("Loading live pod CPU, memory & network telemetry…"));
   const winBar = divStyled("display:flex;gap:4px");
   let podWin = "1h";
   async function loadPodMetrics(win) {
