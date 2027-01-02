@@ -268,6 +268,11 @@ def _fleet_governance_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]])
             ctx.plane, listen_port=_qs_int(qs, "port") or 51820,
             mtu=_qs_int(qs, "mtu") or 1420, rotation_days=_qs_int(qs, "rotation_days") or 90,
         ),
+        "readiness-seal": lambda: eu_baremetal.build_readiness_seal(
+            ctx.plane,
+            org_name=(qs.get("org_name", ["Sovereign EU Platform"])[0] or "Sovereign EU Platform").strip(),
+            require_secure_boot=not _qs_bool(qs, "allow_no_secure_boot"),
+        ),
     }
 
 

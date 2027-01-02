@@ -2983,3 +2983,40 @@ def build_wireguard_mesh_configs(
         "configs": configs,
         "meshSha256": sha256_canonical_json({"port": port, "mtu": mtu_v, "nodes": [c["hostname"] for c in configs]}),
     }
+
+
+def build_readiness_seal(
+    plane, *, org_name: str = "Sovereign EU Platform", require_secure_boot: bool = True,
+) -> dict[str, Any]:
+    """Produce a composite SHA-256 EU Bare-Metal Sovereignty & Operational Readiness Seal across 5 pillars."""
+    org = str(org_name or "Sovereign EU Platform").strip()[:80] or "Sovereign EU Platform"
+    fleet, ref_mode = _active_or_reference_fleet(plane, exclude_quarantined=False)
+    topo = bm_cat.analyze_topology_resilience(fleet)
+    jur = build_jurisdiction_audit(plane, require_eu_owned=True)
+    fw = build_firmware_audit(plane, require_secure_boot=require_secure_boot)
+    burn = build_burn_in_summary(plane, max_wear_pct=80.0)
+    wg = build_wireguard_mesh_configs(plane)
+    pillars = [
+        {"pillar": "Anti-Correlation & Topology", "score": float(topo["resilienceScore"]), "detail": f"Grade {topo['grade']} · {topo['uniqueProviders']} hoster(s), {topo['uniqueCountries']} EU country(ies)"},
+        {"pillar": "Schrems II & CLOUD Act Law", "score": float(jur["fleetSovereigntyScore"]), "detail": f"Grade {jur['grade']} · {jur['cloudActExposedCount']} CLOUD Act hosters"},
+        {"pillar": "Redfish Firmware & Secure Boot", "score": float(fw["averageFirmwareScore"]), "detail": f"{fw['compliantCount']}/{fw['serverCount']} compliant · {fw['redfishCapableCount']} Redfish BMC"},
+        {"pillar": "NVMe SMART & Burn-In Hygiene", "score": float(burn["passRatePct"]), "detail": f"{burn['passRatePct']}% pass · {burn['quarantinedCount']} quarantined · max wear {burn['maxNvmeWearPct']}%"},
+        {"pillar": "Zero-Secret WireGuard Mesh", "score": 100.0 if wg["zeroSecretsVerified"] else 0.0, "detail": f"{wg['nodeCount']} nodes · {wg['totalPeerLinks']} peer links · rotate every {wg['keyRotationDays']}d"},
+    ]
+    overall = round(sum(p["score"] for p in pillars) / len(pillars), 1)
+    grade = ("F", "D", "C", "B", "A")[sum(overall >= t for t in (55, 68, 80, 90))]
+    audit_ready = bool(overall >= 80.0 and jur["cloudActExposedCount"] == 0 and burn["quarantinedCount"] == 0)
+    seal_sha = sha256_canonical_json({"org": org, "score": overall, "pillars": pillars})
+    md_lines = [
+        f"# EU Bare-Metal Sovereignty & Readiness Seal — {org}", "",
+        f"- **Composite Score:** `{overall}/100` (**Grade {grade}**) · **Audit-Ready:** `{audit_ready}`",
+        f"- **Fleet Mode:** `{('active-fleet', 'reference-3-hoster-fleet')[ref_mode]}` ({len(fleet)} dedicated servers) · **Seal SHA-256:** `{seal_sha}`", "",
+        "| Sovereignty Pillar | Score | Live Verification Detail |", "| --- | ---: | --- |",
+        *[f"| {p['pillar']} | {p['score']}/100 | {p['detail']} |" for p in pillars], "",
+    ]
+    return {
+        "orgName": org, "mode": ("active-fleet", "reference-3-hoster-fleet")[ref_mode],
+        "serverCount": len(fleet), "overallScore": overall, "grade": grade,
+        "auditReady": audit_ready, "cloudActExposedCount": jur["cloudActExposedCount"],
+        "pillars": pillars, "markdown": "\n".join(md_lines), "sealSha256": seal_sha,
+    }
