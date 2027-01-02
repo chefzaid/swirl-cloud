@@ -1676,3 +1676,78 @@ def build_maintenance_plan(
         "warnings": warnings, "waves": waves,
         "planSha256": sha256_canonical_json({"targetOs": clean_os, "waves": len(waves), "servers": [s["hostname"] for s in active]}),
     }
+
+
+def _classify_scale_pressure(cpu_pct: float, ram_pct: float, node_count: int, target_pct: float) -> tuple[str, bool, list[str]]:
+    peak = max(cpu_pct, ram_pct)
+    reasons: list[str] = []
+    if node_count == 1:
+        reasons.append("Single-node cluster has zero N-1 hardware failover; add dedicated EU nodes on a second hoster for HA quorum.")
+    if cpu_pct >= target_pct:
+        reasons.append(f"CPU request pressure ({cpu_pct:.1f}%) exceeds {target_pct:.0f}% target headroom.")
+    if ram_pct >= target_pct:
+        reasons.append(f"RAM request pressure ({ram_pct:.1f}%) exceeds {target_pct:.0f}% target headroom.")
+    tier = "critical" if peak >= 85.0 else ("scale-soon" if peak >= target_pct else ("watch" if node_count <= 1 or peak >= target_pct - 10.0 else "healthy"))
+    return tier, bool(reasons), reasons
+
+
+def _score_expansion_candidate(offer: dict[str, Any], active_providers: set[str], need_cores: int, need_ram: int) -> dict[str, Any]:
+    diverse = offer["provider"] not in active_providers
+    mo = float(offer.get("monthlyEur") or 1.0)
+    fit_cores = min(1.0, float(offer.get("cores") or 0) / max(1, need_cores))
+    fit_ram = min(1.0, float(offer.get("ramGib") or 0) / max(1, need_ram))
+    eff = max(0.0, 25.0 - float(offer.get("eurPerCore") or 10.0) * 1.5)
+    score = min(100, int(round(fit_cores * 25 + fit_ram * 25 + eff + (20 if diverse else 5) + (5 if offer.get("ecc") else 0))))
+    dc = (offer.get("datacenters") or [""])[0]
+    return {
+        "sku": offer["sku"], "provider": offer["provider"],
+        "providerDisplayName": offer.get("providerDisplayName") or offer["provider"],
+        "datacenter": dc, "countries": list(offer.get("countries") or []),
+        "cores": int(offer.get("cores") or 0), "ramGib": int(offer.get("ramGib") or 0),
+        "usableStorageGib": int(offer.get("usableRaid1Gib") or offer.get("storageGib") or 0),
+        "monthlyEur": mo, "eurPerCore": float(offer.get("eurPerCore") or 0.0),
+        "improvesAntiCorrelation": diverse, "advisorScore": score,
+        "provisionPayload": {
+            "provider": offer["provider"], "sku": offer["sku"], "datacenter": dc,
+            "hostname": f"eu-scale-{offer['provider'][:3]}-01", "k3s_role": "worker",
+            "disk_layout": "raid1-nvme-luks", "mode": "order", "dry_run": True,
+        },
+    }
+
+
+def advise_baremetal_expansion(
+    plane: cp.CloudControlPlane,
+    *,
+    live_capacity: dict[str, Any] | None = None,
+    cpu_pct_override: float | None = None,
+    ram_pct_override: float | None = None,
+    node_count_override: int | None = None,
+    target_pct: float = 65.0,
+    max_monthly_eur: float | None = None,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Connect live Kubernetes cluster headroom to optimal EU dedicated server expansion SKUs."""
+    ensure_baremetal_schema(plane)
+    totals = (live_capacity or {}).get("totals") or {}
+    live_src = bool(live_capacity and live_capacity.get("available") and totals)
+    cpu_pct = float(cpu_pct_override if cpu_pct_override is not None else (totals.get("cpuRequestPct") or 0.0))
+    ram_pct = float(ram_pct_override if ram_pct_override is not None else (totals.get("memoryRequestPct") or 0.0))
+    alloc_cpu = float(totals.get("allocatableCpuCores") or 16.0)
+    alloc_ram = float(totals.get("allocatableMemoryGiB") or 64.0)
+    nodes_n = int(node_count_override if node_count_override is not None else len((live_capacity or {}).get("nodes") or []) or 1)
+    tgt = max(40.0, min(90.0, float(target_pct)))
+    tier, scale_rec, reasons = _classify_scale_pressure(cpu_pct, ram_pct, nodes_n, tgt)
+    need_cores = max(8, int(math.ceil(max(0.0, (cpu_pct / tgt) - 1.0) * alloc_cpu)) or 8)
+    need_ram = max(64, int(math.ceil(max(0.0, (ram_pct / tgt) - 1.0) * alloc_ram)) or 64)
+    active = list_servers(plane, include_decommissioned=False)
+    active_provs = {s["provider"] for s in active}
+    found = bm_cat.search_offerings(min_cores=need_cores, min_ram_gib=need_ram, max_monthly_eur=max_monthly_eur, sort_by="eur_per_core", catalog_path=catalog_path)["items"]
+    cands = sorted((_score_expansion_candidate(o, active_provs, need_cores, need_ram) for o in found), key=lambda c: (-c["advisorScore"], c["monthlyEur"]))[:5]
+    return {
+        "liveTelemetrySource": live_src, "pressureTier": tier, "scaleRecommended": scale_rec,
+        "reasons": reasons or ["Cluster headroom is comfortably within target operating band."],
+        "clusterTelemetry": {"nodes": nodes_n, "cpuRequestPct": round(cpu_pct, 1), "memoryRequestPct": round(ram_pct, 1), "allocatableCpuCores": alloc_cpu, "allocatableMemoryGiB": alloc_ram, "targetHeadroomPct": tgt},
+        "expansionTarget": {"recommendedAddCores": need_cores, "recommendedAddRamGib": need_ram, "activeFleetProviders": sorted(active_provs)},
+        "candidateCount": len(cands), "candidates": cands,
+        "advisorSha256": sha256_canonical_json({"tier": tier, "needCores": need_cores, "needRam": need_ram, "top": cands[0]["sku"] if cands else ""}),
+    }

@@ -254,6 +254,15 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             target_os=(qs.get("target_os", ["ubuntu-24.04-lts"])[0] or "ubuntu-24.04-lts").strip(),
             max_concurrent_workers=_qs_int(qs, "max_concurrent") or 1,
         ),
+        "scale-advisor": lambda: eu_baremetal.advise_baremetal_expansion(
+            ctx.plane,
+            live_capacity=ctx.live_k8s.get_cluster_capacity() if getattr(ctx, "live_k8s", None) and getattr(ctx.live_k8s, "available", False) else None,
+            cpu_pct_override=_qs_opt_float(qs, "cpu_pct"),
+            ram_pct_override=_qs_opt_float(qs, "ram_pct"),
+            node_count_override=_qs_int(qs, "nodes") or None,
+            target_pct=_qs_opt_float(qs, "target_pct") or 65.0,
+            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False
