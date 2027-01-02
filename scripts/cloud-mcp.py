@@ -277,6 +277,11 @@ _TOOL_SPECS = [
         "description": "Read-only cluster-headroom-to-EU-bare-metal scale-up advisor ranking anti-correlated dedicated server SKUs.",
         "inputSchema": {"type": "object", "properties": {"cpu_pct": {"type": "number"}, "ram_pct": {"type": "number"}, "nodes": {"type": "integer"}, "target_pct": {"type": "number"}, "max_monthly_eur": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_failover_plan",
+        "description": "Read-only provider Floating/Failover IP, BGP Anycast, MetalLB YAML & Reverse-DNS (PTR) failover plan across EU dedicated servers.",
+        "inputSchema": {"type": "object", "properties": {"base_domain": {"type": "string"}, "bgp_asn": {"type": "integer"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1561,6 +1566,11 @@ class McpServer:
             node_count_override=int(a["nodes"]) if a.get("nodes") is not None else None,
             target_pct=float(a.get("target_pct") or 65.0),
             max_monthly_eur=float(a["max_monthly_eur"]) if a.get("max_monthly_eur") is not None else None,
+        ),
+        "swirl_baremetal_failover_plan": lambda self, a: eu_baremetal.build_failover_plan(
+            self.plane,
+            base_domain=str(a.get("base_domain") or "example.com"),
+            bgp_asn=int(a.get("bgp_asn") or 64512),
         ),
     }
 

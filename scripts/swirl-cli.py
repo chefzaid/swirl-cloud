@@ -780,6 +780,9 @@ def _add_baremetal_parsers(sub):
     sa.add_argument("--nodes", type=int)
     sa.add_argument("--target-pct", type=float, default=65.0)
     sa.add_argument("--max-monthly-eur", type=float)
+    fp = bm_sub.add_parser("failover-plan", help="Generate provider Floating/Failover IP, BGP Anycast, MetalLB YAML & PTR failover plan")
+    fp.add_argument("--base-domain", default="example.com")
+    fp.add_argument("--bgp-asn", type=int, default=64512)
 
 
 def build_parser():
@@ -1506,6 +1509,10 @@ def _run_remote_baremetal(args, base):
             "nodes": getattr(args, "nodes", None), "target_pct": getattr(args, "target_pct", 65.0),
             "max_monthly_eur": getattr(args, "max_monthly_eur", None),
         }),
+        "failover-plan": ("GET", "/v1/baremetal/failover-plan", None, {
+            "base_domain": getattr(args, "base_domain", "example.com"),
+            "bgp_asn": getattr(args, "bgp_asn", 64512),
+        }),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1771,6 +1778,10 @@ def _run_local_baremetal_read(plane, args):
             plane, cpu_pct_override=getattr(args, "cpu_pct", None), ram_pct_override=getattr(args, "ram_pct", None),
             node_count_override=getattr(args, "nodes", None), target_pct=getattr(args, "target_pct", 65.0),
             max_monthly_eur=getattr(args, "max_monthly_eur", None),
+        ),
+        "failover-plan": lambda: eu_baremetal.build_failover_plan(
+            plane, base_domain=getattr(args, "base_domain", "example.com"),
+            bgp_asn=getattr(args, "bgp_asn", 64512),
         ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,

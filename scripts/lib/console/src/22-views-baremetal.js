@@ -491,12 +491,31 @@ function _bmOpenScaleAdvisorModal() {
   load();
 }
 
+function _bmOpenFailoverPlanModal() {
+  const [domIn, asnIn, outSlot] = [el("input", { class: "input", value: "example.com", style: "max-width:180px" }), el("input", { class: "input", type: "number", value: "64512", min: "64512", max: "65534", style: "max-width:110px" }), divText("Generating EU Floating-IP, BGP & Reverse-DNS failover plan…")];
+  let lastYaml = "";
+  const load = async () => {
+    const p = await apiRequest("GET", `/baremetal/failover-plan?base_domain=${encodeURIComponent(domIn.value.trim() || "example.com")}&bgp_asn=${encodeURIComponent(asnIn.value || "64512")}`);
+    lastYaml = p.metallbBgpYaml || ""; outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Failover Grade", `Grade ${p.grade} (${p.readinessScore}/100)`, p.crossProviderFailoverReady ? "Cross-Hoster Ready" : "Single-Hoster Risk"), kpiCard("Reverse-DNS (PTR)", `${(p.ptrRecords || []).length} record(s)`, `Domain: ${p.baseDomain}`), kpiCard("MetalLB BGP ASN", `AS${p.bgpAsn}`, `SHA: ${String(p.planSha256 || "").slice(0, 10)}`)));
+    (p.warnings || []).forEach((w) => outSlot.appendChild(callout(w, "warn", "margin-bottom:8px")));
+    const rows = (p.failoverPairs || []).map((f) => [cellStrong(f.primaryHostname), `${f.primaryProvider}/${f.primaryDatacenter}`, f.standbyHostname ? `${f.standbyHostname} (${f.standbyProvider})` : "None (SPOF)", cellPill(f.crossProvider ? `Cross-Hoster (~${f.estimatedRtoSeconds}s)` : (f.standbyHostname ? "Same Hoster" : "No Standby"), f.crossProvider ? "ok" : "warn"), f.mechanism]);
+    outSlot.appendChild(rows.length ? buildTable(["Primary", "Location", "Standby Peer", "Failover", "Provider Mechanism"], rows) : cardSub("No active dedicated servers yet — MetalLB BGP YAML below is ready for enrollment."));
+    outSlot.appendChild(el("pre", { class: "code-box", text: lastYaml }));
+  };
+  openModal("EU Floating-IP, BGP Anycast & Reverse-DNS (PTR) Failover Plan", divBox(_bmRow([domIn, asnIn, btnSm("Recompute Plan", load, "btn btn-sm btn-primary")]), outSlot), [
+    btnSm("Copy MetalLB BGP YAML", () => copyText(lastYaml, "MetalLB BGP YAML")),
+    btnSm("Download bgp.yaml", () => downloadFile("swirl-eu-metallb-bgp.yaml", lastYaml, "text/yaml")),
+  ]);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
-    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal),
-    btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
+    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal),
+    btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
     btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
