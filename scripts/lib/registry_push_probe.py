@@ -101,6 +101,22 @@ def _resolve_upload_location(cfg: RegistryProbeConfig, hdrs: dict[str, str], rep
     return upload_loc
 
 
+def _delete_probe_manifest(
+    http_call: Callable[[str, str, bytes | None, dict[str, str]], tuple[int, dict[str, str], bytes]],
+    repo: str,
+    artifact: dict[str, Any],
+    fixed_tag: str | None,
+    steps: list[dict[str, Any]],
+) -> None:
+    st, _, _ = http_call("DELETE", f"/v2/{repo}/manifests/{artifact['manifestDigest']}", None, {})
+    steps.append({"step": "delete-manifest", "status": st})
+    if st not in (200, 202, 204):
+        if fixed_tag is not None and st in (401, 405):
+            steps[-1]["note"] = "overwrite-in-place (least-privilege write_registry scope)"
+        else:
+            raise RuntimeError(f"delete-manifest returned HTTP {st}")
+
+
 def _execute_oci_probe_steps(
     cfg: RegistryProbeConfig,
     http_call: Callable[[str, str, bytes | None, dict[str, str]], tuple[int, dict[str, str], bytes]],
@@ -142,13 +158,7 @@ def _execute_oci_probe_steps(
     if not hmac.compare_digest(pulled_digest, artifact["manifestDigest"]):
         raise RuntimeError(f"digest mismatch: expected {artifact['manifestDigest']}, got {pulled_digest}")
 
-    st, _, _ = http_call("DELETE", f"/v2/{repo}/manifests/{artifact['manifestDigest']}", None, {})
-    steps.append({"step": "delete-manifest", "status": st})
-    if st not in (200, 202, 204):
-        if fixed_tag is not None and st in (401, 405):
-            steps[-1]["note"] = "overwrite-in-place (least-privilege write_registry scope)"
-        else:
-            raise RuntimeError(f"delete-manifest returned HTTP {st}")
+    _delete_probe_manifest(http_call, repo, artifact, fixed_tag, steps)
 
 
 def run_synthetic_probe(

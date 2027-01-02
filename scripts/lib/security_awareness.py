@@ -52,6 +52,31 @@ def _assert_no_pii_keys(payload: object) -> None:
             _assert_no_pii_keys(item)
 
 
+def _validate_training_url(training_module_url: str) -> str:
+    clean_url = str(training_module_url or "").strip()
+    parsed_url = urlparse(clean_url)
+    if (
+        parsed_url.scheme != "https"
+        or not parsed_url.hostname
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+        or any(ch.isspace() or ord(ch) < 32 for ch in clean_url)
+    ):
+        raise SecurityAwarenessError("A valid credential-free HTTPS training_module_url is required per campaign")
+    return clean_url
+
+
+def _validate_campaign_schedule(authorized_at: str, staff_notice_sent_at: str, scheduled_start_at: str) -> tuple[datetime, datetime, datetime]:
+    auth_dt = _parse_iso(authorized_at, "authorized_at")
+    notice_dt = _parse_iso(staff_notice_sent_at, "staff_notice_sent_at")
+    start_dt = _parse_iso(scheduled_start_at, "scheduled_start_at")
+    if auth_dt > start_dt:
+        raise SecurityAwarenessError("Employer authorization must precede scheduled_start_at")
+    if notice_dt >= start_dt:
+        raise SecurityAwarenessError("Prior staff notice must be sent strictly before scheduled_start_at")
+    return auth_dt, notice_dt, start_dt
+
+
 def authorize_campaign(
     *,
     campaign_id: str,
@@ -70,16 +95,7 @@ def authorize_campaign(
         raise SecurityAwarenessError(f"Invalid campaign_id {campaign_id!r}")
     if not title or not title.strip():
         raise SecurityAwarenessError("Campaign title is required")
-    clean_url = str(training_module_url or "").strip()
-    parsed_url = urlparse(clean_url)
-    if (
-        parsed_url.scheme != "https"
-        or not parsed_url.hostname
-        or parsed_url.username is not None
-        or parsed_url.password is not None
-        or any(ch.isspace() or ord(ch) < 32 for ch in clean_url)
-    ):
-        raise SecurityAwarenessError("A valid credential-free HTTPS training_module_url is required per campaign")
+    clean_url = _validate_training_url(training_module_url)
     if not employer_authorization_ref or not employer_authorization_ref.strip():
         raise SecurityAwarenessError("Written employer_authorization_ref is mandatory before campaign start")
     if not authorized_by or not authorized_by.strip():
@@ -88,14 +104,9 @@ def authorize_campaign(
     if extra:
         _assert_no_pii_keys(extra)
 
-    auth_dt = _parse_iso(authorized_at, "authorized_at")
-    notice_dt = _parse_iso(staff_notice_sent_at, "staff_notice_sent_at")
-    start_dt = _parse_iso(scheduled_start_at, "scheduled_start_at")
-
-    if auth_dt > start_dt:
-        raise SecurityAwarenessError("Employer authorization must precede scheduled_start_at")
-    if notice_dt >= start_dt:
-        raise SecurityAwarenessError("Prior staff notice must be sent strictly before scheduled_start_at")
+    auth_dt, notice_dt, start_dt = _validate_campaign_schedule(
+        authorized_at, staff_notice_sent_at, scheduled_start_at
+    )
 
     return {
         "campaign_id": campaign_id,
@@ -138,12 +149,13 @@ def record_campaign_metrics(
 
     if sent_count == 0:
         raise SecurityAwarenessError("sent_count must be > 0 for a completed campaign")
-    if clicked_count > sent_count:
-        raise SecurityAwarenessError("clicked_count cannot exceed sent_count")
-    if reported_count > sent_count:
-        raise SecurityAwarenessError("reported_count cannot exceed sent_count")
-    if training_completed_count > sent_count:
-        raise SecurityAwarenessError("training_completed_count cannot exceed sent_count")
+    for label, val in (
+        ("clicked_count", clicked_count),
+        ("reported_count", reported_count),
+        ("training_completed_count", training_completed_count),
+    ):
+        if val > sent_count:
+            raise SecurityAwarenessError(f"{label} cannot exceed sent_count")
 
     result = dict(campaign)
     result["status"] = "completed"

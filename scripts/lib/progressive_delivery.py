@@ -34,6 +34,23 @@ def _parse_iso(ts: str) -> datetime:
     return cv.parse_iso_utc(ts, error_cls=ProgressiveDeliveryError)
 
 
+def _resolve_freeze_time(at_utc: str | datetime | None) -> datetime:
+    if at_utc is None:
+        return datetime.now(timezone.utc)
+    if isinstance(at_utc, str):
+        return _parse_iso(at_utc)
+    return at_utc.astimezone(timezone.utc)
+
+
+def _freeze_window_envs(win: dict) -> set[str]:
+    raw_envs = win.get("environments")
+    if raw_envs is None:
+        raw_envs = ["prod"]
+    elif isinstance(raw_envs, (str, bytes)) or not isinstance(raw_envs, (list, tuple, set)):
+        raise ProgressiveDeliveryError(f"Release freeze window {win.get('id')!r} environments must be a list")
+    return {str(e).strip().lower() for e in raw_envs}
+
+
 def check_release_freeze(
     freeze_windows: list[dict],
     *,
@@ -41,20 +58,10 @@ def check_release_freeze(
     at_utc: str | datetime | None = None,
 ) -> dict:
     """Evaluate whether a target environment is blocked by an active release-freeze window."""
-    now = (
-        datetime.now(timezone.utc)
-        if at_utc is None
-        else (_parse_iso(at_utc) if isinstance(at_utc, str) else at_utc.astimezone(timezone.utc))
-    )
+    now = _resolve_freeze_time(at_utc)
     active = []
     for win in freeze_windows or []:
-        raw_envs = win.get("environments")
-        if raw_envs is None:
-            raw_envs = ["prod"]
-        elif isinstance(raw_envs, (str, bytes)) or not isinstance(raw_envs, (list, tuple, set)):
-            raise ProgressiveDeliveryError(f"Release freeze window {win.get('id')!r} environments must be a list")
-        envs = {str(e).strip().lower() for e in raw_envs}
-        if env.lower() not in envs:
+        if env.lower() not in _freeze_window_envs(win):
             continue
         start = _parse_iso(win["starts_at"])
         end = _parse_iso(win["ends_at"])

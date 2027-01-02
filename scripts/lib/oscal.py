@@ -28,30 +28,32 @@ def metadata(title, generated, version):
     return {"title": title, "last-modified": timestamp(generated), "version": str(version), "oscal-version": OSCAL_VERSION}
 
 
+def _catalog_control_item(control):
+    parts = [{"id": f"{control['id']}_smt", "name": "statement", "prose": control["objective"]}]
+    for check in control.get("checks", []):
+        parts.append({"id": f"{control['id']}_chk.{check['id']}", "name": "assessment-method", "title": check["id"],
+                      "props": [{"name": "method", "value": "TEST"},
+                                {"name": "proves", "ns": NAMESPACE, "value": check.get("proves", "control")}],
+                      "prose": check["description"]})
+    for number, evidence in enumerate(control.get("manual", []), start=1):
+        parts.append({"id": f"{control['id']}_evd.{number}", "name": "guidance", "title": "Manual evidence",
+                      "prose": evidence})
+    for duty in control.get("duties", []):
+        parts.append({"id": f"{control['id']}_dty.{duty}", "name": "guidance", "title": "Periodic duty",
+                      "prose": f"Control-calendar duty {duty} (config/control-calendar.yaml), recorded with ./install.sh --duty done {duty}."})
+    props = [{"name": "automated", "ns": NAMESPACE, "value": "true" if control.get("checks") else "false"}]
+    for framework, requirements in control.get("frameworks", {}).items():
+        props += [{"name": "requirement", "ns": NAMESPACE, "class": framework, "value": str(requirement)}
+                  for requirement in requirements]
+    return {"id": control["id"], "class": "platform", "title": control["title"], "props": props, "parts": parts}
+
+
 def catalog(controls, generated, version):
     """controls: the parsed k8s/files/compliance-controls.yaml."""
     resources = [{"uuid": stable_uuid("framework", key), "title": name,
                   "props": [{"name": "framework", "ns": NAMESPACE, "value": key}]}
                  for key, name in (controls.get("frameworks") or {}).items()]
-    items = []
-    for control in controls.get("controls") or []:
-        parts = [{"id": f"{control['id']}_smt", "name": "statement", "prose": control["objective"]}]
-        for check in control.get("checks", []):
-            parts.append({"id": f"{control['id']}_chk.{check['id']}", "name": "assessment-method", "title": check["id"],
-                          "props": [{"name": "method", "value": "TEST"},
-                                    {"name": "proves", "ns": NAMESPACE, "value": check.get("proves", "control")}],
-                          "prose": check["description"]})
-        for number, evidence in enumerate(control.get("manual", []), start=1):
-            parts.append({"id": f"{control['id']}_evd.{number}", "name": "guidance", "title": "Manual evidence",
-                          "prose": evidence})
-        for duty in control.get("duties", []):
-            parts.append({"id": f"{control['id']}_dty.{duty}", "name": "guidance", "title": "Periodic duty",
-                          "prose": f"Control-calendar duty {duty} (config/control-calendar.yaml), recorded with ./install.sh --duty done {duty}."})
-        props = [{"name": "automated", "ns": NAMESPACE, "value": "true" if control.get("checks") else "false"}]
-        for framework, requirements in control.get("frameworks", {}).items():
-            props += [{"name": "requirement", "ns": NAMESPACE, "class": framework, "value": str(requirement)}
-                      for requirement in requirements]
-        items.append({"id": control["id"], "class": "platform", "title": control["title"], "props": props, "parts": parts})
+    items = [_catalog_control_item(control) for control in controls.get("controls") or []]
     document = {"uuid": stable_uuid("catalog", version), "metadata": metadata("Swirl Cloud platform controls", generated, version)}
     # OSCAL lists hold at least one item: an empty one is left out.
     if items:

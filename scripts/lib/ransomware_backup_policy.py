@@ -150,6 +150,16 @@ def _audit_writer_iam_policy(writer_iam_policy: dict, failures: list[str]) -> No
         failures.append("Writer policy must explicitly Deny insecure non-TLS transport")
 
 
+def _parse_retention_days(retention: dict) -> int:
+    raw_days = retention.get("Days")
+    if isinstance(raw_days, bool):
+        return 0
+    try:
+        return int(raw_days or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def verify_backup_target_resilience(
     bucket_config: dict,
     writer_iam_policy: dict,
@@ -166,14 +176,7 @@ def verify_backup_target_resilience(
 
     retention = (bucket_config.get("Rule") or {}).get("DefaultRetention") or {}
     mode = retention.get("Mode")
-    raw_days = retention.get("Days")
-    if isinstance(raw_days, bool):
-        days = 0
-    else:
-        try:
-            days = int(raw_days or 0)
-        except (TypeError, ValueError):
-            days = 0
+    days = _parse_retention_days(retention)
     if mode != "COMPLIANCE":
         failures.append(f"Object Lock Mode must be 'COMPLIANCE' (cannot be bypassed), got {mode!r}")
 

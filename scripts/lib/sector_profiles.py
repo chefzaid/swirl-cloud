@@ -58,22 +58,30 @@ def _validate_profile_retention(pid, retention):
             raise SectorProfileError(f"Sector profile {pid!r} retention.{rkey} must be a positive integer")
 
 
+def _check_allowed_refs(items, allowed, msg_template):
+    for item in items:
+        if item not in allowed:
+            raise SectorProfileError(msg_template.format(item=item))
+
+
 def _validate_profile_refs(pid, profile, known_frameworks, known_addons):
     if known_frameworks is not None:
-        for fw in profile["complianceFrameworks"]:
-            if fw not in known_frameworks:
-                raise SectorProfileError(
-                    f"Sector profile {pid!r} references unknown compliance framework {fw!r}"
-                )
-    for cert in profile.get("extraCertifications") or []:
-        if cert not in ALLOWED_EXTRA_CERTS:
-            raise SectorProfileError(f"Sector profile {pid!r} unknown extraCertification {cert!r}")
+        _check_allowed_refs(
+            profile["complianceFrameworks"],
+            known_frameworks,
+            f"Sector profile {pid!r} references unknown compliance framework {{item!r}}",
+        )
+    _check_allowed_refs(
+        profile.get("extraCertifications") or [],
+        ALLOWED_EXTRA_CERTS,
+        f"Sector profile {pid!r} unknown extraCertification {{item!r}}",
+    )
     if known_addons is not None:
-        for addon in profile["addons"]:
-            if addon not in known_addons:
-                raise SectorProfileError(
-                    f"Sector profile {pid!r} references unknown add-on {addon!r} (not in config/addon-catalogue.yaml)"
-                )
+        _check_allowed_refs(
+            profile["addons"],
+            known_addons,
+            f"Sector profile {pid!r} references unknown add-on {{item!r}} (not in config/addon-catalogue.yaml)",
+        )
 
 
 def validate_profile(profile, *, known_frameworks=None, known_addons=None):

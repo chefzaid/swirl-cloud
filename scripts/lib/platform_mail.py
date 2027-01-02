@@ -37,6 +37,23 @@ def _validate_relay_config(relay):
     return tls_mode, host, port, sender
 
 
+def _open_smtp_client(tls_mode, host, port, domain, timeout, context):
+    if tls_mode == "ssl":
+        return smtplib.SMTP_SSL(host, port, local_hostname=domain, timeout=timeout, context=context)
+    client = smtplib.SMTP(host, port, local_hostname=domain, timeout=timeout)
+    client.starttls(context=context)
+    client.ehlo()
+    return client
+
+
+def _close_quietly(client):
+    if client is not None:
+        try:
+            client.close()
+        except OSError:
+            pass
+
+
 def session(relay, password, timeout=20):
     """Open an authenticated session to relay (host, port, tls, username, sender)."""
     tls_mode, host, port, sender = _validate_relay_config(relay)
@@ -45,12 +62,7 @@ def session(relay, password, timeout=20):
     domain = sender.partition("@")[2] or None
     client = None
     try:
-        if tls_mode == "ssl":
-            client = smtplib.SMTP_SSL(host, port, local_hostname=domain, timeout=timeout, context=context)
-        else:
-            client = smtplib.SMTP(host, port, local_hostname=domain, timeout=timeout)
-            client.starttls(context=context)
-            client.ehlo()
+        client = _open_smtp_client(tls_mode, host, port, domain, timeout, context)
         client.login(relay["username"], password)
         return client
     except smtplib.SMTPAuthenticationError as error:
@@ -63,11 +75,7 @@ def session(relay, password, timeout=20):
         failure = f"the relay answered with an error (SMTP {getattr(error, 'smtp_code', 'protocol error')})"
     except OSError:
         failure = f"{host}:{port} could not be reached"
-    if client is not None:
-        try:
-            client.close()
-        except OSError:
-            pass
+    _close_quietly(client)
     raise MailError(failure)
 
 

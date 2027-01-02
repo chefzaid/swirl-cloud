@@ -170,6 +170,18 @@ def plan_vault_to_openbao_migration(inventory: dict) -> dict:
     }
 
 
+def _check_valkey_acl_lines(acl_lines: list[str] | None, blockers: list[str]) -> int:
+    checked_acls = 0
+    for line in acl_lines or []:
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if not s.startswith("user "):
+            blockers.append(f"Unrecognized ACL line: {s!r}")
+        checked_acls += 1
+    return checked_acls
+
+
 def verify_redis_to_valkey_parity(command_args: list[str], acl_lines: list[str] | None = None) -> dict:
     """Verify Redis -> Valkey (BSD-3-Clause) wire, command, and ACL drop-in compatibility."""
     if isinstance(command_args, (str, bytes)) or not isinstance(command_args, (list, tuple)):
@@ -184,14 +196,7 @@ def verify_redis_to_valkey_parity(command_args: list[str], acl_lines: list[str] 
     if "loadmodule" in joined:
         blockers.append("Custom loadmodule directive requires explicit Valkey ABI verification")
 
-    checked_acls = 0
-    for line in acl_lines or []:
-        s = line.strip()
-        if not s or s.startswith("#"):
-            continue
-        if not s.startswith("user "):
-            blockers.append(f"Unrecognized ACL line: {s!r}")
-        checked_acls += 1
+    checked_acls = _check_valkey_acl_lines(acl_lines, blockers)
 
     return {
         "from_licence": "AGPL-3.0-only",

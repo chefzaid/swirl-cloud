@@ -101,6 +101,19 @@ _KEYCLOAK_MSG_TEMPLATES = {
 }
 
 
+def _parse_partner_languages(raw_languages) -> list[str]:
+    if raw_languages is None:
+        languages = ["en", "fr"]
+    elif isinstance(raw_languages, list):
+        languages = list(raw_languages)
+    else:
+        raise BrandingError("languages must be a list of language codes")
+    unknown_langs = sorted(set(languages) - SUPPORTED_LANGUAGES)
+    if unknown_langs:
+        raise BrandingError(f"Unsupported languages: {', '.join(unknown_langs)}")
+    return languages
+
+
 def _validate_partner_spec(spec: dict) -> tuple[str, str, str, str, str, str, list[str], float]:
     brand_name = str(spec.get("brandName", "")).strip()
     slug = str(spec.get("slug", "")).strip().lower()
@@ -108,13 +121,7 @@ def _validate_partner_spec(spec: dict) -> tuple[str, str, str, str, str, str, li
     support_email = str(spec.get("supportEmail", "")).strip()
     primary = str(spec.get("primaryColor", "#0F4C81")).strip()
     accent = str(spec.get("accentColor", "#1B7A6E")).strip()
-    raw_languages = spec.get("languages")
-    if raw_languages is None:
-        languages = ["en", "fr"]
-    elif isinstance(raw_languages, list):
-        languages = list(raw_languages)
-    else:
-        raise BrandingError("languages must be a list of language codes")
+    languages = _parse_partner_languages(spec.get("languages"))
     margin_pct = _parse_finite_float(spec.get("marginPct", 20.0), "marginPct")
 
     if not brand_name or len(brand_name) > 80 or CONTROL_CHAR_RE.search(brand_name):
@@ -127,9 +134,6 @@ def _validate_partner_spec(spec: dict) -> tuple[str, str, str, str, str, str, li
         raise BrandingError(f"Invalid supportEmail {support_email!r}")
     if not (0.0 <= margin_pct <= 80.0):
         raise BrandingError(f"marginPct must be in [0, 80], got {margin_pct}")
-    unknown_langs = sorted(set(languages) - SUPPORTED_LANGUAGES)
-    if unknown_langs:
-        raise BrandingError(f"Unsupported languages: {', '.join(unknown_langs)}")
     return brand_name, slug, domain, support_email, primary, accent, languages, margin_pct
 
 

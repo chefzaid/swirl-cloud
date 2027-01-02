@@ -397,7 +397,8 @@ class Services:
                 return values
         raise ServiceError("GitLab deployment token inventory exceeded the onboarding limit")
 
-    def _registry_valid(self, stored, tokens):
+    @staticmethod
+    def _registry_token_matches(stored, tokens):
         if not all(isinstance(stored.get(key), str) and stored[key] for key in ("username", "password")):
             return False
         matching = [token for token in tokens if token.get("username") == stored["username"]]
@@ -406,7 +407,10 @@ class Services:
         token = matching[0]
         if token.get("revoked") or token.get("expired") or not {"read_repository", "read_registry"} <= set(token.get("scopes", [])):
             return False
-        if deploy_token_expired(token):
+        return not deploy_token_expired(token)
+
+    def _registry_valid(self, stored, tokens):
+        if not self._registry_token_matches(stored, tokens):
             return False
         auth = base64.b64encode((stored["username"] + ":" + stored["password"]).encode()).decode()
         control = getattr(self.gitlab, "url", "")
