@@ -79,10 +79,7 @@ function _attachAuditTableSort(tbl, tbody) {
         const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb)) ? (na - nb) : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
         return sortAsc ? cmp : -cmp;
       }).forEach((r) => tbody.appendChild(r));
-      ths.forEach((h, i) => {
-        if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = h.textContent || "";
-        h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
-      });
+      ths.forEach((h, i) => { if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = h.textContent || ""; h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel; });
     });
   });
 }

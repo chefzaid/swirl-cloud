@@ -13,11 +13,7 @@ function _openEnvParityAuditModal() {
 }
 
 function _openNonProdSleepWakeModal() {
-  const nsSel = selBox(optEl("apps-int", "apps-int (Integration)"), optEl("apps-uat", "apps-uat (UAT)"));
-  const actSel = selBox(optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"),
-    optEl("wake", "Wake Environment (scale all Deployments -> 1)"),
-  );
-  const errEl = divBox();
+  const [nsSel, actSel, errEl] = [selBox(optEl("apps-int", "apps-int (Integration)"), optEl("apps-uat", "apps-uat (UAT)")), selBox(optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"), optEl("wake", "Wake Environment (scale all Deployments -> 1)")), divBox()];
   openModal("Non-Production Environment Sleep / Wake", divBox(errEl,
     callout("Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected.", "info", "margin-bottom:10px"),
     formRow(formField("Target Non-Prod Namespace", nsSel), formField("Power Action", actSel)),
@@ -27,9 +23,7 @@ function _openNonProdSleepWakeModal() {
       errEl.textContent = "";
       try {
         const r = await apiRequest("POST", "/v1/live/apps/sleep-env", { namespace: nsSel.value, action: actSel.value });
-        closeModal();
-        toast(`${String(r.action || "").toUpperCase()} applied to ${r.scaledCount} Deployment(s) in ${r.namespace}`, "ok");
-        renderView();
+        closeModal(); toast(`${String(r.action || "").toUpperCase()} applied to ${r.scaledCount} Deployment(s) in ${r.namespace}`, "ok"); renderView();
       } catch (e) { errEl.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
   ]);
@@ -37,21 +31,16 @@ function _openNonProdSleepWakeModal() {
 
 function _renderApps360EnvCell(cell) {
   if (!cell) return spanText("—", "color:var(--muted)");
-  const ok = cell.syncStatus === "Synced" && cell.healthStatus === "Healthy";
-  const tagsTxt = (cell.imageTags || []).slice(0, 2).join(", ");
+  const [ok, tagsTxt] = [cell.syncStatus === "Synced" && cell.healthStatus === "Healthy", (cell.imageTags || []).slice(0, 2).join(", ")];
   return divStyled("display:flex;flex-direction:column;gap:3px",
-    divStyled("display:flex;gap:4px;align-items:center;flex-wrap:wrap",
-      cellPill(`${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}`, ok ? "ok" : "warn"),
-      monoSpan(`rev ${cell.revision || "?"}`, "font-size:11px;color:var(--muted)"),
-    ),
+    divStyled("display:flex;gap:4px;align-items:center;flex-wrap:wrap", cellPill(`${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}`, ok ? "ok" : "warn"), monoSpan(`rev ${cell.revision || "?"}`, "font-size:11px;color:var(--muted)")),
     tagsTxt ? monoDiv(tagsTxt, "font-size:11px;color:var(--muted)") : null,
     divStyled("display:flex;gap:4px;margin-top:2px",
       btnSm("Timeline", () => openLiveAppTimelineModal(cell.appName)),
       btnSm("Sync", async () => {
         try {
           await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(cell.appName)}/sync`, { sync: true });
-          toast(`Triggered live Argo CD sync on ${cell.appName}`, "ok");
-          renderView();
+          toast(`Triggered live Argo CD sync on ${cell.appName}`, "ok"); renderView();
         } catch (e) { toast(e.message, "err"); }
       }),
     ),
@@ -299,24 +288,20 @@ function _renderWorkloadsStuckPodsCard(slot, stRes) {
 
 function _renderWorkloadsThrottlingCard(slot, thrRes) {
   if (!thrRes || !thrRes.available || !(thrRes.items || []).length) return;
-  const ts = thrRes.summary || {};
-  const tItems = thrRes.items || [];
+  const [ts, tItems] = [thrRes.summary || {}, thrRes.items || []];
   const hotItems = tItems.filter((x) => x.severity !== "ok");
   slot.appendChild(cardMb(
     cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(
       cellPill(hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure", (ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "warn" : "ok")),
       btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))),
     )),
-    buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], (hotItems.length ? hotItems : tItems.slice(0, 10)).slice(0, 15).map((x) => {
-      const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
-      return [
-        cellPillMono(x.namespace), divBox(cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
-        cellPill(`${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)`, x.cpuThrottlePct >= 25 ? "err" : (x.cpuThrottlePct >= 10 ? "warn" : "ok"), true),
-        cellPill(x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)`, x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "warn" : "muted"), true),
-        cellPill(x.severity, sCls),
-        btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
-      ];
-    })),
+    buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], (hotItems.length ? hotItems : tItems.slice(0, 10)).slice(0, 15).map((x) => [
+      cellPillMono(x.namespace), divBox(cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
+      cellPill(`${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)`, x.cpuThrottlePct >= 25 ? "err" : (x.cpuThrottlePct >= 10 ? "warn" : "ok"), true),
+      cellPill(x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)`, x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "warn" : "muted"), true),
+      cellPill(x.severity, x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok")),
+      btnSm("Charts", () => openLivePodDetailModal({ namespace: x.namespace, name: x.pod, containers: [x.container] })),
+    ])),
   ));
 }
 
@@ -577,48 +562,32 @@ function _renderCronjobsTableCard(slot, cjs) {
 
 async function renderLiveTabCronjobs(slot, ctx) {
   const { workloads } = ctx;
-  const [cjRes, cjHealth] = await Promise.all([
-    apiGetLive("/v1/live/cronjobs", { cronJobs: [] }),
-    apiGetLive("/v1/live/cronjobs/health", { summary: {}, items: [] }),
-  ]);
+  const [cjRes, cjHealth] = await Promise.all([apiGetLive("/v1/live/cronjobs", { cronJobs: [] }), apiGetLive("/v1/live/cronjobs/health", { summary: {}, items: [] })]);
   const cjs = cjRes.cronJobs || [];
-  const cjActive = cjs.filter((c) => !c.suspend).length;
-  const cjFailed = cjs.filter((c) => c.lastJob && c.lastJob.status === "Failed").length;
-  const chs = (cjHealth && cjHealth.summary) || {};
-  slot.appendChild(kpiRow(kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
+  const [cjActive, cjFailed, chs] = [cjs.filter((c) => !c.suspend).length, cjs.filter((c) => c.lastJob && c.lastJob.status === "Failed").length, (cjHealth && cjHealth.summary) || {}];
+  slot.appendChild(kpiRow(
+    kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
     kpiCard("SLA Healthy", String(chs.healthy ?? (cjActive - cjFailed)), `${chs.stale || 0} stale (>8d) · ${chs.neverRan || 0} never ran`),
     kpiCard("Failed Last Runs", String(cjFailed), cjFailed === 0 ? "All scheduled jobs healthy" : "Inspect failed Job logs below"),
     kpiCard("Recent Executions", String((cjRes.recentJobs || []).length), `${chs.activeRunning || 0} running now`),
   ));
   const badCjs = (cjHealth && cjHealth.items || []).filter((x) => x.slaStatus === "failed" || x.slaStatus === "stale");
-  if (badCjs.length) {
-    slot.appendChild(callout(`CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}`, "warn", "margin-bottom:12px"));
-  }
-  _renderCronjobsTableCard(slot, cjs);
-  _renderRecentJobsTableCard(slot, cjRes.recentJobs || [], workloads.pods || []);
+  if (badCjs.length) slot.appendChild(callout(`CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}`, "warn", "margin-bottom:12px"));
+  _renderCronjobsTableCard(slot, cjs); _renderRecentJobsTableCard(slot, cjRes.recentJobs || [], workloads.pods || []);
 }
 
 function _openRoutingSliModal() {
-  openAsyncAuditModal(
-    "Live 24h Edge HTTP Availability SLI (99.9% Target)",
-    "Computing 24h Edge HTTP Availability SLI across all Traefik services…",
-    "/v1/live/routing/sli",
-    (sSlot, res) => {
-      const sm = res.summary || {};
-      const rows = res.services || [];
-      sSlot.appendChild(kpiRow(
-        kpiCard("Global 24h SLI", `${sm.globalSliPct ?? 100}%`, `${Number(sm.totalRequests24h || 0).toLocaleString()} reqs · ${sm.total5xx24h || 0} 5xx`),
-        kpiCard("Meeting 99.9% Target", `${sm.servicesMeeting999 || 0} / ${sm.servicesObserved || 0}`, "Traefik ingress services"),
-      ));
-      sSlot.appendChild(buildTable(["Traefik Service", "24h Reqs", "4xx", "5xx", "24h SLI %"], rows.map((x) => [
-        cellMonoMd(x.service, true),
-        Number(x.requests24h || 0).toLocaleString(),
-        String(x.errors4xx || 0),
-        String(x.errors5xx || 0),
-        cellPill(`${x.sliPct}%`, x.meets999 ? "ok" : "warn", true),
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live 24h Edge HTTP Availability SLI (99.9% Target)", "Computing 24h Edge HTTP Availability SLI across all Traefik services…", "/v1/live/routing/sli", (sSlot, res) => {
+    const [sm, rows] = [res.summary || {}, res.services || []];
+    sSlot.appendChild(kpiRow(
+      kpiCard("Global 24h SLI", `${sm.globalSliPct ?? 100}%`, `${Number(sm.totalRequests24h || 0).toLocaleString()} reqs · ${sm.total5xx24h || 0} 5xx`),
+      kpiCard("Meeting 99.9% Target", `${sm.servicesMeeting999 || 0} / ${sm.servicesObserved || 0}`, "Traefik ingress services"),
+    ));
+    sSlot.appendChild(buildTable(["Traefik Service", "24h Reqs", "4xx", "5xx", "24h SLI %"], rows.map((x) => [
+      cellMonoMd(x.service, true), Number(x.requests24h || 0).toLocaleString(),
+      String(x.errors4xx || 0), String(x.errors5xx || 0), cellPill(`${x.sliPct}%`, x.meets999 ? "ok" : "warn", true),
+    ])));
+  });
 }
 
 function _openRoutingTlsComplianceModal() {
@@ -692,10 +661,7 @@ function _openRoutingSlowEndpointsModal() {
 }
 
 function _renderRoutingEdgeAuditBody(rSlot, res) {
-  if (!res || !res.available) {
-    rSlot.appendChild(callout("Edge routing audit unavailable.", "warn"));
-    return;
-  }
+  if (!res || !res.available) { rSlot.appendChild(callout("Edge routing audit unavailable.", "warn")); return; }
   const [sm, routes] = [res.summary || {}, res.routes || []];
   rSlot.appendChild(kpiRow(
     kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
@@ -765,8 +731,7 @@ function _buildRoutingTrafficHeader(ts, svcs, win, wSel) {
 
 function _renderRoutingTrafficSection(slot, trfRes) {
   if (!trfRes || !trfRes.available) return;
-  const trfSlot = cardMb();
-  slot.appendChild(trfSlot);
+  const trfSlot = cardMb(); slot.appendChild(trfSlot);
   const paintTrafficCard = (data) => {
     const [ts, svcs, win] = [(data && data.summary) || {}, (data && data.services) || [], data.window || "1h"];
     const wSel = filterPills("", ...["1h", "6h", "24h"].map((wopt) => filterPill(wopt, win === wopt, async () => {
@@ -961,8 +926,7 @@ function _buildIngressRouteTableRow(r, tlsGrades, gradeBtns) {
 
 function _renderRoutingIngressesSection(slot, ings) {
   const flatRoutes = ings.flatMap((ing) => (ing.routes || []).map((r) => ({ ns: ing.namespace, name: ing.name, host: r.host, path: r.path, svc: `${r.service}:${r.port}`, tls: r.tls })));
-  const [tlsGrades, gradeBtns] = [new Map(), []];
-  const uniqueHosts = Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)));
+  const [tlsGrades, gradeBtns, uniqueHosts] = [new Map(), [], Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)))];
   slot.appendChild(cardBox(cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(
     btnSm("Audit Service Mesh", _openServiceMeshAuditModal),
     btnSm(`Grade All (${uniqueHosts.length})`, async () => {
@@ -976,10 +940,7 @@ function _renderRoutingIngressesSection(slot, ings) {
       const g = tlsGrades.get(`${r.host}${r.path || "/"}`) || {};
       return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
     }))),
-  )), flatRoutes.length ? buildTable(
-    ["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"],
-    flatRoutes.map((r) => _buildIngressRouteTableRow(r, tlsGrades, gradeBtns)),
-  ) : cardSub("No Ingress routes found.")));
+  )), flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => _buildIngressRouteTableRow(r, tlsGrades, gradeBtns))) : cardSub("No Ingress routes found.")));
 }
 
 function _buildCertIcsEvent(grp, idx, nowStamp) {
@@ -1343,12 +1304,8 @@ function _renderPromqlQueryResults(pqOut, expr, res) {
 }
 
 function _renderAlertsPromqlWorkbench(slot) {
-  const [pqIn, pqMode, pqWin, pqOut] = [
-    el("input", { type: "text", class: "mono", value: _PROMQL_WORKBENCH_PRESETS[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" }),
-    selStyled("max-width:130px", optEl("instant", "Instant Table"), optEl("range", "Range Chart")),
-    selStyled("max-width:95px", ...["1h", "6h", "24h", "7d"].map((wopt) => Object.assign(optEl(wopt, wopt), { selected: wopt === "6h" }))),
-    cardSub("Click Run Query or select any curated SRE preset above.", "margin-top:10px"),
-  ];
+  const [pqIn, pqMode] = [el("input", { type: "text", class: "mono", value: _PROMQL_WORKBENCH_PRESETS[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" }), selStyled("max-width:130px", optEl("instant", "Instant Table"), optEl("range", "Range Chart"))];
+  const [pqWin, pqOut] = [selStyled("max-width:95px", ...["1h", "6h", "24h", "7d"].map((wopt) => Object.assign(optEl(wopt, wopt), { selected: wopt === "6h" }))), cardSub("Click Run Query or select any curated SRE preset above.", "margin-top:10px")];
   let lastPqRows = [];
   async function runPromql() {
     const expr = pqIn.value.trim(); if (!expr) return;
@@ -1380,8 +1337,7 @@ function _buildAlertRuleCatalogRow(r, pqIn, runPromql) {
 }
 
 function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
-  const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…"));
-  slot.appendChild(arCard);
+  const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…")); slot.appendChild(arCard);
   apiGet("/v1/live/alerts/rules").then((ar) => {
     arCard.textContent = "";
     if (!ar || !ar.available) { arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable.")); return; }
@@ -1391,9 +1347,8 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     const paintRules = () => {
       const [gf, q] = [gSel.value, rSearch.value.trim().toLowerCase()];
       const vis = rules.filter((r) => (stFilter === "all" || r.state === stFilter) && (!gf || r.group === gf) && (!q || `${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)));
-      stPills.textContent = "";
+      stPills.textContent = ""; rSlot.textContent = "";
       [["all", `All (${rules.length})`], ["firing", `Firing (${rs.firingCount || 0})`], ["pending", `Pending (${rs.pendingCount || 0})`], ["inactive", `Inactive (${rs.inactiveCount || 0})`]].forEach(([fid, flbl]) => stPills.appendChild(filterPill(flbl, stFilter === fid, () => { stFilter = fid; paintRules(); })));
-      rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => _buildAlertRuleCatalogRow(r, pqIn, runPromql))) : cardSub("No Prometheus alert rules match this filter."));
     };
     gSel.addEventListener("change", paintRules); rSearch.addEventListener("input", paintRules); paintRules();
@@ -1441,25 +1396,10 @@ function _renderPromRulePerfModal(rSlot, res) {
 
 function _buildPrometheusDiagnosticsButtons() {
   return [
-    btnSm("Scrape Job Samples", () => openAsyncAuditModal(
-      "Live Prometheus Scrape Job Samples & Health Breakdown",
-      "Profiling Prometheus scrape jobs by samples scraped and duration…",
-      "/v1/live/prometheus/jobs",
-      _renderPromScrapeJobsModal,
-    )),
-    btnSm("Rule Group Latency", () => openAsyncAuditModal(
-      "Live Prometheus Rule Group Evaluation Latency",
-      "Profiling Prometheus rule group evaluation durations…",
-      "/v1/live/prometheus/rules-perf",
-      _renderPromRulePerfModal,
-    )),
-    btnSm("TSDB Cardinality", () => openAsyncAuditModal(
-      "Live Prometheus TSDB Metric Cardinality Inspector",
-      "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…",
-      "/v1/live/prometheus/cardinality",
-      _renderTsdbCardinalityModal,
-    )),
-  ];
+    ["Scrape Job Samples", "Live Prometheus Scrape Job Samples & Health Breakdown", "Profiling Prometheus scrape jobs by samples scraped and duration…", "/v1/live/prometheus/jobs", _renderPromScrapeJobsModal],
+    ["Rule Group Latency", "Live Prometheus Rule Group Evaluation Latency", "Profiling Prometheus rule group evaluation durations…", "/v1/live/prometheus/rules-perf", _renderPromRulePerfModal],
+    ["TSDB Cardinality", "Live Prometheus TSDB Metric Cardinality Inspector", "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…", "/v1/live/prometheus/cardinality", _renderTsdbCardinalityModal],
+  ].map(([lbl, title, msg, url, fn]) => btnSm(lbl, () => openAsyncAuditModal(title, msg, url, fn)));
 }
 
 function _buildPrometheusTargetRows(vis) {

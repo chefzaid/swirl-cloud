@@ -462,8 +462,7 @@ function _renderPipelinesRegistryCard(slot, regRes) {
       btnSm("Tags", () => _openRegistryRepoTagsModal(r)),
     ])) : cardSub("No container repositories match this filter."));
   }
-  hideCache.addEventListener("change", paintRepos);
-  paintRepos();
+  hideCache.addEventListener("change", paintRepos); paintRepos();
   slot.appendChild(cardBox(
     cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", pageActions(
       btnSm("Audit Usage vs Cluster", _openRegistryHygieneModal),
@@ -476,16 +475,12 @@ function _renderPipelinesRegistryCard(slot, regRes) {
 
 function _renderPipelinesDoraCard(slot, doraRes) {
   if (!doraRes || !doraRes.available) return;
-  const df = doraRes.deploymentFrequency || {};
-  const lt = doraRes.leadTime || {};
-  const cf = doraRes.changeFailureRate || {};
-  const rl = doraRes.reliability || {};
+  const [df, lt, cf, rl] = [doraRes.deploymentFrequency || {}, doraRes.leadTime || {}, doraRes.changeFailureRate || {}, doraRes.reliability || {}];
   const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
   slot.appendChild(cardMb(
     cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(
       cellPill(`Overall DORA Tier: ${doraRes.overallTier || "—"}`, tierPill(doraRes.overallTier)),
-      btnSm("Release Tags", _openPipelinesReleasesModal),
-      btnSm("CI Failure Forensics", _openPipelinesFailuresModal),
+      btnSm("Release Tags", _openPipelinesReleasesModal), btnSm("CI Failure Forensics", _openPipelinesFailuresModal),
       btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")),
     )),
     kpiGrid(
@@ -668,24 +663,16 @@ function _openArgocdBatchSyncModal(outOfSyncApps) {
 function _openArgocdRollbackModal(app) {
   const body = divBox(callout(`Select a verified prior revision from Argo CD deployment history for ${app.name}.`, "warn", "margin-bottom:10px"),
     buildTable(["#", "Revision", "Deployed At", "Action"], app.history.map((h) => [
-      String(h.id),
-      cellMono(h.revision),
-      formatDate(h.deployedAt),
-      h.revision === app.revision
-        ? cellPill("Current", "ok")
-        : btn("Roll Back Here", async () => {
-          try {
-            const r = await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(app.name)}/rollback`, { revision: h.fullRevision || h.revision });
-            closeModal();
-            toast(`Rolled back ${app.name} to ${(r.rolledBackTo || "").slice(0, 12)}`, "warn");
-            renderView();
-          } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger"),
+      String(h.id), cellMono(h.revision), formatDate(h.deployedAt),
+      h.revision === app.revision ? cellPill("Current", "ok") : btn("Roll Back Here", async () => {
+        try {
+          const r = await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(app.name)}/rollback`, { revision: h.fullRevision || h.revision });
+          closeModal(); toast(`Rolled back ${app.name} to ${(r.rolledBackTo || "").slice(0, 12)}`, "warn"); renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"),
     ])),
   );
-  openModal(`Argo CD Deployment History & Rollback — ${app.name}`, body, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal(`Argo CD Deployment History & Rollback — ${app.name}`, body, [btn(t("close"), closeModal)]);
 }
 
 function _renderArgocdOpenMrsCard(slot) {
@@ -814,13 +801,10 @@ function _populateBackupsLonghornHealthCard(lhCard, sh) {
   lhCard.style.display = "";
   const statusCls = (ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok");
   const statusText = (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`);
-  lhCard.appendChild(cardHeader(
-    `Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`,
+  lhCard.appendChild(cardHeader(`Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`,
     `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`,
     pageActions(
-      cellPill(statusText, statusCls),
-      btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"),
-      btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
+      cellPill(statusText, statusCls), btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"), btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
       btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))),
     ),
   ));
@@ -1027,8 +1011,7 @@ async function _openLiveDrainReadinessModal() {
 }
 
 function _renderIncidentPostmortemBody(bodyHolder, pm, hrs) {
-  const sm = pm.summary || {};
-  const tl = pm.timeline || [];
+  const [sm, tl] = [pm.summary || {}, pm.timeline || []];
   bodyHolder.textContent = "";
   bodyHolder.appendChild(kpiRow(
     kpiCard("Timeline Events", String(sm.eventsTotal || 0), `Last ${pm.windowHours || hrs}h`),
@@ -1083,11 +1066,7 @@ function _renderExternalSecretsAuditBody(holder, ea) {
     ])));
   }
   qIn.addEventListener("input", paintEs); paintEs(); holder.textContent = "";
-  holder.appendChild(kpiRow(
-    kpiCard("Total ExternalSecrets", String(sm.total || 0), `${(sm.storesUsed || []).length} SecretStore(s)`),
-    kpiCard("SecretSynced", String(sm.synced || 0), `${sm.failed || 0} failed`),
-    kpiCard("Stale >24h", String(sm.staleOver24h || 0), "Last refresh age"),
-  ));
+  holder.appendChild(kpiRow(kpiCard("Total ExternalSecrets", String(sm.total || 0), `${(sm.storesUsed || []).length} SecretStore(s)`), kpiCard("SecretSynced", String(sm.synced || 0), `${sm.failed || 0} failed`), kpiCard("Stale >24h", String(sm.staleOver24h || 0), "Last refresh age")));
   holder.appendChild(qIn); holder.appendChild(tSlot);
 }
 
@@ -1433,10 +1412,7 @@ async function renderLiveCluster(container) {
       apiGetLive("/live/argocd/applications", { applications: [] }), apiGetLive("/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
     ]);
     slot.textContent = "";
-    if (!summary.available) {
-      slot.appendChild(el("div", { class: "callout warn" }, el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }), divText(summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations.")));
-      return;
-    }
+    if (!summary.available) { slot.appendChild(el("div", { class: "callout warn" }, el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }), divText(summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations."))); return; }
     const c = summary.counts || {};
     _renderLiveClusterKpis(slot, summary, argo, backups, c);
     await (_LIVE_CLUSTER_TAB_RENDERERS[state.liveTab] || renderLiveTabNodes)(slot, { summary, workloads, argo, backups, c });

@@ -1284,8 +1284,7 @@ async function openConsoleStatusModal() {
       hm && hm.available ? kpiCard("Platform Subsystems", `${hm.operationalCount ?? 0} / ${hm.totalComponents ?? 0}`, `Overall: ${hm.overallStatus || "unknown"}`) : null,
       apiM && apiM.available ? kpiCard("API Requests / Gzip Saved", `${apiM.requestsTotal || 0} reqs`, `${apiM.gzipSavedKiB ?? 0} KiB saved · ${apiM.cache304Total || 0}× 304`) : null,
     ));
-    _renderConsoleStatusMatrices(holder, hm, bk);
-    _renderConsoleStatusDetails(holder, apiM, capM);
+    _renderConsoleStatusMatrices(holder, hm, bk); _renderConsoleStatusDetails(holder, apiM, capM);
   } catch (e) { holder.textContent = ""; holder.appendChild(errCallout(e.message)); }
 }
 
@@ -1483,21 +1482,16 @@ function _buildArgocdResourceRow(r) {
 
 function _renderArgocdResourceTreeBody(holder, appName, d) {
   const [sm, resources, conditions] = [d.summary || {}, d.resources || [], d.conditions || []];
-  const onlyIssues = checkInput((sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0);
-  const qIn = searchInput("Filter Kind / Namespace / Name…", "max-width:240px");
-  const tblSlot = divStyled("max-height:360px;overflow:auto;margin-top:8px");
+  const [onlyIssues, qIn, tblSlot] = [checkInput((sm.resourcesOutOfSync || 0) > 0 || (sm.resourcesUnhealthy || 0) > 0), searchInput("Filter Kind / Namespace / Name…", "max-width:240px"), divStyled("max-height:360px;overflow:auto;margin-top:8px")];
   function paintRes() {
     const [q, io] = [qIn.value.trim().toLowerCase(), onlyIssues.checked];
     const rows = resources.filter((r) => (!io || r.status !== "Synced" || (r.health && r.health !== "Healthy")) && (!q || `${r.kind} ${r.namespace} ${r.name} ${r.healthMessage}`.toLowerCase().includes(q)));
     tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["Kind", "Namespace", "Name", "Sync", "Health", "Message"], rows.slice(0, 200).map(_buildArgocdResourceRow)) : callout("All managed resources are Synced and Healthy.", "ok"));
   }
-  onlyIssues.addEventListener("change", paintRes);
-  qIn.addEventListener("input", paintRes);
-  paintRes();
+  onlyIssues.addEventListener("change", paintRes); qIn.addEventListener("input", paintRes); paintRes();
   _renderArgocdResourceSummary(holder, d, sm, conditions);
-  holder.appendChild(actionRow("margin-bottom:8px",
-    qIn,
+  holder.appendChild(actionRow("margin-bottom:8px", qIn,
     el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, onlyIssues, "OutOfSync / Unhealthy only"),
     btnSm("Export CSV", () => downloadCsv(`argocd-${appName}-resources.csv`, ["Kind", "Namespace", "Name", "Sync", "Health", "Message"], resources.map((r) => [r.kind, r.namespace, r.name, r.status, r.health, r.healthMessage]))),
   ));
