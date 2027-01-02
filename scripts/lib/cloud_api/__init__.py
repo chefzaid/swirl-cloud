@@ -55,16 +55,21 @@ _SECTION_ROUTERS = {
 }
 
 
+def _dispatch_k8s_static_get(ctx: RouteContext, handler, parsed) -> bool:
+    k8s_method = LIVE_K8S_GET_ROUTES.get(parsed.path)
+    if k8s_method is not None:
+        return bool(handler._send(200, getattr(ctx.k8s_client, k8s_method)()))
+    ns_method = LIVE_K8S_NS_GET_ROUTES.get(parsed.path)
+    if ns_method is not None:
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return bool(handler._send(200, getattr(ctx.k8s_client, ns_method)(namespace=ns)))
+    return False
+
+
 def dispatch_live(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     """Dispatch /v1/live/* requests using O(1) exact route lookup and domain routers."""
-    if method == "GET":
-        k8s_method = LIVE_K8S_GET_ROUTES.get(parsed.path)
-        if k8s_method is not None:
-            return bool(handler._send(200, getattr(ctx.k8s_client, k8s_method)()))
-        ns_method = LIVE_K8S_NS_GET_ROUTES.get(parsed.path)
-        if ns_method is not None:
-            ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-            return bool(handler._send(200, getattr(ctx.k8s_client, ns_method)(namespace=ns)))
+    if method == "GET" and _dispatch_k8s_static_get(ctx, handler, parsed):
+        return True
     sec = parts[2] if len(parts) >= 3 else ""
     primary = _SECTION_ROUTERS.get(sec)
     if primary is not None and primary(ctx, handler, method, parsed, parts, principal):

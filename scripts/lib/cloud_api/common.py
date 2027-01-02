@@ -188,6 +188,27 @@ def _prom_row_key(metric: dict[str, Any], label: str | tuple[str, ...], non_empt
     return True, str(raw_key or default_label)
 
 
+def _format_prom_value(
+    val: float,
+    *,
+    scale: float,
+    div: float,
+    ndigits: int | None,
+    as_int: bool,
+    round_int: bool,
+    min_val: float | None,
+) -> Any:
+    if min_val is not None and val < min_val:
+        val = min_val
+    if scale != 1.0:
+        val *= scale
+    if div != 1.0:
+        val /= div
+    if as_int:
+        return int(round(val)) if round_int else int(val)
+    return round(val, ndigits) if ndigits is not None else val
+
+
 def prom_rows_map(
     rows: Any,
     label: str | tuple[str, ...],
@@ -205,21 +226,11 @@ def prom_rows_map(
     out: dict[Any, Any] = {}
     for row in (rows or []):
         ok, key = _prom_row_key(row.get("metric") or {}, label, non_empty, default_label)
-        if not ok:
-            continue
-        val = prom_val(row)
-        if min_val is not None and val < min_val:
-            val = min_val
-        if scale != 1.0:
-            val *= scale
-        if div != 1.0:
-            val /= div
-        if as_int:
-            out[key] = int(round(val)) if round_int else int(val)
-        elif ndigits is not None:
-            out[key] = round(val, ndigits)
-        else:
-            out[key] = val
+        if ok:
+            out[key] = _format_prom_value(
+                prom_val(row), scale=scale, div=div, ndigits=ndigits,
+                as_int=as_int, round_int=round_int, min_val=min_val,
+            )
     return out
 
 

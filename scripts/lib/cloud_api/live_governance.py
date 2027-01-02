@@ -610,16 +610,22 @@ def _count_prom_compliance_checks(ctx) -> tuple[int, int, int]:
     return c_pass, c_warn, c_fail
 
 
+def _count_prom_tls13(ctx) -> tuple[int, int]:
+    https_cnt = tls13_cnt = 0
+    for r in (ctx.query_prom_instant("probe_tls_version_info") or []):
+        if prom_val(r) >= 1.0:
+            https_cnt += 1
+            if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
+                tls13_cnt += 1
+    return https_cnt, tls13_cnt
+
+
 def _collect_prom_compliance_and_tls(ctx, *, include_slo: bool = False, include_cert: bool = False) -> dict:
     out = {"comp_pass": 0, "comp_warn": 0, "comp_fail": 0, "https_cnt": 0, "tls13_cnt": 0, "slo_pct": 100.0, "min_cert_days": None}
     if not ctx.prom_base:
         return out
     try:
-        for r in (ctx.query_prom_instant("probe_tls_version_info") or []):
-            if prom_val(r) >= 1.0:
-                out["https_cnt"] += 1
-                if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
-                    out["tls13_cnt"] += 1
+        out["https_cnt"], out["tls13_cnt"] = _count_prom_tls13(ctx)
         out["comp_pass"], out["comp_warn"], out["comp_fail"] = _count_prom_compliance_checks(ctx)
         if include_slo:
             slos = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
@@ -836,6 +842,18 @@ def _sec_ns_audit(ctx, self, parsed, fn_name: str):
     return self._send(200, getattr(ctx.k8s_client, fn_name)(namespace=ns_filter))
 
 
+def _sec_posture_grade(avg_sc: float) -> str:
+    for threshold, grade in ((95, "A+"), (88, "A"), (80, "B+"), (70, "B")):
+        if avg_sc >= threshold:
+            return grade
+    return "C"
+
+
+def _sec_posture_score(d: dict, k: str, default: float = 0.0) -> float:
+    v = d.get(k)
+    return round(float(v), 1) if v is not None else default
+
+
 def _sec_posture(ctx, self, parsed):
     k8s_client = ctx.k8s_client
     if not k8s_client.available:
@@ -849,20 +867,16 @@ def _sec_posture(ctx, self, parsed):
     hd_tot, hd_ok = int(hd_s.get("totalWorkloads") or 0), int(hd_s.get("fullyHardened") or 0)
     es_tot, es_ok = int(es_s.get("total") or 0), int(es_s.get("synced") or 0)
 
-    def _sc(d, k, default=0.0):
-        v = d.get(k)
-        return round(float(v), 1) if v is not None else default
-
     pillars = [
-        {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressProtectedPods', 0)}/{np_s.get('totalPods', 0)} pods covered"},
-        {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sc(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
-        {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sc(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
-        {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sc(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
+        {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sec_posture_score(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressProtectedPods', 0)}/{np_s.get('totalPods', 0)} pods covered"},
+        {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sec_posture_score(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
+        {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sec_posture_score(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
+        {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sec_posture_score(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
         {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets Sync", "score": round((es_ok / es_tot) * 100.0, 1) if es_tot else 100.0, "detail": f"{es_ok}/{es_tot} ExternalSecrets SecretSynced"},
-        {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _sc(rt_s, "postureScore", 100.0), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
+        {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _sec_posture_score(rt_s, "postureScore", 100.0), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
     ]
     avg_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
-    grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
+    grade = _sec_posture_grade(avg_sc)
     md_lines = [
         "# Swirl Cloud — Live Security Posture Brief", "",
         f"- **Overall Security Score:** **{avg_sc} / 100 (Grade {grade})**",
@@ -957,30 +971,36 @@ def _sec_exit_checklist(ctx, self, parsed):
     })
 
 
+def _safe_live_call(available: bool, fn, default):
+    if not available:
+        return default
+    try:
+        return fn()
+    except Exception:
+        return default
+
+
+def _list_live_pg_dbs(ctx) -> list[str]:
+    if not ctx.prom_base:
+        return []
+    try:
+        return sorted({
+            (r.get("metric") or {}).get("datname", "")
+            for r in (ctx.query_prom_instant("pg_stat_database_numbackends") or [])
+            if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
+        })
+    except Exception:
+        return []
+
+
 def _sec_export_readiness(ctx, self, parsed):
     k8s_client, gl_client, kc_client, vault_client, prom_base = ctx.k8s_client, ctx.gl_client, ctx.kc_client, ctx.vault_client, ctx.prom_base
-
-    def _safe_live(fn, default):
-        try:
-            return fn()
-        except Exception:
-            return default
-
-    summary = _safe_live(k8s_client.get_cluster_summary, {}) if k8s_client.available else {}
-    argo = _safe_live(k8s_client.list_argocd_applications, {"applications": []}) if k8s_client.available else {"applications": []}
-    bk = _safe_live(k8s_client.list_backups_and_snapshots, {"backupVolumes": [], "pvcs": []}) if k8s_client.available else {"backupVolumes": [], "pvcs": []}
-    gl_proj = _safe_live(gl_client.list_projects, {"projects": []}) if gl_client.available else {"projects": []}
-    kc_grp = _safe_live(kc_client.list_groups, {"groups": []}) if kc_client.available else {"groups": []}
-    pg_dbs = []
-    if prom_base:
-        try:
-            pg_dbs = sorted({
-                (r.get("metric") or {}).get("datname", "")
-                for r in (ctx.query_prom_instant("pg_stat_database_numbackends") or [])
-                if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
-            })
-        except Exception:
-            pg_dbs = []
+    summary = _safe_live_call(k8s_client.available, k8s_client.get_cluster_summary, {})
+    argo = _safe_live_call(k8s_client.available, k8s_client.list_argocd_applications, {"applications": []})
+    bk = _safe_live_call(k8s_client.available, k8s_client.list_backups_and_snapshots, {"backupVolumes": [], "pvcs": []})
+    gl_proj = _safe_live_call(gl_client.available, gl_client.list_projects, {"projects": []})
+    kc_grp = _safe_live_call(kc_client.available, kc_client.list_groups, {"groups": []})
+    pg_dbs = _list_live_pg_dbs(ctx)
     domains = [
         {"domain": "argocd_applications", "ready": k8s_client.available, "liveEvidence": f"{len(argo.get('applications') or [])} live Argo CD Applications"},
         {"domain": "grafana_dashboards", "ready": k8s_client.available, "liveEvidence": "Grafana dashboard ConfigMaps in infra"},
@@ -1157,6 +1177,16 @@ def _hm_row(cid: str, name: str, ok: bool, detail: str, *, fail_status: str = "d
     return {"id": cid, "name": name, "status": "operational" if ok else fail_status, "detail": detail}
 
 
+def _hm_tri_status(ok: bool, alt_cond: bool, alt_status: str, fallback: str) -> str:
+    if ok:
+        return "operational"
+    return alt_status if alt_cond else fallback
+
+
+def _hm_detail(cond: bool, ok_text: str, alt_text: str) -> str:
+    return ok_text if cond else alt_text
+
+
 def _build_health_matrix_components(ctx, cnt_hm: dict, argo_hm: list, argo_bad: int, lh_hm: dict) -> list[dict]:
     vault_un = _safe_prom_scalar(ctx, "vault_core_unsealed")
     es_col = _safe_prom_scalar(ctx, "elasticsearch_cluster_health_status{color='green'}")
@@ -1164,17 +1194,17 @@ def _build_health_matrix_components(ctx, cnt_hm: dict, argo_hm: list, argo_bad: 
     prom_down = _safe_prom_scalar(ctx, "count(up == 0)")
     k3s_ok = cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")
     vault_ok = ctx.vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")
-    argo_status = "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown")
-    lh_status = "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded")
+    argo_status = _hm_tri_status(len(argo_hm) > 0 and argo_bad == 0, bool(argo_hm), "degraded", "unknown")
+    lh_status = _hm_tri_status(lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0, lh_hm.get("faulted", 0) > 0, "outage", "degraded")
     return [
         _hm_row("k3s", "K3s Control Plane & Nodes", k3s_ok, f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"),
         {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": argo_status, "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
         _hm_row("vault-eso", "Vault KMS & ExternalSecrets", vault_ok, f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"),
-        _hm_row("keycloak", "Keycloak OIDC & SSO", ctx.kc_client.available, "OIDC ForwardAuth active" if ctx.kc_client.available else "Not configured", fail_status="unknown"),
-        _hm_row("gitlab", "GitLab CI & OCI Registry", ctx.gl_client.available, "GitOps & Container Registry connected" if ctx.gl_client.available else "Not configured", fail_status="unknown"),
+        _hm_row("keycloak", "Keycloak OIDC & SSO", ctx.kc_client.available, _hm_detail(ctx.kc_client.available, "OIDC ForwardAuth active", "Not configured"), fail_status="unknown"),
+        _hm_row("gitlab", "GitLab CI & OCI Registry", ctx.gl_client.available, _hm_detail(ctx.gl_client.available, "GitOps & Container Registry connected", "Not configured"), fail_status="unknown"),
         {"id": "storage", "name": "Longhorn Distributed Storage", "status": lh_status, "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
-        _hm_row("datastores", "PostgreSQL & Redis", pg_up is None or pg_up >= 1.0, "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active", fail_status="outage"),
-        _hm_row("logging", "Elasticsearch & Fluent Bit", es_col is None or es_col >= 1.0, "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"),
+        _hm_row("datastores", "PostgreSQL & Redis", pg_up is None or pg_up >= 1.0, _hm_detail(pg_up is not None and pg_up >= 1.0, "pg_up=1", "Telemetry active"), fail_status="outage"),
+        _hm_row("logging", "Elasticsearch & Fluent Bit", es_col is None or es_col >= 1.0, _hm_detail(es_col is not None and es_col >= 1.0, "Cluster health green", "Check ES health")),
         _hm_row("observability", "Prometheus & Alertmanager", bool(ctx.prom_base) and (prom_down is None or prom_down == 0), f"{int(prom_down or 0)} scrape target(s) down"),
         _hm_row("ingress", "Traefik HTTPS & TLS 1.3 Edge", ctx.k8s_client.available, "TLS 1.3 origin + zero-trust NetworkPolicies", fail_status="unknown"),
     ]
@@ -1454,31 +1484,33 @@ def _stat_catalog_capabilities(ctx, self, parsed, principal):
     })
 
 
+def _bench_latency_probe(name: str, configured: bool, fn) -> dict:
+    if not configured:
+        return {"backend": name, "configured": False, "healthy": False, "rttMs": None, "tier": "unconfigured"}
+    t0 = time.monotonic()
+    try:
+        ok = bool(fn())
+    except Exception:
+        ok = False
+    ms = round((time.monotonic() - t0) * 1000.0, 1)
+    tier = "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))
+    return {"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": tier}
+
+
+def _probe_am_status_ok(am_base: str) -> bool:
+    with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _r_am:
+        return _r_am.status == 200
+
+
 def _stat_status_latency(ctx, self, parsed, principal):
-    probes = []
-
-    def _bench(name, configured, fn):
-        if not configured:
-            probes.append({"backend": name, "configured": False, "healthy": False, "rttMs": None, "tier": "unconfigured"})
-            return
-        t0 = time.monotonic()
-        try:
-            ok = bool(fn())
-        except Exception:
-            ok = False
-        ms = round((time.monotonic() - t0) * 1000.0, 1)
-        probes.append({"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))})
-
-    def _probe_am_ok():
-        with urlopen(Request(f"{ctx.am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _r_am:
-            return _r_am.status == 200
-
-    _bench("kubernetes", ctx.k8s_client.available, lambda: bool(ctx.k8s_client._request("GET", "/api/v1/nodes?limit=1")))
-    _bench("prometheus", bool(ctx.prom_base), lambda: ctx.query_prom_instant("vector(1)") is not None)
-    _bench("alertmanager", bool(ctx.am_base), _probe_am_ok)
-    _bench("gitlab", ctx.gl_client.available, lambda: bool(ctx.gl_client.list_projects()))
-    _bench("vault", ctx.vault_client.available, lambda: ctx.vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473))
-    _bench("keycloak", ctx.kc_client.available, lambda: bool(ctx.kc_client.get_oidc_status().get("available")))
+    probes = [
+        _bench_latency_probe("kubernetes", ctx.k8s_client.available, lambda: bool(ctx.k8s_client._request("GET", "/api/v1/nodes?limit=1"))),
+        _bench_latency_probe("prometheus", bool(ctx.prom_base), lambda: ctx.query_prom_instant("vector(1)") is not None),
+        _bench_latency_probe("alertmanager", bool(ctx.am_base), lambda: _probe_am_status_ok(ctx.am_base)),
+        _bench_latency_probe("gitlab", ctx.gl_client.available, lambda: bool(ctx.gl_client.list_projects())),
+        _bench_latency_probe("vault", ctx.vault_client.available, lambda: ctx.vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473)),
+        _bench_latency_probe("keycloak", ctx.kc_client.available, lambda: bool(ctx.kc_client.get_oidc_status().get("available"))),
+    ]
     rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
     return ctx.ok(self, {
         "summary": {
@@ -1696,22 +1728,26 @@ def _prom_security_tls_compliance(ctx, parsed):
     }
 
 
+def _rotation_urgency(days: float) -> str:
+    if days <= 0:
+        return "overdue"
+    if days <= 14:
+        return "due-14d"
+    return "due-30d" if days <= 30 else "ok"
+
+
 def _prom_security_rotation_calendar(ctx, parsed):
     now_s = time.time()
     cal_items = []
     for r in (ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
         inst = str((r.get("metric") or {}).get("instance") or "")
-        exp_ts = prom_val(r)
-        days_left = round((exp_ts - now_s) / 86400.0, 1)
-        urg = "overdue" if days_left <= 0 else ("due-14d" if days_left <= 14 else ("due-30d" if days_left <= 30 else "ok"))
-        cal_items.append({"kind": "tls-cert", "target": inst, "daysRemaining": days_left, "ageDays": None, "urgency": urg, "action": "Verify cert-manager / Cloudflare origin renewal"})
+        days_left = round((prom_val(r) - now_s) / 86400.0, 1)
+        cal_items.append({"kind": "tls-cert", "target": inst, "daysRemaining": days_left, "ageDays": None, "urgency": _rotation_urgency(days_left), "action": "Verify cert-manager / Cloudflare origin renewal"})
     for r in (ctx.query_prom_instant("swirl_cloud_vault_secret_last_written_timestamp_seconds") or []):
         pth = str((r.get("metric") or {}).get("path") or "")
-        wr_ts = prom_val(r)
-        age_d = round(max(0.0, (now_s - wr_ts) / 86400.0), 1)
+        age_d = round(max(0.0, (now_s - prom_val(r)) / 86400.0), 1)
         days_to_90 = round(90.0 - age_d, 1)
-        urg = "overdue" if days_to_90 <= 0 else ("due-14d" if days_to_90 <= 14 else ("due-30d" if days_to_90 <= 30 else "ok"))
-        cal_items.append({"kind": "vault-secret", "target": pth, "daysRemaining": days_to_90, "ageDays": age_d, "urgency": urg, "action": "Rotate Vault KV credential before 90-day policy"})
+        cal_items.append({"kind": "vault-secret", "target": pth, "daysRemaining": days_to_90, "ageDays": age_d, "urgency": _rotation_urgency(days_to_90), "action": "Rotate Vault KV credential before 90-day policy"})
     urg_ord = {"overdue": 0, "due-14d": 1, "due-30d": 2, "ok": 3}
     cal_items.sort(key=lambda x: (urg_ord.get(x["urgency"], 9), x["daysRemaining"]))
     return {

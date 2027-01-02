@@ -9,51 +9,47 @@ from functools import partial
 import time
 
 
+def _collect_live_host_prom_info(ctx) -> dict:
+    uptime_days = load1 = load5 = load15 = cpu_cores = ram_gib = None
+    uname_rel = ""
+    if ctx.prom_base:
+        try:
+            _hi = ctx.prom_scalar
+            bt = _hi("min(node_boot_time_seconds)")
+            if bt is not None and bt > 0:
+                uptime_days = round((time.time() - bt) / 86400.0, 1)
+            load1, load5, load15 = _hi("avg(node_load1)"), _hi("avg(node_load5)"), _hi("avg(node_load15)")
+            cpu_cores = opt_int(_hi('count(node_cpu_seconds_total{mode="idle"})'))
+            mem_b = _hi("sum(node_memory_MemTotal_bytes)")
+            ram_gib = round(mem_b / (1024 ** 3), 1) if mem_b is not None else None
+            un_rows = ctx.query_prom_instant("node_uname_info") or []
+            if un_rows:
+                uname_rel = str((un_rows[0].get("metric") or {}).get("release") or "")
+        except Exception:
+            pass
+    return {
+        "uptimeDays": uptime_days,
+        "kernelRelease": uname_rel,
+        "cpuCores": cpu_cores,
+        "ramTotalGiB": ram_gib,
+        "load1": opt_round(load1, 2),
+        "load5": opt_round(load5, 2),
+        "load15": opt_round(load15, 2),
+    }
+
+
 def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
     if len(parts) < 3 or parts[2] != "host":
         return False
     if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
         return True
-    k8s_client = ctx.k8s_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
     if parsed.path == "/v1/live/host/info" and method == "GET":
         cs_hi = ctx.k8s_call("get_cluster_summary", default={"available": False, "nodes": []})
-        nodes_hi = cs_hi.get("nodes") or []
-        uptime_days = load1 = load5 = load15 = cpu_cores = ram_gib = None
-        uname_rel = ""
-        if prom_base:
-            try:
-                _hi = ctx.prom_scalar
-
-                bt = _hi("min(node_boot_time_seconds)")
-                if bt is not None and bt > 0:
-                    uptime_days = round((time.time() - bt) / 86400.0, 1)
-                load1 = _hi("avg(node_load1)")
-                load5 = _hi("avg(node_load5)")
-                load15 = _hi("avg(node_load15)")
-                cc = _hi('count(node_cpu_seconds_total{mode="idle"})')
-                cpu_cores = opt_int(cc)
-                mem_b = _hi("sum(node_memory_MemTotal_bytes)")
-                ram_gib = round(mem_b / (1024 ** 3), 1) if mem_b is not None else None
-                un_rows = _query_prom_instant("node_uname_info") or []
-                if un_rows:
-                    uname_rel = str((un_rows[0].get("metric") or {}).get("release") or "")
-            except Exception:
-                pass
         return self._send(200, {
-            "available": bool(k8s_client.available or prom_base),
+            "available": bool(ctx.k8s_client.available or ctx.prom_base),
             "checkedAt": utc_now_iso(),
-            "host": {
-                "uptimeDays": uptime_days,
-                "kernelRelease": uname_rel,
-                "cpuCores": cpu_cores,
-                "ramTotalGiB": ram_gib,
-                "load1": opt_round(load1, 2),
-                "load5": opt_round(load5, 2),
-                "load15": opt_round(load15, 2),
-            },
-            "nodes": nodes_hi,
+            "host": _collect_live_host_prom_info(ctx),
+            "nodes": cs_hi.get("nodes") or [],
         })
     return False
 
@@ -64,6 +60,10 @@ def _fmt_epoch_iso(ts_v) -> str:
 
 def _fmt_age_hours(now_ts: float, ts_v):
     return round((now_ts - ts_v) / 3600.0, 1) if (ts_v and ts_v > 0) else None
+
+
+def _fmt_age_days(now_ts: float, ts_v):
+    return round((now_ts - ts_v) / 86400.0, 1) if (ts_v and ts_v > 0) else None
 
 
 def _collect_host_systemd_units(ctx, now_ts: float) -> list[dict]:
@@ -108,6 +108,8 @@ def _prom_host_maintenance(ctx, parsed):
     mail_q = _one_f("swirl_cloud_mail_relay_queue_messages")
     mail_snd = _one_f("swirl_cloud_mail_relay_configured_senders")
 
+    mail_q_int = opt_int(mail_q) or 0
+    mail_snd_int = opt_int(mail_snd) or 0
     failed_units = sum(1 for u in units if not u["healthy"])
     return {
         "summary": {
@@ -116,7 +118,7 @@ def _prom_host_maintenance(ctx, parsed):
             "systemdUnitsFailed": failed_units,
             "aideChangedTotal": sum(aide_counts.values()),
             "mailRelayUp": bool(mail_up is not None and mail_up >= 1.0),
-            "mailQueueMessages": int(mail_q) if mail_q is not None else 0,
+            "mailQueueMessages": mail_q_int,
         },
         "systemdUnits": units,
         "integrity": {
@@ -127,18 +129,18 @@ def _prom_host_maintenance(ctx, parsed):
         "backups": {
             "auditSealLastSuccessAt": _fmt_epoch_iso(seal_ts),
             "auditSealAgeHours": _fmt_age_hours(now_ts, seal_ts),
-            "auditSealDayDocuments": int(seal_docs) if seal_docs is not None else None,
+            "auditSealDayDocuments": opt_int(seal_docs),
             "evidencePackLastSuccessAt": _fmt_epoch_iso(ev_ts),
-            "evidencePackAgeDays": round((now_ts - ev_ts) / 86400.0, 1) if (ev_ts and ev_ts > 0) else None,
+            "evidencePackAgeDays": _fmt_age_days(now_ts, ev_ts),
             "restoreDrillLastSuccessAt": _fmt_epoch_iso(rc_ts),
-            "restoreDrillAgeDays": round((now_ts - rc_ts) / 86400.0, 1) if (rc_ts and rc_ts > 0) else None,
+            "restoreDrillAgeDays": _fmt_age_days(now_ts, rc_ts),
             "restoreDrillDatabase": rc_db,
             "restoreDrillDurationSeconds": opt_round(rc_dur, 1),
         },
         "mailRelay": {
             "up": bool(mail_up is not None and mail_up >= 1.0),
-            "queueMessages": int(mail_q) if mail_q is not None else 0,
-            "configuredSenders": int(mail_snd) if mail_snd is not None else 0,
+            "queueMessages": mail_q_int,
+            "configuredSenders": mail_snd_int,
         },
     }
 
