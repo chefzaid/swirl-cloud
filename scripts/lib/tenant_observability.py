@@ -72,6 +72,20 @@ def _reject_unscoped_promql_metrics(clean: str) -> None:
         )
 
 
+def _validate_promql_selector_blocks(clean: str, expected_namespace: str) -> None:
+    blocks = BRACE_BLOCK_RE.findall(clean)
+    if not blocks:
+        raise TenantObservabilityError(
+            f'Tenant PromQL expression must include a namespace-pinned selector for {expected_namespace!r}'
+        )
+    for block in blocks:
+        pinned = [next(v for v in m if v is not None) for m in NS_PIN_RE.findall(block)]
+        if not pinned or any(ns != expected_namespace for ns in pinned):
+            raise TenantObservabilityError(
+                f'Every selector block must explicitly pin namespace="{expected_namespace}"'
+            )
+
+
 def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
     """Ensure a PromQL expression is strictly pinned to expected_namespace."""
     if not isinstance(expr, str) or not expr.strip():
@@ -93,17 +107,7 @@ def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
         raise TenantObservabilityError(
             f"Tenant PromQL expression references foreign namespace(s): {', '.join(sorted(set(foreign)))}"
         )
-    blocks = BRACE_BLOCK_RE.findall(clean)
-    if not blocks:
-        raise TenantObservabilityError(
-            f'Tenant PromQL expression must include a namespace-pinned selector for {expected_namespace!r}'
-        )
-    for block in blocks:
-        pinned = [next(v for v in m if v is not None) for m in NS_PIN_RE.findall(block)]
-        if not pinned or any(ns != expected_namespace for ns in pinned):
-            raise TenantObservabilityError(
-                f'Every selector block must explicitly pin namespace="{expected_namespace}"'
-            )
+    _validate_promql_selector_blocks(clean, expected_namespace)
     _reject_unscoped_promql_metrics(clean)
     return clean
 

@@ -37,16 +37,7 @@ class SharedVolumeError(ValueError):
     """Raised when an RWX shared file volume claim violates storage or quota rules."""
 
 
-def _validate_shared_volume_inputs(
-    org_id: str, project_id: str, name: str, size_gib: int,
-    storage_class: str, backup_group: str, namespace: str | None,
-) -> tuple[dict, int, str]:
-    if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(project_id or "")):
-        raise SharedVolumeError(f"Invalid org_id or project_id ({org_id!r}, {project_id!r})")
-    if not SLUG_RE.fullmatch(str(name or "")):
-        raise SharedVolumeError(f"Invalid shared volume name {name!r}")
-    if not SLUG_RE.fullmatch(str(backup_group or "")):
-        raise SharedVolumeError(f"Invalid Longhorn backup_group label {backup_group!r}")
+def _validate_shared_volume_size(storage_class: str, size_gib: int) -> tuple[dict, int]:
     if storage_class not in RWX_STORAGE_CLASSES:
         raise SharedVolumeError(
             f"StorageClass {storage_class!r} does not support ReadWriteMany; "
@@ -60,6 +51,20 @@ def _validate_shared_volume_inputs(
         raise SharedVolumeError(
             f"Shared volume size {gib} GiB out of bounds [{sc['min_gib']}, {sc['max_gib']}] for {storage_class}"
         )
+    return sc, gib
+
+
+def _validate_shared_volume_inputs(
+    org_id: str, project_id: str, name: str, size_gib: int,
+    storage_class: str, backup_group: str, namespace: str | None,
+) -> tuple[dict, int, str]:
+    if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(project_id or "")):
+        raise SharedVolumeError(f"Invalid org_id or project_id ({org_id!r}, {project_id!r})")
+    if not SLUG_RE.fullmatch(str(name or "")):
+        raise SharedVolumeError(f"Invalid shared volume name {name!r}")
+    if not SLUG_RE.fullmatch(str(backup_group or "")):
+        raise SharedVolumeError(f"Invalid Longhorn backup_group label {backup_group!r}")
+    sc, gib = _validate_shared_volume_size(storage_class, size_gib)
     expected_ns = f"tenant-{org_id}-{project_id}"
     ns = str(namespace).strip() if namespace else expected_ns
     if ns != expected_ns:

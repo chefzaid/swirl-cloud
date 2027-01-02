@@ -181,17 +181,14 @@ def plan_vendor_to_self_handover(
     api_keys = _str_list(vendor_api_keys, "vendor_api_keys")
     creds = _str_list(credentials_to_rotate, "credentials_to_rotate")
 
-    steps = []
-    for acct in accounts:
-        steps.append({"step": "disable_vendor_account", "account": acct})
-    for key in ssh_keys:
-        steps.append({"step": "remove_vendor_ssh_key", "key_id": key})
-    for api_key in api_keys:
-        steps.append({"step": "revoke_vendor_api_key", "key_id": api_key})
+    steps = [
+        *({"step": "disable_vendor_account", "account": acct} for acct in accounts),
+        *({"step": "remove_vendor_ssh_key", "key_id": key} for key in ssh_keys),
+        *({"step": "revoke_vendor_api_key", "key_id": api_key} for api_key in api_keys),
+    ]
     if fleet_agent_enabled:
         steps.append({"step": "disconnect_outbound_fleet_agent", "target": "swirl-fleet-agent"})
-    for cred in creds:
-        steps.append({"step": "rotate_shared_credential", "credential": cred})
+    steps.extend({"step": "rotate_shared_credential", "credential": cred} for cred in creds)
 
     record = {
         "customer_org": customer_org,

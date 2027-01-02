@@ -144,17 +144,22 @@ def domain_check(domain):
         return (INFO, "Domain", f"{domain} does not resolve yet; Cloudflare setup can create the zone")
 
 
-def host_checks(root, values):
-    results = system_checks(root)
-    results.append(k3s_check())
-    code, synced = command("timedatectl", "show", "-p", "NTPSynchronized", "--value")
-    results.append((PASS if synced == "yes" else WARN, "Clock", "synchronized" if synced == "yes" else
-                    "not NTP-synchronized; certificates and etcd need accurate time"))
+def _clock_and_egress_checks():
+    _code, synced = command("timedatectl", "show", "-p", "NTPSynchronized", "--value")
+    clock = (PASS if synced == "yes" else WARN, "Clock", "synchronized" if synced == "yes" else
+             "not NTP-synchronized; certificates and etcd need accurate time")
     targets = {"K3s releases": "https://github.com", "container images": "https://registry-1.docker.io/v2/",
                "Helm releases": "https://get.helm.sh"}
     unreachable = [label for label, url in targets.items() if not reachable(url)]
-    results.append((FAIL if unreachable else PASS, "Internet egress",
-                    "cannot reach " + ", ".join(unreachable) if unreachable else "downloads are reachable"))
+    egress = (FAIL if unreachable else PASS, "Internet egress",
+              "cannot reach " + ", ".join(unreachable) if unreachable else "downloads are reachable")
+    return [clock, egress]
+
+
+def host_checks(root, values):
+    results = system_checks(root)
+    results.append(k3s_check())
+    results.extend(_clock_and_egress_checks())
     for tool in ("python3", "git", "curl"):
         if not shutil.which(tool):
             results.append((FAIL, tool, "missing; install it with apt-get"))

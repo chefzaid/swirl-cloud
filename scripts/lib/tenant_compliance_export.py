@@ -28,6 +28,22 @@ def _validate_tenant(tenant_slug: str) -> str:
     return tenant_slug
 
 
+def _record_belongs_to_tenant(rec: dict[str, Any], slug: str) -> bool:
+    rec_tenant = rec.get("tenant")
+    rec_org = rec.get("org_id")
+    if rec_tenant and rec_org and rec_tenant != rec_org:
+        return False
+    owner_tenant = rec_tenant or rec_org
+    ns = str(rec.get("namespace") or "").strip().lower()
+    if owner_tenant != slug:
+        return False
+    if ns in _RESERVED_SLUGS or ns.startswith(_RESERVED_PREFIXES):
+        return False
+    if ns and not (ns == slug or ns.startswith((f"{slug}-", f"tenant-{slug}-", f"apps-{slug}-"))):
+        return False
+    return True
+
+
 def build_tenant_compliance_pack(
     *,
     tenant_slug: str,
@@ -40,25 +56,10 @@ def build_tenant_compliance_pack(
     """Assemble a monthly compliance evidence pack scoped strictly to `tenant_slug`."""
     slug = _validate_tenant(tenant_slug)
 
-    def _belongs(rec: dict[str, Any]) -> bool:
-        rec_tenant = rec.get("tenant")
-        rec_org = rec.get("org_id")
-        if rec_tenant and rec_org and rec_tenant != rec_org:
-            return False
-        owner_tenant = rec_tenant or rec_org
-        ns = str(rec.get("namespace") or "").strip().lower()
-        if owner_tenant != slug:
-            return False
-        if ns in _RESERVED_SLUGS or ns.startswith(_RESERVED_PREFIXES):
-            return False
-        if ns and not (ns == slug or ns.startswith((f"{slug}-", f"tenant-{slug}-", f"apps-{slug}-"))):
-            return False
-        return True
-
-    scoped_events = [e for e in audit_events if _belongs(e)]
-    scoped_identities = [i for i in access_identities if _belongs(i)]
-    scoped_assets = [a for a in assets if _belongs(a)]
-    scoped_processing = [p for p in processing_records if _belongs(p)]
+    scoped_events = [e for e in audit_events if _record_belongs_to_tenant(e, slug)]
+    scoped_identities = [i for i in access_identities if _record_belongs_to_tenant(i, slug)]
+    scoped_assets = [a for a in assets if _record_belongs_to_tenant(a, slug)]
+    scoped_processing = [p for p in processing_records if _record_belongs_to_tenant(p, slug)]
 
     payload = {
         "schemaVersion": 1,

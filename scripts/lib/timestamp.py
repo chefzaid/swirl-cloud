@@ -72,6 +72,27 @@ def post(url, query, timeout=30):
     return data
 
 
+def _atomic_write_token(target: Path, data: bytes) -> None:
+    if target.is_symlink():
+        raise TimestampError(f"Refusing to overwrite symlink token target {target}")
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False
+        ) as fh:
+            tmp_name = fh.name
+            fh.write(data)
+            fh.flush()
+        os.replace(tmp_name, target)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 def stamp(path, url, ca_file, send=post):
     """Asks the TSA at URL for a token over PATH, checks it and writes PATH.tsr.
     Returns the time the token states; raises TimestampError and writes nothing
@@ -91,24 +112,7 @@ def stamp(path, url, ca_file, send=post):
         # Against the query: the same digest and nonce, a granted status, a valid TSA signature.
         _openssl("-verify", "-queryfile", str(query), "-in", str(reply), "-CAfile", str(ca_file))
         target = token_path(path)
-        if target.is_symlink():
-            raise TimestampError(f"Refusing to overwrite symlink token target {target}")
-        tmp_name = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False
-            ) as fh:
-                tmp_name = fh.name
-                fh.write(reply.read_bytes())
-                fh.flush()
-            os.replace(tmp_name, target)
-            tmp_name = None
-        finally:
-            if tmp_name is not None:
-                try:
-                    os.unlink(tmp_name)
-                except OSError:
-                    pass
+        _atomic_write_token(target, reply.read_bytes())
     return stamped_at(target)
 
 

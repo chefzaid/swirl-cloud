@@ -205,6 +205,14 @@ def verify_update_feed(
     return parsed
 
 
+def _is_postponed(postponed_until: str | None, now_iso: str) -> bool:
+    if not postponed_until:
+        return False
+    now_dt = datetime.fromisoformat(str(now_iso).replace("Z", "+00:00"))
+    postpone_dt = datetime.fromisoformat(str(postponed_until).replace("Z", "+00:00"))
+    return now_dt < postpone_dt
+
+
 def decide_update_action(
     *,
     release: dict[str, Any],
@@ -236,16 +244,13 @@ def decide_update_action(
             "rollbackPointRequired": True,
             "reason": "administrator opted out of automatic security updates (recorded in evidence pack)",
         }
-    if postponed_until:
-        now_dt = datetime.fromisoformat(str(now_iso).replace("Z", "+00:00"))
-        postpone_dt = datetime.fromisoformat(str(postponed_until).replace("Z", "+00:00"))
-        if now_dt < postpone_dt:
-            return {
-                "action": "postponed",
-                "version": version,
-                "postponedUntil": postponed_until,
-                "rollbackPointRequired": True,
-            }
+    if _is_postponed(postponed_until, now_iso):
+        return {
+            "action": "postponed",
+            "version": version,
+            "postponedUntil": postponed_until,
+            "rollbackPointRequired": True,
+        }
     if in_maintenance_window is not True:
         return {
             "action": "defer-to-maintenance-window",

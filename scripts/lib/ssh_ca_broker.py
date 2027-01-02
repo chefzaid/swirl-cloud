@@ -33,6 +33,20 @@ class SshCaError(ValueError):
     pass
 
 
+def _validate_ssh_principals(principals: list[str], allow_root_principal: bool) -> list[str]:
+    if isinstance(principals, (str, bytes)) or not isinstance(principals, (list, tuple, set)) or not principals:
+        raise SshCaError("At least one Linux principal (as a list) is required")
+    clean_principals = []
+    for p in principals:
+        ps = str(p).strip()
+        if not PRINCIPAL_RE.fullmatch(ps):
+            raise SshCaError(f"Invalid Linux SSH principal {ps!r}")
+        if ps == "root" and allow_root_principal is not True:
+            raise SshCaError("Principal 'root' requires explicit allow_root_principal=True")
+        clean_principals.append(ps)
+    return sorted(set(clean_principals))
+
+
 def validate_certificate_request(
     *,
     username: str,
@@ -55,24 +69,27 @@ def validate_certificate_request(
         raise SshCaError(
             f"SSH certificate TTL must be between {MIN_TTL_SECONDS}s and {MAX_TTL_SECONDS}s (8h), got {ttl_seconds}"
         )
-    if isinstance(principals, (str, bytes)) or not isinstance(principals, (list, tuple, set)) or not principals:
-        raise SshCaError("At least one Linux principal (as a list) is required")
-    clean_principals = []
-    for p in principals:
-        ps = str(p).strip()
-        if not PRINCIPAL_RE.fullmatch(ps):
-            raise SshCaError(f"Invalid Linux SSH principal {ps!r}")
-        if ps == "root" and allow_root_principal is not True:
-            raise SshCaError("Principal 'root' requires explicit allow_root_principal=True")
-        clean_principals.append(ps)
+    clean_principals = _validate_ssh_principals(principals, allow_root_principal)
 
     return {
         "username": username.strip(),
         "key_id": f"swirl-user:{username.strip()}",
-        "principals": sorted(set(clean_principals)),
+        "principals": clean_principals,
         "ttl_seconds": ttl_seconds,
         "groups": sorted(group_set),
     }
+
+
+def _run_ssh_keygen(cmd: list[str], action: str) -> str:
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30
+        )
+    except subprocess.TimeoutExpired:
+        raise SshCaError(f"ssh-keygen {action} timed out after 30s") from None
+    if proc.returncode != 0:
+        raise SshCaError(f"ssh-keygen {action} failed: {proc.stderr.strip()}")
+    return proc.stdout
 
 
 def issue_ssh_certificate(
@@ -114,29 +131,10 @@ def issue_ssh_certificate(
         "-z", str(int(serial)),
         str(pub_path),
     ]
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30
-        )
-    except subprocess.TimeoutExpired:
-        raise SshCaError("ssh-keygen signing timed out after 30s") from None
-    if proc.returncode != 0:
-        raise SshCaError(f"ssh-keygen signing failed: {proc.stderr.strip()}")
+    _run_ssh_keygen(cmd, "signing")
 
     cert_path = pub_path.with_name(pub_path.name.removesuffix(".pub") + "-cert.pub")
-    try:
-        inspect = subprocess.run(
-            ["ssh-keygen", "-L", "-f", str(cert_path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            stdin=subprocess.DEVNULL,
-            timeout=30,
-        )
-    except subprocess.TimeoutExpired:
-        raise SshCaError("ssh-keygen inspection timed out after 30s") from None
-    if inspect.returncode != 0:
-        raise SshCaError(f"ssh-keygen inspection failed: {inspect.stderr.strip()}")
+    inspection = _run_ssh_keygen(["ssh-keygen", "-L", "-f", str(cert_path)], "inspection")
 
     return {
         "cert_path": str(cert_path),
@@ -144,7 +142,7 @@ def issue_ssh_certificate(
         "principals": req["principals"],
         "ttl_seconds": req["ttl_seconds"],
         "serial": int(serial),
-        "inspection": inspect.stdout,
+        "inspection": inspection,
     }
 
 
@@ -182,18 +180,7 @@ def render_sshd_ca_config(
     )
 
 
-def render_vault_ssh_role(
-    *,
-    role_name: str = "platform-admin",
-    allowed_users: list[str] | None = None,
-    default_user: str = "ops",
-    max_ttl: str = "8h",
-    default_ttl: str = "4h",
-) -> dict:
-    """Render declarative Vault SSH client-signer role JSON."""
-    rname = str(role_name or "").strip()
-    if not ROLE_NAME_RE.fullmatch(rname):
-        raise SshCaError(f"Invalid Vault SSH role_name {role_name!r}")
+def _validate_vault_ssh_users(allowed_users: list[str] | None, default_user: str) -> tuple[list[str], str]:
     raw_users = allowed_users if allowed_users is not None else ["ops", "ubuntu"]
     if isinstance(raw_users, (str, bytes)) or not isinstance(raw_users, (list, tuple, set)) or not raw_users:
         raise SshCaError("allowed_users must be a non-empty list of non-root Linux principals")
@@ -207,6 +194,22 @@ def render_vault_ssh_role(
     def_u = str(default_user or "").strip()
     if not PRINCIPAL_RE.fullmatch(def_u) or def_u == "root" or def_u not in users:
         raise SshCaError(f"default_user {default_user!r} must be a non-root principal in allowed_users")
+    return users, def_u
+
+
+def render_vault_ssh_role(
+    *,
+    role_name: str = "platform-admin",
+    allowed_users: list[str] | None = None,
+    default_user: str = "ops",
+    max_ttl: str = "8h",
+    default_ttl: str = "4h",
+) -> dict:
+    """Render declarative Vault SSH client-signer role JSON."""
+    rname = str(role_name or "").strip()
+    if not ROLE_NAME_RE.fullmatch(rname):
+        raise SshCaError(f"Invalid Vault SSH role_name {role_name!r}")
+    users, def_u = _validate_vault_ssh_users(allowed_users, default_user)
     max_s = _parse_vault_ttl_seconds(max_ttl, "max_ttl")
     def_s = _parse_vault_ttl_seconds(default_ttl, "default_ttl")
     if not (MIN_TTL_SECONDS <= def_s <= max_s <= MAX_TTL_SECONDS):

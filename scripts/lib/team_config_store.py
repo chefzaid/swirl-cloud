@@ -209,17 +209,8 @@ class TeamConfigStore:
             "entries": resolved,
         }
 
-    def import_dotenv(
-        self,
-        dotenv_text: str,
-        *,
-        scope: str,
-        env: str = "",
-        app: str = "",
-        actor: str = "developer",
-        role: str = "developer",
-    ) -> dict:
-        """Parse and import a .env file atomically, classifying secret-like keys as write-only secrets."""
+    @staticmethod
+    def _parse_dotenv_lines(dotenv_text: str) -> list[tuple[str, str, bool]]:
         if not isinstance(dotenv_text, str):
             raise TeamConfigError("dotenv_text must be a string")
         parsed_pairs: list[tuple[str, str, bool]] = []
@@ -233,6 +224,20 @@ class TeamConfigStore:
             k = _validate_key(k.strip())
             v = v.strip().strip('"').strip("'")
             parsed_pairs.append((k, v, bool(SECRET_NAME_RE.search(k))))
+        return parsed_pairs
+
+    def import_dotenv(
+        self,
+        dotenv_text: str,
+        *,
+        scope: str,
+        env: str = "",
+        app: str = "",
+        actor: str = "developer",
+        role: str = "developer",
+    ) -> dict:
+        """Parse and import a .env file atomically, classifying secret-like keys as write-only secrets."""
+        parsed_pairs = self._parse_dotenv_lines(dotenv_text)
         # Validate scope & RBAC up front so an invalid import makes zero partial mutations
         if scope not in SCOPES:
             raise TeamConfigError(f"Invalid scope {scope!r}; expected {SCOPES}")
