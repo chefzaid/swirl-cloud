@@ -292,6 +292,11 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
         "latency-matrix": lambda: eu_baremetal.build_latency_matrix(
             ctx.plane, target_rtt_ms=_qs_opt_float(qs, "target_rtt_ms") or 15.0,
         ),
+        "renewals": lambda: eu_baremetal.build_renewal_calendar(
+            ctx.plane,
+            refresh_horizon_months=_qs_int(qs, "refresh_horizon_months") or 36,
+            notice_lead_days=_qs_int(qs, "notice_lead_days") or 30,
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False

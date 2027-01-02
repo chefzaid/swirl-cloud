@@ -1003,6 +1003,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/incidents": {"get": {"summary": "List recorded EU dedicated-server hoster outage incidents"}, "post": {"summary": "Record an audited EU hoster outage incident for contractual SLA credit tracking"}},
     "/v1/baremetal/sla-audit": {"get": {"summary": "Audit EU dedicated hoster monthly uptime % against contractual SLAs and compute claimable EUR credits"}},
     "/v1/baremetal/latency-matrix": {"get": {"summary": "Compute inter-datacenter EU RTT latency, IXP peering & synchronous etcd/Longhorn quorum matrix"}},
+    "/v1/baremetal/renewals": {"get": {"summary": "Build EU dedicated-server contract renewal, cancellation notice & hardware refresh calendar"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},

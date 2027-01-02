@@ -2325,3 +2325,78 @@ def build_latency_matrix(plane: cp.CloudControlPlane, *, target_rtt_ms: float = 
         "sites": sites, "pairs": pairs,
         "matrixSha256": sha256_canonical_json({"mode": mode, "ceiling": ceiling, "pairs": [(p["source"], p["target"], p["estimatedRttMs"]) for p in pairs]}),
     }
+
+
+_PROVIDER_CONTRACT_TERMS: dict[str, tuple[int, float, int]] = {
+    "ovhcloud": (30, 10.0, 36),
+    "scaleway": (0, 8.0, 36),
+    "hetzner": (30, 0.0, 36),
+    "leaseweb": (30, 12.0, 36),
+    "ikoula": (30, 8.0, 36),
+    "ionos": (30, 10.0, 36),
+    "contabo": (28, 5.0, 36),
+    "redfish-byo": (90, 0.0, 48),
+}
+
+
+def _build_server_renewal_row(srv: dict[str, Any], ref_dt, horizon_mo: int, lead_days: int) -> dict[str, Any]:
+    notice_days, disc_pct, warranty_mo = _PROVIDER_CONTRACT_TERMS.get(srv["provider"], (30, 0.0, 36))
+    eff_horizon = max(12, min(72, int(horizon_mo or warranty_mo)))
+    raw_ts = str(srv.get("created_at") or "").replace("Z", "+00:00")
+    try:
+        from datetime import datetime
+        created = datetime.fromisoformat(raw_ts) if raw_ts else ref_dt
+    except ValueError:
+        created = ref_dt
+    age_days = max(0, (ref_dt - created).days)
+    age_mo = round(age_days / 30.4375, 1)
+    cycles = (age_days // 30) + 1
+    next_renew = created + timedelta(days=cycles * 30)
+    notice_by = next_renew - timedelta(days=notice_days)
+    refresh_due = created + timedelta(days=eff_horizon * 30)
+    rem_mo = round(max(0.0, (refresh_due - ref_dt).days / 30.4375), 1)
+    refresh_status = ("healthy", ("plan-refresh", "overdue")[rem_mo <= 0.0])[rem_mo <= 6.0]
+    mo_eur = float(srv.get("monthly_eur") or 0.0)
+    annual_eur = round(mo_eur * 12.0, 2)
+    return {
+        "serverId": srv["id"], "hostname": srv["hostname"], "provider": srv["provider"],
+        "datacenter": srv["datacenter"], "status": srv["status"], "mode": srv["mode"],
+        "ageMonths": age_mo, "remainingLifecycleMonths": rem_mo, "refreshStatus": refresh_status,
+        "nextRenewalDate": next_renew.strftime("%Y-%m-%d"),
+        "cancellationNoticeDays": notice_days, "cancelNoticeBy": notice_by.strftime("%Y-%m-%d"),
+        "noticeWindowSoon": (notice_by - ref_dt).days <= lead_days,
+        "refreshDueDate": refresh_due.strftime("%Y-%m-%d"),
+        "monthlyEur": mo_eur, "annualEur": annual_eur,
+        "commit12mDiscountPct": disc_pct, "potential12mSavingsEur": round(annual_eur * (disc_pct / 100.0), 2),
+    }
+
+
+def build_renewal_calendar(
+    plane: cp.CloudControlPlane,
+    *,
+    refresh_horizon_months: int = 36,
+    notice_lead_days: int = 30,
+    now=None,
+) -> dict[str, Any]:
+    """Compute EU dedicated-server billing renewals, cancellation notice deadlines & hardware refresh schedule."""
+    ensure_baremetal_schema(plane)
+    ref_dt = cp.utcnow(now)
+    horizon = max(12, min(72, int(refresh_horizon_months or 36)))
+    lead = max(7, min(120, int(notice_lead_days or 30)))
+    active = list_servers(plane, include_decommissioned=False)
+    items = [_build_server_renewal_row(s, ref_dt, horizon, lead) for s in active]
+    items.sort(key=lambda r: (r["cancelNoticeBy"], r["hostname"]))
+    tot_mo = round(sum(r["monthlyEur"] for r in items), 2)
+    tot_yr = round(sum(r["annualEur"] for r in items), 2)
+    tot_save = round(sum(r["potential12mSavingsEur"] for r in items), 2)
+    attn = sum(1 for r in items if r["refreshStatus"] != "healthy")
+    soon = sum(1 for r in items if r["noticeWindowSoon"])
+    return {
+        "asOfDate": ref_dt.strftime("%Y-%m-%d"), "refreshHorizonMonths": horizon,
+        "noticeLeadDays": lead, "serverCount": len(items),
+        "totalMonthlyEur": tot_mo, "totalAnnualEur": tot_yr,
+        "potential12mCommitSavingsEur": tot_save,
+        "refreshAttentionCount": attn, "upcomingNoticeCount": soon,
+        "items": items,
+        "calendarSha256": sha256_canonical_json({"asOf": ref_dt.strftime("%Y-%m-%d"), "horizon": horizon, "servers": [(r["serverId"], r["nextRenewalDate"]) for r in items]}),
+    }
