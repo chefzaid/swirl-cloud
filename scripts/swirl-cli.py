@@ -727,6 +727,18 @@ def _add_baremetal_parsers(sub):
     dec.add_argument("server_id")
     dec.add_argument("--wipe-method", default="nvme-crypto-erase")
     dec.add_argument("--cancel-billing", action="store_true")
+    pwr = bm_sub.add_parser("power", help="Execute audited out-of-band power, rescue, or OS reinstall action")
+    pwr.add_argument("server_id")
+    pwr.add_argument("--power-action", required=True, choices=sorted(eu_baremetal.ALLOWED_POWER_ACTIONS))
+    pwr.add_argument("--reason", default="")
+    pwr.add_argument("--live-dispatch", action="store_true")
+    bmc = bm_sub.add_parser("bmc", help="Issue a time-boxed (<=60m) audited out-of-band BMC/KVM session")
+    bmc.add_argument("server_id")
+    bmc.add_argument("--ttl-minutes", type=int, default=30)
+    netp = bm_sub.add_parser("network-plan", help="Render provider-native L2 VLAN (vRack/RPN/vSwitch) & WireGuard mesh plan")
+    netp.add_argument("--provider")
+    bm_sub.add_parser("tofu-export", help="Export active EU bare-metal fleet as secret-free OpenTofu HCL")
+    bm_sub.add_parser("wipe-certificates", help="List SHA-256 sealed ISO 27001 / GDPR Art. 17 wipe certificates")
 
 
 def build_parser():
@@ -1421,16 +1433,35 @@ def _run_remote_project_ops(cmd, args, base, proj_prefix):
     return None
 
 
+def _run_remote_baremetal_server_action(args, base):
+    act = args.action
+    if act == "power":
+        return _print_json(_remote_request(base, "POST", f"/v1/baremetal/servers/{_q(args.server_id)}/power", payload={
+            "action": args.power_action, "reason": args.reason, "live_dispatch": args.live_dispatch,
+        }))
+    if act == "bmc":
+        return _print_json(_remote_request(base, "POST", f"/v1/baremetal/servers/{_q(args.server_id)}/bmc", payload={
+            "ttl_minutes": args.ttl_minutes,
+        }))
+    return _print_json(_remote_request(base, "POST", f"/v1/baremetal/servers/{_q(args.server_id)}/decommission", payload={
+        "wipe_method": args.wipe_method, "cancel_provider_billing": args.cancel_billing,
+    }))
+
+
 def _run_remote_baremetal(args, base):
     act = args.action
     simple = {
         "providers": ("GET", "/v1/baremetal/providers", None),
         "servers": ("GET", "/v1/baremetal/servers", None),
         "topology": ("POST", "/v1/baremetal/topology/analyze", {"planned": []}),
+        "tofu-export": ("GET", "/v1/baremetal/tofu-export", None),
+        "wipe-certificates": ("GET", "/v1/baremetal/wipe-certificates", None),
     }
     if act in simple:
         method, path, payload = simple[act]
         return _print_json(_remote_request(base, method, path, payload=payload))
+    if act == "network-plan":
+        return _print_json(_remote_request(base, "GET", "/v1/baremetal/network/plan", query={"provider": args.provider}))
     if act == "offerings":
         return _print_json(_remote_request(base, "GET", "/v1/baremetal/offerings", query={
             "provider": args.provider, "country": args.country, "min_cores": args.min_cores or None,
@@ -1449,9 +1480,7 @@ def _run_remote_baremetal(args, base):
             "k3s_role": args.k3s_role, "disk_layout": args.disk_layout, "mode": args.mode,
             "vlan_id": args.vlan_id, "approved_by": args.approved_by or None, "dry_run": args.dry_run,
         }))
-    return _print_json(_remote_request(base, "POST", f"/v1/baremetal/servers/{_q(args.server_id)}/decommission", payload={
-        "wipe_method": args.wipe_method, "cancel_provider_billing": args.cancel_billing,
-    }))
+    return _run_remote_baremetal_server_action(args, base)
 
 
 def _run_remote(args):
@@ -1670,20 +1699,45 @@ def _run_local_project_ops(plane, args):
     return None
 
 
-def _run_local_baremetal(plane, args):
+def _run_local_baremetal_read(plane, args):
     act = args.action
     if act == "providers":
         return _print_json(eu_baremetal.list_provider_accounts(plane))
     if act == "servers":
         return _print_json({"items": eu_baremetal.list_servers(plane)})
+    if act == "network-plan":
+        return _print_json(eu_baremetal.render_private_network_plan(plane, provider=args.provider))
+    if act == "tofu-export":
+        fleet = eu_baremetal.list_servers(plane, include_decommissioned=False)
+        return _print_json({"serverCount": len(fleet), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fleet)})
+    if act == "wipe-certificates":
+        certs = eu_baremetal.list_wipe_certificates(plane)
+        return _print_json({"count": len(certs), "items": certs})
     if act == "topology":
         nodes = [{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]
         return _print_json(bm_cat.analyze_topology_resilience(nodes))
+    return None
+
+
+def _run_local_baremetal(plane, args):
+    read_rc = _run_local_baremetal_read(plane, args)
+    if read_rc is not None:
+        return read_rc
+    act = args.action
     if act == "provision":
         return _print_json(eu_baremetal.provision_server(
             plane, provider=args.provider, sku=args.sku, hostname=args.hostname, datacenter=args.datacenter,
             k3s_role=args.k3s_role, disk_layout=args.disk_layout, mode=args.mode, vlan_id=args.vlan_id,
             approved_by=args.approved_by or None, dry_run=args.dry_run, actor=args.actor, role=args.role,
+        ))
+    if act == "power":
+        return _print_json(eu_baremetal.run_power_action(
+            plane, args.server_id, args.power_action, reason=args.reason,
+            live_dispatch=args.live_dispatch, actor=args.actor, role=args.role,
+        ))
+    if act == "bmc":
+        return _print_json(eu_baremetal.issue_bmc_session(
+            plane, args.server_id, ttl_minutes=args.ttl_minutes, actor=args.actor, role=args.role,
         ))
     return _print_json(eu_baremetal.decommission_server(
         plane, args.server_id, wipe_method=args.wipe_method,
