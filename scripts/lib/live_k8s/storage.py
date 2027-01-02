@@ -19,7 +19,8 @@ class StorageMixin:
         if _err is not None:
             return _err
         vols = []
-        healthy = degraded = faulted = attached = detached = 0
+        rob_counts = {"healthy": 0, "degraded": 0, "faulted": 0}
+        state_counts = {"attached": 0, "detached": 0}
         act_bytes_tot = nom_bytes_tot = 0
         for item in (raw.get("items") or []):
             meta = item.get("metadata") or {}
@@ -31,16 +32,10 @@ class StorageMixin:
             pvc_ref = f"{v_ns}/{v_pvc}" if (v_ns and v_pvc) else ""
             state = str(st.get("state") or "unknown").lower()
             rob = str(st.get("robustness") or "unknown").lower()
-            if rob == "healthy":
-                healthy += 1
-            elif rob == "degraded":
-                degraded += 1
-            elif rob == "faulted":
-                faulted += 1
-            if state == "attached":
-                attached += 1
-            elif state == "detached":
-                detached += 1
+            if rob in rob_counts:
+                rob_counts[rob] += 1
+            if state in state_counts:
+                state_counts[state] += 1
             act_b = int(st.get("actualSize") or 0)
             nom_b = int(spec.get("size") or 0)
             act_bytes_tot += act_b
@@ -62,11 +57,11 @@ class StorageMixin:
         return _ok_resp({
             "summary": {
                 "total": len(vols),
-                "healthy": healthy,
-                "degraded": degraded,
-                "faulted": faulted,
-                "attached": attached,
-                "detached": detached,
+                "healthy": rob_counts["healthy"],
+                "degraded": rob_counts["degraded"],
+                "faulted": rob_counts["faulted"],
+                "attached": state_counts["attached"],
+                "detached": state_counts["detached"],
                 "totalActualGiB": round(act_bytes_tot / (1024 ** 3), 2),
                 "totalNominalGiB": round(nom_bytes_tot / (1024 ** 3), 2),
             },
@@ -687,6 +682,16 @@ class StorageMixin:
         self._request("DELETE", f"/api/v1/namespaces/{ns}")
         return {"deleted": True, "namespace": ns}
 
+    @staticmethod
+    def _classify_backup_rpo(last_bk: str, now_dt: dt.datetime) -> tuple[float | None, str]:
+        parsed_bk = _parse_iso_dt(last_bk)
+        if parsed_bk is None:
+            return None, "never"
+        age_h = round(max(0.0, (now_dt - parsed_bk).total_seconds() / 3600.0), 1)
+        if age_h <= 26.0:
+            return age_h, "fresh"
+        return age_h, ("stale-24h" if age_h <= 72.0 else "stale-72h")
+
     @_require_k8s(summary={}, volumes=[])
     def audit_backup_freshness(self) -> dict[str, Any]:
         """Join live Longhorn volumes with off-site BackupVolumes & VolumeSnapshots to audit RPO freshness per volume."""
@@ -701,34 +706,17 @@ class StorageMixin:
             key = f"{s.get('namespace')}/{s.get('sourcePvc')}"
             snaps_by_pvc[key] = snaps_by_pvc.get(key, 0) + 1
         rows: list[dict[str, Any]] = []
-        fresh = stale_24 = stale_72 = never = 0
+        counts = {"fresh": 0, "stale-24h": 0, "stale-72h": 0, "never": 0}
         max_rpo_h = 0.0
         for v in (lh.get("volumes") or []):
             vname = str(v.get("name") or "")
             pvc_ref = str(v.get("pvcRef") or "")
             bv = bv_by_name.get(vname) or {}
             last_bk = str(v.get("lastBackupAt") or bv.get("lastBackupAt") or "")
-            age_h = None
-            status = "never"
-            parsed_bk = _parse_iso_dt(last_bk)
-            if parsed_bk is not None:
-                age_h = round(max(0.0, (now_dt - parsed_bk).total_seconds() / 3600.0), 1)
-                if age_h > max_rpo_h:
-                    max_rpo_h = age_h
-                if age_h <= 26.0:
-                    status = "fresh"
-                    fresh += 1
-                elif age_h <= 72.0:
-                    status = "stale-24h"
-                    stale_24 += 1
-                else:
-                    status = "stale-72h"
-                    stale_72 += 1
-            elif last_bk:
-                status = "never"
-                never += 1
-            else:
-                never += 1
+            age_h, status = self._classify_backup_rpo(last_bk, now_dt)
+            counts[status] += 1
+            if age_h is not None:
+                max_rpo_h = max(max_rpo_h, age_h)
             rows.append({
                 "volume": vname,
                 "pvcRef": pvc_ref,
@@ -739,6 +727,7 @@ class StorageMixin:
                 "snapshotCount": snaps_by_pvc.get(pvc_ref, 0),
                 "status": status,
             })
+        fresh, stale_24, stale_72, never = counts["fresh"], counts["stale-24h"], counts["stale-72h"], counts["never"]
         st_ord = {"never": 0, "stale-72h": 1, "stale-24h": 2, "fresh": 3}
         rows.sort(key=lambda x: (st_ord.get(x["status"], 9), -(x["rpoAgeHours"] or 9999.0), x["pvcRef"] or x["volume"]))
         total = len(rows)
@@ -954,11 +943,7 @@ class StorageMixin:
             "volumes": rows[:100],
         })
 
-    def audit_backup_footprint(self) -> dict[str, Any]:
-        """Rank off-site Longhorn BackupVolumes & Backups by stored GiB, retention span days, and backup counts."""
-        bv_raw, err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", reason="", error_key="error", summary={}, volumes=[])
-        if err is not None:
-            return err
+    def _index_completed_longhorn_backups(self) -> tuple[dict[str, int], dict[str, str]]:
         b_counts: dict[str, int] = {}
         oldest_at: dict[str, str] = {}
         for b in self._safe_list_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups").get("items") or []:
@@ -970,6 +955,14 @@ class StorageMixin:
             ts = str(st.get("backupCreatedAt") or "")
             if ts and (vn not in oldest_at or ts < oldest_at[vn]):
                 oldest_at[vn] = ts
+        return b_counts, oldest_at
+
+    def audit_backup_footprint(self) -> dict[str, Any]:
+        """Rank off-site Longhorn BackupVolumes & Backups by stored GiB, retention span days, and backup counts."""
+        bv_raw, err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", reason="", error_key="error", summary={}, volumes=[])
+        if err is not None:
+            return err
+        b_counts, oldest_at = self._index_completed_longhorn_backups()
 
         rows = []
         tot_bytes = 0
@@ -984,8 +977,7 @@ class StorageMixin:
             last_at = str(st.get("lastBackupAt") or "")
             first_at = oldest_at.get(vname, last_at)
             span_d = 0.0
-            t1 = _parse_iso_dt(first_at)
-            t2 = _parse_iso_dt(last_at)
+            t1, t2 = _parse_iso_dt(first_at), _parse_iso_dt(last_at)
             if t1 is not None and t2 is not None:
                 span_d = round(max(0.0, (t2 - t1).total_seconds() / 86400.0), 1)
             rows.append({
@@ -2511,31 +2503,24 @@ class StorageMixin:
             return _err
         now_dt = dt.datetime.now(dt.timezone.utc)
         ns_map: dict[str, dict[str, Any]] = {}
-        tot = bound = pending = lost = 0
+        phase_totals = {"bound": 0, "pending": 0, "lost": 0}
+        tot = 0
         oldest_all = 0.0
         for c in (raw.get("items") or []):
             meta = c.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
-            phase = str((c.get("status") or {}).get("phase") or "Unknown")
-            ts_str = str(meta.get("creationTimestamp") or "")
-            parsed_dt = _parse_iso_dt(ts_str)
+            phase_key = str((c.get("status") or {}).get("phase") or "Unknown").lower()
+            parsed_dt = _parse_iso_dt(str(meta.get("creationTimestamp") or ""))
             age_d = round(max(0.0, (now_dt - parsed_dt).total_seconds() / 86400.0), 1) if parsed_dt is not None else 0.0
             b = ns_map.setdefault(ns, {"pvcs": 0, "bound": 0, "pending": 0, "lost": 0, "oldestDays": 0.0})
             tot += 1
             b["pvcs"] += 1
-            if age_d > b["oldestDays"]:
-                b["oldestDays"] = age_d
-            if age_d > oldest_all:
-                oldest_all = age_d
-            if phase == "Bound":
-                bound += 1
-                b["bound"] += 1
-            elif phase == "Pending":
-                pending += 1
-                b["pending"] += 1
-            elif phase == "Lost":
-                lost += 1
-                b["lost"] += 1
+            b["oldestDays"] = max(b["oldestDays"], age_d)
+            oldest_all = max(oldest_all, age_d)
+            if phase_key in phase_totals:
+                phase_totals[phase_key] += 1
+                b[phase_key] += 1
+        bound, pending, lost = phase_totals["bound"], phase_totals["pending"], phase_totals["lost"]
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pending"], -kv[1]["pvcs"], kv[0]))

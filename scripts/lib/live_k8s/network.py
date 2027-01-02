@@ -184,18 +184,13 @@ class NetworkMixin:
             plabels = {str(k): str(v) for k, v in (meta.get("labels") or {}).items()}
             has_in, has_eg = self._check_pod_netpol_coverage(plabels, np_by_ns.get(ns, []))
             tot_pods += 1
-            if has_in:
-                ing_prot += 1
-            if has_eg:
-                egr_prot += 1
-            if has_in and has_eg:
-                both_prot += 1
+            ing_prot += int(has_in)
+            egr_prot += int(has_eg)
+            both_prot += int(has_in and has_eg)
             st_ns = ns_stats.setdefault(ns, {"namespace": ns, "pods": 0, "ingressProtected": 0, "egressProtected": 0, "unprotected": 0, "policies": len(np_by_ns.get(ns, []))})
             st_ns["pods"] += 1
-            if has_in:
-                st_ns["ingressProtected"] += 1
-            if has_eg:
-                st_ns["egressProtected"] += 1
+            st_ns["ingressProtected"] += int(has_in)
+            st_ns["egressProtected"] += int(has_eg)
             if not has_in and not has_eg:
                 st_ns["unprotected"] += 1
                 unprotected.append({
@@ -402,6 +397,20 @@ class NetworkMixin:
                 })
         return svc_map, empty_svcs
 
+    @staticmethod
+    def _orphan_backend_issue(ns: str, iname: str, host: str, ppath: str, b_svc: str, svc_map: dict) -> dict[str, Any] | None:
+        svc_info = svc_map.get((ns, b_svc))
+        if svc_info is None:
+            issue = "Target Service does not exist (503/404)"
+        elif svc_info["type"] != "ExternalName" and svc_info["readyEndpoints"] == 0:
+            issue = "Target Service has 0 Ready endpoints (503)"
+        else:
+            return None
+        return {
+            "namespace": ns, "ingress": iname, "host": host, "path": ppath,
+            "service": b_svc, "issue": issue, "severity": "critical",
+        }
+
     def audit_routing_orphans(self) -> dict[str, Any]:
         """Cross-check every Ingress backend against live Services and Endpoints to detect broken routes and dead Services."""
         ing_raw, err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason="", error_key="error", summary={}, brokenIngresses=[], emptyServices=[])
@@ -422,19 +431,9 @@ class NetworkMixin:
                     if not b_svc:
                         continue
                     total_backends += 1
-                    svc_info = svc_map.get((ns, b_svc))
-                    if svc_info is None:
-                        broken_ings.append({
-                            "namespace": ns, "ingress": iname, "host": host, "path": ppath,
-                            "service": b_svc, "issue": "Target Service does not exist (503/404)",
-                            "severity": "critical",
-                        })
-                    elif svc_info["type"] != "ExternalName" and svc_info["readyEndpoints"] == 0:
-                        broken_ings.append({
-                            "namespace": ns, "ingress": iname, "host": host, "path": ppath,
-                            "service": b_svc, "issue": "Target Service has 0 Ready endpoints (503)",
-                            "severity": "critical",
-                        })
+                    finding = self._orphan_backend_issue(ns, iname, host, ppath, b_svc, svc_map)
+                    if finding is not None:
+                        broken_ings.append(finding)
 
         broken_ings.sort(key=lambda x: (x["namespace"], x["host"], x["path"]))
         empty_svcs.sort(key=lambda x: (x["namespace"], x["service"]))
@@ -1209,6 +1208,21 @@ class NetworkMixin:
             "byPolicy": rows,
         })
 
+    @staticmethod
+    def _tally_netpol_peer(peer: dict[str, Any], b: dict[str, int]) -> tuple[int, int, int]:
+        di = dw = dn = 0
+        ib = peer.get("ipBlock") or {}
+        if ib.get("cidr"):
+            di = 1
+            b["ipBlocks"] += 1
+            if str(ib.get("cidr")) in ("0.0.0.0/0", "::/0"):
+                dw = 1
+                b["wideZeroCidr"] += 1
+        if peer.get("namespaceSelector") is not None:
+            dn = 1
+            b["namespaceSelectors"] += 1
+        return di, dw, dn
+
     def audit_networkpolicy_selectors(self) -> dict[str, Any]:
         """Audit NetworkPolicy ipBlock rules, wide 0.0.0.0/0 allowances, and cross-namespace selectors."""
         raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/networkpolicies", summary={}, byNamespace=[])
@@ -1225,16 +1239,10 @@ class NetworkMixin:
             for grp_key, peer_key in (("ingress", "from"), ("egress", "to")):
                 for rule in (spec.get(grp_key) or []):
                     for peer in (rule.get(peer_key) or []):
-                        ib = peer.get("ipBlock") or {}
-                        if ib.get("cidr"):
-                            ipblocks += 1
-                            b["ipBlocks"] += 1
-                            if str(ib.get("cidr")) in ("0.0.0.0/0", "::/0"):
-                                wide_cidr += 1
-                                b["wideZeroCidr"] += 1
-                        if peer.get("namespaceSelector") is not None:
-                            ns_sels += 1
-                            b["namespaceSelectors"] += 1
+                        di, dw, dn = self._tally_netpol_peer(peer, b)
+                        ipblocks += di
+                        wide_cidr += dw
+                        ns_sels += dn
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["policies"], kv[0]))]
         return _ok_resp({
             "summary": {
@@ -2894,17 +2902,13 @@ class NetworkMixin:
             b = ns_map.setdefault(ns, {"policies": 0, "ingressPolicies": 0, "egressPolicies": 0, "bothDirections": 0})
             tot += 1
             b["policies"] += 1
-            has_i = "Ingress" in ptypes
-            has_e = "Egress" in ptypes
-            if has_i:
-                ing_cnt += 1
-                b["ingressPolicies"] += 1
-            if has_e:
-                egr_cnt += 1
-                b["egressPolicies"] += 1
-            if has_i and has_e:
-                both_cnt += 1
-                b["bothDirections"] += 1
+            has_i, has_e = "Ingress" in ptypes, "Egress" in ptypes
+            ing_cnt += int(has_i)
+            b["ingressPolicies"] += int(has_i)
+            egr_cnt += int(has_e)
+            b["egressPolicies"] += int(has_e)
+            both_cnt += int(has_i and has_e)
+            b["bothDirections"] += int(has_i and has_e)
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["egressPolicies"], -kv[1]["policies"], kv[0]))

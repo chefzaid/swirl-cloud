@@ -432,8 +432,7 @@ class SecurityMixin:
             automount = pspec.get("automountServiceAccountToken")
             eff_automount = True if automount is None else bool(automount)
             is_default_risk = (sa == "default" and eff_automount)
-            if is_default_risk:
-                default_auto += 1
+            default_auto += int(is_default_risk)
             sa_usage.setdefault((ns, sa), []).append(f"{kind_lbl}/{name}")
             rows.append({
                 "namespace": ns,
@@ -448,9 +447,10 @@ class SecurityMixin:
             for (ns, sa), wls in sorted(sa_usage.items(), key=lambda kv: (-len(kv[1]), kv[0]))
             if len(wls) > 1
         ]
-        rows.sort(key=lambda x: (0 if x["status"] == "risk" else (1 if x["status"] == "dedicated" else 2), x["namespace"], x["name"]))
+        st_rank = {"risk": 0, "dedicated": 1, "hardened": 2}
+        rows.sort(key=lambda x: (st_rank.get(x["status"], 9), x["namespace"], x["name"]))
         tot = len(rows)
-        comp_pct = round(100.0 * (tot - default_auto) / tot, 1) if tot else 100.0
+        comp_pct = _pct(tot - default_auto, tot)
         return _ok_resp({
             "summary": {
                 "workloadsTotal": tot,
