@@ -847,6 +847,9 @@ def _add_baremetal_governance_parsers(bm_sub):
     rs = bm_sub.add_parser("readiness-seal", help="Generate SHA-256 5-pillar EU Bare-Metal Sovereignty & Readiness Seal")
     rs.add_argument("--org-name", default="Sovereign EU Platform")
     rs.add_argument("--allow-no-secure-boot", action="store_true")
+    bw = bm_sub.add_parser("bandwidth-audit", help="Audit EU dedicated-server unmetered bandwidth & egress savings vs hyperscalers")
+    bw.add_argument("--egress-tb", type=float, default=20.0)
+    bw.add_argument("--hyperscaler-rate", type=float, default=0.085)
 
 
 def build_parser():
@@ -1568,6 +1571,7 @@ def _remote_baremetal_planning_routes(args):
         "burn-in-summary": ("GET", "/v1/baremetal/burn-in-summary", None, {"max_wear_pct": g("max_wear_pct", 80.0)}),
         "wireguard-mesh": ("GET", "/v1/baremetal/wireguard-mesh", None, {"port": g("port", 51820), "mtu": g("mtu", 1420), "rotation_days": g("rotation_days", 90)}),
         "readiness-seal": ("GET", "/v1/baremetal/readiness-seal", None, {"org_name": g("org_name", "Sovereign EU Platform"), "allow_no_secure_boot": b("allow_no_secure_boot")}),
+        "bandwidth-audit": ("GET", "/v1/baremetal/bandwidth-audit", None, {"egress_tb": g("egress_tb", 20.0), "hyperscaler_rate": g("hyperscaler_rate", 0.085)}),
     }
 
 
@@ -1878,6 +1882,7 @@ def _local_baremetal_planning_handlers(plane, args):
         "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(plane, max_wear_pct=g("max_wear_pct", 80.0)),
         "wireguard-mesh": lambda: eu_baremetal.build_wireguard_mesh_configs(plane, listen_port=g("port", 51820), mtu=g("mtu", 1420), rotation_days=g("rotation_days", 90)),
         "readiness-seal": lambda: eu_baremetal.build_readiness_seal(plane, org_name=g("org_name", "Sovereign EU Platform"), require_secure_boot=not bool(g("allow_no_secure_boot", False))),
+        "bandwidth-audit": lambda: eu_baremetal.build_bandwidth_audit(plane, monthly_egress_tb=g("egress_tb", 20.0), hyperscaler_eur_per_gb=g("hyperscaler_rate", 0.085)),
     }
 
 

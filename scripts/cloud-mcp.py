@@ -372,6 +372,11 @@ _TOOL_SPECS = [
         "description": "Read-only SHA-256 sealed 5-pillar EU Bare-Metal Sovereignty & Operational Readiness Executive Certificate.",
         "inputSchema": {"type": "object", "properties": {"org_name": {"type": "string"}, "allow_no_secure_boot": {"type": "boolean"}}},
     },
+    {
+        "name": "swirl_baremetal_bandwidth_audit",
+        "description": "Read-only EU dedicated-server unmetered/included bandwidth & internet egress savings audit vs hyperscalers.",
+        "inputSchema": {"type": "object", "properties": {"egress_tb": {"type": "number"}, "hyperscaler_rate": {"type": "number"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1739,6 +1744,10 @@ class McpServer:
         "swirl_baremetal_readiness_seal": lambda self, a: eu_baremetal.build_readiness_seal(
             self.plane, org_name=str(a.get("org_name") or "Sovereign EU Platform"),
             require_secure_boot=not bool(a.get("allow_no_secure_boot")),
+        ),
+        "swirl_baremetal_bandwidth_audit": lambda self, a: eu_baremetal.build_bandwidth_audit(
+            self.plane, monthly_egress_tb=float(a.get("egress_tb") or 20.0),
+            hyperscaler_eur_per_gb=float(a.get("hyperscaler_rate") or 0.085),
         ),
     }
 
