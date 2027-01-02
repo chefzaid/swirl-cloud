@@ -28,14 +28,10 @@ def _enrich_vault_info_from_prom(ctx, v_info: dict[str, Any]) -> tuple[float | N
         alloc_b = _pv("vault_runtime_alloc_bytes")
         if alloc_b is not None:
             v_info["runtimeAllocMiB"] = round(alloc_b / (1024 * 1024), 1)
-        if v_info["sealed"] is None:
-            un_v = _pv("vault_core_unsealed")
-            if un_v is not None:
-                v_info["sealed"] = un_v < 1.0
-        if v_info["active"] is None:
-            ac_v = _pv("vault_core_active")
-            if ac_v is not None:
-                v_info["active"] = (ac_v >= 1.0)
+        for field, metric, pred in (("sealed", "vault_core_unsealed", lambda v: v < 1.0), ("active", "vault_core_active", lambda v: v >= 1.0)):
+            val = _pv(metric) if v_info[field] is None else None
+            if val is not None:
+                v_info[field] = pred(val)
         return _pv("sum(increase(externalsecret_sync_calls_total[24h]))"), _pv("sum(increase(externalsecret_sync_calls_error[24h]))")
     except Exception:
         return None, None
@@ -63,16 +59,19 @@ def _vault_status_payload(ctx) -> dict[str, Any]:
     es_list = []
     if k8s_client.available:
         try:
-            for es in (k8s_client.get_cluster_summary().get("externalSecrets") or []):
-                ens = str(es.get("namespace") or "")
-                es_list.append({
-                    "namespace": ens,
-                    "name": str(es.get("name") or ""),
-                    "ready": bool(es.get("ready")),
-                    "reason": str(es.get("reason") or ""),
-                    "canSync": ens in live_k8s_ops.MUTABLE_WORKLOAD_NAMESPACES,
-                })
-            es_list.sort(key=lambda x: (x["ready"], x["namespace"], x["name"]))
+            es_list = sorted(
+                (
+                    {
+                        "namespace": str(es.get("namespace") or ""),
+                        "name": str(es.get("name") or ""),
+                        "ready": bool(es.get("ready")),
+                        "reason": str(es.get("reason") or ""),
+                        "canSync": str(es.get("namespace") or "") in live_k8s_ops.MUTABLE_WORKLOAD_NAMESPACES,
+                    }
+                    for es in (k8s_client.get_cluster_summary().get("externalSecrets") or [])
+                ),
+                key=lambda x: (x["ready"], x["namespace"], x["name"]),
+            )
         except Exception:
             pass
     s_tot = opt_int(sync_24h)
@@ -165,7 +164,7 @@ def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
     if len(parts) == 7 and parts[2] == "vault" and parts[3] == "apps" and method == "DELETE":
         _require_live_admin()
         env_slug = parts[5]
-        _check_any_active_freeze("apps" if env_slug == "prod" else f"apps-{env_slug}")
+        _check_any_active_freeze({"prod": "apps"}.get(env_slug, f"apps-{env_slug}"))
         res = vault_client.delete_app_secret_path(parts[4], env_slug, subkey=parts[6])
         plane._record_audit(actor, role, "live.vault.secret.delete", "cluster", "live", res["path"], None, res, "allowed", "deleted Vault application secret path", None)
         plane.conn.commit()
@@ -217,25 +216,16 @@ def _iam_security_audit(ctx, self, parsed):
         users_no_mfa = [u.get("username") for u in enabled if not u.get("totp")]
         unverified = [u.get("username") for u in enabled if not u.get("emailVerified")]
         pending_act = [u.get("username") for u in enabled if (u.get("requiredActions") or [])]
-        findings, score = [], 100
-        if admins_no_mfa:
-            score -= 30
-            findings.append({"severity": "critical", "control": "privileged-mfa", "detail": f"{len(admins_no_mfa)} privileged admin(s) without TOTP MFA: {', '.join(admins_no_mfa)}", "remediation": "Trigger CONFIGURE_TOTP required action in Live IAM"})
-        if users_no_mfa:
-            score -= 15
-            findings.append({"severity": "warning", "control": "user-mfa-coverage", "detail": f"{len(users_no_mfa)}/{len(enabled)} enabled user(s) lack TOTP MFA", "remediation": "Enforce MFA enrollment across all human accounts"})
-        if unverified:
-            score -= 10
-            findings.append({"severity": "warning", "control": "email-verification", "detail": f"{len(unverified)} enabled user(s) have unverified emails", "remediation": "Trigger VERIFY_EMAIL action"})
-        if disabled_with_grp:
-            score -= 10
-            findings.append({"severity": "warning", "control": "dormant-group-members", "detail": f"{len(disabled_with_grp)} disabled user(s) still assigned to groups", "remediation": "Strip group memberships during offboarding"})
-        if pending_act:
-            score -= 5
-            findings.append({"severity": "info", "control": "pending-required-actions", "detail": f"{len(pending_act)} user(s) have pending onboarding/security actions", "remediation": "Follow up with users to complete login actions"})
-        if not oidc_st.get("discoveryReachable", True):
-            score -= 20
-            findings.append({"severity": "critical", "control": "oidc-discovery", "detail": "Keycloak OIDC discovery endpoint unreachable", "remediation": "Inspect Keycloak pod health and ingress"})
+        checks = (
+            (bool(admins_no_mfa), 30, {"severity": "critical", "control": "privileged-mfa", "detail": f"{len(admins_no_mfa)} privileged admin(s) without TOTP MFA: {', '.join(admins_no_mfa)}", "remediation": "Trigger CONFIGURE_TOTP required action in Live IAM"}),
+            (bool(users_no_mfa), 15, {"severity": "warning", "control": "user-mfa-coverage", "detail": f"{len(users_no_mfa)}/{len(enabled)} enabled user(s) lack TOTP MFA", "remediation": "Enforce MFA enrollment across all human accounts"}),
+            (bool(unverified), 10, {"severity": "warning", "control": "email-verification", "detail": f"{len(unverified)} enabled user(s) have unverified emails", "remediation": "Trigger VERIFY_EMAIL action"}),
+            (bool(disabled_with_grp), 10, {"severity": "warning", "control": "dormant-group-members", "detail": f"{len(disabled_with_grp)} disabled user(s) still assigned to groups", "remediation": "Strip group memberships during offboarding"}),
+            (bool(pending_act), 5, {"severity": "info", "control": "pending-required-actions", "detail": f"{len(pending_act)} user(s) have pending onboarding/security actions", "remediation": "Follow up with users to complete login actions"}),
+            (not oidc_st.get("discoveryReachable", True), 20, {"severity": "critical", "control": "oidc-discovery", "detail": "Keycloak OIDC discovery endpoint unreachable", "remediation": "Inspect Keycloak pod health and ingress"}),
+        )
+        findings = [finding for triggered, _, finding in checks if triggered]
+        score = 100 - sum(penalty for triggered, penalty, _ in checks if triggered)
         return {
             "score": max(0, score),
             "summary": {
@@ -342,10 +332,8 @@ def _int_iam_group_membership(ctx, self, method, parts, principal) -> bool:
 
 
 def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
-    if method == "GET":
-        pub_fn = _IAM_PUBLIC_GET_HANDLERS.get(parsed.path)
-        if pub_fn is not None:
-            return pub_fn(ctx, self, parsed)
+    if method == "GET" and parsed.path in _IAM_PUBLIC_GET_HANDLERS:
+        return _IAM_PUBLIC_GET_HANDLERS[parsed.path](ctx, self, parsed)
     if not (len(parts) >= 4 and parts[2] == "iam"):
         return False
     ctx.make_require_live_admin(principal)()
@@ -767,6 +755,16 @@ def _argocd_sync_outofsync(ctx, self, principal) -> bool:
     return self._send(200, out_res)
 
 
+def _argocd_exec_app_action(k8s_client, self, app_name: str, action: str, actor: str) -> tuple[dict, str, str, str]:
+    if action == "sync":
+        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+        res = k8s_client.sync_argocd_application(app_name, actor=actor, trigger_sync=_strict_bool(body, "sync", True))
+        return res, "live.argocd.sync", "triggered live Argo CD hard refresh/sync", f"Argo CD sync triggered for {app_name}"
+    body = self._read_json()
+    res = k8s_client.rollback_argocd_application(app_name, str(body.get("revision") or ""), actor=actor)
+    return res, "live.argocd.rollback", f"rolled back Argo CD app to {res['rolledBackTo']}", f"Argo CD rollback to {res['rolledBackTo']} triggered for {app_name}"
+
+
 def _int_argocd(ctx, self, method, parsed, parts, principal) -> bool:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
@@ -781,16 +779,7 @@ def _int_argocd(ctx, self, method, parsed, parts, principal) -> bool:
         if action in ("sync", "rollback") and method == "POST":
             ctx.make_require_live_admin(principal)()
             ctx.check_any_active_freeze("prod")
-            if action == "sync":
-                body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-                res = k8s_client.sync_argocd_application(app_name, actor=actor, trigger_sync=_strict_bool(body, "sync", True))
-                audit_action, reason = "live.argocd.sync", "triggered live Argo CD hard refresh/sync"
-                msg = f"Argo CD sync triggered for {app_name}"
-            else:
-                body = self._read_json()
-                res = k8s_client.rollback_argocd_application(app_name, str(body.get("revision") or ""), actor=actor)
-                audit_action, reason = "live.argocd.rollback", f"rolled back Argo CD app to {res['rolledBackTo']}"
-                msg = f"Argo CD rollback to {res['rolledBackTo']} triggered for {app_name}"
+            res, audit_action, reason, msg = _argocd_exec_app_action(k8s_client, self, app_name, action, actor)
             plane._record_audit(actor, role, audit_action, "cluster", "live", app_name, None, res, "allowed", reason, None)
             plane.conn.commit()
             _argocd_notify_deployment(ctx, actor, app_name, msg)

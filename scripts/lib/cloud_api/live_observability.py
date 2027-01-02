@@ -179,10 +179,7 @@ def _am_get_silences_forecast(ctx, self):
 def _parse_am_mute_intervals_cfg(raw_cfg: str) -> dict:
     intervals, inhibit_cnt, sec = [], 0, ""
     route_timers = {"group_wait": None, "group_interval": None, "repeat_interval": None}
-    for line in raw_cfg.splitlines():
-        sl = line.strip()
-        if not sl or sl.startswith("#"):
-            continue
+    for line, sl in ((ln, ln.strip()) for ln in raw_cfg.splitlines() if ln.strip() and not ln.strip().startswith("#")):
         if not line.startswith(" ") and sl.endswith(":"):
             sec = sl[:-1]
         elif sec in ("mute_time_intervals", "time_intervals") and sl.startswith("- name:"):
@@ -351,7 +348,7 @@ def _am_create_silence(ctx, self, principal) -> bool:
 def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bool:
     if method == "GET":
         handler = _ALERT_NOTIF_GET_HANDLERS.get(parsed.path)
-        return handler(ctx, self) if handler else False
+        return bool(handler and handler(ctx, self))
     plane, am_base = ctx.plane, ctx.am_base
     actor, role = principal["actor"], principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
@@ -529,9 +526,9 @@ def _prom_query_range(prom_base: str, expr: str, win: str) -> tuple[int, dict]:
         vals = [p[1] for p in pts]
         rows_out.append({
             "metric": item.get("metric") or {},
-            "current": vals[-1] if vals else None,
-            "min": min(vals) if vals else None,
-            "max": max(vals) if vals else None,
+            "current": (vals[-1:] or [None])[0],
+            "min": min(vals, default=None),
+            "max": max(vals, default=None),
             "avg": round(sum(vals) / len(vals), 4) if vals else None,
             "points": pts,
         })
@@ -656,14 +653,14 @@ def _score_capacity_dimension(did, label, unit, cur, p30, p90):
         cur, p30, p90 = _clamp_pct(cur), _clamp_pct(p30), _clamp_pct(p90)
         if cur is not None and p30 is not None and p30 > cur + 0.1 and cur < 85.0:
             days_to_85 = round((85.0 - cur) / ((p30 - cur) / 30.0), 1)
-        status = "critical" if (cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0) else (
-            "warning" if (p90 is not None and p90 >= 85.0) else "healthy"
-        )
+        status = ("healthy", "warning", "critical")[
+            2 if ((cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0)) else int(p90 is not None and p90 >= 85.0)
+        ]
     else:
         cur = opt_int(cur)
         p30 = int(round(max(0.0, p30))) if p30 is not None else None
         p90 = int(round(max(0.0, p90))) if p90 is not None else None
-        status = "warning" if (p90 is not None and p90 > 500000) else "healthy"
+        status = ("healthy", "warning")[bool(p90 is not None and p90 > 500000)]
     return {
         "id": did,
         "label": label,
@@ -790,13 +787,11 @@ def _prom_prometheus_targets(ctx, parsed):
         last_sc = str(t_item.get("lastScrape") or "")
         jrec = job_map.setdefault(job, {"job": job, "total": 0, "up": 0, "down": 0, "durSum": 0.0, "maxScrapeMs": 0.0})
         jrec["total"] += 1
-        if health == "up":
-            jrec["up"] += 1
-        else:
-            jrec["down"] += 1
+        is_up = int(health == "up")
+        jrec["up"] += is_up
+        jrec["down"] += 1 - is_up
         jrec["durSum"] += dur_ms
-        if dur_ms > jrec["maxScrapeMs"]:
-            jrec["maxScrapeMs"] = dur_ms
+        jrec["maxScrapeMs"] = max(jrec["maxScrapeMs"], dur_ms)
         targets_out.append({
             "job": job,
             "instance": inst,
@@ -829,9 +824,9 @@ def _prom_prometheus_targets(ctx, parsed):
             "targetsUp": up_cnt,
             "targetsDown": len(targets_out) - up_cnt,
             "jobsTotal": len(jobs_out),
-            "headSeries": int(head_series) if head_series is not None else None,
+            "headSeries": opt_int(head_series),
             "storageMiB": round(stor_bytes / (1024 * 1024), 1) if stor_bytes is not None else None,
-            "ruleEvalFailures1h": int(round(rule_fail)) if rule_fail is not None else 0,
+            "ruleEvalFailures1h": opt_int(rule_fail) or 0,
         },
         "jobs": jobs_out,
         "targets": targets_out[:250],
@@ -1648,8 +1643,7 @@ def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
     target = (qs_p.get("target", [""])[0] or "").strip()
     win_raw = (qs_p.get("window", ["24h"])[0] or "24h").strip()
     win_cfg = {"6h": (360, 300), "24h": (1440, 900), "7d": (10080, 3600)}
-    if win_raw not in win_cfg:
-        win_raw = "24h"
+    win_raw = (win_raw in win_cfg and win_raw) or "24h"
     mins_p, step_p = win_cfg[win_raw]
     try:
         if not target:

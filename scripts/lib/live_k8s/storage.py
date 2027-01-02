@@ -322,11 +322,11 @@ class StorageMixin:
                 "GET",
                 "/api/v1/namespaces/infra/pods?labelSelector=swirl-cloud.io%2Fdb-restore-job%3Dtrue",
             )
-            for p in pods.get("items") or []:
-                pm = p.get("metadata") or {}
-                jn = (pm.get("labels") or {}).get("job-name", "")
-                if jn:
-                    pods_by_job[jn] = pm.get("name", "")
+            pods_by_job = {
+                str((p.get("metadata") or {}).get("labels", {}).get("job-name") or ""): str((p.get("metadata") or {}).get("name") or "")
+                for p in (pods.get("items") or [])
+                if ((p.get("metadata") or {}).get("labels") or {}).get("job-name")
+            }
         except LiveK8sError:
             pass
         jobs: list[dict[str, Any]] = []
@@ -804,9 +804,8 @@ class StorageMixin:
             kstat = vstat.get("kubernetesStatus") or {}
             pvc_label = f"{kstat.get('namespace', '')}/{kstat.get('pvcName', '')}" if kstat.get("pvcName") else vname
             vol_groups, vol_jobs = self._extract_volume_recurring_labels(vmeta.get("labels") or {})
-            for j in jobs:
-                if j["name"] in vol_jobs or (set(j["groups"]) & vol_groups):
-                    j["matchedVolumes"] += 1
+            for j in (x for x in jobs if x["name"] in vol_jobs or (set(x["groups"]) & vol_groups)):
+                j["matchedVolumes"] += 1
             if (vol_jobs & backup_job_names) or (vol_groups & backup_groups):
                 covered_count += 1
             else:
@@ -830,7 +829,7 @@ class StorageMixin:
                 "totalVolumes": tot_vols,
                 "backupCoveredVolumes": covered_count,
                 "uncoveredVolumes": len(uncovered),
-                "coveragePct": round(100.0 * covered_count / tot_vols, 1) if tot_vols else 100.0,
+                "coveragePct": _pct(covered_count, tot_vols),
             },
             "jobs": jobs,
             "uncoveredVolumes": uncovered[:40],
@@ -912,11 +911,9 @@ class StorageMixin:
             tot_prov_gib += prov_g
             tot_act_gib += act_g
             rob = str(st.get("robustness") or "unknown")
-            if rob in ("degraded", "faulted"):
-                deg_cnt += 1
+            deg_cnt += int(rob in ("degraded", "faulted"))
             enc = bool(spec.get("encrypted"))
-            if enc:
-                enc_cnt += 1
+            enc_cnt += int(enc)
             rows.append({
                 "volume": str(meta.get("name") or ""),
                 "pvc": pvc,
@@ -927,10 +924,10 @@ class StorageMixin:
                 "encrypted": enc,
                 "provisionedGiB": prov_g,
                 "actualGiB": act_g,
-                "utilizationPct": round(100.0 * act_g / prov_g, 1) if prov_g > 0 else 0.0,
+                "utilizationPct": _pct(act_g, prov_g, 0.0),
             })
         rows.sort(key=lambda x: (-x["actualGiB"], x["pvc"]))
-        thin_pct = round(100.0 * tot_act_gib / tot_prov_gib, 1) if tot_prov_gib > 0 else 0.0
+        thin_pct = _pct(tot_act_gib, tot_prov_gib, 0.0)
         return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
@@ -1016,10 +1013,8 @@ class StorageMixin:
                 med = str(ed.get("medium") or "Disk")
                 slim = str(ed.get("sizeLimit") or "")
                 is_unb = not bool(slim)
-                if is_unb:
-                    unbounded += 1
-                if med == "Memory":
-                    mem_backed += 1
+                unbounded += int(is_unb)
+                mem_backed += int(med == "Memory")
                 rows.append({
                     "namespace": ns,
                     "pod": pname,
@@ -1036,7 +1031,7 @@ class StorageMixin:
                 "unboundedCount": unbounded,
                 "boundedCount": tot - unbounded,
                 "memoryTmpfsCount": mem_backed,
-                "boundedPct": round(100.0 * (tot - unbounded) / tot, 1) if tot else 100.0,
+                "boundedPct": _pct(tot - unbounded, tot),
             },
             "volumes": rows[:100],
         })
@@ -1958,6 +1953,14 @@ class StorageMixin:
             "pvcs": rows[:50],
         })
 
+    @staticmethod
+    def _classify_backup_sla(last_at: str, now_dt: dt.datetime) -> tuple[float, str]:
+        ts = _parse_iso_dt(last_at)
+        if ts is None:
+            return -1.0, "no-backup"
+        age_h = round(max(0.0, (now_dt - ts).total_seconds() / 3600.0), 1)
+        return age_h, ("stale", "fresh")[age_h <= 26.0]
+
     def audit_longhorn_backup_freshness_sla(self) -> dict[str, Any]:
         """Measure hours since lastBackupAt across Longhorn BackupVolumes vs 26h/48h RPO SLA."""
         raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", summary={}, backupVolumes=[])
@@ -1965,28 +1968,17 @@ class StorageMixin:
             return _err
         now_dt = dt.datetime.now(dt.timezone.utc)
         rows: list[dict[str, Any]] = []
-        fresh_26 = stale_26 = never_bk = 0
+        counts = {"fresh": 0, "stale": 0, "no-backup": 0}
         for bv in (raw.get("items") or []):
-            m = bv.get("metadata") or {}
-            st = bv.get("status") or {}
+            m, st = bv.get("metadata") or {}, bv.get("status") or {}
             last_at = str(st.get("lastBackupAt") or "").strip()
-            ts = _parse_iso_dt(last_at)
-            age_h = round(max(0.0, (now_dt - ts).total_seconds() / 3600.0), 1) if ts is not None else None
-            if age_h is None:
-                never_bk += 1
-                sla = "no-backup"
-            elif age_h <= 26.0:
-                fresh_26 += 1
-                sla = "fresh"
-            else:
-                stale_26 += 1
-                sla = "stale"
-            sz_gib = round(float(st.get("dataStored") or 0) / (1024.0 ** 3), 2)
+            age_h, sla = self._classify_backup_sla(last_at, now_dt)
+            counts[sla] += 1
             rows.append({
                 "backupVolume": str(m.get("name") or ""),
                 "lastBackupAt": last_at or "—",
-                "ageHours": age_h if age_h is not None else -1.0,
-                "storedGiB": sz_gib,
+                "ageHours": age_h,
+                "storedGiB": round(float(st.get("dataStored") or 0) / (1024.0 ** 3), 2),
                 "slaStatus": sla,
             })
         rows.sort(key=lambda x: (x["slaStatus"] == "fresh", -(x["ageHours"] if x["ageHours"] >= 0 else 99999), x["backupVolume"]))
@@ -1994,10 +1986,10 @@ class StorageMixin:
         return _ok_resp({
             "summary": {
                 "backupVolumesTotal": tot,
-                "freshWithin26hCount": fresh_26,
-                "staleOver26hCount": stale_26,
-                "noBackupCount": never_bk,
-                "slaCompliancePct": _pct(fresh_26, tot),
+                "freshWithin26hCount": counts["fresh"],
+                "staleOver26hCount": counts["stale"],
+                "noBackupCount": counts["no-backup"],
+                "slaCompliancePct": _pct(counts["fresh"], tot),
             },
             "backupVolumes": rows[:40],
         })
@@ -2016,15 +2008,14 @@ class StorageMixin:
             b["pvcs"] += 1
             b["claimedGiB"] = round(b["claimedGiB"] + g, 2)
         tot_st_pods = 0
-        for ns, p in _iter_running_pods(pods):
-            if any(v.get("persistentVolumeClaim") for v in ((p.get("spec") or {}).get("volumes") or [])):
-                tot_st_pods += 1
-                b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "claimedGiB": 0.0, "statefulPods": 0})
-                b["statefulPods"] += 1
-        rows = []
-        for v in sorted(ns_map.values(), key=lambda x: (-x["claimedGiB"], x["namespace"])):
-            avg_g = round(v["claimedGiB"] / v["statefulPods"], 1) if v["statefulPods"] else 0.0
-            rows.append({**v, "avgGiBPerStatefulPod": avg_g})
+        for ns in (n for n, p in _iter_running_pods(pods) if any(v.get("persistentVolumeClaim") for v in ((p.get("spec") or {}).get("volumes") or []))):
+            tot_st_pods += 1
+            b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "claimedGiB": 0.0, "statefulPods": 0})
+            b["statefulPods"] += 1
+        rows = [
+            {**v, "avgGiBPerStatefulPod": round(v["claimedGiB"] / v["statefulPods"], 1) if v["statefulPods"] else 0.0}
+            for v in sorted(ns_map.values(), key=lambda x: (-x["claimedGiB"], x["namespace"]))
+        ]
         tot_g = round(sum(x["claimedGiB"] for x in rows), 2)
         return _ok_resp({
             "summary": {
@@ -2049,16 +2040,16 @@ class StorageMixin:
             st = v.get("status") or {}
             want = str(sp.get("image") or "")
             cur = str(st.get("currentImage") or want)
+            cur_tag = cur.rsplit(":", 1)[-1]
             if cur:
-                imgs.add(cur.split(":")[-1] if ":" in cur else cur)
+                imgs.add(cur_tag)
             is_drift = bool(want and cur and want != cur)
-            if is_drift:
-                drifted += 1
+            drifted += int(is_drift)
             rows.append({
                 "namespace": str(((st.get("kubernetesStatus") or {}).get("namespace")) or "—"),
                 "pvc": str(((st.get("kubernetesStatus") or {}).get("pvcName")) or str((v.get("metadata") or {}).get("name") or "")),
-                "desiredTag": want.split(":")[-1] if ":" in want else (want or "—"),
-                "currentTag": cur.split(":")[-1] if ":" in cur else (cur or "—"),
+                "desiredTag": want.rsplit(":", 1)[-1] or "—",
+                "currentTag": cur_tag or "—",
                 "drifted": is_drift,
             })
         rows.sort(key=lambda x: (not x["drifted"], x["namespace"], x["pvc"]))
