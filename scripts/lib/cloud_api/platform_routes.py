@@ -28,9 +28,33 @@ import ssh_ca_broker
 from cloud_api.common import RouteContext, _strict_bool, _strict_float, _strict_int
 
 
+def _plat_me_ssh_ca_validate(handler, principal: dict) -> bool:
+    actor, role = principal["actor"], principal["role"]
+    body = handler._read_json()
+    # Always derive group eligibility strictly from the authenticated principal, never caller body.
+    groups = (
+        ["platform-admins"]
+        if (not principal.get("org_id") and role in ("admin", "owner", "operator"))
+        else ["developers"]
+    )
+    validated = ssh_ca_broker.validate_certificate_request(
+        username=actor,
+        groups=groups,
+        principals=body.get("principals") or ["ubuntu"],
+        ttl_seconds=_strict_int(body, "ttl_seconds", 28800),
+        allow_root_principal=_strict_bool(body, "allow_root_principal", False),
+    )
+    cli = (
+        f"vault write -field=signed_key ssh-client-signer/sign/platform-admin "
+        f"public_key=@~/.ssh/id_ed25519.pub valid_principals={','.join(validated['principals'])} "
+        f"ttl={validated['ttl_seconds']}s > ~/.ssh/id_ed25519-cert.pub"
+    )
+    return bool(handler._send(200, {"request": validated, "vault_cli": cli}))
+
+
 def _plat_me(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     plane = ctx.plane
-    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    actor, allowed_actions = principal["actor"], principal.get("allowed_actions")
     if parsed.path == "/v1/me/ssh-keys":
         if method == "GET":
             return bool(handler._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)}))
@@ -45,26 +69,7 @@ def _plat_me(ctx: RouteContext, handler, method: str, parsed, parts: list[str], 
             raise cp.AuthorizationError("Read-only API key cannot delete SSH keys")
         return bool(handler._send(200, console_governance.delete_user_ssh_key(plane, actor=actor, key_id=parts[3])))
     if parsed.path == "/v1/me/ssh-ca/validate" and method == "POST":
-        body = handler._read_json()
-        # Always derive group eligibility strictly from the authenticated principal, never caller body.
-        groups = (
-            ["platform-admins"]
-            if (not principal.get("org_id") and role in ("admin", "owner", "operator"))
-            else ["developers"]
-        )
-        validated = ssh_ca_broker.validate_certificate_request(
-            username=actor,
-            groups=groups,
-            principals=body.get("principals") or ["ubuntu"],
-            ttl_seconds=_strict_int(body, "ttl_seconds", 28800),
-            allow_root_principal=_strict_bool(body, "allow_root_principal", False),
-        )
-        cli = (
-            f"vault write -field=signed_key ssh-client-signer/sign/platform-admin "
-            f"public_key=@~/.ssh/id_ed25519.pub valid_principals={','.join(validated['principals'])} "
-            f"ttl={validated['ttl_seconds']}s > ~/.ssh/id_ed25519-cert.pub"
-        )
-        return bool(handler._send(200, {"request": validated, "vault_cli": cli}))
+        return _plat_me_ssh_ca_validate(handler, principal)
     return False
 
 
@@ -104,24 +109,29 @@ def _plat_partner(ctx: RouteContext, handler, method: str, parsed, parts: list[s
     return False
 
 
+def _plat_fleet_enroll(plane, handler, principal: dict) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if principal.get("org_id") or role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only platform admins/operators may enroll fleet clusters")
+    if allowed_actions is not None and "host.enroll" not in allowed_actions:
+        raise cp.AuthorizationError("API key allowed_actions does not permit fleet cluster enrollment")
+    body = handler._read_json()
+    enrolled = cloud_fleet.enroll_installation(
+        plane,
+        installation_id=str(body.get("installation_id") or "").strip(),
+        partner_id=str(body.get("partner_id") or "").strip(),
+        actor=actor,
+    )
+    plane._record_audit(actor, role, "fleet.cluster.enroll", "cluster", "live", enrolled["installation_id"], None, {"partner_id": enrolled["partner_id"]}, "allowed", "enrolled fleet installation with HMAC heartbeat key", None)
+    plane.conn.commit()
+    return bool(handler._send(201, enrolled))
+
+
 def _plat_fleet(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
     if parsed.path == "/v1/fleet/enroll" and method == "POST":
-        if principal.get("org_id") or role not in ("admin", "owner", "operator"):
-            raise cp.AuthorizationError("Only platform admins/operators may enroll fleet clusters")
-        if allowed_actions is not None and "host.enroll" not in allowed_actions:
-            raise cp.AuthorizationError("API key allowed_actions does not permit fleet cluster enrollment")
-        body = handler._read_json()
-        enrolled = cloud_fleet.enroll_installation(
-            plane,
-            installation_id=str(body.get("installation_id") or "").strip(),
-            partner_id=str(body.get("partner_id") or "").strip(),
-            actor=actor,
-        )
-        plane._record_audit(actor, role, "fleet.cluster.enroll", "cluster", "live", enrolled["installation_id"], None, {"partner_id": enrolled["partner_id"]}, "allowed", "enrolled fleet installation with HMAC heartbeat key", None)
-        plane.conn.commit()
-        return bool(handler._send(201, enrolled))
+        return _plat_fleet_enroll(plane, handler, principal)
     if len(parts) == 3:
         if principal.get("org_id"):
             raise cp.AuthorizationError("Project-scoped API keys cannot access partner fleet telemetry")
@@ -319,6 +329,54 @@ def _plat_observability(ctx: RouteContext, handler, method: str, parsed, parts: 
     return False
 
 
+def _plat_ai_simulate(ctx: RouteContext, handler, actor: str) -> bool:
+    plane = ctx.plane
+    body = handler._read_json()
+    cat_doc = ctx.load_bundle_json("ai-models.json", "config/ai-models.yaml")
+    rc_rates = cloud_rate_card.metering_rates(plane.conn)
+    models = [
+        ai_gateway_policy.register_model(
+            model_id=m["id"],
+            provider=m.get("publisher", "Swirl Local"),
+            hosting="local",
+            region="eu-west-1",
+            licence=m.get("licence", "Apache-2.0"),
+            gpai_code_signatory=bool((m.get("aiAct") or {}).get("gpaiTransparencyReady")),
+            eur_per_1m_input_tokens=rc_rates["aiInputPer1MTokens"],
+            eur_per_1m_output_tokens=rc_rates["aiOutputPer1MTokens"],
+        )
+        for m in (cat_doc.get("models") or [])
+    ]
+    models.append(ai_gateway_policy.register_model(
+        model_id="external-non-eu-llm",
+        provider="Non-EU Vendor",
+        hosting="non-eu-external",
+        region="us-east-1",
+        licence="Proprietary",
+        eur_per_1m_input_tokens=2.50,
+        eur_per_1m_output_tokens=10.00,
+    ))
+    gw = ai_gateway_policy.SovereignAiGateway(models)
+    try:
+        res = gw.authorize_and_meter(
+            project=body.get("project") or "core",
+            actor=actor,
+            model_id=body["model_id"],
+            data_class=body.get("data_class", "internal"),
+            use_case=body.get("use_case", "code-assistant"),
+            prompt_tokens=_strict_int(body, "prompt_tokens", 1200),
+            completion_tokens=_strict_int(body, "completion_tokens", 400),
+            monthly_budget_eur=_strict_float(body, "monthly_budget_eur", 50.0),
+            oversight_owner=body.get("oversight_owner") or None,
+            risk_assessment_ref=body.get("risk_assessment_ref") or None,
+            allow_non_eu_public=_strict_bool(body, "allow_non_eu_public", False),
+        )
+    except ai_gateway_policy.AiGatewayPolicyError as exc:
+        raise cp.AuthorizationError(str(exc)) from exc
+    res["currency"] = cloud_rate_card.currency(plane.conn)
+    return bool(handler._send(200, res))
+
+
 def _plat_ai(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     plane, actor = ctx.plane, principal["actor"]
     if parsed.path == "/v1/ai/openai/models" and method == "GET":
@@ -347,50 +405,7 @@ def _plat_ai(ctx: RouteContext, handler, method: str, parsed, parts: list[str], 
             plane.conn, org_id=principal.get("org_id"), project_id=principal.get("project_id"),
         )))
     if parsed.path == "/v1/ai/gateway/simulate" and method == "POST":
-        body = handler._read_json()
-        cat_doc = ctx.load_bundle_json("ai-models.json", "config/ai-models.yaml")
-        rc_rates = cloud_rate_card.metering_rates(plane.conn)
-        models = [
-            ai_gateway_policy.register_model(
-                model_id=m["id"],
-                provider=m.get("publisher", "Swirl Local"),
-                hosting="local",
-                region="eu-west-1",
-                licence=m.get("licence", "Apache-2.0"),
-                gpai_code_signatory=bool((m.get("aiAct") or {}).get("gpaiTransparencyReady")),
-                eur_per_1m_input_tokens=rc_rates["aiInputPer1MTokens"],
-                eur_per_1m_output_tokens=rc_rates["aiOutputPer1MTokens"],
-            )
-            for m in (cat_doc.get("models") or [])
-        ]
-        models.append(ai_gateway_policy.register_model(
-            model_id="external-non-eu-llm",
-            provider="Non-EU Vendor",
-            hosting="non-eu-external",
-            region="us-east-1",
-            licence="Proprietary",
-            eur_per_1m_input_tokens=2.50,
-            eur_per_1m_output_tokens=10.00,
-        ))
-        gw = ai_gateway_policy.SovereignAiGateway(models)
-        try:
-            res = gw.authorize_and_meter(
-                project=body.get("project") or "core",
-                actor=actor,
-                model_id=body["model_id"],
-                data_class=body.get("data_class", "internal"),
-                use_case=body.get("use_case", "code-assistant"),
-                prompt_tokens=_strict_int(body, "prompt_tokens", 1200),
-                completion_tokens=_strict_int(body, "completion_tokens", 400),
-                monthly_budget_eur=_strict_float(body, "monthly_budget_eur", 50.0),
-                oversight_owner=body.get("oversight_owner") or None,
-                risk_assessment_ref=body.get("risk_assessment_ref") or None,
-                allow_non_eu_public=_strict_bool(body, "allow_non_eu_public", False),
-            )
-        except ai_gateway_policy.AiGatewayPolicyError as exc:
-            raise cp.AuthorizationError(str(exc)) from exc
-        res["currency"] = cloud_rate_card.currency(plane.conn)
-        return bool(handler._send(200, res))
+        return _plat_ai_simulate(ctx, handler, actor)
     return False
 
 
@@ -487,6 +502,16 @@ def _apply_vmware_migration_live(plane, handler, actor, role, allowed_actions, o
     return None
 
 
+def _parse_vmware_vms_input(body: dict, import_vmware) -> list[dict]:
+    raw_vms = body.get("vms")
+    if raw_vms is None:
+        csv_text = str(body.get("csv_text") or "").strip()
+        if not csv_text:
+            raise ValueError("Provide either 'csv_text' or 'vms' list")
+        raw_vms = [r for r in csv.DictReader(io.StringIO(csv_text)) if any((v or "").strip() for v in r.values())]
+    return [import_vmware._normalize_vm(v) for v in raw_vms]
+
+
 def _plat_migrations(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -495,13 +520,7 @@ def _plat_migrations(ctx: RouteContext, handler, method: str, parsed, parts: lis
     if ctx.import_vmware is None:
         raise cp.NotFoundError("import-vmware module unavailable")
     body = handler._read_json()
-    raw_vms = body.get("vms")
-    if raw_vms is None:
-        csv_text = str(body.get("csv_text") or "").strip()
-        if not csv_text:
-            raise ValueError("Provide either 'csv_text' or 'vms' list")
-        raw_vms = [r for r in csv.DictReader(io.StringIO(csv_text)) if any((v or "").strip() for v in r.values())]
-    norm_vms = [ctx.import_vmware._normalize_vm(v) for v in raw_vms]
+    norm_vms = _parse_vmware_vms_input(body, ctx.import_vmware)
     org_id = str(body.get("org_id") or principal.get("org_id") or "migration")
     project_id = str(body.get("project_id") or principal.get("project_id") or "prod")
     if principal.get("org_id") and (

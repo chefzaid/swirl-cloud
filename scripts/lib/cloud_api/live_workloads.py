@@ -251,6 +251,25 @@ def _query_pod_metric_points(prom_base: str, expr: str, start_ts: int, now_ts: i
     return pts
 
 
+def _build_pod_metric_series(prom_base: str, p_ns: str, p_name: str, start_ts: int, now_ts: int, step_s: int) -> list[dict]:
+    pod_specs = (
+        ("cpu", "CPU Usage", "m", "#6a33a6", f'sum(rate(container_cpu_usage_seconds_total{{namespace="{p_ns}",pod="{p_name}",container!=""}}[5m])) * 1000'),
+        ("memory", "Memory Working Set", "MiB", "#e8650f", f'sum(container_memory_working_set_bytes{{namespace="{p_ns}",pod="{p_name}",container!=""}}) / 1048576'),
+        ("network", "Network I/O", "KiB/s", "#16a34a", f'sum(rate(container_network_receive_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m]) + rate(container_network_transmit_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m])) / 1024'),
+    )
+    pod_series = []
+    for key, label, unit, color, expr in pod_specs:
+        pts = _query_pod_metric_points(prom_base, expr, start_ts, now_ts, step_s)
+        vals = [p[1] for p in pts]
+        pod_series.append({
+            "key": key, "label": label, "unit": unit, "color": color,
+            "current": vals[-1] if vals else None, "min": min(vals) if vals else None,
+            "max": max(vals) if vals else None, "avg": round(sum(vals) / len(vals), 2) if vals else None,
+            "points": pts,
+        })
+    return pod_series
+
+
 def _wl_pod_metrics(prom_base, parsed, raw_ns: str, raw_pod: str) -> dict:
     p_ns = live_k8s_ops._valid_name(raw_ns, "namespace")
     p_name = live_k8s_ops._valid_name(raw_pod, "pod")
@@ -264,22 +283,7 @@ def _wl_pod_metrics(prom_base, parsed, raw_ns: str, raw_pod: str) -> dict:
         win = "1h"
     span_s, step_s = win_cfg[win]
     now_ts = int(time.time())
-    start_ts = now_ts - span_s
-    pod_specs = [
-        ("cpu", "CPU Usage", "m", "#6a33a6", f'sum(rate(container_cpu_usage_seconds_total{{namespace="{p_ns}",pod="{p_name}",container!=""}}[5m])) * 1000'),
-        ("memory", "Memory Working Set", "MiB", "#e8650f", f'sum(container_memory_working_set_bytes{{namespace="{p_ns}",pod="{p_name}",container!=""}}) / 1048576'),
-        ("network", "Network I/O", "KiB/s", "#16a34a", f'sum(rate(container_network_receive_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m]) + rate(container_network_transmit_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m])) / 1024'),
-    ]
-    pod_series = []
-    for key, label, unit, color, expr in pod_specs:
-        pts = _query_pod_metric_points(prom_base, expr, start_ts, now_ts, step_s)
-        vals = [p[1] for p in pts]
-        pod_series.append({
-            "key": key, "label": label, "unit": unit, "color": color,
-            "current": vals[-1] if vals else None, "min": min(vals) if vals else None,
-            "max": max(vals) if vals else None, "avg": round(sum(vals) / len(vals), 2) if vals else None,
-            "points": pts,
-        })
+    pod_series = _build_pod_metric_series(prom_base, p_ns, p_name, now_ts - span_s, now_ts, step_s)
     return {"available": True, "namespace": p_ns, "pod": p_name, "window": win, "stepSeconds": step_s, "series": pod_series}
 
 
@@ -619,8 +623,8 @@ def _enrich_longhorn_pvc_stats(q, lh_vols: dict[str, dict]) -> None:
             v["daysUntilFull"] = pvc_days_map[k_pvc]
 
 
-def _prom_ds_longhorn(q):
-    lh_vols = {}
+def _collect_longhorn_base_volumes(q) -> dict[str, dict]:
+    lh_vols: dict[str, dict] = {}
     for r in (q("longhorn_volume_capacity_bytes") or []):
         m = r.get("metric") or {}
         vname = str(m.get("volume") or "")
@@ -636,6 +640,11 @@ def _prom_ds_longhorn(q):
             act = round(prom_val(r) / (1024 ** 3), 2)
             cap = lh_vols[vname]["capacityGiB"]
             lh_vols[vname]["actualGiB"], lh_vols[vname]["usedPct"] = act, round((act / cap) * 100.0, 1) if cap > 0 else 0.0
+    return lh_vols
+
+
+def _prom_ds_longhorn(q):
+    lh_vols = _collect_longhorn_base_volumes(q)
     for r in (q("longhorn_volume_robustness == 1") or []):
         m = r.get("metric") or {}
         vname = str(m.get("volume") or "")
@@ -927,6 +936,29 @@ def _wl_backups_dr_gets(ctx, self, parsed) -> bool:
     return False
 
 
+def _wl_backups_db_mutations(ctx, self, method, parsed, parts, principal) -> bool:
+    k8s_client, actor = ctx.k8s_client, principal["actor"]
+    if parsed.path == "/v1/live/backups/database-restore" and method == "POST":
+        ctx.make_require_live_admin(principal)()
+        ctx.check_any_active_freeze("prod")
+        body = self._read_json()
+        try:
+            res = k8s_client.create_database_restore_job(str(body.get("engine") or "postgresql"), str(body.get("database") or ""), mode=str(body.get("mode") or "verify"), actor=actor)
+        except live_k8s_ops.LiveK8sError as exc:
+            return self._send(exc.status_code, {"error": str(exc)})
+        _audit_backup_action(ctx, principal, "live.backup.db_restore_job", f"{res['engine']}/{res['database']}", res, f"launched sandboxed {res['engine']} {res['mode']} restore job {res['name']}")
+        return self._send(201, res)
+    if len(parts) == 5 and parts[2] == "backups" and parts[3] == "database-jobs" and method == "DELETE":
+        ctx.make_require_live_admin(principal)()
+        try:
+            res = k8s_client.delete_database_restore_job(parts[4])
+        except live_k8s_ops.LiveK8sError as exc:
+            return self._send(exc.status_code, {"error": str(exc)})
+        _audit_backup_action(ctx, principal, "live.backup.db_restore_job_delete", res["name"], res, "deleted database restore job")
+        return self._send(200, res)
+    return False
+
+
 def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
     if method == "GET":
         return _wl_backups_dr_gets(ctx, self, parsed)
@@ -953,25 +985,7 @@ def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
         res = k8s_client.delete_sandbox_pvc(parts[4], parts[5])
         _audit_backup_action(ctx, principal, "live.backup.sandbox_delete", f"{res['namespace']}/{res['pvc']}", res, "deleted restore sandbox PVC")
         return self._send(200, res)
-    if parsed.path == "/v1/live/backups/database-restore" and method == "POST":
-        _require_live_admin()
-        ctx.check_any_active_freeze("prod")
-        body = self._read_json()
-        try:
-            res = k8s_client.create_database_restore_job(str(body.get("engine") or "postgresql"), str(body.get("database") or ""), mode=str(body.get("mode") or "verify"), actor=actor)
-        except live_k8s_ops.LiveK8sError as exc:
-            return self._send(exc.status_code, {"error": str(exc)})
-        _audit_backup_action(ctx, principal, "live.backup.db_restore_job", f"{res['engine']}/{res['database']}", res, f"launched sandboxed {res['engine']} {res['mode']} restore job {res['name']}")
-        return self._send(201, res)
-    if len(parts) == 5 and parts[2] == "backups" and parts[3] == "database-jobs" and method == "DELETE":
-        _require_live_admin()
-        try:
-            res = k8s_client.delete_database_restore_job(parts[4])
-        except live_k8s_ops.LiveK8sError as exc:
-            return self._send(exc.status_code, {"error": str(exc)})
-        _audit_backup_action(ctx, principal, "live.backup.db_restore_job_delete", res["name"], res, "deleted database restore job")
-        return self._send(200, res)
-    return False
+    return _wl_backups_db_mutations(ctx, self, method, parsed, parts, principal)
 
 
 def _net_services_audit(ctx, self, parsed):
@@ -1167,16 +1181,7 @@ def _collect_route_probe_info(ctx, host: str) -> dict:
     return probe_info
 
 
-def _net_routing_trace(ctx, self, parsed):
-    k8s_client = ctx.k8s_client
-    q = parse_qs(parsed.query)
-    ns = (q.get("namespace") or [""])[0].strip()
-    host = (q.get("host") or [""])[0].strip()
-    svc_name = (q.get("service") or [""])[0].strip()
-    if not ns or ns not in live_k8s_ops.READABLE_NAMESPACES:
-        return self._send(403, {"error": f"Route trace denied for namespace {ns!r}"})
-    if not host and not svc_name:
-        return self._send(400, {"error": "Provide host and/or service query parameter"})
+def _match_trace_ingresses(k8s_client, ns: str, host: str, svc_name: str) -> tuple[list[dict], str, str]:
     matched_ing = []
     for ing in (k8s_client.list_ingresses_and_certs().get("ingresses") or []):
         if ing.get("namespace") != ns:
@@ -1192,6 +1197,20 @@ def _net_routing_trace(ctx, self, parsed):
                     svc_name = str(r["service"])
                 if not host and r.get("host"):
                     host = str(r["host"])
+    return matched_ing, host, svc_name
+
+
+def _net_routing_trace(ctx, self, parsed):
+    k8s_client = ctx.k8s_client
+    q = parse_qs(parsed.query)
+    ns = (q.get("namespace") or [""])[0].strip()
+    host = (q.get("host") or [""])[0].strip()
+    svc_name = (q.get("service") or [""])[0].strip()
+    if not ns or ns not in live_k8s_ops.READABLE_NAMESPACES:
+        return self._send(403, {"error": f"Route trace denied for namespace {ns!r}"})
+    if not host and not svc_name:
+        return self._send(400, {"error": "Provide host and/or service query parameter"})
+    matched_ing, host, svc_name = _match_trace_ingresses(k8s_client, ns, host, svc_name)
     svc_obj = next((s for s in (k8s_client.list_services(namespace=ns).get("services") or []) if s.get("name") == svc_name), None)
     base_pref = svc_name.rstrip("-")
     backing_pods = [p for p in (k8s_client.list_workloads(namespace=ns).get("pods") or []) if base_pref and (p["name"].startswith(f"{base_pref}-") or base_pref in p["name"])][:10]
@@ -2041,23 +2060,32 @@ def _prom_routing_errors(ctx, parsed):
     }
 
 
+def _build_pvc_forecast_row(ns: str, pvc: str, c_g: float, u_g: float, g_d: float) -> dict:
+    if g_d != g_d:
+        g_d = 0.0
+    pct = round((u_g / c_g) * 100.0, 1)
+    target_85 = c_g * 0.85
+    if g_d > 0.005 and u_g < target_85:
+        days_85 = round(max(0.0, (target_85 - u_g) / g_d), 1)
+    else:
+        days_85 = 0.0 if u_g >= target_85 else None
+    if pct >= 85.0 or (days_85 is not None and days_85 <= 14.0):
+        st_f = "critical"
+    elif pct >= 70.0 or (days_85 is not None and days_85 <= 45.0):
+        st_f = "watch"
+    else:
+        st_f = "healthy"
+    return {"namespace": ns, "pvc": pvc, "usedGiB": round(u_g, 2), "capacityGiB": round(c_g, 2), "usedPct": pct, "growthGiBPerDay": round(g_d, 4), "daysTo85Pct": days_85, "status": st_f}
+
+
 def _prom_storage_forecast(ctx, parsed):
     used_b = ctx.prom_label_map("kubelet_volume_stats_used_bytes", ('namespace', 'persistentvolumeclaim'), div=1024.0**3)
     cap_b = ctx.prom_label_map("kubelet_volume_stats_capacity_bytes", ('namespace', 'persistentvolumeclaim'), div=1024.0**3)
     slope_d = ctx.prom_label_map("deriv(kubelet_volume_stats_used_bytes[7d])", ('namespace', 'persistentvolumeclaim'), scale=86400.0, div=1024.0**3)
-    rows_f = []
-    for k, c_g in cap_b.items():
-        if not k[1] or c_g <= 0:
-            continue
-        u_g = used_b.get(k, 0.0)
-        g_d = slope_d.get(k, 0.0)
-        if g_d != g_d:
-            g_d = 0.0
-        pct = round((u_g / c_g) * 100.0, 1)
-        target_85 = c_g * 0.85
-        days_85 = round(max(0.0, (target_85 - u_g) / g_d), 1) if (g_d > 0.005 and u_g < target_85) else (0.0 if u_g >= target_85 else None)
-        st_f = "critical" if (pct >= 85.0 or (days_85 is not None and days_85 <= 14.0)) else ("watch" if (pct >= 70.0 or (days_85 is not None and days_85 <= 45.0)) else "healthy")
-        rows_f.append({"namespace": k[0], "pvc": k[1], "usedGiB": round(u_g, 2), "capacityGiB": round(c_g, 2), "usedPct": pct, "growthGiBPerDay": round(g_d, 4), "daysTo85Pct": days_85, "status": st_f})
+    rows_f = [
+        _build_pvc_forecast_row(k[0], k[1], c_g, used_b.get(k, 0.0), slope_d.get(k, 0.0))
+        for k, c_g in cap_b.items() if k[1] and c_g > 0
+    ]
     rows_f.sort(key=lambda x: (x["daysTo85Pct"] if x["daysTo85Pct"] is not None else 99999.0, -x["usedPct"]))
     return {
         "summary": {
@@ -2400,32 +2428,32 @@ def _parse_traefik_service_name(raw_svc):
 _TRAEFIK_CODE_BUCKETS = {"2": "count2xx", "3": "count3xx", "4": "count4xx", "5": "count5xx"}
 
 
+def _get_or_init_traefik_svc(svc_map: dict, raw_svc: str) -> dict:
+    r = svc_map.get(raw_svc)
+    if r is None:
+        ns_s, nm_s, pt_s = _parse_traefik_service_name(raw_svc)
+        r = {
+            "traefikService": raw_svc, "namespace": ns_s, "serviceName": nm_s, "port": pt_s,
+            "rps5m": 0.0, "requestsWindow": 0, "count2xx": 0, "count3xx": 0, "count4xx": 0,
+            "count5xx": 0, "error5xxPct": 0.0, "p95LatencyMs": None,
+        }
+        svc_map[raw_svc] = r
+    return r
+
+
 def _accumulate_traefik_traffic(ctx, win):
     svc_map = {}
-
-    def _rec(raw_svc):
-        r = svc_map.get(raw_svc)
-        if r is None:
-            ns_s, nm_s, pt_s = _parse_traefik_service_name(raw_svc)
-            r = {
-                "traefikService": raw_svc, "namespace": ns_s, "serviceName": nm_s, "port": pt_s,
-                "rps5m": 0.0, "requestsWindow": 0, "count2xx": 0, "count3xx": 0, "count4xx": 0,
-                "count5xx": 0, "error5xxPct": 0.0, "p95LatencyMs": None,
-            }
-            svc_map[raw_svc] = r
-        return r
-
     for row in (ctx.query_prom_instant("sum by (service) (rate(traefik_service_requests_total[5m]))") or []):
         s = str((row.get("metric") or {}).get("service") or "")
         if s:
-            _rec(s)["rps5m"] = round(prom_val(row), 3)
+            _get_or_init_traefik_svc(svc_map, s)["rps5m"] = round(prom_val(row), 3)
     for row in (ctx.query_prom_instant(f"sum by (service, code) (increase(traefik_service_requests_total[{win}]))") or []):
         m = row.get("metric") or {}
         s, code_s = str(m.get("service") or ""), str(m.get("code") or "")
         cnt = int(round(prom_val(row)))
         if not s or cnt <= 0:
             continue
-        rec = _rec(s)
+        rec = _get_or_init_traefik_svc(svc_map, s)
         rec["requestsWindow"] += cnt
         bucket = _TRAEFIK_CODE_BUCKETS.get(code_s[:1])
         if bucket:
@@ -2433,7 +2461,7 @@ def _accumulate_traefik_traffic(ctx, win):
     for row in (ctx.query_prom_instant("histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000") or []):
         s = str((row.get("metric") or {}).get("service") or "")
         if s:
-            _rec(s)["p95LatencyMs"] = round(prom_val(row), 1)
+            _get_or_init_traefik_svc(svc_map, s)["p95LatencyMs"] = round(prom_val(row), 1)
     return svc_map
 
 

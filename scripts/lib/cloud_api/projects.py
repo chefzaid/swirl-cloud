@@ -149,6 +149,18 @@ def _proj_resource_metrics(ctx, self, org_id, project_id, res_id, principal):
     return self._send(200, metrics_data)
 
 
+def _proj_resource_imds(self, parsed, res) -> bool:
+    doc = cloud_imds.build_vm_imds_document(res)
+    subpath = (parse_qs(parsed.query).get("path") or [""])[0]
+    if not subpath:
+        return self._send(200, doc)
+    try:
+        _, text_val = cloud_imds.lookup_imds_path(doc, subpath)
+        return self._send(200, {"path": subpath, "value": text_val.strip()})
+    except KeyError as exc:
+        return self._send(404, {"error": str(exc)})
+
+
 def _proj_resource_get_sub(ctx, self, parsed, org_id, project_id, res_id, sub, principal) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -158,15 +170,7 @@ def _proj_resource_get_sub(ctx, self, parsed, org_id, project_id, res_id, sub, p
         return self._send(200, {"resource_id": res_id, "manifests": docs, "yaml": "---\n".join(cozystack_driver._dump_doc(d) for d in docs)})
     if sub == "imds":
         res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="vm", not_found_msg="Virtual machine not in project")
-        doc = cloud_imds.build_vm_imds_document(res)
-        subpath = (parse_qs(parsed.query).get("path") or [""])[0]
-        if subpath:
-            try:
-                _, text_val = cloud_imds.lookup_imds_path(doc, subpath)
-                return self._send(200, {"path": subpath, "value": text_val.strip()})
-            except KeyError as exc:
-                return self._send(404, {"error": str(exc)})
-        return self._send(200, doc)
+        return _proj_resource_imds(self, parsed, res)
     if sub == "kubeconfig":
         res = _get_project_resource(plane, res_id, org_id, project_id, actor, role, allowed_actions=allowed_actions, kind="kubernetes", not_found_msg="Managed Kubernetes cluster not found in project")
         issuer = str(
@@ -533,6 +537,24 @@ def _proj_approvals(plane, self, method, parts, principal, org_id, project_id) -
     return False
 
 
+def _proj_freeze(plane, self, method, parsed, principal, org_id, project_id) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    env_name = parse_qs(parsed.query).get("env", ["prod"])[0]
+    if method == "GET":
+        plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, plane.get_release_freeze(org_id, project_id, env=env_name))
+    if method == "PUT":
+        body = self._read_json()
+        return self._send(200, plane.set_release_freeze(
+            org_id, project_id,
+            env=body.get("env", env_name),
+            frozen=_strict_bool(body, "frozen", True),
+            reason=body.get("reason", "scheduled release freeze"),
+            actor=actor, role=role, allowed_actions=allowed_actions,
+        ))
+    return False
+
+
 def _proj_governance(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -541,19 +563,7 @@ def _proj_governance(ctx, self, method, parsed, parts, principal, org_id, projec
     if section == "approvals":
         return _proj_approvals(plane, self, method, parts, principal, org_id, project_id)
     if section == "freeze" and len(parts) == 5:
-        env_name = parse_qs(parsed.query).get("env", ["prod"])[0]
-        if method == "GET":
-            plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
-            return self._send(200, plane.get_release_freeze(org_id, project_id, env=env_name))
-        if method == "PUT":
-            body = self._read_json()
-            return self._send(200, plane.set_release_freeze(
-                org_id, project_id,
-                env=body.get("env", env_name),
-                frozen=_strict_bool(body, "frozen", True),
-                reason=body.get("reason", "scheduled release freeze"),
-                actor=actor, role=role, allowed_actions=allowed_actions,
-            ))
+        return _proj_freeze(plane, self, method, parsed, principal, org_id, project_id)
     if section == "events" and len(parts) == 5 and method == "GET":
         query = parse_qs(parsed.query)
         limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 100
@@ -700,6 +710,37 @@ def _apply_live_tenant_manifests(
     return True
 
 
+def _proj_create_drain(plane, self, principal, org_id, project_id) -> bool:
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    body = self._read_json()
+    created = project_drains.create_project_drain(
+        plane, org_id=org_id, project_id=project_id,
+        name=body["name"], drain_type=body["drain_type"], endpoint_url=body["endpoint_url"],
+        allowed_egress_hosts=body.get("allowed_egress_hosts") or [],
+        signals=body.get("signals") or ["logs"],
+        actor=actor, role=role, allowed_actions=allowed_actions,
+    )
+    docs = project_drains.render_project_drain_manifests(created)
+    applied_live = False
+    if body.get("apply"):
+        ok = _apply_live_tenant_manifests(
+            plane, self, org_id, project_id, principal, docs,
+            driver_error="Live telemetry drain apply requires --driver kubectl",
+            audit_action="drain.apply", resource_id=created["id"],
+            audit_meta={"drain": created["name"], "manifests": len(docs)},
+            audit_reason="Project telemetry drain reconciled live",
+            enforce_create=False, required_apis=("external-secrets.io/v1",),
+        )
+        if ok is None:
+            return True
+        applied_live = True
+    return self._send(201, {
+        "drain": created, "applied": applied_live,
+        "applied_count": len(docs) if applied_live else 0,
+        "manifests": docs, "yaml": _dump_yaml(docs),
+    })
+
+
 def _proj_drains(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -708,33 +749,7 @@ def _proj_drains(ctx, self, method, parsed, parts, principal, org_id, project_id
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
             return self._send(200, {"items": project_drains.list_project_drains(plane, org_id, project_id)})
         if method == "POST":
-            body = self._read_json()
-            created = project_drains.create_project_drain(
-                plane, org_id=org_id, project_id=project_id,
-                name=body["name"], drain_type=body["drain_type"], endpoint_url=body["endpoint_url"],
-                allowed_egress_hosts=body.get("allowed_egress_hosts") or [],
-                signals=body.get("signals") or ["logs"],
-                actor=actor, role=role, allowed_actions=allowed_actions,
-            )
-            docs = project_drains.render_project_drain_manifests(created)
-            applied_live = False
-            if body.get("apply"):
-                ok = _apply_live_tenant_manifests(
-                    plane, self, org_id, project_id, principal, docs,
-                    driver_error="Live telemetry drain apply requires --driver kubectl",
-                    audit_action="drain.apply", resource_id=created["id"],
-                    audit_meta={"drain": created["name"], "manifests": len(docs)},
-                    audit_reason="Project telemetry drain reconciled live",
-                    enforce_create=False, required_apis=("external-secrets.io/v1",),
-                )
-                if ok is None:
-                    return True
-                applied_live = True
-            return self._send(201, {
-                "drain": created, "applied": applied_live,
-                "applied_count": len(docs) if applied_live else 0,
-                "manifests": docs, "yaml": _dump_yaml(docs),
-            })
+            return _proj_create_drain(plane, self, principal, org_id, project_id)
     if len(parts) == 7 and parts[6] == "manifests" and method == "GET":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         match = next((d for d in project_drains.list_project_drains(plane, org_id, project_id) if d["id"] == parts[5]), None)
@@ -1098,6 +1113,20 @@ def _proj_webhook_test(ctx, self, parts, principal, org_id, project_id) -> bool:
     ))
 
 
+def _proj_webhook_item_subroute(ctx, self, method, parts, principal, org_id, project_id) -> bool:
+    plane = ctx.plane
+    actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
+    if parts[6] == "deliveries" and method == "GET":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, {"items": live_webhook_worker.list_webhook_deliveries(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5])})
+    if parts[6] == "retries" and method == "GET":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, {"items": live_webhook_worker.list_retry_queue(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5])})
+    if parts[6] == "test" and method == "POST":
+        return _proj_webhook_test(ctx, self, parts, principal, org_id, project_id)
+    return False
+
+
 def _proj_webhooks(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane, webhook_transport = ctx.plane, ctx.webhook_transport
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -1120,14 +1149,8 @@ def _proj_webhooks(ctx, self, method, parsed, parts, principal, org_id, project_
         return self._send(200, live_webhook_worker.process_due_retries(
             plane, transport=webhook_transport, force_all=_strict_bool(body, "force", True), org_id=org_id, project_id=project_id,
         ))
-    if len(parts) == 7 and parts[6] == "deliveries" and method == "GET":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        return self._send(200, {"items": live_webhook_worker.list_webhook_deliveries(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5])})
-    if len(parts) == 7 and parts[6] == "retries" and method == "GET":
-        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-        return self._send(200, {"items": live_webhook_worker.list_retry_queue(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5])})
-    if len(parts) == 7 and parts[6] == "test" and method == "POST":
-        return _proj_webhook_test(ctx, self, parts, principal, org_id, project_id)
+    if len(parts) == 7:
+        return _proj_webhook_item_subroute(ctx, self, method, parts, principal, org_id, project_id)
     return False
 
 
