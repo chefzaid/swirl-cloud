@@ -114,12 +114,12 @@ def behavior_for_kind(kind: str) -> dict:
         raise CustomEnvironmentError(f"Unknown environment kind {kind!r}")
     is_prod = k == "production"
     return {
-        "gitlab_tier": "production" if is_prod else ("staging" if k == "staging" else ("testing" if k == "testing" else "development")),
-        "priority_class": "production" if is_prod else ("preproduction" if k == "staging" else "integration"),
+        "gitlab_tier": {"production": "production", "staging": "staging", "testing": "testing"}.get(k, "development"),
+        "priority_class": {"production": "production", "staging": "preproduction"}.get(k, "integration"),
         "protected_release_runner": is_prod,
         "require_release_promotion": k in ("staging", "production"),
         "mail_catcher_enabled": not is_prod,
-        "trace_sample_rate": 0.1 if is_prod else 1.0,
+        "trace_sample_rate": (1.0, 0.1)[is_prod],
         "require_test_data_masking": not is_prod,
     }
 

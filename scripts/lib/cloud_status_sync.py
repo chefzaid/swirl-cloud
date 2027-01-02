@@ -355,8 +355,11 @@ def _sync_one_resource(plane: cp.CloudControlPlane, inspect, row, ts: str) -> st
         return "error"
     if inspected is None:
         return "missing"
-    primary = inspected.get("primary") if isinstance(inspected, dict) and "primary" in inspected else inspected
-    secondary = inspected.get("secondary") if isinstance(inspected, dict) and "primary" in inspected else None
+    primary, secondary = (
+        (inspected["primary"], inspected.get("secondary"))
+        if isinstance(inspected, dict) and "primary" in inspected
+        else (inspected, None)
+    )
     if not isinstance(primary, dict):
         return "missing"
     extracted = extract_live_status(res["kind"], primary, secondary=secondary)
@@ -374,7 +377,7 @@ def _sync_one_resource(plane: cp.CloudControlPlane, inspect, row, ts: str) -> st
            WHERE id=? AND deleted_at IS NULL""",
         (new_state, new_ep_json, new_cond_json, ts, ts if changed else row["updated_at"], res["id"]),
     )
-    return "updated" if changed else "unchanged"
+    return ("unchanged", "updated")[changed]
 
 
 def sync_resources_once(plane: cp.CloudControlPlane, *, now=None) -> dict:

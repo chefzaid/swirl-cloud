@@ -68,6 +68,16 @@ def _b64url_uint(segment: str) -> int:
     return int.from_bytes(raw, "big")
 
 
+def _ec_jwk_to_public_key(jwk: dict):
+    if jwk.get("crv") != "P-256":
+        raise OidcError(f"Unsupported EC curve {jwk.get('crv')!r}; only P-256 is accepted")
+    if "x" not in jwk or "y" not in jwk:
+        raise OidcError("EC JWK missing required 'x' or 'y' parameter")
+    return ec.EllipticCurvePublicNumbers(
+        x=_b64url_uint(jwk["x"]), y=_b64url_uint(jwk["y"]), curve=ec.SECP256R1(),
+    ).public_key()
+
+
 def jwk_to_public_key(jwk: dict):
     """Convert an RSA or P-256 EC JWK dict to a cryptography public key object."""
     kty = jwk.get("kty")
@@ -79,13 +89,7 @@ def jwk_to_public_key(jwk: dict):
             e = _b64url_uint(jwk["e"])
             return rsa.RSAPublicNumbers(e=e, n=n).public_key()
         if kty == "EC":
-            if jwk.get("crv") != "P-256":
-                raise OidcError(f"Unsupported EC curve {jwk.get('crv')!r}; only P-256 is accepted")
-            if "x" not in jwk or "y" not in jwk:
-                raise OidcError("EC JWK missing required 'x' or 'y' parameter")
-            x = _b64url_uint(jwk["x"])
-            y = _b64url_uint(jwk["y"])
-            return ec.EllipticCurvePublicNumbers(x=x, y=y, curve=ec.SECP256R1()).public_key()
+            return _ec_jwk_to_public_key(jwk)
     except OidcError:
         raise
     except (ValueError, TypeError) as exc:

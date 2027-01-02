@@ -293,9 +293,7 @@ def backup_control_plane_db(plane, backup_path):
     }
 
 
-def restore_and_verify_backup(backup_path, restore_path):
-    """Verify backup SHA-256 sidecar, restore to restore_path, and validate integrity + schema."""
-    src = Path(backup_path)
+def _verify_backup_sidecar(src: Path) -> str:
     sidecar = Path(f"{src}.sha256")
     if not src.exists() or not sidecar.exists() or src.is_symlink() or sidecar.is_symlink():
         raise EvidenceError("Backup file or .sha256 sidecar is missing or symlinked")
@@ -308,6 +306,13 @@ def restore_and_verify_backup(backup_path, restore_path):
     actual_sha = sha256_file(src)
     if not hmac.compare_digest(actual_sha, expected_sha):
         raise EvidenceTamperError(f"Backup SHA-256 mismatch: expected {expected_sha}, got {actual_sha}")
+    return actual_sha
+
+
+def restore_and_verify_backup(backup_path, restore_path):
+    """Verify backup SHA-256 sidecar, restore to restore_path, and validate integrity + schema."""
+    src = Path(backup_path)
+    actual_sha = _verify_backup_sidecar(src)
 
     dst = Path(restore_path)
     if dst.is_symlink():

@@ -23,6 +23,26 @@ class EnvCloneError(ValueError):
     pass
 
 
+def _validate_anonymize_sql_path(source_env: str, anonymize_sql_path: str | None) -> tuple[bool, str]:
+    is_prod_source = source_env.lower() in ("prod", "production")
+    clean_sql_path = str(anonymize_sql_path or "").strip()
+    if is_prod_source and not clean_sql_path:
+        raise EnvCloneError(
+            "Cloning from 'prod' strictly requires anonymize_sql_path (GDPR Art. 5(1)(c))"
+        )
+    if clean_sql_path and (
+        clean_sql_path.startswith("/")
+        or "\\" in clean_sql_path
+        or ".." in clean_sql_path.split("/")
+        or any(ord(c) < 32 or ord(c) == 127 for c in clean_sql_path)
+        or not clean_sql_path.endswith(".sql")
+    ):
+        raise EnvCloneError(
+            f"anonymize_sql_path must be a clean repository-relative .sql path, got {anonymize_sql_path!r}"
+        )
+    return is_prod_source, clean_sql_path
+
+
 def _validate_clone_inputs(
     *,
     project: str,
@@ -42,23 +62,7 @@ def _validate_clone_inputs(
         raise EnvCloneError("clone_name must differ from source_env")
     if isinstance(ttl_days, bool) or not (1 <= int(ttl_days) <= 30):
         raise EnvCloneError("Clone ttl_days must be between 1 and 30")
-
-    is_prod_source = source_env.lower() in ("prod", "production")
-    clean_sql_path = str(anonymize_sql_path or "").strip()
-    if is_prod_source and not clean_sql_path:
-        raise EnvCloneError(
-            "Cloning from 'prod' strictly requires anonymize_sql_path (GDPR Art. 5(1)(c))"
-        )
-    if clean_sql_path and (
-        clean_sql_path.startswith("/")
-        or "\\" in clean_sql_path
-        or ".." in clean_sql_path.split("/")
-        or any(ord(c) < 32 or ord(c) == 127 for c in clean_sql_path)
-        or not clean_sql_path.endswith(".sql")
-    ):
-        raise EnvCloneError(
-            f"anonymize_sql_path must be a clean repository-relative .sql path, got {anonymize_sql_path!r}"
-        )
+    is_prod_source, clean_sql_path = _validate_anonymize_sql_path(source_env, anonymize_sql_path)
     return clean_domain, is_prod_source, clean_sql_path
 
 

@@ -70,6 +70,13 @@ def _validate_remote_cidr(
     return net
 
 
+def _parse_ipv4_network(raw: str, label: str) -> ipaddress.IPv4Network:
+    try:
+        return ipaddress.IPv4Network(raw, strict=True)
+    except ValueError as exc:
+        raise CloudVpnError(f"Invalid {label} {raw!r}: {exc}") from exc
+
+
 def validate_cidrs(
     *,
     project_cidr: str,
@@ -77,15 +84,8 @@ def validate_cidrs(
     tunnel_cidr: str = "169.254.250.0/30",
     allow_default_route: bool = False,
 ) -> tuple[ipaddress.IPv4Network, list[ipaddress.IPv4Network], ipaddress.IPv4Network]:
-    try:
-        proj_net = ipaddress.IPv4Network(project_cidr, strict=True)
-    except ValueError as exc:
-        raise CloudVpnError(f"Invalid project_cidr {project_cidr!r}: {exc}") from exc
-
-    try:
-        tun_net = ipaddress.IPv4Network(tunnel_cidr, strict=True)
-    except ValueError as exc:
-        raise CloudVpnError(f"Invalid tunnel_cidr {tunnel_cidr!r}: {exc}") from exc
+    proj_net = _parse_ipv4_network(project_cidr, "project_cidr")
+    tun_net = _parse_ipv4_network(tunnel_cidr, "tunnel_cidr")
     if tun_net.prefixlen > 30:
         raise CloudVpnError(f"tunnel_cidr must provide at least 2 host addresses (/30 or larger), got {tunnel_cidr}")
 

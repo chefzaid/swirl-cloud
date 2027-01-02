@@ -377,13 +377,20 @@ def _check_tag_scope(tags, tag_scope):
     return True, "allowed"
 
 
+def _authorize_agent_write(action, tags, allowed_actions):
+    # Agent tokens are read-only by default unless explicitly scoped and non-prod.
+    if allowed_actions is None or action not in allowed_actions:
+        return False, "Agent tokens are read-only by default"
+    if (tags or {}).get("env") == "prod":
+        return False, "Agent tokens cannot mutate prod-tagged resources"
+    return True, "allowed"
+
+
 def _authorize_write(role, action, tags, tag_scope, allowed_actions, release_frozen, freeze_reason):
     if role == "agent":
-        # Agent tokens are read-only by default unless explicitly scoped and non-prod.
-        if allowed_actions is None or action not in allowed_actions:
-            return False, "Agent tokens are read-only by default"
-        if (tags or {}).get("env") == "prod":
-            return False, "Agent tokens cannot mutate prod-tagged resources"
+        ok, reason = _authorize_agent_write(action, tags, allowed_actions)
+        if not ok:
+            return False, reason
     elif role not in MUTATING_ROLES:
         return False, f"Role {role!r} is not permitted to mutate resources"
     elif tag_scope:

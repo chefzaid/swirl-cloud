@@ -220,6 +220,16 @@ def _validate_cloud_init_ssh_keys(ssh_public_keys) -> list[str]:
     return keys
 
 
+def _validate_cloud_init_commands(user_data_commands):
+    if user_data_commands is not None and not isinstance(user_data_commands, (list, tuple)):
+        raise VmImageError("user_data_commands must be a list of commands")
+    cmds = list(user_data_commands or [])
+    for cmd in cmds:
+        if PASSWORD_DOWNGRADE_RE.search(str(cmd)):
+            raise VmImageError("User-data may not enable SSH password authentication by default")
+    return cmds
+
+
 def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
                       user_data_commands=None, ipv4_cidr=None, gateway=None, nameservers=None):
     """Render hardened #cloud-config with key-only SSH (no password login by default)."""
@@ -229,13 +239,7 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
     if not USERNAME_RE.fullmatch(clean_user) or clean_user == "root":
         raise VmImageError(f"Invalid or forbidden default_user {default_user!r}")
     keys = _validate_cloud_init_ssh_keys(ssh_public_keys)
-
-    if user_data_commands is not None and not isinstance(user_data_commands, (list, tuple)):
-        raise VmImageError("user_data_commands must be a list of commands")
-    cmds = list(user_data_commands or [])
-    for cmd in cmds:
-        if PASSWORD_DOWNGRADE_RE.search(str(cmd)):
-            raise VmImageError("User-data may not enable SSH password authentication by default")
+    cmds = _validate_cloud_init_commands(user_data_commands)
 
     cloud_cfg = {
         "hostname": hostname,

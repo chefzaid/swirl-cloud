@@ -61,6 +61,25 @@ def compute_skip_decision(changed_files, watch_globs):
     return {"skip": len(matched) == 0, "matched_files": matched}
 
 
+def _evict_lru_cache_entries(plane, org_id, project_id, size_mib, max_project_cache_mib):
+    evicted = []
+    while True:
+        used = plane.conn.execute(
+            "SELECT COALESCE(SUM(size_mib), 0) AS s FROM runner_caches WHERE org_id=? AND project_id=?",
+            (org_id, project_id),
+        ).fetchone()["s"]
+        if used + int(size_mib) <= int(max_project_cache_mib):
+            return evicted
+        oldest = plane.conn.execute(
+            "SELECT id, cache_key FROM runner_caches WHERE org_id=? AND project_id=? ORDER BY last_hit_at ASC LIMIT 1",
+            (org_id, project_id),
+        ).fetchone()
+        if oldest is None:
+            return evicted
+        plane.conn.execute("DELETE FROM runner_caches WHERE id=?", (oldest["id"],))
+        evicted.append(oldest["cache_key"])
+
+
 def put_cache_entry(plane, *, org_id, project_id, branch, cache_key, size_mib, digest,
                     ttl_days=14, max_project_cache_mib=10240, now=None):
     """Store or refresh a persistent branch build cache entry with LRU eviction under project quota."""
@@ -75,7 +94,6 @@ def put_cache_entry(plane, *, org_id, project_id, branch, cache_key, size_mib, d
     ts = cp.iso(current)
     exp = cp.iso(current + timedelta(days=int(ttl_days)))
 
-    evicted = []
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
         # Remove expired entries first.
@@ -89,21 +107,7 @@ def put_cache_entry(plane, *, org_id, project_id, branch, cache_key, size_mib, d
             (org_id, project_id, branch, cache_key),
         )
         # Evict least-recently-used entries until new entry fits under max_project_cache_mib.
-        while True:
-            used = plane.conn.execute(
-                "SELECT COALESCE(SUM(size_mib), 0) AS s FROM runner_caches WHERE org_id=? AND project_id=?",
-                (org_id, project_id),
-            ).fetchone()["s"]
-            if used + int(size_mib) <= int(max_project_cache_mib):
-                break
-            oldest = plane.conn.execute(
-                "SELECT id, cache_key FROM runner_caches WHERE org_id=? AND project_id=? ORDER BY last_hit_at ASC LIMIT 1",
-                (org_id, project_id),
-            ).fetchone()
-            if oldest is None:
-                break
-            plane.conn.execute("DELETE FROM runner_caches WHERE id=?", (oldest["id"],))
-            evicted.append(oldest["cache_key"])
+        evicted = _evict_lru_cache_entries(plane, org_id, project_id, size_mib, max_project_cache_mib)
 
         cid = cp.new_id("cache")
         plane.conn.execute(

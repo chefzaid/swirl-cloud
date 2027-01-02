@@ -238,5 +238,5 @@ def quota_footprint(category, size_entry):
     if category == "bucket":
         return {**base, "bucket_gib": size_entry["quotaGiB"]}
     if category in ("loadbalancer", "public_ip"):
-        return {**base, "loadbalancers" if category == "loadbalancer" else "public_ips": 1}
+        return {**base, ("public_ips", "loadbalancers")[category == "loadbalancer"]: 1}
     raise SizeCatalogueError(f"Unsupported category {category!r}")

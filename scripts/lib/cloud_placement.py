@@ -69,9 +69,7 @@ def select_host(hosts, usage_by_host, *, region, arch="x86_64", demand,
     exclude = set(exclude_host_ids or ())
     candidates = []
     for host in hosts:
-        if host["status"] != "ready":
-            continue
-        if host["id"] in exclude:
+        if host["status"] != "ready" or host["id"] in exclude:
             continue
         if host["region"] != region or host["arch"] != arch:
             continue
@@ -84,7 +82,7 @@ def select_host(hosts, usage_by_host, *, region, arch="x86_64", demand,
                 or free_disk < demand["disk_gib"] or free_gpus < demand["gpus"]):
             continue
         # Score: prefer hosts outside avoid_host_ids (anti-affinity), then highest free memory & vCPU.
-        anti_affinity_ok = 1 if host["id"] not in avoid else 0
+        anti_affinity_ok = int(host["id"] not in avoid)
         candidates.append(((anti_affinity_ok, free_mem, free_vcpu, free_disk, host["name"]), host))
 
     if not candidates:

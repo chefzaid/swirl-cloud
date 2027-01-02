@@ -203,6 +203,24 @@ def _apply_metering_overrides(new_metering, metering):
             new_metering[key] = rate
 
 
+def _apply_single_price_override(prices, item, defaults, known_sizes):
+    if not isinstance(item, dict):
+        raise RateCardError("each price must be an object")
+    key = (str(item.get("category") or ""), str(item.get("name") or ""))
+    if key not in known_sizes:
+        raise RateCardError(f"Unknown size {key[0]}/{key[1]}")
+    value = item.get("monthlyEur")
+    if value is None:
+        prices.pop(key, None)
+        return
+    price = _number(value, f"{key[0]}/{key[1]} monthly price", minimum=0.0,
+                    maximum=MAX_MONTHLY_PRICE, allow_zero=False)
+    if price == defaults[key]:
+        prices.pop(key, None)
+    else:
+        prices[key] = price
+
+
 def _apply_price_overrides(prices, items, catalogue, known_sizes):
     if not isinstance(items, list):
         raise RateCardError("prices must be a list of {category, name, monthlyEur}")
@@ -210,21 +228,7 @@ def _apply_price_overrides(prices, items, catalogue, known_sizes):
         raise RateCardError("prices accepts at most 1000 entries per change")
     defaults = {(cat, e["name"]): float(e["monthlyEur"]) for cat, entries in catalogue.items() for e in entries}
     for item in items:
-        if not isinstance(item, dict):
-            raise RateCardError("each price must be an object")
-        key = (str(item.get("category") or ""), str(item.get("name") or ""))
-        if key not in known_sizes:
-            raise RateCardError(f"Unknown size {key[0]}/{key[1]}")
-        value = item.get("monthlyEur")
-        if value is None:
-            prices.pop(key, None)
-            continue
-        price = _number(value, f"{key[0]}/{key[1]} monthly price", minimum=0.0,
-                        maximum=MAX_MONTHLY_PRICE, allow_zero=False)
-        if price == defaults[key]:
-            prices.pop(key, None)
-        else:
-            prices[key] = price
+        _apply_single_price_override(prices, item, defaults, known_sizes)
 
 
 def _persist_rate_card(conn, prices, new_currency, new_metering, *, actor, ts):

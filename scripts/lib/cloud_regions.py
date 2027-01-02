@@ -67,6 +67,16 @@ class ResidencyViolationError(ValueError):
     """Raised when a region violates an organization's data-residency or qualification pin."""
 
 
+def _check_allowed_countries(region: str, meta: dict, allowed_countries) -> None:
+    if isinstance(allowed_countries, (str, bytes)) or not isinstance(allowed_countries, (set, list, tuple)):
+        raise ResidencyViolationError("allowed_countries must be a list or set of ISO-3166 country codes")
+    allowed_upper = {str(c).upper() for c in allowed_countries}
+    if meta["country"] not in allowed_upper:
+        raise ResidencyViolationError(
+            f"Data residency lock: region {region!r} ({meta['country']}) is outside allowed countries {sorted(allowed_upper)}"
+        )
+
+
 def validate_region_for_org(
     region: str,
     *,
@@ -84,13 +94,7 @@ def validate_region_for_org(
     if not isinstance(require_secnumcloud, bool):
         raise ResidencyViolationError("require_secnumcloud must be a boolean")
     if allowed_countries is not None:
-        if isinstance(allowed_countries, (str, bytes)) or not isinstance(allowed_countries, (set, list, tuple)):
-            raise ResidencyViolationError("allowed_countries must be a list or set of ISO-3166 country codes")
-        allowed_upper = {str(c).upper() for c in allowed_countries}
-        if meta["country"] not in allowed_upper:
-            raise ResidencyViolationError(
-                f"Data residency lock: region {region!r} ({meta['country']}) is outside allowed countries {sorted(allowed_upper)}"
-            )
+        _check_allowed_countries(region, meta, allowed_countries)
     if require_secnumcloud and not meta["secnumcloud_qualified"]:
         raise ResidencyViolationError(
             f"Region {region!r} is not an ANSSI SecNumCloud-qualified partner zone"

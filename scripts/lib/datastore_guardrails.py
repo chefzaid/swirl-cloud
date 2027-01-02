@@ -169,6 +169,14 @@ def plan_kafka_retention_enforcement(
     }
 
 
+def _redis_prefix_action(status: str, can_clamp_ttl: bool, app: str, env: str) -> str:
+    if status != "exceeded":
+        return "none"
+    if can_clamp_ttl:
+        return f"Apply EXPIRE <key> {NON_PROD_TTL_CLAMP_SECONDS} NX on non-expiring keys under {app}:{env}:*"
+    return "Alert owner and raise Redis capacity; never auto-evict prod keys"
+
+
 def _evaluate_redis_prefix(prefix: str, raw_used, limits: dict[str, int], warn_ratio: float) -> dict | None:
     if isinstance(raw_used, bool) or not isinstance(raw_used, int) or raw_used < 0:
         raise GuardrailError(f"Invalid Redis memory usage for {prefix!r}: {raw_used!r}")
@@ -180,11 +188,7 @@ def _evaluate_redis_prefix(prefix: str, raw_used, limits: dict[str, int], warn_r
     ratio = round(raw_used / limit, 4) if limit > 0 else 1.0
     status = "exceeded" if raw_used > limit else ("warning" if ratio >= warn_ratio else "ok")
     can_clamp_ttl = env not in ("prod", "production")
-    action = (
-        f"Apply EXPIRE <key> {NON_PROD_TTL_CLAMP_SECONDS} NX on non-expiring keys under {app}:{env}:*"
-        if status == "exceeded" and can_clamp_ttl
-        else ("Alert owner and raise Redis capacity; never auto-evict prod keys" if status == "exceeded" else "none")
-    )
+    action = _redis_prefix_action(status, can_clamp_ttl, app, env)
     return {
         "environment_prefix": f"{app}:{env}",
         "application": app,
