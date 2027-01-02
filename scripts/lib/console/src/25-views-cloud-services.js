@@ -31,12 +31,10 @@ async function renderApprovals(container) {
       toast(d.in_sync ? "Control plane & driver are 100% in sync" : `Drift detected: missing=${d.missing_in_driver.length}, orphaned=${d.orphaned_in_driver.length}`, d.in_sync ? "ok" : "warn");
     } catch (e) { toast(e.message, "err"); }
   })]));
-  const slot = divText(t("loading"));
-  container.appendChild(slot);
+  const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [appr, freeze, drift] = await Promise.all([apiGet(`${scopeBase()}/approvals`), apiGet(`${scopeBase()}/freeze?env=prod`), apiGetLive("/drift/status")]);
-    slot.textContent = "";
-    _renderApprovalsDriftAndFreezeCards(slot, drift, freeze);
+    slot.textContent = ""; _renderApprovalsDriftAndFreezeCards(slot, drift, freeze);
     const items = appr.items || [];
     const apprCard = cardBox(cardHeader(`Dual-Approval Order Inbox (${items.length})`));
     apprCard.appendChild(items.length ? buildTable(["ID", "Kind", "Name", "Size", perMonthLabel(), "Requested By", "Status", "Decision"], items.map(_buildApprovalRow)) : emptyState("No pending or historical dual-approval requests."));
@@ -101,17 +99,12 @@ function _buildSshCaSignerCard() {
     formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), fieldEnd(btnSm("Validate & Generate Vault Sign CLI", async () => {
       caOut.textContent = "";
       try {
-        const r = await apiRequest("POST", "/me/ssh-ca/validate", {
-          principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean), ttl_seconds: Number(caTtlIn.value) || 28800,
-        });
+        const r = await apiRequest("POST", "/me/ssh-ca/validate", { principals: caPrinIn.value.split(",").map((s) => s.trim()).filter(Boolean), ttl_seconds: Number(caTtlIn.value) || 28800 });
         caOut.appendChild(divStyled("margin-top:10px",
           actionRow("margin-bottom:6px", cellPill(`Key ID: ${r.request.key_id}`, "ok"), btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI"))),
-          codeBox(r.vault_cli),
-        ));
+          codeBox(r.vault_cli)));
       } catch (e) { caOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary btn-sm"))),
-    caOut,
-  );
+    }, "btn btn-primary btn-sm"))), caOut);
 }
 
 function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
@@ -171,13 +164,11 @@ function _openAuditActivityDigestModal() {
     const smA = res.summary || {};
     aSlot.appendChild(kpiRow(
       kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
-      kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
-    ));
+      kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`)));
     if ((res.topActors || []).length) {
       aSlot.appendChild(cardSub("Top Actors", "font-weight:600;margin-bottom:6px"));
       aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
-        cellMono(a.actor, true), cellPill(a.role, "muted"), String(a.total), String(a.allowed), cellPill(a.denied, a.denied > 0 ? "warn" : "ok", true),
-      ])));
+        cellMono(a.actor, true), cellPill(a.role, "muted"), String(a.total), String(a.allowed), cellPill(a.denied, a.denied > 0 ? "warn" : "ok", true)])));
     }
     if ((res.topActions || []).length) {
       aSlot.appendChild(cardSub("Top Actions", "font-weight:600;margin:12px 0 6px"));
@@ -293,22 +284,17 @@ async function renderTransparency(container) {
 
 function renderRegions(container) {
   container.appendChild(pageHeader(t("navRegions"), t("regionsDesc"), "overview", []));
-  const liveRegSlot = divBox();
-  container.appendChild(liveRegSlot);
+  const liveRegSlot = divBox(); container.appendChild(liveRegSlot);
   Promise.all([
     apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
     apiGetLive("/v1/live/telemetry/posture", { finopsComparison: {} }),
-    apiGetLive("/v1/live/capacity", { totals: {} }),
-  ]).then(([sum, post, cap]) => {
+    apiGetLive("/v1/live/capacity", { totals: {} })]).then(([sum, post, cap]) => {
     if (!sum || !sum.available || !(sum.nodes || []).length) return;
-    const fc = (post && post.finopsComparison) || {};
-    const ct = (cap && cap.totals) || {};
+    const [fc, ct] = [(post && post.finopsComparison) || {}, (cap && cap.totals) || {}];
     liveRegSlot.appendChild(cardMb(cardHeader(`Live Sovereign Bare-Metal Cluster Footprint (${sum.nodes.length} Active Node${sum.nodes.length === 1 ? "" : "s"})`, `Nodes: ${sum.nodes.map((n) => `${n.name} (${n.kubeletVersion})`).join(", ")} · EU Jurisdiction · Zero US-cloud control-plane dependency.`, cellPill(`Headroom: ${ct.headroomStatus || "healthy"}`, "ok")), kpiGrid(kpiCard("Active Compute", `${ct.requestedCpuCores ?? "—"} / ${ct.allocatableCpuCores ?? "—"} CPU`, `${ct.requestedMemoryGiB ?? "—"} / ${ct.allocatableMemoryGiB ?? "—"} GiB RAM`), kpiCard("Grid Carbon Intensity", fc.gridCarbonGco2PerKwh != null ? `${Math.round(fc.gridCarbonGco2PerKwh)} gCO2/kWh` : "—", fc.gridCarbonSource || "EU low-carbon grid"), kpiCard("AWS eu-west-3 Equiv.", fc.awsEuWest3CapacityEur != null ? `${fc.awsEuWest3CapacityEur} EUR/mo` : "—", fc.awsEuWest3AllocatedEur != null ? `Allocated equiv: ${fc.awsEuWest3AllocatedEur} EUR/mo` : "Hyperscaler benchmark"), kpiCard("Active Pods", `${ct.activePods ?? "—"} / ${ct.allocatablePods ?? "—"}`, `${ct.podUsagePct ?? "—"}% of cluster slots`))));
   }).catch(() => {});
-  const grid = grid3(Object.entries(state.regions).map(([rid, r]) =>
-    cardBox(cardHeader(rid, null, cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info")), divText(`${r.name} (${r.country})`, "font-weight:600;margin-bottom:4px"), cardSub(`Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union`))
-  ));
-  container.appendChild(grid);
+  container.appendChild(grid3(Object.entries(state.regions).map(([rid, r]) =>
+    cardBox(cardHeader(rid, null, cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info")), divText(`${r.name} (${r.country})`, "font-weight:600;margin-bottom:4px"), cardSub(`Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union`)))));
 }
 
 function renderRecycleBin(container) {
@@ -355,14 +341,10 @@ function _renderInlineMarkdownLink(p, currentSection) {
   if (!resolved) return body;
   const attrsByKind = {
     external: () => ({ class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" }),
-    anchor: () => ({
-      class: "doc-link", href: `#doc-h-${resolved.anchor}`,
-      onclick: (ev) => { ev.preventDefault(); const node = document.getElementById(`doc-h-${resolved.anchor}`); if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" }); },
-    }),
-    internal: () => ({
-      class: "doc-link", href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
-      onclick: (ev) => { ev.preventDefault(); openDocArticle(resolved.articleId, resolved.anchor); },
-    }),
+    anchor: () => ({ class: "doc-link", href: `#doc-h-${resolved.anchor}`,
+      onclick: (ev) => { ev.preventDefault(); const node = document.getElementById(`doc-h-${resolved.anchor}`); if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" }); } }),
+    internal: () => ({ class: "doc-link", href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
+      onclick: (ev) => { ev.preventDefault(); openDocArticle(resolved.articleId, resolved.anchor); } }),
   };
   const attrs = attrsByKind[resolved.kind] ? attrsByKind[resolved.kind]() : null;
   return attrs ? el("a", attrs, body) : body;
@@ -442,18 +424,12 @@ function _appendSafeMarkdownSingleLine(wrap, line, currentSection) {
   const hMatch = line.match(/^(#{2,4})\s+(.*)$/);
   if (hMatch) {
     const heading = hMatch[2].trim();
-    wrap.appendChild(el(`h${hMatch[1].length}`, { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
-    return;
+    wrap.appendChild(el(`h${hMatch[1].length}`, { id: "doc-h-" + docHeadingSlug(heading), text: heading })); return;
   }
   const imgMatch = line.trim().match(/^<img\s+[^>]*alt="([^"]+)"[^>]*\/?>$/i);
-  if (imgMatch) {
-    wrap.appendChild(el("div", { class: "doc-diagram-note" }, cellPill("Diagram"), spanText(imgMatch[1])));
-    return;
-  }
+  if (imgMatch) { wrap.appendChild(el("div", { class: "doc-diagram-note" }, cellPill("Diagram"), spanText(imgMatch[1]))); return; }
   if (line.trim()) {
-    const p = el("p");
-    p.appendChild(renderInlineMarkdown(line, currentSection));
-    wrap.appendChild(p);
+    const p = el("p"); p.appendChild(renderInlineMarkdown(line, currentSection)); wrap.appendChild(p);
   }
 }
 
@@ -498,18 +474,15 @@ function _renderDocsArticleReaderCard(art) {
   const headings = String(art.body || "").split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3).trim());
   readerCard.appendChild(el("div", { class: "card-header" },
     divBox(el("h2", { style: "margin:0;font-size:20px", text: art.title }), cardSub(art.description || "")),
-    pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown"))),
-  ));
+    pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown")))));
   if (headings.length > 1) {
     readerCard.appendChild(filterPills("margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)", subSpan("On this page:", "margin-right:4px;align-self:center"),
       ...headings.map((h) => filterPill(h, false, () => {
         const node = document.getElementById("doc-h-" + docHeadingSlug(h));
         if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
-      })),
-    ));
+      }))));
   }
-  readerCard.appendChild(renderSafeMarkdown(art.body, art.section || ""));
-  return readerCard;
+  readerCard.appendChild(renderSafeMarkdown(art.body, art.section || "")); return readerCard;
 }
 
 function _renderDocsSectionPills() {
@@ -598,8 +571,7 @@ function _renderMarketplacePackagesTables(pkgBody, pkgs, installs, onChanged) {
 function _renderMarketplacePackagesCard(container) {
   const pkgSlot = cardMb(cardHeader("Extensible Service Packages (SwirlCatalogPackage)", null, cellPill("Digest-Pinned · SPDX Validated", "ok")));
   const pkgBody = cardSub("Loading catalog packages & project releases…");
-  pkgSlot.appendChild(pkgBody);
-  container.appendChild(pkgSlot);
+  pkgSlot.appendChild(pkgBody); container.appendChild(pkgSlot);
   async function loadCatalogPackages() {
     try {
       const [pkgsRes, instRes] = await Promise.all([apiGetOr("/catalog/packages", { items: [] }), apiGetOr(`${scopeBase()}/packages`, { items: [] })]);
@@ -607,8 +579,7 @@ function _renderMarketplacePackagesCard(container) {
       pkgBody.textContent = "";
       pkgBody.appendChild(actionRow("margin-bottom:10px",
         cellPill(`${pkgs.length} Registered Package(s)`), cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
-        btnSm("+ Register Package", () => _openRegisterMarketplacePackageModal(loadCatalogPackages), "btn btn-sm btn-primary"),
-      ));
+        btnSm("+ Register Package", () => _openRegisterMarketplacePackageModal(loadCatalogPackages), "btn btn-sm btn-primary")));
       _renderMarketplacePackagesTables(pkgBody, pkgs, installs, loadCatalogPackages);
     } catch (_e) { pkgBody.textContent = "Catalog package API unavailable."; }
   }
@@ -827,10 +798,7 @@ function _buildDeploymentTimelineRow(d, onReload) {
 function _renderMarketplaceDeploymentsCard(slot, depData) {
   const [depAppIn, depEnvSel, depShaIn, depTblSlot, depErr, waveOut] = [textInput("app-name", "orders-api"), selBox(optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod")), textInput("git SHA", "a91f4c2"), divBox(), divBox(), divBox()];
   const reloadDeployments = async () => paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []);
-  function paintDeployments(rows) {
-    depTblSlot.textContent = "";
-    depTblSlot.appendChild(rows.length ? buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => _buildDeploymentTimelineRow(d, reloadDeployments))) : cardSub("No signed deployment revisions recorded in this project yet."));
-  }
+  const paintDeployments = (rows) => { depTblSlot.textContent = ""; depTblSlot.appendChild(rows.length ? buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => _buildDeploymentTimelineRow(d, reloadDeployments))) : cardSub("No signed deployment revisions recorded in this project yet.")); };
   paintDeployments(depData.items || []);
   slot.appendChild(cardBox(cardHeader("Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG", "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves.", btnSm("Plan Staged Sync-Wave DAG", async () => {
     waveOut.textContent = "";
@@ -894,11 +862,8 @@ async function renderAppsMarketplace(container) {
       apiGetOr("/catalog/marketplace-apps", { apps: [] }),
       apiGet("/catalog/modules").catch(() => ({ modules: [], summary: {} })),
       (state.me && state.me.live_k8s) ? apiGet("/v1/live/catalog/status").catch(() => ({ statuses: {} })) : Promise.resolve({ statuses: {} }),
-      apiGetOr(`${scopeBase()}/deployments`, { items: [] }),
-      apiGetOr(`${scopeBase()}/previews`, { items: [] }),
-    ]);
-    slot.textContent = "";
-    _renderMarketplaceContractStudio(slot, rtData);
+      apiGetOr(`${scopeBase()}/deployments`, { items: [] }), apiGetOr(`${scopeBase()}/previews`, { items: [] })]);
+    slot.textContent = ""; _renderMarketplaceContractStudio(slot, rtData);
     _renderMarketplaceCatalogSections(slot, mktData, modData, modLive, addonData);
     _renderMarketplaceDeploymentsAndPreviews(slot, depData, prvData);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
@@ -1047,8 +1012,7 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
       } catch (err) { toast(err.message, "err"); }
     })),
     ragWbDocsSlot, fieldStyled("margin-top:10px", "RAG Question", ragWbQueryIn),
-    el("div", { class: "btn-row" }, btnSm("Query & Synthesize", () => _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut), "btn btn-sm btn-primary")), ragWbOut,
-  ));
+    el("div", { class: "btn-row" }, btnSm("Query & Synthesize", () => _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut), "btn btn-sm btn-primary")), ragWbOut));
   loadRagDocs();
 }
 
@@ -1268,10 +1232,8 @@ function _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk
     toolbarRow("", filterPills("",
       filterPill(`All (${controls.length})`, state.complianceFw === "all" && stFilter === "all", () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); }),
       statusPillBtn("failing", "Failing Only"), statusPillBtn("passing", "Passing Only"), statusPillBtn("manual", "Manual / Duty"),
-      state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
-    ), searchIn),
-    buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => _buildComplianceControlRow(c, liveOk, liveCtrls)), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) }),
-  ));
+      state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null), searchIn),
+    buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"], filtered.map((c) => _buildComplianceControlRow(c, liveOk, liveCtrls)), { onRowClick: (c) => _openComplianceControlModal(c, liveOk, liveChks) })));
 }
 
 function _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw) {
@@ -1310,8 +1272,7 @@ async function _exportComplianceOscal() {
 async function renderCompliance(container) {
   container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", [
     btnSm("Live Audit Pack (SHA-256)", openLiveAuditPackModal, "btn btn-primary btn-sm"), btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", _exportComplianceOscal),
-    btnSm("Vanta JSON", () => _exportComplianceConnector("vanta")), btnSm("Drata JSON", () => _exportComplianceConnector("drata")), btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
-  ]));
+    btnSm("Vanta JSON", () => _exportComplianceConnector("vanta")), btnSm("Drata JSON", () => _exportComplianceConnector("drata")), btnSm("Copla JSON", () => _exportComplianceConnector("copla"))]));
   const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [data, live, posture] = await Promise.all([apiGet("/compliance/controls"), apiGetLive("/compliance/live", { frameworks: {}, controls: {}, checks: {} }), apiGetLive("/v1/live/telemetry/posture", { duties: [] })]);
@@ -1320,8 +1281,7 @@ async function renderCompliance(container) {
     slot.textContent = "";
     slot.appendChild(cardStyled("padding:12px 16px;margin-bottom:14px", toolbarRow("margin-bottom:0",
       checkRowBox("", cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"), liveOk && live.checked_at ? monoSpan(`Measured: ${formatDate(live.checked_at)}`, "color:var(--muted)") : null),
-      pageActions(subSpan(`${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks`), btnSm("Refresh Live Scores", renderView)),
-    )));
+      pageActions(subSpan(`${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks`), btnSm("Refresh Live Scores", renderView)))));
     _renderComplianceFrameworkCards(slot, frameworks, counts, liveFw); _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture);
     _renderComplianceControlsTableCard(slot, { controls, frameworks, liveOk, liveCtrls, liveChks });
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }

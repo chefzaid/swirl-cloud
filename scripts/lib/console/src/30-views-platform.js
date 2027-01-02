@@ -91,13 +91,11 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
   const [nsNodes, dsSummary, ct, colW, gap] = [liveCap.namespaces.slice(0, 6), liveDs.summary || {}, liveCap.totals || {}, 186, 16];
   const dsNodes = [
     ...(liveDs.services || []).map((s) => ({ name: s.name, up: Boolean(s.up), detail: s.detail || (s.up ? "Healthy" : "Down") })),
-    { name: "Longhorn Storage", up: (dsSummary.longhornDegraded || 0) === 0, detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB` },
-  ];
+    { name: "Longhorn Storage", up: (dsSummary.longhornDegraded || 0) === 0, detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB` }];
   const edgeItems = [
     { name: "Cloudflare Edge", sub: "TLS 1.3 · Zero-Trust Tunnel", meta: `${routeCount} HTTPS routes`, ok: true },
     { name: "Traefik Ingress", sub: `${(liveRt.ingresses || []).length} Ingresses · ${(liveSvc.services || []).length} Services`, meta: `${liveSvc.unhealthyCount || 0} unhealthy svcs`, ok: (liveSvc.unhealthyCount || 0) === 0 },
-    { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true },
-  ];
+    { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true }];
   const lSvgW = Math.max(920, Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4) * (colW + gap) + 56);
   const lSvg = _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes, npByNs, svcByNs);
   slot.appendChild(cardMb(cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok"))), el("div", { class: "topo-wrap" }, lSvg)));
@@ -121,8 +119,7 @@ function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, po
 }
 
 function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor, pal, posMap }) {
-  const gap = 22;
-  const total = items.length * colW + Math.max(0, items.length - 1) * gap;
+  const [gap, total] = [22, items.length * colW + Math.max(0, items.length - 1) * 22];
   const startX = Math.max(32, Math.floor((svgW - total) / 2));
   items.forEach((r, idx) => {
     const x = startX + idx * (colW + gap);
@@ -161,8 +158,7 @@ function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
     svg.appendChild(svgEl("text", { x: gx + 130, y: vpcY + 61, "text-anchor": "middle", fill: pal.inkSub, "font-size": 12, text: "Default Project Isolation (no custom VPC)" })); posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
   }
   _placeTopologyProjectRow(svg, workloads, wlY + 28, { colW, svgW, fill: pal.fillCard, borderColor: pal.strokeMuted, pal, posMap });
-  _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos: vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc, wlY, pal });
-  return svg;
+  _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos: vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc, wlY, pal }); return svg;
 }
 
 function _renderTopologyProjectVpcMap(slot, peerings, pal) {
@@ -331,15 +327,13 @@ function renderVpn(container) {
   const compileVpn = (applyLive) => _runVpnCompile(errSlot, outSlot, {
     name: nameIn.value.trim() || "hq-office", project_cidr: projCidrIn.value.trim(), remote_cidrs: remoteCidrsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
     tunnel_cidr: tunnelCidrIn.value.trim(), peer_endpoint: endpointIn.value.trim(), peer_public_key: peerKeyIn.value.trim(),
-    listen_port: Number(listenPortIn.value) || 51820, mtu: Number(mtuIn.value) || 1420, apply: Boolean(applyLive),
-  });
+    listen_port: Number(listenPortIn.value) || 51820, mtu: Number(mtuIn.value) || 1420, apply: Boolean(applyLive) });
   container.appendChild(cardBox(
     cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", () => _generateSampleWireGuardKey(peerKeyIn))), errSlot,
     formRow(formField("Tunnel Name", nameIn), formField("Project VPC CIDR", projCidrIn), formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn)),
     formRow(formField("Peer Endpoint (host:port)", endpointIn), formField("Tunnel /30 CIDR", tunnelCidrIn), formField("Listen UDP Port", listenPortIn), formField("MTU (1280-1420)", mtuIn)),
     fieldStyled("margin-bottom:12px", "Remote Peer X25519 Public Key (44-char base64)", peerKeyIn),
-    pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true))),
-  ));
+    pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true)))));
   container.appendChild(outSlot);
 }
 
@@ -603,23 +597,17 @@ function _orgKillSwitchActions() {
 }
 
 function _renderOrgPolicyCard(orgPolicy) {
-  const polErr = divBox();
-  const orgCeilIn = numInput(String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000));
-  const dualIn = numInput(String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250));
+  const [polErr, orgCeilIn, dualIn] = [divBox(), numInput(String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000)), numInput(String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250))];
   return cardBox(
-    cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, _orgKillSwitchActions()),
-    polErr,
+    cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, _orgKillSwitchActions()), polErr,
     formRow(formField(`Org Monthly Spending Ceiling (${activeCurrency()})`, orgCeilIn), formField(`Dual-Approval Order Threshold (${activeCurrency()})`, dualIn)),
     btnSm("Save Org Policy", async () => {
       polErr.textContent = "";
       try {
-        await apiRequest("PUT", `/orgs/${encodeURIComponent(state.org)}/policy`, {
-          monthly_ceiling_eur: Number(orgCeilIn.value), dual_approval_threshold_eur: Number(dualIn.value),
-        });
+        await apiRequest("PUT", `/orgs/${encodeURIComponent(state.org)}/policy`, { monthly_ceiling_eur: Number(orgCeilIn.value), dual_approval_threshold_eur: Number(dualIn.value) });
         toast("Organization policy updated", "ok");
       } catch (e) { polErr.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary btn-sm"),
-  );
+    }, "btn btn-primary btn-sm"));
 }
 
 async function _downloadDataActExitBundle(payload) {
@@ -711,8 +699,7 @@ function _openConfigMapAuditModal() {
     cSlot.appendChild(kpiRow(
       kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
       kpiCard("etcd Size Watch (>500 KiB)", String((smC.over500KiB || 0) + (smC.over750KiB || 0)), `${smC.over750KiB || 0} critical (>750 KiB)`),
-      kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
-    ));
+      kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)")));
     if (susp.length) {
       cSlot.appendChild(callout(`Flagged ${susp.length} key name(s) that may belong in Vault/ExternalSecrets instead of plaintext ConfigMaps.`, "warn", "margin-bottom:10px"));
       cSlot.appendChild(buildTable(["Namespace", "ConfigMap", "Suspicious Key Name"], susp.slice(0, 20).map((s) => [s.namespace, cellMono(s.configMap), cellMono(s.key, true)])));
@@ -720,8 +707,7 @@ function _openConfigMapAuditModal() {
     cSlot.appendChild(cardSub("Largest ConfigMaps (vs 1,024 KiB etcd limit)", "font-weight:600;margin:10px 0 6px"));
     cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
       cellMonoMd(`${c.namespace}/${c.name}`, true), String(c.keysCount), cellMono(`${c.sizeKiB} KiB`), `${c.etcdLimitPct}%`,
-      cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err")),
-    ])));
+      cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err"))])));
   });
 }
 
@@ -759,22 +745,17 @@ function _renderVaultBulkDotenvSection(vaultUrl, vSubIn, vErr, loadVaultMeta) {
 }
 
 async function _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot }) {
-  vErr.textContent = "";
-  vMetaSlot.textContent = "Querying live HashiCorp Vault metadata…";
+  vErr.textContent = ""; vMetaSlot.textContent = "Querying live HashiCorp Vault metadata…";
   try {
     const [a, e, s] = [vAppIn.value.trim(), vEnvSel.value, vSubIn.value.trim() || "app"];
     const res = await apiGet(`${vaultUrl()}?subkey=${encodeURIComponent(s)}`);
     const m = res.metadata || {};
     vMetaSlot.textContent = "";
-    if (!m.exists) {
-      vMetaSlot.appendChild(callout(`Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.`));
-      return;
-    }
+    if (!m.exists) { vMetaSlot.appendChild(callout(`Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.`)); return; }
     vMetaSlot.appendChild(el("div", { class: "callout ok" },
       cellStrong(`LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}`),
       divText(`Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)`),
-      divText(`Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}`, "margin-top:4px"),
-    ));
+      divText(`Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}`, "margin-top:4px")));
   } catch (err) { vMetaSlot.textContent = ""; vErr.appendChild(renderActionableError(err)); }
 }
 
@@ -880,23 +861,17 @@ async function _renderLiveAppConfigMapsCard(slot, onChanged) {
 }
 
 function _buildHierarchicalConfigTable(cfg, onChanged) {
-  if (!(cfg.resolved || []).length) {
-    return cardSub("No config keys or write-only secrets set for this project yet.");
-  }
+  if (!(cfg.resolved || []).length) return cardSub("No config keys or write-only secrets set for this project yet.");
   return buildTable(["Key", "Effective Value", "Winning Scope", "Type", "Updated By", "Action"], cfg.resolved.map((e) => [
-    cellMono(e.key),
-    cellMono(e.value),
+    cellMono(e.key), cellMono(e.value),
     cellPill(`${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}`),
-    cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"),
-    e.updated_by,
+    cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"), e.updated_by,
     btn(t("delete"), async () => {
       try {
         await apiRequest("DELETE", `${scopeBase()}/config/${encodeURIComponent(e.id)}`);
-        toast(`Deleted ${e.key}`, "warn");
-        onChanged();
+        toast(`Deleted ${e.key}`, "warn"); onChanged();
       } catch (err) { toast(err.message, "err"); }
-    }, "btn btn-sm btn-danger"),
-  ]));
+    }, "btn btn-sm btn-danger")]));
 }
 
 function _buildHierarchicalDotenvDetails(cErr, scopeSel, envIn, appIn, envVal, onChanged) {
@@ -1009,8 +984,7 @@ async function renderConfigWebhooks(container) {
     slot.textContent = t("loading");
     try {
       const [envVal, appVal] = [envFilterSel.value || "int", appFilterIn.value.trim()];
-      const qs = `?env=${encodeURIComponent(envVal)}${appVal ? `&app=${encodeURIComponent(appVal)}` : ""}`;
-      const [cfg, wh] = await Promise.all([apiGet(`${scopeBase()}/config${qs}`), apiGetOr(`${scopeBase()}/webhooks`, { items: [] })]);
+      const [cfg, wh] = await Promise.all([apiGet(`${scopeBase()}/config?env=${encodeURIComponent(envVal)}${appVal ? `&app=${encodeURIComponent(appVal)}` : ""}`), apiGetOr(`${scopeBase()}/webhooks`, { items: [] })]);
       slot.textContent = "";
       if (state.me && state.me.live_vault) _renderLiveVaultKvCard(slot, envVal, appVal);
       if (state.me && state.me.live_k8s) await _renderLiveAppConfigMapsCard(slot, loadAll);
@@ -1208,17 +1182,14 @@ function _renderAuditorTokensAndQaCard(slot, orgBase) {
   slot.appendChild(cardBox(
     cardHeader("Live Token-Scoped Auditor's Room Portal & Q&A", "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A.", cellPill("LIVE · SHA-256 HASHED", "ok")),
     aErr, formRow(formField("Audit Label", aLblIn), formField("Auditor Email", aMailIn), formField("TTL Days (1-30)", aTtlIn)),
-    el("button", {
-      class: "btn btn-primary btn-sm", style: "margin-bottom:12px", type: "button", text: "Issue Read-Only Auditor Token",
+    el("button", { class: "btn btn-primary btn-sm", style: "margin-bottom:12px", type: "button", text: "Issue Read-Only Auditor Token",
       onclick: async () => {
         aErr.textContent = "";
         try {
           const tk = (await apiRequest("POST", `${orgBase}/tokens`, { label: aLblIn.value.trim(), auditor_email: aMailIn.value.trim(), ttl_days: Number(aTtlIn.value) || 14 })).token;
           _openIssuedAuditorTokenModal(tk); loadAuditorRoomLive();
         } catch (e) { aErr.appendChild(renderActionableError(e)); }
-      },
-    }), audTokSlot,
-  ));
+      } }), audTokSlot));
   loadAuditorRoomLive();
 }
 
