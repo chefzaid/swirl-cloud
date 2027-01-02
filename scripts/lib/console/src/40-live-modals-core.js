@@ -51,26 +51,20 @@ function _filterPodLogLines(rawLogs, rawQuery) {
 function openLivePodLogsModal(pod) {
   const pre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
   let [rawLogs, stopAutoTail] = ["", () => {}];
-  const controls = _createPodLogsControls(pod, {
-    onFilter: () => { pre.textContent = _filterPodLogLines(rawLogs, filterIn.value); }, onRefresh: () => fetchLogs(false),
-    onPrevChange: () => { if (controls.prevCb.checked) stopAutoTail(); fetchLogs(false); },
-  });
+  const controls = _createPodLogsControls(pod, { onFilter: () => { pre.textContent = _filterPodLogLines(rawLogs, filterIn.value); }, onRefresh: () => fetchLogs(false), onPrevChange: () => { if (controls.prevCb.checked) stopAutoTail(); fetchLogs(false); } });
   const { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar } = controls;
   async function fetchLogs(silent = false) {
     if (!silent) pre.textContent = t("loading");
     try {
       const qs = new URLSearchParams({ tail: tailSel.value });
       if (contSel.value) qs.set("container", contSel.value); if (prevCb.checked) qs.set("previous", "true");
-      const r = await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`);
-      rawLogs = r.logs || ""; pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
+      rawLogs = (await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`)).logs || "";
+      pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
       if (silent) pre.scrollTop = pre.scrollHeight;
     } catch (e) { if (!silent) pre.textContent = `Error loading live logs: ${e.message}`; }
   }
   stopAutoTail = _bindPodLogsAutoTail(autoBtn, fetchLogs);
-  openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, divBox(toolbar, pre), [
-    btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)),
-    btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")), btn(t("close"), closeModal),
-  ], stopAutoTail);
+  openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, divBox(toolbar, pre), [btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)), btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")), btn(t("close"), closeModal)], stopAutoTail);
   fetchLogs(false);
 }
 
@@ -146,13 +140,8 @@ function _openIamInviteModal(cachedGroups, onDone) {
     btn("Create & Invite User", async () => {
       mErr.textContent = "";
       try {
-        const res = await apiRequest("POST", "/v1/live/iam/users", {
-          username: uIn.value.trim(), email: eIn.value.trim(), firstName: fnIn.value.trim(), lastName: lnIn.value.trim(),
-          groupIds: gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value), requireTotp: totpCb.checked, sendEmail: mailCb.checked,
-        });
-        closeModal();
-        toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok");
-        onDone();
+        const res = await apiRequest("POST", "/v1/live/iam/users", { username: uIn.value.trim(), email: eIn.value.trim(), firstName: fnIn.value.trim(), lastName: lnIn.value.trim(), groupIds: gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value), requireTotp: totpCb.checked, sendEmail: mailCb.checked });
+        closeModal(); toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok"); onDone();
       } catch (err) { mErr.appendChild(renderActionableError(err)); }
     }, "btn btn-primary"),
   ]);
@@ -226,25 +215,17 @@ function _openIamUserSessionsModal(u) {
 
 function _buildIamUserRow(u, cachedGroups, onReload) {
   return [
-    divBox(cellStrong(u.username), cardSub(u.email || "—")),
-    `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
+    divBox(cellStrong(u.username), cardSub(u.email || "—")), `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
     cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
     divBox(cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"), (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null),
     divStyled("display:flex;flex-wrap:wrap;gap:4px", ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? subSpan("none") : null),
     pageActions(
-      btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)),
-      btnSm("Sessions", () => _openIamUserSessionsModal(u)),
+      btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)), btnSm("Sessions", () => _openIamUserSessionsModal(u)),
       btnSm("Reset PW/MFA", async () => {
-        try {
-          const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
-          toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok"); onReload();
-        } catch (e) { toast(e.message, "err"); }
+        try { const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] }); toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok"); onReload(); } catch (e) { toast(e.message, "err"); }
       }),
       btnSm(u.enabled ? "Disable" : "Enable", async () => {
-        try {
-          await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled });
-          toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok"); onReload();
-        } catch (e) { toast(e.message, "err"); }
+        try { await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled }); toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok"); onReload(); } catch (e) { toast(e.message, "err"); }
       }, `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`),
     ),
   ];
@@ -396,29 +377,20 @@ function openLivePodExecModal(pod) {
 }
 
 function _openDeploymentRevisionHistoryModal(namespace, deployment) {
-  openAsyncAuditModal(
-    `Deployment Revision History — ${namespace}/${deployment}`,
-    `Loading ReplicaSet revision history for ${namespace}/${deployment}…`,
-    `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`,
-    (hSlot, hist) => {
-      const revs = hist.revisions || [];
-      const canRollbackNonProd = (namespace === "apps-int" || namespace === "apps-uat");
-      hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
-        cellMono(`#${r.revision}`, true), cellMonoSm(r.replicaSet),
-        cellPill(r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired", r.active ? "ok" : "muted"),
-        monoSpan((r.images || []).join(" · "), "font-size:11px;word-break:break-word"),
-        formatDate(r.createdAt),
-        (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
-          try {
-            await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
-            toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn");
-            closeModal();
-            openLiveRolloutWatchModal(namespace, deployment);
-          } catch (err) { toast(err.message, "err"); }
-        }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : subSpan("GitOps only")),
-      ])) : cardSub("No ReplicaSet revisions found."));
-    },
-  );
+  openAsyncAuditModal(`Deployment Revision History — ${namespace}/${deployment}`, `Loading ReplicaSet revision history for ${namespace}/${deployment}…`, `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`, (hSlot, hist) => {
+    const [revs, canRollbackNonProd] = [hist.revisions || [], namespace === "apps-int" || namespace === "apps-uat"];
+    hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
+      cellMono(`#${r.revision}`, true), cellMonoSm(r.replicaSet),
+      cellPill(r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired", r.active ? "ok" : "muted"),
+      monoSpan((r.images || []).join(" · "), "font-size:11px;word-break:break-word"), formatDate(r.createdAt),
+      (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
+        try {
+          await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
+          toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn"); closeModal(); openLiveRolloutWatchModal(namespace, deployment);
+        } catch (err) { toast(err.message, "err"); }
+      }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : subSpan("GitOps only")),
+    ])) : cardSub("No ReplicaSet revisions found."));
+  });
 }
 
 function _buildRolloutWatchPodRow(namespace, p, stopPoll) {
@@ -606,23 +578,16 @@ function _buildProbeLatencySvg(targetUrl, vals) {
 
 function openProbeHistoryModal(targetUrl) {
   let win = "24h";
-  const holder = cardSub(`Loading ${win} synthetic latency & uptime trend for ${targetUrl}…`);
-  const winBar = filterPills("margin-bottom:10px");
+  const [holder, winBar] = [cardSub(`Loading ${win} synthetic latency & uptime trend for ${targetUrl}…`), filterPills("margin-bottom:10px")];
   async function loadHist() {
     winBar.textContent = "";
-    for (const opt of ["6h", "24h", "7d"]) {
-      winBar.appendChild(filterPill(opt, win === opt, () => { win = opt; loadHist(); }));
-    }
+    for (const opt of ["6h", "24h", "7d"]) winBar.appendChild(filterPill(opt, win === opt, () => { win = opt; loadHist(); }));
     holder.textContent = `Querying Prometheus ${win} probe history…`;
     try {
       const res = await apiGet(`/v1/live/probes/history?target=${encodeURIComponent(targetUrl)}&window=${encodeURIComponent(win)}`);
-      const sm = res.summary || {};
-      const vals = (res.points || []).filter((p) => p.latencyMs != null);
+      const [sm, vals] = [res.summary || {}, (res.points || []).filter((p) => p.latencyMs != null)];
       holder.textContent = "";
-      holder.appendChild(kpiRow(kpiCard(`${win} Uptime`, `${sm.uptimePct ?? 100}%`, `${sm.outagesCount || 0} outage sample(s)`),
-        kpiCard("Avg / P95 Latency", sm.avgLatencyMs != null ? `${sm.avgLatencyMs} ms` : "—", `P95: ${sm.p95LatencyMs ?? "—"} ms`),
-        kpiCard("Peak Latency", sm.maxLatencyMs != null ? `${sm.maxLatencyMs} ms` : "—", `${sm.samples || 0} sample(s)`),
-      ));
+      holder.appendChild(kpiRow(kpiCard(`${win} Uptime`, `${sm.uptimePct ?? 100}%`, `${sm.outagesCount || 0} outage sample(s)`), kpiCard("Avg / P95 Latency", sm.avgLatencyMs != null ? `${sm.avgLatencyMs} ms` : "—", `P95: ${sm.p95LatencyMs ?? "—"} ms`), kpiCard("Peak Latency", sm.maxLatencyMs != null ? `${sm.maxLatencyMs} ms` : "—", `${sm.samples || 0} sample(s)`)));
       holder.appendChild(vals.length >= 2 ? _buildProbeLatencySvg(targetUrl, vals) : callout("Insufficient time-series samples yet for this window."));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
