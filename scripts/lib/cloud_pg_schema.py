@@ -392,60 +392,37 @@ def _export_all_tables_sql(
 
 
 def export_sqlite_to_pg_sql(
-    sqlite_db_path: str | pathlib.Path,
-    *,
-    include_ddl: bool = True,
+    sqlite_db_path: str | pathlib.Path, *, include_ddl: bool = True,
 ) -> tuple[str, dict[str, object]]:
     """Export a live SQLite control-plane database to an idempotent PostgreSQL SQL script."""
     db_path = pathlib.Path(sqlite_db_path)
     if not db_path.is_file():
         raise SchemaMigrationError(f"SQLite database not found: {db_path}")
-
     canonical = collect_canonical_tables()
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         present_tables = {
-            row[0]
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-            ).fetchall()
+            row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()
         }
         unknown_tables = sorted(present_tables - set(canonical))
         if unknown_tables:
-            raise SchemaMigrationError(
-                f"Unknown SQLite tables not present in canonical schema: {', '.join(unknown_tables)}"
-            )
-
+            raise SchemaMigrationError(f"Unknown SQLite tables not present in canonical schema: {', '.join(unknown_tables)}")
         digest = schema_sha256()
-        lines: list[str] = [
-            "-- Swirl Cloud SQLite -> PostgreSQL 16+ deterministic migration dump",
-            f"-- Schema SHA-256: {digest}",
-            "BEGIN;",
-            "",
-        ]
+        lines: list[str] = ["-- Swirl Cloud SQLite -> PostgreSQL 16+ deterministic migration dump", f"-- Schema SHA-256: {digest}", "BEGIN;", ""]
         if include_ddl:
             lines.append(generate_postgres_ddl())
-
         tbl_sql, row_counts, serial_resets = _export_all_tables_sql(conn, canonical, present_tables)
         lines.extend(tbl_sql)
         if serial_resets:
-            lines.append("-- Synchronize BIGSERIAL sequences")
-            lines.extend(serial_resets)
-            lines.append("")
-
-        lines.append(
-            "INSERT INTO swirl_cloud_schema_migrations (version, schema_sha256) "
-            f"VALUES ('v1-sqlite-export', '{digest}') ON CONFLICT (version) DO NOTHING;"
-        )
+            lines.extend(["-- Synchronize BIGSERIAL sequences", *serial_resets, ""])
+        lines.append(f"INSERT INTO swirl_cloud_schema_migrations (version, schema_sha256) VALUES ('v1-sqlite-export', '{digest}') ON CONFLICT (version) DO NOTHING;")
         lines.append("COMMIT;")
         sql_text = "\n".join(lines) + "\n"
         summary = {
-            "schemaVersion": "v1",
-            "schemaSha256": digest,
+            "schemaVersion": "v1", "schemaSha256": digest,
             "dumpSha256": hashlib.sha256(sql_text.encode("utf-8")).hexdigest(),
-            "tables": row_counts,
-            "totalRows": sum(row_counts.values()),
+            "tables": row_counts, "totalRows": sum(row_counts.values()),
         }
         return sql_text, summary
     finally:

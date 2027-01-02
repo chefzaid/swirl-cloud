@@ -86,14 +86,20 @@ def _sign_update_feed_file(feed_path: Path, signing_key_path: str | Path, namesp
         raise RuntimeError(f"ssh-keygen -Y sign failed: {proc.stderr.strip()}")
 
 
+def _serialize_release_entry(rel: UpdateReleaseEntry) -> dict[str, Any]:
+    rel.validate()
+    return {
+        "version": rel.version, "releaseType": rel.release_type,
+        "publishedAt": rel.published_at, "supportUntil": rel.support_until,
+        "bundleSha256": rel.bundle_sha256, "vexSha256": rel.vex_sha256,
+        "trivyDbSha256": rel.trivy_db_sha256 or None,
+        "clamavCvdSha256": rel.clamav_cvd_sha256 or None, "freeOfCharge": rel.free_of_charge,
+    }
+
+
 def build_signed_update_feed(
-    *,
-    feed_url: str,
-    hosting_country: str,
-    releases: list[UpdateReleaseEntry],
-    output_dir: str | Path,
-    signing_key_path: str | Path,
-    namespace: str = "swirl-cloud-update-feed",
+    *, feed_url: str, hosting_country: str, releases: list[UpdateReleaseEntry],
+    output_dir: str | Path, signing_key_path: str | Path, namespace: str = "swirl-cloud-update-feed",
 ) -> dict[str, Any]:
     """Write `feed.json` and sign it offline with Ed25519 `ssh-keygen -Y sign`."""
     feed_url = cv.validate_https_url_no_ssrf(feed_url, label="feed_url", error_cls=ValueError)
@@ -105,29 +111,10 @@ def build_signed_update_feed(
         raise ValueError(f"Invalid signing_key_path {signing_key_path!r}")
     if not releases:
         raise ValueError("Update feed must contain at least one release entry")
-
-    def _serialize_entry(rel: UpdateReleaseEntry) -> dict[str, Any]:
-        rel.validate()
-        return {
-            "version": rel.version,
-            "releaseType": rel.release_type,
-            "publishedAt": rel.published_at,
-            "supportUntil": rel.support_until,
-            "bundleSha256": rel.bundle_sha256,
-            "vexSha256": rel.vex_sha256,
-            "trivyDbSha256": rel.trivy_db_sha256 or None,
-            "clamavCvdSha256": rel.clamav_cvd_sha256 or None,
-            "freeOfCharge": rel.free_of_charge,
-        }
-
-    entries = [_serialize_entry(rel) for rel in releases]
-
+    entries = [_serialize_release_entry(rel) for rel in releases]
     feed_obj = {
-        "schemaVersion": 1,
-        "feedUrl": feed_url,
-        "hostingCountry": hosting_country.upper(),
-        "generatedAt": cv.utc_now_iso(),
-        "releases": entries,
+        "schemaVersion": 1, "feedUrl": feed_url, "hostingCountry": hosting_country.upper(),
+        "generatedAt": cv.utc_now_iso(), "releases": entries,
     }
     out = Path(output_dir)
     if out.is_symlink():
@@ -140,10 +127,8 @@ def build_signed_update_feed(
     cv.safe_write_text(feed_path, raw, mode=0o600, label="update feed")
     _sign_update_feed_file(feed_path, signing_key_path, namespace)
     return {
-        "feedPath": str(feed_path),
-        "signaturePath": f"{feed_path}.sig",
-        "feedSha256": hashlib.sha256(raw.encode()).hexdigest(),
-        "releaseCount": len(entries),
+        "feedPath": str(feed_path), "signaturePath": f"{feed_path}.sig",
+        "feedSha256": hashlib.sha256(raw.encode()).hexdigest(), "releaseCount": len(entries),
     }
 
 

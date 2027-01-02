@@ -56,36 +56,23 @@ def _hash_key(raw_key: str) -> str:
 
 
 def create_consumer_key(
-    plane: cp.CloudControlPlane,
-    *,
-    org_id: str,
-    project_id: str,
-    api_name: str,
-    consumer_name: str,
-    rate_limit_rpm: int = 60,
-    monthly_quota: int = 100_000,
-    allowed_paths: list[str] | None = None,
-    now=None,
+    plane: cp.CloudControlPlane, *, org_id: str, project_id: str, api_name: str, consumer_name: str,
+    rate_limit_rpm: int = 60, monthly_quota: int = 100_000, allowed_paths: list[str] | None = None, now=None,
 ) -> dict:
     """Create a hashed API consumer key with independent RPM and monthly quota limits."""
     ensure_gateway_schema(plane)
     if (
-        isinstance(rate_limit_rpm, bool)
-        or isinstance(monthly_quota, bool)
-        or not isinstance(rate_limit_rpm, int)
-        or not isinstance(monthly_quota, int)
-        or rate_limit_rpm < 1
-        or monthly_quota < 1
+        isinstance(rate_limit_rpm, bool) or isinstance(monthly_quota, bool)
+        or not isinstance(rate_limit_rpm, int) or not isinstance(monthly_quota, int)
+        or rate_limit_rpm < 1 or monthly_quota < 1
     ):
         raise GatewayError("rate_limit_rpm and monthly_quota must be integers >= 1")
     prefix = secrets.token_hex(4)
     raw_token = f"swirl_gw_{prefix}_{secrets.token_urlsafe(24)}"
-    cid = cp.new_id("gwc")
-    ts = cp.iso(now)
+    cid, ts = cp.new_id("gwc"), cp.iso(now)
     paths = allowed_paths if allowed_paths is not None else ["*"]
     if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
         raise GatewayError("allowed_paths must be a non-empty list of path strings")
-
     plane.conn.execute(
         """INSERT INTO api_gateway_consumers (
                id, org_id, project_id, api_name, consumer_name, key_prefix, key_hash,
@@ -99,18 +86,10 @@ def create_consumer_key(
     plane.conn.commit()
     return {
         "consumer": {
-            "id": cid,
-            "org_id": org_id,
-            "project_id": project_id,
-            "api_name": api_name,
-            "consumer_name": consumer_name,
-            "key_prefix": prefix,
-            "rate_limit_rpm": int(rate_limit_rpm),
-            "monthly_quota": int(monthly_quota),
-            "monthly_used": 0,
-            "allowed_paths": paths,
-            "created_at": ts,
-            "revoked_at": None,
+            "id": cid, "org_id": org_id, "project_id": project_id, "api_name": api_name,
+            "consumer_name": consumer_name, "key_prefix": prefix,
+            "rate_limit_rpm": int(rate_limit_rpm), "monthly_quota": int(monthly_quota),
+            "monthly_used": 0, "allowed_paths": paths, "created_at": ts, "revoked_at": None,
         },
         "api_key": raw_token,
     }

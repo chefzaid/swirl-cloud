@@ -89,17 +89,9 @@ def _build_http_route_filters(exposure: str, access_group: str) -> list[dict]:
 
 
 def compile_http_exposure(
-    *,
-    name: str,
-    namespace: str,
-    hostname: str,
-    service_name: str,
-    service_port: int = 8080,
-    exposure: str = "public",
-    access_group: str = "",
-    path_prefix: str = "/",
-    public_gateway: str = "swirl-public-gateway",
-    private_gateway: str = "swirl-vpn-gateway",
+    *, name: str, namespace: str, hostname: str, service_name: str, service_port: int = 8080,
+    exposure: str = "public", access_group: str = "", path_prefix: str = "/",
+    public_gateway: str = "swirl-public-gateway", private_gateway: str = "swirl-vpn-gateway",
     gateway_namespace: str = "infra",
 ) -> dict:
     """Compile an HTTPRoute + exposure/DNS plan for public, staff-only, or private apps."""
@@ -109,22 +101,14 @@ def compile_http_exposure(
         path_prefix=path_prefix, public_gateway=public_gateway,
         private_gateway=private_gateway, gateway_namespace=gateway_namespace,
     )
-    if exposure == "private":
-        parent_gw, section_name, create_public_dns = private_gateway, "vpn-https", False
-    else:
-        parent_gw, section_name, create_public_dns = public_gateway, "websecure", True
-    filters = _build_http_route_filters(exposure, access_group)
-
+    parent_gw, section_name, create_public_dns = (
+        (private_gateway, "vpn-https", False) if exposure == "private" else (public_gateway, "websecure", True)
+    )
     route = {
-        "apiVersion": "gateway.networking.k8s.io/v1",
-        "kind": "HTTPRoute",
+        "apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute",
         "metadata": {
-            "name": name,
-            "namespace": namespace,
-            "labels": {
-                "swirl-cloud.io/exposure": exposure,
-                "app.kubernetes.io/managed-by": "swirl-cloud",
-            },
+            "name": name, "namespace": namespace,
+            "labels": {"swirl-cloud.io/exposure": exposure, "app.kubernetes.io/managed-by": "swirl-cloud"},
             "annotations": {
                 "swirl-cloud.io/public-dns": "true" if create_public_dns else "false",
                 **({"swirl-cloud.io/access-group": access_group.strip()} if access_group.strip() else {}),
@@ -135,17 +119,14 @@ def compile_http_exposure(
             "hostnames": [host],
             "rules": [{
                 "matches": [{"path": {"type": "PathPrefix", "value": path_prefix}}],
-                "filters": filters,
+                "filters": _build_http_route_filters(exposure, access_group),
                 "backendRefs": [{"name": service_name, "port": int(service_port)}],
             }],
         },
     }
     return {
-        "exposure": exposure,
-        "hostname": host,
-        "create_public_dns": create_public_dns,
-        "parent_gateway": parent_gw,
-        "manifest": route,
+        "exposure": exposure, "hostname": host, "create_public_dns": create_public_dns,
+        "parent_gateway": parent_gw, "manifest": route,
     }
 
 
@@ -170,61 +151,32 @@ def _validate_l4_route_inputs(protocol: str, external_port: int, service_port: i
 
 
 def compile_l4_route(
-    *,
-    name: str,
-    namespace: str,
-    protocol: str,
-    external_port: int,
-    service_name: str,
-    service_port: int,
+    *, name: str, namespace: str, protocol: str, external_port: int, service_name: str, service_port: int,
     allowed_source_cidrs: list[str] | None = None,
-    gateway_name: str = "swirl-l4-gateway",
-    gateway_namespace: str = "infra",
+    gateway_name: str = "swirl-l4-gateway", gateway_namespace: str = "infra",
 ) -> dict:
     """Compile a Gateway API TCPRoute or UDPRoute plus firewall metadata for declared L4 services."""
-    name = _slug(name, "name")
-    namespace = _slug(namespace, "namespace")
-    service_name = _slug(service_name, "service_name")
-    gateway_name = _slug(gateway_name, "gateway_name")
+    name, namespace = _slug(name, "name"), _slug(namespace, "namespace")
+    service_name, gateway_name = _slug(service_name, "service_name"), _slug(gateway_name, "gateway_name")
     gateway_namespace = _slug(gateway_namespace, "gateway_namespace")
     proto, ext_p, svc_p, parsed_cidrs = _validate_l4_route_inputs(protocol, external_port, service_port, allowed_source_cidrs)
-
-    kind = "TCPRoute" if proto == "TCP" else "UDPRoute"
-    section = f"{proto.lower()}-{ext_p}"
     route = {
         "apiVersion": "gateway.networking.k8s.io/v1alpha2",
-        "kind": kind,
+        "kind": "TCPRoute" if proto == "TCP" else "UDPRoute",
         "metadata": {
-            "name": name,
-            "namespace": namespace,
-            "labels": {
-                "swirl-cloud.io/l4-protocol": proto.lower(),
-                "app.kubernetes.io/managed-by": "swirl-cloud",
-            },
+            "name": name, "namespace": namespace,
+            "labels": {"swirl-cloud.io/l4-protocol": proto.lower(), "app.kubernetes.io/managed-by": "swirl-cloud"},
             "annotations": {
                 "swirl-cloud.io/external-port": str(ext_p),
                 "swirl-cloud.io/allowed-source-cidrs": ",".join(parsed_cidrs) if parsed_cidrs else "0.0.0.0/0",
             },
         },
         "spec": {
-            "parentRefs": [
-                {
-                    "name": gateway_name,
-                    "namespace": gateway_namespace,
-                    "sectionName": section,
-                }
-            ],
-            "rules": [
-                {
-                    "backendRefs": [{"name": service_name, "port": svc_p}],
-                }
-            ],
+            "parentRefs": [{"name": gateway_name, "namespace": gateway_namespace, "sectionName": f"{proto.lower()}-{ext_p}"}],
+            "rules": [{"backendRefs": [{"name": service_name, "port": svc_p}]}],
         },
     }
     return {
-        "protocol": proto,
-        "external_port": ext_p,
-        "dns_proxy_bypass": True,
-        "allowed_source_cidrs": parsed_cidrs or ["0.0.0.0/0"],
-        "manifest": route,
+        "protocol": proto, "external_port": ext_p, "dns_proxy_bypass": True,
+        "allowed_source_cidrs": parsed_cidrs or ["0.0.0.0/0"], "manifest": route,
     }

@@ -256,23 +256,16 @@ class WorkloadsMixin:
         return reg, repo, tag, digest_pinned
 
     @_require_k8s(reason='in-cluster credentials not mounted', summary={}, images=[])
-    def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
-        ns = _require_readable_ns(namespace)
-        raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns}/pods" if ns else "/api/v1/pods", reason="in-cluster credentials not mounted", summary={}, images=[])
-        if err is not None:
-            return err
-
+    def _collect_pod_images(self, raw: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], int]:
         agg: dict[str, dict[str, Any]] = {}
         total_containers = 0
         for p_ns, p in _iter_active_readable_pods(raw):
-            p_name = str((p.get("metadata") or {}).get("name") or "")
-            st = p.get("status") or {}
+            p_name, st, spec = str((p.get("metadata") or {}).get("name") or ""), p.get("status") or {}, p.get("spec") or {}
             id_map = {
                 str(cs.get("name") or ""): "sha256:" + str(cs.get("imageID") or "").split("@sha256:", 1)[1][:16]
                 for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or [])
                 if cs.get("name") and "@sha256:" in str(cs.get("imageID") or "")
             }
-            spec = p.get("spec") or {}
             for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
                 img = str(c.get("image") or "").strip()
                 if not img:
@@ -280,18 +273,22 @@ class WorkloadsMixin:
                 total_containers += 1
                 reg, repo, tag, pinned = self._parse_image_ref(img)
                 rec = agg.setdefault(img, {
-                    "image": img, "registry": reg, "repository": repo, "tag": tag,
-                    "digestPinned": pinned,
+                    "image": img, "registry": reg, "repository": repo, "tag": tag, "digestPinned": pinned,
                     "sovereignRegistry": reg.startswith("registry.") or reg.endswith(".internal"),
                     "namespaces": set(), "pods": set(), "runtimeDigests": set(), "containerCount": 0,
                 })
-                rec["namespaces"].add(p_ns)
-                rec["pods"].add(f"{p_ns}/{p_name}")
-                rec["containerCount"] += 1
+                rec["namespaces"].add(p_ns); rec["pods"].add(f"{p_ns}/{p_name}"); rec["containerCount"] += 1
                 rd = id_map.get(str(c.get("name") or ""))
                 if rd:
                     rec["runtimeDigests"].add(rd)
+        return agg, total_containers
 
+    def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
+        ns = _require_readable_ns(namespace)
+        raw, err = self._fetch_k8s_raw(f"/api/v1/namespaces/{ns}/pods" if ns else "/api/v1/pods", reason="in-cluster credentials not mounted", summary={}, images=[])
+        if err is not None:
+            return err
+        agg, total_containers = self._collect_pod_images(raw)
         images = [
             {
                 "image": rec["image"], "registry": rec["registry"], "repository": rec["repository"],
@@ -306,8 +303,7 @@ class WorkloadsMixin:
         return {
             "available": True,
             "summary": {
-                "uniqueImages": len(images),
-                "digestPinned": sum(1 for x in images if x["digestPinned"]),
+                "uniqueImages": len(images), "digestPinned": sum(1 for x in images if x["digestPinned"]),
                 "tagOnly": sum(1 for x in images if not x["digestPinned"]),
                 "sovereignRegistry": sum(1 for x in images if x["sovereignRegistry"]),
                 "externalRegistry": sum(1 for x in images if not x["sovereignRegistry"]),

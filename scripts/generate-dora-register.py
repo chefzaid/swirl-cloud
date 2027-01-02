@@ -158,64 +158,32 @@ def _build_dora_service_tables(contract_ref, entity_lei, provider_id, data_cc, a
 
 
 def _build_dora_tables(
-    *,
-    contract_ref,
-    entity_lei,
-    provider_name,
-    provider_id,
-    prov_cc,
-    data_cc,
-    law_cc,
-    annual_expense_eur,
-    start_s,
-    end_s,
-    notice_period_days,
-    audit_s,
-    exit_test_s,
-    critical_or_important,
-    subcontractors,
+    *, contract_ref, entity_lei, provider_name, provider_id, prov_cc, data_cc, law_cc,
+    annual_expense_eur, start_s, end_s, notice_period_days, audit_s, exit_test_s,
+    critical_or_important, subcontractors,
 ):
     b_02_01 = [{
-        "contract_reference_number": contract_ref,
-        "contract_type": "standalone_arrangement",
-        "currency": "EUR",
-        "annual_expense_eur": f"{float(annual_expense_eur):.2f}",
-        "start_date": start_s,
-        "end_date": end_s,
-        "notice_period_days": str(int(notice_period_days)),
-        "governing_law_country": law_cc,
-        "exit_plan_reference": "docs/guides/exit-plan.md",
+        "contract_reference_number": contract_ref, "contract_type": "standalone_arrangement",
+        "currency": "EUR", "annual_expense_eur": f"{float(annual_expense_eur):.2f}",
+        "start_date": start_s, "end_date": end_s, "notice_period_days": str(int(notice_period_days)),
+        "governing_law_country": law_cc, "exit_plan_reference": "docs/guides/exit-plan.md",
     }]
     b_02_02, b_07_01 = _build_dora_service_tables(
         contract_ref, entity_lei, provider_id, data_cc, audit_s, exit_test_s, critical_or_important,
     )
     b_05_01 = [{
-        "provider_id": provider_id,
-        "provider_name": provider_name,
-        "provider_type": "legal_person",
-        "hq_country": prov_cc,
-        "currency": "EUR",
-        "ultimate_parent_name": provider_name,
+        "provider_id": provider_id, "provider_name": provider_name, "provider_type": "legal_person",
+        "hq_country": prov_cc, "currency": "EUR", "ultimate_parent_name": provider_name,
     }]
     b_05_02 = [
         {
-            "contract_reference_number": contract_ref,
-            "ict_service_type": "S07",
-            "provider_id": provider_id,
-            "rank_in_chain": str(idx),
-            "subcontractor_name": sub["provider"] or sub["service"],
-            "subcontractor_service": sub["service"],
-            "data_received": sub["data_received"],
+            "contract_reference_number": contract_ref, "ict_service_type": "S07", "provider_id": provider_id,
+            "rank_in_chain": str(idx), "subcontractor_name": sub["provider"] or sub["service"],
+            "subcontractor_service": sub["service"], "data_received": sub["data_received"],
         }
         for idx, sub in enumerate(subcontractors, start=1)
     ]
-    return {
-        "B_02.01.csv": b_02_01,
-        "B_02.02.csv": b_02_02,
-        "B_05.01.csv": b_05_01,
-        "B_05.02.csv": b_05_02,
-        "B_07.01.csv": b_07_01,
-    }
+    return {"B_02.01.csv": b_02_01, "B_02.02.csv": b_02_02, "B_05.01.csv": b_05_01, "B_05.02.csv": b_05_02, "B_07.01.csv": b_07_01}
 
 
 def _validate_dora_inputs(

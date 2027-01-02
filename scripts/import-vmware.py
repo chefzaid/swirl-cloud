@@ -308,15 +308,9 @@ def _build_vm_domain_spec(vm: dict, mapped_size: dict, disks: list[dict], volume
 
 
 def render_kubevirt_migration_manifests(
-    vm: dict,
-    mapped_size: dict,
-    extra_vols: list[dict],
-    *,
-    namespace: str,
-    vcenter_url: str | None = None,
-    vcenter_secret_ref: str | None = None,
-    vcenter_thumbprint: str | None = None,
-    storage_class: str = "longhorn",
+    vm: dict, mapped_size: dict, extra_vols: list[dict], *, namespace: str,
+    vcenter_url: str | None = None, vcenter_secret_ref: str | None = None,
+    vcenter_thumbprint: str | None = None, storage_class: str = "longhorn",
 ) -> list[dict]:
     """Render CDI DataVolume(s) + KubeVirt VirtualMachine tailored for Linux or Windows guests."""
     if not NS_RE.fullmatch(str(namespace or "")):
@@ -328,40 +322,25 @@ def render_kubevirt_migration_manifests(
     )
     managed_labels = {
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-        "swirl.cloud/migrated-from": "vmware-vsphere",
-        "swirl.cloud/os-family": vm["os_family"],
+        "swirl.cloud/migrated-from": "vmware-vsphere", "swirl.cloud/os-family": vm["os_family"],
     }
-
-    docs: list[dict] = [
-        _build_cdi_datavolume(f"{slug}-root", namespace, managed_labels, {"vddk": vddk_src}, root_gib, storage_class),
-    ]
+    docs: list[dict] = [_build_cdi_datavolume(f"{slug}-root", namespace, managed_labels, {"vddk": vddk_src}, root_gib, storage_class)]
     disks: list[dict] = [{"name": "rootdisk", "disk": {"bus": "virtio"}, "bootOrder": 1}]
     volumes: list[dict] = [{"name": "rootdisk", "dataVolume": {"name": f"{slug}-root"}}]
-
     for idx, ev in enumerate(extra_vols, start=1):
         dv_name = f"{slug}-data-{idx}"
         docs.append(_build_cdi_datavolume(dv_name, namespace, managed_labels, {"blank": {}}, ev["requestedGiB"], storage_class))
         disks.append({"name": f"datadisk-{idx}", "disk": {"bus": "virtio"}})
         volumes.append({"name": f"datadisk-{idx}", "dataVolume": {"name": dv_name}})
-
     domain = _build_vm_domain_spec(vm, mapped_size, disks, volumes)
     docs.append({
-        "apiVersion": "kubevirt.io/v1",
-        "kind": "VirtualMachine",
-        "metadata": {
-            "name": slug,
-            "namespace": namespace,
-            "labels": {**managed_labels, "swirl.cloud/size": mapped_size["name"]},
-        },
+        "apiVersion": "kubevirt.io/v1", "kind": "VirtualMachine",
+        "metadata": {"name": slug, "namespace": namespace, "labels": {**managed_labels, "swirl.cloud/size": mapped_size["name"]}},
         "spec": {
-            "running": False,  # Start after rehearsal verification & virt-v2v cut-over
+            "running": False,
             "template": {
                 "metadata": {"labels": {"swirl.cloud/vm": slug}},
-                "spec": {
-                    "domain": domain,
-                    "networks": [{"name": "default", "pod": {}}],
-                    "volumes": volumes,
-                },
+                "spec": {"domain": domain, "networks": [{"name": "default", "pod": {}}], "volumes": volumes},
             },
         },
     })
