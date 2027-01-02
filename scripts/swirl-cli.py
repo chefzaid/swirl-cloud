@@ -843,6 +843,8 @@ def _add_baremetal_planning_parsers(bm_sub):
     bf.add_argument("--growth-per-quarter", type=int, default=1)
     bf.add_argument("--vat-pct", type=float, default=20.0)
     bf.add_argument("--avg-node-eur", type=float, default=89.0)
+    fw = bm_sub.add_parser("firmware-audit", help="Audit Redfish/IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene")
+    fw.add_argument("--allow-no-secure-boot", action="store_true")
 
 
 def build_parser():
@@ -1546,6 +1548,40 @@ def _run_remote_baremetal_server_action(args, base):
     }))
 
 
+def _remote_baremetal_planning_routes(args):
+    return {
+        "sla-audit": ("GET", "/v1/baremetal/sla-audit", None, None),
+        "latency-matrix": ("GET", "/v1/baremetal/latency-matrix", None, {"target_rtt_ms": getattr(args, "target_rtt_ms", 15.0)}),
+        "renewals": ("GET", "/v1/baremetal/renewals", None, {
+            "refresh_horizon_months": getattr(args, "refresh_horizon_months", 36),
+            "notice_lead_days": getattr(args, "notice_lead_days", 30),
+        }),
+        "migration-plan": ("GET", "/v1/baremetal/migration-plan", None, {
+            "target_provider": getattr(args, "target_provider", "") or None,
+            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
+        }),
+        "benchmarks": ("GET", "/v1/baremetal/benchmarks", None, {
+            "workload": getattr(args, "workload", "general"),
+            "provider": getattr(args, "provider", "") or None,
+            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
+            "limit": getattr(args, "limit", 25),
+        }),
+        "dr-simulate": ("POST", "/v1/baremetal/dr-simulate", {
+            "scenario": getattr(args, "scenario", "provider"),
+            "target": getattr(args, "target", ""),
+        }, None),
+        "budget-forecast": ("GET", "/v1/baremetal/budget-forecast", None, {
+            "months": getattr(args, "months", 24),
+            "growth_per_quarter": getattr(args, "growth_per_quarter", 1),
+            "vat_pct": getattr(args, "vat_pct", 20.0),
+            "avg_node_eur": getattr(args, "avg_node_eur", 89.0),
+        }),
+        "firmware-audit": ("GET", "/v1/baremetal/firmware-audit", None, {
+            "allow_no_secure_boot": (None, "true")[bool(getattr(args, "allow_no_secure_boot", False))],
+        }),
+    }
+
+
 def _remote_baremetal_advisor_routes(args):
     return {
         "scale-advisor": ("GET", "/v1/baremetal/scale-advisor", None, {
@@ -1577,32 +1613,7 @@ def _remote_baremetal_advisor_routes(args):
             "summary": getattr(args, "summary", ""), "datacenter": getattr(args, "datacenter", ""),
             "category": getattr(args, "category", "network"), "ticket_ref": getattr(args, "ticket_ref", ""),
         }, None),
-        "sla-audit": ("GET", "/v1/baremetal/sla-audit", None, None),
-        "latency-matrix": ("GET", "/v1/baremetal/latency-matrix", None, {"target_rtt_ms": getattr(args, "target_rtt_ms", 15.0)}),
-        "renewals": ("GET", "/v1/baremetal/renewals", None, {
-            "refresh_horizon_months": getattr(args, "refresh_horizon_months", 36),
-            "notice_lead_days": getattr(args, "notice_lead_days", 30),
-        }),
-        "migration-plan": ("GET", "/v1/baremetal/migration-plan", None, {
-            "target_provider": getattr(args, "target_provider", "") or None,
-            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
-        }),
-        "benchmarks": ("GET", "/v1/baremetal/benchmarks", None, {
-            "workload": getattr(args, "workload", "general"),
-            "provider": getattr(args, "provider", "") or None,
-            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
-            "limit": getattr(args, "limit", 25),
-        }),
-        "dr-simulate": ("POST", "/v1/baremetal/dr-simulate", {
-            "scenario": getattr(args, "scenario", "provider"),
-            "target": getattr(args, "target", ""),
-        }, None),
-        "budget-forecast": ("GET", "/v1/baremetal/budget-forecast", None, {
-            "months": getattr(args, "months", 24),
-            "growth_per_quarter": getattr(args, "growth_per_quarter", 1),
-            "vat_pct": getattr(args, "vat_pct", 20.0),
-            "avg_node_eur": getattr(args, "avg_node_eur", 89.0),
-        }),
+        **_remote_baremetal_planning_routes(args),
     }
 
 
@@ -1861,6 +1872,44 @@ def _run_local_project_ops(plane, args):
     return _print_json(fn()) if fn is not None else None
 
 
+def _local_baremetal_planning_handlers(plane, args):
+    return {
+        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(plane),
+        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(plane, target_rtt_ms=getattr(args, "target_rtt_ms", 15.0)),
+        "renewals": lambda: eu_baremetal.build_renewal_calendar(
+            plane,
+            refresh_horizon_months=getattr(args, "refresh_horizon_months", 36),
+            notice_lead_days=getattr(args, "notice_lead_days", 30),
+        ),
+        "migration-plan": lambda: eu_baremetal.build_migration_plan(
+            plane,
+            target_provider=getattr(args, "target_provider", ""),
+            max_monthly_eur=getattr(args, "max_monthly_eur", None),
+        ),
+        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
+            workload=getattr(args, "workload", "general"),
+            provider=getattr(args, "provider", ""),
+            max_monthly_eur=getattr(args, "max_monthly_eur", None),
+            limit=getattr(args, "limit", 25),
+        ),
+        "dr-simulate": lambda: eu_baremetal.simulate_dr_failover(
+            plane,
+            scenario=getattr(args, "scenario", "provider"),
+            target=getattr(args, "target", ""),
+        ),
+        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
+            plane,
+            months=getattr(args, "months", 24),
+            growth_nodes_per_quarter=getattr(args, "growth_per_quarter", 1),
+            vat_pct=getattr(args, "vat_pct", 20.0),
+            avg_growth_node_eur=getattr(args, "avg_node_eur", 89.0),
+        ),
+        "firmware-audit": lambda: eu_baremetal.build_firmware_audit(
+            plane, require_secure_boot=not bool(getattr(args, "allow_no_secure_boot", False)),
+        ),
+    }
+
+
 def _local_baremetal_advisor_handlers(plane, args):
     return {
         "scale-advisor": lambda: eu_baremetal.advise_baremetal_expansion(
@@ -1892,36 +1941,7 @@ def _local_baremetal_advisor_handlers(plane, args):
             datacenter=args.datacenter, category=args.category, ticket_ref=args.ticket_ref,
             actor=args.actor, role=args.role,
         ),
-        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(plane),
-        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(plane, target_rtt_ms=getattr(args, "target_rtt_ms", 15.0)),
-        "renewals": lambda: eu_baremetal.build_renewal_calendar(
-            plane,
-            refresh_horizon_months=getattr(args, "refresh_horizon_months", 36),
-            notice_lead_days=getattr(args, "notice_lead_days", 30),
-        ),
-        "migration-plan": lambda: eu_baremetal.build_migration_plan(
-            plane,
-            target_provider=getattr(args, "target_provider", ""),
-            max_monthly_eur=getattr(args, "max_monthly_eur", None),
-        ),
-        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
-            workload=getattr(args, "workload", "general"),
-            provider=getattr(args, "provider", ""),
-            max_monthly_eur=getattr(args, "max_monthly_eur", None),
-            limit=getattr(args, "limit", 25),
-        ),
-        "dr-simulate": lambda: eu_baremetal.simulate_dr_failover(
-            plane,
-            scenario=getattr(args, "scenario", "provider"),
-            target=getattr(args, "target", ""),
-        ),
-        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
-            plane,
-            months=getattr(args, "months", 24),
-            growth_nodes_per_quarter=getattr(args, "growth_per_quarter", 1),
-            vat_pct=getattr(args, "vat_pct", 20.0),
-            avg_growth_node_eur=getattr(args, "avg_node_eur", 89.0),
-        ),
+        **_local_baremetal_planning_handlers(plane, args),
     }
 
 

@@ -638,12 +638,25 @@ function _bmOpenBudgetForecastModal() {
   load();
 }
 
+function _bmOpenFirmwareAuditModal() {
+  const [sbCb, outSlot] = [el("input", { type: "checkbox", checked: true }), divText("Auditing DMTF Redfish, IPMI, UEFI Secure Boot & TPM 2.0 hygiene…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/firmware-audit${sbCb.checked ? "" : "?allow_no_secure_boot=true"}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Avg Firmware Score", `${r.averageFirmwareScore || 0}/100`, `${r.compliantCount || 0}/${r.serverCount || 0} compliant`), kpiCard("Redfish v1 Ready", `${r.redfishCapableCount || 0} server(s)`, `${r.mode}`), kpiCard("Audit SHA-256", String(r.auditSha256 || "").slice(0, 12), `${r.actionCount || 0} need review`)));
+    const rows = (r.items || []).map((x) => [cellStrong(x.hostname), `${x.provider}/${x.datacenter}`, x.oobInterface, `${x.tpm2Available ? "TPM2" : "No TPM"} · ${x.secureBootDefault ? "SecureBoot" : "Legacy"}`, cellPill(`${x.firmwareScore}/100 (${x.status})`, x.status === "compliant" ? "ok" : "warn")]);
+    outSlot.appendChild(buildTable(["Server", "Location", "Out-of-Band BMC", "Hardware Trust", "Status"], rows));
+  };
+  openModal("DMTF Redfish / IPMI Firmware & BIOS Hygiene Audit", divBox(_bmRow([el("label", { class: "card-sub" }, sbCb, " Require UEFI Secure Boot"), btnSm("Run Firmware Audit", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

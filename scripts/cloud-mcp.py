@@ -337,6 +337,11 @@ _TOOL_SPECS = [
         "description": "Read-only 6-60m EU bare-metal fleet capacity & EUR budget projection with VAT, growth nodes & hyperscaler savings.",
         "inputSchema": {"type": "object", "properties": {"months": {"type": "integer"}, "growth_per_quarter": {"type": "integer"}, "vat_pct": {"type": "number"}, "avg_node_eur": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_firmware_audit",
+        "description": "Read-only DMTF Redfish, IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene audit for EU dedicated servers.",
+        "inputSchema": {"type": "object", "properties": {"allow_no_secure_boot": {"type": "boolean"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1678,6 +1683,9 @@ class McpServer:
             growth_nodes_per_quarter=int(a["growth_per_quarter"]) if a.get("growth_per_quarter") is not None else 1,
             vat_pct=float(a["vat_pct"]) if a.get("vat_pct") is not None else 20.0,
             avg_growth_node_eur=float(a.get("avg_node_eur") or 89.0),
+        ),
+        "swirl_baremetal_firmware_audit": lambda self, a: eu_baremetal.build_firmware_audit(
+            self.plane, require_secure_boot=not bool(a.get("allow_no_secure_boot")),
         ),
     }
 
