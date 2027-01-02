@@ -302,13 +302,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 34 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 35 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(34, len(bm_tools))
+        self.assertEqual(35, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -342,6 +342,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_rfp_pack", {"org_name": "Acme EU", "node_count": 3, "min_cores": 8, "min_ram_gib": 64}),
             ("swirl_baremetal_rack_plan", {"rack_u": 42, "voltage_v": 230, "pdu_amps": 16}),
             ("swirl_baremetal_jurisdiction_audit", {}),
+            ("swirl_baremetal_burn_in_summary", {"max_wear_pct": 80}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -737,7 +738,16 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertEqual("A", ja_res["grade"])
         self.assertEqual(64, len(ja_res["auditSha256"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, firmware-audit, rfp-pack, rack-plan, jurisdiction-audit, bmc, power, summary, burn-in-script)
+        # EU Dedicated Server Hardware Burn-In & Acceptance Fleet Matrix
+        self.assertIn("/v1/baremetal/burn-in-summary", oa["paths"])
+        st_bs, bs_res = self._req("GET", "/v1/baremetal/burn-in-summary?max_wear_pct=80")
+        self.assertEqual(200, st_bs)
+        self.assertEqual("active-fleet", bs_res["mode"])
+        self.assertGreaterEqual(bs_res["serverCount"], 1)
+        self.assertEqual(80.0, bs_res["wearThresholdPct"])
+        self.assertEqual(64, len(bs_res["summarySha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, firmware-audit, rfp-pack, rack-plan, jurisdiction-audit, burn-in-summary, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -764,6 +774,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "rfp-pack", "--org-name", "Acme EU", "--nodes", "3", "--min-cores", "8", "--min-ram-gib", "64"],
             ["baremetal", "rack-plan", "--rack-u", "42", "--voltage-v", "230", "--pdu-amps", "16"],
             ["baremetal", "jurisdiction-audit"],
+            ["baremetal", "burn-in-summary", "--max-wear-pct", "80"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],

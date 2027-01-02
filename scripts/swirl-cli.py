@@ -862,7 +862,7 @@ def _add_baremetal_governance_parsers(bm_sub):
     rp.add_argument("--pdu-amps", type=float, default=16.0)
     ja = bm_sub.add_parser("jurisdiction-audit", help="Audit EU dedicated hosters for Schrems II, CLOUD Act & DORA exit")
     ja.add_argument("--allow-non-eu-parent", action="store_true")
-    bs = bm_sub.add_parser("burn-in-summary", help="Summarize EU dedicated-server NVMe SMART wear %, ECC & RMA burn-in matrix")
+    bs = bm_sub.add_parser("burn-in-summary", help="Summarize EU dedicated-server NVMe SMART wear pct, ECC & RMA burn-in matrix")
     bs.add_argument("--max-wear-pct", type=float, default=80.0)
 
 
