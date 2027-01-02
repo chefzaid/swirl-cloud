@@ -39,96 +39,62 @@ async function openSovereigntyScorecardModal() {
   try {
     const sc = await apiGet("/v1/live/sovereignty/scorecard");
     cachedSc = sc;
-    const pls = sc.pillars || [];
     const gCls = (sc.overallScore >= 90) ? "ok" : (sc.overallScore >= 80 ? "warn" : "err");
     holder.textContent = "";
     holder.appendChild(callout(`Overall Sovereign Cloud Maturity: Grade ${sc.grade || "—"} (${sc.overallScore ?? 0}/100) · Measured live at ${formatDate(sc.generatedAt)}`, gCls, "margin-bottom:12px"));
-    holder.appendChild(buildTable(["Sovereignty & Ops Pillar", "Score", "Live Runtime Evidence"], pls.map((p) => {
+    holder.appendChild(buildTable(["Sovereignty & Ops Pillar", "Score", "Live Runtime Evidence"], (sc.pillars || []).map((p) => {
       const pct = Math.max(0, Math.min(100, Math.round(Number(p.score || 0))));
       const col = pct >= 90 ? "var(--ok)" : (pct >= 75 ? "var(--warn)" : "var(--err)");
       return [
         cellStrong(p.label),
-        divStyled("min-width:130px",
-          monoDiv(`${p.score}%`, "font-size:12px;font-weight:700;margin-bottom:2px"),
-          divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden",
-            divStyled(`height:100%;width:${pct}%;background:${col}`),
-          ),
-        ),
+        divStyled("min-width:130px", monoDiv(`${p.score}%`, "font-size:12px;font-weight:700;margin-bottom:2px"), divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden", divStyled(`height:100%;width:${pct}%;background:${col}`))),
         spanText(p.detail || "—", "font-size:12px"),
       ];
     })));
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(callout(e.message || "Failed to compute sovereignty scorecard", "err"));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to compute sovereignty scorecard", "err")); }
 }
 
 async function openExecutiveReportModal() {
   const holder = cardSub("Compiling live Executive Platform Health & Sovereignty Report across Kubernetes, Argo CD, Vault, Prometheus, Elasticsearch, and GitLab…");
   let cachedRep = null;
+  const dlRep = (ext, mime, fn) => { if (cachedRep) downloadBlob(`swirl-cloud-executive-report-${new Date().toISOString().slice(0, 10)}.${ext}`, fn(cachedRep), mime); };
   openModal("Swirl Cloud — Executive Platform Health & Sovereignty Report", holder, [
-    btnSm("Download Markdown (.md)", () => {
-        if (!cachedRep) return;
-        const stamp = new Date().toISOString().slice(0, 10);
-        downloadBlob(`swirl-cloud-executive-report-${stamp}.md`, cachedRep.markdown || "", "text/markdown");
-      }, "btn btn-sm btn-primary"),
-    btnSm("Download JSON", () => {
-        if (!cachedRep) return;
-        const stamp = new Date().toISOString().slice(0, 10);
-        downloadBlob(`swirl-cloud-executive-report-${stamp}.json`, JSON.stringify(cachedRep, null, 2), "application/json");
-      }),
+    btnSm("Download Markdown (.md)", () => dlRep("md", "text/markdown", (r) => r.markdown || ""), "btn btn-sm btn-primary"),
+    btnSm("Download JSON", () => dlRep("json", "application/json", (r) => JSON.stringify(r, null, 2))),
     btn(t("close"), closeModal),
   ]);
   try {
     const rep = await apiGet("/v1/live/executive/report");
-    cachedRep = rep;
-    holder.textContent = "";
-    if (!rep || !rep.available) {
-      holder.appendChild(callout("Live executive report requires Kubernetes or Prometheus connectivity.", "warn"));
-      return;
-    }
+    cachedRep = rep; holder.textContent = "";
+    if (!rep || !rep.available) { holder.appendChild(callout("Live executive report requires Kubernetes or Prometheus connectivity.", "warn")); return; }
     const mdBox = renderSafeMarkdown(rep.markdown || "");
-    mdBox.style.maxHeight = "65vh";
-    mdBox.style.overflow = "auto";
+    mdBox.style.maxHeight = "65vh"; mdBox.style.overflow = "auto";
     holder.appendChild(mdBox);
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(renderActionableError(e));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
 }
 
 async function openReleasePreflightModal() {
   const holder = cardSub("Evaluating 8 live production release pre-flight gates across release freezes, nodes, Argo CD, CrashLoops/OOMKills, Vault/ESO, alerts, TLS certs, and storage runway…");
   let cachedPf = null;
   openModal("Swirl Cloud — Live Production Release Pre-Flight Gate", holder, [
-    btnSm("Download Gate Proof JSON", () => {
-        if (!cachedPf) return;
-        downloadBlob("swirl-release-preflight.json", JSON.stringify(cachedPf, null, 2), "application/json");
-      }),
+    btnSm("Download Gate Proof JSON", () => { if (cachedPf) downloadBlob("swirl-release-preflight.json", JSON.stringify(cachedPf, null, 2), "application/json"); }),
     btn(t("close"), closeModal),
   ]);
   try {
     const pf = await apiGet("/v1/live/deploy/preflight");
-    cachedPf = pf;
-    holder.textContent = "";
-    const goBanner = el("div", {
-      class: `callout ${pf.readyToDeploy ? "ok" : "err"}`,
-      style: "margin-bottom:12px",
-      text: pf.readyToDeploy
+    cachedPf = pf; holder.textContent = "";
+    holder.appendChild(callout(
+      pf.readyToDeploy
         ? `GO FOR DEPLOY — ${pf.passedCount}/${pf.totalChecks} gates passed (${pf.scorePct}%, 0 blocking failures).`
         : `NO-GO — ${pf.blockingFailures} blocking gate failure(s) detected (${pf.passedCount}/${pf.totalChecks} passed). Resolve before production rollout.`,
-    });
-    holder.appendChild(goBanner);
+      pf.readyToDeploy ? "ok" : "err", "margin-bottom:12px",
+    ));
     holder.appendChild(buildTable(["Gate", "Type", "Status", "Live Evidence"], (pf.checks || []).map((c) => [
-      cellStrong(c.label),
-      cellPill(c.blocking ? "Blocking" : "Advisory", "muted"),
+      cellStrong(c.label), cellPill(c.blocking ? "Blocking" : "Advisory", "muted"),
       cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
       c.detail || "—",
     ])));
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(renderActionableError(e));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
 }
 
 function _openOverviewGoldenSignalsModal() {
@@ -301,25 +267,24 @@ function _buildTopConsumerRow(r, idx, maxVal, m) {
   ];
 }
 
+const _TOP_CONSUMER_MODES = [
+  { id: "topCpu", label: "Top CPU", field: "cpuMillicores", unit: "m", color: "#6a33a6" },
+  { id: "topMemory", label: "Top Memory", field: "memoryMiB", unit: "MiB", color: "#e8650f" },
+  { id: "topNetwork", label: "Top Network", field: "networkKiBs", unit: "KiB/s", color: "#16a34a" },
+  { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
+];
+
 function _renderOverviewTopConsumersCard(container) {
   const topCard = cardStyled("margin-bottom:14px;display:none");
   container.appendChild(topCard);
   apiGet("/v1/live/metrics/top?limit=8").then((topData) => {
     if (!topData || !topData.available) return;
-    const modes = [
-      { id: "topCpu", label: "Top CPU", field: "cpuMillicores", unit: "m", color: "#6a33a6" },
-      { id: "topMemory", label: "Top Memory", field: "memoryMiB", unit: "MiB", color: "#e8650f" },
-      { id: "topNetwork", label: "Top Network", field: "networkKiBs", unit: "KiB/s", color: "#16a34a" },
-      { id: "topRestarts", label: "Top Restarts", field: "restarts", unit: "restarts", color: "#ef4444" },
-    ];
     let activeMode = "topCpu";
     const [tabsEl, bodyEl] = [filterPills(), divBox()];
     function paintTop() {
-      const m = modes.find((x) => x.id === activeMode) || modes[0];
+      const m = _TOP_CONSUMER_MODES.find((x) => x.id === activeMode) || _TOP_CONSUMER_MODES[0];
       tabsEl.textContent = "";
-      for (const opt of modes) {
-        tabsEl.appendChild(filterPill(`${opt.label} (${(topData[opt.id] || []).length})`, activeMode === opt.id, () => { activeMode = opt.id; paintTop(); }));
-      }
+      for (const opt of _TOP_CONSUMER_MODES) tabsEl.appendChild(filterPill(`${opt.label} (${(topData[opt.id] || []).length})`, activeMode === opt.id, () => { activeMode = opt.id; paintTop(); }));
       const rows = topData[m.id] || [];
       const maxVal = Math.max(1, ...rows.map((r) => Number(r[m.field] || 0)));
       bodyEl.textContent = "";
@@ -328,7 +293,7 @@ function _renderOverviewTopConsumersCard(container) {
     paintTop();
     topCard.style.display = "";
     topCard.appendChild(cardHeader("Live SRE Top-Consumers Leaderboard (kubectl top)", "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01.", pageActions(tabsEl, btnSm("Export CSV", () => {
-      const m = modes.find((x) => x.id === activeMode) || modes[0];
+      const m = _TOP_CONSUMER_MODES.find((x) => x.id === activeMode) || _TOP_CONSUMER_MODES[0];
       downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]]));
     }))));
     topCard.appendChild(bodyEl);
@@ -465,31 +430,30 @@ function _openTofuProviderModal() {
   ), [btnSm("Copy HCL", () => copyText(tofuSnippet, "OpenTofu provider HCL"), "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
 }
 
+const _PARITY_HUB_CREATE_KINDS = [
+  ["+ KVM VM", "vm", "btn btn-sm btn-primary"], ["+ Managed K8s (Kamaji)", "kubernetes", "btn btn-sm btn-primary"],
+  ["+ PostgreSQL (CNPG)", "postgres"], ["+ MariaDB", "mariadb"], ["+ ClickHouse", "clickhouse"], ["+ Valkey", "valkey"],
+  ["+ Kafka", "kafka"], ["+ RabbitMQ", "rabbitmq"], ["+ NATS", "nats"], ["+ OpenSearch", "opensearch"],
+  ["+ Qdrant Vector DB", "qdrant"], ["+ FerretDB (MongoDB)", "ferretdb"], ["+ L4/L7 HTTPS LB", "loadbalancer"],
+  ["+ Dual-Stack VPC", "network"], ["+ Floating IP", "public_ip"], ["+ S3 Bucket (COSI)", "bucket"],
+];
+
 function _renderOverviewParityHub(container) {
   const capMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
-  const liveReadyCnt = Object.values(capMap).filter((v) => v && v.available).length;
-  const totalCapCnt = Object.keys(capMap).length || 17;
-  const createKinds = [
-    ["+ KVM VM", "vm", "btn btn-sm btn-primary"], ["+ Managed K8s (Kamaji)", "kubernetes", "btn btn-sm btn-primary"],
-    ["+ PostgreSQL (CNPG)", "postgres"], ["+ MariaDB", "mariadb"], ["+ ClickHouse", "clickhouse"], ["+ Valkey", "valkey"],
-    ["+ Kafka", "kafka"], ["+ RabbitMQ", "rabbitmq"], ["+ NATS", "nats"], ["+ OpenSearch", "opensearch"],
-    ["+ Qdrant Vector DB", "qdrant"], ["+ FerretDB (MongoDB)", "ferretdb"], ["+ L4/L7 HTTPS LB", "loadbalancer"],
-    ["+ Dual-Stack VPC", "network"], ["+ Floating IP", "public_ip"], ["+ S3 Bucket (COSI)", "bucket"],
-  ];
+  const [liveReadyCnt, totalCapCnt] = [Object.values(capMap).filter((v) => v && v.available).length, Object.keys(capMap).length || 17];
   container.appendChild(cardMt(
     cardHeader("Cloud IaaS & PaaS Parity Hub (Ubicloud + Cozystack)", `Live driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "kubectl"} · ${liveReadyCnt}/${totalCapCnt} resource kinds ready · direct links to every compute, DBaaS, K8s, S3, LB, AI, RAG & IaC module.`, pageActions(
       btnSm("Sync Live State", async () => {
         try {
           const s = await apiRequest("POST", "/sync/run", {});
           toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok");
-          await refreshCoreData();
-          renderView();
+          await refreshCoreData(); renderView();
         } catch (e) { toast(String(e.message || e), "err"); }
       }),
       btnSm("OpenTofu Provider HCL", _openTofuProviderModal),
     )),
     actionRow("flex-wrap:wrap;gap:8px",
-      ...createKinds.map(([label, kind, cls]) => btnSm(label, () => openCreateView(kind), cls)),
+      ..._PARITY_HUB_CREATE_KINDS.map(([label, kind, cls]) => btnSm(label, () => openCreateView(kind), cls)),
       btnSm("S3 & SeaweedFS", () => navigate("storage-drains")),
       btnSm("CI Runners & Cache", () => { state.devTab = "runners"; navigate("dev-studio"); }),
       btnSm("AI Playground & RAG", () => navigate("ai-hub")),
@@ -951,10 +915,8 @@ function renderResources(container) {
 
 function _buildDirectoryOrgCard(org) {
   return cardBox(
-    el("div", { class: "card-header" }, divBox(el("h3", { class: "card-title" },
-        spanText(`Organization: ${org.org_id}`),
-        org.suspended ? statusPill("suspended") : statusPill("active"),
-      ),
+    el("div", { class: "card-header" }, divBox(
+      el("h3", { class: "card-title" }, spanText(`Organization: ${org.org_id}`), org.suspended ? statusPill("suspended") : statusPill("active")),
       cardSub(`${org.active_resources} active resources · ${formatEur(org.monthly_eur)}`),
     )),
     buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"],
@@ -962,19 +924,12 @@ function _buildDirectoryOrgCard(org) {
         const isActive = state.org === p.org_id && state.project === p.project_id;
         return [
           divBox(cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
-          cellPill(p.environment || "dev"),
-          p.default_region || "eu-west-1",
-          p.active_resources,
-          p.deleted_resources,
-          formatEur(p.monthly_eur),
+          cellPill(p.environment || "dev"), p.default_region || "eu-west-1", p.active_resources, p.deleted_resources, formatEur(p.monthly_eur),
           btnSm(isActive ? "Active" : "Switch", async () => {
             try {
-              state.org = p.org_id;
-              state.project = p.project_id;
-              safeStorageSet("swirl_console_org", state.org);
-              safeStorageSet("swirl_console_project", state.project);
-              await refreshCoreData();
-              navigate("overview");
+              state.org = p.org_id; state.project = p.project_id;
+              safeStorageSet("swirl_console_org", state.org); safeStorageSet("swirl_console_project", state.project);
+              await refreshCoreData(); navigate("overview");
             } catch (e) { toast(e.message, "err"); }
           }, `btn btn-sm${isActive ? " btn-ok" : " btn-primary"}`),
         ];

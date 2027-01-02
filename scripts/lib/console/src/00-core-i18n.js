@@ -606,6 +606,17 @@ function _appendHighlightedKv(pre, prefix, key, sep, val, { trailingComma = fals
   else pre.appendChild(document.createTextNode(val));
 }
 
+function _appendHighlightedHclLine(pre, line) {
+  const m = line.match(/^(\s*)(resource|data|variable|output|locals|provider|terraform)\b(.*)$/);
+  const kv = line.match(/^(\s*)([a-zA-Z0-9_-]+)(\s*=\s*)(.*)$/);
+  if (m) {
+    pre.appendChild(document.createTextNode(m[1]));
+    pre.appendChild(el("span", { class: "tok-kw", text: m[2] }));
+    pre.appendChild(document.createTextNode(m[3]));
+  } else if (kv) _appendHighlightedKv(pre, kv[1], kv[2], kv[3], kv[4]);
+  else pre.appendChild(document.createTextNode(line));
+}
+
 function renderCodeBox(text, lang = "yaml") {
   const pre = el("pre", { class: "code-box" });
   const lines = String(text || "").split("\n");
@@ -618,17 +629,7 @@ function renderCodeBox(text, lang = "yaml") {
       if (m) _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { trailingComma: true });
       else pre.appendChild(document.createTextNode(line));
     } else if (lang === "hcl") {
-      const m = line.match(/^(\s*)(resource|data|variable|output|locals|provider|terraform)\b(.*)$/);
-      const kv = line.match(/^(\s*)([a-zA-Z0-9_-]+)(\s*=\s*)(.*)$/);
-      if (m) {
-        pre.appendChild(document.createTextNode(m[1]));
-        pre.appendChild(el("span", { class: "tok-kw", text: m[2] }));
-        pre.appendChild(document.createTextNode(m[3]));
-      } else if (kv) {
-        _appendHighlightedKv(pre, kv[1], kv[2], kv[3], kv[4]);
-      } else {
-        pre.appendChild(document.createTextNode(line));
-      }
+      _appendHighlightedHclLine(pre, line);
     } else {
       const m = line.match(/^(\s*-?\s*)([A-Za-z0-9_./-]+)(:\s*)(.*)$/);
       if (m && line !== "---") _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { singleQuotes: true });

@@ -952,8 +952,7 @@ function _sidebarNavGroups() {
     grp("grpSecurity", [
       item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"),
       item("audit", "AU", "navAudit"), item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"),
-      item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }),
-      item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
+      item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }), item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
     ]),
   ];
 }
@@ -1376,9 +1375,8 @@ async function _renderResourceDrawerMetrics(body, base) {
 async function _renderResourceDrawerTab(body, res, tab) {
   if (tab === "overview") { _renderResourceDrawerOverview(body, res); return; }
   const base = `${scopeBase()}/resources/${encodeURIComponent(res.id)}`;
-  if (tab === "metrics") {
-    await _renderResourceDrawerMetrics(body, base);
-  } else if (tab === "yaml") {
+  if (tab === "metrics") { await _renderResourceDrawerMetrics(body, base); return; }
+  if (tab === "yaml") {
     const doc = await apiGet(`${base}/manifests`);
     body.textContent = "";
     body.appendChild(codeHdr("Rendered Cozystack / Kubernetes YAML", btnSm(t("copy"), () => copyText(doc.yaml || ""))));
@@ -1391,19 +1389,13 @@ async function _renderResourceDrawerTab(body, res, tab) {
     body.appendChild(codeHdr("OpenTofu HCL", btnSm(t("copy"), () => copyText(doc.hcl || "")), "margin-top:16px"));
     body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
   } else if (tab === "ops") {
-    const data = await apiGet(`${scopeBase()}/operations`);
-    const mine = (data.items || []).filter((j) => j.resource_id === res.id);
+    const mine = ((await apiGet(`${scopeBase()}/operations`)).items || []).filter((j) => j.resource_id === res.id);
     body.textContent = "";
-    body.appendChild(mine.length
-      ? buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"], mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at]))
-      : emptyState("No durable jobs recorded for this resource yet."));
+    body.appendChild(mine.length ? buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"], mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at])) : emptyState("No durable jobs recorded for this resource yet."));
   } else if (tab === "audit") {
-    const data = await apiGet(`${scopeBase()}/events?limit=100`);
-    const mine = (data.items || []).filter((e) => e.resource_id === res.id);
+    const mine = ((await apiGet(`${scopeBase()}/events?limit=100`)).items || []).filter((e) => e.resource_id === res.id);
     body.textContent = "";
-    body.appendChild(mine.length
-      ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason]))
-      : emptyState("No audit events recorded for this resource."));
+    body.appendChild(mine.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason])) : emptyState("No audit events recorded for this resource."));
   }
 }
 
