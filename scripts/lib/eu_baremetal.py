@@ -291,62 +291,40 @@ def configure_provider_account(
 
 def render_bootstrap_kit(server: dict[str, Any], provider_meta: dict[str, Any]) -> dict[str, Any]:
     """Render zero-touch cloud-init, RAID/LUKS, private VLAN & Swirl Cloud node-enrollment commands."""
-    hostname = server["hostname"]
-    k3s_role = server["k3s_role"]
+    hostname, k3s_role = server["hostname"], server["k3s_role"]
     join_flag = "--role server" if k3s_role == "control-plane" else "--role agent"
-    taint_hint = ""
-    if k3s_role == "gpu":
-        taint_hint = " --node-label swirl-cloud.io/gpu=true --node-taint nvidia.com/gpu=present:NoSchedule"
-    elif k3s_role == "storage":
-        taint_hint = " --node-label node.longhorn.io/create-default-disk=true"
-    elif k3s_role == "tenant" and server.get("tenant_slug"):
-        taint_hint = f" --node-label swirl-cloud.io/tenant={server['tenant_slug']}"
-
+    taint_map = {
+        "gpu": " --node-label swirl-cloud.io/gpu=true --node-taint nvidia.com/gpu=present:NoSchedule",
+        "storage": " --node-label node.longhorn.io/create-default-disk=true",
+        "tenant": f" --node-label swirl-cloud.io/tenant={server['tenant_slug']}" if server.get("tenant_slug") else "",
+    }
+    taint_hint = taint_map.get(k3s_role, "")
+    meta_json = json.dumps({
+        "provider": server["provider"], "sku": server["sku"], "datacenter": server["datacenter"],
+        "diskLayout": server["disk_layout"], "vlanId": server.get("vlan_id", ""), "k3sRole": k3s_role,
+    }, sort_keys=True)
     cloud_init = "\n".join([
-        "#cloud-config",
-        f"hostname: {hostname}",
-        "package_update: true",
-        "ssh_pwauth: false",
-        "disable_root: true",
-        "users:",
-        "  - name: ops",
-        "    groups: [sudo]",
-        "    shell: /bin/bash",
-        "    sudo: ALL=(ALL) NOPASSWD:ALL",
-        "write_files:",
-        "  - path: /etc/swirl-cloud/baremetal-node.json",
-        "    permissions: '0640'",
-        "    content: |",
-        f"      {json.dumps({'provider': server['provider'], 'sku': server['sku'], 'datacenter': server['datacenter'], 'diskLayout': server['disk_layout'], 'vlanId': server.get('vlan_id', ''), 'k3sRole': k3s_role}, sort_keys=True)}",
-        "runcmd:",
+        "#cloud-config", f"hostname: {hostname}", "package_update: true", "ssh_pwauth: false", "disable_root: true",
+        "users:", "  - name: ops", "    groups: [sudo]", "    shell: /bin/bash", "    sudo: ALL=(ALL) NOPASSWD:ALL",
+        "write_files:", "  - path: /etc/swirl-cloud/baremetal-node.json", "    permissions: '0640'",
+        "    content: |", f"      {meta_json}", "runcmd:",
         f"  - 'echo \"Swirl Cloud bare-metal bootstrap ({server['provider']} / {server['datacenter']}) ready\"'",
     ]) + "\n"
-
     enroll_cmd = (
         f"sudo ./scripts/lib/node-enrollment.sh {join_flag} "
         f"--node-name {hostname} --provider {server['provider']} --region {server['datacenter']}{taint_hint} "
         f"&& sudo ./scripts/configure-node-security.sh --apply"
     )
-    tofu_hcl = render_baremetal_tofu_hcl([server])
     digest = sha256_canonical_json({
-        "hostname": hostname,
-        "provider": server["provider"],
-        "sku": server["sku"],
-        "os_template": server["os_template"],
-        "disk_layout": server["disk_layout"],
-        "k3s_role": k3s_role,
+        "hostname": hostname, "provider": server["provider"], "sku": server["sku"],
+        "os_template": server["os_template"], "disk_layout": server["disk_layout"], "k3s_role": k3s_role,
     })
     return {
-        "hostname": hostname,
-        "provider": server["provider"],
-        "privateNetworkType": provider_meta["privateNetworkType"],
-        "firewallType": provider_meta["firewallType"],
-        "osTemplate": server["os_template"],
-        "diskLayout": server["disk_layout"],
-        "cloudInitYaml": cloud_init,
-        "enrollCommand": enroll_cmd,
-        "tofuHcl": tofu_hcl,
-        "bootstrapSha256": digest,
+        "hostname": hostname, "provider": server["provider"],
+        "privateNetworkType": provider_meta["privateNetworkType"], "firewallType": provider_meta["firewallType"],
+        "osTemplate": server["os_template"], "diskLayout": server["disk_layout"],
+        "cloudInitYaml": cloud_init, "enrollCommand": enroll_cmd,
+        "tofuHcl": render_baremetal_tofu_hcl([server]), "bootstrapSha256": digest,
     }
 
 
@@ -1451,20 +1429,11 @@ def list_auction_watchlists(plane: cp.CloudControlPlane) -> dict[str, Any]:
 
 
 def create_auction_watchlist(
-    plane: cp.CloudControlPlane,
-    *,
-    name: str,
-    max_monthly_eur: float,
-    min_cores: int = 4,
-    min_ram_gib: int = 32,
-    min_storage_gib: int = 400,
-    require_ecc: bool = False,
-    require_gpu: bool = False,
-    preferred_dcs: list[str] | None = None,
-    provider: str = "",
-    actor: str = "admin",
-    role: str = "admin",
-    now=None,
+    plane: cp.CloudControlPlane, *, name: str, max_monthly_eur: float,
+    min_cores: int = 4, min_ram_gib: int = 32, min_storage_gib: int = 400,
+    require_ecc: bool = False, require_gpu: bool = False,
+    preferred_dcs: list[str] | None = None, provider: str = "",
+    actor: str = "admin", role: str = "admin", now=None,
 ) -> dict[str, Any]:
     """Save a persistent EU bare-metal / Hetzner Server Auction bargain hunter rule."""
     ensure_baremetal_schema(plane)
@@ -1490,17 +1459,15 @@ def create_auction_watchlist(
                  provider = excluded.provider, max_monthly_eur = excluded.max_monthly_eur,
                  min_cores = excluded.min_cores, min_ram_gib = excluded.min_ram_gib,
                  min_storage_gib = excluded.min_storage_gib, require_ecc = excluded.require_ecc,
-                 require_gpu = excluded.require_gpu, preferred_dcs_json = excluded.preferred_dcs_json,
-                 enabled = 1""",
+                 require_gpu = excluded.require_gpu, preferred_dcs_json = excluded.preferred_dcs_json, enabled = 1""",
             (
                 wid, clean_name, prov, round(cap, 2), max(1, int(min_cores)), max(4, int(min_ram_gib)),
-                max(0, int(min_storage_gib)), int(bool(require_ecc)), int(bool(require_gpu)),
-                json.dumps(dcs), actor, ts,
+                max(0, int(min_storage_gib)), int(bool(require_ecc)), int(bool(require_gpu)), json.dumps(dcs), actor, ts,
             ),
         )
         plane._record_audit(
-            actor, role, "baremetal.watchlist.create", "platform", "baremetal", wid,
-            None, {"name": clean_name, "max_monthly_eur": round(cap, 2), "provider": prov},
+            actor, role, "baremetal.watchlist.create", "platform", "baremetal", wid, None,
+            {"name": clean_name, "max_monthly_eur": round(cap, 2), "provider": prov},
             "allowed", f"Saved watchlist {clean_name} (<= {cap:.2f} EUR/mo)", now,
         )
     row = plane.conn.execute("SELECT * FROM baremetal_auction_watchlists WHERE name = ?", (clean_name,)).fetchone()
@@ -1955,9 +1922,7 @@ _IPXE_OS_PROFILES: dict[str, dict[str, str]] = {
 
 
 def render_ipxe_netboot_profile(
-    plane: cp.CloudControlPlane,
-    *,
-    os_profile: str = "ubuntu-24.04-lts",
+    plane: cp.CloudControlPlane, *, os_profile: str = "ubuntu-24.04-lts",
     kernel_mirror: str = "https://boot.example.eu/ipxe",
     seed_base_url: str = "https://cloud.example.eu/v1/baremetal/seed",
 ) -> dict[str, Any]:
@@ -1973,42 +1938,26 @@ def render_ipxe_netboot_profile(
     active = [s for s in list_servers(plane, include_decommissioned=False) if s["status"] != "quarantined"]
     prof = _IPXE_OS_PROFILES[prof_key]
     lines = [
-        "#!ipxe",
-        "# Generated by Swirl Cloud EU Bare-Metal iPXE Netboot Generator (secret-free, HTTPS-only)",
-        f"set mirror {mirror}",
-        f"set seed_url {seed}",
-        f"set default_profile {prof_key}",
-        "",
+        "#!ipxe", "# Generated by Swirl Cloud EU Bare-Metal iPXE Netboot Generator (secret-free, HTTPS-only)",
+        f"set mirror {mirror}", f"set seed_url {seed}", f"set default_profile {prof_key}", "",
         "menu Swirl Cloud Sovereign EU Bare-Metal Netboot",
         *[f"item {k} {v['label']}" for k, v in _IPXE_OS_PROFILES.items()],
-        "choose --default ${default_profile} --timeout 8000 target && goto ${target}",
-        "",
+        "choose --default ${default_profile} --timeout 8000 target && goto ${target}", "",
     ]
     for k, v in _IPXE_OS_PROFILES.items():
-        lines.extend([
-            f":{k}",
-            f"kernel ${{mirror}}/{v['kernel']} {v['cmdline']} swirl.host=${{hostname}}",
-            f"initrd ${{mirror}}/{v['initrd']}",
-            "boot",
-            "",
-        ])
+        lines.extend([f":{k}", f"kernel ${{mirror}}/{v['kernel']} {v['cmdline']} swirl.host=${{hostname}}", f"initrd ${{mirror}}/{v['initrd']}", "boot", ""])
     script = "\n".join(lines)
     targets = [
         {
-            "serverId": s["id"], "hostname": s["hostname"], "provider": s["provider"],
-            "datacenter": s["datacenter"], "k3sRole": s["k3s_role"],
-            "bootProfile": prof_key, "kernelUrl": f"{mirror}/{prof['kernel']}",
-            "seedUrl": f"{seed}/{s['hostname']}",
+            "serverId": s["id"], "hostname": s["hostname"], "provider": s["provider"], "datacenter": s["datacenter"],
+            "k3sRole": s["k3s_role"], "bootProfile": prof_key, "kernelUrl": f"{mirror}/{prof['kernel']}", "seedUrl": f"{seed}/{s['hostname']}",
         }
         for s in sorted(active, key=lambda r: (r["provider"], r["hostname"]))
     ]
     return {
-        "osProfile": prof_key, "profileLabel": prof["label"],
-        "kernelMirror": mirror, "seedBaseUrl": seed,
-        "availableProfiles": sorted(_IPXE_OS_PROFILES),
-        "targetCount": len(targets), "targets": targets,
-        "ipxeScript": script,
-        "profileSha256": sha256_canonical_json({"profile": prof_key, "mirror": mirror, "script": script}),
+        "osProfile": prof_key, "profileLabel": prof["label"], "kernelMirror": mirror, "seedBaseUrl": seed,
+        "availableProfiles": sorted(_IPXE_OS_PROFILES), "targetCount": len(targets), "targets": targets,
+        "ipxeScript": script, "profileSha256": sha256_canonical_json({"profile": prof_key, "mirror": mirror, "script": script}),
     }
 
 
@@ -2714,6 +2663,19 @@ def _audit_server_firmware_row(srv: dict[str, Any], require_secure_boot: bool) -
     }
 
 
+_REFERENCE_3_HOSTER_FLEET: tuple[dict[str, Any], ...] = (
+    {"id": "bm-ref-ovh", "hostname": "eu-node-ovh-01", "provider": "ovhcloud", "datacenter": "GRA", "sku": "ovh-advance-1-gen2", "cores": 8, "ram_gib": 64},
+    {"id": "bm-ref-hz", "hostname": "eu-node-hz-02", "provider": "hetzner", "datacenter": "FSN1", "sku": "hetzner-ax42", "cores": 8, "ram_gib": 64},
+    {"id": "bm-ref-byo", "hostname": "eu-rack-byo-03", "provider": "redfish-byo", "datacenter": "PAR-COLO", "sku": "byo-redfish-1u-standard", "cores": 12, "ram_gib": 64},
+)
+
+
+def _active_or_reference_fleet(plane, *, exclude_quarantined: bool = False) -> tuple[list[dict[str, Any]], bool]:
+    servers = list_servers(plane, include_decommissioned=False)
+    active = [s for s in servers if not exclude_quarantined or s.get("status") != "quarantined"]
+    return (active, False) if active else ([dict(x) for x in _REFERENCE_3_HOSTER_FLEET], True)
+
+
 def build_firmware_audit(
     plane: cp.CloudControlPlane,
     *,
@@ -2721,13 +2683,7 @@ def build_firmware_audit(
 ) -> dict[str, Any]:
     """Audit DMTF Redfish, IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene across EU servers."""
     ensure_baremetal_schema(plane)
-    active = list_servers(plane, include_decommissioned=False)
-    ref_mode = not active
-    fleet = active or [
-        {"id": "bm-ref-ovh", "hostname": "eu-node-ovh-01", "provider": "ovhcloud", "datacenter": "GRA"},
-        {"id": "bm-ref-hz", "hostname": "eu-node-hz-02", "provider": "hetzner", "datacenter": "FSN1"},
-        {"id": "bm-ref-byo", "hostname": "eu-rack-byo-03", "provider": "redfish-byo", "datacenter": "PAR-COLO"},
-    ]
+    fleet, ref_mode = _active_or_reference_fleet(plane)
     rows = [_audit_server_firmware_row(s, bool(require_secure_boot)) for s in fleet]
     avg_score = round(sum(r["firmwareScore"] for r in rows) / max(1, len(rows)), 1)
     compliant = sum(1 for r in rows if r["status"] == "compliant")
@@ -2861,13 +2817,7 @@ def build_rack_power_plan(
     breaker = max(10.0, min(63.0, float(pdu_breaker_amps or 16.0)))
     cat = bm_cat.load_catalog(catalog_path)
     sku_map = {o["sku"]: o for o in cat.get("offerings") or []}
-    active = [s for s in list_servers(plane, include_decommissioned=False) if s.get("status") != "quarantined"]
-    ref_mode = not active
-    targets = active or [
-        {"hostname": "eu-cp-01", "provider": "ovhcloud", "datacenter": "GRA", "sku": "ovh-advance-1-gen2", "cores": 8, "ram_gib": 64},
-        {"hostname": "eu-cp-02", "provider": "scaleway", "datacenter": "fr-par-1", "sku": "scw-em-a610r-nvme", "cores": 12, "ram_gib": 64},
-        {"hostname": "eu-cp-03", "provider": "hetzner", "datacenter": "FSN1", "sku": "hetzner-ax42", "cores": 8, "ram_gib": 64},
-    ]
+    targets, ref_mode = _active_or_reference_fleet(plane, exclude_quarantined=True)
     items = [_rack_server_spec(s, sku_map, voltage_v) for s in targets]
     used_u = 3 + sum(x["uHeight"] for x in items)
     total_load_w = round(sum(x["loadWatts"] for x in items) + 180.0, 1)
