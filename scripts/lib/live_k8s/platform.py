@@ -19,65 +19,42 @@ class PlatformMixin:
 
     @_require_k8s(reason='in-cluster ServiceAccount token not mounted')
     def get_cluster_summary(self) -> dict[str, Any]:
-        nodes_raw = self._request("GET", "/api/v1/nodes")
         nodes = []
-        for n in nodes_raw.get("items") or []:
-            meta = n.get("metadata") or {}
-            st = n.get("status") or {}
+        for n in (self._request("GET", "/api/v1/nodes").get("items") or []):
+            meta, st = n.get("metadata") or {}, n.get("status") or {}
             conds = {c.get("type"): c.get("status") for c in (st.get("conditions") or [])}
-            info = st.get("nodeInfo") or {}
-            alloc = st.get("allocatable") or {}
+            info, alloc = st.get("nodeInfo") or {}, st.get("allocatable") or {}
             nodes.append({
-                "name": meta.get("name"),
-                "ready": conds.get("Ready") == "True",
-                "kubeletVersion": info.get("kubeletVersion", ""),
-                "osImage": info.get("osImage", ""),
-                "arch": info.get("architecture", ""),
-                "cpu": alloc.get("cpu", ""),
-                "memory": alloc.get("memory", ""),
+                "name": meta.get("name"), "ready": conds.get("Ready") == "True",
+                "kubeletVersion": info.get("kubeletVersion", ""), "osImage": info.get("osImage", ""),
+                "arch": info.get("architecture", ""), "cpu": alloc.get("cpu", ""), "memory": alloc.get("memory", ""),
                 "unschedulable": bool((n.get("spec") or {}).get("unschedulable")),
             })
-
         workloads = self.list_workloads()
         es_items = []
         for es in self._safe_list_raw("/apis/external-secrets.io/v1/externalsecrets").get("items") or []:
             meta = es.get("metadata") or {}
-            conds = (es.get("status") or {}).get("conditions") or []
-            ready_cond = next((c for c in conds if c.get("type") == "Ready"), {})
-            es_items.append({
-                "namespace": meta.get("namespace"),
-                "name": meta.get("name"),
-                "ready": ready_cond.get("status") == "True",
-                "reason": ready_cond.get("reason", ""),
-            })
-
+            ready_cond = next((c for c in ((es.get("status") or {}).get("conditions") or []) if c.get("type") == "Ready"), {})
+            es_items.append({"namespace": meta.get("namespace"), "name": meta.get("name"), "ready": ready_cond.get("status") == "True", "reason": ready_cond.get("reason", "")})
         warnings = []
         for ev in self._safe_list_raw("/api/v1/events?fieldSelector=type%3DWarning&limit=30").get("items") or []:
             inv = ev.get("involvedObject") or {}
             warnings.append({
-                "namespace": (ev.get("metadata") or {}).get("namespace", ""),
-                "object": f"{inv.get('kind', '')}/{inv.get('name', '')}",
-                "reason": ev.get("reason", ""),
-                "message": str(ev.get("message", ""))[:200],
-                "count": ev.get("count", 1),
-                "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
+                "namespace": (ev.get("metadata") or {}).get("namespace", ""), "object": f"{inv.get('kind', '')}/{inv.get('name', '')}",
+                "reason": ev.get("reason", ""), "message": str(ev.get("message", ""))[:200],
+                "count": ev.get("count", 1), "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
             })
-
         return _ok_resp({
             "nodes": nodes,
             "counts": {
-                "nodesReady": sum(1 for n in nodes if n["ready"]),
-                "nodesTotal": len(nodes),
+                "nodesReady": sum(1 for n in nodes if n["ready"]), "nodesTotal": len(nodes),
                 "deploymentsTotal": len(workloads["deployments"]),
                 "deploymentsReady": sum(1 for d in workloads["deployments"] if d["readyReplicas"] >= d["replicas"] and d["replicas"] > 0),
-                "podsRunning": sum(1 for p in workloads["pods"] if p["phase"] == "Running"),
-                "podsTotal": len(workloads["pods"]),
-                "externalSecretsReady": sum(1 for e in es_items if e["ready"]),
-                "externalSecretsTotal": len(es_items),
+                "podsRunning": sum(1 for p in workloads["pods"] if p["phase"] == "Running"), "podsTotal": len(workloads["pods"]),
+                "externalSecretsReady": sum(1 for e in es_items if e["ready"]), "externalSecretsTotal": len(es_items),
                 "warningEvents": len(warnings),
             },
-            "externalSecrets": es_items,
-            "warningEvents": warnings[:20],
+            "externalSecrets": es_items, "warningEvents": warnings[:20],
         })
 
     @_require_k8s(reason='in-cluster credentials not mounted', quotas=[])

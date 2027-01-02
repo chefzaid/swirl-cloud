@@ -371,58 +371,35 @@ class ResourcesMixin:
         """Rebuild a VM's root disk from a verified official or custom image while keeping volumes/network intact."""
         import cloud_images
 
-        row = self.conn.execute(
-            "SELECT * FROM resources WHERE id=? AND kind='vm' AND deleted_at IS NULL",
-            (resource_id,),
-        ).fetchone()
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='vm' AND deleted_at IS NULL", (resource_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"VM {resource_id!r} not found")
         before = self._row_to_resource(row)
         self._check_not_suspended(before["org_id"])
         self._enforce(actor, role, "resource.update", before["org_id"], before["project_id"],
-                      resource_id=resource_id, tags=before["tags"],
-                      tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
-
-        arch = before["spec"].get("arch", "x86_64")
+                      resource_id=resource_id, tags=before["tags"], tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
         resolved = cloud_images.resolve_image(
-            self,
-            org_id=before["org_id"],
-            project_id=before["project_id"],
-            image_id=new_image,
-            arch=arch,
-            catalog_path=catalog_path or cloud_images.DEFAULT_VM_IMAGES_PATH,
+            self, org_id=before["org_id"], project_id=before["project_id"], image_id=new_image,
+            arch=before["spec"].get("arch", "x86_64"), catalog_path=catalog_path or cloud_images.DEFAULT_VM_IMAGES_PATH,
         )
-
-        new_spec = dict(before["spec"])
-        previous_image = new_spec.get("image", "")
-        new_spec["image"] = resolved["id"]
-        new_spec["imageSha256"] = resolved["sha256"]
-        new_spec["rebuildCount"] = int(new_spec.get("rebuildCount") or 0) + 1
+        previous_image = before["spec"].get("image", "")
+        new_spec = {**before["spec"], "image": resolved["id"], "imageSha256": resolved["sha256"], "rebuildCount": int(before["spec"].get("rebuildCount") or 0) + 1}
         if ssh_public_key:
             new_spec["sshPublicKey"] = ssh_public_key
-
-        ts = iso(now)
+        ts, job_id = iso(now), new_id("job")
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(
                 "UPDATE resources SET spec_json=?, desired_state='running', actual_state='rebuilding', updated_at=? WHERE id=?",
                 (json.dumps(new_spec, sort_keys=True), ts, resource_id),
             )
-            job_id = new_id("job")
             self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'rebuild', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
+                "VALUES (?, ?, 'rebuild', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
                 (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
             )
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
-            self._record_audit(
-                actor, role, "resource.update", before["org_id"], before["project_id"],
-                resource_id, before, after, "allowed",
-                f"rebuild image {previous_image!r} -> {resolved['id']!r}", now,
-            )
+            self._record_audit(actor, role, "resource.update", before["org_id"], before["project_id"], resource_id, before, after, "allowed", f"rebuild image {previous_image!r} -> {resolved['id']!r}", now)
             self.conn.execute("COMMIT")
             return after, {"id": job_id, "status": "queued", "image": resolved}
         except Exception:

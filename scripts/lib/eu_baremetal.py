@@ -494,25 +494,11 @@ def _build_server_draft(
 
 
 def provision_server(
-    plane: cp.CloudControlPlane,
-    *,
-    provider: str,
-    sku: str,
-    hostname: str,
-    datacenter: str = "",
-    k3s_role: str = "worker",
-    os_template: str = "",
-    disk_layout: str = "raid1-nvme-luks",
-    vlan_id: str = "",
-    tenant_slug: str = "",
-    mode: str = "order",
-    provider_server_ref: str = "",
-    approved_by: str | None = None,
-    dry_run: bool = False,
-    actor: str = "admin",
-    role: str = "admin",
-    catalog_path=None,
-    now=None,
+    plane: cp.CloudControlPlane, *, provider: str, sku: str, hostname: str,
+    datacenter: str = "", k3s_role: str = "worker", os_template: str = "",
+    disk_layout: str = "raid1-nvme-luks", vlan_id: str = "", tenant_slug: str = "",
+    mode: str = "order", provider_server_ref: str = "", approved_by: str | None = None,
+    dry_run: bool = False, actor: str = "admin", role: str = "admin", catalog_path=None, now=None,
 ) -> dict[str, Any]:
     """Plan (dry_run=True) or provision/adopt a European bare-metal dedicated server."""
     ensure_baremetal_schema(plane)
@@ -530,19 +516,14 @@ def provision_server(
     kit = render_bootstrap_kit(draft, meta)
     if dry_run:
         return {"dryRun": True, "server": draft, "spendGuardrail": guard, "bootstrap": kit}
-
     ts = cp.iso(now)
     draft["bootstrap_sha256"] = kit["bootstrapSha256"]
     with plane.conn:
         if plane.conn.execute("SELECT 1 FROM baremetal_servers WHERE hostname=?", (clean_host,)).fetchone():
             raise BareMetalError(f"Bare-metal hostname {clean_host!r} already exists")
         plane.conn.execute(
-            """INSERT INTO baremetal_servers
-               (id, provider, sku, hostname, datacenter, country, k3s_role, os_template, disk_layout,
-                vlan_id, tenant_slug, cores, ram_gib, usable_storage_gib, gpu_count, monthly_eur,
-                setup_fee_eur, mode, status, enrolled_host_id, provider_server_ref, burn_in_json,
-                bootstrap_sha256, created_by, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)""",
+            "INSERT INTO baremetal_servers (id, provider, sku, hostname, datacenter, country, k3s_role, os_template, disk_layout, vlan_id, tenant_slug, cores, ram_gib, usable_storage_gib, gpu_count, monthly_eur, setup_fee_eur, mode, status, enrolled_host_id, provider_server_ref, burn_in_json, bootstrap_sha256, created_by, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)",
             (
                 draft["id"], prov, draft["sku"], clean_host, dc, country, draft["k3s_role"], os_tpl,
                 draft["disk_layout"], draft["vlan_id"], draft["tenant_slug"], draft["cores"], draft["ram_gib"],
@@ -774,14 +755,8 @@ def issue_bmc_session(
 
 
 def decommission_server(
-    plane: cp.CloudControlPlane,
-    server_id: str,
-    *,
-    wipe_method: str = "nvme-crypto-erase",
-    cancel_provider_billing: bool = False,
-    actor: str = "admin",
-    role: str = "admin",
-    now=None,
+    plane: cp.CloudControlPlane, server_id: str, *, wipe_method: str = "nvme-crypto-erase",
+    cancel_provider_billing: bool = False, actor: str = "admin", role: str = "admin", now=None,
 ) -> dict[str, Any]:
     """Drain/retire linked host, run cryptographic disk wipe record, and emit SHA-256 destruction cert."""
     server = get_server(plane, server_id)
@@ -793,39 +768,25 @@ def decommission_server(
     if server["enrolled_host_id"]:
         plane.drain_host(server["enrolled_host_id"], actor=actor, role=role, now=now)
         plane.retire_host(server["enrolled_host_id"], actor=actor, role=role, now=now)
-    ts = cp.iso(now)
-    cert_id = cp.new_id("wipe")
+    ts, cert_id = cp.iso(now), cp.new_id("wipe")
     cert_body = {
-        "schemaVersion": 1,
-        "certificateId": cert_id,
+        "schemaVersion": 1, "certificateId": cert_id,
         "standard": "ISO/IEC 27001 A.8.10 & GDPR Art. 17 Cryptographic Media Erasure",
-        "serverId": server_id,
-        "hostname": server["hostname"],
-        "provider": server["provider"],
-        "providerServerRef": server["provider_server_ref"],
-        "datacenter": server["datacenter"],
-        "country": server["country"],
-        "wipeMethod": method,
-        "wipeScript": "scripts/lib/wipe-node.sh",
-        "providerBillingCancelled": bool(cancel_provider_billing),
-        "issuedBy": actor,
-        "issuedAt": ts,
+        "serverId": server_id, "hostname": server["hostname"], "provider": server["provider"],
+        "providerServerRef": server["provider_server_ref"], "datacenter": server["datacenter"],
+        "country": server["country"], "wipeMethod": method, "wipeScript": "scripts/lib/wipe-node.sh",
+        "providerBillingCancelled": bool(cancel_provider_billing), "issuedBy": actor, "issuedAt": ts,
     }
     cert_sha = sha256_canonical_json(cert_body)
     cert_body["certificateSha256"] = cert_sha
     with plane.conn:
+        plane.conn.execute("UPDATE baremetal_servers SET status='decommissioned', updated_at=? WHERE id=?", (ts, server_id))
         plane.conn.execute(
-            "UPDATE baremetal_servers SET status='decommissioned', updated_at=? WHERE id=?", (ts, server_id)
-        )
-        plane.conn.execute(
-            """INSERT INTO baremetal_wipe_certificates
-               (id, server_id, hostname, provider, datacenter, wipe_method, provider_cancelled,
-                certificate_json, certificate_sha256, issued_by, issued_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            "INSERT INTO baremetal_wipe_certificates (id, server_id, hostname, provider, datacenter, wipe_method, provider_cancelled, certificate_json, certificate_sha256, issued_by, issued_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 cert_id, server_id, server["hostname"], server["provider"], server["datacenter"],
-                method, int(bool(cancel_provider_billing)), json.dumps(cert_body, sort_keys=True),
-                cert_sha, actor, ts,
+                method, int(bool(cancel_provider_billing)), json.dumps(cert_body, sort_keys=True), cert_sha, actor, ts,
             ),
         )
         plane._record_audit(

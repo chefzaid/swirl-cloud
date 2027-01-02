@@ -907,32 +907,23 @@ def _render_kubernetes_manifests(resource, size_entry, ns, name, spec, labels):
             "apiServer": [
                 f"--oidc-issuer-url={spec['oidcIssuerUrl']}",
                 f"--oidc-client-id={spec.get('oidcClientId', 'swirl-k8s-oidc')}",
-                "--oidc-username-claim=email",
-                "--oidc-groups-claim=groups",
+                "--oidc-username-claim=email", "--oidc-groups-claim=groups",
             ]
         }
     docs = [
         {
-            "apiVersion": "kamaji.clastix.io/v1alpha1",
-            "kind": "TenantControlPlane",
+            "apiVersion": "kamaji.clastix.io/v1alpha1", "kind": "TenantControlPlane",
             "metadata": {"name": name, "namespace": ns, "labels": labels},
             "spec": {
                 "dataStore": str(spec.get("dataStore", "default")),
-                "controlPlane": {
-                    "deployment": cp_deploy,
-                    "service": {"serviceType": "ClusterIP"},
-                },
+                "controlPlane": {"deployment": cp_deploy, "service": {"serviceType": "ClusterIP"}},
                 "kubernetes": {"version": k8s_version, "kubelet": {"cgroupfs": "systemd"}},
                 "networkProfile": {"port": 6443},
             },
         },
         _k8s_machine_deployment(
-            md_name=f"{name}-workers",
-            ns=ns,
-            cluster_name=name,
-            pool_name="default",
-            replicas=size_entry["workerNodes"],
-            k8s_version=k8s_version,
+            md_name=f"{name}-workers", ns=ns, cluster_name=name, pool_name="default",
+            replicas=size_entry["workerNodes"], k8s_version=k8s_version,
             infra_name=f"{name}-worker-{size_entry['workerVcpu']}x{size_entry['workerMemoryMiB']}",
             metadata_labels=labels,
             template_labels={**labels, "cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"},
@@ -940,24 +931,13 @@ def _render_kubernetes_manifests(resource, size_entry, ns, name, spec, labels):
     ]
     for pool in (spec.get("nodePools") or []):
         pname = _k8s_name(str(pool.get("name") or "pool"))
-        pool_labels = {
-            **labels,
-            "cluster.x-k8s.io/cluster-name": name,
-            "swirl-cloud.io/node-pool": pname,
-            **(pool.get("labels") or {}),
-        }
+        pool_labels = {**labels, "cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": pname, **(pool.get("labels") or {})}
         pool_ann = {"swirl-cloud.io/gpus-per-node": str(int(pool["gpus"]))} if int(pool.get("gpus") or 0) > 0 else None
         docs.append(_k8s_machine_deployment(
-            md_name=f"{name}-pool-{pname}",
-            ns=ns,
-            cluster_name=name,
-            pool_name=pname,
-            replicas=int(pool.get("replicas", 1)),
-            k8s_version=k8s_version,
+            md_name=f"{name}-pool-{pname}", ns=ns, cluster_name=name, pool_name=pname,
+            replicas=int(pool.get("replicas", 1)), k8s_version=k8s_version,
             infra_name=f"{name}-pool-{pname}-{pool.get('vcpu', 2)}x{pool.get('memoryMiB', 4096)}",
-            metadata_labels=pool_labels,
-            template_labels=pool_labels,
-            annotations=pool_ann,
+            metadata_labels=pool_labels, template_labels=pool_labels, annotations=pool_ann,
         ))
     return docs
 
@@ -1464,52 +1444,29 @@ def tenant_namespace_manifests(org_id, project_id, quota=None):
     ns = tenant_namespace(org_id, project_id)
     labels = {
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-        "swirl-cloud.io/org": org_id,
-        "swirl-cloud.io/project": project_id,
-        "swirl-cloud.io/tenant": "true",
+        "swirl-cloud.io/org": org_id, "swirl-cloud.io/project": project_id, "swirl-cloud.io/tenant": "true",
+    }
+    pss_labels = {
+        "pod-security.kubernetes.io/enforce": "baseline",
+        "pod-security.kubernetes.io/warn": "restricted", "pod-security.kubernetes.io/audit": "restricted",
     }
     docs = [
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns, "labels": {**labels, **pss_labels}}},
         {
-            "apiVersion": "v1",
-            "kind": "Namespace",
-            "metadata": {
-                "name": ns,
-                "labels": {
-                    **labels,
-                    # KubeVirt's virt-launcher pods need baseline; restricted is
-                    # reported so workloads that could tighten are visible.
-                    "pod-security.kubernetes.io/enforce": "baseline",
-                    "pod-security.kubernetes.io/warn": "restricted",
-                    "pod-security.kubernetes.io/audit": "restricted",
-                },
-            },
-        },
-        {
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
             "metadata": {"name": "default-deny-ingress", "namespace": ns, "labels": labels},
             "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
         },
         {
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
+            "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
             "metadata": {"name": "tenant-default-deny", "namespace": ns, "labels": labels},
             "spec": {
-                "podSelector": {},
-                "policyTypes": ["Ingress"],
+                "podSelector": {}, "policyTypes": ["Ingress"],
                 "ingress": [
                     {"from": [{"podSelector": {}}]},
-                    # Allow CloudNativePG operator in cnpg-system to poll instance status (:8000).
+                    {"from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}}}], "ports": [{"protocol": "TCP", "port": 8000}]},
                     {
-                        "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}}}],
-                        "ports": [{"protocol": "TCP", "port": 8000}],
-                    },
-                    # Allow platform Prometheus in infra to scrape tenant DB exporters (:9187, :9121).
-                    {
-                        "from": [{
-                            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
-                            "podSelector": {"matchLabels": {"app": "prometheus"}},
-                        }],
+                        "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}, "podSelector": {"matchLabels": {"app": "prometheus"}}}],
                         "ports": [{"protocol": "TCP", "port": 9187}, {"protocol": "TCP", "port": 9121}],
                     },
                 ],
