@@ -175,6 +175,16 @@ def _validate_keycloak_base_url(keycloak_base_url: str) -> str:
     return kc_base
 
 
+def _validate_social_providers(raw_providers) -> list[str]:
+    if raw_providers is not None and not isinstance(raw_providers, (list, tuple)):
+        raise AuthClaimError("socialProviders must be a list of provider names")
+    providers = list(raw_providers or [])
+    unknown_p = sorted(set(providers) - ALLOWED_PROVIDERS)
+    if unknown_p:
+        raise AuthClaimError(f"Unsupported socialProviders: {', '.join(unknown_p)}")
+    return providers
+
+
 def _validate_auth_claim_inputs(
     *,
     org_id: str,
@@ -208,13 +218,7 @@ def _validate_auth_claim_inputs(
         raise AuthClaimError("selfRegistration=true requires verifyEmail=true to prevent account abuse")
 
     public_client = bool(claim.get("publicClient", False))
-    raw_providers = claim.get("socialProviders")
-    if raw_providers is not None and not isinstance(raw_providers, (list, tuple)):
-        raise AuthClaimError("socialProviders must be a list of provider names")
-    providers = list(raw_providers or [])
-    unknown_p = sorted(set(providers) - ALLOWED_PROVIDERS)
-    if unknown_p:
-        raise AuthClaimError(f"Unsupported socialProviders: {', '.join(unknown_p)}")
+    providers = _validate_social_providers(claim.get("socialProviders"))
     return ns_clean, kc_base, mode, redirects, web_origins, self_reg, verify_email, public_client, providers
 
 

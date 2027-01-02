@@ -63,15 +63,7 @@ def _validate_size_history_entries(cat: str, item: dict, history: dict) -> None:
         )
 
 
-def load_and_validate_price_history(history_path=DEFAULT_PRICE_HISTORY_PATH,
-                                    catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH):
-    """Verify price-promise terms and ensure every cloud-sizes.yaml price matches its latest history entry."""
-    p = Path(history_path)
-    raw = p.read_text(encoding="utf-8")
-    data = json.loads(raw) if (p.suffix.lower() == ".json" or yaml is None) else yaml.safe_load(raw)
-    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
-        raise PriceHistoryError(f"Invalid price history schema in {p}")
-    promise = data.get("promise") or {}
+def _validate_price_promise_terms(promise):
     if abs(float(promise.get("dataActExitFeeEur", -1))) > 1e-9:
         raise PriceHistoryError("dataActExitFeeEur must be 0.0 (EU Data Act)")
     if abs(float(promise.get("egressFeeInAllowanceEur", -1))) > 1e-9:
@@ -80,6 +72,17 @@ def load_and_validate_price_history(history_path=DEFAULT_PRICE_HISTORY_PATH,
         raise PriceHistoryError("advanceNoticeDays must be at least 60 days")
     if int(promise.get("fixedTermMonths", 0)) < 1:
         raise PriceHistoryError("fixedTermMonths must be at least 1 month")
+
+
+def load_and_validate_price_history(history_path=DEFAULT_PRICE_HISTORY_PATH,
+                                    catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH):
+    """Verify price-promise terms and ensure every cloud-sizes.yaml price matches its latest history entry."""
+    p = Path(history_path)
+    raw = p.read_text(encoding="utf-8")
+    data = json.loads(raw) if (p.suffix.lower() == ".json" or yaml is None) else yaml.safe_load(raw)
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
+        raise PriceHistoryError(f"Invalid price history schema in {p}")
+    _validate_price_promise_terms(data.get("promise") or {})
 
     history = data.get("history") or {}
     catalog = cloud_sizes.load_catalogue(catalog_path)["catalog"]

@@ -433,6 +433,25 @@ def generate_presigned_url(
     return f"{clean_ep}{canonical_uri}?{canonical_qs}&X-Amz-Signature={sig}"
 
 
+def _parse_presigned_params(url: str) -> tuple[urllib.parse.ParseResult, dict[str, list[str]], str, str, str, datetime, int] | None:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return None
+    try:
+        qs = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
+        if any(len(vals) != 1 for vals in qs.values()):
+            return None
+        sig = qs["X-Amz-Signature"][0]
+        parts = qs["X-Amz-Credential"][0].split("/")
+        issued_at = datetime.strptime(qs["X-Amz-Date"][0], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        expires = int(qs["X-Amz-Expires"][0])
+    except (KeyError, IndexError, ValueError):
+        return None
+    if len(parts) != 5 or not (MIN_PRESIGN_SECONDS <= expires <= MAX_PRESIGN_SECONDS):
+        return None
+    return parsed, qs, sig, parts[1], parts[2], issued_at, expires
+
+
 def verify_presigned_url(
     url: str,
     *,
@@ -441,33 +460,10 @@ def verify_presigned_url(
     now: datetime | None = None,
 ) -> bool:
     """Verify SigV4-style presigned URL signature and expiry in constant time."""
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https" or not parsed.netloc:
+    parsed_params = _parse_presigned_params(url)
+    if parsed_params is None:
         return False
-    try:
-        qs = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
-    except ValueError:
-        return False
-    if any(len(vals) != 1 for vals in qs.values()):
-        return False
-    try:
-        sig = qs["X-Amz-Signature"][0]
-        cred = qs["X-Amz-Credential"][0]
-        amz_date = qs["X-Amz-Date"][0]
-        expires = int(qs["X-Amz-Expires"][0])
-    except (KeyError, IndexError, ValueError):
-        return False
-
-    parts = cred.split("/")
-    if len(parts) != 5:
-        return False
-    if not (MIN_PRESIGN_SECONDS <= expires <= MAX_PRESIGN_SECONDS):
-        return False
-    date_stamp, region = parts[1], parts[2]
-    try:
-        issued_at = datetime.strptime(amz_date, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
-    except ValueError:
-        return False
+    parsed, qs, sig, date_stamp, region, issued_at, expires = parsed_params
     check_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     if (check_now - issued_at).total_seconds() > expires or check_now < issued_at:
         return False

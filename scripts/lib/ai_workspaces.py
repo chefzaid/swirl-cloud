@@ -96,6 +96,18 @@ def _build_notebook_manifests(
     return manifests
 
 
+def _validate_notebook_issuer(keycloak_issuer_url: str) -> str:
+    raw_issuer = str(keycloak_issuer_url or "").strip() if isinstance(keycloak_issuer_url, str) else ""
+    parsed_issuer = urlparse(raw_issuer)
+    if (
+        parsed_issuer.scheme != "https" or not parsed_issuer.hostname
+        or parsed_issuer.username is not None or parsed_issuer.password is not None
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_issuer)
+    ):
+        raise WorkspaceError("keycloak_issuer_url must be a credential-free https:// URL with a valid hostname")
+    return raw_issuer
+
+
 def _validate_notebook_inputs(
     *,
     org_id: str,
@@ -121,15 +133,7 @@ def _validate_notebook_inputs(
     cv.validate_digest_image(image, label="Workspace image", error_cls=WorkspaceError)
     if isinstance(idle_cull_minutes, bool) or not (5 <= int(idle_cull_minutes) <= 240):
         raise WorkspaceError("idle_cull_minutes must be between 5 and 240")
-    raw_issuer = str(keycloak_issuer_url or "").strip() if isinstance(keycloak_issuer_url, str) else ""
-    parsed_issuer = urlparse(raw_issuer)
-    if (
-        parsed_issuer.scheme != "https" or not parsed_issuer.hostname
-        or parsed_issuer.username is not None or parsed_issuer.password is not None
-        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_issuer)
-    ):
-        raise WorkspaceError("keycloak_issuer_url must be a credential-free https:// URL with a valid hostname")
-    return raw_issuer
+    return _validate_notebook_issuer(keycloak_issuer_url)
 
 
 def compile_notebook_workspace(

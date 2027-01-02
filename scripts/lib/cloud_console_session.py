@@ -153,6 +153,14 @@ def _wait_ws_ready(client_sock, upstream_sock, timeout_s: float):
         return [], "socket_error"
 
 
+def _ws_timeout_reason(now_m: float, deadline: float, last_activity: float, idle_limit: float) -> str | None:
+    if now_m >= deadline:
+        return "ttl_expired"
+    if now_m - last_activity >= idle_limit:
+        return "idle_timeout"
+    return None
+
+
 def proxy_websocket_streams(
     client_sock: socket.socket,
     upstream_sock: socket.socket,
@@ -183,8 +191,9 @@ def proxy_websocket_streams(
 
     while True:
         now_m = time.monotonic()
-        if now_m >= deadline or now_m - last_activity >= idle_limit:
-            reason = "ttl_expired" if now_m >= deadline else "idle_timeout"
+        timeout_reason = _ws_timeout_reason(now_m, deadline, last_activity, idle_limit)
+        if timeout_reason is not None:
+            reason = timeout_reason
             _close_ws_pair(client_sock, upstream_sock)
             break
 
@@ -696,16 +705,13 @@ def open_console_session(
         raise
 
 
-def redeem_console_ticket(
+def _load_valid_console_ticket(
     plane,
     ticket: str,
-    *,
-    expected_resource_id: str | None = None,
-    expected_protocol: str | None = None,
-    now=None,
-) -> dict:
-    """Atomically redeem a single-use console ticket for an active browser session."""
-    ensure_console_session_schema(plane)
+    expected_resource_id: str | None,
+    expected_protocol: str | None,
+    current,
+):
     if not ticket or not str(ticket).startswith("swirl_con_"):
         raise cp.AuthorizationError("Invalid console ticket format")
 
@@ -721,7 +727,6 @@ def redeem_console_ticket(
         raise cp.AuthorizationError("Console ticket already used or closed")
     plane._check_not_suspended(row["org_id"])
 
-    current = cp.utcnow(now)
     if cp.parse_iso(row["expires_at"]) <= current:
         plane.conn.execute(
             "UPDATE console_sessions SET status='expired' WHERE id=?",
@@ -729,6 +734,21 @@ def redeem_console_ticket(
         )
         plane.conn.commit()
         raise cp.AuthorizationError("Console ticket has expired")
+    return row
+
+
+def redeem_console_ticket(
+    plane,
+    ticket: str,
+    *,
+    expected_resource_id: str | None = None,
+    expected_protocol: str | None = None,
+    now=None,
+) -> dict:
+    """Atomically redeem a single-use console ticket for an active browser session."""
+    ensure_console_session_schema(plane)
+    current = cp.utcnow(now)
+    row = _load_valid_console_ticket(plane, ticket, expected_resource_id, expected_protocol, current)
 
     ts = cp.iso(current)
     plane.conn.execute("BEGIN IMMEDIATE")

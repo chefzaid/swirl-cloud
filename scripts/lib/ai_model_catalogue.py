@@ -54,6 +54,14 @@ def _validate_model_quantizations(mid, quants):
             raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must declare a 64-hex sha256 digest")
 
 
+def _validate_ai_act_block(mid, ai_act):
+    if not isinstance(ai_act, dict):
+        raise ModelPolicyError(f"Model {mid!r} aiAct block must be a mapping")
+    for sub in ("riskTier", "gpaiTransparencyReady", "trainingDataSummaryRef"):
+        if sub not in ai_act:
+            raise ModelPolicyError(f"Model {mid!r} aiAct block missing {sub!r}")
+
+
 def validate_model_entry(entry):
     if not isinstance(entry, dict):
         raise ModelPolicyError("Model entry must be a mapping")
@@ -72,13 +80,7 @@ def validate_model_entry(entry):
         )
 
     _validate_model_quantizations(mid, entry["quantizations"])
-
-    ai_act = entry["aiAct"]
-    if not isinstance(ai_act, dict):
-        raise ModelPolicyError(f"Model {mid!r} aiAct block must be a mapping")
-    for sub in ("riskTier", "gpaiTransparencyReady", "trainingDataSummaryRef"):
-        if sub not in ai_act:
-            raise ModelPolicyError(f"Model {mid!r} aiAct block missing {sub!r}")
+    _validate_ai_act_block(mid, entry["aiAct"])
     return entry
 
 

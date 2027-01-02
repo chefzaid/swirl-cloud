@@ -205,6 +205,15 @@ def extend_demo_account(plane, org_id, *, extra_days, actor="operator", role="ad
     return dict(plane.conn.execute("SELECT * FROM demo_accounts WHERE org_id=?", (org_id,)).fetchone())
 
 
+def _stop_demo_running_vms(plane, org_id, current):
+    vms = plane.conn.execute(
+        "SELECT id FROM resources WHERE org_id=? AND kind='vm' AND desired_state='running' AND deleted_at IS NULL",
+        (org_id,),
+    ).fetchall()
+    for v in vms:
+        plane.set_resource_state(v["id"], "stopped", actor="demo-sweeper", role="admin", now=current)
+
+
 def sweep_demo_accounts(plane, *, now=None, terms=None):
     """Apply idle auto-suspend, expiry stop, and post-grace deletion across demo accounts."""
     ensure_demo_schema(plane)
@@ -234,12 +243,7 @@ def sweep_demo_accounts(plane, *, now=None, terms=None):
             continue
 
         if row["status"] in ("active", "idle_suspended") and current >= expires_dt:
-            vms = plane.conn.execute(
-                "SELECT id FROM resources WHERE org_id=? AND kind='vm' AND desired_state='running' AND deleted_at IS NULL",
-                (org_id,),
-            ).fetchall()
-            for v in vms:
-                plane.set_resource_state(v["id"], "stopped", actor="demo-sweeper", role="admin", now=current)
+            _stop_demo_running_vms(plane, org_id, current)
             plane.conn.execute(
                 "UPDATE api_keys SET revoked_at=? WHERE org_id=? AND revoked_at IS NULL", (cp.iso(current), org_id)
             )
@@ -249,12 +253,7 @@ def sweep_demo_accounts(plane, *, now=None, terms=None):
             continue
 
         if row["status"] == "active" and current >= last_act_dt + idle_delta:
-            vms = plane.conn.execute(
-                "SELECT id FROM resources WHERE org_id=? AND kind='vm' AND desired_state='running' AND deleted_at IS NULL",
-                (org_id,),
-            ).fetchall()
-            for v in vms:
-                plane.set_resource_state(v["id"], "stopped", actor="demo-sweeper", role="admin", now=current)
+            _stop_demo_running_vms(plane, org_id, current)
             plane.conn.execute("UPDATE demo_accounts SET status='idle_suspended' WHERE org_id=?", (org_id,))
             plane.conn.commit()
             actions["idle_suspended"].append(org_id)

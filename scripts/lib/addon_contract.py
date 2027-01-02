@@ -85,6 +85,18 @@ def _validate_addon_subsections(name, addon):
         raise AddonContractError(f"Add-on {name!r} exitExport missing 'method'")
 
 
+def _validate_hosted_licence(name, addon):
+    if not addon["hostedMultiTenant"]:
+        return
+    licence_upper = str(addon["licence"]).upper()
+    for tok in FORBIDDEN_HOSTED_LICENCE_TOKENS:
+        if tok in licence_upper:
+            raise AddonContractError(
+                f"Add-on {name!r} with licence {addon['licence']!r} cannot set hostedMultiTenant=true "
+                f"(forbidden token {tok!r}, TODO §32)"
+            )
+
+
 def _validate_addon_required_sections(name, addon):
     for key in REQUIRED_SECTIONS:
         if key not in addon:
@@ -96,14 +108,7 @@ def _validate_addon_required_sections(name, addon):
         elif val is None or val == "" or val == [] or val == {}:
             raise AddonContractError(f"Add-on {name!r} has empty contract section {key!r}")
 
-    licence_upper = str(addon["licence"]).upper()
-    if addon["hostedMultiTenant"]:
-        for tok in FORBIDDEN_HOSTED_LICENCE_TOKENS:
-            if tok in licence_upper:
-                raise AddonContractError(
-                    f"Add-on {name!r} with licence {addon['licence']!r} cannot set hostedMultiTenant=true "
-                    f"(forbidden token {tok!r}, TODO §32)"
-                )
+    _validate_hosted_licence(name, addon)
 
 
 def validate_addon_entry(addon, *, size_catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH, known_register_names=None):

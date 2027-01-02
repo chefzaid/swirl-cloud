@@ -16,6 +16,21 @@ class DeploymentOrderError(ValueError):
     pass
 
 
+def _validate_service_dependencies(by_name: dict[str, dict]) -> None:
+    """Validate references & forbid stage inversions (earlier stage depending on later stage)."""
+    for svc in by_name.values():
+        for dep in svc["depends_on"]:
+            if dep == svc["name"]:
+                raise DeploymentOrderError(f"Service {svc['name']!r} cannot depend on itself")
+            if dep not in by_name:
+                raise DeploymentOrderError(f"Service {svc['name']!r} depends on unknown service {dep!r}")
+            if by_name[dep]["stage_rank"] > svc["stage_rank"]:
+                raise DeploymentOrderError(
+                    f"Stage inversion: {svc['name']!r} ({svc['stage']}) cannot depend on "
+                    f"later stage {dep!r} ({by_name[dep]['stage']})"
+                )
+
+
 def _index_and_validate_services(services: list[dict]) -> dict[str, dict]:
     by_name: dict[str, dict] = {}
     for raw in services:
@@ -34,18 +49,7 @@ def _index_and_validate_services(services: list[dict]) -> dict[str, dict]:
             "health_check": str(raw.get("health_check", "ready")),
         }
 
-    # Validate references & forbid stage inversions (earlier stage depending on later stage)
-    for svc in by_name.values():
-        for dep in svc["depends_on"]:
-            if dep == svc["name"]:
-                raise DeploymentOrderError(f"Service {svc['name']!r} cannot depend on itself")
-            if dep not in by_name:
-                raise DeploymentOrderError(f"Service {svc['name']!r} depends on unknown service {dep!r}")
-            if by_name[dep]["stage_rank"] > svc["stage_rank"]:
-                raise DeploymentOrderError(
-                    f"Stage inversion: {svc['name']!r} ({svc['stage']}) cannot depend on "
-                    f"later stage {dep!r} ({by_name[dep]['stage']})"
-                )
+    _validate_service_dependencies(by_name)
     return by_name
 
 

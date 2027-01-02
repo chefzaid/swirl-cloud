@@ -91,6 +91,15 @@ def _compile_cors_spec(cors: dict) -> dict:
     }
 
 
+def _compile_max_body_bytes(max_body_bytes: int) -> dict:
+    if isinstance(max_body_bytes, bool):
+        raise EdgeRulesError("max_body_bytes must be an integer, not boolean")
+    limit = int(max_body_bytes)
+    if limit < 1024 or limit > 100 * 1024 * 1024:
+        raise EdgeRulesError("max_body_bytes must be between 1 KiB and 100 MiB")
+    return {"buffering": {"maxRequestBodyBytes": limit}}
+
+
 def _compile_edge_middlewares(
     *,
     app_name: str,
@@ -126,12 +135,7 @@ def _compile_edge_middlewares(
         _add_mw("rate-limit", _compile_rate_limit_spec(rate_limit))
 
     if max_body_bytes is not None:
-        if isinstance(max_body_bytes, bool):
-            raise EdgeRulesError("max_body_bytes must be an integer, not boolean")
-        limit = int(max_body_bytes)
-        if limit < 1024 or limit > 100 * 1024 * 1024:
-            raise EdgeRulesError("max_body_bytes must be between 1 KiB and 100 MiB")
-        _add_mw("buffering", {"buffering": {"maxRequestBodyBytes": limit}})
+        _add_mw("buffering", _compile_max_body_bytes(max_body_bytes))
 
     if cors:
         _add_mw("cors", _compile_cors_spec(cors))
