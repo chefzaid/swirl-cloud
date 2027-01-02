@@ -43,12 +43,15 @@ class ConsoleOciPackagingTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
             meta = json.loads(res.stdout)
+            import io
+            import lzma
             import zipfile
             app_zip_mods = zipfile.ZipFile(ctx / "app/libs.zip").namelist()
-            docs_zip_mods = zipfile.ZipFile(ctx / "app-docs/docs-libs.zip").namelist()
-            self.assertGreaterEqual(meta["appFiles"] + len(app_zip_mods), 30)
-            self.assertGreaterEqual(meta["docsFiles"] + len(docs_zip_mods), 20)
-            self.assertGreaterEqual(meta["appFiles"] + meta["docsFiles"] + len(app_zip_mods) + len(docs_zip_mods), 55)
+            app_xz_mods = zipfile.ZipFile(io.BytesIO(lzma.decompress((ctx / "app/cloud-api.pkg.xz").read_bytes()))).namelist()
+            docs_xz_mods = zipfile.ZipFile(io.BytesIO(lzma.decompress((ctx / "app-docs/docs-libs.pkg.xz").read_bytes()))).namelist()
+            self.assertGreaterEqual(meta["appFiles"] + len(app_zip_mods) + len(app_xz_mods), 30)
+            self.assertGreaterEqual(meta["docsFiles"] + len(docs_xz_mods), 20)
+            self.assertGreaterEqual(meta["appFiles"] + meta["docsFiles"] + len(app_zip_mods) + len(app_xz_mods) + len(docs_xz_mods), 55)
             self.assertEqual(64, len(meta["contextSha256"]))
 
             cf = (ctx / "Containerfile").read_text(encoding="utf-8")
@@ -88,7 +91,7 @@ class ConsoleOciPackagingTests(unittest.TestCase):
             )
             self.assertNotEqual(0, bad_render.returncode)
 
-            # Verify EVERY bundled module in libs.zip + docs-libs.zip imports cleanly
+            # Verify EVERY bundled module in libs.zip + cloud-api.pkg.xz + docs-libs.pkg.xz imports cleanly
             # under -I -S (100% stdlib-only, zero site-packages, zero host scripts/lib).
             def _zip_mod_name(entry: str) -> str:
                 rel = entry[:-3]
@@ -97,8 +100,8 @@ class ConsoleOciPackagingTests(unittest.TestCase):
                 return rel.replace("/", ".")
 
             bundled_mods = sorted({
-                *(_zip_mod_name(n) for n in app_zip_mods if n.endswith(".py")),
-                *(_zip_mod_name(n) for n in docs_zip_mods if n.endswith(".py")),
+                *(_zip_mod_name(n) for n in (*app_zip_mods, *app_xz_mods) if n.endswith(".py") and "-" not in n),
+                *(_zip_mod_name(n) for n in docs_xz_mods if n.endswith(".py") and "-" not in n),
             })
             iso_env = {
                 "PATH": "/usr/bin:/bin",
@@ -106,20 +109,20 @@ class ConsoleOciPackagingTests(unittest.TestCase):
                     str(ctx / "app"),
                     str(ctx / "app/libs.zip"),
                     str(ctx / "app-docs"),
-                    str(ctx / "app-docs/docs-libs.zip"),
                 ]),
             }
             iso_run = subprocess.run(
                 [
                     sys.executable, "-I", "-S", "-c",
-                    "import importlib, os, sys; sys.path[:0] = os.environ['PYTHONPATH'].split(':'); "
+                    "import importlib, os, pathlib, sys; sys.path[:0] = os.environ['PYTHONPATH'].split(':'); "
+                    "import _swirl_pkg_xz; _swirl_pkg_xz.register(pathlib.Path(os.environ['PYTHONPATH'].split(':')[0])); "
                     "mods = sys.argv[1:]; "
                     "bad = []; "
                     "\nfor m in mods:\n"
                     "    try:\n        importlib.import_module(m)\n"
                     "    except Exception as exc:\n        bad.append(f'{m}: {type(exc).__name__}: {exc}')\n"
                     "assert not bad, 'Stdlib-only bundle import failures: ' + '; '.join(bad); "
-                    "import importlib.util, pathlib; "
+                    "import importlib.util; "
                     "s = importlib.util.spec_from_file_location('staged_cloud_api', pathlib.Path(os.environ['PYTHONPATH'].split(':')[0]) / 'cloud-api.py'); "
                     "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
                     "assert m.cloud_bill_quote is not None, 'cloud_bill_quote failed to load in staged bundle'; "

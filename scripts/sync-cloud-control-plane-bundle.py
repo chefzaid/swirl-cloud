@@ -342,28 +342,6 @@ BUNDLE_ZIP_LIBS = frozenset({
     "team_config_store.py",
     "tenant_observability.py",
 })
-DOCS_ZIP_LIBS = frozenset({
-    "ai_gateway_policy.py",
-    "ai_model_catalogue.py",
-    "ai_training_queue.py",
-    "auditor_room.py",
-    "cloud_catalog_packages.py",
-    "cloud_imds.py",
-    "cloud_rag.py",
-    "cloud_runner_broker.py",
-    "data_act_exit.py",
-    "env_clone.py",
-    "jml_lifecycle.py",
-    "live_webhook_worker.py",
-    "operator_transparency_log.py",
-    "oscal.py",
-    "partner_branding.py",
-    "project_drains.py",
-    "rag_acl_index.py",
-    "ransomware_backup_policy.py",
-    "ssh_ca_broker.py",
-    "support_access_broker.py",
-})
 
 
 def _pack_deterministic_zip(entries: list[tuple[str, bytes]], *, compression: int = zipfile.ZIP_DEFLATED) -> bytes:
@@ -390,9 +368,9 @@ def _zip_launcher(zip_name: str, entry_name: str) -> str:
     )
 
 
-def _pkg_xz_loader_module(xz_name: str, prefixes: tuple[str, ...]) -> str:
+def _pkg_xz_loader_module(xz_name: str, extra_xz_names: tuple[str, ...] = ("docs-libs.pkg.xz",)) -> str:
     return (
-        '"""Stdlib-only in-memory MetaPathFinder for LZMA-packed Swirl Cloud packages."""\n'
+        '"""Stdlib-only in-memory MetaPathFinder for LZMA-packed Swirl Cloud packages & libs."""\n'
         "import importlib.abc\n"
         "import importlib.machinery\n"
         "import io\n"
@@ -400,25 +378,36 @@ def _pkg_xz_loader_module(xz_name: str, prefixes: tuple[str, ...]) -> str:
         "from pathlib import Path\n"
         "import sys\n"
         "import zipfile\n\n"
-        f"_PREFIXES = {prefixes!r}\n"
         f"_XZ_NAME = {xz_name!r}\n"
-        "_ZF = None\n"
-        "_NAMES = set()\n\n"
-        "def _locate_archive(base_dir=None):\n"
+        f"_EXTRA_XZ = {extra_xz_names!r}\n"
+        "_PRIMARY_ZF = None\n"
+        "_ARC_TO_ZF = {}\n"
+        "_ARC_TO_BASE = {}\n\n"
+        "def _locate_archive(name, base_dir=None, required=True):\n"
         "    candidates = []\n"
         "    if base_dir is not None:\n"
-        "        candidates.append(Path(base_dir) / _XZ_NAME)\n"
+        "        candidates.append(Path(base_dir) / name)\n"
         "    p = Path(__file__).resolve()\n"
         "    for parent in p.parents:\n"
-        "        candidates.append(parent / _XZ_NAME)\n"
+        "        candidates.append(parent / name)\n"
         "    for entry in sys.path:\n"
         "        if entry:\n"
         "            ep = Path(entry)\n"
-        "            candidates.append((ep.parent if ep.is_file() else ep) / _XZ_NAME)\n"
+        "            candidates.append((ep.parent if ep.is_file() or ep.name.endswith('.zip') else ep) / name)\n"
+        "    candidates.append(Path('/app-docs') / name)\n"
         "    for cand in candidates:\n"
         "        if cand.is_file():\n"
         "            return cand\n"
-        "    raise FileNotFoundError(f'Missing LZMA package archive {_XZ_NAME}')\n\n"
+        "    if required:\n"
+        "        raise FileNotFoundError(f'Missing LZMA package archive {name}')\n"
+        "    return None\n\n"
+        "def _mount_archive(path):\n"
+        "    raw = lzma.decompress(path.read_bytes())\n"
+        "    zf = zipfile.ZipFile(io.BytesIO(raw))\n"
+        "    for nm in zf.namelist():\n"
+        "        _ARC_TO_ZF.setdefault(nm, zf)\n"
+        "        _ARC_TO_BASE.setdefault(nm, path.parent)\n"
+        "    return zf\n\n"
         "class _MemZipLoader(importlib.abc.Loader):\n"
         "    def __init__(self, arc, is_pkg):\n"
         "        self._arc = arc\n"
@@ -426,30 +415,34 @@ def _pkg_xz_loader_module(xz_name: str, prefixes: tuple[str, ...]) -> str:
         "    def create_module(self, spec):\n"
         "        return None\n"
         "    def exec_module(self, module):\n"
+        "        module.__file__ = str(_ARC_TO_BASE[self._arc] / self._arc)\n"
         "        if self._is_pkg:\n"
-        "            module.__path__ = []\n"
-        "        code = compile(_ZF.read(self._arc).decode('utf-8'), self._arc, 'exec')\n"
+        "            module.__path__ = [str(_ARC_TO_BASE[self._arc] / Path(self._arc).parent)]\n"
+        "        zf = _ARC_TO_ZF[self._arc]\n"
+        "        code = compile(zf.read(self._arc).decode('utf-8'), module.__file__, 'exec')\n"
         "        exec(code, module.__dict__)\n\n"
         "class _MemZipFinder(importlib.abc.MetaPathFinder):\n"
         "    def find_spec(self, fullname, path=None, target=None):\n"
-        "        top = fullname.split('.', 1)[0]\n"
-        "        if top not in _PREFIXES:\n"
-        "            return None\n"
         "        rel = fullname.replace('.', '/')\n"
-        "        if f'{rel}/__init__.py' in _NAMES:\n"
+        "        if f'{rel}/__init__.py' in _ARC_TO_ZF:\n"
         "            return importlib.machinery.ModuleSpec(fullname, _MemZipLoader(f'{rel}/__init__.py', True), is_package=True)\n"
-        "        if f'{rel}.py' in _NAMES:\n"
+        "        if f'{rel}.py' in _ARC_TO_ZF:\n"
         "            return importlib.machinery.ModuleSpec(fullname, _MemZipLoader(f'{rel}.py', False))\n"
         "        return None\n\n"
+        "def read_source(entry_name, base_dir=None):\n"
+        "    register(base_dir)\n"
+        "    return _ARC_TO_ZF[entry_name].read(entry_name).decode('utf-8')\n\n"
         "def register(base_dir=None):\n"
-        "    global _ZF, _NAMES\n"
-        "    if _ZF is None:\n"
-        "        raw = lzma.decompress(_locate_archive(base_dir).read_bytes())\n"
-        "        _ZF = zipfile.ZipFile(io.BytesIO(raw))\n"
-        "        _NAMES = set(_ZF.namelist())\n"
+        "    global _PRIMARY_ZF\n"
+        "    if _PRIMARY_ZF is None:\n"
+        "        _PRIMARY_ZF = _mount_archive(_locate_archive(_XZ_NAME, base_dir, required=True))\n"
+        "        for extra in _EXTRA_XZ:\n"
+        "            ep = _locate_archive(extra, base_dir, required=False)\n"
+        "            if ep is not None:\n"
+        "                _mount_archive(ep)\n"
         "    if not any(type(f).__name__ == '_MemZipFinder' for f in sys.meta_path):\n"
         "        sys.meta_path.insert(0, _MemZipFinder())\n"
-        "    return _ZF\n"
+        "    return _PRIMARY_ZF\n"
     )
 
 
@@ -463,8 +456,7 @@ def _xz_pkg_launcher(xz_name: str, entry_name: str, pkg_prefix: str = "cloud_api
         "if (_HERE / 'libs.zip').is_file() and str(_HERE / 'libs.zip') not in sys.path:\n"
         "    sys.path.insert(0, str(_HERE / 'libs.zip'))\n"
         "import _swirl_pkg_xz\n"
-        "_ZF = _swirl_pkg_xz.register(_HERE)\n"
-        f"_SRC = _ZF.read({entry_name!r}).decode('utf-8')\n"
+        f"_SRC = _swirl_pkg_xz.read_source({entry_name!r}, _HERE)\n"
         'exec(compile(_SRC, __file__, "exec"), globals())\n'
     )
 
@@ -489,45 +481,44 @@ def _pack_bundle_scripts(
     root: Path,
     lib_root: Path,
     xz_entries: list[tuple[str, bytes]],
-    pkg_prefixes: list[str],
     data: dict[str, str],
     binary_data: dict[str, str],
 ) -> None:
     zip_entries: list[tuple[str, bytes]] = []
+    api_entries: list[tuple[str, bytes]] = [*xz_entries]
+    api_pkg = lib_root / "cloud_api"
+    if api_pkg.is_dir():
+        api_entries.extend(_collect_pkg_py_entries(api_pkg, lib_root))
+    keep_in_zip = {"render-cloud-console.py", "cosi-garage-driver.py", "cloud_validation.py"}
     for rel in BUNDLE_SCRIPTS:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle script: {src}")
-        if src.name == "cloud-api.py":
-            api_entries: list[tuple[str, bytes]] = [(src.name, src.read_bytes()), *xz_entries]
-            api_pkg = lib_root / "cloud_api"
-            if api_pkg.is_dir():
-                api_entries.extend(_collect_pkg_py_entries(api_pkg, lib_root))
-            binary_data["cloud-api.pkg.xz"] = _b64_xz(_pack_deterministic_zip(api_entries, compression=zipfile.ZIP_STORED))
-            data[src.name] = _xz_pkg_launcher("cloud-api.pkg.xz", src.name)
-            continue
-        zip_entries.append((src.name, src.read_bytes()))
-        if src.name not in BUNDLE_ZIP_LIBS:
-            data[src.name] = _zip_launcher("libs.zip", src.name)
-    zip_entries.append(("_swirl_pkg_xz.py", _pkg_xz_loader_module("cloud-api.pkg.xz", tuple(pkg_prefixes)).encode("utf-8")))
-    if zip_entries:
-        binary_data["libs.zip"] = base64.b64encode(_pack_deterministic_zip(zip_entries)).decode("ascii")
+        if src.name in keep_in_zip:
+            zip_entries.append((src.name, src.read_bytes()))
+            if src.name not in BUNDLE_ZIP_LIBS:
+                data[src.name] = _zip_launcher("libs.zip", src.name)
+        else:
+            api_entries.append((src.name, src.read_bytes()))
+            if src.name not in BUNDLE_ZIP_LIBS:
+                data[src.name] = _xz_pkg_launcher("cloud-api.pkg.xz", src.name)
+    binary_data["cloud-api.pkg.xz"] = _b64_xz(_pack_deterministic_zip(api_entries, compression=zipfile.ZIP_STORED))
+    zip_entries.append(("_swirl_pkg_xz.py", _pkg_xz_loader_module("cloud-api.pkg.xz").encode("utf-8")))
+    binary_data["libs.zip"] = base64.b64encode(_pack_deterministic_zip(zip_entries)).decode("ascii")
 
 
 def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-bundle") -> dict:
     """Build a flat Kubernetes ConfigMap holding runtime scripts & core pricing/image JSON."""
     data: dict[str, str] = {}
     binary_data: dict[str, str] = {}
-    pkg_prefixes: list[str] = ["cloud_api"]
     xz_entries: list[tuple[str, bytes]] = []
     lib_root = root / "scripts/lib"
     for rel_pkg in BUNDLE_PACKAGES:
         pkg_dir = root / rel_pkg
         if not pkg_dir.is_dir():
             raise FileNotFoundError(f"Missing bundle package: {pkg_dir}")
-        pkg_prefixes.append(pkg_dir.name)
         xz_entries.extend(_collect_pkg_py_entries(pkg_dir, lib_root))
-    _pack_bundle_scripts(root, lib_root, xz_entries, pkg_prefixes, data, binary_data)
+    _pack_bundle_scripts(root, lib_root, xz_entries, data, binary_data)
 
     for rel_yaml, json_name in YAML_TO_JSON_CONFIGS:
         src = root / rel_yaml
@@ -561,16 +552,16 @@ def _pack_docs_static_files(root: Path, data: dict[str, str], binary_data: dict[
 
 
 def _pack_docs_python_libs(root: Path, data: dict[str, str], binary_data: dict[str, str]) -> None:
-    docs_zip_entries: list[tuple[str, bytes]] = []
+    docs_xz_entries: list[tuple[str, bytes]] = []
     for rel in DOCS_PYTHON_LIBS:
         src = root / rel
         if not src.is_file():
             raise FileNotFoundError(f"Missing docs Python library: {src}")
-        docs_zip_entries.append((src.name, src.read_bytes()))
-        if src.name not in DOCS_ZIP_LIBS:
-            data[src.name] = _zip_launcher("docs-libs.zip", src.name)
-    if docs_zip_entries:
-        binary_data["docs-libs.zip"] = base64.b64encode(_pack_deterministic_zip(docs_zip_entries)).decode("ascii")
+        docs_xz_entries.append((src.name, src.read_bytes()))
+        if src.name.endswith(".py") and "-" in src.name:
+            data[src.name] = _xz_pkg_launcher("docs-libs.pkg.xz", src.name)
+    if docs_xz_entries:
+        binary_data["docs-libs.pkg.xz"] = _b64_xz(_pack_deterministic_zip(docs_xz_entries, compression=zipfile.ZIP_STORED))
 
 
 def _pack_docs_yaml_configs(root: Path, binary_data: dict[str, str]) -> None:

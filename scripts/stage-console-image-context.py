@@ -94,7 +94,7 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
         f"FROM {BASE_IMAGE}",
         "LABEL org.opencontainers.image.title=\"swirl-cloud-control-plane\"",
         "LABEL org.opencontainers.image.description=\"Swirl Cloud Control Plane and Zero-CDN Web Console\"",
-        "ENV PYTHONPATH=\"/app:/app/libs.zip:/app-docs:/app-docs/docs-libs.zip\"",
+        "ENV PYTHONPATH=\"/app:/app/libs.zip:/app-docs\"",
         "COPY --chown=10001:10001 app/ /app/",
         "COPY --chown=10001:10001 app-docs/ /app-docs/",
         "USER 10001:10001",
