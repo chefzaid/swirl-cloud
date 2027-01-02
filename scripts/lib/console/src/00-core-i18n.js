@@ -350,19 +350,14 @@ async function apiRequest(method, path, body, extraHeaders) {
   const headers = Object.assign({}, extraHeaders || {});
   if (state.token) headers.Authorization = "Bearer " + state.token;
   const opts = { method, headers, credentials: "same-origin" };
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    opts.body = JSON.stringify(body);
-  }
+  if (body !== undefined) { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
   const normPath = (API_BASE && path.startsWith(API_BASE + "/")) ? path.slice(API_BASE.length) : path;
   const resp = await fetch(API_BASE + normPath, opts);
   const text = await resp.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { error: text || `HTTP ${resp.status}` }; }
   if (!resp.ok) {
-    const err = new Error(data.error || `HTTP ${resp.status}`);
-    err.status = resp.status;
-    err.payload = data;
+    const err = Object.assign(new Error(data.error || `HTTP ${resp.status}`), { status: resp.status, payload: data });
     throw err;
   }
   return data;

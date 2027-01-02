@@ -117,14 +117,10 @@ function _bindAuditModalShortcuts(wrap, bodySlot, handlers) {
   if (typeof window === "undefined") return;
   const guard = (fn) => () => { if (!wrap.isConnected) return false; fn(); return true; };
   Object.assign(window, {
-    _swirlActiveAuditReload: guard(handlers.reload),
-    _swirlActiveAuditToggleRaw: guard(() => handlers.rawBtn.click()),
-    _swirlActiveAuditCopyMd: guard(() => handlers.copyMdBtn.click()),
-    _swirlActiveAuditExportJson: guard(() => handlers.exportJsonBtn.click()),
-    _swirlActiveAuditExportCsv: guard(() => handlers.exportCsvBtn.click()),
-    _swirlActiveAuditBackHub: guard(handlers.backHub),
-    _swirlActiveAuditToggleAuto: guard(() => handlers.autoBtn.click()),
-    _swirlActiveAuditCopyCurl: guard(() => handlers.copyCurlBtn.click()),
+    _swirlActiveAuditReload: guard(handlers.reload), _swirlActiveAuditBackHub: guard(handlers.backHub),
+    _swirlActiveAuditToggleRaw: guard(() => handlers.rawBtn.click()), _swirlActiveAuditCopyMd: guard(() => handlers.copyMdBtn.click()),
+    _swirlActiveAuditExportJson: guard(() => handlers.exportJsonBtn.click()), _swirlActiveAuditExportCsv: guard(() => handlers.exportCsvBtn.click()),
+    _swirlActiveAuditToggleAuto: guard(() => handlers.autoBtn.click()), _swirlActiveAuditCopyCurl: guard(() => handlers.copyCurlBtn.click()),
     _swirlActiveAuditCopyJson: guard(() => handlers.copyJsonBtn.click()),
     _swirlActiveAuditFocusFilter: () => {
       if (!wrap.isConnected) return false;
@@ -205,21 +201,13 @@ function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload,
 
 function _createAuditAutoRefreshToggle(wrap, load) {
   let autoTimer = null;
-  const stopAuto = () => {
-    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
-  };
+  const stopAuto = () => { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; } };
   const autoBtn = btnSm("Auto: Off", () => {
     if (autoTimer) {
-      stopAuto();
-      autoBtn.textContent = "Auto: Off";
-      autoBtn.className = "btn btn-sm";
+      stopAuto(); autoBtn.textContent = "Auto: Off"; autoBtn.className = "btn btn-sm";
     } else {
-      autoBtn.textContent = "Auto: 15s";
-      autoBtn.className = "btn btn-sm btn-primary";
-      autoTimer = setInterval(() => {
-        if (!wrap.isConnected) { stopAuto(); return; }
-        load();
-      }, 15000);
+      autoBtn.textContent = "Auto: 15s"; autoBtn.className = "btn btn-sm btn-primary";
+      autoTimer = setInterval(() => { if (!wrap.isConnected) { stopAuto(); return; } load(); }, 15000);
     }
   });
   return { autoBtn, stopAuto };
@@ -259,8 +247,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       bodySlot.textContent = ""; renderBody(bodySlot, res); _attachAuditTableControls(bodySlot, exportSlug);
     } catch (e) { setMeta("error"); bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); }
   };
-  const { autoBtn, stopAuto } = _createAuditAutoRefreshToggle(wrap, load);
-  const btns = _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre });
+  const [{ autoBtn, stopAuto }, btns] = [_createAuditAutoRefreshToggle(wrap, load), _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre })];
   const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); };
   _bindAuditModalShortcuts(wrap, bodySlot, { reload: load, ...btns, backHub, autoBtn });
   openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto })); load();

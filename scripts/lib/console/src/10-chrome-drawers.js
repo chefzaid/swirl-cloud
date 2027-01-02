@@ -981,16 +981,14 @@ function _mountTopbarPulsePills(pill, badge) {
     id: "live-rtt-pill", class: "pill pill-info", type: "button", style: "cursor:pointer;border:none;font-size:11.5px",
     title: "Click to open 6-Backend Live Latency Benchmark", text: "Backends: …", onclick: () => openBackendLatencyModal(),
   });
-  pill.parentNode.insertBefore(pulseBtn, badge);
-  pill.parentNode.insertBefore(rttBtn, badge);
+  pill.parentNode.insertBefore(pulseBtn, badge); pill.parentNode.insertBefore(rttBtn, badge);
   const updatePulse = async () => {
     try {
       const [al, a3, lat] = await Promise.all([apiGetOr("/v1/live/alerts"), apiGetOr("/v1/live/apps"), apiGetOr("/v1/live/status/latency")]);
       _paintTopbarPulseStatus(pulseBtn, rttBtn, al, a3, lat);
     } catch (_) { pulseBtn.textContent = "Live K8s"; }
   };
-  updatePulse();
-  if (!state._pulseInterval) state._pulseInterval = setInterval(updatePulse, 60_000);
+  updatePulse(); if (!state._pulseInterval) state._pulseInterval = setInterval(updatePulse, 60_000);
 }
 
 function _topbarModeBannerCopy(driver, liveList) {
@@ -1116,8 +1114,7 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
     const origin = window.location ? window.location.origin : "";
     const cmd = `./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol serial --connect`;
-    const [protoBadge, inputEl] = [el("span", { class: "badge", text: "disconnected" }), el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true })];
-    const termOut = codeBox("Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL).", "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap");
+    const [protoBadge, inputEl, termOut] = [el("span", { class: "badge", text: "disconnected" }), el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true }), codeBox("Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL).", "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap")];
     const wsCtrl = _createVmSerialWsController(res, s, protoBadge, termOut, inputEl);
     inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
     const bodyNode = divBox(
@@ -1380,24 +1377,20 @@ function openRebuildModal(res) {
 }
 
 function openVmRebootModal(res) {
-  const forceCb = checkInput();
-  const errSlot = divBox();
+  const [forceCb, errSlot] = [checkInput(), divBox()];
   openModal(`Reboot Virtual Machine — ${res.name}`, divBox(errSlot,
     callout("Issues a KubeVirt ACPI reboot (or forced power-cycle when checked) while keeping attached disks and IP addresses intact."),
     checkRow(forceCb, "Force hard power-cycle (use only if guest ACPI is unresponsive)", "margin-top:8px"),
   ), [
     btn(t("cancel"), closeModal),
     btn("Reboot VM", async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/reboot`, { force: forceCb.checked });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          closeModal();
-          toast(`Reboot queued for ${res.name}`, "ok");
-          await refreshCoreData();
-          renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/reboot`, { force: forceCb.checked });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+        closeModal(); toast(`Reboot queued for ${res.name}`, "ok"); await refreshCoreData(); renderView();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 
@@ -1464,24 +1457,20 @@ function openPgUpgradeModal(res) {
 }
 
 function openPgForkModal(res) {
-  const nameIn = textInput("", `${res.name}-fork`);
-  const errSlot = divBox();
+  const [nameIn, errSlot] = [textInput("", `${res.name}-fork`), divBox()];
   openModal(`Instant CoW PostgreSQL Fork — ${res.name}`, divBox(errSlot,
     callout("Creates an isolated copy-on-write VolumeSnapshot database fork for staging or PR testing without affecting production.", "ok"),
     fieldStyled("margin-top:8px", "New Forked Cluster Name", nameIn),
   ), [
     btn(t("cancel"), closeModal),
     btn("Create Instant Fork", async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/fork`, { name: nameIn.value.trim() });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          closeModal();
-          toast(`Forked ${res.name} into ${nameIn.value.trim()}`, "ok");
-          await refreshCoreData();
-          renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/fork`, { name: nameIn.value.trim() });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+        closeModal(); toast(`Forked ${res.name} into ${nameIn.value.trim()}`, "ok"); await refreshCoreData(); renderView();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 

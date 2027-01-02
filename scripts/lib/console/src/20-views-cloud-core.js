@@ -113,8 +113,7 @@ async function _openOverviewScorecardModal() {
   try {
     const res = await apiGet("/v1/live/platform/scorecard");
     cachedMd = res.markdown || "";
-    const dims = res.dimensions || [];
-    pSlot.textContent = "";
+    const dims = res.dimensions || []; pSlot.textContent = "";
     pSlot.appendChild(kpiRow(
       kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
       kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`),
@@ -285,24 +284,16 @@ function _buildOverviewQuotaKpiGrid(u, l, pendingAppr, frozen) {
 }
 
 function _renderOverviewQuotasAndLaunchers(container) {
-  const u = (state.quota && state.quota.used) || {};
-  const l = (state.quota && state.quota.limits) || {};
-  const pendingAppr = state.approvals.filter((a) => a.status === "pending").length;
-  const frozen = state.freeze && state.freeze.frozen;
-
+  const [u, l] = [(state.quota && state.quota.used) || {}, (state.quota && state.quota.limits) || {}];
+  const [pendingAppr, frozen] = [state.approvals.filter((a) => a.status === "pending").length, state.freeze && state.freeze.frozen];
   container.appendChild(_buildOverviewQuotaKpiGrid(u, l, pendingAppr, frozen));
-
   const launchers = RESOURCE_CATALOG.filter((r) => ["vm", "network", "postgres", "kubernetes", "bucket"].includes(r.kind));
   container.appendChild(cardBox(
     cardHeader("Quick Launch", "Pick a building block to preview its fixed EUR/mo cost and IaC output before ordering."),
-    grid3(launchers.map((r) =>
-      el("button", { class: "launcher-card", type: "button", onclick: () => openCreateView(r.kind) },
-        choiceTitle(spanText(loc(r.name)), cellPill(r.icon)),
-        choiceDesc(loc(r.desc)),
-      ),
-    )),
+    grid3(launchers.map((r) => el("button", { class: "launcher-card", type: "button", onclick: () => openCreateView(r.kind) },
+      choiceTitle(spanText(loc(r.name)), cellPill(r.icon)), choiceDesc(loc(r.desc)),
+    ))),
   ));
-
   _renderOverviewResourceAndActivityRow(container);
 }
 
@@ -520,15 +511,9 @@ function _buildCreatePostgresControls(row2) {
 function _buildCreateLoadBalancerControls(row2) {
   const lbModeSel = selBox(optEl("l4", "L4 TCP/UDP (MetalLB LoadBalancer)"), optEl("l7", "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)"));
   if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
-  const lbHostIn = textInput("app.example.eu (for L7 HTTPS TLS)");
-  const lbStickyCb = checkInput();
-  const lbDualCb = checkInput(true);
-  row2.appendChild(formField("Load Balancer Mode", lbModeSel));
-  row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
-  const extra = checkRowBox("margin-bottom:12px;gap:14px",
-    checkRow(lbStickyCb, "Enable sticky session cookies"),
-    checkRow(lbDualCb, "Prefer Dual-Stack (IPv4 + IPv6)"),
-  );
+  const [lbHostIn, lbStickyCb, lbDualCb] = [textInput("app.example.eu (for L7 HTTPS TLS)"), checkInput(), checkInput(true)];
+  row2.appendChild(formField("Load Balancer Mode", lbModeSel)); row2.appendChild(formField("L7 HTTPS Hostname (cert-manager TLS)", lbHostIn));
+  const extra = checkRowBox("margin-bottom:12px;gap:14px", checkRow(lbStickyCb, "Enable sticky session cookies"), checkRow(lbDualCb, "Prefer Dual-Stack (IPv4 + IPv6)"));
   const buildSpec = () => {
     const s = { mode: lbModeSel.value };
     if (lbHostIn.value.trim()) s.hostname = lbHostIn.value.trim();
@@ -912,17 +897,12 @@ function _openEnrollHostModal() {
 
 function _renderLiveNodesCard(slot, liveSum, liveCap, livePost) {
   if (!(liveSum && liveSum.available && (liveSum.nodes || []).length)) return;
-  const ct = (liveCap && liveCap.totals) || {};
-  const hw = (livePost && livePost.hardware) || {};
+  const [ct, hw] = [(liveCap && liveCap.totals) || {}, (livePost && livePost.hardware) || {}];
   const nvmes = hw.nvmeDevices || [];
   slot.appendChild(cardMb(
-    cardHeader(
-      `Live Bare-Metal Kubernetes Cluster Nodes (${liveSum.nodes.length})`,
+    cardHeader(`Live Bare-Metal Kubernetes Cluster Nodes (${liveSum.nodes.length})`,
       `Headroom: ${ct.headroomStatus || "—"} · CPU ${ct.requestedCpuCores ?? "—"}/${ct.allocatableCpuCores ?? "—"}c (${ct.cpuRequestPct ?? "—"}%) · RAM ${ct.requestedMemoryGiB ?? "—"}/${ct.allocatableMemoryGiB ?? "—"} GiB (${ct.memoryRequestPct ?? "—"}%) · Pods ${ct.activePods ?? "—"}/${ct.allocatablePods ?? "—"}`,
-      pageActions(
-        cellPill(nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s", "ok"),
-        btnSm("Open Node & Hardware Telemetry", () => { state.liveTab = "nodes"; navigate("live-cluster"); }),
-      ),
+      pageActions(cellPill(nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s", "ok"), btnSm("Open Node & Hardware Telemetry", () => { state.liveTab = "nodes"; navigate("live-cluster"); })),
     ),
     buildTable(["Node", "Status", "K3s Version", "OS / Kernel", "Arch", "Allocatable Capacity", "Lynis / Firewall"], liveSum.nodes.map((n) => [
       cellMono(n.name, true), cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"),
@@ -1016,9 +996,7 @@ async function _syncClusterNodesAction() {
 }
 
 async function renderHosts(container) {
-  container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [
-    btnSm("EU Bare-Metal Provisioner →", () => navigate("baremetal")), btnSm("Sync Cluster Nodes", _syncClusterNodesAction), btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary"),
-  ]));
+  container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [btnSm("EU Bare-Metal Provisioner →", () => navigate("baremetal")), btnSm("Sync Cluster Nodes", _syncClusterNodesAction), btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary")]));
   const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [data, liveSum, liveCap, livePost, liveGov, liveStor] = await Promise.all([
@@ -1092,8 +1070,7 @@ function _buildRateCardTransferControls(card, canEdit, submit) {
 function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
   const [filterIn, sizesCard, tableSlot] = [el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" }), cardBox(), divBox()];
   const drawSizes = () => {
-    const q = filterIn.value.trim().toLowerCase();
-    tableSlot.textContent = "";
+    const q = filterIn.value.trim().toLowerCase(); tableSlot.textContent = "";
     const rows = card.sizes.filter((s) => !q || `${s.category} ${s.name} ${RATE_CARD_CATEGORY_LABELS[s.category] || ""}`.toLowerCase().includes(q));
     tableSlot.appendChild(buildTable(["Service", "Size", "Catalogue price", "Your price / month", "Status"], rows.map((s) => [
       RATE_CARD_CATEGORY_LABELS[s.category] || s.category, cellMono(s.name), cellMono(s.catalogueMonthlyEur.toFixed(2)),
@@ -1107,8 +1084,7 @@ function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
   });
   filterIn.addEventListener("input", drawSizes);
   sizesCard.appendChild(cardHeader(`Size prices (${card.sizes.length})`, `Prices in ${card.currency} per month. Larger sizes in a family may not cost less than smaller ones.`, filterIn));
-  sizesCard.appendChild(tableSlot); drawSizes();
-  return sizesCard;
+  sizesCard.appendChild(tableSlot); drawSizes(); return sizesCard;
 }
 
 function _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus) {
@@ -1281,25 +1257,17 @@ function _openSovereignRoiModal() {
 }
 
 function _openLimitHeadroomModal() {
-  openAsyncAuditModal(
-    "Live Container Memory Limit Headroom Heatmap",
-    "Classifying container memory limit headroom across all running pods…",
-    "/v1/live/workloads/headroom",
-    (hSlot, res) => {
-      const smH = res.summary || {};
-      hSlot.appendChild(kpiRow(
-        kpiCard("Tight (>=80% limit)", String(smH.tightOver80Pct || 0), `${smH.containersEvaluated || 0} containers evaluated`),
-        kpiCard("Healthy / Under (<15%)", `${smH.healthyBand || 0} / ${smH.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
-      ));
-      hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], (res.containers || []).slice(0, 50).map((c) => [
-        cellMonoMd(`${c.namespace}/${c.pod}`, true),
-        cellMono(c.container),
-        `${c.usedMiB} / ${c.limitMiB}`,
-        cellPill(`${c.memLimitPct}%`, c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok"), true),
-        c.band,
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live Container Memory Limit Headroom Heatmap", "Classifying container memory limit headroom across all running pods…", "/v1/live/workloads/headroom", (hSlot, res) => {
+    const smH = res.summary || {};
+    hSlot.appendChild(kpiRow(
+      kpiCard("Tight (>=80% limit)", String(smH.tightOver80Pct || 0), `${smH.containersEvaluated || 0} containers evaluated`),
+      kpiCard("Healthy / Under (<15%)", `${smH.healthyBand || 0} / ${smH.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
+    ));
+    hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], (res.containers || []).slice(0, 50).map((c) => [
+      cellMonoMd(`${c.namespace}/${c.pod}`, true), cellMono(c.container), `${c.usedMiB} / ${c.limitMiB}`,
+      cellPill(`${c.memLimitPct}%`, c.band === "tight" ? "pill-err" : (c.band === "underutilized" ? "pill-warn" : "pill-ok"), true), c.band,
+    ])));
+  });
 }
 
 function _renderFinopsWasteBody(wSlot, res) {
@@ -1444,12 +1412,8 @@ function _renderFinopsBillQuote(container) {
 }
 
 function _renderLiveOfficeHoursTable(ohLiveTableSlot, items, onReload) {
-  if (!items.length) {
-    ohLiveTableSlot.appendChild(callout("No active office-hours CronJobs in apps-int or apps-uat yet."));
-    return;
-  }
-  ohLiveTableSlot.appendChild(buildTable(
-    ["Namespace", "CronJob", "Deployment", "Action", "Replicas", "Schedule (TZ)", "Last Scheduled", ""],
+  if (!items.length) { ohLiveTableSlot.appendChild(callout("No active office-hours CronJobs in apps-int or apps-uat yet.")); return; }
+  ohLiveTableSlot.appendChild(buildTable(["Namespace", "CronJob", "Deployment", "Action", "Replicas", "Schedule (TZ)", "Last Scheduled", ""],
     items.map((c) => [
       cellMono(c.namespace), cellMono(c.name, true), cellMono(c.deployment),
       cellPill(c.action || "—", c.action === "wake" ? "ok" : "info"), String(c.targetReplicas),
@@ -1457,8 +1421,7 @@ function _renderLiveOfficeHoursTable(ohLiveTableSlot, items, onReload) {
       btn("Delete", async () => {
         try {
           await apiRequest("DELETE", `/v1/live/finops/office-hours/${encodeURIComponent(c.namespace)}/${encodeURIComponent(c.name)}`);
-          toast(`Deleted live CronJob ${c.namespace}/${c.name}`, "ok");
-          await onReload();
+          toast(`Deleted live CronJob ${c.namespace}/${c.name}`, "ok"); await onReload();
         } catch (e) { toast(e.message, "err"); }
       }, "btn btn-sm btn-danger"),
     ]),

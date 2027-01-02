@@ -13,8 +13,7 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
     btnSm(freeze.frozen ? "Lift Prod Freeze" : "Enable Prod Freeze", async () => {
       try {
         await apiRequest("PUT", `${scopeBase()}/freeze`, { env: "prod", frozen: !freeze.frozen, reason: reasonIn.value.trim() || "operator freeze" });
-        toast(!freeze.frozen ? "Prod release freeze ENABLED" : "Prod release freeze lifted", "warn");
-        await refreshCoreData(); renderView();
+        toast(!freeze.frozen ? "Prod release freeze ENABLED" : "Prod release freeze lifted", "warn"); await refreshCoreData(); renderView();
       } catch (e) { toast(e.message, "err"); }
     }, `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`),
   ), formField("Freeze Reason", reasonIn)));
@@ -138,10 +137,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   }, "btn btn-primary"))));
   sshSlot.appendChild(sshKeys.length ? buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"], sshKeys.map((k) => [
     cellStrong(k.name), cellMono(k.fingerprint), formatDate(k.created_at),
-    btn(t("delete"), async () => {
-      try { await apiRequest("DELETE", `/me/ssh-keys/${encodeURIComponent(k.id)}`); toast(`Deleted SSH key ${k.name}`, "warn"); renderView(); }
-      catch (e) { toast(e.message, "err"); }
-    }, "btn btn-sm btn-danger"),
+    btn(t("delete"), async () => { try { await apiRequest("DELETE", `/me/ssh-keys/${encodeURIComponent(k.id)}`); toast(`Deleted SSH key ${k.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
   ])) : cardSub("No personal SSH keys registered yet."));
   container.appendChild(_buildSshCaSignerCard());
 }
@@ -239,8 +235,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
   const allowedCnt = items.filter((e) => String(e.result || "").toLowerCase() === "allowed").length;
   const [deniedCnt, uniqActors] = [items.length - allowedCnt, new Set(items.map((e) => e.actor).filter(Boolean)).size];
   function paintAudit() {
-    visibleRows = _filterAuditEvents(items, resFilter, catSel.value, qIn.value.trim().toLowerCase());
-    resPills.textContent = ""; tblSlot.textContent = "";
+    visibleRows = _filterAuditEvents(items, resFilter, catSel.value, qIn.value.trim().toLowerCase()); resPills.textContent = ""; tblSlot.textContent = "";
     [["all", `All (${items.length})`], ["allowed", `Allowed (${allowedCnt})`], ["denied", `Denied (${deniedCnt})`]].forEach(([fid, flbl]) => resPills.appendChild(filterPill(flbl, resFilter === fid, () => { resFilter = fid; paintAudit(); })));
     tblSlot.appendChild(visibleRows.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Scope / Resource", "Result", "Reason", "Detail"], visibleRows.map(_renderAuditEventRow)) : emptyState(mode === "agents" ? "No AI agent actions recorded yet." : "No matching audit events."));
   }
@@ -568,8 +563,7 @@ function _populateDocsList(listTitleEl, listBodyEl) {
 async function renderDocs(container) {
   container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
   if (!state.docsArticles.length && !state.docsQuery && !state.docsSection) {
-    const d = await apiGetOr("/docs", { sections: [], articles: [] });
-    state.docsSections = d.sections || []; state.docsArticles = d.articles || [];
+    const d = await apiGetOr("/docs", { sections: [], articles: [] }); state.docsSections = d.sections || []; state.docsArticles = d.articles || [];
   }
   const totalArticles = state.docsSections.reduce((acc, s) => acc + Number(s.count || 0), 0) || state.docsArticles.length;
   const [listTitleEl, listBodyEl] = [el("div", { class: "card-title", style: "margin-bottom:10px", text: `Articles (${state.docsArticles.length})` }), el("div", { class: "docs-list" })];
@@ -599,10 +593,7 @@ function _openRegisterMarketplacePackageModal(onChanged) {
     btn("Register", async () => {
       pErr.textContent = "";
       try {
-        await apiRequest("POST", "/catalog/packages", {
-          slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(),
-          spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()],
-        });
+        await apiRequest("POST", "/catalog/packages", { slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(), spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()] });
         closeModal(); toast(`Registered package ${slugIn.value.trim()}`, "ok"); await onChanged();
       } catch (err) { pErr.appendChild(renderActionableError(err)); }
     }, "btn btn-primary"),
@@ -614,19 +605,13 @@ function _renderMarketplacePackagesTables(pkgBody, pkgs, installs, onChanged) {
     pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
       cellMono(p.slug, true), cellPill(p.spdx_licence || p.spdxLicence || "OSI", "ok"),
       monoSpan(`${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}`, "font-size:11.5px"),
-      btnSm("Install", async () => {
-        try { await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug }); toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok"); await onChanged(); }
-        catch (err) { toast(String(err.message || err), "err"); }
-      }, "btn btn-sm btn-primary"),
+      btnSm("Install", async () => { try { await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug }); toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok"); await onChanged(); } catch (err) { toast(String(err.message || err), "err"); } }, "btn btn-sm btn-primary"),
     ])));
   }
   if (installs.length) {
     pkgBody.appendChild(divStyled("margin-top:10px", buildTable(["Release", "Package", "Status", "Action"], installs.map((ins) => [
       cellMono(ins.release_name, true), cellMono(ins.package_slug || ins.slug || ""), statusPill(ins.status || "installed"),
-      btn("Uninstall", async () => {
-        try { await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`); toast(`Uninstalled ${ins.release_name}`, "ok"); await onChanged(); }
-        catch (err) { toast(String(err.message || err), "err"); }
-      }, "btn btn-sm btn-danger"),
+      btn("Uninstall", async () => { try { await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`); toast(`Uninstalled ${ins.release_name}`, "ok"); await onChanged(); } catch (err) { toast(String(err.message || err), "err"); } }, "btn btn-sm btn-danger"),
     ]))));
   }
 }
@@ -759,24 +744,19 @@ async function _openMarketplaceAppInstallPlanModal(a) {
 }
 
 function _renderMarketplaceAppsCard(slot, mktData) {
-  const mktApps = mktData.apps || [];
-  const mktSearchIn = searchInput("Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", "max-width:340px");
-  const mktGridSlot = divBox();
+  const [mktApps, mktSearchIn, mktGridSlot] = [mktData.apps || [], searchInput("Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", "max-width:340px"), divBox()];
   function paintMarketplaceGrid() {
     mktGridSlot.textContent = "";
     const q = mktSearchIn.value.trim().toLowerCase();
     const visible = mktApps.filter((a) => !q || `${a.name} ${a.category} ${a.licence} ${a.desc}`.toLowerCase().includes(q));
-    mktGridSlot.appendChild(grid3(visible.map((a) =>
-      cardStyled("margin-bottom:0;background:var(--bg)", miniHeader("margin-bottom:6px", cellStrong(a.name), cellPill(a.licence, "ok")),
-        actionRow("margin-bottom:6px", cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
-        choiceDesc(a.desc),
-        choiceDesc(`Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}`, "margin-top:4px"),
-        el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: "1-Click Signed Install Plan", onclick: () => _openMarketplaceAppInstallPlanModal(a) }),
-      ),
-    )));
+    mktGridSlot.appendChild(grid3(visible.map((a) => cardStyled("margin-bottom:0;background:var(--bg)",
+      miniHeader("margin-bottom:6px", cellStrong(a.name), cellPill(a.licence, "ok")),
+      actionRow("margin-bottom:6px", cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
+      choiceDesc(a.desc), choiceDesc(`Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}`, "margin-top:4px"),
+      el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: "1-Click Signed Install Plan", onclick: () => _openMarketplaceAppInstallPlanModal(a) }),
+    ))));
   }
-  mktSearchIn.addEventListener("input", paintMarketplaceGrid);
-  paintMarketplaceGrid();
+  mktSearchIn.addEventListener("input", paintMarketplaceGrid); paintMarketplaceGrid();
   slot.appendChild(cardBox(cardHeader(`One-Click Sovereign Application & Module Marketplace (${mktApps.length})`, "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades.", mktSearchIn), mktGridSlot));
 }
 
@@ -1103,13 +1083,11 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
       if (!ragWbTitleIn.value.trim() || !ragWbContentIn.value.trim()) { toast("Title and content required", "warn"); return; }
       try {
         const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() });
-        toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok");
-        ragWbTitleIn.value = ""; ragWbContentIn.value = ""; await loadRagDocs();
+        toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok"); ragWbTitleIn.value = ""; ragWbContentIn.value = ""; await loadRagDocs();
       } catch (err) { toast(err.message, "err"); }
     })),
     ragWbDocsSlot, fieldStyled("margin-top:10px", "RAG Question", ragWbQueryIn),
-    el("div", { class: "btn-row" }, btnSm("Query & Synthesize", () => _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut), "btn btn-sm btn-primary")),
-    ragWbOut,
+    el("div", { class: "btn-row" }, btnSm("Query & Synthesize", () => _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut), "btn btn-sm btn-primary")), ragWbOut,
   ));
   loadRagDocs();
 }
