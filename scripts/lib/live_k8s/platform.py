@@ -259,6 +259,23 @@ class PlatformMixin:
             "families": families,
         })
 
+    @staticmethod
+    def _validate_cm_patch_entry(k: Any, v: Any) -> tuple[str, str | None]:
+        ks = str(k or "").strip()
+        if not ks or not _CM_KEY_NAME_RE.fullmatch(ks):
+            raise LiveK8sError(f"Invalid ConfigMap key {ks!r}", status_code=400)
+        if v is None:
+            return ks, None
+        vs = str(v)
+        if len(vs) > 16384:
+            raise LiveK8sError(f"Value for key {ks!r} exceeds 16 KiB limit", status_code=400)
+        if _CM_PATCH_SECRET_KEY_RE.search(ks) or contains_secret_value(vs) or vs.startswith(("hvs.", "hvb.", "glpat-", "glrt-", "cfut_")):
+            raise LiveK8sError(
+                f"Refused writing secret-like key or credential material ({ks!r}) into a plaintext ConfigMap — store credentials in Write-Only Vault KV v2 instead.",
+                status_code=400,
+            )
+        return ks, vs
+
     def patch_app_configmap(self, namespace: str, name: str, updates: dict[str, Any], *, actor: str) -> dict[str, Any]:
         """Patch non-secret keys on an application ConfigMap (refuses infra and rejects secret-like keys or private keys)."""
         cm_name = _valid_name(name, "configmap")
@@ -267,23 +284,7 @@ class PlatformMixin:
             raise LiveK8sError("System trust ConfigMaps cannot be modified", status_code=403)
         if not isinstance(updates, dict) or not updates:
             raise LiveK8sError("Provide a non-empty 'data' map of key updates", status_code=400)
-        clean_data: dict[str, str | None] = {}
-        for k, v in updates.items():
-            ks = str(k or "").strip()
-            if not ks or not _CM_KEY_NAME_RE.fullmatch(ks):
-                raise LiveK8sError(f"Invalid ConfigMap key {ks!r}", status_code=400)
-            if v is None:
-                clean_data[ks] = None
-                continue
-            vs = str(v)
-            if len(vs) > 16384:
-                raise LiveK8sError(f"Value for key {ks!r} exceeds 16 KiB limit", status_code=400)
-            if _CM_PATCH_SECRET_KEY_RE.search(ks) or contains_secret_value(vs) or vs.startswith(("hvs.", "hvb.", "glpat-", "glrt-", "cfut_")):
-                raise LiveK8sError(
-                    f"Refused writing secret-like key or credential material ({ks!r}) into a plaintext ConfigMap — store credentials in Write-Only Vault KV v2 instead.",
-                    status_code=400,
-                )
-            clean_data[ks] = vs
+        clean_data = dict(self._validate_cm_patch_entry(k, v) for k, v in updates.items())
         patch_body = {
             "metadata": {
                 "annotations": {
@@ -727,21 +728,21 @@ class PlatformMixin:
 
         try:
             rt = self.list_ingresses_and_certs()
-            for ing in rt.get("ingresses") or []:
-                ins = str(ing.get("namespace") or "")
-                inm = str(ing.get("name") or "")
-                for route in ing.get("routes") or []:
-                    host = str(route.get("host") or "")
-                    svc = str(route.get("service") or "")
-                    if host and match_fn(f"ingress route {ins} {inm} {host} {svc}"):
-                        hits.append({
-                            "kind": "Ingress",
-                            "namespace": ins,
-                            "name": host,
-                            "serviceName": svc,
-                            "status": "HTTPS",
-                            "detail": f"{inm} -> {svc}",
-                        })
+            pairs = (
+                (str(ing.get("namespace") or ""), str(ing.get("name") or ""), str(route.get("host") or ""), str(route.get("service") or ""))
+                for ing in (rt.get("ingresses") or [])
+                for route in (ing.get("routes") or [])
+            )
+            for ins, inm, host, svc in pairs:
+                if host and match_fn(f"ingress route {ins} {inm} {host} {svc}"):
+                    hits.append({
+                        "kind": "Ingress",
+                        "namespace": ins,
+                        "name": host,
+                        "serviceName": svc,
+                        "status": "HTTPS",
+                        "detail": f"{inm} -> {svc}",
+                    })
         except Exception:
             pass
 
@@ -752,7 +753,7 @@ class PlatformMixin:
                 if match_fn(f"cronjob {cns} {cnm}"):
                     hits.append({
                         "kind": "CronJob", "namespace": cns, "name": cnm,
-                        "status": "Suspended" if cj.get("suspend") else str(cj.get("schedule") or ""),
+                        "status": (str(cj.get("schedule") or ""), "Suspended")[bool(cj.get("suspend"))],
                         "detail": str(cj.get("lastScheduleTime") or ""),
                     })
         except Exception:
@@ -821,7 +822,7 @@ class PlatformMixin:
                 if match_fn(f"externalsecret vault {ens} {enm} {vpaths}"):
                     hits.append({
                         "kind": "ExternalSecret", "namespace": ens, "name": enm,
-                        "status": "Ready" if es.get("ready") else (es.get("reason") or "NotReady"),
+                        "status": (es.get("reason") or "NotReady", "Ready")[bool(es.get("ready"))],
                         "detail": vpaths or str(es.get("secretStore") or ""),
                     })
         except Exception:
@@ -1165,8 +1166,7 @@ class PlatformMixin:
             app_name = str(meta.get("name") or "")
             st = a.get("status") or {}
             sync_st = str((st.get("sync") or {}).get("status") or "Unknown")
-            if sync_st == "Synced":
-                apps_synced += 1
+            apps_synced += int(sync_st == "Synced")
             for r in (st.get("resources") or []):
                 res_total += 1
                 rs = str(r.get("status") or "Unknown")
@@ -1187,7 +1187,7 @@ class PlatformMixin:
                         "healthStatus": rh or "None",
                         "healthMessage": rm[:180],
                     })
-        drifted.sort(key=lambda x: (0 if x["syncStatus"] != "Synced" else 1, 0 if x["healthStatus"] == "Degraded" else 1, x["application"], x["kind"], x["name"]))
+        drifted.sort(key=lambda x: (x["syncStatus"] == "Synced", x["healthStatus"] != "Degraded", x["application"], x["kind"], x["name"]))
         return _ok_resp({
             "summary": {
                 "applicationsTotal": len(items),
@@ -1487,18 +1487,16 @@ class PlatformMixin:
         for p in (wl.get("pods") or []):
             r = _rec(str(p.get("namespace") or "default"))
             r["podsTotal"] += 1
-            if p.get("phase") == "Running":
-                r["podsRunning"] += 1
-        for d in (wl.get("deployments") or []):
-            _rec(str(d.get("namespace") or "default"))["deployments"] += 1
-        for s in (wl.get("statefulSets") or []):
-            _rec(str(s.get("namespace") or "default"))["statefulSets"] += 1
-        for sv in (svcs.get("services") or []):
-            _rec(str(sv.get("namespace") or "default"))["services"] += 1
-        for ing in (rt.get("ingresses") or []):
-            _rec(str(ing.get("namespace") or "default"))["ingresses"] += 1
-        for pol in (np.get("policies") or []):
-            _rec(str(pol.get("namespace") or "default"))["networkPolicies"] += 1
+            r["podsRunning"] += int(p.get("phase") == "Running")
+        for items, field in (
+            (wl.get("deployments"), "deployments"),
+            (wl.get("statefulSets"), "statefulSets"),
+            (svcs.get("services"), "services"),
+            (rt.get("ingresses"), "ingresses"),
+            (np.get("policies"), "networkPolicies"),
+        ):
+            for obj in (items or []):
+                _rec(str(obj.get("namespace") or "default"))[field] += 1
 
         rows = sorted(ns_map.values(), key=lambda x: (-x["podsTotal"], x["namespace"]))
         return _ok_resp({
@@ -1630,16 +1628,12 @@ class PlatformMixin:
         buckets: dict[str, dict[str, Any]] = {}
         for im in (imgs.get("images") or []):
             ref = str(im.get("image") or "").lower()
-            cat = "Sovereign Applications" if im.get("sovereignRegistry") else "Platform & Utilities"
-            for label, keys in rules:
-                if any(k in ref for k in keys):
-                    cat = label
-                    break
+            default_cat = ("Platform & Utilities", "Sovereign Applications")[bool(im.get("sovereignRegistry"))]
+            cat = next((label for label, keys in rules if any(k in ref for k in keys)), default_cat)
             b = buckets.setdefault(cat, {"stack": cat, "uniqueImages": 0, "containerCount": 0, "digestPinned": 0, "sampleImages": []})
             b["uniqueImages"] += 1
             b["containerCount"] += int(im.get("containerCount") or 1)
-            if im.get("digestPinned"):
-                b["digestPinned"] += 1
+            b["digestPinned"] += int(bool(im.get("digestPinned")))
             if len(b["sampleImages"]) < 4:
                 b["sampleImages"].append(str(im.get("repository") or im.get("image") or ""))
         rows = sorted(buckets.values(), key=lambda x: (-x["containerCount"], x["stack"]))
@@ -2395,7 +2389,7 @@ class PlatformMixin:
             "summary": {
                 "containersScanned": scanned,
                 "highBurstOver4xCount": len(high),
-                "maxBurstRatio": high[0]["maxRatio"] if high else 1.0,
+                "maxBurstRatio": max((h["maxRatio"] for h in high), default=1.0),
             },
             "highBurst": high[:60],
         })
@@ -3070,36 +3064,28 @@ class PlatformMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        tot = rdef = loc = unconf = unset = 0
+        counts = {"RuntimeDefault": 0, "Localhost": 0, "Unconfined": 0, "Unset": 0}
+        ns_field = {"RuntimeDefault": "runtimeDefault", "Localhost": "runtimeDefault", "Unconfined": "unconfined"}
         ns_m: dict[str, dict[str, Any]] = {}
         for ns, p in _iter_running_pods(raw):
             p_sec = str((((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type") or "")
             rec = ns_m.setdefault(ns, {"namespace": ns, "containers": 0, "runtimeDefault": 0, "unset": 0, "unconfined": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
-                tot += 1
                 rec["containers"] += 1
                 c_sec = str((((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or p_sec or "")
-                if c_sec == "RuntimeDefault":
-                    rdef += 1
-                    rec["runtimeDefault"] += 1
-                elif c_sec == "Localhost":
-                    loc += 1
-                    rec["runtimeDefault"] += 1
-                elif c_sec == "Unconfined":
-                    unconf += 1
-                    rec["unconfined"] += 1
-                else:
-                    unset += 1
-                    rec["unset"] += 1
+                key = c_sec if c_sec in ns_field else "Unset"
+                counts[key] += 1
+                rec[ns_field.get(c_sec, "unset")] += 1
+        tot = sum(counts.values())
         by_ns = sorted(ns_m.values(), key=lambda x: (-x["containers"], x["namespace"]))
         return _ok_resp({
             "summary": {
                 "containersScanned": tot,
-                "runtimeDefaultCount": rdef,
-                "localhostCount": loc,
-                "unconfinedCount": unconf,
-                "unsetCount": unset,
-                "enforcedPct": round(((rdef + loc) / tot) * 100.0, 1) if tot else 100.0,
+                "runtimeDefaultCount": counts["RuntimeDefault"],
+                "localhostCount": counts["Localhost"],
+                "unconfinedCount": counts["Unconfined"],
+                "unsetCount": counts["Unset"],
+                "enforcedPct": _pct(counts["RuntimeDefault"] + counts["Localhost"], tot),
             },
             "byNamespace": by_ns,
         })
@@ -3142,17 +3128,14 @@ class PlatformMixin:
             meta = item.get("metadata") or {}
             pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
             grace = pspec.get("terminationGracePeriodSeconds")
-            if grace is not None and int(grace) != 30:
-                custom_grace += 1
+            grace_s = 30 if grace is None else int(grace)
+            custom_grace += int(grace_s != 30)
             for c in (pspec.get("containers") or []):
                 scanned += 1
                 lc = c.get("lifecycle") or {}
-                hp = bool(lc.get("preStop"))
-                hs = bool(lc.get("postStart"))
-                if hp:
-                    with_prestop += 1
-                if hs:
-                    with_poststart += 1
+                hp, hs = bool(lc.get("preStop")), bool(lc.get("postStart"))
+                with_prestop += int(hp)
+                with_poststart += int(hs)
                 if hp or hs:
                     hooked.append({
                         "namespace": ns,
@@ -3160,7 +3143,7 @@ class PlatformMixin:
                         "container": str(c.get("name") or ""),
                         "preStop": hp,
                         "postStart": hs,
-                        "graceSeconds": int(grace) if grace is not None else 30,
+                        "graceSeconds": grace_s,
                     })
         return _ok_resp({
             "summary": {
@@ -3268,29 +3251,24 @@ class PlatformMixin:
         totals["containers"] += 1
         bucket["containers"] += 1
         for ef in (c.get("envFrom") or []):
-            if ef.get("secretRef"):
-                totals["envfrom_sec"] += 1
-                totals["secret_refs"] += 1
-                bucket["secretRefs"] += 1
-            if ef.get("configMapRef"):
-                totals["envfrom_cm"] += 1
-                totals["cm_refs"] += 1
-                bucket["configMapRefs"] += 1
+            s_hit, c_hit = int(bool(ef.get("secretRef"))), int(bool(ef.get("configMapRef")))
+            totals["envfrom_sec"] += s_hit
+            totals["secret_refs"] += s_hit
+            bucket["secretRefs"] += s_hit
+            totals["envfrom_cm"] += c_hit
+            totals["cm_refs"] += c_hit
+            bucket["configMapRefs"] += c_hit
         for ev in (c.get("env") or []):
             totals["env_total"] += 1
             vf = ev.get("valueFrom") or {}
-            if vf.get("secretKeyRef"):
-                totals["secret_refs"] += 1
-                bucket["secretRefs"] += 1
-            elif vf.get("configMapKeyRef"):
-                totals["cm_refs"] += 1
-                bucket["configMapRefs"] += 1
-            elif vf.get("fieldRef") or vf.get("resourceFieldRef"):
-                totals["field_refs"] += 1
-                bucket["fieldRefs"] += 1
-            else:
-                totals["inline_lits"] += 1
-                bucket["inlineLiterals"] += 1
+            t_key, b_key = (
+                ("secret_refs", "secretRefs") if vf.get("secretKeyRef") else
+                ("cm_refs", "configMapRefs") if vf.get("configMapKeyRef") else
+                ("field_refs", "fieldRefs") if (vf.get("fieldRef") or vf.get("resourceFieldRef")) else
+                ("inline_lits", "inlineLiterals")
+            )
+            totals[t_key] += 1
+            bucket[b_key] += 1
 
     def audit_env_sources(self) -> dict[str, Any]:
         """Zero-secret audit of container env/envFrom provenance (secretRef, configMapRef, fieldRef vs inline literals)."""
@@ -3333,21 +3311,16 @@ class PlatformMixin:
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
                 b["containers"] += 1
-                has_l = bool(c.get("livenessProbe"))
-                has_r = bool(c.get("readinessProbe"))
-                has_s = bool(c.get("startupProbe"))
-                if has_l:
-                    liv += 1
-                    b["liveness"] += 1
-                if has_r:
-                    rdy += 1
-                    b["readiness"] += 1
-                if has_s:
-                    stp += 1
-                    b["startup"] += 1
-                if not has_l and not has_r:
-                    unguarded += 1
-                    b["unguarded"] += 1
+                has_l, has_r, has_s = int(bool(c.get("livenessProbe"))), int(bool(c.get("readinessProbe"))), int(bool(c.get("startupProbe")))
+                ung = int(not has_l and not has_r)
+                liv += has_l
+                b["liveness"] += has_l
+                rdy += has_r
+                b["readiness"] += has_r
+                stp += has_s
+                b["startup"] += has_s
+                unguarded += ung
+                b["unguarded"] += ung
         rows = [
             {
                 "namespace": k,

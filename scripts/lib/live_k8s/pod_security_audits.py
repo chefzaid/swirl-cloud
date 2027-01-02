@@ -191,12 +191,9 @@ class PodSecurityAuditsMixin:
             hi = bool(spec.get("hostIPC"))
             b = ns_map.setdefault(ns, {"pods": 0, "hostNetwork": 0, "hostPID": 0, "hostIPC": 0, "isolated": 0})
             b["pods"] += 1
-            if hn:
-                b["hostNetwork"] += 1
-            if hp:
-                b["hostPID"] += 1
-            if hi:
-                b["hostIPC"] += 1
+            b["hostNetwork"] += int(hn)
+            b["hostPID"] += int(hp)
+            b["hostIPC"] += int(hi)
             if not (hn or hp or hi):
                 isolated += 1
                 b["isolated"] += 1
@@ -553,14 +550,13 @@ class PodSecurityAuditsMixin:
                 for c in clist:
                     tot_c += 1
                     if bool((c.get("securityContext") or {}).get("privileged") is True):
-                        if ns not in sys_ns:
-                            app_priv += 1
+                        app_priv += int(ns not in sys_ns)
                         priv_rows.append({
                             "namespace": ns,
                             "pod": pod_nm,
                             "container": str(c.get("name") or ""),
                             "kind": kind_lbl,
-                            "scope": "system" if ns in sys_ns else "application",
+                            "scope": ("application", "system")[ns in sys_ns],
                         })
         priv_rows.sort(key=lambda x: (x["scope"] != "application", x["namespace"], x["pod"]))
         return _ok_resp({
@@ -698,14 +694,14 @@ class PodSecurityAuditsMixin:
                         "namespace": ns,
                         "pod": pod_nm,
                         "container": str(c.get("name") or ""),
-                        "effectiveRunAsNonRoot": "false" if eff is False else "unset",
+                        "effectiveRunAsNonRoot": ("unset", "false")[eff is False],
                     })
         gaps.sort(key=lambda x: (x["effectiveRunAsNonRoot"] != "false", x["namespace"], x["pod"]))
         return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "missingNonRootCount": len(gaps),
-                "compliantPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
+                "compliantPct": _pct(tot - len(gaps), tot),
             },
             "gaps": gaps[:50],
         })
@@ -1128,7 +1124,7 @@ class PodSecurityAuditsMixin:
         ns_map: dict[str, dict[str, Any]] = {}
         tot_hp = app_hp = 0
         for ns, p in _iter_running_pods(raw):
-            scope = "system" if ns in sys_ns else "app"
+            scope = ("app", "system")[ns in sys_ns]
             b = ns_map.setdefault(ns, {"scope": scope, "pods": 0, "hostPorts": 0, "ports": set()})
             b["pods"] += 1
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1138,8 +1134,7 @@ class PodSecurityAuditsMixin:
                         tot_hp += 1
                         b["hostPorts"] += 1
                         b["ports"].add(str(hp))
-                        if scope == "app":
-                            app_hp += 1
+                        app_hp += int(scope == "app")
         rows = [
             {
                 "namespace": k,
@@ -1169,18 +1164,16 @@ class PodSecurityAuditsMixin:
         ns_map: dict[str, dict[str, Any]] = {}
         tot_c = priv_tot = app_priv = 0
         for ns, p in _iter_running_pods(raw):
-            scope = "system" if ns in sys_ns else "app"
+            scope = ("app", "system")[ns in sys_ns]
             b = ns_map.setdefault(ns, {"scope": scope, "containers": 0, "privileged": 0, "unprivileged": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot_c += 1
                 b["containers"] += 1
-                if (c.get("securityContext") or {}).get("privileged") is True:
-                    priv_tot += 1
-                    b["privileged"] += 1
-                    if scope == "app":
-                        app_priv += 1
-                else:
-                    b["unprivileged"] += 1
+                is_priv = (c.get("securityContext") or {}).get("privileged") is True
+                priv_tot += int(is_priv)
+                b["privileged"] += int(is_priv)
+                b["unprivileged"] += int(not is_priv)
+                app_priv += int(is_priv and scope == "app")
         rows = [
             {
                 "namespace": k,
@@ -1195,7 +1188,7 @@ class PodSecurityAuditsMixin:
                 "privilegedContainers": priv_tot,
                 "appPrivilegedContainers": app_priv,
                 "zeroAppPrivileged": app_priv == 0,
-                "unprivilegedPct": round(((tot_c - priv_tot) / tot_c) * 100.0, 1) if tot_c else 100.0,
+                "unprivilegedPct": _pct(tot_c - priv_tot, tot_c),
             },
             "byNamespace": rows,
         })
@@ -1453,8 +1446,7 @@ class PodSecurityAuditsMixin:
                 if eff_uid == 0:
                     uid0 += 1
                     b["explicitUid0"] += 1
-                    if ns not in sys_ns:
-                        app_uid0 += 1
+                    app_uid0 += int(ns not in sys_ns)
                 elif eff_uid is not None and int(eff_uid) > 0:
                     nonroot_uid += 1
                     b["explicitNonRootUid"] += 1
@@ -1573,10 +1565,9 @@ class PodSecurityAuditsMixin:
                 totals["projectedVolumes"] += 1
                 b["projectedVolumes"] += 1
                 for src in (proj.get("sources") or []):
-                    for src_key, field in src_fields:
-                        if src.get(src_key):
-                            totals[field] += 1
-                            b[field] += 1
+                    for field in (f for src_key, f in src_fields if src.get(src_key)):
+                        totals[field] += 1
+                        b[field] += 1
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedVolumes"], kv[0]))
@@ -1674,16 +1665,14 @@ class PodSecurityAuditsMixin:
                 continue
             b = ns_map.setdefault(ns, {"cmMounts": 0, "readOnly": 0, "writableFlag": 0})
             for c in list(spec.get("containers") or []) + list(spec.get("initContainers") or []):
-                for vm in (c.get("volumeMounts") or []):
-                    if str(vm.get("name") or "") in cm_vols:
-                        tot_m += 1
-                        b["cmMounts"] += 1
-                        if vm.get("readOnly"):
-                            ro_m += 1
-                            b["readOnly"] += 1
-                        else:
-                            rw_m += 1
-                            b["writableFlag"] += 1
+                for vm in (m for m in (c.get("volumeMounts") or []) if str(m.get("name") or "") in cm_vols):
+                    is_ro = int(bool(vm.get("readOnly")))
+                    tot_m += 1
+                    b["cmMounts"] += 1
+                    ro_m += is_ro
+                    b["readOnly"] += is_ro
+                    rw_m += 1 - is_ro
+                    b["writableFlag"] += 1 - is_ro
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["cmMounts"], kv[0]))
@@ -2020,16 +2009,14 @@ class PodSecurityAuditsMixin:
                 path_str = str(hp.get("path") or "")
                 is_sens = path_str == "/" or any(path_str.startswith(pr) for pr in sens_prefixes)
                 tot_hp += 1
-                if is_sens:
-                    sens_cnt += 1
-                if not is_sys:
-                    app_cnt += 1
+                sens_cnt += int(is_sens)
+                app_cnt += int(not is_sys)
                 rows.append({
                     "namespace": ns,
                     "pod": pname,
                     "volume": str(v.get("name") or ""),
                     "hostPath": path_str,
-                    "scope": "system" if is_sys else "workload",
+                    "scope": ("workload", "system")[is_sys],
                     "sensitive": is_sens,
                 })
         rows.sort(key=lambda x: (x["scope"] == "system", not x["sensitive"], x["namespace"], x["pod"]))
@@ -2179,8 +2166,8 @@ class PodSecurityAuditsMixin:
                         "namespace": ns,
                         "pod": pname,
                         "container": str(c.get("name") or ""),
-                        "effectiveValue": "false" if eff is False else "unset",
-                        "scope": "system" if is_sys else "workload",
+                        "effectiveValue": ("unset", "false")[eff is False],
+                        "scope": ("workload", "system")[is_sys],
                     })
         rows.sort(key=lambda x: (x["scope"] == "system", x["effectiveValue"] != "false", x["namespace"], x["pod"]))
         return _ok_resp({
@@ -2212,16 +2199,14 @@ class PodSecurityAuditsMixin:
                 if ape is False:
                     hard_c += 1
                 else:
-                    if is_sys:
-                        gap_sys += 1
-                    else:
-                        gap_app += 1
+                    gap_sys += int(is_sys)
+                    gap_app += int(not is_sys)
                     rows.append({
                         "namespace": ns,
                         "pod": pname,
                         "container": str(c.get("name") or ""),
-                        "value": "true" if ape is True else "unset",
-                        "scope": "system" if is_sys else "workload",
+                        "value": ("unset", "true")[ape is True],
+                        "scope": ("workload", "system")[is_sys],
                     })
         rows.sort(key=lambda x: (x["scope"] == "system", x["value"] != "true", x["namespace"], x["pod"]))
         return _ok_resp({
