@@ -49,30 +49,20 @@ const HELP_TOPIC_DOC_MAP = {
 };
 
 function openHelpDrawer(topicKey) {
-  const topic = HELP_TOPICS[topicKey] || HELP_TOPICS.overview;
-  const entry = loc(topic);
+  const entry = loc(HELP_TOPICS[topicKey] || HELP_TOPICS.overview);
   const linkedDoc = HELP_TOPIC_DOC_MAP[topicKey] || "using/cloud-console";
   const root = document.getElementById("drawer-root");
   root.textContent = "";
-  const body = divBox(el("h3", { style: "margin-top:0", text: entry.title }),
+  const body = divBox(
+    el("h3", { style: "margin-top:0", text: entry.title }),
     ...entry.body.split("\n\n").map((p) => el("p", { style: "color:var(--text-soft)", text: p })),
     el("hr", { style: "border:none;border-top:1px solid var(--border);margin:16px 0" }),
-    el("button", {
-      class: "btn btn-primary btn-sm",
-      type: "button",
-      style: "margin-bottom:14px",
-      text: "Open Full Guide in Help Center →",
-      onclick: () => { root.textContent = ""; openDocArticle(linkedDoc); },
-    }),
+    el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-bottom:14px", text: "Open Full Guide in Help Center →", onclick: () => { root.textContent = ""; openDocArticle(linkedDoc); } }),
     el("div", { class: "nav-group-label", text: "Keyboard Shortcuts" }),
     cardSub("Ctrl/Cmd+K: Command Palette · Shift+D: Diagnostics Hub · Shift+K: Shortcuts · ?: Contextual Help · G then O/L/I/F/C/S/E/X: Jump views · Esc: Close", "margin-bottom:12px"),
     el("div", { class: "nav-group-label", text: "All Guide Topics" }),
     el("div", { class: "cmd-list" }, Object.keys(HELP_TOPICS).map((k) =>
-      el("button", {
-        class: "cmd-item",
-        type: "button",
-        onclick: () => openHelpDrawer(k),
-      }, spanText(loc(HELP_TOPICS[k]).title), cellMono(k))
+      el("button", { class: "cmd-item", type: "button", onclick: () => openHelpDrawer(k) }, spanText(loc(HELP_TOPICS[k]).title), cellMono(k))
     )),
   );
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
@@ -818,7 +808,30 @@ function _mapLiveSearchItemsToCommands(rawItems, goLiveTab) {
   return items;
 }
 
+const _PALETTE_CREATE_TARGETS = [
+  ["Virtual Machine (KubeVirt KVM)", "vm"],
+  ["Private VPC (Kube-OVN Dual-Stack IPv4/IPv6)", "network"],
+  ["Block Volume (Longhorn / LINSTOR)", "volume"],
+  ["Cloud Firewall Policy", "firewall"],
+  ["Managed PostgreSQL (CNPG + Replicas/Fork/Upgrade)", "postgres"],
+  ["Managed Valkey 8 Cache", "valkey"],
+  ["Managed ClickHouse OLAP", "clickhouse"],
+  ["Managed MariaDB 11.8", "mariadb"],
+  ["Managed Apache Kafka 4 KRaft", "kafka"],
+  ["Managed RabbitMQ 4", "rabbitmq"],
+  ["Managed NATS JetStream", "nats"],
+  ["Managed OpenSearch 3", "opensearch"],
+  ["Managed Qdrant Vector DB (Apache-2.0)", "qdrant"],
+  ["Managed FerretDB (MongoDB-Compatible over CNPG)", "ferretdb"],
+  ["Managed Kubernetes (Kamaji + CAPI Node Pools)", "kubernetes"],
+  ["S3 Object Bucket (Garage COSI / SeaweedFS)", "bucket"],
+  ["L4 / L7 HTTPS Load Balancer (MetalLB / Traefik TLS)", "loadbalancer"],
+  ["Floating Public IP (IPv4 / IPv6)", "public_ip"],
+  ["Disposable KubeVirt CI Runner (GitHub Actions)", "runner"],
+];
+
 function _paletteLiveAndCreateEntries(goLiveTab) {
+  const newLbl = t("newResource");
   return [
     [`${t("navOverview")} — Sovereign Command Center`, "overview", () => navigate("overview")],
     [`${t("navLiveCluster")} — Workloads, StatefulSets & Pod Logs`, "live-workloads", () => goLiveTab("workloads")],
@@ -833,25 +846,7 @@ function _paletteLiveAndCreateEntries(goLiveTab) {
     ["Live Cluster Ops — Layered Vault Dynamic PostgreSQL Credentials", "live-db-access", () => goLiveTab("db-access")],
     ["Live Cluster Ops — Bare-Metal Hardware, NVMe SMART, SLOs & Quotas", "live-nodes", () => goLiveTab("nodes")],
     [`${t("navLiveIam")} — Live Keycloak Users, Groups & MFA`, "live-iam", () => navigate("live-iam")],
-    [`${t("newResource")} — Virtual Machine (KubeVirt KVM)`, "vm", () => openCreateView("vm")],
-    [`${t("newResource")} — Private VPC (Kube-OVN Dual-Stack IPv4/IPv6)`, "network", () => openCreateView("network")],
-    [`${t("newResource")} — Block Volume (Longhorn / LINSTOR)`, "volume", () => openCreateView("volume")],
-    [`${t("newResource")} — Cloud Firewall Policy`, "firewall", () => openCreateView("firewall")],
-    [`${t("newResource")} — Managed PostgreSQL (CNPG + Replicas/Fork/Upgrade)`, "postgres", () => openCreateView("postgres")],
-    [`${t("newResource")} — Managed Valkey 8 Cache`, "valkey", () => openCreateView("valkey")],
-    [`${t("newResource")} — Managed ClickHouse OLAP`, "clickhouse", () => openCreateView("clickhouse")],
-    [`${t("newResource")} — Managed MariaDB 11.8`, "mariadb", () => openCreateView("mariadb")],
-    [`${t("newResource")} — Managed Apache Kafka 4 KRaft`, "kafka", () => openCreateView("kafka")],
-    [`${t("newResource")} — Managed RabbitMQ 4`, "rabbitmq", () => openCreateView("rabbitmq")],
-    [`${t("newResource")} — Managed NATS JetStream`, "nats", () => openCreateView("nats")],
-    [`${t("newResource")} — Managed OpenSearch 3`, "opensearch", () => openCreateView("opensearch")],
-    [`${t("newResource")} — Managed Qdrant Vector DB (Apache-2.0)`, "qdrant", () => openCreateView("qdrant")],
-    [`${t("newResource")} — Managed FerretDB (MongoDB-Compatible over CNPG)`, "ferretdb", () => openCreateView("ferretdb")],
-    [`${t("newResource")} — Managed Kubernetes (Kamaji + CAPI Node Pools)`, "kubernetes", () => openCreateView("kubernetes")],
-    [`${t("newResource")} — S3 Object Bucket (Garage COSI / SeaweedFS)`, "bucket", () => openCreateView("bucket")],
-    [`${t("newResource")} — L4 / L7 HTTPS Load Balancer (MetalLB / Traefik TLS)`, "loadbalancer", () => openCreateView("loadbalancer")],
-    [`${t("newResource")} — Floating Public IP (IPv4 / IPv6)`, "public_ip", () => openCreateView("public_ip")],
-    [`${t("newResource")} — Disposable KubeVirt CI Runner (GitHub Actions)`, "runner", () => openCreateView("runner")],
+    ..._PALETTE_CREATE_TARGETS.map(([label, kind]) => [`${newLbl} — ${label}`, kind, () => openCreateView(kind)]),
   ];
 }
 
@@ -942,24 +937,21 @@ function _sidebarNavGroups() {
     ]),
     grp("grpInfra", [
       item("resources", "RS", "navResources", { badge: state.resources.length || null }),
-      item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"),
-      item("vpn", "WG", "navVpn"), item("peerings", "VP", "navPeerings"),
-      item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"),
-      item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"),
+      item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"),
+      item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"),
+      item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"),
     ]),
     grp("grpApps", [
       item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"),
       item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub"),
     ]),
     grp("grpFinops", [
-      item("finops", "EU", "navFinops"),
-      item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }),
+      item("finops", "EU", "navFinops"), item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }),
       item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys"),
     ]),
     grp("grpSecurity", [
-      item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"),
-      item("partner", "PT", "navPartner"), item("audit", "AU", "navAudit"),
-      item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"),
+      item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"),
+      item("audit", "AU", "navAudit"), item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"),
       item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }),
       item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
     ]),
@@ -1309,12 +1301,10 @@ function _buildResourceDrawerActions(res, errSlot) {
   return actions;
 }
 
-function _buildConnStringBox(res) {
-  const ns = `tenant-${state.org}-${state.project}`;
-  const host = `${res.name}.${ns}.svc.cluster.local`;
-  const dbName = res.name.replace(/-/g, "_");
-  const vp = `apps/${state.org}/${state.project}/${res.name}`;
-  const connTemplates = {
+function _connStringTemplate(res) {
+  const host = `${res.name}.tenant-${state.org}-${state.project}.svc.cluster.local`;
+  const [dbName, vp] = [res.name.replace(/-/g, "_"), `apps/${state.org}/${state.project}/${res.name}`];
+  return {
     postgres: { masked: `postgresql://app:********@${host}:5432/${dbName}?sslmode=require`, revealed: `postgresql://app:<vault:${vp}#password>@${host}:5432/${dbName}?sslmode=require`, vault: `${vp}/database` },
     valkey: { masked: `rediss://:********@${host}:6379/0`, revealed: `rediss://:<vault:${vp}#password>@${host}:6379/0`, vault: `${vp}/valkey` },
     clickhouse: { masked: `https://app:********@${host}:8443/${dbName}`, revealed: `https://app:<vault:${vp}#password>@${host}:8443/${dbName}`, vault: `${vp}/clickhouse` },
@@ -1326,8 +1316,11 @@ function _buildConnStringBox(res) {
     qdrant: { masked: `http://${host}:6333 (gRPC :6334 · Apache-2.0 Vector DB)`, revealed: `QDRANT_URL=http://${host}:6333`, vault: `${vp}/qdrant` },
     ferretdb: { masked: `mongodb://app:********@${host}:27017/app (Apache-2.0 over CNPG)`, revealed: `mongodb://app:<vault:${vp}#password>@${host}:27017/app`, vault: `${vp}/ferretdb` },
     bucket: { masked: `s3://${res.name} (COSI Garage/SeaweedFS · TLS-only)`, revealed: `AWS_ENDPOINT_URL=https://s3.${res.region}.swirl.internal AWS_DEFAULT_REGION=${res.region} BUCKET=${res.name}`, vault: `${vp}/s3` },
-  };
-  const ct = connTemplates[res.kind];
+  }[res.kind] || null;
+}
+
+function _buildConnStringBox(res) {
+  const ct = _connStringTemplate(res);
   if (!ct) return null;
   let shown = false;
   const connLine = monoDiv(ct.masked, "word-break:break-all;margin:6px 0");

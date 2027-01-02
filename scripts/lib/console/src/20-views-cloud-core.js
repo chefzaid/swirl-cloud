@@ -543,6 +543,15 @@ function renderOverview(container) {
   _renderOverviewParityHub(container);
 }
 
+function _formatSizeSpecDesc(s) {
+  const specs = [];
+  if (s.vcpu) specs.push(`${s.vcpu} vCPU (${s.cpuClass || "shared"})`);
+  if (s.memoryMiB) specs.push(`${Math.round(s.memoryMiB / 1024 * 10) / 10} GiB RAM`);
+  if (s.storageGiB) specs.push(`${s.storageGiB} GiB disk`);
+  if (s.instances) specs.push(`${s.instances}x HA`);
+  return specs.join(" · ") || "Standard tier";
+}
+
 function _buildCreateKindAndSizeGrids(card) {
   const kindCap = (kind) => state.driverCaps[kind] || { available: true, missing: [] };
   card.appendChild(el("div", { class: "grid-3", style: "margin-bottom:14px" }, RESOURCE_CATALOG.map((item) =>
@@ -563,20 +572,15 @@ function _buildCreateKindAndSizeGrids(card) {
   const sizes = state.sizes[state.createKind] || [{ name: "standard", monthlyEur: 0 }];
   if (!state.createSize || !sizes.some((s) => s.name === state.createSize)) state.createSize = sizes[0].name;
   const activeSizeObj = sizes.find((s) => s.name === state.createSize) || sizes[0];
-  card.appendChild(el("div", { class: "grid-3", style: "margin-bottom:14px" }, sizes.map((s) => {
-    const specs = [];
-    if (s.vcpu) specs.push(`${s.vcpu} vCPU (${s.cpuClass || "shared"})`);
-    if (s.memoryMiB) specs.push(`${Math.round(s.memoryMiB / 1024 * 10) / 10} GiB RAM`);
-    if (s.storageGiB) specs.push(`${s.storageGiB} GiB disk`);
-    if (s.instances) specs.push(`${s.instances}x HA`);
-    return el("button", {
+  card.appendChild(el("div", { class: "grid-3", style: "margin-bottom:14px" }, sizes.map((s) =>
+    el("button", {
       class: `choice-card${state.createSize === s.name ? " selected" : ""}`, type: "button",
       onclick: () => { state.createSize = s.name; renderView(); },
     },
       el("div", { class: "choice-title" }, cellMono(s.name), el("span", { class: "choice-price", text: formatEur(s.monthlyEur) })),
-      el("div", { class: "choice-desc", text: specs.join(" · ") || "Standard tier" }),
-    );
-  })));
+      el("div", { class: "choice-desc", text: _formatSizeSpecDesc(s) }),
+    ),
+  )));
   return activeSizeObj;
 }
 
@@ -1551,6 +1555,16 @@ async function _loadFinopsSealedInvoicesCard(invSlot) {
   } catch (e) { invSlot.appendChild(renderActionableError(e)); }
 }
 
+function _renderFinopsBenchmarkCallout(mSlot, tot, fc) {
+  if (!fc.awsEuWest3AllocatedEur && !fc.gridCarbonGco2PerKwh) return;
+  const [bareMetalEur, awsAlloc] = [Number(tot.estimatedMonthlyEur || 0), Number(fc.awsEuWest3AllocatedEur || 0)];
+  const savePct = awsAlloc > 0 ? Math.max(0, Math.round((1 - bareMetalEur / awsAlloc) * 100)) : 0;
+  mSlot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:14px" },
+    cellStrong("Live Hyperscaler Savings & Carbon Benchmark (Prometheus): "),
+    spanText(`AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`),
+  ));
+}
+
 function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
   const [tot, rows] = [m.totals || {}, m.namespaces || []];
   const fc = (posture && posture.available && posture.finopsComparison) || {};
@@ -1560,15 +1574,7 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
     kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
     kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
   ));
-  if (fc.awsEuWest3AllocatedEur || fc.gridCarbonGco2PerKwh) {
-    const bareMetalEur = Number(tot.estimatedMonthlyEur || 0);
-    const awsAlloc = Number(fc.awsEuWest3AllocatedEur || 0);
-    const savePct = awsAlloc > 0 ? Math.max(0, Math.round((1 - bareMetalEur / awsAlloc) * 100)) : 0;
-    mSlot.appendChild(el("div", { class: "callout ok", style: "margin-bottom:14px" },
-      cellStrong("Live Hyperscaler Savings & Carbon Benchmark (Prometheus): "),
-      spanText(`AWS eu-west-3 equivalent is ${formatEur(awsAlloc)}/mo allocated (${formatEur(fc.awsEuWest3CapacityEur || 0)}/mo capacity · ${fc.exchangeRate || "ECB"}) vs ${formatEur(bareMetalEur)}/mo transparent bare-metal (~${savePct}% lower). Grid intensity: ${fc.gridCarbonGco2PerKwh || "—"} gCO2/kWh (${fc.gridCarbonSource || "EU-27"}).`),
-    ));
-  }
+  _renderFinopsBenchmarkCallout(mSlot, tot, fc);
   mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap",
     periodIn,
     btnSm("Seal & Issue Monthly Invoice", async () => {
@@ -1747,13 +1753,10 @@ async function _renderFinopsRightsizing(container) {
     const nsSel = selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n)));
     const tblSlot = divBox();
     const paintRs = () => {
-      const [sf, nf] = [stSel.value, nsSel.value];
       tblSlot.textContent = "";
-      tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!sf || x.status === sf) && (!nf || x.namespace === nf))));
+      tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!stSel.value || x.status === stSel.value) && (!nsSel.value || x.namespace === nsSel.value))));
     };
-    stSel.addEventListener("change", paintRs);
-    nsSel.addEventListener("change", paintRs);
-    paintRs();
+    stSel.addEventListener("change", paintRs); nsSel.addEventListener("change", paintRs); paintRs();
     rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(
       ..._buildFinopsRightsizingAuditButtons(), stSel, nsSel,
       btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))),
@@ -1850,36 +1853,27 @@ function _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn) {
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const liveOhSlot = divStyled("margin-top:14px");
   const ohNsSel = selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
-  const ohDepIn = textInput("e.g. storefront-web");
-  const ohRepIn = numInput("1", { min: "1", max: "10" });
-  const ohLiveErr = divBox();
-  const ohLiveTableSlot = divBox();
-
+  const [ohDepIn, ohRepIn, ohLiveErr, ohLiveTableSlot] = [textInput("e.g. storefront-web"), numInput("1", { min: "1", max: "10" }), divBox(), divBox()];
   async function loadLiveOfficeHours() {
     ohLiveTableSlot.textContent = "";
     try {
       const res = await apiGet("/v1/live/finops/office-hours");
-      if (!res.available) {
-        ohLiveTableSlot.appendChild(callout("Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs."));
-        return;
-      }
+      if (!res.available) { ohLiveTableSlot.appendChild(callout("Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs.")); return; }
       _renderLiveOfficeHoursTable(ohLiveTableSlot, res.items || [], loadLiveOfficeHours);
     } catch (e) { ohLiveTableSlot.appendChild(renderActionableError(e)); }
   }
-
   _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn);
   liveOhSlot.appendChild(cardBox(cardHeader("Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)", "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked.", cellPill("Live K8s Mutation", "ok")), ohLiveErr, formRow(formField("Non-Prod Namespace", ohNsSel), formField("Deployment Name", ohDepIn), formField("Wake Replicas (1-10)", ohRepIn), fieldEnd(btn("Apply Live Sleep/Wake CronJobs", async () => {
-      ohLiveErr.textContent = "";
-      try {
-        const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", {
-          namespace: ohNsSel.value, deployment: ohDepIn.value.trim(), wake_replicas: Number(ohRepIn.value) || 1,
-          timezone: tzIn.value.trim() || "Europe/Paris", start_hour: Number(startIn.value), end_hour: Number(endIn.value),
-        });
-        toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok");
-        await loadLiveOfficeHours();
-      } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary"),
-  )), ohLiveTableSlot));
+    ohLiveErr.textContent = "";
+    try {
+      const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", {
+        namespace: ohNsSel.value, deployment: ohDepIn.value.trim(), wake_replicas: Number(ohRepIn.value) || 1,
+        timezone: tzIn.value.trim() || "Europe/Paris", start_hour: Number(startIn.value), end_hour: Number(endIn.value),
+      });
+      toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok");
+      await loadLiveOfficeHours();
+    } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
+  }, "btn btn-primary"))), ohLiveTableSlot));
   loadLiveOfficeHours();
   return liveOhSlot;
 }
