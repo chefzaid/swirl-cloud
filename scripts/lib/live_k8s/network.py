@@ -9,22 +9,31 @@ from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_read
 
 
 def _matches_label_selector(labels: dict[str, str], sel: dict[str, Any]) -> bool:
-    for k, v in (sel.get("matchLabels") or {}).items():
-        if labels.get(k) != v:
-            return False
+    if any(labels.get(k) != v for k, v in (sel.get("matchLabels") or {}).items()):
+        return False
+    checks = {
+        "In": lambda ek, vals: labels.get(ek) in vals,
+        "NotIn": lambda ek, vals: ek not in labels or labels.get(ek) not in vals,
+        "Exists": lambda ek, _vals: ek in labels,
+        "DoesNotExist": lambda ek, _vals: ek not in labels,
+    }
     for expr in (sel.get("matchExpressions") or []):
-        ek = str(expr.get("key") or "")
-        op = str(expr.get("operator") or "")
-        vals = set(expr.get("values") or [])
-        if op == "In" and labels.get(ek) not in vals:
-            return False
-        if op == "NotIn" and ek in labels and labels.get(ek) in vals:
-            return False
-        if op == "Exists" and ek not in labels:
-            return False
-        if op == "DoesNotExist" and ek in labels:
+        fn = checks.get(str(expr.get("operator") or ""))
+        if fn is not None and not fn(str(expr.get("key") or ""), set(expr.get("values") or [])):
             return False
     return True
+
+
+def _collect_ingress_tls_hosts(spec: dict[str, Any], *, lower: bool = False) -> set[str]:
+    raw_hosts = (str(h).strip() for t in (spec.get("tls") or []) for h in (t.get("hosts") or []))
+    return {h.lower() if lower else h for h in raw_hosts if h}
+
+
+def _iter_ingress_paths(spec: dict[str, Any]):
+    for rule in (spec.get("rules") or []):
+        host = str(rule.get("host") or "*")
+        for path_obj in ((rule.get("http") or {}).get("paths") or []):
+            yield host, path_obj
 
 
 def _index_network_policies_by_namespace(
@@ -249,12 +258,11 @@ class NetworkMixin:
                 standby_optional = str(selector.get("vault-active") or "").lower() == "false"
                 ready_ep, not_ready_ep = ep_map.get(sname, (0, 0))
                 ports = [
-                    f"{p.get('port')}/{str(p.get('protocol') or 'TCP').lower()}"
-                    + (f" ({p.get('name')})" if p.get("name") else "")
+                    f"{p.get('port')}/{str(p.get('protocol') or 'TCP').lower()}" + (f" ({p['name']})" if p.get("name") else "")
                     for p in (spec.get("ports") or [])
                 ]
                 external_name = str(spec.get("externalName") or "")
-                healthy = bool(external_name) if stype == "ExternalName" else ((ready_ep > 0) if (has_selector and not standby_optional) else True)
+                healthy = bool(external_name) if stype == "ExternalName" else (ready_ep > 0 or not has_selector or standby_optional)
                 services.append({
                     "namespace": ns_name,
                     "name": sname,
@@ -285,7 +293,7 @@ class NetworkMixin:
         svc_name = str(route.get("service") or "")
         has_tls = bool(route.get("tls") if route.get("tls") is not None else ing_tls)
         sv = svc_map.get((ns, svc_name))
-        ready_ep = int(sv.get("readyEndpoints") or 0) if sv else 0
+        ready_ep = int((sv or {}).get("readyEndpoints") or 0)
         issues = []
         if not has_tls:
             issues.append("no-tls")
@@ -296,7 +304,7 @@ class NetworkMixin:
             issues.append("missing-service")
         elif zero_ep:
             issues.append("zero-endpoints")
-        status = "healthy" if not issues else ("critical" if (missing_svc or zero_ep) else "warning")
+        status = "critical" if (missing_svc or zero_ep) else ("warning" if issues else "healthy")
         row = {
             "namespace": ns, "ingress": iname, "ingressClass": iclass, "host": host, "path": path,
             "service": svc_name, "tls": has_tls, "readyEndpoints": ready_ep, "status": status, "issues": issues,
@@ -423,21 +431,19 @@ class NetworkMixin:
         total_backends = 0
         for ns, ing in _iter_readable_items(ing_raw):
             iname = str((ing.get("metadata") or {}).get("name") or "")
-            for rule in ((ing.get("spec") or {}).get("rules") or []):
-                host = str(rule.get("host") or "*")
-                for path_obj in ((rule.get("http") or {}).get("paths") or []):
-                    ppath = str(path_obj.get("path") or "/")
-                    b_svc = ((path_obj.get("backend") or {}).get("service") or {}).get("name") or ""
-                    if not b_svc:
-                        continue
-                    total_backends += 1
-                    finding = self._orphan_backend_issue(ns, iname, host, ppath, b_svc, svc_map)
-                    if finding is not None:
-                        broken_ings.append(finding)
+            for host, path_obj in _iter_ingress_paths(ing.get("spec") or {}):
+                ppath = str(path_obj.get("path") or "/")
+                b_svc = ((path_obj.get("backend") or {}).get("service") or {}).get("name") or ""
+                if not b_svc:
+                    continue
+                total_backends += 1
+                finding = self._orphan_backend_issue(ns, iname, host, ppath, b_svc, svc_map)
+                if finding is not None:
+                    broken_ings.append(finding)
 
         broken_ings.sort(key=lambda x: (x["namespace"], x["host"], x["path"]))
         empty_svcs.sort(key=lambda x: (x["namespace"], x["service"]))
-        healthy_pct = round(100.0 * (total_backends - len(broken_ings)) / total_backends, 1) if total_backends else 100.0
+        healthy_pct = _pct(total_backends - len(broken_ings), total_backends)
         return _ok_resp({
             "summary": {
                 "totalIngressBackends": total_backends,
@@ -552,15 +558,13 @@ class NetworkMixin:
             issuer_label = f"{iref.get('kind', 'Issuer')}/{iref.get('name', 'unknown')}"
             r_cond = next((c for c in (st.get("conditions") or []) if c.get("type") == "Ready"), {})
             is_ready = str(r_cond.get("status") or "") == "True"
-            if is_ready:
-                ready_cnt += 1
+            ready_cnt += int(is_ready)
             not_after = str(st.get("notAfter") or "")
             parsed_na = _parse_iso_dt(not_after)
             days_left = round((parsed_na - now_dt).total_seconds() / 86400.0, 1) if parsed_na is not None else None
             b = iss_map.setdefault(issuer_label, {"issuer": issuer_label, "certificatesCount": 0, "readyCount": 0, "minDaysRemaining": None})
             b["certificatesCount"] += 1
-            if is_ready:
-                b["readyCount"] += 1
+            b["readyCount"] += int(is_ready)
             if days_left is not None and (b["minDaysRemaining"] is None or days_left < b["minDaysRemaining"]):
                 b["minDaysRemaining"] = days_left
             certs.append({
@@ -842,14 +846,10 @@ class NetworkMixin:
             rc, nrc, ports_cnt = self._count_endpoint_addresses(ep)
             ready_addrs_tot += rc
             not_ready_addrs_tot += nrc
-            if nrc > 0:
-                with_not_ready += 1
-            if rc == 0:
-                zero_ready += 1
-            elif rc == 1:
-                spof_cnt += 1
-            else:
-                ha_cnt += 1
+            with_not_ready += int(nrc > 0)
+            zero_ready += int(rc == 0)
+            spof_cnt += int(rc == 1)
+            ha_cnt += int(rc >= 2)
             rows.append({
                 "namespace": ns,
                 "name": name,
@@ -896,10 +896,8 @@ class NetworkMixin:
                 h = str(rl.get("host") or "*")
                 hosts_tot += 1
                 sn = host_to_secret.get(h, "")
-                if sn:
-                    tls_covered += 1
-                else:
-                    missing_tls += 1
+                tls_covered += int(bool(sn))
+                missing_tls += int(not sn)
                 rows.append({
                     "namespace": ns,
                     "ingress": name,
@@ -1150,16 +1148,13 @@ class NetworkMixin:
         counts: dict[str, int] = {}
         tot = deep_p = impl_spec = 0
         for ing in (raw.get("items") or []):
-            for rl in ((ing.get("spec") or {}).get("rules") or []):
-                for pth in ((rl.get("http") or {}).get("paths") or []):
-                    tot += 1
-                    pt = str(pth.get("pathType") or "ImplementationSpecific")
-                    counts[pt] = counts.get(pt, 0) + 1
-                    if pt == "ImplementationSpecific":
-                        impl_spec += 1
-                    pv = str(pth.get("path") or "/")
-                    if pv.count("/") >= 3 or "*" in pv:
-                        deep_p += 1
+            for _host, pth in _iter_ingress_paths(ing.get("spec") or {}):
+                tot += 1
+                pt = str(pth.get("pathType") or "ImplementationSpecific")
+                counts[pt] = counts.get(pt, 0) + 1
+                impl_spec += int(pt == "ImplementationSpecific")
+                pv = str(pth.get("path") or "/")
+                deep_p += int(pv.count("/") >= 3 or "*" in pv)
         rows = [
             {"pathType": k, "count": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -1169,7 +1164,7 @@ class NetworkMixin:
                 "pathRulesTotal": tot,
                 "implementationSpecificCount": impl_spec,
                 "deepOrWildcardPathsCount": deep_p,
-                "portablePathTypesPct": round(((tot - impl_spec) / tot) * 100.0, 1) if tot else 100.0,
+                "portablePathTypesPct": _pct(tot - impl_spec, tot),
             },
             "types": rows,
         })
@@ -1261,6 +1256,12 @@ class NetworkMixin:
             return _err
         cats = {"securityHeadersOrRedirect": 0, "uploadOrRateLimit": 0, "ssoOrAuth": 0, "stripOrRewrite": 0, "noMiddleware": 0}
         tot = 0
+        mw_tokens = (
+            ("securityHeadersOrRedirect", ("security", "header", "hsts", "redirect", "canonical")),
+            ("uploadOrRateLimit", ("limit", "rate", "upload", "buffering")),
+            ("ssoOrAuth", ("sso", "auth", "oauth", "oidc", "keycloak")),
+            ("stripOrRewrite", ("strip", "rewrite", "replace", "prefix")),
+        )
         for ing in (raw.get("items") or []):
             tot += 1
             ann = (ing.get("metadata") or {}).get("annotations") or {}
@@ -1268,14 +1269,8 @@ class NetworkMixin:
             if not mw:
                 cats["noMiddleware"] += 1
                 continue
-            if any(t in mw for t in ("security", "header", "hsts", "redirect", "canonical")):
-                cats["securityHeadersOrRedirect"] += 1
-            if any(t in mw for t in ("limit", "rate", "upload", "buffering")):
-                cats["uploadOrRateLimit"] += 1
-            if any(t in mw for t in ("sso", "auth", "oauth", "oidc", "keycloak")):
-                cats["ssoOrAuth"] += 1
-            if any(t in mw for t in ("strip", "rewrite", "replace", "prefix")):
-                cats["stripOrRewrite"] += 1
+            for key, toks in mw_tokens:
+                cats[key] += int(any(t in mw for t in toks))
         rows = [
             {"category": k, "ingresses": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in cats.items()
@@ -1457,19 +1452,14 @@ class NetworkMixin:
             m = ing.get("metadata") or {}
             sp = ing.get("spec") or {}
             ns, nm = str(m.get("namespace") or ""), str(m.get("name") or "")
-            tls_hosts: set[str] = set()
-            for t in (sp.get("tls") or []):
-                for h in (t.get("hosts") or []):
-                    tls_hosts.add(str(h).lower())
+            tls_hosts = _collect_ingress_tls_hosts(sp, lower=True)
             for r in (sp.get("rules") or []):
                 h = str(r.get("host") or "").strip().lower()
                 if not h:
                     continue
                 ok = h in tls_hosts
-                if ok:
-                    covered += 1
-                else:
-                    uncovered += 1
+                covered += int(ok)
+                uncovered += int(not ok)
                 rows.append({"namespace": ns, "ingress": nm, "host": h, "tlsCovered": ok})
         rows.sort(key=lambda x: (x["tlsCovered"], x["namespace"], x["host"]))
         tot = covered + uncovered
@@ -1516,7 +1506,7 @@ class NetworkMixin:
                 "egressPoliciesTotal": eg_tot,
                 "namespacesWithEgressCount": with_eg,
                 "defaultDenyEgressCount": dd_eg,
-                "egressCoveragePct": round((with_eg / len(rows)) * 100.0, 1) if rows else 100.0,
+                "egressCoveragePct": _pct(with_eg, len(rows)),
             },
             "byNamespace": rows,
         })
@@ -1786,28 +1776,25 @@ class NetworkMixin:
         for ing in (ings.get("items") or []):
             m = ing.get("metadata") or {}
             ns, inm = str(m.get("namespace") or ""), str(m.get("name") or "")
-            sp = ing.get("spec") or {}
-            for rule in (sp.get("rules") or []):
-                host = str(rule.get("host") or "*")
-                for path_obj in ((rule.get("http") or {}).get("paths") or []):
-                    b_svc = ((path_obj.get("backend") or {}).get("service") or {}).get("name")
-                    if not b_svc:
-                        continue
-                    refs_checked += 1
-                    if (ns, str(b_svc)) not in svc_set:
-                        dangling.append({
-                            "namespace": ns,
-                            "ingress": inm,
-                            "host": host,
-                            "path": str(path_obj.get("path") or "/"),
-                            "missingService": str(b_svc),
-                        })
+            for host, path_obj in _iter_ingress_paths(ing.get("spec") or {}):
+                b_svc = ((path_obj.get("backend") or {}).get("service") or {}).get("name")
+                if not b_svc:
+                    continue
+                refs_checked += 1
+                if (ns, str(b_svc)) not in svc_set:
+                    dangling.append({
+                        "namespace": ns,
+                        "ingress": inm,
+                        "host": host,
+                        "path": str(path_obj.get("path") or "/"),
+                        "missingService": str(b_svc),
+                    })
         dangling.sort(key=lambda x: (x["namespace"], x["ingress"], x["host"]))
         return _ok_resp({
             "summary": {
                 "backendRefsChecked": refs_checked,
                 "danglingRefsCount": len(dangling),
-                "integrityPct": round(((refs_checked - len(dangling)) / refs_checked) * 100.0, 1) if refs_checked else 100.0,
+                "integrityPct": _pct(refs_checked - len(dangling), refs_checked),
             },
             "dangling": dangling[:50],
         })
@@ -1874,8 +1861,7 @@ class NetworkMixin:
             if not nm or nm in ("kube-system", "kube-public", "kube-node-lease"):
                 continue
             has_def = nm in deny_egress_ns
-            if has_def:
-                covered += 1
+            covered += int(has_def)
             rows.append({
                 "namespace": nm,
                 "defaultDenyEgress": has_def,
@@ -1962,19 +1948,14 @@ class NetworkMixin:
             m = ing.get("metadata") or {}
             ns, nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             sp = ing.get("spec") or {}
-            tls_hosts: set[str] = set()
-            for t in (sp.get("tls") or []):
-                for h in (t.get("hosts") or []):
-                    tls_hosts.add(str(h))
+            tls_hosts = _collect_ingress_tls_hosts(sp)
             for rule in (sp.get("rules") or []):
                 h = str(rule.get("host") or "")
                 if not h:
                     continue
                 enc = h in tls_hosts or bool(sp.get("tls"))
-                if enc:
-                    tls_ok += 1
-                else:
-                    cleartext += 1
+                tls_ok += int(enc)
+                cleartext += int(not enc)
                 rows.append({"namespace": ns, "ingress": nm, "host": h, "tlsEncrypted": enc})
         rows.sort(key=lambda x: (x["tlsEncrypted"], x["namespace"], x["host"]))
         tot = len(rows)
@@ -2015,7 +1996,7 @@ class NetworkMixin:
                 "namespace": str(m.get("namespace") or ""),
                 "ingress": str(m.get("name") or ""),
                 "tlsMode": mode,
-                "secretNames": ", ".join(secrets) if secrets else "—",
+                "secretNames": ", ".join(secrets) or "—",
                 "hostsCount": sum(len(t.get("hosts") or []) for t in tls_list) or len(sp.get("rules") or []),
             })
         rows.sort(key=lambda x: (x["tlsMode"] != "None", x["namespace"], x["ingress"]))
@@ -2026,7 +2007,7 @@ class NetworkMixin:
                 "k8sSecretTlsCount": with_secret,
                 "acmeManagedTlsCount": with_acme,
                 "noTlsCount": no_tls,
-                "tlsConfiguredPct": round(((tot - no_tls) / tot) * 100.0, 1) if tot else 100.0,
+                "tlsConfiguredPct": _pct(tot - no_tls, tot),
             },
             "ingresses": rows[:60],
         })
@@ -2105,42 +2086,31 @@ class NetworkMixin:
         if _err is not None:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
-        tot = cip = hdls = np_c = lb_c = ext_c = 0
+        type_key = {"ClusterIP": "clusterIP", "NodePort": "nodePort", "LoadBalancer": "loadBalancer", "ExternalName": "externalName"}
+        totals = {"services": 0, "clusterIP": 0, "headless": 0, "nodePort": 0, "loadBalancer": 0, "externalName": 0}
         for s in (raw.get("items") or []):
             ns = str((s.get("metadata") or {}).get("namespace") or "")
             sp = s.get("spec") or {}
             st = str(sp.get("type") or "ClusterIP")
-            is_h = st == "ClusterIP" and str(sp.get("clusterIP") or "") == "None"
+            key = "headless" if (st == "ClusterIP" and str(sp.get("clusterIP") or "") == "None") else type_key.get(st, "")
             b = ns_map.setdefault(ns, {"services": 0, "clusterIP": 0, "headless": 0, "nodePort": 0, "loadBalancer": 0, "externalName": 0})
-            tot += 1
+            totals["services"] += 1
             b["services"] += 1
-            if is_h:
-                hdls += 1
-                b["headless"] += 1
-            elif st == "ClusterIP":
-                cip += 1
-                b["clusterIP"] += 1
-            elif st == "NodePort":
-                np_c += 1
-                b["nodePort"] += 1
-            elif st == "LoadBalancer":
-                lb_c += 1
-                b["loadBalancer"] += 1
-            elif st == "ExternalName":
-                ext_c += 1
-                b["externalName"] += 1
+            if key:
+                totals[key] += 1
+                b[key] += 1
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["services"], kv[0]))
         ]
         return _ok_resp({
             "summary": {
-                "servicesTotal": tot,
-                "clusterIpCount": cip,
-                "headlessCount": hdls,
-                "nodePortCount": np_c,
-                "loadBalancerCount": lb_c,
-                "externalNameCount": ext_c,
+                "servicesTotal": totals["services"],
+                "clusterIpCount": totals["clusterIP"],
+                "headlessCount": totals["headless"],
+                "nodePortCount": totals["nodePort"],
+                "loadBalancerCount": totals["loadBalancer"],
+                "externalNameCount": totals["externalName"],
             },
             "byNamespace": rows,
         })
@@ -2222,7 +2192,8 @@ class NetworkMixin:
         if _err is not None:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
-        svcs = tcp = udp = sctp = unnamed = 0
+        totals = {"tcp": 0, "udp": 0, "sctp": 0}
+        svcs = unnamed = 0
         for s in (raw.get("items") or []):
             ns = str((s.get("metadata") or {}).get("namespace") or "")
             ports = (s.get("spec") or {}).get("ports") or []
@@ -2231,33 +2202,26 @@ class NetworkMixin:
             b["services"] += 1
             for pr in ports:
                 b["ports"] += 1
-                proto = str(pr.get("protocol") or "TCP").upper()
-                if proto == "UDP":
-                    udp += 1
-                    b["udp"] += 1
-                elif proto == "SCTP":
-                    sctp += 1
-                    b["sctp"] += 1
-                else:
-                    tcp += 1
-                    b["tcp"] += 1
-                if not str(pr.get("name") or "").strip():
-                    unnamed += 1
-                    b["unnamedPorts"] += 1
+                pkey = {"UDP": "udp", "SCTP": "sctp"}.get(str(pr.get("protocol") or "TCP").upper(), "tcp")
+                totals[pkey] += 1
+                b[pkey] += 1
+                is_un = int(not str(pr.get("name") or "").strip())
+                unnamed += is_un
+                b["unnamedPorts"] += is_un
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ports"], kv[0]))
         ]
-        tot_ports = tcp + udp + sctp
+        tot_ports = totals["tcp"] + totals["udp"] + totals["sctp"]
         return _ok_resp({
             "summary": {
                 "servicesTotal": svcs,
                 "portsTotal": tot_ports,
-                "tcpPorts": tcp,
-                "udpPorts": udp,
-                "sctpPorts": sctp,
+                "tcpPorts": totals["tcp"],
+                "udpPorts": totals["udp"],
+                "sctpPorts": totals["sctp"],
                 "unnamedPorts": unnamed,
-                "namedPct": round(((tot_ports - unnamed) / tot_ports) * 100.0, 1) if tot_ports else 100.0,
+                "namedPct": _pct(tot_ports - unnamed, tot_ports),
             },
             "byNamespace": rows,
         })
@@ -2395,18 +2359,17 @@ class NetworkMixin:
             b = ns_map.setdefault(ns, {"ingresses": 0, "namedPorts": 0, "numericPorts": 0, "tlsWithSecretName": 0})
             tot_ing += 1
             b["ingresses"] += 1
-            if any(t.get("secretName") for t in (spec.get("tls") or [])):
-                with_tls_sec += 1
-                b["tlsWithSecretName"] += 1
-            for rule in (spec.get("rules") or []):
-                for path in ((rule.get("http") or {}).get("paths") or []):
-                    port = (((path.get("backend") or {}).get("service") or {}).get("port") or {})
-                    if port.get("name"):
-                        named_p += 1
-                        b["namedPorts"] += 1
-                    elif port.get("number") is not None:
-                        num_p += 1
-                        b["numericPorts"] += 1
+            has_tls_sec = int(any(t.get("secretName") for t in (spec.get("tls") or [])))
+            with_tls_sec += has_tls_sec
+            b["tlsWithSecretName"] += has_tls_sec
+            for _host, path in _iter_ingress_paths(spec):
+                port = (((path.get("backend") or {}).get("service") or {}).get("port") or {})
+                is_named = int(bool(port.get("name")))
+                is_num = int((not is_named) and port.get("number") is not None)
+                named_p += is_named
+                b["namedPorts"] += is_named
+                num_p += is_num
+                b["numericPorts"] += is_num
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
@@ -2469,10 +2432,7 @@ class NetworkMixin:
         for ing in (raw.get("items") or []):
             ns = str((ing.get("metadata") or {}).get("namespace") or "")
             spec = ing.get("spec") or {}
-            tls_hosts = set()
-            for t in (spec.get("tls") or []):
-                for h in (t.get("hosts") or []):
-                    tls_hosts.add(str(h).strip().lower())
+            tls_hosts = _collect_ingress_tls_hosts(spec, lower=True)
             b = ns_map.setdefault(ns, {"routedHosts": 0, "tlsMatchedHosts": 0, "unmatchedHosts": 0})
             for rule in (spec.get("rules") or []):
                 h = str(rule.get("host") or "").strip().lower()
@@ -2480,13 +2440,11 @@ class NetworkMixin:
                     continue
                 tot_h += 1
                 b["routedHosts"] += 1
-                matched = (h in tls_hosts) or any(th.startswith("*.") and h.endswith(th[1:]) for th in tls_hosts)
-                if matched:
-                    cov_h += 1
-                    b["tlsMatchedHosts"] += 1
-                else:
-                    uncov_h += 1
-                    b["unmatchedHosts"] += 1
+                matched = int((h in tls_hosts) or any(th.startswith("*.") and h.endswith(th[1:]) for th in tls_hosts))
+                cov_h += matched
+                b["tlsMatchedHosts"] += matched
+                uncov_h += 1 - matched
+                b["unmatchedHosts"] += 1 - matched
         rows = [
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unmatchedHosts"], -kv[1]["routedHosts"], kv[0]))
@@ -2674,15 +2632,14 @@ class NetworkMixin:
         protected = unprotected = 0
         for ns, pcnt in sorted(pod_counts.items(), key=lambda kv: (np_counts.get(kv[0], 0) > 0, -kv[1], kv[0])):
             ncnt = np_counts.get(ns, 0)
-            if ncnt > 0:
-                protected += 1
-            else:
-                unprotected += 1
+            is_prot = int(ncnt > 0)
+            protected += is_prot
+            unprotected += 1 - is_prot
             rows.append({
                 "namespace": ns,
                 "runningPods": pcnt,
                 "networkPolicies": ncnt,
-                "status": "protected" if ncnt > 0 else "gap-unprotected",
+                "status": "protected" if is_prot else "gap-unprotected",
             })
         tot_ns = len(rows)
         return _ok_resp({
@@ -2711,18 +2668,16 @@ class NetworkMixin:
                 continue
             ing_list = (((s.get("status") or {}).get("loadBalancer") or {}).get("ingress")) or []
             ips = [str(x.get("ip") or x.get("hostname") or "") for x in ing_list if x.get("ip") or x.get("hostname")]
-            if stype == "LoadBalancer":
-                lb_cnt += 1
-                if not ips:
-                    pending_lb += 1
-            else:
-                np_cnt += 1
+            is_lb = stype == "LoadBalancer"
+            lb_cnt += int(is_lb)
+            pending_lb += int(is_lb and not ips)
+            np_cnt += int(not is_lb)
             ports_str = ",".join(str(p.get("port") or "") for p in (spec.get("ports") or []))
             rows.append({
                 "namespace": str(meta.get("namespace") or ""),
                 "service": str(meta.get("name") or ""),
                 "type": stype,
-                "externalIps": ",".join(ips) if ips else ("PENDING" if stype == "LoadBalancer" else "node-port"),
+                "externalIps": ",".join(ips) or ("PENDING" if is_lb else "node-port"),
                 "trafficPolicy": str(spec.get("externalTrafficPolicy") or "Cluster"),
                 "ports": ports_str,
             })
