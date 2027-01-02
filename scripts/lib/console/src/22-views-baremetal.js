@@ -306,15 +306,60 @@ function _bmOpenProviderConfigModal(p, refreshAll) {
   ]);
 }
 
+function _bmOpenVaultBindModal(p, refreshAll) {
+  const inputs = (p.requiredSecretKeys || []).map((k) => [k, el("input", { class: "input", type: "password", autocomplete: "off", placeholder: `Write-only ${k}` })]);
+  openModal(`Bind Vault Credentials — ${p.displayName}`, divBox(
+    cardSub(`Writes strictly to Vault KV v2 (secret/data/${p.vaultSecretPath}). Values are NEVER persisted in SQLite, Git, or audit logs.`),
+    ...inputs.map(([k, inp]) => formField(k, inp)),
+  ), [
+    btn("Bind Write-Only Keys", async () => {
+      try {
+        const credentials = Object.fromEntries(inputs.map(([k, inp]) => [k, inp.value.trim()]));
+        const res = await apiRequest("POST", `/baremetal/providers/${encodeURIComponent(p.provider)}/credentials`, { credentials });
+        closeModal();
+        toast(res.note || `Bound ${p.displayName} keys`, "ok");
+        refreshAll();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+function _bmOpenSyncModal(p, refreshAll) {
+  const hostIn = el("input", { class: "input", placeholder: `existing-${p.provider.slice(0, 3)}-01` });
+  const refIn = el("input", { class: "input", placeholder: "Provider server ID / NS name" });
+  const dcSel = el("select", { class: "input" }, _bmOptionList((p.datacenters || []).map((d) => [d.id, `${d.id} (${d.city})`])));
+  openModal(`Adopt / Sync Existing Server — ${p.displayName}`, divBox(
+    cardSub("Idempotently imports an already-owned physical server from your provider account at 0 EUR/mo incremental spend."),
+    formField("Hostname", hostIn), formField("Provider Server Ref", refIn), formField("EU Datacenter", dcSel),
+  ), [
+    btn("Adopt into Fleet", async () => {
+      try {
+        const off = await apiGetOr(`/baremetal/offerings?provider=${encodeURIComponent(p.provider)}`, { items: [] });
+        const sku = (off.items && off.items[0] && off.items[0].sku) || "";
+        const res = await apiRequest("POST", `/baremetal/providers/${encodeURIComponent(p.provider)}/sync`, {
+          servers: [{ hostname: hostIn.value.trim(), provider_server_ref: refIn.value.trim(), datacenter: dcSel.value, sku }],
+        });
+        closeModal();
+        toast(`Synced ${res.imported} imported, ${res.skipped} skipped`, "ok");
+        refreshAll();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }, "btn btn-primary"),
+  ]);
+}
+
 function _bmRenderProvidersTab(slot, provData, wipeCerts, refreshAll) {
   const rows = (provData.items || []).map((p) => [
     divBox(cellStrong(p.displayName), cardSub(`${p.hqCountry} · ${(p.certifications || []).join(", ")}`)),
     divBox(cellPill(p.mode), cardSub(`Vault: ${p.vaultSecretPath}`)),
     `${p.activeMonthlySpendEur} / ${p.monthlyBudgetEur} €/mo`,
     `> ${p.approvalThresholdEur} €/mo`,
-    btnSm("Configure", () => _bmOpenProviderConfigModal(p, refreshAll)),
+    _bmRow([
+      btnSm("Vault Keys", () => _bmOpenVaultBindModal(p, refreshAll)),
+      btnSm("Sync Server", () => _bmOpenSyncModal(p, refreshAll)),
+      btnSm("Guardrails", () => _bmOpenProviderConfigModal(p, refreshAll)),
+    ]),
   ]);
-  slot.appendChild(cardMb(cardHeader("European Dedicated Providers & Vault Spend Guardrails", "API tokens live strictly in HashiCorp Vault; SQLite stores budget caps and approval thresholds only.", cellPill(`${provData.totalActiveMonthlySpendEur || 0} €/mo active`)), buildTable(["Provider", "Mode & Vault Path", "Spend / Budget", "2-Person Gate", "Action"], rows)));
+  slot.appendChild(cardMb(cardHeader("European Dedicated Providers & Vault Spend Guardrails", "API tokens live strictly in HashiCorp Vault; SQLite stores budget caps and approval thresholds only.", cellPill(`${provData.totalActiveMonthlySpendEur || 0} €/mo active`)), buildTable(["Provider", "Mode & Vault Path", "Spend / Budget", "2-Person Gate", "Actions"], rows)));
   const certRows = (wipeCerts || []).map((c) => [cellStrong(c.hostname), `${c.provider}/${c.datacenter}`, c.wipeMethod, cellMono(String(c.certificateSha256 || "").slice(0, 16)), c.issuedAt]);
   slot.appendChild(cardMb(cardHeader("Cryptographic Wipe & Destruction Certificates (ISO 27001 / GDPR Art. 17)", "SHA-256 sealed records from scripts/lib/wipe-node.sh decommissions."), certRows.length ? buildTable(["Hostname", "Location", "Method", "SHA-256", "Issued"], certRows) : cardSub("No decommissioned servers yet.")));
 }
@@ -324,20 +369,17 @@ async function renderBareMetal(container) {
   const refreshAll = () => renderBareMetal(container);
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
-    btnSm("Enrolled Hosts →", () => navigate("hosts")),
-    btnSm("Refresh", refreshAll),
+    btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
-  const tabBar = el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) =>
-    el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } })
-  ));
   const slot = divText(t("loading"));
-  container.appendChild(tabBar);
+  container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) =>
+    el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } })
+  )));
   container.appendChild(slot);
   try {
     const [provData, srvData, certData] = await Promise.all([
       apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }),
-      apiGetOr("/baremetal/servers", { items: [] }),
-      apiGetOr("/baremetal/wipe-certificates", { items: [] }),
+      apiGetOr("/baremetal/servers", { items: [] }), apiGetOr("/baremetal/wipe-certificates", { items: [] }),
     ]);
     slot.textContent = "";
     const servers = srvData.items || [];
