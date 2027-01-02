@@ -178,30 +178,33 @@ def _build_keycloak_user(realm, argument, body, users_by_id):
     }
 
 
+def _apply_keycloak_section(marker, argument, body, state):
+    if marker == "REALM":
+        config = loads(body, {})
+        state["realm"] = argument
+        state["realms"][argument] = {"events_stored": bool(config.get("eventsEnabled")), "event_days": config.get("eventsExpiration", 0) // 86400}
+    elif marker == "OLDEST":
+        state["realms"][state["realm"]]["oldest_login_event"] = first_event_time(body)
+    elif marker == "USERS":
+        state["users_by_id"] = {u["id"]: u for u in loads(body, [])}
+    elif marker == "USER":
+        state["user"] = _build_keycloak_user(state["realm"], argument, body, state["users_by_id"])
+        state["identities"].append(state["user"])
+    elif marker == "ROLES":
+        state["user"]["roles"] = sorted(r["name"] for r in loads(body, [])
+                                        if r["name"] not in IGNORED_ROLES and not r["name"].startswith("default-roles-"))
+    elif marker == "LOGIN":
+        state["user"]["last_activity"] = first_event_time(body)
+
+
 def keycloak(now):
     output = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s",
                  stdin=KEYCLOAK_SCRIPT, timeout=900)
-    realms, identities, realm, user = {}, [], None, None
-    users_by_id = {}
+    state = {"realms": {}, "identities": [], "realm": None, "user": None, "users_by_id": {}}
     for marker, argument, body in parse_sections(output):
-        if marker == "REALM":
-            realm = argument
-            config = loads(body, {})
-            realms[realm] = {"events_stored": bool(config.get("eventsEnabled")), "event_days": config.get("eventsExpiration", 0) // 86400}
-        elif marker == "OLDEST":
-            realms[realm]["oldest_login_event"] = first_event_time(body)
-        elif marker == "USERS":
-            users_by_id = {u["id"]: u for u in loads(body, [])}
-        elif marker == "USER":
-            user = _build_keycloak_user(realm, argument, body, users_by_id)
-            identities.append(user)
-        elif marker == "ROLES":
-            user["roles"] = sorted(r["name"] for r in loads(body, [])
-                                   if r["name"] not in IGNORED_ROLES and not r["name"].startswith("default-roles-"))
-        elif marker == "LOGIN":
-            user["last_activity"] = first_event_time(body)
-    flag_keycloak_identities(identities, realms, now)
-    return realms, identities
+        _apply_keycloak_section(marker, argument, body, state)
+    flag_keycloak_identities(state["identities"], state["realms"], now)
+    return state["realms"], state["identities"]
 
 
 def gitlab(now):
@@ -346,23 +349,21 @@ def _keycloak_charter_finding(item, review, label):
 
 
 def identity_findings(item, review):
-    found = []
     label = f"{item['system']} {item['scope']}: {item['identity']}"
-    if not item["active"] and (item["groups"] or item["roles"]):
-        found.append(f"{label} is disabled or blocked but keeps {item['access']}; remove the memberships.")
-    if item["inactive"]:
-        found.append(f"{label} has no recorded activity in {INACTIVE_DAYS} days; confirm it is still needed.")
-    if item["system"] == "GitLab" and item["active"] and not item.get("two_factor") and not review["gitlab_requires_2fa"]:
-        found.append(f"{label} has no two-factor authentication and GitLab does not require it"
-                     f"{' (administrator)' if item['admin'] else ''}.")
-    if item["system"] == "Grafana" and item.get("grafana_local") and item["active"]:
-        found.append(f"{label} is a local Grafana account outside single sign-on; remove it or move the person to SSO.")
-    if item["system"] == "Kubernetes" and item["admin"] and not item.get("kubernetes_system"):
-        found.append(f"{label} holds cluster-admin; narrow it to the permissions it needs.")
+    admin_suffix = ("", " (administrator)")[bool(item["admin"])]
     charter_msg = _keycloak_charter_finding(item, review, label)
-    if charter_msg:
-        found.append(charter_msg)
-    return found
+    rules = (
+        (not item["active"] and bool(item["groups"] or item["roles"]), f"{label} is disabled or blocked but keeps {item['access']}; remove the memberships."),
+        (bool(item["inactive"]), f"{label} has no recorded activity in {INACTIVE_DAYS} days; confirm it is still needed."),
+        (item["system"] == "GitLab" and item["active"] and not item.get("two_factor") and not review["gitlab_requires_2fa"],
+         f"{label} has no two-factor authentication and GitLab does not require it{admin_suffix}."),
+        (item["system"] == "Grafana" and bool(item.get("grafana_local")) and item["active"],
+         f"{label} is a local Grafana account outside single sign-on; remove it or move the person to SSO."),
+        (item["system"] == "Kubernetes" and item["admin"] and not item.get("kubernetes_system"),
+         f"{label} holds cluster-admin; narrow it to the permissions it needs."),
+        (bool(charter_msg), charter_msg or ""),
+    )
+    return [msg for hit, msg in rules if hit]
 
 
 def findings(review):
@@ -546,6 +547,20 @@ def open_tickets(access_sheets, group_sheets, stamp, review):
         print(f"  no ticket for {reason}", file=sys.stderr)
 
 
+def _write_group_sheets(args, review, stamp, access_sheets, realm, grants):
+    group_sheets = access_sheets.sheets(review, grants, realm)
+    out_root = args.output_dir.resolve()
+    for group, sheet in group_sheets.items():
+        safe_group = _SAFE_GROUP_RE.sub("_", str(group)).strip("._") or "group"
+        target = (args.output_dir / f"access-review-{stamp}-{safe_group}.md").resolve()
+        if not target.is_relative_to(out_root):
+            raise RuntimeError(f"Unsafe group sheet filename for {group!r}")
+        write_private(target, sheet)
+    print(f"Group sheets for their owners: {args.output_dir}/access-review-{stamp}-<group>.md", file=sys.stderr)
+    if args.tickets:
+        open_tickets(access_sheets, group_sheets, stamp, review)
+
+
 def write_sheets(args, review, markdown, table, now):
     if args.output_dir.is_symlink():
         raise SystemExit(f"Refusing to write access review sheets through symlinked directory: {args.output_dir}")
@@ -561,17 +576,7 @@ def write_sheets(args, review, markdown, table, now):
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         review["errors"].append(f"Group sheets: {error}")
     else:
-        group_sheets = access_sheets.sheets(review, grants, realm)
-        out_root = args.output_dir.resolve()
-        for group, sheet in group_sheets.items():
-            safe_group = _SAFE_GROUP_RE.sub("_", str(group)).strip("._") or "group"
-            target = (args.output_dir / f"access-review-{stamp}-{safe_group}.md").resolve()
-            if not target.is_relative_to(out_root):
-                raise RuntimeError(f"Unsafe group sheet filename for {group!r}")
-            write_private(target, sheet)
-        print(f"Group sheets for their owners: {args.output_dir}/access-review-{stamp}-<group>.md", file=sys.stderr)
-        if args.tickets:
-            open_tickets(access_sheets, group_sheets, stamp, review)
+        _write_group_sheets(args, review, stamp, access_sheets, realm, grants)
     # Complete sheets written for signing count as the quarter's review (control calendar).
     if not review["errors"]:
         record_duty("access-review", f"sheets access-review-{stamp}")

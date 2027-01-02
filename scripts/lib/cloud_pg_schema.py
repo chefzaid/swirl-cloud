@@ -285,10 +285,7 @@ def generate_postgres_ddl() -> str:
     for module_name, sql in ALL_SQLITE_SCHEMAS:
         translated = translate_sqlite_ddl_to_postgres(sql)
         kept_stmts: list[str] = []
-        for stmt in translated.split(";"):
-            stmt_clean = stmt.strip()
-            if not stmt_clean:
-                continue
+        for stmt_clean in (s.strip() for s in translated.split(";") if s.strip()):
             m = _CREATE_TABLE_RE.match(stmt_clean)
             if m:
                 tname = m.group(1).lower()
@@ -312,7 +309,7 @@ def _pg_literal(val: object, col_name: str) -> str:
     if val is None:
         return "NULL"
     if isinstance(val, bool):
-        return "TRUE" if val else "FALSE"
+        return ("FALSE", "TRUE")[val]
     if isinstance(val, (int, float)):
         return repr(val)
     text = str(val)
@@ -375,6 +372,24 @@ def _export_table_rows_sql(
     return out, len(rows), serial_reset
 
 
+def _export_all_tables_sql(
+    conn: sqlite3.Connection, canonical: dict[str, list[str]], present_tables: set[str]
+) -> tuple[list[str], dict[str, int], list[str]]:
+    lines: list[str] = []
+    row_counts: dict[str, int] = {}
+    serial_resets: list[str] = []
+    for table in TABLE_EXPORT_ORDER:
+        if table not in present_tables:
+            row_counts[table] = 0
+            continue
+        tbl_lines, count, reset_sql = _export_table_rows_sql(conn, table, canonical[table])
+        row_counts[table] = count
+        lines.extend(tbl_lines)
+        if reset_sql:
+            serial_resets.append(reset_sql)
+    return lines, row_counts, serial_resets
+
+
 def export_sqlite_to_pg_sql(
     sqlite_db_path: str | pathlib.Path,
     *,
@@ -411,18 +426,8 @@ def export_sqlite_to_pg_sql(
         if include_ddl:
             lines.append(generate_postgres_ddl())
 
-        row_counts: dict[str, int] = {}
-        serial_resets: list[str] = []
-        for table in TABLE_EXPORT_ORDER:
-            if table not in present_tables:
-                row_counts[table] = 0
-                continue
-            tbl_lines, count, reset_sql = _export_table_rows_sql(conn, table, canonical[table])
-            row_counts[table] = count
-            lines.extend(tbl_lines)
-            if reset_sql:
-                serial_resets.append(reset_sql)
-
+        tbl_sql, row_counts, serial_resets = _export_all_tables_sql(conn, canonical, present_tables)
+        lines.extend(tbl_sql)
         if serial_resets:
             lines.append("-- Synchronize BIGSERIAL sequences")
             lines.extend(serial_resets)

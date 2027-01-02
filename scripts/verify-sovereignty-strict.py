@@ -384,14 +384,11 @@ def _load_config(path):
         if not isinstance(parsed, dict):
             raise ValueError(f"Config {p} must be a YAML mapping")
         return parsed
-    cfg = {}
-    for line in raw.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#") or "=" not in s:
-            continue
-        k, v = s.split("=", 1)
-        cfg[k.strip()] = v.strip().strip('"').strip("'")
-    return cfg
+    return {
+        line.split("=", 1)[0].strip(): line.split("=", 1)[1].strip().strip('"').strip("'")
+        for line in (raw_ln.strip() for raw_ln in raw.splitlines())
+        if line and not line.startswith("#") and "=" in line
+    }
 
 
 def collect_live_config(*, mode="standard", iaas="on-premise-eu", data_country="FR", runner=subprocess.run):
@@ -406,17 +403,17 @@ def collect_live_config(*, mode="standard", iaas="on-premise-eu", data_country="
 
     tls_source = (data.get("TLS_SOURCE") or "cloudflare").strip().lower()
     gitops_url = (data.get("GITOPS_REPOSITORY_URL") or "").strip().lower()
-    github_mirror = "true" if "github.com" in gitops_url else "false"
+    github_mirror = ("false", "true")["github.com" in gitops_url]
 
     ts_res = runner(["systemctl", "is-active", "tailscaled"], capture_output=True, text=True, timeout=15)
-    transport = "tailscale" if ts_res.returncode == 0 and ts_res.stdout.strip() == "active" else "wireguard"
+    transport = ("wireguard", "tailscale")[ts_res.returncode == 0 and ts_res.stdout.strip() == "active"]
 
     # Check if pull-through registry mirror is deployed in infra
     reg_res = runner(
         ["kubectl", "--request-timeout=20s", "-n", "infra", "get", "deploy", "-l", "app.kubernetes.io/component=registry-pull-through", "-o", "name"],
         capture_output=True, text=True, timeout=30,
     )
-    image_mirror = f"registry.{data.get('PLATFORM_DOMAIN', '')}" if reg_res.returncode == 0 and reg_res.stdout.strip() else ""
+    image_mirror = ("", f"registry.{data.get('PLATFORM_DOMAIN', '')}")[bool(reg_res.returncode == 0 and reg_res.stdout.strip())]
 
     # Check if BMC power metering (Watts) is exported in textfile metrics
     smart_prom = Path("/var/lib/node_exporter/textfile_collector/swirl_cloud_smart.prom")
@@ -437,7 +434,7 @@ def collect_live_config(*, mode="standard", iaas="on-premise-eu", data_country="
         "IMAGE_MIRROR_REGISTRY": image_mirror,
         "GITHUB_MIRROR_ENABLED": github_mirror,
         "OUTAGE_WATCH_CLOUDFLARE": "false",
-        "ENERGY_METERING_ENABLED": "true" if energy_metering else "false",
+        "ENERGY_METERING_ENABLED": ("false", "true")[energy_metering],
     }
 
 

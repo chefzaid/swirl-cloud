@@ -207,7 +207,7 @@ def grafana(user, email, forward=forwarded, session=grafana_session.session):
             raise RuntimeError(f"Grafana answered {status} to the account's organizations")
     roles = sorted({org["role"] for org in orgs or []})
     return [row("Grafana", "organization role", "Viewer", ", ".join(roles) or "none"),
-            row("Grafana", "server administrator", "no", "yes" if found.get("isGrafanaAdmin") else "no")]
+            row("Grafana", "server administrator", "no", ("no", "yes")[bool(found.get("isGrafanaAdmin"))])]
 
 
 ELASTIC = r'''
@@ -234,12 +234,13 @@ def elasticsearch(user):
     index = privileges.get("index", {}).get("kubernetes-logs-*", {})
     kibana = privileges.get("application", {}).get("kibana-.kibana", {}).get("*", {})
     cluster = privileges.get("cluster", {})
+    yn = ("no", "yes")
     return [row("Elasticsearch", "roles", "platform_reader", ", ".join(account.get("roles", []))),
-            row("Elasticsearch", "read logs", "yes", "yes" if index.get("read") else "no"),
-            row("Elasticsearch", "write or delete logs", "no", "yes" if index.get("write") or index.get("delete") or index.get("manage") else "no"),
-            row("Elasticsearch", "manage the cluster or security", "no", "yes" if any(cluster.values()) else "no"),
-            row("Kibana", "read every feature", "yes", "yes" if kibana.get("read") else "no"),
-            row("Kibana", "change anything", "no", "yes" if kibana.get("all") else "no")]
+            row("Elasticsearch", "read logs", "yes", yn[bool(index.get("read"))]),
+            row("Elasticsearch", "write or delete logs", "no", yn[bool(index.get("write") or index.get("delete") or index.get("manage"))]),
+            row("Elasticsearch", "manage the cluster or security", "no", yn[bool(any(cluster.values()))]),
+            row("Kibana", "read every feature", "yes", yn[bool(kibana.get("read"))]),
+            row("Kibana", "change anything", "no", yn[bool(kibana.get("all"))])]
 
 
 def kafka_ui():

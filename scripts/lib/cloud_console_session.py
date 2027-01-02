@@ -109,16 +109,16 @@ def _relay_ws_one_socket(src: socket.socket, dst: socket.socket, is_client: bool
     except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
         return 0, None
     except OSError:
-        return 0, ("client_error" if is_client else "upstream_error")
+        return 0, ("upstream_error", "client_error")[is_client]
     if not chunk:
-        return 0, ("client_closed" if is_client else "upstream_closed")
+        return 0, ("upstream_closed", "client_closed")[is_client]
     try:
         dst.setblocking(True)
         dst.settimeout(5.0)
         dst.sendall(chunk)
         dst.setblocking(False)
     except OSError:
-        return 0, ("upstream_error" if is_client else "client_error")
+        return 0, ("client_error", "upstream_error")[is_client]
     return len(chunk), None
 
 
@@ -182,9 +182,8 @@ def proxy_websocket_streams(
     idle_limit = _positive_finite(idle_timeout_seconds, "idle_timeout_seconds", lo=1.0, hi=float(MAX_TTL_SECONDS))
     last_activity = time.monotonic()
 
-    if initial_upstream_bytes:
-        client_sock.sendall(initial_upstream_bytes)
-        bytes_out += len(initial_upstream_bytes)
+    initial_upstream_bytes and client_sock.sendall(initial_upstream_bytes)
+    bytes_out += len(initial_upstream_bytes)
 
     client_sock.setblocking(False)
     upstream_sock.setblocking(False)
@@ -477,6 +476,19 @@ def _close_serial_ws_gracefully(sock: socket.socket) -> None:
         pass
 
 
+def _step_serial_stdin(sock: socket.socket, in_fd: int | None, is_tty: bool, state: dict) -> str | None:
+    sent, hit_eof, escaped = _handle_serial_stdin_read(sock, in_fd, is_tty)
+    if hit_eof:
+        state["stdin_open"] = False
+        state["eof_at"] = time.monotonic()
+        return None
+    if escaped:
+        return "escape"
+    state["bytes_in"] += sent
+    state["last_activity"] = time.monotonic()
+    return None
+
+
 def _step_serial_ready(
     sock: socket.socket,
     buf: bytearray,
@@ -496,15 +508,7 @@ def _step_serial_ready(
         if closed:
             return "server_closed"
     if state["stdin_open"] and in_fd in ready:
-        sent, hit_eof, escaped = _handle_serial_stdin_read(sock, in_fd, is_tty)
-        if hit_eof:
-            state["stdin_open"] = False
-            state["eof_at"] = time.monotonic()
-            return None
-        if escaped:
-            return "escape"
-        state["bytes_in"] += sent
-        state["last_activity"] = time.monotonic()
+        return _step_serial_stdin(sock, in_fd, is_tty, state)
     return None
 
 

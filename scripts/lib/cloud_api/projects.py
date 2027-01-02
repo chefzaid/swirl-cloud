@@ -53,6 +53,18 @@ from cloud_api.common import (
 )
 
 
+def _proj_quotas_route(plane, self, method, org_id, project_id, actor, role, allowed_actions) -> bool:
+    if method == "GET":
+        plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
+        return self._send(200, plane.get_quota(org_id, project_id))
+    if method == "PUT":
+        body = self._read_json()
+        return self._send(200, plane.set_quota(
+            org_id, project_id, body, actor=actor, role=role, allowed_actions=allowed_actions,
+        ))
+    return False
+
+
 def _proj_keys_quotas(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor = principal["actor"]
@@ -81,14 +93,7 @@ def _proj_keys_quotas(ctx, self, method, parsed, parts, principal, org_id, proje
             ),
         )
     if section == "quotas" and len(parts) == 5:
-        if method == "GET":
-            plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
-            return self._send(200, plane.get_quota(org_id, project_id))
-        if method == "PUT":
-            body = self._read_json()
-            return self._send(200, plane.set_quota(
-                org_id, project_id, body, actor=actor, role=role, allowed_actions=allowed_actions,
-            ))
+        return _proj_quotas_route(plane, self, method, org_id, project_id, actor, role, allowed_actions)
     return False
 
 
@@ -252,7 +257,7 @@ def _proj_resource_post_action(ctx, self, org_id, project_id, res_id, action, pr
         after, job = cloud_k8s_clusters.upgrade_k8s_cluster(plane, res_id, self._read_json()["target_version"], **auth_kw)
         return self._send(202, {"resource": after, "operation": job})
     if action in ("stop", "start"):
-        after, job = plane.set_resource_state(res_id, "stopped" if action == "stop" else "running", **auth_kw)
+        after, job = plane.set_resource_state(res_id, ("running", "stopped")[action == "stop"], **auth_kw)
         return self._send(202, {"resource": after, "operation": job})
     if action == "resize":
         after, job = plane.resize_resource(res_id, self._read_json()["size"], **auth_kw)
@@ -869,6 +874,47 @@ def _proj_bucket_keys(plane, self, method, principal, org_id, project_id) -> boo
     return False
 
 
+def _proj_buckets_post(plane, self, sub, org_id, project_id, actor, role, allowed_actions) -> bool:
+    if sub == "policy":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        body = self._read_json()
+        policy = cloud_buckets.compile_bucket_policy(
+            org_id=org_id, project_id=project_id, bucket_name=body["bucket_name"],
+            public_read=_strict_bool(body, "public_read", False),
+        )
+        lifecycle = cloud_buckets.compile_lifecycle_rules(body["lifecycle_rules"]) if body.get("lifecycle_rules") else None
+        return self._send(200, {"bucket_name": body["bucket_name"], "policy": policy, "lifecycle": lifecycle})
+    if sub == "worm":
+        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+        body = self._read_json()
+        return self._send(200, {
+            "bucket_name": body["bucket_name"],
+            "object_lock": ransomware_backup_policy.render_object_lock_config(
+                retention_days=_strict_int(body, "retention_days", 35),
+                legal_archive=_strict_bool(body, "legal_archive", False),
+            ),
+            "append_only_writer_policy": ransomware_backup_policy.render_append_only_writer_policy(
+                body["bucket_name"], prefix=str(body.get("prefix") or ""),
+            ),
+        })
+    if sub == "presign":
+        plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+        body = self._read_json()
+        http_method = str(body.get("method", "GET")).upper()
+        expires = _strict_int(body, "expires_seconds", 900)
+        url = cloud_buckets.generate_presigned_url(
+            endpoint=body.get("endpoint") or f"https://s3.{org_id}.cloud.example",
+            bucket_name=body["bucket_name"], object_key=body["object_key"],
+            access_key_id=body["access_key_id"], secret_access_key=body["secret_access_key"],
+            region=body.get("region", "eu-west-1"), method=http_method, expires_seconds=expires,
+        )
+        return self._send(200, {
+            "bucket_name": body["bucket_name"], "object_key": body["object_key"],
+            "method": http_method, "expires_seconds": expires, "url": url,
+        })
+    return False
+
+
 def _proj_buckets(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
@@ -880,44 +926,7 @@ def _proj_buckets(ctx, self, method, parsed, parts, principal, org_id, project_i
             plane, org_id=org_id, project_id=project_id, key_id=parts[6], actor=actor, role=role, allowed_actions=allowed_actions,
         )})
     if len(parts) == 6 and method == "POST":
-        sub = parts[5]
-        if sub == "policy":
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            body = self._read_json()
-            policy = cloud_buckets.compile_bucket_policy(
-                org_id=org_id, project_id=project_id, bucket_name=body["bucket_name"],
-                public_read=_strict_bool(body, "public_read", False),
-            )
-            lifecycle = cloud_buckets.compile_lifecycle_rules(body["lifecycle_rules"]) if body.get("lifecycle_rules") else None
-            return self._send(200, {"bucket_name": body["bucket_name"], "policy": policy, "lifecycle": lifecycle})
-        if sub == "worm":
-            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
-            body = self._read_json()
-            return self._send(200, {
-                "bucket_name": body["bucket_name"],
-                "object_lock": ransomware_backup_policy.render_object_lock_config(
-                    retention_days=_strict_int(body, "retention_days", 35),
-                    legal_archive=_strict_bool(body, "legal_archive", False),
-                ),
-                "append_only_writer_policy": ransomware_backup_policy.render_append_only_writer_policy(
-                    body["bucket_name"], prefix=str(body.get("prefix") or ""),
-                ),
-            })
-        if sub == "presign":
-            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-            body = self._read_json()
-            http_method = str(body.get("method", "GET")).upper()
-            expires = _strict_int(body, "expires_seconds", 900)
-            url = cloud_buckets.generate_presigned_url(
-                endpoint=body.get("endpoint") or f"https://s3.{org_id}.cloud.example",
-                bucket_name=body["bucket_name"], object_key=body["object_key"],
-                access_key_id=body["access_key_id"], secret_access_key=body["secret_access_key"],
-                region=body.get("region", "eu-west-1"), method=http_method, expires_seconds=expires,
-            )
-            return self._send(200, {
-                "bucket_name": body["bucket_name"], "object_key": body["object_key"],
-                "method": http_method, "expires_seconds": expires, "url": url,
-            })
+        return _proj_buckets_post(plane, self, parts[5], org_id, project_id, actor, role, allowed_actions)
     return False
 
 
