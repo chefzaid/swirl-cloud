@@ -850,34 +850,26 @@ function _paletteLiveAndCreateEntries(goLiveTab) {
   ];
 }
 
+const _PALETTE_NAV_DEFS = [
+  ["navDirectory", "Organizations & Projects", "directory"], ["navTopology", "Interactive VPC & Workload SVG Map", "topology"],
+  ["navFirewalls", "Stateful Cloud Firewall Builder", "firewalls"], ["navVpn", "WireGuard Site-to-Site VPN Wizard", "vpn"],
+  ["navStorageDrains", "S3 Buckets, Keys, Policies & Drains", "storage-drains"], ["navVmware", "VMware vSphere / RVTools Migration", "vmware"],
+  ["navOrgExit", "Org Ceilings, Kill-Switch & Data Act Exit", "org-exit"], ["navSnapshots", "Snapshots & Backups", "snapshots"],
+  ["navPeerings", "VPC Peerings", "peerings"], ["navHosts", "Hypervisor Hosts", "hosts"],
+  ["navFinops", "Quotas, Metering & Price Promise", "finops"], ["navApprovals", "Dual Approvals & Release Freezes", "approvals"],
+  ["navKeys", "Scoped API Keys & Profile", "keys"], ["navAudit", "Human & AI Agent (MCP) Audit", "audit"],
+  ["navTransparency", "Operator Transparency Log", "transparency"], ["navRegions", "Sovereign EU Regions", "regions"],
+  ["navApps", "One-Click App Contract & Marketplace", "apps"], ["navConfigWebhooks", "Hierarchical Config, Secrets & Webhooks", "config-webhooks"],
+  ["navDevStudio", "Dev Workspaces, Edge Rules & CronJobs", "dev-studio"], ["navAiHub", "Sovereign Open-Weight AI Model Hub", "ai-hub"],
+  ["navCompliance", "NIS2 / ISO 27001 / DORA / BSI C5 Controls", "compliance"], ["navSecurityTrust", "Support Grants, HYOK KMS & Auditor's Room", "security-trust"],
+  ["navPartner", "White-Label Branding & Multi-Cluster Fleet", "partner"], ["navDocs", "Built-in Offline Help Center", "docs"],
+  ["navRecycle", "Soft-Delete Recycle Bin", "recycle"],
+];
+
 function _paletteNavEntries() {
   return [
     ["Sync Live Data-Plane State & Host Capacity Now (/v1/sync/run)", "sync-live", async () => { try { const s = await apiRequest("POST", "/sync/run", {}); toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok"); await refreshCoreData(); renderView(); } catch (e) { toast(String(e.message || e), "err"); } }],
-    [`${t("navDirectory")} — Organizations & Projects`, "directory", () => navigate("directory")],
-    [`${t("navTopology")} — Interactive VPC & Workload SVG Map`, "topology", () => navigate("topology")],
-    [`${t("navFirewalls")} — Stateful Cloud Firewall Builder`, "firewalls", () => navigate("firewalls")],
-    [`${t("navVpn")} — WireGuard Site-to-Site VPN Wizard`, "vpn", () => navigate("vpn")],
-    [`${t("navStorageDrains")} — S3 Buckets, Keys, Policies & Drains`, "storage-drains", () => navigate("storage-drains")],
-    [`${t("navVmware")} — VMware vSphere / RVTools Migration`, "vmware", () => navigate("vmware")],
-    [`${t("navOrgExit")} — Org Ceilings, Kill-Switch & Data Act Exit`, "org-exit", () => navigate("org-exit")],
-    [`${t("navSnapshots")} — Snapshots & Backups`, "snapshots", () => navigate("snapshots")],
-    [`${t("navPeerings")} — VPC Peerings`, "peerings", () => navigate("peerings")],
-    [`${t("navHosts")} — Hypervisor Hosts`, "hosts", () => navigate("hosts")],
-    [`${t("navFinops")} — Quotas, Metering & Price Promise`, "finops", () => navigate("finops")],
-    [`${t("navApprovals")} — Dual Approvals & Release Freezes`, "approvals", () => navigate("approvals")],
-    [`${t("navKeys")} — Scoped API Keys & Profile`, "keys", () => navigate("keys")],
-    [`${t("navAudit")} — Human & AI Agent (MCP) Audit`, "audit", () => navigate("audit")],
-    [`${t("navTransparency")} — Operator Transparency Log`, "transparency", () => navigate("transparency")],
-    [`${t("navRegions")} — Sovereign EU Regions`, "regions", () => navigate("regions")],
-    [`${t("navApps")} — One-Click App Contract & Marketplace`, "apps", () => navigate("apps")],
-    [`${t("navConfigWebhooks")} — Hierarchical Config, Secrets & Webhooks`, "config-webhooks", () => navigate("config-webhooks")],
-    [`${t("navDevStudio")} — Dev Workspaces, Edge Rules & CronJobs`, "dev-studio", () => navigate("dev-studio")],
-    [`${t("navAiHub")} — Sovereign Open-Weight AI Model Hub`, "ai-hub", () => navigate("ai-hub")],
-    [`${t("navCompliance")} — NIS2 / ISO 27001 / DORA / BSI C5 Controls`, "compliance", () => navigate("compliance")],
-    [`${t("navSecurityTrust")} — Support Grants, HYOK KMS & Auditor's Room`, "security-trust", () => navigate("security-trust")],
-    [`${t("navPartner")} — White-Label Branding & Multi-Cluster Fleet`, "partner", () => navigate("partner")],
-    [`${t("navDocs")} — Built-in Offline Help Center`, "docs", () => navigate("docs")],
-    [`${t("navRecycle")} — Soft-Delete Recycle Bin`, "recycle", () => navigate("recycle")],
+    ..._PALETTE_NAV_DEFS.map(([k, desc, view]) => [`${t(k)} — ${desc}`, view, () => navigate(view)]),
     [t("helpTitle"), "help", () => openHelpDrawer(state.view)],
   ];
 }
@@ -1050,6 +1042,15 @@ function _mountTopbarPulsePills(pill, badge) {
   if (!state._pulseInterval) state._pulseInterval = setInterval(updatePulse, 60_000);
 }
 
+function _topbarModeBannerCopy(driver, liveList) {
+  if (driver === "kubectl") return [t("modeLiveTitle"), t("modeLiveBody")];
+  if (!liveList.length) return [t("modeSandboxTitle"), t("modeSandboxBody")];
+  return [
+    `Live Platform Control Connected (${liveList.join(" · ")}) · Cozystack IaaS in Sandbox`,
+    "Workloads, pod logs, rollout restart, non-prod sleep/wake, Argo CD sync/rollback, Longhorn backups/sandbox restore, Vault write-only secrets, Keycloak IAM/JML, GitLab MRs, and Compliance/Metering run LIVE on this cluster. Bare-metal VM/VPC/CNPG IaaS provisioning stays in Sandbox until Cozystack/KubeVirt nodes are enrolled.",
+  ];
+}
+
 function _renderTopbarModeBanner(driver, liveK8s) {
   const banner = document.getElementById("mode-banner");
   banner.textContent = "";
@@ -1057,29 +1058,12 @@ function _renderTopbarModeBanner(driver, liveK8s) {
     banner.classList.add("hidden");
     return;
   }
-  const liveVault = Boolean(state.me && state.me.live_vault);
-  const liveKc = Boolean(state.me && state.me.live_keycloak);
-  const liveGl = Boolean(state.me && state.me.live_gitlab);
-  const liveList = [
-    liveK8s ? "K3s/Argo CD/Longhorn" : null,
-    liveVault ? "Vault KV (Write-Only)" : null,
-    liveKc ? "Keycloak IAM" : null,
-    liveGl ? "GitLab MRs" : null,
-  ].filter(Boolean);
+  const [liveVault, liveKc, liveGl] = [Boolean(state.me && state.me.live_vault), Boolean(state.me && state.me.live_keycloak), Boolean(state.me && state.me.live_gitlab)];
+  const liveList = [liveK8s ? "K3s/Argo CD/Longhorn" : null, liveVault ? "Vault KV (Write-Only)" : null, liveKc ? "Keycloak IAM" : null, liveGl ? "GitLab MRs" : null].filter(Boolean);
   banner.className = `mode-banner ${(driver === "kubectl" || liveList.length) ? "live" : "sandbox"}`;
-  const bTitle = driver === "kubectl"
-    ? t("modeLiveTitle")
-    : (liveList.length ? `Live Platform Control Connected (${liveList.join(" · ")}) · Cozystack IaaS in Sandbox` : t("modeSandboxTitle"));
-  const bBody = driver === "kubectl"
-    ? t("modeLiveBody")
-    : (liveList.length
-      ? "Workloads, pod logs, rollout restart, non-prod sleep/wake, Argo CD sync/rollback, Longhorn backups/sandbox restore, Vault write-only secrets, Keycloak IAM/JML, GitLab MRs, and Compliance/Metering run LIVE on this cluster. Bare-metal VM/VPC/CNPG IaaS provisioning stays in Sandbox until Cozystack/KubeVirt nodes are enrolled."
-      : t("modeSandboxBody"));
-  banner.appendChild(el("div", { class: "mode-banner-body" },
-    el("div", { class: "mode-banner-title", text: bTitle }),
-    divText(bBody),
-  ));
-  banner.appendChild(pageActions(liveK8s ? btnSm("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary") : null, liveKc ? btnSm("People & IAM", () => navigate("live-iam")) : null, btnSm("?", () => openHelpDrawer("overview")), el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.bannerDismissed = true; renderTopbarMeta(); } })));
+  const [bTitle, bBody] = _topbarModeBannerCopy(driver, liveList);
+  banner.appendChild(el("div", { class: "mode-banner-body" }, el("div", { class: "mode-banner-title", text: bTitle }), divText(bBody)));
+  banner.appendChild(pageActions(liveK8s ? btnSm("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary") : null, liveKc ? btnSm("People & IAM", () => navigate("live-iam")) : null, btnSm("?", () => openHelpDrawer("overview")), btnSm(t("close"), () => { state.bannerDismissed = true; renderTopbarMeta(); }, "btn btn-ghost btn-sm")));
 }
 
 function renderTopbarMeta() {

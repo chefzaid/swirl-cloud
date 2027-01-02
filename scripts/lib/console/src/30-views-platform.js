@@ -172,23 +172,19 @@ function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor
   });
 }
 
-function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
-  const colW = 210;
-  const maxTier = Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3);
-  const svgW = Math.max(760, maxTier * (colW + 24) + 60);
-  const svgH = (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0);
-  const svg = svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" });
-  const drawBand = (y, h, label) => {
-    svg.appendChild(svgEl("rect", { x: 14, y, width: svgW - 28, height: h, rx: 10, fill: "none", stroke: pal.strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
-    svg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: label }));
-  };
-  const vpcY = edgeNodes.length ? 136 : 24;
-  const wlY = vpcY + 126;
-  if (edgeNodes.length) drawBand(16, 102, "EDGE, GATEWAY & SECURITY GROUPS");
-  drawBand(vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)");
-  drawBand(wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE");
+function _drawTopologyProjectBand(svg, svgW, y, h, label, pal) {
+  svg.appendChild(svgEl("rect", { x: 14, y, width: svgW - 28, height: h, rx: 10, fill: "none", stroke: pal.strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
+  svg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: label }));
+}
 
-  const posMap = {};
+function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
+  const [colW, maxTier] = [210, Math.max(vpcs.length || 1, workloads.length || 1, edgeNodes.length || 1, 3)];
+  const [svgW, svgH] = [Math.max(760, maxTier * (colW + 24) + 60), (edgeNodes.length ? 430 : 320) + (peerings.length ? 70 : 0)];
+  const svg = svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" });
+  const [vpcY, wlY, posMap] = [edgeNodes.length ? 136 : 24, (edgeNodes.length ? 136 : 24) + 126, {}];
+  if (edgeNodes.length) _drawTopologyProjectBand(svg, svgW, 16, 102, "EDGE, GATEWAY & SECURITY GROUPS", pal);
+  _drawTopologyProjectBand(svg, svgW, vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)", pal);
+  _drawTopologyProjectBand(svg, svgW, wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE", pal);
   if (edgeNodes.length) _placeTopologyProjectRow(svg, edgeNodes, 40, { colW, svgW, fill: pal.fillCard, borderColor: pal.orange, pal, posMap });
   if (vpcs.length) {
     _placeTopologyProjectRow(svg, vpcs, vpcY + 26, { colW, svgW, fill: pal.fillVpc, borderColor: pal.plum, pal, posMap });
@@ -199,8 +195,7 @@ function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
     posMap._defaultVpc = { x: gx + 130, topY: vpcY + 28, botY: vpcY + 86 };
   }
   _placeTopologyProjectRow(svg, workloads, wlY + 28, { colW, svgW, fill: pal.fillCard, borderColor: pal.strokeMuted, pal, posMap });
-  const defaultVpcPos = vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc;
-  _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos, wlY, pal });
+  _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos: vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc, wlY, pal });
   return svg;
 }
 
@@ -819,6 +814,20 @@ async function _downloadDataActExitBundle(payload) {
   } catch (e) { toast(e.message, "err"); }
 }
 
+function _renderDataActExitResult(exitOut, res, exitPayload) {
+  const sch = res.schedule;
+  exitOut.appendChild(divStyled("margin-top:12px",
+    actionRow("margin-bottom:10px",
+      btnSm("Download Exit Schedule JSON", () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json"), "btn btn-sm btn-ok"),
+      btnSm("Download Signed Exit Bundle (.tar.gz)", () => _downloadDataActExitBundle(exitPayload()), "btn btn-sm btn-primary"),
+      res.opentofu_hcl ? btnSm("Download Full Org OpenTofu (.tf)", () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain")) : null,
+      monoSpan(`SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...`, "color:var(--muted)"),
+    ),
+    cardSub(`Transition completes by ${sch.transitionCompletesBy} · Cryptographic erasure after ${sch.cryptographicErasureDate} · ${res.resource_count} exported resources`),
+    buildTable(["Data Class", "Open Standard Format"], (sch.exportableDataInventory || []).map((d) => [cellMono(d.id), d.format])),
+  ));
+}
+
 function _renderDataActExitCard() {
   const [noticeIn, transIn, retIn, exitErr, exitOut] = [numInput("30", { min: "1", max: "60" }), numInput("30", { min: "30", max: "210" }), numInput("30", { min: "30" }), divBox(), divBox()];
   const exitPayload = () => ({
@@ -833,17 +842,7 @@ function _renderDataActExitCard() {
       exitErr.textContent = ""; exitOut.textContent = "";
       try {
         const res = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/data-act/exit`, exitPayload());
-        const sch = res.schedule;
-        exitOut.appendChild(divStyled("margin-top:12px",
-          actionRow("margin-bottom:10px",
-            btnSm("Download Exit Schedule JSON", () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json"), "btn btn-sm btn-ok"),
-            btnSm("Download Signed Exit Bundle (.tar.gz)", () => _downloadDataActExitBundle(exitPayload()), "btn btn-sm btn-primary"),
-            res.opentofu_hcl ? btnSm("Download Full Org OpenTofu (.tf)", () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain")) : null,
-            monoSpan(`SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...`, "color:var(--muted)"),
-          ),
-          cardSub(`Transition completes by ${sch.transitionCompletesBy} · Cryptographic erasure after ${sch.cryptographicErasureDate} · ${res.resource_count} exported resources`),
-          buildTable(["Data Class", "Open Standard Format"], (sch.exportableDataInventory || []).map((d) => [cellMono(d.id), d.format])),
-        ));
+        _renderDataActExitResult(exitOut, res, exitPayload);
         toast("EU Data Act zero-fee exit package generated", "ok");
       } catch (e) { exitErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
@@ -1428,26 +1427,24 @@ function _buildHyokHeaderActions(bind, hyokBase) {
     }, "btn btn-sm btn-ok"));
 }
 
+function _buildHyokVaultBanner(liveVk) {
+  if (!(liveVk && liveVk.available && liveVk.exists)) return null;
+  const msg = liveVk.cryptographicallyLocked
+    ? `LIVE Vault Transit ${liveVk.keyName}: CRYPTOGRAPHICALLY LOCKED (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, exportable=${liveVk.exportable}). Prior ciphertexts are undecryptable until restored.`
+    : `LIVE Vault Transit ${liveVk.keyName}: ACTIVE (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, type=${liveVk.type || "aes256-gcm96"}, exportable=${liveVk.exportable}).`;
+  return callout(msg, liveVk.cryptographicallyLocked ? "err" : "ok", "margin-bottom:10px");
+}
+
 function _renderHyokKmsCard(slot, hyokRes) {
-  const bind = hyokRes.binding;
-  const liveVk = hyokRes.live_vault_key;
-  const hErr = divBox();
+  const [bind, hErr, hyokBase] = [hyokRes.binding, divBox(), `/orgs/${encodeURIComponent(state.org)}/hyok`];
   const provSel = selBox(...["vault", "openbao", "hsm-kmip"].map((p) => el("option", { value: p, text: p, selected: bind && bind.provider_type === p ? "selected" : null })));
-  const kmsUrlIn = textInput("", (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit");
-  const keyRefIn = textInput("", (bind && bind.key_ref) || `kek-${state.org}-prod`);
-  const hyokBase = `/orgs/${encodeURIComponent(state.org)}/hyok`;
-  const vkBanner = liveVk && liveVk.available && liveVk.exists
-    ? callout(liveVk.cryptographicallyLocked
-      ? `LIVE Vault Transit ${liveVk.keyName}: CRYPTOGRAPHICALLY LOCKED (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, exportable=${liveVk.exportable}). Prior ciphertexts are undecryptable until restored.`
-      : `LIVE Vault Transit ${liveVk.keyName}: ACTIVE (latest=v${liveVk.latestVersion}, min_decryption_version=v${liveVk.minDecryptionVersion}, type=${liveVk.type || "aes256-gcm96"}, exportable=${liveVk.exportable}).`,
-      liveVk.cryptographicallyLocked ? "err" : "ok", "margin-bottom:10px")
-    : null;
+  const [kmsUrlIn, keyRefIn] = [textInput("", (bind && bind.kms_endpoint) || "https://kms.customer.example.eu/v1/transit"), textInput("", (bind && bind.key_ref) || `kek-${state.org}-prod`)];
   slot.appendChild(cardBox(
     el("div", { class: "card-header" },
       el("h3", { class: "card-title" }, spanText(`HYOK External KMS Custody (${state.org})`), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
       _buildHyokHeaderActions(bind, hyokBase),
     ),
-    vkBanner, hErr,
+    _buildHyokVaultBanner(hyokRes.live_vault_key), hErr,
     formRow(formField("External KMS Provider", provSel), formField("Customer KMS HTTPS Endpoint", kmsUrlIn), formField("Customer KEK Key Reference", keyRefIn)),
     btnSm(bind ? "Update HYOK KMS Binding" : "Bind Customer External KMS (HYOK)", async () => {
       hErr.textContent = "";

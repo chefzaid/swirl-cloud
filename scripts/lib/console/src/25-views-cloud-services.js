@@ -1300,33 +1300,30 @@ function _renderAiGatewayEvaluatorCard(models) {
   );
 }
 
+async function _runAiTrainingCompile(trOut, payload, apply) {
+  trOut.textContent = "";
+  try {
+    const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, apply ? { ...payload, apply: true } : payload);
+    if (apply) toast(`Submitted ${r.applied_count} Kueue tenant manifest(s) live`, "ok");
+    trOut.appendChild(divStyled("margin-top:10px",
+      apply
+        ? el("div", { class: "pill pill-ok", text: `Applied ${r.applied_count} tenant manifest(s) live${(r.skipped_cluster_scoped || []).length ? ` (platform-managed skipped: ${r.skipped_cluster_scoped.join(", ")})` : ""}` })
+        : btnSm("Copy Kueue YAML", () => copyText(r.yaml, "Kueue training YAML")),
+      codeBox(r.yaml, "margin-top:6px"),
+    ));
+  } catch (e) { trOut.appendChild(renderActionableError(e)); }
+}
+
 function _renderAiTrainingCompilerCard(models) {
-  const trNameIn = textInput("", "domain-lora-v1");
-  const trModelSel = selBox(...models.map((m) => optEl(m.id, m.displayName || m.id)));
-  const trDataIn = textInput("", `s3://${state.org}-datasets/training-v1/`);
-  const trGpuIn = numInput("2", { min: "1", max: "8" });
-  const trOut = divBox();
-  const runTrainingCompile = async (apply) => {
-    trOut.textContent = "";
-    try {
-      const payload = { name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1 };
-      if (apply) payload.apply = true;
-      const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, payload);
-      if (apply) toast(`Submitted ${r.applied_count} Kueue tenant manifest(s) live`, "ok");
-      trOut.appendChild(divStyled("margin-top:10px",
-        apply
-          ? el("div", { class: "pill pill-ok", text: `Applied ${r.applied_count} tenant manifest(s) live${(r.skipped_cluster_scoped || []).length ? ` (platform-managed skipped: ${r.skipped_cluster_scoped.join(", ")})` : ""}` })
-          : btnSm("Copy Kueue YAML", () => copyText(r.yaml, "Kueue training YAML")),
-        codeBox(r.yaml, "margin-top:6px"),
-      ));
-    } catch (e) { trOut.appendChild(renderActionableError(e)); }
-  };
+  const [trNameIn, trModelSel] = [textInput("", "domain-lora-v1"), selBox(...models.map((m) => optEl(m.id, m.displayName || m.id)))];
+  const [trDataIn, trGpuIn, trOut] = [textInput("", `s3://${state.org}-datasets/training-v1/`), numInput("2", { min: "1", max: "8" }), divBox()];
+  const payload = () => ({ name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1 });
   return cardMt(
     cardHeader("Kueue GPU Fair-Share Training & Fine-Tuning Compiler", null, cellPill("Preemptible · Checkpoint Resume · EU AI Act Lineage")),
     formRow(formField("Job Name", trNameIn), formField("Base Model", trModelSel), formField("Tenant S3 Dataset URI", trDataIn), formField("GPUs", trGpuIn)),
     el("div", { class: "btn-row" },
-      btnSm("Compile Kueue GPU Training Manifests", () => runTrainingCompile(false), "btn btn-sm btn-primary"),
-      btnSm("Submit Live (kubectl)", () => runTrainingCompile(true)),
+      btnSm("Compile Kueue GPU Training Manifests", () => _runAiTrainingCompile(trOut, payload(), false), "btn btn-sm btn-primary"),
+      btnSm("Submit Live (kubectl)", () => _runAiTrainingCompile(trOut, payload(), true)),
     ),
     trOut,
   );
@@ -1393,6 +1390,22 @@ function _buildAuditPackEvidenceRows(pl) {
   ];
 }
 
+function _renderLiveAuditPackBody(holder, pack) {
+  const pl = (pack.evidence && pack.evidence.pillars) || {};
+  holder.textContent = "";
+  holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px" },
+    divText(`Tamper-Evident Runtime Proof Generated · ${formatDate(pack.evidence && pack.evidence.generatedAt)}`, "font-weight:700"),
+    monoDiv(`SHA-256: ${pack.integritySha256 || "—"}`, "font-size:11px;word-break:break-all;margin-top:4px"),
+  ));
+  holder.appendChild(kpiRow(kpiCard("Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0}`, `${(pl.complianceChecks || {}).failing || 0} failing`),
+    kpiCard("PSS Hardening", (pl.pssWorkloadHardening || {}).complianceScorePct != null ? `${pl.pssWorkloadHardening.complianceScorePct}%` : "—", `${(pl.pssWorkloadHardening || {}).fullyCompliant || 0}/${(pl.pssWorkloadHardening || {}).workloadsAudited || 0} workloads`),
+    kpiCard("TLS 1.3 Coverage", `${(pl.encryptionAndTls || {}).tls13Endpoints || 0}/${(pl.encryptionAndTls || {}).httpsEndpointsTotal || 0}`, (pl.encryptionAndTls || {}).earliestCertDaysRemaining != null ? `Earliest cert: ${pl.encryptionAndTls.earliestCertDaysRemaining}d` : "—"),
+    kpiCard("Privileged MFA", `${(pl.identityAndMfa || {}).privilegedAdminsWithMfa || 0}/${(pl.identityAndMfa || {}).privilegedAdmins || 0}`, `${(pl.identityAndMfa || {}).mfaEnrolledUsers || 0}/${(pl.identityAndMfa || {}).enabledUsers || 0} users`),
+  ));
+  holder.appendChild(buildTable(["Audit Pillar", "Live Runtime Evidence"], _buildAuditPackEvidenceRows(pl)));
+  if (pack.markdown) holder.appendChild(el("details", { style: "margin-top:10px" }, el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Auditor Markdown Attestation" }), divStyled("margin-top:8px", renderSafeMarkdown(pack.markdown))));
+}
+
 async function openLiveAuditPackModal() {
   const holder = cardSub("Assembling SHA-256 checksummed Live Compliance & Sovereignty Audit Evidence Package across 7 live runtime pillars…");
   let cachedPack = null;
@@ -1407,21 +1420,8 @@ async function openLiveAuditPackModal() {
     btn(t("close"), closeModal),
   ]);
   try {
-    const pack = await apiGet("/v1/live/compliance/audit-pack");
-    cachedPack = pack;
-    const pl = (pack.evidence && pack.evidence.pillars) || {};
-    holder.textContent = "";
-    holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px" },
-      divText(`Tamper-Evident Runtime Proof Generated · ${formatDate(pack.evidence && pack.evidence.generatedAt)}`, "font-weight:700"),
-      monoDiv(`SHA-256: ${pack.integritySha256 || "—"}`, "font-size:11px;word-break:break-all;margin-top:4px"),
-    ));
-    holder.appendChild(kpiRow(kpiCard("Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0}`, `${(pl.complianceChecks || {}).failing || 0} failing`),
-      kpiCard("PSS Hardening", (pl.pssWorkloadHardening || {}).complianceScorePct != null ? `${pl.pssWorkloadHardening.complianceScorePct}%` : "—", `${(pl.pssWorkloadHardening || {}).fullyCompliant || 0}/${(pl.pssWorkloadHardening || {}).workloadsAudited || 0} workloads`),
-      kpiCard("TLS 1.3 Coverage", `${(pl.encryptionAndTls || {}).tls13Endpoints || 0}/${(pl.encryptionAndTls || {}).httpsEndpointsTotal || 0}`, (pl.encryptionAndTls || {}).earliestCertDaysRemaining != null ? `Earliest cert: ${pl.encryptionAndTls.earliestCertDaysRemaining}d` : "—"),
-      kpiCard("Privileged MFA", `${(pl.identityAndMfa || {}).privilegedAdminsWithMfa || 0}/${(pl.identityAndMfa || {}).privilegedAdmins || 0}`, `${(pl.identityAndMfa || {}).mfaEnrolledUsers || 0}/${(pl.identityAndMfa || {}).enabledUsers || 0} users`),
-    ));
-    holder.appendChild(buildTable(["Audit Pillar", "Live Runtime Evidence"], _buildAuditPackEvidenceRows(pl)));
-    if (pack.markdown) holder.appendChild(el("details", { style: "margin-top:10px" }, el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Auditor Markdown Attestation" }), divStyled("margin-top:8px", renderSafeMarkdown(pack.markdown))));
+    cachedPack = await apiGet("/v1/live/compliance/audit-pack");
+    _renderLiveAuditPackBody(holder, cachedPack);
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate live audit pack", "err")); }
 }
 

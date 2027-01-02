@@ -465,29 +465,27 @@ function _renderOverviewParityHub(container) {
   ));
 }
 
+function _buildOverviewHeaderActions(liveK8s) {
+  return [
+    btn(t("refresh"), async () => { try { await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }),
+    liveK8s ? btn("Diagnostics Hub (Shift+D)", openDiagnosticsHubModal, "btn btn-primary") : null,
+    liveK8s ? btn("8-Domain Score", openPlatformScorecardModal) : null,
+    liveK8s ? btn("Release Pre-Flight", openReleasePreflightModal) : null,
+    liveK8s ? btn("Sovereignty Grade", openSovereigntyScorecardModal) : null,
+    liveK8s ? btn("Golden Signals", _openOverviewGoldenSignalsModal) : null,
+    liveK8s ? btn("Platform Scorecard", _openOverviewScorecardModal) : null,
+    liveK8s ? btn("Shift Handover", _openOverviewHandoverModal) : null,
+    liveK8s ? btn("Executive Report", openExecutiveReportModal) : null,
+    liveK8s ? btn("Export Diagnostics", downloadLiveDiagnosticsSnapshot) : null,
+    liveK8s
+      ? btn("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-primary")
+      : btn(t("newResource"), () => openCreateView("vm"), "btn btn-primary"),
+  ];
+}
+
 function renderOverview(container) {
   const me = state.me || {};
-  const liveK8s = Boolean(me.live_k8s);
-  container.appendChild(pageHeader(
-    `${state.org} / ${state.project}`,
-    t("overviewDesc"),
-    "overview",
-    [
-      btn(t("refresh"), async () => { try { await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }),
-      liveK8s ? btn("Diagnostics Hub (Shift+D)", openDiagnosticsHubModal, "btn btn-primary") : null,
-      liveK8s ? btn("8-Domain Score", openPlatformScorecardModal) : null,
-      liveK8s ? btn("Release Pre-Flight", openReleasePreflightModal) : null,
-      liveK8s ? btn("Sovereignty Grade", openSovereigntyScorecardModal) : null,
-      liveK8s ? btn("Golden Signals", _openOverviewGoldenSignalsModal) : null,
-      liveK8s ? btn("Platform Scorecard", _openOverviewScorecardModal) : null,
-      liveK8s ? btn("Shift Handover", _openOverviewHandoverModal) : null,
-      liveK8s ? btn("Executive Report", openExecutiveReportModal) : null,
-      liveK8s ? btn("Export Diagnostics", downloadLiveDiagnosticsSnapshot) : null,
-      liveK8s
-        ? btn("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-primary")
-        : btn(t("newResource"), () => openCreateView("vm"), "btn btn-primary"),
-    ],
-  ));
+  container.appendChild(pageHeader(`${state.org} / ${state.project}`, t("overviewDesc"), "overview", _buildOverviewHeaderActions(Boolean(me.live_k8s))));
   if (me.live_k8s || me.live_vault || me.live_keycloak || me.live_gitlab) {
     _renderOverviewLiveHero(container, me);
     _renderOverviewLiveTrendsAndTop(container);
@@ -504,6 +502,22 @@ function _formatSizeSpecDesc(s) {
   if (s.storageGiB) specs.push(`${s.storageGiB} GiB disk`);
   if (s.instances) specs.push(`${s.instances}x HA`);
   return specs.join(" · ") || "Standard tier";
+}
+
+function _buildCreateSizeGrid(card) {
+  const sizes = state.sizes[state.createKind] || [{ name: "standard", monthlyEur: 0 }];
+  if (!state.createSize || !sizes.some((s) => s.name === state.createSize)) state.createSize = sizes[0].name;
+  const activeSizeObj = sizes.find((s) => s.name === state.createSize) || sizes[0];
+  card.appendChild(grid3Styled("margin-bottom:14px", sizes.map((s) =>
+    el("button", {
+      class: `choice-card${state.createSize === s.name ? " selected" : ""}`, type: "button",
+      onclick: () => { state.createSize = s.name; renderView(); },
+    },
+      choiceTitle(cellMono(s.name), el("span", { class: "choice-price", text: formatEur(s.monthlyEur) })),
+      choiceDesc(_formatSizeSpecDesc(s)),
+    ),
+  )));
+  return activeSizeObj;
 }
 
 function _buildCreateKindAndSizeGrids(card) {
@@ -523,19 +537,7 @@ function _buildCreateKindAndSizeGrids(card) {
       text: `This cluster cannot provision this service yet: it does not serve ${kindCap(state.createKind).missing.join(", ")}. Install the operator, then retry; orders are refused until then.`,
     }));
   }
-  const sizes = state.sizes[state.createKind] || [{ name: "standard", monthlyEur: 0 }];
-  if (!state.createSize || !sizes.some((s) => s.name === state.createSize)) state.createSize = sizes[0].name;
-  const activeSizeObj = sizes.find((s) => s.name === state.createSize) || sizes[0];
-  card.appendChild(grid3Styled("margin-bottom:14px", sizes.map((s) =>
-    el("button", {
-      class: `choice-card${state.createSize === s.name ? " selected" : ""}`, type: "button",
-      onclick: () => { state.createSize = s.name; renderView(); },
-    },
-      choiceTitle(cellMono(s.name), el("span", { class: "choice-price", text: formatEur(s.monthlyEur) })),
-      choiceDesc(_formatSizeSpecDesc(s)),
-    ),
-  )));
-  return activeSizeObj;
+  return _buildCreateSizeGrid(card);
 }
 
 async function _openCdiGoldenImageManifestsModal() {
@@ -1159,6 +1161,14 @@ function _buildClusterLimitRangesStrip(lrs) {
   })) : null;
 }
 
+function _exportClusterGovernanceCsv(pcs, pdbs, scs) {
+  downloadCsv("swirl-cluster-governance.csv", ["Category", "Namespace", "Name", "ValueOrSpec", "StatusOrCount"], [
+    ...pcs.map((p) => ["PriorityClass", "cluster", p.name, String(p.value), `${p.activePods} pods (${p.preemptionPolicy})`]),
+    ...pdbs.map((p) => ["PodDisruptionBudget", p.namespace, p.name, `min=${p.minAvailable ?? "—"} maxUnavail=${p.maxUnavailable ?? "—"}`, `${p.currentHealthy}/${p.desiredHealthy} healthy, ${p.disruptionsAllowed} allowed`]),
+    ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
+  ]);
+}
+
 function _renderClusterGovernanceCard(slot, liveGov) {
   if (!(liveGov && liveGov.available)) return;
   const [pcs, pdbs, lrs, scs] = [liveGov.priorityClasses || [], liveGov.podDisruptionBudgets || [], liveGov.limitRanges || [], liveGov.storageClasses || []];
@@ -1168,11 +1178,7 @@ function _renderClusterGovernanceCard(slot, liveGov) {
     cardHeader(
       "Live Cluster Scheduling Governance, Disruption Guards & Storage Classes",
       `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`,
-      btnSm("Export Governance CSV", () => downloadCsv("swirl-cluster-governance.csv", ["Category", "Namespace", "Name", "ValueOrSpec", "StatusOrCount"], [
-        ...pcs.map((p) => ["PriorityClass", "cluster", p.name, String(p.value), `${p.activePods} pods (${p.preemptionPolicy})`]),
-        ...pdbs.map((p) => ["PodDisruptionBudget", p.namespace, p.name, `min=${p.minAvailable ?? "—"} maxUnavail=${p.maxUnavailable ?? "—"}`, `${p.currentHealthy}/${p.desiredHealthy} healthy, ${p.disruptionsAllowed} allowed`]),
-        ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
-      ])),
+      btnSm("Export Governance CSV", () => _exportClusterGovernanceCsv(pcs, pdbs, scs)),
     ),
     pcs.length ? divStyled("margin-bottom:12px", subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
       cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods)),
@@ -1604,35 +1610,33 @@ function _openLimitHeadroomModal() {
   );
 }
 
+function _renderFinopsWasteBody(wSlot, res) {
+  const [smW, opps] = [res.summary || {}, res.opportunities || []];
+  wSlot.appendChild(kpiRow(
+    kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
+    kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
+    kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
+    kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
+  ));
+  if (!opps.length) {
+    wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
+    return;
+  }
+  wSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
+    btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
+  ));
+  wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
+    cellPill(o.category, "warn"), cellMonoMd(o.target, true), cellMonoMd(o.reclaimable),
+    cellStrong(`€${o.estMonthlySavingsEur}/mo`), spanText(o.action, "font-size:12px;color:var(--muted)"),
+  ])));
+}
+
 function _openFinopsWasteModal() {
   openAsyncAuditModal(
     "Live FinOps Idle Capacity & Waste Report",
     "Scanning namespace CPU/RAM slack and detached Longhorn volumes…",
     "/v1/live/finops/waste",
-    (wSlot, res) => {
-      const smW = res.summary || {};
-      const opps = res.opportunities || [];
-      wSlot.appendChild(kpiRow(
-        kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
-        kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
-        kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
-        kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
-      ));
-      if (opps.length) {
-        wSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-          btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
-        ));
-        wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
-          cellPill(o.category, "warn"),
-          cellMonoMd(o.target, true),
-          cellMonoMd(o.reclaimable),
-          cellStrong(`€${o.estMonthlySavingsEur}/mo`),
-          spanText(o.action, "font-size:12px;color:var(--muted)"),
-        ])));
-      } else {
-        wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
-      }
-    },
+    _renderFinopsWasteBody,
   );
 }
 
@@ -1680,6 +1684,31 @@ function _buildFinopsRightsizingTable(rows) {
   ])) : callout("No containers match the selected filter.", "ok");
 }
 
+function _renderFinopsRightsizingCard(rSlot, rs) {
+  const [sm, list] = [rs.summary || {}, rs.containers || []];
+  const [stSel, nsSel, tblSlot] = [
+    selStyled("max-width:190px", optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`), optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`), optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`)),
+    selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n))),
+    divBox(),
+  ];
+  const paintRs = () => {
+    tblSlot.textContent = "";
+    tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!stSel.value || x.status === stSel.value) && (!nsSel.value || x.namespace === nsSel.value))));
+  };
+  stSel.addEventListener("change", paintRs); nsSel.addEventListener("change", paintRs); paintRs();
+  rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(
+    ..._buildFinopsRightsizingAuditButtons(), stSel, nsSel,
+    btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))),
+  )));
+  rSlot.appendChild(kpiRow(
+    kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"),
+    kpiCard("Over-Provisioned", String(sm.overProvisioned || 0), `${sm.rightSized || 0} right-sized`),
+    kpiCard("Reclaimable RAM", `${sm.reclaimableMemoryGiB ?? 0} GiB`, "Request headroom above 2× actual"),
+    kpiCard("Reclaimable CPU", `${sm.reclaimableCpuCores ?? 0} cores`, "Request headroom above 2.5× actual"),
+  ));
+  rSlot.appendChild(tblSlot);
+}
+
 async function _renderFinopsRightsizing(container) {
   const rSlot = loadingCard();
   container.appendChild(rSlot);
@@ -1687,28 +1716,7 @@ async function _renderFinopsRightsizing(container) {
     const rs = await apiGet("/v1/live/finops/rightsizing");
     rSlot.textContent = "";
     if (!rs || !rs.available) { rSlot.appendChild(callout("Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics.")); return; }
-    const [sm, list] = [rs.summary || {}, rs.containers || []];
-    const [stSel, nsSel, tblSlot] = [
-      selStyled("max-width:190px", optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`), optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`), optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`)),
-      selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n))),
-      divBox(),
-    ];
-    const paintRs = () => {
-      tblSlot.textContent = "";
-      tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!stSel.value || x.status === stSel.value) && (!nsSel.value || x.namespace === nsSel.value))));
-    };
-    stSel.addEventListener("change", paintRs); nsSel.addEventListener("change", paintRs); paintRs();
-    rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(
-      ..._buildFinopsRightsizingAuditButtons(), stSel, nsSel,
-      btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))),
-    )));
-    rSlot.appendChild(kpiRow(
-      kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"),
-      kpiCard("Over-Provisioned", String(sm.overProvisioned || 0), `${sm.rightSized || 0} right-sized`),
-      kpiCard("Reclaimable RAM", `${sm.reclaimableMemoryGiB ?? 0} GiB`, "Request headroom above 2× actual"),
-      kpiCard("Reclaimable CPU", `${sm.reclaimableCpuCores ?? 0} cores`, "Request headroom above 2.5× actual"),
-    ));
-    rSlot.appendChild(tblSlot);
+    _renderFinopsRightsizingCard(rSlot, rs);
   } catch (err) { rSlot.textContent = ""; rSlot.appendChild(renderActionableError(err)); }
 }
 
