@@ -5,7 +5,6 @@ PSS-restricted admission gate, and clean install/upgrade/uninstall lifecycle (TO
 
 from __future__ import annotations
 
-import json
 import pathlib
 import re
 import subprocess

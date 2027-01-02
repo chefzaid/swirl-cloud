@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp, _require_k8s
+from live_k8s.common import READABLE_NAMESPACES, _iter_active_readable_pods, _iter_readable_items, _parse_iso_dt, _require_readable_ns, _iter_running_pods, _pct, _ok_resp, _require_k8s
 
 _SEMVER_TAG_RE = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
 _PULLED_IMAGE_RE = re.compile(r'image "([^"]+)"')

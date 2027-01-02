@@ -1,7 +1,6 @@
 """Public application targets managed by one shared delivery platform."""
 import copy
 import ipaddress
-import json
 
 try:
     from .cloud_validation import canonical_json

@@ -13,7 +13,6 @@ self-hosted Swirl Cloud installation (or back) with:
 from __future__ import annotations
 
 import hmac
-import json
 import pathlib
 import sys
 import time

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import base64
 from datetime import date
-import json
 
 from cloud_validation import canonical_json
 

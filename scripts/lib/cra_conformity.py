@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from datetime import date
-import json
 
 from cloud_validation import sha256_canonical_json
 import pathlib

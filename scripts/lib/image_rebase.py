@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import json
-
 from cloud_validation import sha256_canonical_json
 import re
 

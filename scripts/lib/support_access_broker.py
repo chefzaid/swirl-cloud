@@ -10,7 +10,6 @@ vendor-to-self-operated handovers with credential rotation and SHA-256 receipts.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-import json
 import secrets
 
 from cloud_validation import sha256_canonical_json, utc_datetime as _utc, utc_now_iso as _iso
