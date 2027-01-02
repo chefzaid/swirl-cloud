@@ -308,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(27, len(bm_tools))
+        self.assertEqual(28, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -335,6 +335,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_latency_matrix", {"target_rtt_ms": 15.0}),
             ("swirl_baremetal_renewals", {"refresh_horizon_months": 36}),
             ("swirl_baremetal_migration_plan", {"target_provider": "hetzner"}),
+            ("swirl_baremetal_benchmarks", {"workload": "database", "limit": 10}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -659,7 +660,19 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertEqual(64, len(mig_res["planSha256"]))
         self.assertTrue(all(len(m["cutoverSteps"]) == 6 for m in mig_res["migrations"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, bmc, power, summary, burn-in-script)
+        # EU Dedicated Server Hardware Benchmark & EUR Price/Performance Index
+        self.assertIn("/v1/baremetal/benchmarks", oa["paths"])
+        st_bn, bn_res = self._req("GET", "/v1/baremetal/benchmarks?workload=database&limit=10")
+        self.assertEqual(200, st_bn)
+        self.assertEqual("database", bn_res["workload"])
+        self.assertGreaterEqual(bn_res["evaluatedCount"], 15)
+        self.assertEqual(8, len(bn_res["providerWinners"]))
+        self.assertGreater(bn_res["topValue"]["monthlyEur"], 0)
+        self.assertEqual(64, len(bn_res["benchmarkSha256"]))
+        st_bn_bad, _ = self._req("GET", "/v1/baremetal/benchmarks?workload=invalid")
+        self.assertEqual(400, st_bn_bad)
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -679,6 +692,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "latency-matrix", "--target-rtt-ms", "15"],
             ["baremetal", "renewals", "--refresh-horizon-months", "36"],
             ["baremetal", "migration-plan"],
+            ["baremetal", "benchmarks", "--workload", "database", "--limit", "5"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
