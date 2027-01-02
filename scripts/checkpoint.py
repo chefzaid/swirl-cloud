@@ -196,6 +196,14 @@ def database_dump(directory, checkpoint):
     return {"path": str(path), "sha256": digest.hexdigest()}
 
 
+def _print_checkpoint_summary(checkpoint, expires, data):
+    print(f"Checkpoint {checkpoint} is ready; it expires at {expires[:16].replace('T', ' ')} UTC.")
+    if data.get("database_dump"):
+        print(f"Database dump: {data['database_dump']['path']} (delete it when the change is accepted)")
+    if data["argocd"].get("revision"):
+        print(f"Deployed revision: {data['argocd']['revision']}")
+
+
 def create(args, now):
     if not 1 <= args.hours <= MAX_HOURS:
         raise SystemExit(f"--hours must be between 1 and {MAX_HOURS}")
@@ -221,11 +229,7 @@ def create(args, now):
     for item in items:
         run("kubectl", "apply", "-f", "-", stdin=json.dumps(snapshot(checkpoint, item, expires)))
     wait_ready(data["snapshots"], args.timeout)
-    print(f"Checkpoint {checkpoint} is ready; it expires at {expires[:16].replace('T', ' ')} UTC.")
-    if data.get("database_dump"):
-        print(f"Database dump: {data['database_dump']['path']} (delete it when the change is accepted)")
-    if data["argocd"].get("revision"):
-        print(f"Deployed revision: {data['argocd']['revision']}")
+    _print_checkpoint_summary(checkpoint, expires, data)
 
 
 def delete(checkpoint):

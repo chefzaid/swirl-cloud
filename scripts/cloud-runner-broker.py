@@ -132,6 +132,38 @@ class _BrokerHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _handle_cache_lookup(self, parsed):
+        qs = parse_qs(parsed.query)
+        keys = [k.strip() for k in (qs.get("keys", [""])[0]).split(",") if k.strip()]
+        version = (qs.get("version", [""])[0]).strip()
+        scope = self.headers.get("X-Swirl-Cache-Scope", f"{self._org_id}/{self._project_id}")
+        hit = self._store.lookup_cache(scope, keys, version)
+        if hit is None:
+            self.send_response(204)
+            self.end_headers()
+            return
+        return self._send(200, {
+            "cacheKey": hit["cache_key"],
+            "scope": hit["scope"],
+            "archiveLocation": f"{self._cache_base}/_apis/artifactcache/download/{hit['id']}",
+        })
+
+    def _handle_cache_download(self, path: str):
+        cid = self._parse_cache_id(path)
+        if cid is None:
+            return
+        fpath = self._store.get_cache_file(cid)
+        if fpath is None:
+            return self._send(404, {"error": "Cache entry not found"})
+        data = fpath.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path == "/healthz":
@@ -141,36 +173,9 @@ class _BrokerHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/v1/runners/leases":
             return self._send(200, {"items": self._store.list_leases()})
         if parsed.path == "/_apis/artifactcache/cache":
-            qs = parse_qs(parsed.query)
-            keys = [k.strip() for k in (qs.get("keys", [""])[0]).split(",") if k.strip()]
-            version = (qs.get("version", [""])[0]).strip()
-            scope = self.headers.get("X-Swirl-Cache-Scope", f"{self._org_id}/{self._project_id}")
-            hit = self._store.lookup_cache(scope, keys, version)
-            if hit is None:
-                self.send_response(204)
-                self.end_headers()
-                return
-            return self._send(200, {
-                "cacheKey": hit["cache_key"],
-                "scope": hit["scope"],
-                "archiveLocation": f"{self._cache_base}/_apis/artifactcache/download/{hit['id']}",
-            })
+            return self._handle_cache_lookup(parsed)
         if parsed.path.startswith("/_apis/artifactcache/download/"):
-            cid = self._parse_cache_id(parsed.path)
-            if cid is None:
-                return
-            fpath = self._store.get_cache_file(cid)
-            if fpath is None:
-                return self._send(404, {"error": "Cache entry not found"})
-            data = fpath.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return self._handle_cache_download(parsed.path)
         return self._send(404, {"error": "Not found"})
 
     def _handle_github_webhook(self, raw: bytes):
@@ -192,6 +197,17 @@ class _BrokerHandler(http.server.BaseHTTPRequestHandler):
         )
         return self._send(200, out)
 
+    def _handle_cache_reserve(self, raw: bytes):
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return self._send(400, {"error": "Invalid JSON payload"})
+        if not isinstance(body, dict) or "key" not in body or "version" not in body:
+            return self._send(400, {"error": "Cache reservation requires 'key' and 'version'"})
+        scope = self.headers.get("X-Swirl-Cache-Scope", f"{self._org_id}/{self._project_id}")
+        cid = self._store.reserve_cache(scope, str(body["key"]), str(body["version"]))
+        return self._send(201, {"cacheId": cid})
+
     def do_POST(self):  # noqa: N802
         parsed = urlparse(self.path)
         length = self._parse_content_length(MAX_JSON_BODY_BYTES)
@@ -201,15 +217,7 @@ class _BrokerHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/webhooks/github":
             return self._handle_github_webhook(raw)
         if parsed.path == "/_apis/artifactcache/caches":
-            try:
-                body = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return self._send(400, {"error": "Invalid JSON payload"})
-            if not isinstance(body, dict) or "key" not in body or "version" not in body:
-                return self._send(400, {"error": "Cache reservation requires 'key' and 'version'"})
-            scope = self.headers.get("X-Swirl-Cache-Scope", f"{self._org_id}/{self._project_id}")
-            cid = self._store.reserve_cache(scope, str(body["key"]), str(body["version"]))
-            return self._send(201, {"cacheId": cid})
+            return self._handle_cache_reserve(raw)
         if parsed.path.startswith("/_apis/artifactcache/caches/"):
             cid = self._parse_cache_id(parsed.path)
             if cid is None:

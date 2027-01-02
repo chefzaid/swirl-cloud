@@ -160,6 +160,18 @@ def quarantine_degraded_host(db_path, host_id, report, *, actor="benchmark-gate"
         plane.close()
 
 
+def _load_or_measure_metrics(args):
+    if not args.metrics_json:
+        return measure_local_host(cpu_iters=args.cpu_iters, io_blocks=args.io_blocks, scratch_dir=args.scratch_dir)
+    metrics_path = Path(args.metrics_json)
+    if metrics_path.is_symlink():
+        raise ValueError(f"Refusing symlinked --metrics-json file: {metrics_path}")
+    metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+    if not isinstance(metrics, dict):
+        raise ValueError(f"--metrics-json {metrics_path} must be a JSON object")
+    return metrics
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metrics-json", help="Optional pre-measured JSON metrics (sysbench/fio/test injection)")
@@ -176,16 +188,7 @@ def main():
     args = parser.parse_args()
 
     try:
-        if args.metrics_json:
-            metrics_path = Path(args.metrics_json)
-            if metrics_path.is_symlink():
-                raise ValueError(f"Refusing symlinked --metrics-json file: {metrics_path}")
-            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
-            if not isinstance(metrics, dict):
-                raise ValueError(f"--metrics-json {metrics_path} must be a JSON object")
-        else:
-            metrics = measure_local_host(cpu_iters=args.cpu_iters, io_blocks=args.io_blocks, scratch_dir=args.scratch_dir)
-
+        metrics = _load_or_measure_metrics(args)
         report = evaluate_benchmark(metrics, thresholds={
             "min_cpu_ops_per_sec": args.min_cpu_ops,
             "min_disk_iops": args.min_iops,

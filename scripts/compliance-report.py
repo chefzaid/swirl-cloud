@@ -474,6 +474,18 @@ def evidence_pack(args, prometheus, catalog_text, results, summary, generated, p
           file=sys.stderr)
 
 
+def _emit_compliance_output(fmt, results, summary, generated, platform):
+    if fmt == "json":
+        print(json.dumps({"generated_at": generated.isoformat(), "platform": platform, "frameworks": summary,
+                          "controls": [{k: v for k, v in r.items() if k != "checks"} |
+                                       {"checks": [{k: v for k, v in c.items() if k not in ("present", "failing")}
+                                                   for c in r["checks"]]} for r in results]}, indent=2))
+    elif fmt == "markdown":
+        print(render_markdown(results, summary, generated, platform), end="")
+    else:
+        print(render_text(results, summary, generated))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
@@ -515,15 +527,7 @@ def main():
         results = [r for r in results if args.framework in r["frameworks"]]
     summary = framework_summary(catalog, results, args.framework)
     platform = platform_context()
-    if args.format == "json":
-        print(json.dumps({"generated_at": generated.isoformat(), "platform": platform, "frameworks": summary,
-                          "controls": [{k: v for k, v in r.items() if k != "checks"} |
-                                       {"checks": [{k: v for k, v in c.items() if k not in ("present", "failing")}
-                                                   for c in r["checks"]]} for r in results]}, indent=2))
-    elif args.format == "markdown":
-        print(render_markdown(results, summary, generated, platform), end="")
-    else:
-        print(render_text(results, summary, generated))
+    _emit_compliance_output(args.format, results, summary, generated, platform)
     if args.evidence_pack:
         evidence_pack(args, prometheus, catalog_text, results, summary, generated, platform)
     total = counts(results)

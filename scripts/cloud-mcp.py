@@ -1144,7 +1144,7 @@ def _format_live_api_http_error(err: HTTPError) -> str:
         return f"Live API HTTP {err.code}: {detail}"
 
 
-def _live_api_get(api_url, path, *, token="", query=None):
+def _build_live_api_request(api_url, path, *, token="", query=None):
     if not api_url:
         raise cp.ControlPlaneError("Live MCP tools require --api-url (or SWIRL_CLOUD_API_URL)")
     clean_base = str(api_url).strip().rstrip("/")
@@ -1159,7 +1159,11 @@ def _live_api_get(api_url, path, *, token="", query=None):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = Request(url, method="GET", headers=headers)
+    return Request(url, method="GET", headers=headers)
+
+
+def _live_api_get(api_url, path, *, token="", query=None):
+    req = _build_live_api_request(api_url, path, token=token, query=query)
     try:
         with urlopen(req, timeout=20) as resp:
             return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))

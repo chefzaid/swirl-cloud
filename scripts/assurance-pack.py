@@ -260,7 +260,7 @@ def write_private(directory, files):
     return target
 
 
-def main():
+def _build_assurance_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     survey = commands.add_parser("questionnaire")
@@ -277,7 +277,11 @@ def main():
     for field in ("name", "lei", "country"):
         annex.add_argument(f"--provider-{field}", default=TO_COMPLETE)
     annex.add_argument("--provider-exit-plan", default=EXIT_PLAN, help=f"exit plan reference (default: {EXIT_PLAN})")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = _build_assurance_parser().parse_args()
     if args.command == "isms-kit":
         print(f"ISMS templates: {write_private(args.output_dir, isms_kit())}")
         return 0

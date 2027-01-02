@@ -163,6 +163,14 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
     return {"output_dir": str(out), "commit": commit_sha, "file_count": len(files_manifest), "signed": bool(sign_key)}
 
 
+def _read_first_signer_identity(allowed_signers) -> str:
+    signer_lines = [
+        ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.strip().startswith("#")
+    ]
+    return signer_lines[0].split()[0] if signer_lines else ""
+
+
 def _verify_continuity_signature(root: Path, manifest: dict, manifest_path: Path, allowed_signers) -> list[str]:
     errors: list[str] = []
     sig_path = root / "CONTINUITY_MANIFEST.json.sig"
@@ -176,11 +184,7 @@ def _verify_continuity_signature(root: Path, manifest: dict, manifest_path: Path
     if sig_path.is_symlink() or not sig_path.is_file():
         errors.append("Missing or invalid CONTINUITY_MANIFEST.json.sig")
         return errors
-    signer_lines = [
-        ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
-        if ln.strip() and not ln.strip().startswith("#")
-    ]
-    identity = signer_lines[0].split()[0] if signer_lines else ""
+    identity = _read_first_signer_identity(allowed_signers)
     if not identity or identity.startswith("-"):
         errors.append("Invalid or empty allowed_signers identity")
         return errors
