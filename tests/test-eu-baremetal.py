@@ -308,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(20, len(bm_tools))
+        self.assertEqual(21, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -328,6 +328,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_scale_advisor", {"cpu_pct": 88.0, "ram_pct": 82.0, "nodes": 1}),
             ("swirl_baremetal_failover_plan", {"base_domain": "infra.example.eu", "bgp_asn": 64520}),
             ("swirl_baremetal_sustainability", {"horizon_years": 5}),
+            ("swirl_baremetal_ipxe_profile", {"os_profile": "talos-linux"}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -574,7 +575,20 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn(su_res["esgGrade"], ("A", "B", "C"))
         self.assertEqual(64, len(su_res["sustainabilitySha256"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, bmc, power, summary, burn-in-script)
+        # Offline HTTPS-only #!ipxe netboot menu & per-host PXE profiles
+        self.assertIn("/v1/baremetal/ipxe-profile", oa["paths"])
+        st_pxe, pxe_res = self._req("GET", "/v1/baremetal/ipxe-profile?os_profile=talos-linux")
+        self.assertEqual(200, st_pxe)
+        self.assertEqual("talos-linux", pxe_res["osProfile"])
+        self.assertTrue(pxe_res["ipxeScript"].startswith("#!ipxe\n"))
+        self.assertIn("talos.platform=metal", pxe_res["ipxeScript"])
+        self.assertGreaterEqual(pxe_res["targetCount"], 6)
+        self.assertEqual(64, len(pxe_res["profileSha256"]))
+        self.assertNotIn(sentinel_secret, pxe_res["ipxeScript"])
+        st_pxe_bad, _ = self._req("GET", "/v1/baremetal/ipxe-profile?kernel_mirror=http://insecure.example")
+        self.assertEqual(400, st_pxe_bad)
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -586,6 +600,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "scale-advisor", "--cpu-pct", "82", "--ram-pct", "78", "--nodes", "1"],
             ["baremetal", "failover-plan", "--base-domain", "infra.example.eu", "--bgp-asn", "64520"],
             ["baremetal", "sustainability", "--horizon-years", "5"],
+            ["baremetal", "ipxe-profile", "--os-profile", "ubuntu-24.04-lts"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
