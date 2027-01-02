@@ -213,6 +213,22 @@ function _bmOpenTofuExportModal() {
   }).catch((e) => toast(String(e.message || e), "err"));
 }
 
+function _bmOpenAnsibleInventoryModal() {
+  openModal("Export Bare-Metal Ansible Inventory", divText("Generating secret-free Ansible INI inventory…"), []);
+  apiRequest("GET", "/baremetal/ansible-inventory").then((res) => {
+    const grpTxt = Object.entries(res.groupCounts || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k}=${n}`).join(" · ") || "0 hosts";
+    openModal("Export Bare-Metal Ansible Inventory", divBox(
+      cardSub(`${res.serverCount} server(s) (${grpTxt}) · ${res.excludedQuarantinedCount || 0} quarantined excluded · SHA-256 ${String(res.inventorySha256 || "").slice(0, 12)}`),
+      el("pre", { class: "code-box", text: res.inventoryIni || "" }),
+      cardSub(`Dry-run check: ${res.checkCommand || ""}`),
+    ), [
+      btnSm("Copy inventory-eu.ini", () => copyText(res.inventoryIni || "", "Ansible inventory INI")),
+      btnSm("Download .ini", () => downloadFile("inventory-eu.ini", res.inventoryIni || "", "text/plain")),
+      btnSm("Copy Playbook Cmd", () => copyText(res.ansibleCommand || "", "Ansible playbook command")),
+    ]);
+  }).catch((e) => toast(String(e.message || e), "err"));
+}
+
 function _bmBuildRadarRows(items, provMap, refreshAll) {
   return (items || []).map((o) => [
     divBox(cellStrong(o.sku), cardSub(`${o.providerDisplayName} · ${o.family}${o.auction ? " ★ AUCTION" : ""}`)),
@@ -267,24 +283,22 @@ function _bmRenderFleetTab(slot, servers, refreshAll) {
 
 function _bmRenderMatcherTab(slot, provList, refreshAll) {
   const provMap = Object.fromEntries(provList.map((p) => [p.provider, p]));
-  const roleSel = el("select", { class: "input", style: "max-width:260px" }, _bmOptionList(_BM_WORKLOADS));
-  const nodesIn = el("input", { class: "input", type: "number", value: "3", min: "1", max: "24", style: "max-width:90px" });
-  const budgetIn = el("input", { class: "input", type: "number", placeholder: "Max total €/mo", style: "max-width:150px" });
-  const outSlot = divBox();
+  const [roleSel, nodesIn, budgetIn, outSlot] = [
+    el("select", { class: "input", style: "max-width:260px" }, _bmOptionList(_BM_WORKLOADS)),
+    el("input", { class: "input", type: "number", value: "3", min: "1", max: "24", style: "max-width:90px" }),
+    el("input", { class: "input", type: "number", placeholder: "Max total €/mo", style: "max-width:150px" }), divBox(),
+  ];
   const runMatch = async () => {
     const body = { workload_role: roleSel.value, node_count: Number(nodesIn.value || 3) };
     if (budgetIn.value.trim()) body.max_total_monthly_eur = Number(budgetIn.value);
     const res = await apiRequest("POST", "/baremetal/recommend", body);
-    outSlot.textContent = "";
-    outSlot.appendChild(cardSub(res.profile.notes));
-    const rows = (res.recommendations || []).map((r) => [
+    outSlot.textContent = ""; outSlot.appendChild(cardSub(res.profile.notes));
+    outSlot.appendChild(buildTable(["Recommended SKU", "Allocatable RAM", "Longhorn Schedulable", "Cluster Total", "Action"], (res.recommendations || []).map((r) => [
       divBox(cellStrong(r.sku), cardSub(`${r.providerDisplayName} · ${r.cores}C / ${r.ramGib} GiB / ${r.storageSummary}`)),
       `${r.headroom.totalAllocatableRamGib} GiB (N-1: ${r.headroom.nMinus1SurvivableRamGib} GiB)`,
-      `${r.headroom.totalLonghornSchedulableGib} GiB (after 30% reserve)`,
-      `${r.headroom.totalMonthlyEur} €/mo (${res.nodeCount}x)`,
+      `${r.headroom.totalLonghornSchedulableGib} GiB (after 30% reserve)`, `${r.headroom.totalMonthlyEur} €/mo (${res.nodeCount}x)`,
       btnSm("Provision →", () => _bmOpenProvisionModal(r, provMap[r.provider], refreshAll)),
-    ]);
-    outSlot.appendChild(buildTable(["Recommended SKU", "Allocatable RAM", "Longhorn Schedulable", "Cluster Total", "Action"], rows));
+    ])));
   };
   slot.appendChild(cardMb(cardHeader("Workload-to-Metal Auto-Matcher", "Right-sizes physical EU servers using exact Swirl Cloud kubelet, 30% Longhorn, and N+1 failover math."), _bmRow([roleSel, nodesIn, budgetIn, btn("Match Hardware", runMatch, "btn btn-primary")]), outSlot));
   runMatch();
@@ -387,18 +401,14 @@ function _bmRenderProvidersTab(slot, provData, wipeCerts, refreshAll) {
 }
 
 function _bmOpenBlueprintsModal(refreshAll) {
-  const [pfxIn, apprIn, outSlot] = [el("input", { class: "input", value: "eu-prod", placeholder: "Cluster hostname prefix" }), el("input", { class: "input", placeholder: "Optional second approver (if > threshold)" }), divText("Loading sovereign multi-hoster blueprints…")];
-  const bpSel = el("select", { class: "input" });
+  const [pfxIn, apprIn, bpSel, outSlot] = [el("input", { class: "input", value: "eu-prod", placeholder: "Cluster hostname prefix" }), el("input", { class: "input", placeholder: "Optional second approver (if > threshold)" }), el("select", { class: "input" }), divText("Loading sovereign multi-hoster blueprints…")];
   const preview = async () => {
     const res = await apiRequest("POST", "/baremetal/blueprints/plan", { blueprint_id: bpSel.value, prefix: pfxIn.value.trim() || "eu-prod" });
     outSlot.textContent = "";
     outSlot.appendChild(cardSub(`${res.nodeCount} nodes · ${res.totalCores}C / ${res.totalRamGib} GiB · ${res.totalMonthlyEur} €/mo · Anti-Correlation: ${res.resilience.resilienceScore}/100 (Grade ${res.resilience.grade})`));
     outSlot.appendChild(buildTable(["Hostname", "Provider", "DC", "SKU", "Role", "€/mo"], (res.nodes || []).map((n) => [cellStrong(n.hostname), n.provider, `${n.datacenter} (${n.country})`, cellMono(n.sku), n.k3s_role, String(n.monthly_eur)])));
   };
-  apiGetOr("/baremetal/blueprints", { items: [] }).then((b) => {
-    (b.items || []).forEach((x) => bpSel.appendChild(el("option", { value: x.id, text: `${x.title} (${x.totalMonthlyEur} €/mo)` })));
-    if (bpSel.options.length) preview();
-  });
+  apiGetOr("/baremetal/blueprints", { items: [] }).then((b) => { (b.items || []).forEach((x) => bpSel.appendChild(el("option", { value: x.id, text: `${x.title} (${x.totalMonthlyEur} €/mo)` }))); if (bpSel.options.length) preview(); });
   bpSel.addEventListener("change", preview);
   openModal("Sovereign Multi-Hoster EU Cluster Blueprints", divBox(formField("Cluster Blueprint", bpSel), formField("Hostname Prefix", pfxIn), formField("Second Approver (Dual-Person Gate)", apprIn), outSlot), [
     btnSm("Preview Plan", preview),
@@ -427,7 +437,7 @@ async function renderBareMetal(container) {
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"),
     btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal),
-    btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
+    btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
   container.appendChild(slot);

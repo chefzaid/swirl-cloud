@@ -237,6 +237,11 @@ _TOOL_SPECS = [
         "description": "Read-only list of curated multi-hoster sovereign EU dedicated cluster blueprints (3-node HA, 5-node IaaS, AI GPU, cross-hoster DR).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_baremetal_ansible_inventory",
+        "description": "Read-only export of active European bare-metal servers as a secret-free Ansible INI inventory grouped by K3s role.",
+        "inputSchema": {"type": "object", "properties": {"include_quarantined": {"type": "boolean"}, "ansible_user": {"type": "string"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1502,6 +1507,9 @@ class McpServer:
         "swirl_baremetal_tofu_export": lambda self, a: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})(eu_baremetal.list_servers(self.plane)),
         "swirl_baremetal_wipe_certificates": lambda self, a: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(self.plane)),
         "swirl_baremetal_blueprints": lambda self, a: eu_baremetal.list_cluster_blueprints(),
+        "swirl_baremetal_ansible_inventory": lambda self, a: eu_baremetal.render_ansible_inventory(
+            self.plane, include_quarantined=bool(a.get("include_quarantined")), ansible_user=str(a.get("ansible_user") or "swirl"),
+        ),
     }
 
     def _live_readonly_query(self, name, args):

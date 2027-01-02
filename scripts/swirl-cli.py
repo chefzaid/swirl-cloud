@@ -738,6 +738,9 @@ def _add_baremetal_parsers(sub):
     netp = bm_sub.add_parser("network-plan", help="Render provider-native L2 VLAN (vRack/RPN/vSwitch) & WireGuard mesh plan")
     netp.add_argument("--provider")
     bm_sub.add_parser("tofu-export", help="Export active EU bare-metal fleet as secret-free OpenTofu HCL")
+    ai_p = bm_sub.add_parser("ansible-inventory", help="Export active EU bare-metal fleet as secret-free Ansible INI inventory")
+    ai_p.add_argument("--include-quarantined", action="store_true")
+    ai_p.add_argument("--ansible-user", default="swirl")
     bm_sub.add_parser("wipe-certificates", help="List SHA-256 sealed ISO 27001 / GDPR Art. 17 wipe certificates")
     bm_sub.add_parser("summary", help="Summarize EU bare-metal physical capacity, EUR spend & sovereignty")
     bis = bm_sub.add_parser("burn-in-script", help="Generate read-only SSH hardware burn-in probe script for a server")
@@ -1464,37 +1467,34 @@ def _run_remote_baremetal_server_action(args, base):
 def _run_remote_baremetal(args, base):
     act = args.action
     simple = {
-        "providers": ("GET", "/v1/baremetal/providers", None),
-        "servers": ("GET", "/v1/baremetal/servers", None),
-        "topology": ("POST", "/v1/baremetal/topology/analyze", {"planned": []}),
-        "tofu-export": ("GET", "/v1/baremetal/tofu-export", None),
-        "wipe-certificates": ("GET", "/v1/baremetal/wipe-certificates", None),
-        "summary": ("GET", "/v1/baremetal/summary", None),
-        "blueprints": ("GET", "/v1/baremetal/blueprints", None),
-        "blueprint-plan": ("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": getattr(args, "blueprint", ""), "prefix": getattr(args, "prefix", "eu-prod")}),
+        "providers": ("GET", "/v1/baremetal/providers", None, None),
+        "servers": ("GET", "/v1/baremetal/servers", None, None),
+        "topology": ("POST", "/v1/baremetal/topology/analyze", {"planned": []}, None),
+        "tofu-export": ("GET", "/v1/baremetal/tofu-export", None, None),
+        "wipe-certificates": ("GET", "/v1/baremetal/wipe-certificates", None, None),
+        "summary": ("GET", "/v1/baremetal/summary", None, None),
+        "blueprints": ("GET", "/v1/baremetal/blueprints", None, None),
+        "blueprint-plan": ("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": getattr(args, "blueprint", ""), "prefix": getattr(args, "prefix", "eu-prod")}, None),
+        "network-plan": ("GET", "/v1/baremetal/network/plan", None, {"provider": getattr(args, "provider", None)}),
+        "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": "true" if getattr(args, "include_quarantined", False) else None, "ansible_user": getattr(args, "ansible_user", "swirl")}),
+        "recommend": ("POST", "/v1/baremetal/recommend", {"workload_role": getattr(args, "workload_role", ""), "node_count": getattr(args, "nodes", None), "max_total_monthly_eur": getattr(args, "max_total_eur", None), "preferred_country": getattr(args, "country", None)}, None),
+        "provision": ("POST", "/v1/baremetal/servers", {
+            "provider": getattr(args, "provider", ""), "sku": getattr(args, "sku", ""), "hostname": getattr(args, "hostname", ""),
+            "datacenter": getattr(args, "datacenter", ""), "k3s_role": getattr(args, "k3s_role", "worker"),
+            "disk_layout": getattr(args, "disk_layout", "raid1-nvme-luks"), "mode": getattr(args, "mode", "order"),
+            "vlan_id": getattr(args, "vlan_id", ""), "approved_by": getattr(args, "approved_by", None) or None,
+            "dry_run": getattr(args, "dry_run", False),
+        }, None),
     }
     if act in simple:
-        method, path, payload = simple[act]
-        return _print_json(_remote_request(base, method, path, payload=payload))
-    if act == "network-plan":
-        return _print_json(_remote_request(base, "GET", "/v1/baremetal/network/plan", query={"provider": args.provider}))
+        method, path, payload, query = simple[act]
+        return _print_json(_remote_request(base, method, path, payload=payload, query=query))
     if act == "offerings":
         return _print_json(_remote_request(base, "GET", "/v1/baremetal/offerings", query={
             "provider": args.provider, "country": args.country, "min_cores": args.min_cores or None,
             "min_ram_gib": args.min_ram_gib or None, "max_monthly_eur": args.max_monthly_eur,
             "require_gpu": "true" if args.gpu else None, "auction_only": "true" if args.auction_only else None,
             "sort_by": args.sort_by,
-        }))
-    if act == "recommend":
-        return _print_json(_remote_request(base, "POST", "/v1/baremetal/recommend", payload={
-            "workload_role": args.workload_role, "node_count": args.nodes,
-            "max_total_monthly_eur": args.max_total_eur, "preferred_country": args.country,
-        }))
-    if act == "provision":
-        return _print_json(_remote_request(base, "POST", "/v1/baremetal/servers", payload={
-            "provider": args.provider, "sku": args.sku, "hostname": args.hostname, "datacenter": args.datacenter,
-            "k3s_role": args.k3s_role, "disk_layout": args.disk_layout, "mode": args.mode,
-            "vlan_id": args.vlan_id, "approved_by": args.approved_by or None, "dry_run": args.dry_run,
         }))
     return _run_remote_baremetal_server_action(args, base)
 
@@ -1722,6 +1722,10 @@ def _run_local_baremetal_read(plane, args):
         "summary": lambda: eu_baremetal.summarize_fleet_finops(plane),
         "network-plan": lambda: eu_baremetal.render_private_network_plan(plane, provider=args.provider),
         "tofu-export": lambda: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})(eu_baremetal.list_servers(plane, include_decommissioned=False)),
+        "ansible-inventory": lambda: eu_baremetal.render_ansible_inventory(
+            plane, include_quarantined=bool(getattr(args, "include_quarantined", False)),
+            ansible_user=getattr(args, "ansible_user", "swirl"),
+        ),
         "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(plane)),
         "topology": lambda: bm_cat.analyze_topology_resilience([{"provider": s["provider"], "datacenter": s["datacenter"], "country": s["country"]} for s in eu_baremetal.list_servers(plane)]),
         "burn-in-script": lambda: eu_baremetal.render_burn_in_collector_script(eu_baremetal.get_server(plane, args.server_id)),
