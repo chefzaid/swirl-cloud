@@ -1766,6 +1766,46 @@ vm.runInContext(`(async () => {
             walk_stmts(tree.body, builtin_names | mod_defs, "<module>")
         self.assertEqual([], issues, f"Undefined Python names: {issues[:10]}")
 
+    def test_no_unused_imports_in_scripts(self):
+        import ast as _ast
+
+        reexport_facades = {
+            "scripts/cloud-api.py",
+            "scripts/lib/cloud_control_plane.py",
+            "scripts/lib/live_k8s_ops.py",
+        }
+        unused = []
+        py_paths = sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "scripts/lib").rglob("*.py"))
+        for py_path in py_paths:
+            rel = str(py_path.relative_to(ROOT))
+            if py_path.name == "__init__.py" or rel in reexport_facades:
+                continue
+            src = py_path.read_text(encoding="utf-8")
+            if "__all__" in src:
+                continue
+            tree = _ast.parse(src, filename=rel)
+            used = set()
+            for n in _ast.walk(tree):
+                if isinstance(n, _ast.Name) and isinstance(n.ctx, _ast.Load):
+                    used.add(n.id)
+                elif isinstance(n, _ast.Attribute):
+                    cur = n
+                    while isinstance(cur, _ast.Attribute):
+                        cur = cur.value
+                    if isinstance(cur, _ast.Name):
+                        used.add(cur.id)
+            for node in tree.body:
+                if isinstance(node, _ast.Import):
+                    for a in node.names:
+                        nm = a.asname or a.name.split(".")[0]
+                        if nm not in used and nm != "__future__":
+                            unused.append(f"{rel}:{node.lineno} import {a.name}")
+                elif isinstance(node, _ast.ImportFrom) and node.module != "__future__":
+                    for a in node.names:
+                        if a.name != "*" and (a.asname or a.name) not in used:
+                            unused.append(f"{rel}:{node.lineno} from {node.module} import {a.name}")
+        self.assertEqual([], unused, f"Unused top-level imports: {unused[:15]}")
+
 
 if __name__ == "__main__":
     unittest.main()
