@@ -1427,19 +1427,7 @@ function _renderNodesControlPlaneCard(slot, cpTel) {
   )));
 }
 
-function _renderNodesCapacityAndForecastCards(slot, capRes) {
-  if (capRes && capRes.available && capRes.totals) {
-    const ct = capRes.totals;
-    const pillCls = ct.headroomStatus === "healthy" ? "pill-ok" : (ct.headroomStatus === "watch" ? "pill-warn" : "pill-err");
-    slot.appendChild(cardBox(cardHeader("Live Server Capacity & Resource Headroom Budget", "Kubernetes allocatable node capacity vs active pod requests across all namespaces (70% watch / 85% tight).", cellPill(`Headroom: ${ct.headroomStatus}`, pillCls)), kpiRow(
-      kpiCard("CPU Requested", `${ct.requestedCpuCores} / ${ct.allocatableCpuCores} cores`, `${ct.cpuRequestPct}% of allocatable`),
-      kpiCard("Memory Requested", `${ct.requestedMemoryGiB} / ${ct.allocatableMemoryGiB} GiB`, `${ct.memoryRequestPct}% of allocatable`),
-      kpiCard("Active Pod Slots", `${ct.activePods} / ${ct.allocatablePods}`, `${ct.podUsagePct}% of node cap`),
-      kpiCard("Tracked Namespaces", String((capRes.namespaces || []).length), "Sorted by RAM requests"),
-    ), (capRes.namespaces || []).length ? buildTable(["Namespace", "Active Pods", "CPU Req / Limit", "RAM Req / Limit"], capRes.namespaces.map((ns) => [
-      cellMono(ns.namespace, true), String(ns.activePods), `${ns.requestedCpuCores}c / ${ns.limitCpuCores}c`, `${ns.requestedMemoryGiB} / ${ns.limitMemoryGiB} GiB`,
-    ])) : null));
-  }
+function _renderNodesCapacityForecastCard(slot) {
   const fcCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(fcCard);
   apiGet("/v1/live/observability/capacity-forecast").then((fc) => {
@@ -1457,6 +1445,22 @@ function _renderNodesCapacityAndForecastCards(slot, capRes) {
       cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "warning" ? "warn" : "err")),
     ])));
   }).catch(() => {});
+}
+
+function _renderNodesCapacityAndForecastCards(slot, capRes) {
+  if (capRes && capRes.available && capRes.totals) {
+    const ct = capRes.totals;
+    const pillCls = ct.headroomStatus === "healthy" ? "pill-ok" : (ct.headroomStatus === "watch" ? "pill-warn" : "pill-err");
+    slot.appendChild(cardBox(cardHeader("Live Server Capacity & Resource Headroom Budget", "Kubernetes allocatable node capacity vs active pod requests across all namespaces (70% watch / 85% tight).", cellPill(`Headroom: ${ct.headroomStatus}`, pillCls)), kpiRow(
+      kpiCard("CPU Requested", `${ct.requestedCpuCores} / ${ct.allocatableCpuCores} cores`, `${ct.cpuRequestPct}% of allocatable`),
+      kpiCard("Memory Requested", `${ct.requestedMemoryGiB} / ${ct.allocatableMemoryGiB} GiB`, `${ct.memoryRequestPct}% of allocatable`),
+      kpiCard("Active Pod Slots", `${ct.activePods} / ${ct.allocatablePods}`, `${ct.podUsagePct}% of node cap`),
+      kpiCard("Tracked Namespaces", String((capRes.namespaces || []).length), "Sorted by RAM requests"),
+    ), (capRes.namespaces || []).length ? buildTable(["Namespace", "Active Pods", "CPU Req / Limit", "RAM Req / Limit"], capRes.namespaces.map((ns) => [
+      cellMono(ns.namespace, true), String(ns.activePods), `${ns.requestedCpuCores}c / ${ns.limitCpuCores}c`, `${ns.requestedMemoryGiB} / ${ns.limitMemoryGiB} GiB`,
+    ])) : null));
+  }
+  _renderNodesCapacityForecastCard(slot);
 }
 
 function _renderNodesPostureAndMaintCards(slot, posture, maintRes) {

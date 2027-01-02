@@ -453,24 +453,25 @@ function _buildLiveDeploymentRow(d) {
   return [d.namespace, cellStrong(d.name), repPill, cellMono(shortImg), actions];
 }
 
+function _openRecreatePodModal(p) {
+  openModal(`Recreate Controller-Owned Pod — ${p.namespace}/${p.name}`, divBox(callout(`Deletes pod ${p.namespace}/${p.name} so its owning ReplicaSet/StatefulSet immediately schedules a fresh replacement. Refused on standalone pods and protected infra namespaces.`, "warn")), [
+    btn(t("cancel"), closeModal),
+    btn("Delete & Recreate Pod", async () => {
+      try {
+        const r = await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
+        closeModal();
+        toast(`Deleted ${r.namespace}/${r.pod} (controller ${r.ownerKind}/${r.ownerName} recreating)`, "warn");
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-danger"),
+  ]);
+}
+
 function _buildLivePodRow(p) {
   const btns = pageActions(btnSm("Inspect", () => openLivePodDetailModal(p)), btnSm("Live Logs", () => openLivePodLogsModal(p), "btn btn-sm btn-primary"));
   if (["apps", "apps-int", "apps-uat", "corp"].includes(p.namespace)) {
     btns.appendChild(btnSm("Audited Exec", () => openLivePodExecModal(p)));
-    btns.appendChild(btn("Recreate", () => {
-      openModal(`Recreate Controller-Owned Pod — ${p.namespace}/${p.name}`, divBox(callout(`Deletes pod ${p.namespace}/${p.name} so its owning ReplicaSet/StatefulSet immediately schedules a fresh replacement. Refused on standalone pods and protected infra namespaces.`, "warn"),
-      ), [
-        btn(t("cancel"), closeModal),
-        btn("Delete & Recreate Pod", async () => {
-          try {
-            const r = await apiRequest("DELETE", `/v1/live/pods/${encodeURIComponent(p.namespace)}/${encodeURIComponent(p.name)}`);
-            closeModal();
-            toast(`Deleted ${r.namespace}/${r.pod} (controller ${r.ownerKind}/${r.ownerName} recreating)`, "warn");
-            renderView();
-          } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-danger"),
-      ]);
-    }, "btn btn-sm btn-danger"));
+    btns.appendChild(btn("Recreate", () => _openRecreatePodModal(p), "btn btn-sm btn-danger"));
   }
   const usageTxt = (p.cpuMillicores != null || p.memoryMiB != null)
     ? `${p.cpuMillicores != null ? `${p.cpuMillicores}m` : "—"} · ${p.memoryMiB != null ? `${p.memoryMiB} MiB` : "—"}`
@@ -503,22 +504,7 @@ function _appendWorkloadsHotspotsCard(slot) {
   }).catch(() => {});
 }
 
-function _paintWorkloadsInventoryTables(inv, filters, slots) {
-  const { deps, stss, dss, pods } = inv;
-  const { ns, q, sortBy } = filters;
-  const { depSlot, stsSlot, podSlot } = slots;
-  const matchW = (w) => (!ns || w.namespace === ns) && (!q || `${w.namespace}/${w.name} ${(w.images || []).join(" ")}`.toLowerCase().includes(q));
-  const fDeps = deps.filter(matchW);
-  const fSts = stss.filter(matchW);
-  const fDs = dss.filter(matchW);
-  const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
-  if (sortBy === "ram") fPods.sort((a, b) => (b.memoryMiB ?? -1) - (a.memoryMiB ?? -1));
-  else if (sortBy === "cpu") fPods.sort((a, b) => (b.cpuMillicores ?? -1) - (a.cpuMillicores ?? -1));
-  else if (sortBy === "restarts") fPods.sort((a, b) => (b.restarts || 0) - (a.restarts || 0));
-
-  depSlot.textContent = "";
-  depSlot.appendChild(buildTable(["Namespace", "Deployment", "Replicas", "Image", "Live Actions"], fDeps.map(_buildLiveDeploymentRow)));
-
+function _paintStsAndDsTable(stsSlot, fSts, fDs) {
   stsSlot.textContent = "";
   const combined = [
     ...fSts.map((s) => ({ kind: "StatefulSet", ns: s.namespace, name: s.name, ready: s.readyReplicas, total: s.replicas, img: (s.images && s.images[0]) || "" })),
@@ -530,7 +516,21 @@ function _paintWorkloadsInventoryTables(inv, filters, slots) {
     cellMono(w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—"),
     btnSm("Inspect", () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name)),
   ])) : cardSub("No matching StatefulSets or DaemonSets."));
+}
 
+function _paintWorkloadsInventoryTables(inv, filters, slots) {
+  const { deps, stss, dss, pods } = inv;
+  const { ns, q, sortBy } = filters;
+  const { depSlot, stsSlot, podSlot } = slots;
+  const matchW = (w) => (!ns || w.namespace === ns) && (!q || `${w.namespace}/${w.name} ${(w.images || []).join(" ")}`.toLowerCase().includes(q));
+  const fPods = pods.filter((p) => (!ns || p.namespace === ns) && (!q || `${p.namespace}/${p.name} ${p.phase}`.toLowerCase().includes(q)));
+  if (sortBy === "ram") fPods.sort((a, b) => (b.memoryMiB ?? -1) - (a.memoryMiB ?? -1));
+  else if (sortBy === "cpu") fPods.sort((a, b) => (b.cpuMillicores ?? -1) - (a.cpuMillicores ?? -1));
+  else if (sortBy === "restarts") fPods.sort((a, b) => (b.restarts || 0) - (a.restarts || 0));
+
+  depSlot.textContent = "";
+  depSlot.appendChild(buildTable(["Namespace", "Deployment", "Replicas", "Image", "Live Actions"], deps.filter(matchW).map(_buildLiveDeploymentRow)));
+  _paintStsAndDsTable(stsSlot, stss.filter(matchW), dss.filter(matchW));
   podSlot.textContent = "";
   podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Live CPU / RAM", "Logs / Exec"], fPods.map(_buildLivePodRow)));
 }
@@ -822,35 +822,35 @@ function _openRoutingSlowEndpointsModal() {
   );
 }
 
+function _renderRoutingEdgeAuditBody(rSlot, res) {
+  if (!res || !res.available) {
+    rSlot.appendChild(callout("Edge routing audit unavailable.", "warn"));
+    return;
+  }
+  const [sm, routes] = [res.summary || {}, res.routes || []];
+  rSlot.appendChild(kpiRow(
+    kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
+    kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
+    kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
+  ));
+  rSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
+    btnSm("Export CSV", () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")]))),
+  ));
+  rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
+    cellMonoMd(`${r.host}${r.path}`, true), cellMonoMd(`${r.namespace}/${r.service}`),
+    cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
+    cellPill(r.readyEndpoints, r.readyEndpoints > 0 ? "ok" : "err", true),
+    cellPill(r.status, r.status === "healthy" ? "ok" : (r.status === "warning" ? "warn" : "err")),
+    btnSm("Trace", () => openLiveRouteTraceModal(r.namespace, r.host, r.service)),
+  ])));
+}
+
 function _openRoutingEdgeAuditModal() {
   openAsyncAuditModal(
     "Live Edge Routing & Ingress Posture Audit",
     "Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…",
     "/v1/live/routing/audit",
-    (rSlot, res) => {
-      if (!res || !res.available) {
-        rSlot.appendChild(callout("Edge routing audit unavailable.", "warn"));
-        return;
-      }
-      const sm = res.summary || {};
-      const routes = res.routes || [];
-      rSlot.appendChild(kpiRow(
-        kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
-        kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
-        kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
-      ));
-      rSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-        btnSm("Export CSV", () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")]))),
-      ));
-      rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
-        cellMonoMd(`${r.host}${r.path}`, true),
-        cellMonoMd(`${r.namespace}/${r.service}`),
-        cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
-        cellPill(r.readyEndpoints, r.readyEndpoints > 0 ? "ok" : "err", true),
-        cellPill(r.status, r.status === "healthy" ? "ok" : (r.status === "warning" ? "warn" : "err")),
-        btnSm("Trace", () => openLiveRouteTraceModal(r.namespace, r.host, r.service)),
-      ])));
-    },
+    _renderRoutingEdgeAuditBody,
   );
 }
 

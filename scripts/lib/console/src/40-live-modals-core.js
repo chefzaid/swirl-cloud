@@ -1,28 +1,15 @@
 /* ---------- Live Cluster Operations Studio (Real K3s / Argo CD / Longhorn Mutations) ---------- */
 function _createPodLogsControls(pod, handlers) {
-  const contSel = selStyled("max-width:200px",
-    ...(pod.containers && pod.containers.length ? pod.containers : [""]).map((c) => optEl(c, c || "(default)")),
-  );
-  const tailSel = selStyled("max-width:130px",
-    ...[100, 200, 500, 1000].map((n) => {
-      const o = optEl(String(n), `Last ${n} lines`);
-      if (n === 200) o.selected = true;
-      return o;
-    }),
-  );
-  const filterIn = searchInput("Filter log lines…", "max-width:200px");
-  const prevCb = checkInput(false);
-  const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" });
+  const contSel = selStyled("max-width:200px", ...(pod.containers && pod.containers.length ? pod.containers : [""]).map((c) => optEl(c, c || "(default)")));
+  const tailSel = selStyled("max-width:130px", ...[100, 200, 500, 1000].map((n) => el("option", { value: String(n), text: `Last ${n} lines`, selected: n === 200 ? "selected" : null })));
+  const [filterIn, prevCb, autoBtn] = [searchInput("Filter log lines…", "max-width:200px"), checkInput(false), el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" })];
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
-    contSel,
-    tailSel,
-    filterIn,
+    contSel, tailSel, filterIn,
     el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous (--previous)"),
     btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }),
     btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
     btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }),
-    autoBtn,
-    btnSm("Refresh", () => handlers.onRefresh()),
+    autoBtn, btnSm("Refresh", () => handlers.onRefresh()),
   );
   contSel.addEventListener("change", () => handlers.onRefresh());
   tailSel.addEventListener("change", () => handlers.onRefresh());
@@ -312,13 +299,12 @@ function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
   )), usersTableSlot));
 }
 
-function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
+function _renderIamActiveSessionsCard(slot, onReload) {
   const sessCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(sessCard);
   apiGet("/v1/live/iam/sessions/summary").then((ss) => {
     if (!ss || !ss.available) return;
-    const sm = ss.summary || {};
-    const list = ss.sessions || [];
+    const [sm, list] = [ss.summary || {}, ss.sessions || []];
     sessCard.style.display = "";
     sessCard.appendChild(cardHeader(`Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)`, `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.`, btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])))));
     sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
@@ -330,7 +316,10 @@ function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
       }, "btn btn-sm btn-danger"),
     ])) : cardSub("No active Keycloak SSO sessions open right now."));
   }).catch(() => {});
+}
 
+function _renderIamSessionsGroupsOidc(slot, cachedGroups, oidcRes, onReload) {
+  _renderIamActiveSessionsCard(slot, onReload);
   slot.appendChild(cardMb(cardHeader(`Realm Groups & Service Access (${cachedGroups.length})`, null, cellPill("LIVE KEYCLOAK", "ok")), cachedGroups.length ? buildTable(["Group", "Path", "Members"], cachedGroups.map((g) => [cellStrong(g.name), cellMono(g.path), String(g.memberCount)])) : cardSub("No groups found in realm.")));
   if (oidcRes && oidcRes.available) {
     const jwks = oidcRes.keys || [];
@@ -378,20 +367,8 @@ function _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam
 
 async function renderLiveIam(container) {
   const isLiveKc = Boolean(state.me && state.me.live_keycloak);
-  const searchIn = searchInput("Search username, email, or name…", "max-width:260px");
-  const slot = divText(t("loading"));
+  const [searchIn, slot] = [searchInput("Search username, email, or name…", "max-width:260px"), divText(t("loading"))];
   let cachedGroups = [];
-
-  container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
-    isLiveKc ? btnSm("+ Invite User", () => _openIamInviteModal(cachedGroups, loadIam), "btn btn-sm btn-primary") : null,
-    btnSm(t("refresh"), loadIam),
-  ].filter(Boolean)));
-  if (!isLiveKc) {
-    container.appendChild(cardBox(callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management.")));
-    return;
-  }
-  container.appendChild(slot);
-
   async function loadIam() {
     slot.textContent = t("loading");
     try {
@@ -405,6 +382,15 @@ async function renderLiveIam(container) {
       _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
+  container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
+    isLiveKc ? btnSm("+ Invite User", () => _openIamInviteModal(cachedGroups, loadIam), "btn btn-sm btn-primary") : null,
+    btnSm(t("refresh"), loadIam),
+  ].filter(Boolean)));
+  if (!isLiveKc) {
+    container.appendChild(cardBox(callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management.")));
+    return;
+  }
+  container.appendChild(slot);
   loadIam();
 }
 
@@ -470,6 +456,15 @@ function _openDeploymentRevisionHistoryModal(namespace, deployment) {
   );
 }
 
+function _buildRolloutWatchPodRow(namespace, p, stopPoll) {
+  const pRef = { namespace, name: p.name, containers: [] };
+  return [
+    cellMono(p.name), cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"), cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
+    String(p.restarts || 0),
+    pageActions(btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }), btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); })),
+  ];
+}
+
 function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
   bodySlot.textContent = "";
   const stCls = r.state === "complete" ? "pill-ok" : (r.state === "degraded" ? "pill-err" : (r.state === "scaled-to-zero" ? "pill-muted" : "pill-info"));
@@ -491,14 +486,7 @@ function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
     ]))));
   }
   if ((r.pods || []).length) {
-    bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => {
-      const pRef = { namespace, name: p.name, containers: [] };
-      return [
-        cellMono(p.name), cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"), cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
-        String(p.restarts || 0),
-        pageActions(btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }), btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); })),
-      ];
-    })));
+    bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => _buildRolloutWatchPodRow(namespace, p, stopPoll))));
   }
 }
 
@@ -736,36 +724,34 @@ function openTerminationReasonsModal() {
   ], "Clean fleet! Zero container crash terminations or Waiting errors detected.", "ok", 50);
 }
 
+function _renderRoutingOrphansBody(slot, res) {
+  const [sm, broken, empty] = [res.summary || {}, res.brokenIngresses || [], res.emptyServices || []];
+  slot.appendChild(kpiRow(kpiCard("Routing Integrity", `${sm.routingIntegrityPct ?? 100}%`, `${sm.totalIngressBackends || 0} Ingress backend(s)`),
+    kpiCard("Broken Ingress Routes", String(sm.brokenIngressBackends || 0), sm.brokenIngressBackends ? "503 risk" : "All routes backed"),
+    kpiCard("Zero-Endpoint Services", String(sm.emptyServices || 0), `${sm.totalServices || 0} Services checked`),
+  ));
+  if (broken.length) {
+    slot.appendChild(cardSub(`Broken Ingress Backends (${broken.length})`, "font-weight:600;margin-bottom:6px"));
+    slot.appendChild(buildTable(["Namespace / Ingress", "Host / Path", "Service", "Issue"], broken.map((b) => [
+      cellMonoSm(`${b.namespace}/${b.ingress}`, true), cellMonoSm(`${b.host}${b.path}`), cellMono(b.service), cellPill(b.issue, "err"),
+    ])));
+  } else {
+    slot.appendChild(callout(`100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.`, "ok", "margin-bottom:10px"));
+  }
+  if (empty.length) {
+    slot.appendChild(cardSub(`Zero-Endpoint Services (${empty.length})`, "font-weight:600;margin:10px 0 6px"));
+    slot.appendChild(buildTable(["Namespace", "Service", "Type", "Issue"], empty.slice(0, 30).map((s) => [cellMono(s.namespace), cellMono(s.service, true), s.type, s.issue])));
+  }
+}
+
 function openRoutingOrphansModal() {
-  openLiveAuditModal("Live Ingress & Service Orphan / Dead-Route Detector", "Cross-checking all Ingress backends against live Services and Endpoints…", "/v1/live/routing/orphans", "routing-orphans", (slot, res) => {
-    const sm = res.summary || {};
-    const broken = res.brokenIngresses || [];
-    const empty = res.emptyServices || [];
-    slot.appendChild(kpiRow(kpiCard("Routing Integrity", `${sm.routingIntegrityPct ?? 100}%`, `${sm.totalIngressBackends || 0} Ingress backend(s)`),
-      kpiCard("Broken Ingress Routes", String(sm.brokenIngressBackends || 0), sm.brokenIngressBackends ? "503 risk" : "All routes backed"),
-      kpiCard("Zero-Endpoint Services", String(sm.emptyServices || 0), `${sm.totalServices || 0} Services checked`),
-    ));
-    if (broken.length) {
-      slot.appendChild(cardSub(`Broken Ingress Backends (${broken.length})`, "font-weight:600;margin-bottom:6px"));
-      slot.appendChild(buildTable(["Namespace / Ingress", "Host / Path", "Service", "Issue"], broken.map((b) => [
-        cellMonoSm(`${b.namespace}/${b.ingress}`, true),
-        cellMonoSm(`${b.host}${b.path}`),
-        cellMono(b.service),
-        cellPill(b.issue, "err"),
-      ])));
-    } else {
-      slot.appendChild(callout(`100% Ingress Routing Integrity — all ${sm.totalIngressBackends || 0} Ingress backends point to live Services with Ready endpoints.`, "ok", "margin-bottom:10px"));
-    }
-    if (empty.length) {
-      slot.appendChild(cardSub(`Zero-Endpoint Services (${empty.length})`, "font-weight:600;margin:10px 0 6px"));
-      slot.appendChild(buildTable(["Namespace", "Service", "Type", "Issue"], empty.slice(0, 30).map((s) => [
-        cellMono(s.namespace),
-        cellMono(s.service, true),
-        s.type,
-        s.issue,
-      ])));
-    }
-  });
+  openLiveAuditModal(
+    "Live Ingress & Service Orphan / Dead-Route Detector",
+    "Cross-checking all Ingress backends against live Services and Endpoints…",
+    "/v1/live/routing/orphans",
+    "routing-orphans",
+    _renderRoutingOrphansBody,
+  );
 }
 
 function openHostKernelModal() {

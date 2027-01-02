@@ -1467,6 +1467,21 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
   }
 }
 
+function _buildTriageFindingRow(f) {
+  let actionBtn = subSpan("—");
+  if (f.actionKind === "pod" && f.namespace && f.name) {
+    actionBtn = btnSm("Logs", () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }));
+  } else if (f.actionKind === "argocd" && f.name) {
+    actionBtn = btnSm("Tree", () => openLiveArgocdDetailsModal(f.name));
+  } else if (f.actionKind === "rightsizing") {
+    actionBtn = btnSm("Right-Sizing", () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); });
+  } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
+    actionBtn = btnSm("Open Tab", () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); });
+  }
+  const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
+  return [cellPill(f.severity, sevCls), cellPill(f.category, "muted"), cellMonoMd(f.target, true), divBox(cellStrong(f.title), cardSub(f.detail)), actionBtn];
+}
+
 function _renderTriageFindingsSection(holder, tr) {
   const rows = tr.findings || [];
   if (!rows.length) {
@@ -1477,26 +1492,7 @@ function _renderTriageFindingsSection(holder, tr) {
     btnSm("Export Triage CSV", () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail]))),
     btnSm("Export JSON", () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json")),
   ));
-  holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
-    let actionBtn = subSpan("—");
-    if (f.actionKind === "pod" && f.namespace && f.name) {
-      actionBtn = btnSm("Logs", () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }));
-    } else if (f.actionKind === "argocd" && f.name) {
-      actionBtn = btnSm("Tree", () => openLiveArgocdDetailsModal(f.name));
-    } else if (f.actionKind === "rightsizing") {
-      actionBtn = btnSm("Right-Sizing", () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); });
-    } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
-      actionBtn = btnSm("Open Tab", () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); });
-    }
-    const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
-    return [
-      cellPill(f.severity, sevCls),
-      cellPill(f.category, "muted"),
-      cellMonoMd(f.target, true),
-      divBox(cellStrong(f.title), cardSub(f.detail)),
-      actionBtn,
-    ];
-  })));
+  holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map(_buildTriageFindingRow)));
 }
 
 function _renderTriagePlaybooksSection(holder, rb) {

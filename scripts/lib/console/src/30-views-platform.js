@@ -1669,6 +1669,18 @@ async function renderSecurityTrust(container) {
 }
 
 /* ---------- Dev Workspaces, Gateway Edge Rules & Scheduled CronJobs Studio ---------- */
+async function _runDevWorkspaceCompile(errSlot, outSlot, payload) {
+  errSlot.textContent = "";
+  outSlot.textContent = "";
+  try {
+    const r = await apiRequest("POST", `${scopeBase()}/workspaces/compile`, payload);
+    outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests"))),
+      codeBox(r.yaml),
+    ));
+    toast(r.applied ? `Cloud Dev Workspace applied live (${r.applied_count} objects)` : "Cloud Dev Workspace manifests compiled", "ok");
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderDevTabWorkspaces(container, errSlot, outSlot) {
   const devIn = textInput("", ((state.me && state.me.actor) || "dev").split("@")[0].replace(/[^a-z0-9-]/gi, "-").toLowerCase());
   const repoIn = textInput("", "https://git.example.eu/acme/storefront.git");
@@ -1677,20 +1689,10 @@ function _renderDevTabWorkspaces(container, errSlot, outSlot) {
     optEl("large", "large (8 vCPU / 16 GiB / 100 GiB)"),
   );
   const idleIn = numInput("30", { min: "5", max: "480" });
-  const runWorkspace = async (applyLive) => {
-    errSlot.textContent = "";
-    outSlot.textContent = "";
-    try {
-      const r = await apiRequest("POST", `${scopeBase()}/workspaces/compile`, {
-        developer: devIn.value.trim(), repo_url: repoIn.value.trim(),
-        size: sizeSel.value, idle_timeout_minutes: Number(idleIn.value) || 30, apply: Boolean(applyLive),
-      });
-      outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests"))),
-        codeBox(r.yaml),
-      ));
-      toast(r.applied ? `Cloud Dev Workspace applied live (${r.applied_count} objects)` : "Cloud Dev Workspace manifests compiled", "ok");
-    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-  };
+  const runWorkspace = (applyLive) => _runDevWorkspaceCompile(errSlot, outSlot, {
+    developer: devIn.value.trim(), repo_url: repoIn.value.trim(),
+    size: sizeSel.value, idle_timeout_minutes: Number(idleIn.value) || 30, apply: Boolean(applyLive),
+  });
   container.appendChild(cardBox(
     cardHeader("PSS-Restricted Cloud Dev Workspace Compiler", null, cellPill("Keycloak OIDC · Idle Auto-Stop", "ok")),
     errSlot,
