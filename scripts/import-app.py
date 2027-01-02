@@ -145,13 +145,15 @@ def _parse_procfile_web(root: Path) -> str | None:
     return None
 
 
+def _pin_imported_image(raw_image):
+    if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
+        return raw_image.split(":")[0] + ":1.0.0"
+    return raw_image
+
+
 def parse_heroku(src_dir):
     root = Path(src_dir)
-    manifest = {}
-    for fname in ("app.json", "scalingo.json"):
-        if (root / fname).exists():
-            manifest = json.loads((root / fname).read_text(encoding="utf-8"))
-            break
+    manifest = next((json.loads((root / f).read_text(encoding="utf-8")) for f in ("app.json", "scalingo.json") if (root / f).exists()), {})
     name = _slugify(manifest.get("name") or root.name)
     proc_web = _parse_procfile_web(root)
     mapped_data, unmapped = [], []
@@ -242,10 +244,10 @@ def parse_render(src_dir):
     root = Path(src_dir)
     data = _load_yaml_or_json(root / "render.yaml") or {}
     services = data.get("services") or []
-    web = next((s for s in services if s.get("type") == "web"), services[0] if services else {})
+    web = next((s for s in services if s.get("type") == "web"), (services[:1] or [{}])[0])
     name = _slugify(web.get("name") or root.name)
     raw_env = _parse_kv_env_block(web.get("envVars"))
-    mapped_data = ["postgres"] if data.get("databases") else []
+    mapped_data = ["postgres"] * bool(data.get("databases"))
     unmapped = []
     for svc in services:
         stype = str(svc.get("type") or "")
@@ -288,7 +290,7 @@ def _extract_compose_env_and_port(app_svc: dict) -> tuple[dict, list[str], int]:
 
 def parse_compose(src_dir):
     root = Path(src_dir)
-    cfile = root / "docker-compose.yml" if (root / "docker-compose.yml").exists() else root / "compose.yaml"
+    cfile = (root / "compose.yaml", root / "docker-compose.yml")[(root / "docker-compose.yml").exists()]
     data = _load_yaml_or_json(cfile) or {}
     services = data.get("services") or {}
     mapped_data, unmapped = [], []
@@ -307,9 +309,7 @@ def parse_compose(src_dir):
     if app_svc is None:
         raise ImportErrorBase("Compose file has no application service")
     safe_env, secret_keys, port = _extract_compose_env_and_port(app_svc)
-    raw_image = str(app_svc.get("image") or f"registry.internal/imported/{app_name}:1.0.0")
-    if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
-        raw_image = raw_image.split(":")[0] + ":1.0.0"
+    raw_image = _pin_imported_image(str(app_svc.get("image") or f"registry.internal/imported/{app_name}:1.0.0"))
     return {
         "source": "compose",
         "name": app_name,
@@ -388,16 +388,11 @@ def _extract_k8s_deployment_container_info(app_dep, root_name):
     app_name = _slugify((app_dep.get("metadata") or {}).get("name") or root_name)
     containers = (((app_dep.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [{}]
     c0 = containers[0]
-    raw_image = str(c0.get("image") or f"registry.internal/imported/{app_name}:1.0.0")
-    if raw_image.endswith(":latest") or (":" not in raw_image.split("/")[-1] and "@" not in raw_image):
-        raw_image = raw_image.split(":")[0] + ":1.0.0"
-
-    port = 8080
-    for p in c0.get("ports") or []:
-        cp = int((p or {}).get("containerPort") or 0)
-        if 1024 <= cp <= 65535:
-            port = cp
-            break
+    raw_image = _pin_imported_image(str(c0.get("image") or f"registry.internal/imported/{app_name}:1.0.0"))
+    port = next(
+        (int((p or {}).get("containerPort") or 0) for p in (c0.get("ports") or []) if 1024 <= int((p or {}).get("containerPort") or 0) <= 65535),
+        8080,
+    )
 
     probe = c0.get("readinessProbe") or c0.get("livenessProbe") or {}
     health_path = str(((probe.get("httpGet") or {}).get("path")) or "/healthz")

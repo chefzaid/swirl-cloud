@@ -148,6 +148,18 @@ INFERRED_ENV_KINDS = {
 }
 
 
+def _parse_topology_entries(p, raw):
+    try:
+        data = json.loads(raw) if (p.suffix.lower() == ".json" or yaml is None) else yaml.safe_load(raw)
+    except Exception as exc:
+        raise AppContractError(f"Malformed environments topology {p}: {exc}") from None
+    if isinstance(data, dict) and "environments" in data:
+        return data["environments"]
+    if isinstance(data, list):
+        return data
+    raise AppContractError("Environments topology file must be a list or {environments: [...]} mapping")
+
+
 def load_environments_topology(path):
     """Load and validate an installation environment topology file (JSON or YAML)."""
     p = Path(path)
@@ -157,19 +169,7 @@ def load_environments_topology(path):
         raw = p.read_text(encoding="utf-8")
     except OSError as exc:
         raise AppContractError(f"Failed to read environments topology {p}: {exc}") from None
-    try:
-        if p.suffix.lower() == ".json" or yaml is None:
-            data = json.loads(raw)
-        else:
-            data = yaml.safe_load(raw)
-    except Exception as exc:
-        raise AppContractError(f"Malformed environments topology {p}: {exc}") from None
-    if isinstance(data, dict) and "environments" in data:
-        entries = data["environments"]
-    elif isinstance(data, list):
-        entries = data
-    else:
-        raise AppContractError("Environments topology file must be a list or {environments: [...]} mapping")
+    entries = _parse_topology_entries(p, raw)
     try:
         return _custom_envs.validate_environment_topology(entries)
     except _custom_envs.CustomEnvironmentError as exc:
@@ -201,9 +201,9 @@ def _validate_contract_environments(contract, topology):
     environments = list(contract.get("environments") or ([e["name"] for e in topology] if topology else ["int", "uat", "prod"]))
     if not environments:
         raise AppContractError("Contract must declare at least one environment")
-    for env in environments:
-        if not DNS_LABEL_RE.fullmatch(str(env)):
-            raise AppContractError(f"Invalid environment name {env!r}")
+    bad_env = next((env for env in environments if not DNS_LABEL_RE.fullmatch(str(env))), None)
+    if bad_env is not None:
+        raise AppContractError(f"Invalid environment name {bad_env!r}")
 
     raw_kinds = contract.get("environmentKinds")
     if raw_kinds is not None and not isinstance(raw_kinds, dict):
@@ -289,7 +289,7 @@ def _validate_contract_custom_domains(raw_custom, environments, env_meta):
         return custom_domains
     if isinstance(raw_custom, list):
         prod_targets = [e for e in environments if env_meta[e]["kind"] == "production"]
-        raw_map = {prod_targets[0] if prod_targets else environments[-1]: raw_custom}
+        raw_map = {(prod_targets or [environments[-1]])[0]: raw_custom}
     elif isinstance(raw_custom, dict):
         raw_map = raw_custom
     else:
@@ -358,7 +358,8 @@ def _validate_contract_core_fields(contract, *, allow_mutable_tag=False):
         raise AppContractError("Contract must specify a valid container image reference")
     if not allow_mutable_tag and (image.lower().endswith(":latest") or (":" not in image.split("/")[-1] and "@" not in image)):
         raise AppContractError(f"Mutable or untagged image {image!r} is refused; pin a tag or @sha256 digest")
-    port = _strict_int(contract.get("port") if contract.get("port") is not None else 0, "port")
+    raw_port = contract.get("port")
+    port = _strict_int((0, raw_port)[raw_port is not None], "port")
     if port < 1024 or port > 65535:
         raise AppContractError(f"Container port {port} must be unprivileged (1024..65535) for PSS restricted")
     health_path = str(contract.get("healthPath") or "/healthz").strip()

@@ -481,11 +481,14 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
         pg_spec["postgresql"]["synchronous"] = {"method": "any", "number": 1, "dataDurability": "required"}
     _apply_pg_recovery_and_backup(pg_spec, name, ns, size_entry, spec)
 
-    pg_annotations = {}
-    if extensions:
-        pg_annotations["swirl-cloud.io/pg-extensions"] = ",".join(sorted(extensions))
-    if spec.get("pgVersion"):
-        pg_annotations["swirl-cloud.io/pg-version"] = str(spec["pgVersion"])
+    pg_annotations = {
+        k: v
+        for k, v in (
+            ("swirl-cloud.io/pg-extensions", ",".join(sorted(extensions))),
+            ("swirl-cloud.io/pg-version", str(spec.get("pgVersion") or "")),
+        )
+        if v
+    }
     docs = [{
         "apiVersion": "postgresql.cnpg.io/v1",
         "kind": "Cluster",
@@ -496,7 +499,7 @@ def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
     if spec.get("pooler", size_entry["ha"]):
         docs.append(_pg_pooler_doc(
             name, ns, labels, pooler_name=f"{name}-pooler",
-            instances=2 if size_entry["ha"] else 1, pooler_type="rw", max_connections=size_entry["maxConnections"],
+            instances=(1, 2)[bool(size_entry["ha"])], pooler_type="rw", max_connections=size_entry["maxConnections"],
         ))
     if read_replicas > 0:
         docs.append(_pg_pooler_doc(
@@ -1099,11 +1102,11 @@ def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels)
         spec.get("ports") or [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 443}]
     )
     target_selector = dict(spec.get("targetSelector") or {"swirl-cloud.io/project": resource["project_id"]})
-    mode = str(spec.get("mode") or ("l7" if spec.get("hostname") or size_entry.get("family") == "l7" else "l4")).strip().lower()
+    mode = str(spec.get("mode") or ("l4", "l7")[bool(spec.get("hostname") or size_entry.get("family") == "l7")]).strip().lower()
     if mode not in ("l4", "l7"):
         raise ValueError(f"Unsupported loadbalancer mode {mode!r}; expected l4 or l7")
     svc_spec = {
-        "type": "LoadBalancer" if (visibility == "public" and mode == "l4") else "ClusterIP",
+        "type": ("ClusterIP", "LoadBalancer")[visibility == "public" and mode == "l4"],
         "selector": target_selector,
         "ports": svc_ports,
     }
@@ -1434,18 +1437,18 @@ def _collection_path(api_version, plural, namespace=None):
 def _build_tenant_quota_manifest(ns, labels, quota):
     limits = quota.get("limits", quota) if isinstance(quota, dict) else {}
     hard = {}
-    if limits.get("vcpu") is not None:
-        hard["requests.cpu"] = str(int(limits["vcpu"]))
-        hard["limits.cpu"] = str(int(limits["vcpu"]))
-    if limits.get("memory_mib") is not None:
-        hard["requests.memory"] = f"{int(limits['memory_mib'])}Mi"
-        hard["limits.memory"] = f"{int(limits['memory_mib'])}Mi"
-    if limits.get("volume_gib") is not None:
-        hard["requests.storage"] = f"{int(limits['volume_gib'])}Gi"
-    if limits.get("resources") is not None:
-        hard["persistentvolumeclaims"] = str(int(limits["resources"]))
-    if limits.get("loadbalancers") is not None:
-        hard["services.loadbalancers"] = str(int(limits["loadbalancers"]))
+    for src_key, entries in (
+        ("vcpu", (("requests.cpu", "{}"), ("limits.cpu", "{}"))),
+        ("memory_mib", (("requests.memory", "{}Mi"), ("limits.memory", "{}Mi"))),
+        ("volume_gib", (("requests.storage", "{}Gi"),)),
+        ("resources", (("persistentvolumeclaims", "{}"),)),
+        ("loadbalancers", (("services.loadbalancers", "{}"),)),
+    ):
+        val = limits.get(src_key)
+        if val is not None:
+            iv = int(val)
+            for k, fmt in entries:
+                hard[k] = fmt.format(iv)
     if not hard:
         return None
     return {
@@ -1722,6 +1725,14 @@ class KubectlCozystackDriver:
         labels = ((obj or {}).get("metadata") or {}).get("labels") or {}
         return labels.get("swirl-cloud.io/resource-id") == resource["id"]
 
+    def _request_or_none(self, path):
+        try:
+            return self.client._request("GET", path)
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status_code", None) == 404:
+                return None
+            raise
+
     def inspect_resource(self, resource):
         """Fetch live primary K8s object (and VMI secondary for VMs) for status/endpoint sync."""
         api_version, kind = PRIMARY_OBJECT[resource["kind"]]
@@ -1730,22 +1741,14 @@ class KubectlCozystackDriver:
         plural, namespaced = RESOURCE_TYPES[(api_version, kind)]
         ns = tenant_namespace(resource["org_id"], resource["project_id"]) if namespaced else None
         name = _k8s_name(resource["id"])
-        path = f"{_collection_path(api_version, plural, ns)}/{name}"
-        try:
-            primary = self.client._request("GET", path)
-        except Exception as exc:  # noqa: BLE001
-            if getattr(exc, "status_code", None) == 404:
-                return None
-            raise
-        if resource["kind"] != "vm":
-            return {"primary": primary, "secondary": None}
-        secondary = None
-        vmi_path = f"{_collection_path('kubevirt.io/v1', 'virtualmachineinstances', ns)}/{name}"
-        try:
-            secondary = self.client._request("GET", vmi_path)
-        except Exception as exc:  # noqa: BLE001
-            if getattr(exc, "status_code", None) != 404:
-                raise
+        primary = self._request_or_none(f"{_collection_path(api_version, plural, ns)}/{name}")
+        if primary is None:
+            return None
+        secondary = (
+            self._request_or_none(f"{_collection_path('kubevirt.io/v1', 'virtualmachineinstances', ns)}/{name}")
+            if resource["kind"] == "vm"
+            else None
+        )
         return {"primary": primary, "secondary": secondary}
 
     def list_cluster_nodes(self):

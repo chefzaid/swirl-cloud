@@ -161,9 +161,9 @@ def check_pods(report):
         detail = f"{name}: {phase}{' (' + ', '.join(sorted(reasons)) + ')' if reasons else ''}"
         if pod["metadata"].get("ownerReferences", [{}])[0].get("kind") == "Job" and phase == "Failed":
             continue  # Job retries and history are judged by the Job/CronJob, not each pod.
-        (starting if age_seconds(pod["metadata"]["creationTimestamp"]) < YOUNG_POD_SECONDS else failing).append(detail)
+        (failing, starting)[age_seconds(pod["metadata"]["creationTimestamp"]) < YOUNG_POD_SECONDS].append(detail)
     status = severity(failing, starting)
-    summary = "all running pods ready" if status == PASS else f"{len(failing)} not ready, {len(starting)} starting"
+    summary = (f"{len(failing)} not ready, {len(starting)} starting", "all running pods ready")[status == PASS]
     report.add(status, "Workloads", summary, failing + starting)
 
 
@@ -208,10 +208,10 @@ def check_vault(report):
         except ValueError:
             sealed.append(f"{pod}: status unavailable")
     if not pods:
-        installed = kubectl("get", "statefulset", "-n", "infra", "-l", "app.kubernetes.io/name=vault", "-o", "json")["items"]
-        report.add(FAIL if installed else WARN, "Vault", "no running Vault pod" if installed else "not installed")
+        installed = bool(kubectl("get", "statefulset", "-n", "infra", "-l", "app.kubernetes.io/name=vault", "-o", "json")["items"])
+        report.add((WARN, FAIL)[installed], "Vault", ("not installed", "no running Vault pod")[installed])
         return
-    report.add(FAIL if sealed else PASS, "Vault", f"{len(pods) - len(sealed)}/{len(pods)} unsealed", sealed)
+    report.add((PASS, FAIL)[bool(sealed)], "Vault", f"{len(pods) - len(sealed)}/{len(pods)} unsealed", sealed)
 
 
 def check_cloud_control_plane(report):
@@ -247,13 +247,9 @@ def check_cloud_control_plane(report):
     if result.returncode != 0 or not data.get("ok"):
         report.add(FAIL, "Cloud Control Plane", f"{ready}/{desired} Ready, health probe failed")
         return
-    if ready < desired:
-        report.add(WARN, "Cloud Control Plane", f"{ready}/{desired} Ready, API healthy, drift in sync" if data.get("in_sync") is not False else f"{ready}/{desired} Ready, API healthy, drift detected")
-        return
-    if data.get("in_sync") is False:
-        report.add(WARN, "Cloud Control Plane", f"{ready}/{desired} Ready, API healthy, drift detected")
-        return
-    report.add(PASS, "Cloud Control Plane", f"{ready}/{desired} Ready, API healthy, drift in sync")
+    drift_msg = ("drift in sync", "drift detected")[data.get("in_sync") is False]
+    status = (PASS, WARN)[ready < desired or data.get("in_sync") is False]
+    report.add(status, "Cloud Control Plane", f"{ready}/{desired} Ready, API healthy, {drift_msg}")
 
 
 def check_longhorn(report):
