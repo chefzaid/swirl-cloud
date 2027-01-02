@@ -132,10 +132,8 @@ class PlatformMixin:
                 dim_tot += 1
                 pct = round((u_v / h_v) * 100.0, 1)
                 status = "critical" if pct >= 90.0 else ("warning" if pct >= 75.0 else "ok")
-                if status == "critical":
-                    crit_cnt += 1
-                elif status == "warning":
-                    warn_cnt += 1
+                crit_cnt += int(status == "critical")
+                warn_cnt += int(status == "warning")
                 hot_dims.append({
                     "namespace": ns,
                     "quota": q.get("name"),
@@ -428,6 +426,15 @@ class PlatformMixin:
         }
 
     @staticmethod
+    def _append_ingress_urls(ing_entry: dict[str, Any], app_urls: list[str]) -> None:
+        for route in ing_entry.get("routes") or []:
+            h = str(route.get("host") or "").strip()
+            if h:
+                u = f"https://{h}"
+                if u not in app_urls:
+                    app_urls.append(u)
+
+    @staticmethod
     def _build_app_360_entry(
         app: dict[str, Any],
         dep_map: dict[tuple[str, str], dict[str, Any]],
@@ -452,12 +459,7 @@ class PlatformMixin:
                 app_deps.append(dep_map[(rns, rname)])
                 dep_prefixes.add((rns, rname))
             elif rk == "Ingress" and (rns, rname) in ing_map:
-                for route in ing_map[(rns, rname)].get("routes") or []:
-                    h = str(route.get("host") or "").strip()
-                    if h:
-                        u = f"https://{h}"
-                        if u not in app_urls:
-                            app_urls.append(u)
+                PlatformMixin._append_ingress_urls(ing_map[(rns, rname)], app_urls)
             elif rk == "ExternalSecret" and (rns, rname) in es_map:
                 app_es.append(es_map[(rns, rname)])
         app_pods = [
@@ -1200,27 +1202,11 @@ class PlatformMixin:
             "driftedResources": drifted[:200],
         })
 
-    def _evaluate_container_resource_limits(
-        self, ns: str, pname: str, c: dict[str, Any]
-    ) -> tuple[dict[str, Any] | None, int, int, int, int]:
-        res = c.get("resources") or {}
-        reqs = res.get("requests") or {}
-        lims = res.get("limits") or {}
-        c_req = self._parse_cpu_cores(reqs.get("cpu"))
-        c_lim = self._parse_cpu_cores(lims.get("cpu"))
-        m_req = self._parse_mem_gib(reqs.get("memory"))
-        m_lim = self._parse_mem_gib(lims.get("memory"))
-        gaps = []
-        sev = "ok"
-        miss_cpu = miss_mem = miss_mlim = burst = 0
-        if c_req <= 0:
-            miss_cpu = 1
-            gaps.append("no-cpu-request")
-            sev = "warning"
-        if m_req <= 0:
-            miss_mem = 1
-            gaps.append("no-mem-request")
-            sev = "warning"
+    @staticmethod
+    def _check_container_burst_gaps(
+        c_req: float, c_lim: float, m_req: float, m_lim: float, gaps: list[str], sev: str
+    ) -> tuple[int, int, str]:
+        miss_mlim = burst = 0
         if m_lim <= 0:
             miss_mlim = 1
             gaps.append("unbounded-mem-limit")
@@ -1235,6 +1221,30 @@ class PlatformMixin:
             gaps.append(f"cpu-burst-{round(c_lim / c_req, 1)}x")
             if sev == "ok":
                 sev = "info"
+        return miss_mlim, burst, sev
+
+    def _evaluate_container_resource_limits(
+        self, ns: str, pname: str, c: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, int, int, int, int]:
+        res = c.get("resources") or {}
+        reqs = res.get("requests") or {}
+        lims = res.get("limits") or {}
+        c_req = self._parse_cpu_cores(reqs.get("cpu"))
+        c_lim = self._parse_cpu_cores(lims.get("cpu"))
+        m_req = self._parse_mem_gib(reqs.get("memory"))
+        m_lim = self._parse_mem_gib(lims.get("memory"))
+        gaps = []
+        sev = "ok"
+        miss_cpu = miss_mem = 0
+        if c_req <= 0:
+            miss_cpu = 1
+            gaps.append("no-cpu-request")
+            sev = "warning"
+        if m_req <= 0:
+            miss_mem = 1
+            gaps.append("no-mem-request")
+            sev = "warning"
+        miss_mlim, burst, sev = self._check_container_burst_gaps(c_req, c_lim, m_req, m_lim, gaps, sev)
         if not gaps:
             return None, miss_cpu, miss_mem, miss_mlim, burst
         finding = {
@@ -1429,10 +1439,8 @@ class PlatformMixin:
             size_b += sum(len(str(k).encode("utf-8")) + len(str(v or "").encode("utf-8")) for k, v in bdata.items())
             size_kib = round(size_b / 1024.0, 1)
             st = "critical" if size_kib >= 750.0 else ("watch" if size_kib >= 500.0 else "ok")
-            if size_kib >= 750.0:
-                over_750 += 1
-            elif size_kib >= 500.0:
-                over_500 += 1
+            over_750 += int(st == "critical")
+            over_500 += int(st == "watch")
             rows.append({
                 "namespace": ns,
                 "name": name,
@@ -1534,12 +1542,9 @@ class PlatformMixin:
             tags = {fam[t]["tag"] for t in present if fam[t] and fam[t]["tag"]}
             has_drift = len(tags) > 1
             missing_stage = (fam["prod"] is not None) and (fam["uat"] is None and fam["int"] is None)
-            if missing_stage:
-                prod_no_staging += 1
-            if has_drift:
-                drifted += 1
-            if len(present) == 3 and not has_drift:
-                full_parity += 1
+            prod_no_staging += int(missing_stage)
+            drifted += int(has_drift)
+            full_parity += int(len(present) == 3 and not has_drift)
             fam["presentTiers"] = present
             fam["tagDrift"] = has_drift
             fam["prodWithoutStaging"] = missing_stage
@@ -2330,13 +2335,10 @@ class PlatformMixin:
             has_spread = bool(pspec.get("topologySpreadConstraints") or aff.get("podAntiAffinity"))
             has_probe = any(bool(c.get("readinessProbe")) for c in (pspec.get("containers") or []))
             is_ha = reps >= 2
-            if is_ha:
-                ha_rep += 1
-            if has_spread:
-                spread_cnt += 1
-            if has_probe:
-                probe_cnt += 1
-            score = (40 if is_ha else 0) + (30 if has_probe else 0) + (30 if has_spread else 0)
+            ha_rep += int(is_ha)
+            spread_cnt += int(has_spread)
+            probe_cnt += int(has_probe)
+            score = 40 * int(is_ha) + 30 * int(has_probe) + 30 * int(has_spread)
             rows.append({
                 "namespace": ns,
                 "kind": kind_lbl,
@@ -2848,14 +2850,10 @@ class PlatformMixin:
             fp = bool(spec.get("hostPID"))
             fi = bool(spec.get("hostIPC"))
             pv = any(bool((c.get("securityContext") or {}).get("privileged")) for c in (spec.get("containers") or []))
-            if fn:
-                h_net += 1
-            if fp:
-                h_pid += 1
-            if fi:
-                h_ipc += 1
-            if pv:
-                priv += 1
+            h_net += int(fn)
+            h_pid += int(fp)
+            h_ipc += int(fi)
+            priv += int(pv)
             if fn or fp or fi or pv:
                 flags = [lbl for lbl, ok in (("hostNetwork", fn), ("hostPID", fp), ("hostIPC", fi), ("privileged", pv)) if ok]
                 findings.append({
@@ -2864,7 +2862,7 @@ class PlatformMixin:
                     "flags": flags,
                 })
         findings.sort(key=lambda x: (-len(x["flags"]), x["namespace"], x["pod"]))
-        isolated_pct = round(((scanned - len(findings)) / scanned) * 100.0, 1) if scanned else 100.0
+        isolated_pct = _pct(scanned - len(findings), scanned)
         return _ok_resp({
             "summary": {
                 "runningPodsScanned": scanned,
@@ -3230,24 +3228,17 @@ class PlatformMixin:
             paa = aff.get("podAntiAffinity") or {}
             sched = str(spec.get("schedulerName") or "default-scheduler")
             rc = str(spec.get("runtimeClassName") or "")
-            if sched != "default-scheduler":
-                custom_sched += 1
-            has_na = bool(na)
-            has_pa = bool(pa)
-            has_paa = bool(paa)
+            custom_sched += int(sched != "default-scheduler")
+            has_na, has_pa, has_paa = bool(na), bool(pa), bool(paa)
             has_hard = bool(
                 na.get("requiredDuringSchedulingIgnoredDuringExecution")
                 or pa.get("requiredDuringSchedulingIgnoredDuringExecution")
                 or paa.get("requiredDuringSchedulingIgnoredDuringExecution")
             )
-            if has_na:
-                with_node_aff += 1
-            if has_pa:
-                with_pod_aff += 1
-            if has_paa:
-                with_pod_anti += 1
-            if has_hard:
-                hard_req += 1
+            with_node_aff += int(has_na)
+            with_pod_aff += int(has_pa)
+            with_pod_anti += int(has_paa)
+            hard_req += int(has_hard)
             if has_na or has_pa or has_paa or rc or sched != "default-scheduler":
                 rows.append({
                     "namespace": str(meta.get("namespace") or ""),
@@ -3397,12 +3388,9 @@ class PlatformMixin:
             if ns not in READABLE_NAMESPACES:
                 continue
             rqc, lrc = rq_c.get(ns, 0), lr_c.get(ns, 0)
-            if rqc > 0:
-                with_rq += 1
-            if lrc > 0:
-                with_lr += 1
-            if rqc > 0 and lrc > 0:
-                with_both += 1
+            with_rq += int(rqc > 0)
+            with_lr += int(lrc > 0)
+            with_both += int(rqc > 0 and lrc > 0)
             rows.append({"namespace": ns, "resourceQuotas": rqc, "limitRanges": lrc, "bothEnforced": rqc > 0 and lrc > 0})
         rows.sort(key=lambda x: (x["bothEnforced"], x["namespace"]))
         tot = len(rows)
