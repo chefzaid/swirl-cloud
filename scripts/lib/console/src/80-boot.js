@@ -14,6 +14,7 @@ const _VIEW_RENDERERS = {
   snapshots: renderSnapshots,
   peerings: renderPeerings,
   hosts: renderHosts,
+  baremetal: renderBareMetal,
   apps: renderAppsMarketplace,
   "config-webhooks": renderConfigWebhooks,
   "dev-studio": renderDevStudio,
@@ -234,7 +235,7 @@ window.addEventListener("keydown", (e) => {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {
       state.gPrefixAt = 0;
-      const gMap = { o: "overview", l: "live-cluster", i: "live-iam", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust" };
+      const gMap = { o: "overview", l: "live-cluster", i: "live-iam", r: "resources", t: "topology", f: "finops", c: "compliance", d: "docs", a: "apps", s: "security-trust", b: "baremetal" };
       if (k === "e") { state.devTab = "api-explorer"; navigate("dev-studio"); }
       else if (k === "x") { openLiveIncidentTriageModal(); }
       else if (gMap[k]) navigate(gMap[k]);

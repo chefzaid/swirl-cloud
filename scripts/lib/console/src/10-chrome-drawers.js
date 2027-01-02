@@ -45,6 +45,7 @@ const HELP_TOPIC_DOC_MAP = {
   vmware: "using/console-finops-compliance-and-iaas",
   "org-exit": "using/console-finops-compliance-and-iaas",
   approvals: "using/cloud-console",
+  baremetal: "using/console-baremetal-provisioning",
   transparency: "using/console-finops-compliance-and-iaas",
 };
 
@@ -856,6 +857,7 @@ const _PALETTE_NAV_DEFS = [
   ["navStorageDrains", "S3 Buckets, Keys, Policies & Drains", "storage-drains"], ["navVmware", "VMware vSphere / RVTools Migration", "vmware"],
   ["navOrgExit", "Org Ceilings, Kill-Switch & Data Act Exit", "org-exit"], ["navSnapshots", "Snapshots & Backups", "snapshots"],
   ["navPeerings", "VPC Peerings", "peerings"], ["navHosts", "Hypervisor Hosts", "hosts"],
+  ["navBareMetal", "EU Dedicated Bare-Metal Provisioner (OVH/Scaleway/Hetzner)", "baremetal"],
   ["navFinops", "Quotas, Metering & Price Promise", "finops"], ["navApprovals", "Dual Approvals & Release Freezes", "approvals"],
   ["navKeys", "Scoped API Keys & Profile", "keys"], ["navAudit", "Human & AI Agent (MCP) Audit", "audit"],
   ["navTransparency", "Operator Transparency Log", "transparency"], ["navRegions", "Sovereign EU Regions", "regions"],
@@ -931,7 +933,7 @@ function _sidebarNavGroups() {
       item("resources", "RS", "navResources", { badge: state.resources.length || null }),
       item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"),
       item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"),
-      item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"),
+      item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
     ]),
     grp("grpApps", [item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"), item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub")]),
     grp("grpFinops", [

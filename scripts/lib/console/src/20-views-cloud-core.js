@@ -1247,6 +1247,7 @@ async function _syncClusterNodesAction() {
 
 async function renderHosts(container) {
   container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [
+    btnSm("EU Bare-Metal Provisioner →", () => navigate("baremetal")),
     btnSm("Sync Cluster Nodes", _syncClusterNodesAction),
     btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary"),
   ]));

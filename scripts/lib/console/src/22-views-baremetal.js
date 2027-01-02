@@ -1,0 +1,350 @@
+/* ---------- Sovereign European Bare-Metal Dedicated Server Provisioning Fabric (§68) ---------- */
+const _BM_TABS = [
+  ["radar", "Metal Radar & Auction"],
+  ["fleet", "Dedicated Fleet & Day-2"],
+  ["matcher", "Workload Auto-Matcher"],
+  ["topology", "Sovereignty & Anti-Correlation"],
+  ["providers", "Providers, Vault & Wipe Certs"],
+];
+
+const _BM_ROLES = [
+  "control-plane", "worker", "hypervisor", "storage", "gpu", "tenant", "dr-standby",
+];
+const _BM_LAYOUTS = [
+  "raid1-nvme-luks", "zfs-mirror-luks", "raid10-nvme", "linstor-thin", "single-nvme-luks",
+];
+const _BM_WORKLOADS = [
+  ["control-plane-ha", "Control Plane HA (K3s + etcd)"],
+  ["kubevirt-hypervisor", "KubeVirt / Cozystack Hypervisor"],
+  ["longhorn-storage", "Longhorn / LINSTOR NVMe Storage"],
+  ["ai-gpu-ollama", "Sovereign AI / GPU (Ollama + vLLM)"],
+  ["dedicated-tenant", "Dedicated Client Tenant Node"],
+  ["dr-standby", "Off-Site DR Standby (Cross-Hoster)"],
+];
+
+function _bmOptionList(pairs) {
+  return pairs.map(([v, lbl]) => el("option", { value: v, text: lbl }));
+}
+
+function _bmRow(items) {
+  return el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px" }, items);
+}
+
+function _bmOpenBootstrapModal(serverId, hostname) {
+  openModal(`Bootstrap Kit — ${hostname}`, divText("Loading cloud-init, enrollment CLI & OpenTofu HCL…"), []);
+  apiRequest("GET", `/baremetal/servers/${encodeURIComponent(serverId)}/bootstrap`).then((kit) => {
+    const body = divBox(
+      cardSub(`${kit.provider} · ${kit.osTemplate} · ${kit.diskLayout} · ${kit.privateNetworkType} · SHA-256 ${String(kit.bootstrapSha256 || "").slice(0, 12)}`),
+      el("div", { class: "nav-group-label", text: "1. Signed Node Enrollment & CIS/ANSSI Hardening Command" }),
+      el("pre", { class: "code-box", text: kit.enrollCommand || "" }),
+      el("div", { class: "nav-group-label", text: "2. Zero-Touch Cloud-Init (Passwordless SSH + Metadata)" }),
+      el("pre", { class: "code-box", text: kit.cloudInitYaml || "" }),
+      el("div", { class: "nav-group-label", text: "3. Declarative Secret-Free OpenTofu HCL" }),
+      el("pre", { class: "code-box", text: kit.tofuHcl || "" }),
+    );
+    openModal(`Bootstrap Kit — ${hostname}`, body, [
+      btnSm("Copy Enroll CLI", () => copyText(kit.enrollCommand || "", "Enroll command")),
+      btnSm("Copy Cloud-Init", () => copyText(kit.cloudInitYaml || "", "Cloud-Init YAML")),
+      btnSm("Copy OpenTofu HCL", () => copyText(kit.tofuHcl || "", "OpenTofu HCL")),
+    ]);
+  }).catch((e) => toast(String(e.message || e), "err"));
+}
+
+function _bmOpenBurnInModal(srv, onDone) {
+  const smartSel = el("select", { class: "input" }, _bmOptionList([["true", "SMART Passed"], ["false", "SMART Failed (Quarantine & RMA)"]]));
+  const wearIn = el("input", { class: "input", type: "number", value: "3", min: "0", max: "100" });
+  const eccIn = el("input", { class: "input", type: "number", value: "0", min: "0" });
+  const kvmSel = el("select", { class: "input" }, _bmOptionList([["true", "/dev/kvm Available"], ["false", "No KVM"]]));
+  const body = divBox(
+    cardSub("Verify NVMe SMART health, wear, ECC RAM, /dev/kvm, and NTP before uncordon & auto-enrollment into /v1/hosts."),
+    formField("NVMe SMART Self-Test", smartSel), formField("NVMe Wear % (< 80%)", wearIn),
+    formField("ECC Uncorrected Errors", eccIn), formField("Hardware Virtualization", kvmSel),
+  );
+  openModal(`Hardware Burn-In Gate — ${srv.hostname}`, body, [
+    btn("Run Burn-In Gate", async () => {
+      try {
+        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/burn-in`, {
+          auto_enroll: true,
+          metrics: { smart_passed: smartSel.value === "true", nvme_wear_pct: Number(wearIn.value || 0), media_errors: 0, ecc_uncorrected_errors: Number(eccIn.value || 0), kvm_available: kvmSel.value === "true", ntp_synced: true },
+        });
+        closeModal();
+        toast(res.burnIn.passed ? `${srv.hostname} passed burn-in & enrolled!` : `${srv.hostname} quarantined — RMA ticket ready`, res.burnIn.passed ? "ok" : "err");
+        onDone();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+function _bmOpenPowerModal(srv, onDone) {
+  const actSel = el("select", { class: "input" }, _bmOptionList([
+    ["soft-reboot", "Soft Reboot (ACPI)"], ["hard-power-cycle", "Hard Power Cycle (BMC)"],
+    ["rescue", "Boot into Provider Rescue Mode"], ["os-reinstall", "Trigger OS Reinstall"],
+    ["power-off", "Power Off"], ["power-on", "Power On"],
+  ]));
+  const reasonIn = el("input", { class: "input", placeholder: "Maintenance / kernel patch / incident ticket" });
+  openModal(`Out-of-Band Power & Rescue — ${srv.hostname}`, divBox(
+    cardSub(`Provider: ${srv.provider} · DC: ${srv.datacenter} · Current status: ${srv.status}`),
+    formField("Out-of-Band Action", actSel), formField("Audit Reason", reasonIn),
+  ), [
+    btn("Execute Action", async () => {
+      try {
+        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/power`, { action: actSel.value, reason: reasonIn.value });
+        closeModal();
+        toast(res.rescueNote || `${res.action} dispatched for ${srv.hostname}`, "ok");
+        onDone();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+function _bmOpenBmcSession(srv) {
+  apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/bmc`, { ttl_minutes: 30 }).then((s) => {
+    openModal(`Out-of-Band BMC / KVM Session — ${srv.hostname}`, divBox(
+      el("div", { class: "kpi-grid" },
+        kpiCard("Session ID", s.sessionId, s.provider),
+        kpiCard("BMC Type", s.bmcType, `Expires ${s.expiresAt}`),
+      ),
+      cardSub("Session is time-boxed to 30 minutes and recorded in append-only audit_events."),
+    ), [btnSm("Copy Session ID", () => copyText(s.sessionId, "BMC session ID"))]);
+  }).catch((e) => toast(String(e.message || e), "err"));
+}
+
+function _bmOpenDecommissionModal(srv, onDone) {
+  const wipeSel = el("select", { class: "input" }, _bmOptionList([
+    ["nvme-crypto-erase", "NVMe Cryptographic Erase (scripts/lib/wipe-node.sh)"],
+    ["luks-header-shred", "LUKS Header Shred (Cryptographic Erasure)"],
+    ["blkdiscard-zero", "Full Block Discard & Zeroing"],
+  ]));
+  const cancelSel = el("select", { class: "input" }, _bmOptionList([["false", "Keep in Provider Spare Pool"], ["true", "Cancel Provider Billing"]]));
+  const confirmIn = el("input", { class: "input", placeholder: srv.hostname });
+  openModal(`Decommission & Cryptographic Wipe — ${srv.hostname}`, divBox(
+    cardSub("Drains/retires linked /v1/hosts node, records wipe-node.sh erasure, and issues a SHA-256 ISO 27001 / GDPR Art. 17 destruction certificate."),
+    formField("Erasure Method", wipeSel), formField("Provider Billing", cancelSel), formField(`Type ${srv.hostname} to confirm`, confirmIn),
+  ), [
+    btn("Wipe & Decommission", async () => {
+      if (confirmIn.value.trim() !== srv.hostname) { toast(`Type ${srv.hostname} exactly to confirm`, "err"); return; }
+      try {
+        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/decommission`, {
+          wipe_method: wipeSel.value, cancel_provider_billing: cancelSel.value === "true",
+        });
+        closeModal();
+        toast(`Decommissioned ${srv.hostname} (cert ${res.wipeCertificate.certificateSha256.slice(0, 12)})`, "ok");
+        onDone();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }, "btn btn-danger"),
+  ]);
+}
+
+function _bmBuildProvisionFields(offering, provMeta) {
+  const dcs = (offering.datacenters || ["GRA"]).map((d) => [d, d]);
+  const tpls = ((provMeta && provMeta.osTemplates) || ["ubuntu-24.04"]).map((o) => [o, o]);
+  return {
+    hostIn: el("input", { class: "input", value: `bm-${offering.provider.slice(0, 3)}-${String(Date.now()).slice(-4)}` }),
+    dcSel: el("select", { class: "input" }, _bmOptionList(dcs)),
+    roleSel: el("select", { class: "input" }, _bmOptionList(_BM_ROLES.map((r) => [r, r]))),
+    osSel: el("select", { class: "input" }, _bmOptionList(tpls)),
+    layoutSel: el("select", { class: "input" }, _bmOptionList(_BM_LAYOUTS.map((l) => [l, l]))),
+    modeSel: el("select", { class: "input" }, _bmOptionList([["order", "Order New Server"], ["adopt", "Adopt Existing Server (€0)"]])),
+    vlanIn: el("input", { class: "input", placeholder: (provMeta && provMeta.defaultVlanId) || "vrack-100 / vswitch-4001" }),
+    apprIn: el("input", { class: "input", placeholder: "Optional second approver if > threshold" }),
+    previewBox: divBox(),
+  };
+}
+
+function _bmProvisionPayload(offering, f, dryRun) {
+  return {
+    provider: offering.provider, sku: offering.sku, hostname: f.hostIn.value.trim(),
+    datacenter: f.dcSel.value, k3s_role: f.roleSel.value, os_template: f.osSel.value,
+    disk_layout: f.layoutSel.value, mode: f.modeSel.value, vlan_id: f.vlanIn.value.trim(),
+    approved_by: f.apprIn.value.trim() || undefined, dry_run: dryRun,
+  };
+}
+
+function _bmOpenProvisionModal(offering, provMeta, onDone) {
+  const f = _bmBuildProvisionFields(offering, provMeta);
+  const run = async (dryRun) => {
+    try {
+      const res = await apiRequest("POST", "/baremetal/servers", _bmProvisionPayload(offering, f, dryRun));
+      if (dryRun) {
+        f.previewBox.textContent = "";
+        f.previewBox.appendChild(el("pre", { class: "code-box", text: `Dry-Run OK · Projected ${res.spendGuardrail.projectedMonthlySpendEur}/${res.spendGuardrail.budgetEur} EUR/mo\n${res.bootstrap.enrollCommand}` }));
+        toast("Dry-run cost & bootstrap check passed", "ok");
+      } else {
+        closeModal();
+        toast(`Provisioned ${res.server.hostname} on ${offering.provider}/${f.dcSel.value}`, "ok");
+        onDone();
+      }
+    } catch (e) { toast(String(e.message || e), "err"); }
+  };
+  const body = divBox(
+    cardSub(`${offering.providerDisplayName || offering.provider} · ${offering.sku} · ${offering.cores}C / ${offering.ramGib} GiB / ${offering.storageSummary} · ${offering.monthlyEur} EUR/mo`),
+    formField("Hostname", f.hostIn), formField("EU Datacenter", f.dcSel), formField("Swirl K3s Role", f.roleSel),
+    formField("OS Template", f.osSel), formField("Disk & LUKS Layout", f.layoutSel), formField("Provision Mode", f.modeSel),
+    formField("Private VLAN / vRack / vSwitch", f.vlanIn), formField("Second Approver (if > threshold)", f.apprIn), f.previewBox,
+  );
+  openModal(`Provision Bare Metal — ${offering.sku}`, body, [
+    btnSm("Dry-Run Cost & Bootstrap", () => run(true)),
+    btn("Provision Dedicated Server", () => run(false), "btn btn-primary"),
+  ]);
+}
+
+function _bmRenderRadarTab(slot, provList, refreshAll) {
+  const provMap = Object.fromEntries(provList.map((p) => [p.provider, p]));
+  const provSel = el("select", { class: "input", style: "max-width:200px" }, _bmOptionList([["", "All 8 EU Hosters"], ...provList.map((p) => [p.provider, p.displayName])]));
+  const sortSel = el("select", { class: "input", style: "max-width:170px" }, _bmOptionList([["monthly_eur", "Sort: €/month"], ["eur_per_core", "Sort: €/core"], ["eur_per_gib_ram", "Sort: €/GiB RAM"], ["delivery_minutes", "Sort: Delivery ETA"]]));
+  const countryIn = el("input", { class: "input", style: "max-width:110px", placeholder: "Country (FR/DE)" });
+  const gpuSel = el("select", { class: "input", style: "max-width:130px" }, _bmOptionList([["", "Any GPU"], ["true", "GPU Only"]]));
+  const tblSlot = divText("Loading Metal Radar…");
+  const load = async (liveAuction) => {
+    const q = new URLSearchParams({ sort_by: sortSel.value });
+    if (provSel.value) q.set("provider", provSel.value);
+    if (countryIn.value.trim()) q.set("country", countryIn.value.trim().toUpperCase());
+    if (gpuSel.value) q.set("require_gpu", "true");
+    if (liveAuction) q.set("include_live_auction", "true");
+    const res = await apiGetOr(`/baremetal/offerings?${q.toString()}`, { items: [] });
+    tblSlot.textContent = "";
+    const rows = (res.items || []).map((o) => [
+      divBox(cellStrong(o.sku), cardSub(`${o.providerDisplayName} · ${o.family}${o.auction ? " ★ AUCTION" : ""}`)),
+      `${(o.countries || []).join(", ")} (${(o.datacenters || []).slice(0, 3).join("/")})`,
+      divBox(spanText(`${o.cores}C · ${o.ramGib} GiB${o.ecc ? " ECC" : ""}`), cardSub(`${o.storageSummary}${o.gpuCount ? ` · ${o.gpuCount}x ${o.gpuModel}` : ""}`)),
+      divBox(cellStrong(`${o.monthlyEur} €/mo`), cardSub(`${o.eurPerCore} €/C · ${o.eurPerGibRam} €/GiB · setup ${o.setupFeeEur}€ · ~${o.deliveryMinutes}m`)),
+      btnSm("Provision →", () => _bmOpenProvisionModal(o, provMap[o.provider], refreshAll)),
+    ]);
+    tblSlot.appendChild(buildTable(["SKU & Hoster", "EU DCs", "Hardware", "Pricing & ETA", "Action"], rows));
+  };
+  const bar = _bmRow([provSel, countryIn, gpuSel, sortSel, btnSm("Filter", () => load(false)), btnSm("Fetch Live Hetzner Auction", () => load(true))]);
+  slot.appendChild(cardMb(cardHeader("European Metal Radar & Bargain Hunter", "Compare pure physical dedicated servers across 8 sovereign EU hosters — zero hyperscaler VM clouds.", cellPill("100% EU · CLOUD-Act-Free")), bar, tblSlot));
+  load(false);
+}
+
+function _bmRenderFleetTab(slot, servers, refreshAll) {
+  const rows = (servers || []).map((s) => [
+    divBox(cellStrong(s.hostname), cardSub(`${s.provider} · ${s.sku} · ${s.datacenter} (${s.country})`)),
+    divBox(cellPill(s.status), cardSub(`Role: ${s.k3s_role} · ${s.disk_layout}`)),
+    `${s.cores}C / ${s.ram_gib} GiB / ${s.usable_storage_gib} GiB`,
+    `${s.monthly_eur} €/mo`,
+    _bmRow([
+      btnSm("Bootstrap", () => _bmOpenBootstrapModal(s.id, s.hostname)),
+      btnSm("Burn-In", () => _bmOpenBurnInModal(s, refreshAll)),
+      btnSm("Power", () => _bmOpenPowerModal(s, refreshAll)),
+      btnSm("BMC", () => _bmOpenBmcSession(s)),
+      btnSm("Wipe", () => _bmOpenDecommissionModal(s, refreshAll)),
+    ]),
+  ]);
+  slot.appendChild(cardMb(
+    cardHeader("Provisioned & Adopted Dedicated Servers", "Zero-touch OS/LUKS bootstrap, SMART/ECC burn-in gate, out-of-band power/BMC & cryptographic decommission.", cellPill(`${servers.length} active`)),
+    rows.length ? buildTable(["Server", "Pipeline & Role", "Specs", "Cost", "Day-2 Controls"], rows) : cardSub("No dedicated servers provisioned yet — pick a SKU in Metal Radar or adopt an existing server."),
+  ));
+}
+
+function _bmRenderMatcherTab(slot, provList, refreshAll) {
+  const provMap = Object.fromEntries(provList.map((p) => [p.provider, p]));
+  const roleSel = el("select", { class: "input", style: "max-width:260px" }, _bmOptionList(_BM_WORKLOADS));
+  const nodesIn = el("input", { class: "input", type: "number", value: "3", min: "1", max: "24", style: "max-width:90px" });
+  const budgetIn = el("input", { class: "input", type: "number", placeholder: "Max total €/mo", style: "max-width:150px" });
+  const outSlot = divBox();
+  const runMatch = async () => {
+    const body = { workload_role: roleSel.value, node_count: Number(nodesIn.value || 3) };
+    if (budgetIn.value.trim()) body.max_total_monthly_eur = Number(budgetIn.value);
+    const res = await apiRequest("POST", "/baremetal/recommend", body);
+    outSlot.textContent = "";
+    outSlot.appendChild(cardSub(res.profile.notes));
+    const rows = (res.recommendations || []).map((r) => [
+      divBox(cellStrong(r.sku), cardSub(`${r.providerDisplayName} · ${r.cores}C / ${r.ramGib} GiB / ${r.storageSummary}`)),
+      `${r.headroom.totalAllocatableRamGib} GiB (N-1: ${r.headroom.nMinus1SurvivableRamGib} GiB)`,
+      `${r.headroom.totalLonghornSchedulableGib} GiB (after 30% reserve)`,
+      `${r.headroom.totalMonthlyEur} €/mo (${res.nodeCount}x)`,
+      btnSm("Provision →", () => _bmOpenProvisionModal(r, provMap[r.provider], refreshAll)),
+    ]);
+    outSlot.appendChild(buildTable(["Recommended SKU", "Allocatable RAM", "Longhorn Schedulable", "Cluster Total", "Action"], rows));
+  };
+  slot.appendChild(cardMb(cardHeader("Workload-to-Metal Auto-Matcher", "Right-sizes physical EU servers using exact Swirl Cloud kubelet, 30% Longhorn, and N+1 failover math."), _bmRow([roleSel, nodesIn, budgetIn, btn("Match Hardware", runMatch, "btn btn-primary")]), outSlot));
+  runMatch();
+}
+
+function _bmRenderTopologyTab(slot, servers) {
+  const outSlot = divText("Analyzing cross-provider resilience…");
+  const runAnalyze = async () => {
+    const res = await apiRequest("POST", "/baremetal/topology/analyze", { planned: [] });
+    outSlot.textContent = "";
+    outSlot.appendChild(el("div", { class: "kpi-grid" },
+      kpiCard("Resilience Score", `${res.resilienceScore}/100 (Grade ${res.grade})`, `${res.totalNodes} bare-metal node(s)`),
+      kpiCard("Provider Diversity", String(res.uniqueProviders || 0), Object.keys(res.byProvider || {}).join(", ") || "None"),
+      kpiCard("DC & EU Countries", `${res.uniqueDatacenters || 0} DCs`, Object.keys(res.byCountry || {}).join(", ") || "—"),
+    ));
+    (res.warnings || []).forEach((w) => outSlot.appendChild(cardSub(`⚠ ${w}`)));
+    (res.recommendations || []).forEach((r) => outSlot.appendChild(cardSub(`✓ ${r}`)));
+  };
+  slot.appendChild(cardMb(cardHeader("Cross-Provider Anti-Correlation & Sovereignty Advisor", "Detects single-hoster / single-DC / ASN blast-radius concentration across your physical fleet.", cellPill(`${servers.length} nodes`)), outSlot));
+  runAnalyze();
+}
+
+function _bmOpenProviderConfigModal(p, refreshAll) {
+  const budgetIn = el("input", { class: "input", type: "number", value: String(p.monthlyBudgetEur) });
+  const threshIn = el("input", { class: "input", type: "number", value: String(p.approvalThresholdEur) });
+  const dcSel = el("select", { class: "input" }, _bmOptionList((p.datacenters || []).map((d) => [d.id, `${d.id} (${d.city}, ${d.country})`])));
+  dcSel.value = p.defaultDatacenter;
+  const vlanIn = el("input", { class: "input", value: p.defaultVlanId || "", placeholder: "vRack / vSwitch / VLAN ID" });
+  const boundSel = el("select", { class: "input" }, _bmOptionList([["false", "Dry-Run Catalog Mode"], ["true", "Vault Secret Bound (Live Ready)"]]));
+  boundSel.value = String(Boolean(p.vaultBound));
+  openModal(`Configure ${p.displayName}`, divBox(
+    cardSub(`Vault path: secret/data/${p.vaultSecretPath} · Required keys: ${(p.requiredSecretKeys || []).join(", ")} (NEVER stored in SQLite)`),
+    formField("Monthly Budget Ceiling (EUR)", budgetIn), formField("Dual-Person Approval Threshold (EUR)", threshIn),
+    formField("Default EU Datacenter", dcSel), formField("Default Private VLAN / vRack", vlanIn), formField("Vault Credential Binding", boundSel),
+  ), [
+    btn("Save Guardrails", async () => {
+      try {
+        await apiRequest("PUT", `/baremetal/providers/${encodeURIComponent(p.provider)}`, {
+          monthly_budget_eur: Number(budgetIn.value || 1500), approval_threshold_eur: Number(threshIn.value || 250),
+          default_datacenter: dcSel.value, default_vlan_id: vlanIn.value.trim(), vault_bound: boundSel.value === "true",
+        });
+        closeModal();
+        toast(`Saved guardrails for ${p.displayName}`, "ok");
+        refreshAll();
+      } catch (e) { toast(String(e.message || e), "err"); }
+    }, "btn btn-primary"),
+  ]);
+}
+
+function _bmRenderProvidersTab(slot, provData, wipeCerts, refreshAll) {
+  const rows = (provData.items || []).map((p) => [
+    divBox(cellStrong(p.displayName), cardSub(`${p.hqCountry} · ${(p.certifications || []).join(", ")}`)),
+    divBox(cellPill(p.mode), cardSub(`Vault: ${p.vaultSecretPath}`)),
+    `${p.activeMonthlySpendEur} / ${p.monthlyBudgetEur} €/mo`,
+    `> ${p.approvalThresholdEur} €/mo`,
+    btnSm("Configure", () => _bmOpenProviderConfigModal(p, refreshAll)),
+  ]);
+  slot.appendChild(cardMb(cardHeader("European Dedicated Providers & Vault Spend Guardrails", "API tokens live strictly in HashiCorp Vault; SQLite stores budget caps and approval thresholds only.", cellPill(`${provData.totalActiveMonthlySpendEur || 0} €/mo active`)), buildTable(["Provider", "Mode & Vault Path", "Spend / Budget", "2-Person Gate", "Action"], rows)));
+  const certRows = (wipeCerts || []).map((c) => [cellStrong(c.hostname), `${c.provider}/${c.datacenter}`, c.wipeMethod, cellMono(String(c.certificateSha256 || "").slice(0, 16)), c.issuedAt]);
+  slot.appendChild(cardMb(cardHeader("Cryptographic Wipe & Destruction Certificates (ISO 27001 / GDPR Art. 17)", "SHA-256 sealed records from scripts/lib/wipe-node.sh decommissions."), certRows.length ? buildTable(["Hostname", "Location", "Method", "SHA-256", "Issued"], certRows) : cardSub("No decommissioned servers yet.")));
+}
+
+async function renderBareMetal(container) {
+  const activeTab = state.baremetalTab || "radar";
+  const refreshAll = () => renderBareMetal(container);
+  container.textContent = "";
+  container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
+    btnSm("Enrolled Hosts →", () => navigate("hosts")),
+    btnSm("Refresh", refreshAll),
+  ]));
+  const tabBar = el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) =>
+    el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } })
+  ));
+  const slot = divText(t("loading"));
+  container.appendChild(tabBar);
+  container.appendChild(slot);
+  try {
+    const [provData, srvData, certData] = await Promise.all([
+      apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }),
+      apiGetOr("/baremetal/servers", { items: [] }),
+      apiGetOr("/baremetal/wipe-certificates", { items: [] }),
+    ]);
+    slot.textContent = "";
+    const servers = srvData.items || [];
+    if (activeTab === "radar") _bmRenderRadarTab(slot, provData.items || [], refreshAll);
+    else if (activeTab === "fleet") _bmRenderFleetTab(slot, servers, refreshAll);
+    else if (activeTab === "matcher") _bmRenderMatcherTab(slot, provData.items || [], refreshAll);
+    else if (activeTab === "topology") _bmRenderTopologyTab(slot, servers);
+    else _bmRenderProvidersTab(slot, provData, certData.items || [], refreshAll);
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
+}

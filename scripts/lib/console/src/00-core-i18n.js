@@ -31,6 +31,8 @@ const I18N = {
     navVmware: "VMware Migration",
     navOrgExit: "Org Policy & Exit",
     navHosts: "Hypervisor Hosts",
+    navBareMetal: "EU Bare-Metal Provisioner",
+    bareMetalDesc: "Discover, compare, order or adopt pure dedicated physical servers across 8 sovereign European hosters (OVHcloud, Scaleway, Hetzner, Leaseweb, Ikoula, IONOS, Contabo & Redfish BYO) with zero-touch LUKS/K3s enrollment, burn-in gates & SHA-256 wipe certificates.",
     navApps: "Apps & Marketplace",
     navConfigWebhooks: "Config, Secrets & Webhooks",
     navDevStudio: "Workspaces, Edge & Jobs",
@@ -212,6 +214,9 @@ const HELP_TOPICS = {
   },
   partner: {
     en: { title: "MSP Partner Branding & Multi-Cluster Fleet", body: "Enroll remote clusters with per-cluster HMAC-SHA256 heartbeat secrets, monitor zero-PII fleet health, and apply WCAG-validated white-label branding live to both the Cloud Console and Keycloak login theme." },
+  },
+  baremetal: {
+    en: { title: "Sovereign European Bare-Metal Provisioning Fabric", body: "Compare pure dedicated physical servers across OVHcloud, Scaleway, Hetzner (+ Server Auction), Leaseweb, Ikoula, IONOS, Contabo, and Redfish/IPMI BYO racks. Enforce Vault-only credentials, EUR spend guardrails, dual-person order approvals, automated SMART/ECC/KVM burn-in gates, out-of-band BMC/rescue actions, and ISO 27001 / GDPR Art. 17 cryptographic wipe certificates." },
   },
 };
 
@@ -672,6 +677,7 @@ const NAV_ICON_PATHS = {
   vmware: ["M4 4h7v7H4z", "M13 13h7v7h-7z", "M11 7h4v4", "M13 17H9v-4"],
   snapshots: ["M4 7h4l2-2h4l2 2h4v12H4z", "M12 16a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
   hosts: ["M4 4h16v5H4z", "M4 11h16v5H4z", "M8 18h8", "M12 16v4"],
+  baremetal: ["M3 4h18v4H3z", "M3 10h18v4H3z", "M3 16h18v4H3z", "M7 6h.01", "M7 12h.01", "M7 18h.01"],
   apps: ["M12 2l9 5-9 5-9-5 9-5z", "M3 12l9 5 9-5", "M3 17l9 5 9-5"],
   "config-webhooks": ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3"],
   "dev-studio": ["M8 9l-4 3 4 3", "M16 9l4 3-4 3", "M13 6l-2 12"],
