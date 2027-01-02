@@ -843,6 +843,10 @@ def _add_baremetal_planning_parsers(bm_sub):
     bf.add_argument("--growth-per-quarter", type=int, default=1)
     bf.add_argument("--vat-pct", type=float, default=20.0)
     bf.add_argument("--avg-node-eur", type=float, default=89.0)
+    _add_baremetal_governance_parsers(bm_sub)
+
+
+def _add_baremetal_governance_parsers(bm_sub):
     fw = bm_sub.add_parser("firmware-audit", help="Audit Redfish/IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene")
     fw.add_argument("--allow-no-secure-boot", action="store_true")
     rfp = bm_sub.add_parser("rfp-pack", help="Generate a SHA-256 sealed sovereign EU dedicated-server RFP & quote pack")
@@ -858,6 +862,8 @@ def _add_baremetal_planning_parsers(bm_sub):
     rp.add_argument("--pdu-amps", type=float, default=16.0)
     ja = bm_sub.add_parser("jurisdiction-audit", help="Audit EU dedicated hosters for Schrems II, CLOUD Act & DORA exit")
     ja.add_argument("--allow-non-eu-parent", action="store_true")
+    bs = bm_sub.add_parser("burn-in-summary", help="Summarize EU dedicated-server NVMe SMART wear %, ECC & RMA burn-in matrix")
+    bs.add_argument("--max-wear-pct", type=float, default=80.0)
 
 
 def build_parser():
@@ -1605,6 +1611,9 @@ def _remote_baremetal_planning_routes(args):
         "jurisdiction-audit": ("GET", "/v1/baremetal/jurisdiction-audit", None, {
             "allow_non_eu_parent": (None, "true")[bool(getattr(args, "allow_non_eu_parent", False))],
         }),
+        "burn-in-summary": ("GET", "/v1/baremetal/burn-in-summary", None, {
+            "max_wear_pct": getattr(args, "max_wear_pct", 80.0),
+        }),
     }
 
 
@@ -1944,6 +1953,9 @@ def _local_baremetal_planning_handlers(plane, args):
         ),
         "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(
             plane, require_eu_owned=not bool(getattr(args, "allow_non_eu_parent", False)),
+        ),
+        "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(
+            plane, max_wear_pct=getattr(args, "max_wear_pct", 80.0),
         ),
     }
 

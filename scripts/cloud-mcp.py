@@ -357,6 +357,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU dedicated-server Schrems II, CLOUD Act, GDPR Art. 28 DPA & DORA exit legal risk matrix.",
         "inputSchema": {"type": "object", "properties": {"allow_non_eu_parent": {"type": "boolean"}}},
     },
+    {
+        "name": "swirl_baremetal_burn_in_summary",
+        "description": "Read-only EU dedicated-server NVMe SMART wear %, ECC error posture, KVM readiness & RMA fleet matrix.",
+        "inputSchema": {"type": "object", "properties": {"max_wear_pct": {"type": "number"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1713,6 +1718,9 @@ class McpServer:
         ),
         "swirl_baremetal_jurisdiction_audit": lambda self, a: eu_baremetal.build_jurisdiction_audit(
             self.plane, require_eu_owned=not bool(a.get("allow_non_eu_parent")),
+        ),
+        "swirl_baremetal_burn_in_summary": lambda self, a: eu_baremetal.build_burn_in_summary(
+            self.plane, max_wear_pct=float(a.get("max_wear_pct") or 80.0),
         ),
     }
 

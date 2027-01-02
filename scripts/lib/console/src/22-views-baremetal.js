@@ -679,12 +679,25 @@ function _bmOpenJurisdictionAuditModal() {
   load();
 }
 
+function _bmOpenBurnInSummaryModal() {
+  const outSlot = divText("Aggregating EU bare-metal NVMe SMART wear, ECC & KVM burn-in acceptance matrix…");
+  const load = async () => {
+    const r = await apiRequest("GET", "/baremetal/burn-in-summary");
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Burn-In Acceptance", `${r.passRatePct}% pass`, `${r.passedCount} passed · ${r.quarantinedCount} quarantined · ${r.pendingCount} pending`), kpiCard("NVMe Wear Posture", `Avg ${r.averageNvmeWearPct}%`, `Max ${r.maxNvmeWearPct}% (cap ${r.wearThresholdPct}%)`), kpiCard("ECC & RMA Status", `${r.rmaTicketCount} RMA open`, `${r.eccErrorServers} server(s) w/ ECC errors`)));
+    const rows = (r.items || []).map((x) => [cellStrong(x.hostname), `${x.provider}/${x.datacenter}`, x.nvmeWearPct != null ? `${x.nvmeWearPct}%` : "—", String(x.eccUncorrectedErrors), x.kvmAvailable == null ? "—" : (x.kvmAvailable ? "KVM OK" : "No KVM"), cellPill(x.burnInState.toUpperCase(), x.burnInState === "passed" ? "ok" : (x.burnInState === "quarantined" ? "err" : "muted"))]);
+    outSlot.appendChild(rows.length ? buildTable(["Server", "Location", "NVMe Wear", "ECC Errors", "KVM", "Burn-In"], rows) : cardSub("No dedicated servers enrolled yet — order or adopt a server to run the SMART/ECC burn-in gate."));
+  };
+  openModal("EU Dedicated Server Hardware Burn-In & Acceptance Matrix", divBox(outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("Legal & Schrems II", _bmOpenJurisdictionAuditModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("Rack & PDU", _bmOpenRackPlanModal), btnSm("Legal & Schrems II", _bmOpenJurisdictionAuditModal), btnSm("Burn-In Matrix", _bmOpenBurnInSummaryModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
