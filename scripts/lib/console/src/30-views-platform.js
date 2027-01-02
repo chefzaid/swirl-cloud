@@ -374,26 +374,28 @@ function _renderVpnCompiledOutput(outSlot, res) {
   ));
 }
 
+async function _runVpnCompile(errSlot, outSlot, payload) {
+  errSlot.textContent = "";
+  outSlot.textContent = "";
+  try {
+    const res = await apiRequest("POST", `${scopeBase()}/vpn/compile`, payload);
+    _renderVpnCompiledOutput(outSlot, res);
+    toast(res.applied ? `WireGuard gateway applied live (${res.applied_count} objects)` : "WireGuard site-to-site gateway compiled with zero CIDR overlap", "ok");
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
 function renderVpn(container) {
   container.appendChild(pageHeader(t("navVpn"), t("vpnDesc"), "vpn", []));
   const firstVpc = state.resources.find((r) => r.kind === "network");
   const [nameIn, projCidrIn, remoteCidrsIn] = [textInput("", "hq-office"), textInput("", (firstVpc && firstVpc.spec && firstVpc.spec.cidr) || "10.42.0.0/24"), textInput("", "192.168.10.0/24, 192.168.20.0/24")];
   const [tunnelCidrIn, endpointIn, peerKeyIn] = [textInput("", "169.254.250.0/30"), textInput("", "vpn.office.example:51820"), textInput("44-char base64 X25519 peer public key")];
   const [listenPortIn, mtuIn, errSlot, outSlot] = [numInput("51820"), numInput("1420"), divBox(), divBox()];
-  async function compileVpn(applyLive) {
-    errSlot.textContent = "";
-    outSlot.textContent = "";
-    try {
-      const res = await apiRequest("POST", `${scopeBase()}/vpn/compile`, {
-        name: nameIn.value.trim() || "hq-office", project_cidr: projCidrIn.value.trim(),
-        remote_cidrs: remoteCidrsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-        tunnel_cidr: tunnelCidrIn.value.trim(), peer_endpoint: endpointIn.value.trim(), peer_public_key: peerKeyIn.value.trim(),
-        listen_port: Number(listenPortIn.value) || 51820, mtu: Number(mtuIn.value) || 1420, apply: Boolean(applyLive),
-      });
-      _renderVpnCompiledOutput(outSlot, res);
-      toast(res.applied ? `WireGuard gateway applied live (${res.applied_count} objects)` : "WireGuard site-to-site gateway compiled with zero CIDR overlap", "ok");
-    } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-  }
+  const compileVpn = (applyLive) => _runVpnCompile(errSlot, outSlot, {
+    name: nameIn.value.trim() || "hq-office", project_cidr: projCidrIn.value.trim(),
+    remote_cidrs: remoteCidrsIn.value.split(",").map((s) => s.trim()).filter(Boolean),
+    tunnel_cidr: tunnelCidrIn.value.trim(), peer_endpoint: endpointIn.value.trim(), peer_public_key: peerKeyIn.value.trim(),
+    listen_port: Number(listenPortIn.value) || 51820, mtu: Number(mtuIn.value) || 1420, apply: Boolean(applyLive),
+  });
   container.appendChild(cardBox(
     cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", () => _generateSampleWireGuardKey(peerKeyIn))),
     errSlot,
@@ -1378,6 +1380,20 @@ function _renderSecurityPostureAndPss(slot, certRes, hardRes, imgRes, postRes) {
   if (hardList.length) _renderPssHardeningDrilldownCard(slot, hs, hardList);
 }
 
+function _buildSupportGrantRow(g, supBase) {
+  return [
+    cellMono(g.ticket_ref), g.vendor_engineer, cellMono(g.scope), `${g.ttl_minutes}m`, statusPill(g.status), g.expires_at ? formatDate(g.expires_at) : "—",
+    pageActions(
+      g.status === "pending_customer_approval" ? btnSm(t("approve"), async () => {
+        try { await apiRequest("POST", `${supBase}/${encodeURIComponent(g.id)}/approve`, {}); toast(`Approved support grant ${g.ticket_ref}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-ok") : null,
+      g.status !== "revoked" ? btn(t("revoke"), async () => {
+        try { await apiRequest("POST", `${supBase}/${encodeURIComponent(g.id)}/revoke`, {}); toast(`Revoked support grant ${g.ticket_ref}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger") : null,
+    ),
+  ];
+}
+
 function _renderSupportAccessCard(slot, supRes) {
   const grants = supRes.items || [];
   const [sErr, engIn, tktIn, scopeSel, ttlIn] = [
@@ -1395,17 +1411,7 @@ function _renderSupportAccessCard(slot, supRes) {
         toast("Support access request logged (awaiting customer-admin approval)", "ok"); renderView();
       } catch (e) { sErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
-    grants.length ? divStyled("margin-top:12px", buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"], grants.map((g) => [
-      cellMono(g.ticket_ref), g.vendor_engineer, cellMono(g.scope), `${g.ttl_minutes}m`, statusPill(g.status), g.expires_at ? formatDate(g.expires_at) : "—",
-      pageActions(
-        g.status === "pending_customer_approval" ? btnSm(t("approve"), async () => {
-          try { await apiRequest("POST", `${supBase}/${encodeURIComponent(g.id)}/approve`, {}); toast(`Approved support grant ${g.ticket_ref}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-ok") : null,
-        g.status !== "revoked" ? btn(t("revoke"), async () => {
-          try { await apiRequest("POST", `${supBase}/${encodeURIComponent(g.id)}/revoke`, {}); toast(`Revoked support grant ${g.ticket_ref}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger") : null,
-      ),
-    ]))) : cardSub("No vendor support sessions requested for this organization.", "margin-top:10px"),
+    grants.length ? divStyled("margin-top:12px", buildTable(["Ticket", "Engineer", "Scope", "TTL", "Status", "Expires", "Actions"], grants.map((g) => _buildSupportGrantRow(g, supBase)))) : cardSub("No vendor support sessions requested for this organization.", "margin-top:10px"),
   ));
 }
 

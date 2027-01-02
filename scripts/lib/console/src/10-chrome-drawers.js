@@ -1181,6 +1181,13 @@ function _createVmSerialWsController(res, initialSession, protoBadge, termOut, i
   return { connect, disconnect, sendLine };
 }
 
+async function _mintVmVncTicket(res, origin) {
+  try {
+    await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "vnc", ttl_seconds: 600 });
+    await copyText(`./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol vnc`, "VNC console CLI");
+  } catch (e) { toast(String(e.message || e), "error"); }
+}
+
 async function _openVmSerialConsoleModal(res, errSlot) {
   errSlot.textContent = "";
   try {
@@ -1200,12 +1207,7 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     );
     openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
       btnSm("Connect Live Serial", () => { wsCtrl.connect().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
-      btnSm("VNC Ticket", async () => {
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "vnc", ttl_seconds: 600 });
-          await copyText(`./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol vnc`, "VNC console CLI");
-        } catch (e) { toast(String(e.message || e), "error"); }
-      }),
+      btnSm("VNC Ticket", () => _mintVmVncTicket(res, origin)),
       btnSm("Copy CLI", () => copyText(cmd, "Console ticket CLI")),
       btn(t("close"), closeModal),
     ], wsCtrl.disconnect);
@@ -1427,27 +1429,22 @@ async function doLifecycle(res, action, errSlot) {
   }
 }
 
+async function _execConfirmDeleteResource(res, errSlot) {
+  errSlot.textContent = "";
+  try {
+    await apiRequest("DELETE", `${scopeBase()}/resources/${encodeURIComponent(res.id)}`);
+    await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+    closeModal();
+    document.getElementById("drawer-root").textContent = "";
+    toast(`${res.name} moved to Recycle Bin (7-day retention)`, "warn");
+    await refreshCoreData();
+    renderView();
+  } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+}
+
 function openConfirmDeleteModal(res) {
-  const input = textInput(res.name);
-  const errSlot = divBox();
-  const confirmBtn = el("button", {
-    class: "btn btn-danger",
-    type: "button",
-    text: t("delete"),
-    disabled: true,
-    onclick: async () => {
-      errSlot.textContent = "";
-      try {
-        await apiRequest("DELETE", `${scopeBase()}/resources/${encodeURIComponent(res.id)}`);
-        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-        closeModal();
-        document.getElementById("drawer-root").textContent = "";
-        toast(`${res.name} moved to Recycle Bin (7-day retention)`, "warn");
-        await refreshCoreData();
-        renderView();
-      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-    },
-  });
+  const [input, errSlot] = [textInput(res.name), divBox()];
+  const confirmBtn = el("button", { class: "btn btn-danger", type: "button", text: t("delete"), disabled: true, onclick: () => _execConfirmDeleteResource(res, errSlot) });
   input.addEventListener("input", () => { confirmBtn.disabled = input.value.trim() !== res.name; });
   openModal(`Delete ${res.name}?`, divBox(errSlot,
     el("div", { class: "callout warn" },

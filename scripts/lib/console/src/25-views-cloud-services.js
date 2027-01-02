@@ -217,35 +217,30 @@ async function renderKeys(container) {
   else { sshSlot.textContent = ""; sshSlot.appendChild(renderActionableError(sshRes.reason)); }
 }
 
-async function _openAuditActivityDigestModal() {
-  const aSlot = cardSub("Aggregating platform audit activity by actor and action…");
-  openModal("Live Platform Audit Activity Digest", aSlot, [btn(t("close"), closeModal)]);
-  try {
-    const res = await apiGet("/v1/live/audit/summary");
-    const smA = res.summary || {};
-    aSlot.textContent = "";
-    aSlot.appendChild(kpiRow(
-      kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
-      kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
-    ));
-    if ((res.topActors || []).length) {
-      aSlot.appendChild(cardSub("Top Actors", "font-weight:600;margin-bottom:6px"));
-      aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
-        cellMono(a.actor, true),
-        cellPill(a.role, "muted"),
-        String(a.total),
-        String(a.allowed),
-        cellPill(a.denied, a.denied > 0 ? "warn" : "ok", true),
-      ])));
-    }
-    if ((res.topActions || []).length) {
-      aSlot.appendChild(cardSub("Top Actions", "font-weight:600;margin:12px 0 6px"));
-      aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [cellMono(x.action), String(x.count)])));
-    }
-  } catch (e) {
-    aSlot.textContent = "";
-    aSlot.appendChild(renderActionableError(e));
-  }
+function _openAuditActivityDigestModal() {
+  openAsyncAuditModal(
+    "Live Platform Audit Activity Digest",
+    "Aggregating platform audit activity by actor and action…",
+    "/v1/live/audit/summary",
+    (aSlot, res) => {
+      const smA = res.summary || {};
+      aSlot.appendChild(kpiRow(
+        kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
+        kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
+      ));
+      if ((res.topActors || []).length) {
+        aSlot.appendChild(cardSub("Top Actors", "font-weight:600;margin-bottom:6px"));
+        aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
+          cellMono(a.actor, true), cellPill(a.role, "muted"), String(a.total), String(a.allowed),
+          cellPill(a.denied, a.denied > 0 ? "warn" : "ok", true),
+        ])));
+      }
+      if ((res.topActions || []).length) {
+        aSlot.appendChild(cardSub("Top Actions", "font-weight:600;margin:12px 0 6px"));
+        aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [cellMono(x.action), String(x.count)])));
+      }
+    },
+  );
 }
 
 function _openAuditEventDetailModal(ev) {

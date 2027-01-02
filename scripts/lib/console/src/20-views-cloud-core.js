@@ -556,13 +556,9 @@ async function _openCdiGoldenImageManifestsModal() {
 
 function _buildCreateVmControls(row2) {
   const imgSel = selBox(...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)));
-  const vpcs = state.resources.filter((r) => r.kind === "network");
-  const vpcSel = selBox(optEl("", "(None / default)"), ...vpcs.map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
-  const sshSel = selBox(optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"),
-    ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)),
-  );
-  const sevSnpCb = checkInput();
-  const cloudInitIn = textArea("#cloud-config (optional, ssh_pwauth: false enforced)", { rows: "2" });
+  const vpcSel = selBox(optEl("", "(None / default)"), ...state.resources.filter((r) => r.kind === "network").map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
+  const sshSel = selBox(optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"), ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)));
+  const [sevSnpCb, cloudInitIn] = [checkInput(), textArea("#cloud-config (optional, ssh_pwauth: false enforced)", { rows: "2" })];
   row2.appendChild(formField("Verified OS Image", imgSel));
   row2.appendChild(formField("Attach to Private VPC", vpcSel));
   row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
@@ -631,35 +627,26 @@ function _buildCreateLoadBalancerControls(row2) {
   return { extra, buildSpec };
 }
 
+function _buildCreateNetworkControls(row2) {
+  const [cidrIn, cidrV6In] = [textInput("10.60.0.0/24", "10.60.0.0/24"), textInput("fd00:5312::/64 (optional dual-stack IPv6)")];
+  row2.appendChild(formField("Private RFC1918 IPv4 CIDR", cidrIn));
+  row2.appendChild(formField("Dual-Stack IPv6 CIDR (optional)", cidrV6In));
+  return { extra: null, buildSpec: () => ({ ...(cidrIn.value.trim() ? { cidr: cidrIn.value.trim() } : {}), ...(cidrV6In.value.trim() ? { cidrV6: cidrV6In.value.trim() } : {}) }) };
+}
+
+function _buildCreateVolumeControls(row2) {
+  const volClassSel = selBox(optEl("replicated", "Longhorn Replicated (3x HA + off-site snapshots)"), optEl("linstor-nvme", "LINSTOR/DRBD NVMe (low-latency high-IOPS)"));
+  const volEncSel = selBox(optEl("cluster-vault", "Cluster Vault KMS (LUKS2 AES-256-XTS)"), optEl("org-hyok-kms", "Org HYOK External KMS (customer-owned key)"));
+  row2.appendChild(formField("Block Storage Engine", volClassSel));
+  row2.appendChild(formField("Volume Encryption Custody", volEncSel));
+  return { extra: null, buildSpec: () => ({ storageClass: volClassSel.value, encryption: volEncSel.value }) };
+}
+
 function _buildCreateKindControls(kind) {
   const row2 = formRow();
-  let extra = null;
-  let buildSpec = () => ({});
-  if (kind === "network") {
-    const cidrIn = textInput("10.60.0.0/24", "10.60.0.0/24");
-    const cidrV6In = textInput("fd00:5312::/64 (optional dual-stack IPv6)");
-    row2.appendChild(formField("Private RFC1918 IPv4 CIDR", cidrIn));
-    row2.appendChild(formField("Dual-Stack IPv6 CIDR (optional)", cidrV6In));
-    buildSpec = () => {
-      const s = {};
-      if (cidrIn.value.trim()) s.cidr = cidrIn.value.trim();
-      if (cidrV6In.value.trim()) s.cidrV6 = cidrV6In.value.trim();
-      return s;
-    };
-  } else if (kind === "loadbalancer") {
-    ({ extra, buildSpec } = _buildCreateLoadBalancerControls(row2));
-  } else if (kind === "vm") {
-    ({ extra, buildSpec } = _buildCreateVmControls(row2));
-  } else if (kind === "postgres") {
-    ({ extra, buildSpec } = _buildCreatePostgresControls(row2));
-  } else if (kind === "volume") {
-    const volClassSel = selBox(optEl("replicated", "Longhorn Replicated (3x HA + off-site snapshots)"), optEl("linstor-nvme", "LINSTOR/DRBD NVMe (low-latency high-IOPS)"));
-    const volEncSel = selBox(optEl("cluster-vault", "Cluster Vault KMS (LUKS2 AES-256-XTS)"), optEl("org-hyok-kms", "Org HYOK External KMS (customer-owned key)"));
-    row2.appendChild(formField("Block Storage Engine", volClassSel));
-    row2.appendChild(formField("Volume Encryption Custody", volEncSel));
-    buildSpec = () => ({ storageClass: volClassSel.value, encryption: volEncSel.value });
-  }
-  return { row2, extra, buildSpec };
+  const builders = { network: _buildCreateNetworkControls, loadbalancer: _buildCreateLoadBalancerControls, vm: _buildCreateVmControls, postgres: _buildCreatePostgresControls, volume: _buildCreateVolumeControls };
+  const built = builders[kind] ? builders[kind](row2) : { extra: null, buildSpec: () => ({}) };
+  return { row2, extra: built.extra, buildSpec: built.buildSpec };
 }
 
 function _renderCreateImpactBox(nameIn, regSel, deltaEur) {
@@ -1072,6 +1059,24 @@ function _openRequestPeeringModal(vpcs) {
   ]);
 }
 
+function _buildPeeringRow(p) {
+  return [
+    cellMono(p.id), cellPill(p.direction),
+    `${p.source_org_id}/${p.source_project_id} (${p.source_network_id})`,
+    `${p.target_org_id}/${p.target_project_id} (${p.target_network_id})`,
+    statusPill(p.status),
+    (p.status === "pending" && p.direction !== "outgoing")
+      ? btnSm(t("approve"), async () => {
+        try {
+          await apiRequest("POST", `${scopeBase()}/peerings/${encodeURIComponent(p.id)}/approve`, {});
+          toast("VPC peering approved & NetworkPolicy reconciled", "ok");
+          renderView();
+        } catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-ok")
+      : "—",
+  ];
+}
+
 async function renderPeerings(container) {
   const vpcs = state.resources.filter((r) => r.kind === "network");
   container.appendChild(pageHeader(t("navPeerings"), t("peeringsDesc"), "resources", [
@@ -1083,23 +1088,7 @@ async function renderPeerings(container) {
     const items = (await apiGet(`${scopeBase()}/peerings`)).items || [];
     slot.textContent = "";
     if (!items.length) { slot.appendChild(emptyState("No VPC peerings in this project.")); return; }
-    slot.appendChild(buildTable(["ID", "Direction", "Source VPC", "Target VPC", "Status", "Action"],
-      items.map((p) => [
-        cellMono(p.id), cellPill(p.direction),
-        `${p.source_org_id}/${p.source_project_id} (${p.source_network_id})`,
-        `${p.target_org_id}/${p.target_project_id} (${p.target_network_id})`,
-        statusPill(p.status),
-        (p.status === "pending" && p.direction !== "outgoing")
-          ? btnSm(t("approve"), async () => {
-            try {
-              await apiRequest("POST", `${scopeBase()}/peerings/${encodeURIComponent(p.id)}/approve`, {});
-              toast("VPC peering approved & NetworkPolicy reconciled", "ok");
-              renderView();
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-ok")
-          : "—",
-      ]),
-    ));
+    slot.appendChild(buildTable(["ID", "Direction", "Source VPC", "Target VPC", "Status", "Action"], items.map(_buildPeeringRow)));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
@@ -1197,21 +1186,22 @@ function _renderClusterGovernanceCard(slot, liveGov) {
   ));
 }
 
+function _exportHostHardwareCsv(fss, nvs) {
+  downloadCsv("swirl-host-storage-hardware.csv", ["Kind", "Node", "DeviceOrMount", "Detail", "UsedOrWearPct", "Extra"], [
+    ...fss.map((f) => ["Filesystem", f.node, f.mountpoint, `${f.device} (${f.fstype})`, String(f.usedPct), `${f.usedGiB}/${f.sizeGiB} GiB`]),
+    ...nvs.map((n) => ["NVMe", n.node, n.device, `${n.model} fw=${n.firmware}`, String(n.wearPct ?? ""), `R=${n.readMBs}MB/s W=${n.writeMBs}MB/s`]),
+  ]);
+}
+
 function _renderHostHardwareCard(slot, liveStor) {
   if (!(liveStor && liveStor.available)) return;
-  const fss = liveStor.filesystems || [];
-  const nvs = liveStor.nvmeDrives || [];
+  const [fss, nvs, ss, th] = [liveStor.filesystems || [], liveStor.nvmeDrives || [], liveStor.summary || {}, liveStor.thermals || {}];
   if (!fss.length && !nvs.length) return;
-  const ss = liveStor.summary || {};
-  const th = liveStor.thermals || {};
   slot.appendChild(cardMb(
     cardHeader(
       `Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals`,
       `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}`,
-      btnSm("Export Hardware CSV", () => downloadCsv("swirl-host-storage-hardware.csv", ["Kind", "Node", "DeviceOrMount", "Detail", "UsedOrWearPct", "Extra"], [
-        ...fss.map((f) => ["Filesystem", f.node, f.mountpoint, `${f.device} (${f.fstype})`, String(f.usedPct), `${f.usedGiB}/${f.sizeGiB} GiB`]),
-        ...nvs.map((n) => ["NVMe", n.node, n.device, `${n.model} fw=${n.firmware}`, String(n.wearPct ?? ""), `R=${n.readMBs}MB/s W=${n.writeMBs}MB/s`]),
-      ])),
+      btnSm("Export Hardware CSV", () => _exportHostHardwareCsv(fss, nvs)),
     ),
     fss.length ? divStyled("margin-bottom:12px", buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
       cellMono(f.node), cellMono(f.mountpoint, true), cellMonoMd(`${f.device} (${f.fstype})`),
@@ -1898,6 +1888,15 @@ async function _renderFinopsQuotas(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+const _FINOPS_TAB_DEFS = [
+  ["quotas", "Quotas, Invoice & Price Promise"],
+  ["live-metering", "Live Cluster Metering (Prometheus)"],
+  ["rightsizing", "Right-Sizing & OOM Advisor"],
+  ["quote", "Hyperscaler Bill-to-Swirl Quote"],
+  ["office-hours", "Office-Hours Non-Prod Scheduler"],
+  ["rate-card", "Rate Card & Pricing"],
+];
+
 async function renderFinops(container) {
   container.appendChild(pageHeader(t("navFinops"), t("finopsDesc"), "finops", [
     btnSm("Download FOCUS 1.0 CSV", async () => {
@@ -1908,23 +1907,12 @@ async function renderFinops(container) {
       } catch (e) { toast(e.message, "err"); }
     }),
   ]));
-  const tabs = [
-    ["quotas", "Quotas, Invoice & Price Promise"],
-    ["live-metering", "Live Cluster Metering (Prometheus)"],
-    ["rightsizing", "Right-Sizing & OOM Advisor"],
-    ["quote", "Hyperscaler Bill-to-Swirl Quote"],
-    ["office-hours", "Office-Hours Non-Prod Scheduler"],
-    ["rate-card", "Rate Card & Pricing"],
-  ];
-  container.appendChild(filterPills("margin-bottom:14px", tabs.map(([id, lbl]) =>
-    filterPill(lbl, state.finopsTab === id, () => { state.finopsTab = id; renderView(); })
+  container.appendChild(filterPills("margin-bottom:14px", _FINOPS_TAB_DEFS.map(([id, lbl]) =>
+    filterPill(lbl, state.finopsTab === id, () => { state.finopsTab = id; renderView(); }),
   )));
   const tabHandlers = {
-    "live-metering": _renderFinopsLiveMetering,
-    rightsizing: _renderFinopsRightsizing,
-    quote: _renderFinopsBillQuote,
-    "rate-card": renderRateCard,
-    "office-hours": _renderFinopsOfficeHours,
+    "live-metering": _renderFinopsLiveMetering, rightsizing: _renderFinopsRightsizing,
+    quote: _renderFinopsBillQuote, "rate-card": renderRateCard, "office-hours": _renderFinopsOfficeHours,
   };
   await (tabHandlers[state.finopsTab] || _renderFinopsQuotas)(container);
 }

@@ -517,34 +517,23 @@ function downloadCsv(filename, headers, rows) {
   return downloadFile(filename, lines.join("\n") + "\n", "text/csv;charset=utf-8");
 }
 
+function _setAutoRefreshInterval(sec) {
+  state.autoRefreshSec = sec;
+  if (state._autoTimer) { clearInterval(state._autoTimer); state._autoTimer = null; }
+  if (sec <= 0) { toast("Auto-refresh disabled", "ok"); return; }
+  state._autoTimer = setInterval(() => {
+    const modalRoot = document.getElementById("modal-root");
+    const modalOpen = modalRoot && modalRoot.childNodes && modalRoot.childNodes.length > 0;
+    if (!modalOpen && ["overview", "live-cluster"].includes(state.view)) renderView();
+  }, sec * 1000);
+  toast(`Wallboard auto-refresh enabled (every ${sec}s)`, "ok");
+}
+
 function buildAutoRefreshControl() {
   const sel = el("select", { style: "max-width:130px;font-size:12px", "aria-label": "Auto-refresh interval" },
-    ...[0, 15, 30, 60].map((sec) => {
-      const o = optEl(String(sec), sec === 0 ? "Auto: Off" : `Auto: ${sec}s`);
-      if ((state.autoRefreshSec || 0) === sec) o.selected = true;
-      return o;
-    }),
+    ...[0, 15, 30, 60].map((sec) => el("option", { value: String(sec), text: sec === 0 ? "Auto: Off" : `Auto: ${sec}s`, selected: (state.autoRefreshSec || 0) === sec ? "selected" : null })),
   );
-  sel.addEventListener("change", () => {
-    const sec = Number(sel.value) || 0;
-    state.autoRefreshSec = sec;
-    if (state._autoTimer) {
-      clearInterval(state._autoTimer);
-      state._autoTimer = null;
-    }
-    if (sec > 0) {
-      state._autoTimer = setInterval(() => {
-        const modalRoot = document.getElementById("modal-root");
-        const modalOpen = modalRoot && modalRoot.childNodes && modalRoot.childNodes.length > 0;
-        if (!modalOpen && ["overview", "live-cluster"].includes(state.view)) {
-          renderView();
-        }
-      }, sec * 1000);
-      toast(`Wallboard auto-refresh enabled (every ${sec}s)`, "ok");
-    } else {
-      toast("Auto-refresh disabled", "ok");
-    }
-  });
+  sel.addEventListener("change", () => _setAutoRefreshInterval(Number(sel.value) || 0));
   return sel;
 }
 
