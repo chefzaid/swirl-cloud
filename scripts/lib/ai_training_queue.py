@@ -276,6 +276,52 @@ def complete_training_job(
     return get_training_job(plane, job_id)
 
 
+def _render_kueue_job_manifest(job: dict, ns: str, tenant_labels: dict, cmd_args: list[str]) -> dict:
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+            "name": job["name"],
+            "namespace": ns,
+            "labels": {
+                **tenant_labels,
+                "kueue.x-k8s.io/queue-name": f"{job['project_id']}-gpu-queue",
+                "swirl.cloud/training-job-id": job["id"],
+            },
+        },
+        "spec": {
+            "suspend": True,  # Kueue unsuspends when GPU quota admits
+            "activeDeadlineSeconds": int(job["max_hours"] * 3600),
+            "template": {
+                "spec": {
+                    "priorityClassName": "swirl-batch-preemptible",
+                    "restartPolicy": "OnFailure",
+                    "hostUsers": False,
+                    "automountServiceAccountToken": False,
+                    "securityContext": {
+                        "runAsNonRoot": True,
+                        "runAsUser": 10001,
+                        "seccompProfile": {"type": "RuntimeDefault"},
+                    },
+                    "containers": [
+                        {
+                            "name": "trainer",
+                            "image": job["image"],
+                            "args": cmd_args,
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                            "resources": {"limits": {"nvidia.com/gpu": job["gpus"]}},
+                        }
+                    ],
+                }
+            },
+        },
+    }
+
+
 def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dict]:
     """Render Kueue ClusterQueue, LocalQueue, and preemptible Kubernetes Job manifests."""
     if isinstance(cluster_gpu_quota, bool) or not isinstance(cluster_gpu_quota, int) or cluster_gpu_quota < 1:
@@ -309,54 +355,8 @@ def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dic
         {
             "apiVersion": "kueue.x-k8s.io/v1beta1",
             "kind": "LocalQueue",
-            "metadata": {
-                "name": f"{job['project_id']}-gpu-queue",
-                "namespace": ns,
-                "labels": dict(tenant_labels),
-            },
+            "metadata": {"name": f"{job['project_id']}-gpu-queue", "namespace": ns, "labels": dict(tenant_labels)},
             "spec": {"clusterQueue": "swirl-gpu-fairshare"},
         },
-        {
-            "apiVersion": "batch/v1",
-            "kind": "Job",
-            "metadata": {
-                "name": job["name"],
-                "namespace": ns,
-                "labels": {
-                    **tenant_labels,
-                    "kueue.x-k8s.io/queue-name": f"{job['project_id']}-gpu-queue",
-                    "swirl.cloud/training-job-id": job["id"],
-                },
-            },
-            "spec": {
-                "suspend": True,  # Kueue unsuspends when GPU quota admits
-                "activeDeadlineSeconds": int(job["max_hours"] * 3600),
-                "template": {
-                    "spec": {
-                        "priorityClassName": "swirl-batch-preemptible",
-                        "restartPolicy": "OnFailure",
-                        "hostUsers": False,
-                        "automountServiceAccountToken": False,
-                        "securityContext": {
-                            "runAsNonRoot": True,
-                            "runAsUser": 10001,
-                            "seccompProfile": {"type": "RuntimeDefault"},
-                        },
-                        "containers": [
-                            {
-                                "name": "trainer",
-                                "image": job["image"],
-                                "args": cmd_args,
-                                "securityContext": {
-                                    "allowPrivilegeEscalation": False,
-                                    "readOnlyRootFilesystem": True,
-                                    "capabilities": {"drop": ["ALL"]},
-                                },
-                                "resources": {"limits": {"nvidia.com/gpu": job["gpus"]}},
-                            }
-                        ],
-                    }
-                },
-            },
-        },
+        _render_kueue_job_manifest(job, ns, tenant_labels, cmd_args),
     ]

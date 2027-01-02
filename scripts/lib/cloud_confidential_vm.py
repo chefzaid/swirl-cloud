@@ -26,6 +26,19 @@ class AttestationError(ValueError):
     """Raised when an AMD SEV-SNP attestation report fails signature or policy checks."""
 
 
+def _sev_snp_vm_domain(vcpu: int, memory_mib: int) -> dict:
+    return {
+        "cpu": {"cores": int(vcpu), "dedicatedCpuPlacement": True},
+        "memory": {"guest": f"{int(memory_mib)}Mi"},
+        "launchSecurity": {"sev": {"policy": {"encryptedState": True, "noDebug": True}}},
+        "firmware": {"bootloader": {"efi": {"secureBoot": False}}},
+        "devices": {
+            "autoattachMemBalloon": False,
+            "disks": [{"name": "rootdisk", "disk": {"bus": "virtio"}}],
+        },
+    }
+
+
 def render_sev_snp_vm_manifest(
     *,
     org_id: str,
@@ -61,51 +74,16 @@ def render_sev_snp_vm_manifest(
                 "swirl.cloud/project": project_id,
                 "swirl.cloud/confidential-vm": "amd-sev-snp",
             },
-            "annotations": {
-                "swirl.cloud/sev-snp-expected-measurement": expected_measurement,
-            },
+            "annotations": {"swirl.cloud/sev-snp-expected-measurement": expected_measurement},
         },
         "spec": {
             "running": True,
             "template": {
-                "metadata": {
-                    "labels": {
-                        "swirl.cloud/vm": name,
-                        "swirl.cloud/confidential-vm": "amd-sev-snp",
-                    }
-                },
+                "metadata": {"labels": {"swirl.cloud/vm": name, "swirl.cloud/confidential-vm": "amd-sev-snp"}},
                 "spec": {
-                    "nodeSelector": {
-                        "swirl.cloud/amd-sev-snp": "true",
-                        "kubernetes.io/arch": "amd64",
-                    },
-                    "domain": {
-                        "cpu": {"cores": int(vcpu), "dedicatedCpuPlacement": True},
-                        "memory": {"guest": f"{int(memory_mib)}Mi"},
-                        "launchSecurity": {
-                            "sev": {
-                                "policy": {
-                                    "encryptedState": True,
-                                    "noDebug": True,
-                                }
-                            }
-                        },
-                        "firmware": {
-                            "bootloader": {"efi": {"secureBoot": False}},
-                        },
-                        "devices": {
-                            "autoattachMemBalloon": False,
-                            "disks": [
-                                {"name": "rootdisk", "disk": {"bus": "virtio"}},
-                            ],
-                        },
-                    },
-                    "volumes": [
-                        {
-                            "name": "rootdisk",
-                            "dataVolume": {"name": f"{name}-root-{int(disk_gib)}gi"},
-                        }
-                    ],
+                    "nodeSelector": {"swirl.cloud/amd-sev-snp": "true", "kubernetes.io/arch": "amd64"},
+                    "domain": _sev_snp_vm_domain(vcpu, memory_mib),
+                    "volumes": [{"name": "rootdisk", "dataVolume": {"name": f"{name}-root-{int(disk_gib)}gi"}}],
                 },
             },
         },

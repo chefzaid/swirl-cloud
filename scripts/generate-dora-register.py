@@ -123,6 +123,40 @@ def _validate_country(label, code):
     return c
 
 
+def _build_dora_service_tables(contract_ref, entity_lei, provider_id, data_cc, audit_s, exit_test_s, critical_or_important):
+    b_02_02 = [
+        {
+            "contract_reference_number": contract_ref,
+            "entity_lei": entity_lei,
+            "provider_id": provider_id,
+            "ict_service_type": svc_code,
+            "supported_function": func_desc,
+            "critical_or_important": ("no", "yes")[bool(critical_or_important)],
+            "data_storage_country": data_cc,
+            "data_processing_country": data_cc,
+            "personal_data_processed": "yes",
+        }
+        for svc_code, func_desc in DEFAULT_SERVICES
+    ]
+    b_07_01 = [
+        {
+            "contract_reference_number": contract_ref,
+            "provider_id": provider_id,
+            "ict_service_type": svc_code,
+            "substitutability_assessment": "easily_substitutable",
+            "reason_if_not_substitutable": "",
+            "last_audit_date": audit_s,
+            "exit_plan_exists": "yes",
+            "exit_plan_reference": "docs/guides/exit-plan.md",
+            "last_exit_test_date": exit_test_s,
+            "reintegration_possibility": "easy",
+            "impact_of_discontinuing": "medium",
+        }
+        for svc_code, _func_desc in DEFAULT_SERVICES
+    ]
+    return b_02_02, b_07_01
+
+
 def _build_dora_tables(
     *,
     contract_ref,
@@ -152,36 +186,9 @@ def _build_dora_tables(
         "governing_law_country": law_cc,
         "exit_plan_reference": "docs/guides/exit-plan.md",
     }]
-    b_02_02 = [
-        {
-            "contract_reference_number": contract_ref,
-            "entity_lei": entity_lei,
-            "provider_id": provider_id,
-            "ict_service_type": svc_code,
-            "supported_function": func_desc,
-            "critical_or_important": "yes" if critical_or_important else "no",
-            "data_storage_country": data_cc,
-            "data_processing_country": data_cc,
-            "personal_data_processed": "yes",
-        }
-        for svc_code, func_desc in DEFAULT_SERVICES
-    ]
-    b_07_01 = [
-        {
-            "contract_reference_number": contract_ref,
-            "provider_id": provider_id,
-            "ict_service_type": svc_code,
-            "substitutability_assessment": "easily_substitutable",
-            "reason_if_not_substitutable": "",
-            "last_audit_date": audit_s,
-            "exit_plan_exists": "yes",
-            "exit_plan_reference": "docs/guides/exit-plan.md",
-            "last_exit_test_date": exit_test_s,
-            "reintegration_possibility": "easy",
-            "impact_of_discontinuing": "medium",
-        }
-        for svc_code, _func_desc in DEFAULT_SERVICES
-    ]
+    b_02_02, b_07_01 = _build_dora_service_tables(
+        contract_ref, entity_lei, provider_id, data_cc, audit_s, exit_test_s, critical_or_important,
+    )
     b_05_01 = [{
         "provider_id": provider_id,
         "provider_name": provider_name,

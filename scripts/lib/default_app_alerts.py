@@ -47,37 +47,8 @@ def _alert_rule(alert: str, expr: str, for_dur: str, severity: str, runbook: str
     }
 
 
-def render_default_application_alerts(
-    *,
-    app_name: str,
-    namespaces: list[str],
-    runbook_base_url: str,
-    thresholds: dict[str, Any] | None = None,
-) -> str:
-    """Return validated Prometheus rules YAML for an onboarded application."""
-    if not _APP_RE.match(app_name):
-        raise ValueError(f"Invalid application name: {app_name!r}")
-    if not namespaces:
-        raise ValueError("At least one namespace is required")
-    if not runbook_base_url.startswith("https://"):
-        raise ValueError("runbook_base_url must use https://")
-
-    cfg = {
-        "error_rate_ratio": 0.05,
-        "latency_p95_seconds": 1.5,
-        "restarts_15m": 3,
-        "memory_ratio": 0.90,
-        "cert_expiry_days": 14,
-    }
-    if thresholds:
-        cfg.update(thresholds)
-
-    ns_regex = "|".join(sorted(set(namespaces)))
-    ns_matcher = f'namespace="{namespaces[0]}"' if len(set(namespaces)) == 1 else f'namespace=~"{ns_regex}"'
-    prefix = _camel_prefix(app_name)
-    base = runbook_base_url.rstrip("/")
-
-    rules = [
+def _build_default_alert_rules(app_name: str, prefix: str, ns_matcher: str, base: str, cfg: dict[str, Any]) -> list[dict]:
+    return [
         _alert_rule(
             f"{prefix}IngressErrorRateHigh",
             f'sum by (namespace, service) (rate(traefik_service_requests_total{{{ns_matcher},code=~"5.."}}[10m])) '
@@ -141,9 +112,37 @@ def render_default_application_alerts(
         ),
     ]
 
-    raw_yaml = yaml.safe_dump(
-        {"groups": [{"name": "defaults", "rules": rules}]},
-        sort_keys=False,
-    )
+
+def render_default_application_alerts(
+    *,
+    app_name: str,
+    namespaces: list[str],
+    runbook_base_url: str,
+    thresholds: dict[str, Any] | None = None,
+) -> str:
+    """Return validated Prometheus rules YAML for an onboarded application."""
+    if not _APP_RE.match(app_name):
+        raise ValueError(f"Invalid application name: {app_name!r}")
+    if not namespaces:
+        raise ValueError("At least one namespace is required")
+    if not runbook_base_url.startswith("https://"):
+        raise ValueError("runbook_base_url must use https://")
+
+    cfg = {
+        "error_rate_ratio": 0.05,
+        "latency_p95_seconds": 1.5,
+        "restarts_15m": 3,
+        "memory_ratio": 0.90,
+        "cert_expiry_days": 14,
+    }
+    if thresholds:
+        cfg.update(thresholds)
+
+    ns_regex = "|".join(sorted(set(namespaces)))
+    ns_matcher = f'namespace="{namespaces[0]}"' if len(set(namespaces)) == 1 else f'namespace=~"{ns_regex}"'
+    prefix = _camel_prefix(app_name)
+    base = runbook_base_url.rstrip("/")
+    rules = _build_default_alert_rules(app_name, prefix, ns_matcher, base, cfg)
+    raw_yaml = yaml.safe_dump({"groups": [{"name": "defaults", "rules": rules}]}, sort_keys=False)
     # Validate directly through the platform's own strict application_alerts validator!
     return application_alerts.validate(raw_yaml, app_name, namespaces)
