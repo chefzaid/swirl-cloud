@@ -990,6 +990,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/ansible-inventory": {"get": {"summary": "Export active European bare-metal fleet into a secret-free Ansible INI inventory"}},
     "/v1/baremetal/compare": {"post": {"summary": "Compare 2-6 EU dedicated-server SKUs side-by-side on TCO, unit economics & hyperscaler savings"}},
     "/v1/baremetal/tco": {"get": {"summary": "Compute active EU dedicated fleet 12m/36m TCO & sovereign savings vs hyperscaler clouds"}},
+    "/v1/baremetal/compliance-report": {"get": {"summary": "Generate SHA-256 sealed ISO 27001 / NIS2 / DORA / GDPR sovereign EU bare-metal compliance report"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},

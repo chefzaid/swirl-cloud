@@ -236,33 +236,22 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
     sub = parts[2]
     if method != "GET":
         return False
-    if sub == "wipe-certificates" and len(parts) == 3:
-        certs = eu_baremetal.list_wipe_certificates(ctx.plane)
-        return bool(handler._send(200, {"count": len(certs), "items": certs}))
-    if sub == "summary" and len(parts) == 3:
-        return bool(handler._send(200, eu_baremetal.summarize_fleet_finops(ctx.plane)))
     if sub == "network" and len(parts) == 4 and parts[3] == "plan":
         prov = (parse_qs(parsed.query).get("provider", [""])[0] or "").strip() or None
         return bool(handler._send(200, eu_baremetal.render_private_network_plan(ctx.plane, provider=prov)))
-    if sub == "tofu-export" and len(parts) == 3:
-        fleet = eu_baremetal.list_servers(ctx.plane, include_decommissioned=False)
-        hcl = eu_baremetal.render_baremetal_tofu_hcl(fleet)
-        return bool(handler._send(200, {
-            "serverCount": len(fleet),
-            "hcl": hcl,
-            "hclSha256": eu_baremetal.sha256_canonical_json({"hcl": hcl}),
-        }))
-    if sub == "ansible-inventory" and len(parts) == 3:
-        qs = parse_qs(parsed.query)
-        return bool(handler._send(200, eu_baremetal.render_ansible_inventory(
-            ctx.plane,
-            include_quarantined=_qs_bool(qs, "include_quarantined"),
-            ansible_user=(qs.get("ansible_user", ["swirl"])[0] or "swirl").strip(),
-        )))
-    if sub == "tco" and len(parts) == 3:
-        months = _qs_int(parse_qs(parsed.query), "months") or 12
-        return bool(handler._send(200, eu_baremetal.compute_fleet_tco(ctx.plane, months=months)))
-    return False
+    if len(parts) != 3:
+        return False
+    qs = parse_qs(parsed.query)
+    dispatch = {
+        "wipe-certificates": lambda: (lambda cs: {"count": len(cs), "items": cs})(eu_baremetal.list_wipe_certificates(ctx.plane)),
+        "summary": lambda: eu_baremetal.summarize_fleet_finops(ctx.plane),
+        "tofu-export": lambda: (lambda fl: {"serverCount": len(fl), "hcl": eu_baremetal.render_baremetal_tofu_hcl(fl), "hclSha256": eu_baremetal.sha256_canonical_json({"hcl": eu_baremetal.render_baremetal_tofu_hcl(fl)})})(eu_baremetal.list_servers(ctx.plane, include_decommissioned=False)),
+        "ansible-inventory": lambda: eu_baremetal.render_ansible_inventory(ctx.plane, include_quarantined=_qs_bool(qs, "include_quarantined"), ansible_user=(qs.get("ansible_user", ["swirl"])[0] or "swirl").strip()),
+        "tco": lambda: eu_baremetal.compute_fleet_tco(ctx.plane, months=_qs_int(qs, "months") or 12),
+        "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(ctx.plane),
+    }
+    fn = dispatch.get(sub)
+    return bool(handler._send(200, fn())) if fn is not None else False
 
 
 def _handle_blueprints_route(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
