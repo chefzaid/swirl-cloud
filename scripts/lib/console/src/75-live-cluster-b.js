@@ -1034,34 +1034,27 @@ async function _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, onL
 }
 
 function _renderBackupsDbRestoreCard(slot) {
-  const dbJobsSlot = cardSub(t("loading"));
-  const dbEngSel = selBox(optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)"));
-  const dbNameIn = textInput("e.g. keycloak or app_db");
-  const dbModeSel = selBox(optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"));
-  const dbErr = divBox();
-  const dbChips = divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px");
-
+  const [dbJobsSlot, dbEngSel, dbNameIn, dbModeSel, dbErr, dbChips] = [
+    cardSub(t("loading")),
+    selBox(optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)")),
+    textInput("e.g. keycloak or app_db"),
+    selBox(optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB")),
+    divBox(), divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"),
+  ];
   async function loadDbRestoreJobs() {
     try {
       const res = await apiGet("/v1/live/backups/database-jobs");
       dbChips.textContent = "";
-      for (const d of (res.discoveredPostgresDatabases || [])) {
-        dbChips.appendChild(filterPill(d, false, () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; }));
-      }
+      for (const d of (res.discoveredPostgresDatabases || [])) dbChips.appendChild(filterPill(d, false, () => { dbEngSel.value = "postgresql"; dbNameIn.value = d; }));
       dbJobsSlot.textContent = "";
       dbJobsSlot.appendChild(_buildDbRestoreJobsTable(res.jobs || [], loadDbRestoreJobs));
     } catch (e) { dbJobsSlot.textContent = ""; dbJobsSlot.appendChild(renderActionableError(e)); }
   }
-
   slot.appendChild(cardBox(
     cardHeader("1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)", "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live.", btnSm("Refresh Jobs", loadDbRestoreJobs)),
     dbErr, dbChips,
-    formRow(
-      formField("Database Engine", dbEngSel),
-      formField("Target Database Name", dbNameIn),
-      formField("Execution Mode", dbModeSel),
-      fieldEnd(btn("Run Live Restore Job", () => _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, loadDbRestoreJobs), "btn btn-primary")),
-    ),
+    formRow(formField("Database Engine", dbEngSel), formField("Target Database Name", dbNameIn), formField("Execution Mode", dbModeSel),
+      fieldEnd(btn("Run Live Restore Job", () => _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, loadDbRestoreJobs), "btn btn-primary"))),
     dbJobsSlot,
   ));
   loadDbRestoreJobs();
@@ -1662,10 +1655,8 @@ async function renderLiveCluster(container) {
   container.appendChild(slot);
   try {
     const [summary, workloads, argo, backups] = await Promise.all([
-      apiGetLive("/live/cluster/summary"),
-      apiGetLive("/live/workloads", { deployments: [], pods: [] }),
-      apiGetLive("/live/argocd/applications", { applications: [] }),
-      apiGetLive("/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
+      apiGetLive("/live/cluster/summary"), apiGetLive("/live/workloads", { deployments: [], pods: [] }),
+      apiGetLive("/live/argocd/applications", { applications: [] }), apiGetLive("/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
     ]);
     slot.textContent = "";
     if (!summary.available) {
@@ -1677,11 +1668,7 @@ async function renderLiveCluster(container) {
     }
     const c = summary.counts || {};
     _renderLiveClusterKpis(slot, summary, argo, backups, c);
-    const renderTab = _LIVE_CLUSTER_TAB_RENDERERS[state.liveTab] || renderLiveTabNodes;
-    await renderTab(slot, { summary, workloads, argo, backups, c });
-  } catch (err) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(err));
-  }
+    await (_LIVE_CLUSTER_TAB_RENDERERS[state.liveTab] || renderLiveTabNodes)(slot, { summary, workloads, argo, backups, c });
+  } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 

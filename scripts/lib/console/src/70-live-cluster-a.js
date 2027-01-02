@@ -380,9 +380,7 @@ function _renderWorkloadsThrottlingCard(slot, thrRes) {
 
 function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes) {
   if (schRes && schRes.available && schRes.summary) {
-    const ss = schRes.summary;
-    const ag = (ageRes && ageRes.summary) || {};
-    const stSm = (stRes && stRes.summary) || {};
+    const [ss, ag, stSm] = [schRes.summary, (ageRes && ageRes.summary) || {}, (stRes && stRes.summary) || {}];
     slot.appendChild(kpiRow(kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods (${ss.bestEffortPods || 0} BestEffort)`),
       kpiCard("Pending / Unscheduled", String(ss.pendingPods || 0), (schRes.pendingPods || []).map((p) => `${p.namespace}/${p.pod}`).slice(0, 2).join(", ") || "All pods scheduled"),
       kpiCard("Pod Runtime Age", `Avg ${ag.avgAgeDays ?? 0}d · Max ${ag.maxAgeDays ?? 0}d`, `${ag.under24h || 0} <24h · ${ag.staleOver30d || 0} stale >30d`),
@@ -392,20 +390,15 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
   _renderWorkloadsStuckPodsCard(slot, stRes);
   _renderWorkloadsThrottlingCard(slot, thrRes);
   if (rstRes && rstRes.available && (rstRes.items || []).length) {
-    const rs = rstRes.summary || {};
-    const rItems = rstRes.items || [];
+    const [rs, rItems] = [rstRes.summary || {}, rstRes.items || []];
     slot.appendChild(cardMb(
       cardHeader(`Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)`, `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.`, btnSm("Export CSV", () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])))),
       buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
-        const pRef = { namespace: x.namespace, name: x.pod, containers: [x.container] };
-        const pillCls = (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn";
-        const cause = x.waitingReason || x.lastTerminatedReason || "Restarted";
+        const [pRef, pillCls, cause] = [{ namespace: x.namespace, name: x.pod, containers: [x.container] }, (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn", x.waitingReason || x.lastTerminatedReason || "Restarted"];
         return [
           cellPillMono(x.namespace), divBox(cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
-          cellPill(String(x.restarts), pillCls, true),
-          cellPill(x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause, pillCls, true),
-          formatDate(x.lastFinishedAt),
-          pageActions(btnSm("Logs", () => openLivePodLogsModal(pRef)), btnSm("Charts", () => openLivePodDetailModal(pRef))),
+          cellPill(String(x.restarts), pillCls, true), cellPill(x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause, pillCls, true),
+          formatDate(x.lastFinishedAt), pageActions(btnSm("Logs", () => openLivePodLogsModal(pRef)), btnSm("Charts", () => openLivePodDetailModal(pRef))),
         ];
       })),
     ));
@@ -556,33 +549,23 @@ function _buildWorkloadsAuditButtons(nsSel, qIn) {
 }
 
 function _renderWorkloadsInventoryCards(slot, workloads) {
-  const deps = workloads.deployments || [];
-  const stss = workloads.statefulSets || [];
-  const dss = workloads.daemonSets || [];
-  const pods = workloads.pods || [];
-  const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...stss.map((s) => s.namespace), ...dss.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
-  const nsSel = selStyled("max-width:170px", optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n)));
-  const qIn = searchInput("Filter workloads & pods…", "max-width:240px");
-  const podSortSel = selStyled("max-width:165px", optEl("name", "Sort: Namespace/Name"), optEl("ram", "Sort: Highest RAM"), optEl("cpu", "Sort: Highest CPU"), optEl("restarts", "Sort: Most Restarts"));
-  const depSlot = divBox();
-  const stsSlot = divBox();
-  const podSlot = divBox();
-
+  const [deps, stss, dss, pods] = [workloads.deployments || [], workloads.statefulSets || [], workloads.daemonSets || [], workloads.pods || []];
+  const nsSet = Array.from(new Set([...deps, ...stss, ...dss, ...pods].map((x) => x.namespace))).sort();
+  const [nsSel, qIn, podSortSel, depSlot, stsSlot, podSlot] = [
+    selStyled("max-width:170px", optEl("", "All namespaces"), ...nsSet.map((n) => optEl(n, n))),
+    searchInput("Filter workloads & pods…", "max-width:240px"),
+    selStyled("max-width:165px", optEl("name", "Sort: Namespace/Name"), optEl("ram", "Sort: Highest RAM"), optEl("cpu", "Sort: Highest CPU"), optEl("restarts", "Sort: Most Restarts")),
+    divBox(), divBox(), divBox(),
+  ];
   const paintWorkloads = () => _paintWorkloadsInventoryTables(
     { deps, stss, dss, pods },
     { ns: nsSel.value, q: qIn.value.trim().toLowerCase(), sortBy: podSortSel.value },
     { depSlot, stsSlot, podSlot },
   );
-
-  nsSel.addEventListener("change", paintWorkloads);
-  qIn.addEventListener("input", paintWorkloads);
-  podSortSel.addEventListener("change", paintWorkloads);
-  paintWorkloads();
-
+  nsSel.addEventListener("change", paintWorkloads); qIn.addEventListener("input", paintWorkloads); podSortSel.addEventListener("change", paintWorkloads); paintWorkloads();
   slot.appendChild(cardBox(cardHeader(`Live Kubernetes Deployments (${deps.length})`, "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected.", _buildWorkloadsAuditButtons(nsSel, qIn)), depSlot));
   slot.appendChild(cardBox(cardHeader(`Live StatefulSets & DaemonSets (${stss.length} StatefulSets · ${dss.length} DaemonSets)`), stsSlot));
   _appendWorkloadsHotspotsCard(slot);
-
   slot.appendChild(cardBox(cardHeader(`Live Running Pods & Log Streaming (${pods.length})`, null, pageActions(
     podSortSel,
     btnSm("Export CSV", () => downloadCsv("swirl-live-pods.csv", ["Namespace", "Pod", "Phase", "Ready", "Restarts", "CpuMillicores", "MemoryMiB", "Containers"], pods.map((p) => [p.namespace, p.name, p.phase, p.ready, p.restarts, p.cpuMillicores ?? "", p.memoryMiB ?? "", (p.containers || []).join(";")]))),
@@ -980,10 +963,7 @@ function _buildRoutingPageProbesDetails(pgs) {
 
 function _renderRoutingProbesSection(slot, probeRes) {
   if (!probeRes || !probeRes.available) return;
-  const ps = probeRes.summary || {};
-  const avs = probeRes.availabilityProbes || [];
-  const pgs = probeRes.pageProbes || [];
-  const sis = probeRes.signinProbes || [];
+  const [ps, avs, pgs, sis] = [probeRes.summary || {}, probeRes.availabilityProbes || [], probeRes.pageProbes || [], probeRes.signinProbes || []];
   slot.appendChild(cardMb(
     cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, cellPill(`${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP`, ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "ok" : "warn")),
     kpiRow(
@@ -993,20 +973,13 @@ function _renderRoutingProbesSection(slot, probeRes) {
       kpiCard("CI Runner Queue p90", ps.ciQueueP90Seconds != null ? `${ps.ciQueueP90Seconds}s` : "—", "6h delivery SLI"),
     ),
     sis.length ? divStyled("margin-bottom:10px", buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
-      cellMono(s.target, true),
-      cellPill(s.up ? "PASS" : "FAIL", s.up ? "ok" : "err"),
-      `${s.durationSeconds}s`,
+      cellMono(s.target, true), cellPill(s.up ? "PASS" : "FAIL", s.up ? "ok" : "err"), `${s.durationSeconds}s`,
       cellPill(s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!`, s.unexpectedAccess === 0 ? "ok" : "err"),
     ]))) : null,
     avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
-      /^https:\/\//.test(a.url)
-        ? extLink(a.url, a.url, "mono")
-        : cellMono(a.url),
-      cellPill(a.up ? "UP" : "DOWN", a.up ? "ok" : "err"),
-      String(a.statusCode || "—"),
-      `${a.latencyMs} ms`,
-      a.slo6hPct != null ? `${a.slo6hPct}%` : "—",
-      btnSm("24h Trend", () => openProbeHistoryModal(a.url)),
+      /^https:\/\//.test(a.url) ? extLink(a.url, a.url, "mono") : cellMono(a.url),
+      cellPill(a.up ? "UP" : "DOWN", a.up ? "ok" : "err"), String(a.statusCode || "—"),
+      `${a.latencyMs} ms`, a.slo6hPct != null ? `${a.slo6hPct}%` : "—", btnSm("24h Trend", () => openProbeHistoryModal(a.url)),
     ])) : null,
     pgs.length ? _buildRoutingPageProbesDetails(pgs) : null,
   ));
@@ -1017,16 +990,13 @@ async function _openNetpolPodCoverageModal() {
   let cachedNp = null;
   openModal("Zero-Trust NetworkPolicy Pod Coverage Audit", holder, [
     btnSm("Export CSV", () => {
-      if (!cachedNp) return;
-      downloadCsv("swirl-netpol-pod-coverage.csv", ["Namespace", "Pods", "IngressProtected", "EgressProtected", "Unprotected", "Policies"], (cachedNp.namespaces || []).map((n) => [n.namespace, n.pods, n.ingressProtected, n.egressProtected, n.unprotected, n.policies]));
+      if (cachedNp) downloadCsv("swirl-netpol-pod-coverage.csv", ["Namespace", "Pods", "IngressProtected", "EgressProtected", "Unprotected", "Policies"], (cachedNp.namespaces || []).map((n) => [n.namespace, n.pods, n.ingressProtected, n.egressProtected, n.unprotected, n.policies]));
     }),
     btn(t("close"), closeModal),
   ]);
   try {
     const npa = await apiGet("/v1/live/networkpolicies/audit");
-    cachedNp = npa;
-    const sm = npa.summary || {};
-    holder.textContent = "";
+    cachedNp = npa; const sm = npa.summary || {}; holder.textContent = "";
     holder.appendChild(kpiRow(
       kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
       kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
@@ -1251,32 +1221,18 @@ function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, cert
 function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
   return [
     trCerts.length ? divStyled("margin-bottom:10px", buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
-      cellStrong(c.cn || "—"),
-      cellMono(c.sans || "—"),
-      c.node || "—",
-      formatDate(c.expiresAt),
-      `${c.daysRemaining}d`,
-      cellPill(c.status, certPill(c.status)),
+      cellStrong(c.cn || "—"), cellMono(c.sans || "—"), c.node || "—", formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status)),
     ]))) : null,
     httpsCerts.length ? el("details", { style: "margin-top:8px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
       divStyled("margin-top:8px", buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
-        cellMono(c.url),
-        cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"),
-        formatDate(c.expiresAt),
-        `${c.daysRemaining}d`,
-        cellPill(c.status, certPill(c.status)),
+        cellMono(c.url), cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"), formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status)),
       ]))),
     ) : null,
     k3sCerts.length ? el("details", { style: "margin-top:8px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
       divStyled("margin-top:8px", buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
-        c.scope || "—",
-        cellMono(c.file),
-        c.isCa ? "CA" : "Leaf",
-        formatDate(c.expiresAt),
-        `${c.daysRemaining}d`,
-        cellPill(c.status, certPill(c.status)),
+        c.scope || "—", cellMono(c.file), c.isCa ? "CA" : "Leaf", formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status)),
       ]))),
     ) : null,
   ];

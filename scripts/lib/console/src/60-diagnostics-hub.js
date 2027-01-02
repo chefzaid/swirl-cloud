@@ -1059,16 +1059,13 @@ function _buildDiagnosticsHubFooter(catalog) {
 }
 
 function openDiagnosticsHubModal(initialCat = "All") {
-  const catalog = DIAGNOSTICS_HUB_CATALOG;
-  const prefs = _loadDiagnosticsHubPrefs();
+  const [catalog, prefs] = [DIAGNOSTICS_HUB_CATALOG, _loadDiagnosticsHubPrefs()];
   const { pinnedSet, savePins, recordRecent } = prefs;
   const cats = ["All", "Pinned", "Recent", ...Array.from(new Set(catalog.map((c) => c.cat)))];
   let [activeCat, query, lastFiltered] = [initialCat || "All", "", []];
   const sweepBanner = divStyled("margin-bottom:10px");
   const { topRow, searchInp } = _buildDiagnosticsHubTopRow(catalog.length, sweepBanner);
-  const chipBar = divStyled("display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px");
-  const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
-  const listSlot = el("div", { class: "hub-grid" });
+  const [chipBar, statusLine, listSlot] = [divStyled("display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px"), el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" }), el("div", { class: "hub-grid" })];
   const launchItem = (item) => { recordRecent(item.title); closeModal(); item.run(); };
   const togglePin = (title) => { pinnedSet.has(title) ? pinnedSet.delete(title) : pinnedSet.add(title); savePins(); renderChips(); renderList(); };
   const renderChips = () => _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, prefs.getRecent().length, (c) => { activeCat = c; renderChips(); renderList(); });
@@ -1082,7 +1079,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     });
     _renderDiagnosticsHubList(listSlot, lastFiltered, activeCat, { pinnedSet, togglePin, launchItem });
   };
-  const wrap = el("div", {}, sweepBanner, topRow, chipBar, statusLine, listSlot);
+  const wrap = divBox(sweepBanner, topRow, chipBar, statusLine, listSlot);
   _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, {
     onQuery: (q) => { query = q; renderList(); }, onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); },
     getFirstFiltered: () => lastFiltered[0] || null, onLaunch: launchItem,

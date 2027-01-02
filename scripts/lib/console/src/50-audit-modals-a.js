@@ -67,30 +67,22 @@ async function _copyAuditClipboard(text, okMsg) {
 function _attachAuditTableSort(tbl, tbody) {
   if (!tbl.tHead || !tbl.tHead.rows || !tbl.tHead.rows[0] || tbody.rows.length < 2) return;
   const ths = Array.from(tbl.tHead.rows[0].cells);
-  let sortCol = -1;
-  let sortAsc = true;
+  let [sortCol, sortAsc] = [-1, true];
   ths.forEach((th, idx) => {
     const baseLabel = th.textContent || "";
-    th.style.cursor = "pointer";
-    th.title = "Click to sort column";
+    th.style.cursor = "pointer"; th.title = "Click to sort column";
     th.addEventListener("click", () => {
-      sortAsc = sortCol === idx ? !sortAsc : true;
-      sortCol = idx;
-      const rowsNow = Array.from(tbody.rows);
-      rowsNow.sort((a, b) => {
-        const ta = ((a.cells[idx] && a.cells[idx].textContent) || "").trim();
-        const tb = ((b.cells[idx] && b.cells[idx].textContent) || "").trim();
-        const na = parseFloat(ta.replace(/[^0-9.\-]/g, ""));
-        const nb = parseFloat(tb.replace(/[^0-9.\-]/g, ""));
+      sortAsc = sortCol === idx ? !sortAsc : true; sortCol = idx;
+      const rowsNow = Array.from(tbody.rows).sort((a, b) => {
+        const [ta, tb] = [((a.cells[idx] && a.cells[idx].textContent) || "").trim(), ((b.cells[idx] && b.cells[idx].textContent) || "").trim()];
+        const [na, nb] = [parseFloat(ta.replace(/[^0-9.\-]/g, "")), parseFloat(tb.replace(/[^0-9.\-]/g, ""))];
         const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb))
-          ? (na - nb)
-          : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
+          ? (na - nb) : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
         return sortAsc ? cmp : -cmp;
       });
       rowsNow.forEach((r) => tbody.appendChild(r));
       ths.forEach((h, i) => {
-        const orig = h.dataset ? (h.dataset.sortLabel || h.textContent || "") : "";
-        if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = orig;
+        if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = h.textContent || "";
         h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
       });
     });
