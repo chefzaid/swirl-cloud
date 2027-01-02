@@ -286,13 +286,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 14 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 16 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(14, len(bm_tools))
+        self.assertEqual(16, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -306,6 +306,8 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_compare", {"months": 24}),
             ("swirl_baremetal_tco", {"months": 36}),
             ("swirl_baremetal_compliance_report", {}),
+            ("swirl_baremetal_auction_watchlists", {}),
+            ("swirl_baremetal_auction_matches", {}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -458,7 +460,16 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertGreater(tco_res["savingsPct"], 50.0)
         self.assertEqual(64, len(tco_res["tcoSha256"]))
 
-        # 8-control ISO 27001 / NIS2 / DORA / GDPR Sovereign Bare-Metal Compliance Report
+        # 8-control ISO 27001 / NIS2 / DORA / GDPR Sovereign Bare-Metal Compliance Report (plus empty-fleet regression)
+        empty_topo = bm_cat.analyze_topology_resilience([])
+        self.assertEqual(0, empty_topo["uniqueProviders"])
+        empty_plane = cp.CloudControlPlane(f"{self.tmp.name}/empty.db")
+        try:
+            empty_cr = bm.build_baremetal_compliance_report(empty_plane)
+            self.assertEqual(8, empty_cr["totalControls"])
+            self.assertEqual(0, empty_cr["activeServers"])
+        finally:
+            empty_plane.close()
         st_cr, cr_res = self._req("GET", "/v1/baremetal/compliance-report")
         self.assertEqual(200, st_cr)
         self.assertEqual(8, cr_res["totalControls"])
@@ -468,7 +479,28 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("# Swirl Cloud Sovereign EU Bare-Metal Compliance Report", cr_res["reportMarkdown"])
         self.assertNotIn(sentinel_secret, cr_res["reportMarkdown"])
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, bmc, power, summary, burn-in-script)
+        # Persistent EU bare-metal & Hetzner Auction Watchlists + scored deal matcher
+        st_wl_post, wl_res = self._req("POST", "/v1/baremetal/auction/watchlists", {
+            "name": "eu-bargain-epyc", "max_monthly_eur": 120.0, "min_cores": 8,
+            "min_ram_gib": 64, "preferred_dcs": ["FSN1", "NBG1"], "require_ecc": False,
+        })
+        self.assertEqual(201, st_wl_post)
+        wl_id = wl_res["watchlist"]["id"]
+        st_wl_get, wl_list = self._req("GET", "/v1/baremetal/auction/watchlists")
+        self.assertEqual(200, st_wl_get)
+        self.assertEqual(1, wl_list["count"])
+        st_match, m_res = self._req("GET", "/v1/baremetal/auction/matches")
+        self.assertEqual(200, st_match)
+        self.assertEqual(1, m_res["watchlistsEvaluated"])
+        self.assertGreater(m_res["totalMatches"], 0)
+        self.assertIsNotNone(m_res["bestDeal"])
+        self.assertGreaterEqual(m_res["bestDeal"]["dealScore"], 50)
+        self.assertEqual(64, len(m_res["evaluationSha256"]))
+        st_wl_del, del_res = self._req("DELETE", f"/v1/baremetal/auction/watchlists/{wl_id}")
+        self.assertEqual(200, st_wl_del)
+        self.assertTrue(del_res["deleted"])
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -476,6 +508,9 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "compare", "--months", "12"],
             ["baremetal", "tco", "--months", "36"],
             ["baremetal", "compliance-report"],
+            ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
+            ["baremetal", "watchlists"],
+            ["baremetal", "auction-matches"],
             ["baremetal", "summary"],
             ["baremetal", "burn-in-script", sid],
             ["baremetal", "order-payload", sid],
