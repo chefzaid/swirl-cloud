@@ -53,8 +53,7 @@ function openHelpDrawer(topicKey) {
   const [entry, linkedDoc, root] = [loc(HELP_TOPICS[topicKey] || HELP_TOPICS.overview), HELP_TOPIC_DOC_MAP[topicKey] || "using/cloud-console", document.getElementById("drawer-root")];
   root.textContent = "";
   const body = divBox(
-    el("h3", { style: "margin-top:0", text: entry.title }),
-    ...entry.body.split("\n\n").map((p) => el("p", { style: "color:var(--text-soft)", text: p })),
+    el("h3", { style: "margin-top:0", text: entry.title }), ...entry.body.split("\n\n").map((p) => el("p", { style: "color:var(--text-soft)", text: p })),
     el("hr", { style: "border:none;border-top:1px solid var(--border);margin:16px 0" }),
     el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-bottom:14px", text: "Open Full Guide in Help Center →", onclick: () => { root.textContent = ""; openDocArticle(linkedDoc); } }),
     el("div", { class: "nav-group-label", text: "Keyboard Shortcuts" }),
@@ -824,18 +823,10 @@ function _paletteLiveAndCreateEntries(goLiveTab) {
   return [
     [`${t("navOverview")} — Sovereign Command Center`, "overview", () => navigate("overview")],
     [`${t("navLiveCluster")} — Workloads, StatefulSets & Pod Logs`, "live-workloads", () => goLiveTab("workloads")],
-    ["Live Cluster Ops — CronJobs & 1-Click Manual Trigger", "live-cronjobs", () => goLiveTab("cronjobs")],
-    ["Live Cluster Ops — Zero-Trust NetworkPolicies, Ingresses & TLS", "live-routing", () => goLiveTab("routing")],
-    ["Live Cluster Ops — Live Firing & Pending Prometheus Alerts", "live-alerts", () => goLiveTab("alerts")],
-    ["Live Cluster Ops — Trivy CVEs & Workload PSS Hardening Audit", "live-cves", () => goLiveTab("cves")],
-    ["Live Cluster Ops — Datastores (PG/Redis/Kafka/ES) & Longhorn Storage", "live-datastores", () => goLiveTab("datastores")],
-    ["Live Cluster Ops — GitLab CI/CD Pipelines, Jobs & Trace Logs", "live-pipelines", () => goLiveTab("pipelines")],
-    ["Live Cluster Ops — Argo CD GitOps Fleet (Sync & Rollback)", "live-argocd", () => goLiveTab("argocd")],
-    ["Live Cluster Ops — Longhorn Backups & Sandboxed DB Restore", "live-backups", () => goLiveTab("backups")],
-    ["Live Cluster Ops — Layered Vault Dynamic PostgreSQL Credentials", "live-db-access", () => goLiveTab("db-access")],
-    ["Live Cluster Ops — Bare-Metal Hardware, NVMe SMART, SLOs & Quotas", "live-nodes", () => goLiveTab("nodes")],
+    ...[["CronJobs & 1-Click Manual Trigger", "cronjobs"], ["Zero-Trust NetworkPolicies, Ingresses & TLS", "routing"], ["Live Firing & Pending Prometheus Alerts", "alerts"], ["Trivy CVEs & Workload PSS Hardening Audit", "cves"], ["Datastores (PG/Redis/Kafka/ES) & Longhorn Storage", "datastores"], ["GitLab CI/CD Pipelines, Jobs & Trace Logs", "pipelines"], ["Argo CD GitOps Fleet (Sync & Rollback)", "argocd"], ["Longhorn Backups & Sandboxed DB Restore", "backups"], ["Layered Vault Dynamic PostgreSQL Credentials", "db-access"], ["Bare-Metal Hardware, NVMe SMART, SLOs & Quotas", "nodes"]].map(([desc, tab]) => [`Live Cluster Ops — ${desc}`, `live-${tab}`, () => goLiveTab(tab)]),
     [`${t("navLiveIam")} — Live Keycloak Users, Groups & MFA`, "live-iam", () => navigate("live-iam")],
-    ..._PALETTE_CREATE_TARGETS.map(([label, kind]) => [`${newLbl} — ${label}`, kind, () => openCreateView(kind)])];
+    ..._PALETTE_CREATE_TARGETS.map(([label, kind]) => [`${newLbl} — ${label}`, kind, () => openCreateView(kind)]),
+  ];
 }
 
 const _PALETTE_NAV_DEFS = [
@@ -1031,13 +1022,8 @@ async function _submitNewProjectModal({ orgIn, projIn, nameIn, descIn, envSel, r
 }
 
 function openNewProjectModal() {
-  const orgIn = textInput("e.g. acme", state.org);
-  const projIn = textInput("e.g. payments");
-  const nameIn = textInput("Display name (optional)");
-  const descIn = textInput("Short description");
-  const envSel = selBox(...["dev", "int", "uat", "prod"].map((e) => optEl(e, e)));
-  const regSel = selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`)));
-  const errSlot = divBox();
+  const [orgIn, projIn, nameIn, descIn] = [textInput("e.g. acme", state.org), textInput("e.g. payments"), textInput("Display name (optional)"), textInput("Short description")];
+  const [envSel, regSel, errSlot] = [selBox(...["dev", "int", "uat", "prod"].map((e) => optEl(e, e))), selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`))), divBox()];
   const body = divBox(errSlot,
     formRow(formField("Organization Slug", orgIn), formField("Project Slug", projIn)),
     formRow(formField("Display Name", nameIn), formField("Environment", envSel)),
@@ -1103,8 +1089,7 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
     openModal(`Audited Serial Console — ${res.name}`, divBox(
       el("div", { class: "secret-once" }, cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`), codeBox(cmd, "margin-top:8px")),
-      toolbarRow("margin-top:12px", cellStrong("Live KubeVirt Serial WebSocket Stream"), protoBadge), termOut,
-      divStyled("display:flex;gap:8px;margin-top:8px", inputEl, btnSm("Send", wsCtrl.sendLine)),
+      toolbarRow("margin-top:12px", cellStrong("Live KubeVirt Serial WebSocket Stream"), protoBadge), termOut, divStyled("display:flex;gap:8px;margin-top:8px", inputEl, btnSm("Send", wsCtrl.sendLine)),
     ), [
       btnSm("Connect Live Serial", () => { wsCtrl.connect().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
       btnSm("VNC Ticket", () => _mintVmVncTicket(res, origin)), btnSm("Copy CLI", () => copyText(cmd, "Console ticket CLI")), btn(t("close"), closeModal),
@@ -1249,8 +1234,7 @@ async function _renderResourceDrawerTab(body, res, tab) {
     const mine = ((await apiGet(`${scopeBase()}/operations`)).items || []).filter((j) => j.resource_id === res.id); body.textContent = "";
     body.appendChild(mine.length ? buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"], mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at])) : emptyState("No durable jobs recorded for this resource yet."));
   } else if (tab === "audit") {
-    const mine = ((await apiGet(`${scopeBase()}/events?limit=100`)).items || []).filter((e) => e.resource_id === res.id); body.textContent = "";
-    body.appendChild(mine.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason])) : emptyState("No audit events recorded for this resource.")); }
+    const mine = ((await apiGet(`${scopeBase()}/events?limit=100`)).items || []).filter((e) => e.resource_id === res.id); body.textContent = ""; body.appendChild(mine.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason])) : emptyState("No audit events recorded for this resource.")); }
 }
 
 const _RESOURCE_DRAWER_TABS = [
@@ -1326,8 +1310,7 @@ function openResizeModal(res) {
         await apiRequest("POST", `${scopeBase()}/reconcile`, {});
         closeModal(); toast(`${res.name} resized to ${sel.value}`, "ok"); await refreshCoreData();
         const updated = state.resources.find((r) => r.id === res.id);
-        if (updated) openResourceDrawer(updated, "overview");
-        renderView();
+        if (updated) openResourceDrawer(updated, "overview"); renderView();
       } catch (err) { errSlot.appendChild(renderActionableError(err)); }
     }, "btn btn-primary"),
   ]);
@@ -1421,8 +1404,7 @@ function openPgUpgradeModal(res) {
       try {
         const r = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/upgrade`, { target_version: verSel.value, dry_run: dryCb.checked });
         if (!dryCb.checked) await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-        outSlot.appendChild(codeBox(JSON.stringify(r, null, 2)));
-        toast(dryCb.checked ? "Major upgrade preflight passed" : `Upgraded ${res.name} to PostgreSQL ${verSel.value}`, "ok");
+        outSlot.appendChild(codeBox(JSON.stringify(r, null, 2))); toast(dryCb.checked ? "Major upgrade preflight passed" : `Upgraded ${res.name} to PostgreSQL ${verSel.value}`, "ok");
         if (!dryCb.checked) { await refreshCoreData(); renderView(); }
       } catch (err) { outSlot.appendChild(renderActionableError(err)); }
     }, "btn btn-primary"),

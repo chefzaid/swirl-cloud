@@ -36,20 +36,11 @@ function openMetricTableAuditModal(title, desc, path, slug, headers, emptyText, 
 
 function openSealAuditModal(title, desc, path, slug, fallbackMilestone) {
   openLiveAuditModal(title, desc, path, slug, (slot, res) => {
-    const sm = res.summary || {};
-    const bk = res.backendsLive || {};
-    const oa = sm.openapiPaths ?? res.openapiPaths ?? 0;
-    const mc = sm.liveMcpTools ?? res.liveMcpTools ?? 0;
-    const hb = sm.diagnosticsHubAudits ?? res.diagnosticsHubAudits ?? 0;
-    const sha = sm.sha256Short || String(res.sha256 || "").slice(0, 14) || "—";
-    const sub = sm.sealedAt ? `Sealed at ${sm.sealedAt}` : (res.milestone || fallbackMilestone || "");
-    slot.appendChild(kpiRow(kpiCard("OpenAPI / Live MCP", `${oa} / ${mc}`, `${hb} Diagnostics Hub audits`),
-      kpiCard("SHA-256 Digest", String(sha), sub),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bk).map(([k, v]) => [
-      cellMono(k, true),
-      cellPill(v ? "LIVE" : "OFFLINE", v ? "ok" : "warn"),
-    ])));
+    const [sm, bk] = [res.summary || {}, res.backendsLive || {}];
+    const [oa, mc, hb] = [sm.openapiPaths ?? res.openapiPaths ?? 0, sm.liveMcpTools ?? res.liveMcpTools ?? 0, sm.diagnosticsHubAudits ?? res.diagnosticsHubAudits ?? 0];
+    const [sha, sub] = [sm.sha256Short || String(res.sha256 || "").slice(0, 14) || "—", sm.sealedAt ? `Sealed at ${sm.sealedAt}` : (res.milestone || fallbackMilestone || "")];
+    slot.appendChild(kpiRow(kpiCard("OpenAPI / Live MCP", `${oa} / ${mc}`, `${hb} Diagnostics Hub audits`), kpiCard("SHA-256 Digest", String(sha), sub)));
+    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bk).map(([k, v]) => [cellMono(k, true), cellPill(v ? "LIVE" : "OFFLINE", v ? "ok" : "warn")])));
   });
 }
 
@@ -68,8 +59,7 @@ function _attachAuditTableSort(tbl, tbody) {
   if (!tbl.tHead || !tbl.tHead.rows || !tbl.tHead.rows[0] || tbody.rows.length < 2) return;
   const ths = Array.from(tbl.tHead.rows[0].cells); let [sortCol, sortAsc] = [-1, true];
   ths.forEach((th, idx) => {
-    if (th.dataset) th.dataset.sortLabel = th.textContent || "";
-    th.style.cursor = "pointer"; th.title = "Click to sort column";
+    if (th.dataset) th.dataset.sortLabel = th.textContent || ""; th.style.cursor = "pointer"; th.title = "Click to sort column";
     th.addEventListener("click", () => {
       sortAsc = sortCol === idx ? !sortAsc : true; sortCol = idx;
       Array.from(tbody.rows).sort((a, b) => {
@@ -236,8 +226,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       const nextSummary = (res && typeof res.summary === "object" && res.summary) ? res.summary : null;
       if (prevSummary && nextSummary) { deltaBar.style.display = "block"; deltaBar.textContent = _formatAuditSummaryDelta(prevSummary, nextSummary); }
       if (nextSummary) prevSummary = Object.assign({}, nextSummary);
-      latestPayload = res; rawPre.textContent = JSON.stringify(res, null, 2); setMeta(`live · ${Date.now() - t0}ms`);
-      bodySlot.textContent = ""; renderBody(bodySlot, res); _attachAuditTableControls(bodySlot, exportSlug);
+      latestPayload = res; rawPre.textContent = JSON.stringify(res, null, 2); setMeta(`live · ${Date.now() - t0}ms`); bodySlot.textContent = ""; renderBody(bodySlot, res); _attachAuditTableControls(bodySlot, exportSlug);
     } catch (e) { setMeta("error"); bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); }
   };
   const [{ autoBtn, stopAuto }, btns] = [_createAuditAutoRefreshToggle(wrap, load), _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre })];

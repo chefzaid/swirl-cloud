@@ -161,8 +161,7 @@ function _bmOpenProvisionModal(offering, provMeta, onDone) {
     try {
       const res = await apiRequest("POST", "/baremetal/servers", _bmProvisionPayload(offering, f, dryRun));
       if (dryRun) {
-        f.previewBox.textContent = ""; f.previewBox.appendChild(el("pre", { class: "code-box", text: `Dry-Run OK · Projected ${res.spendGuardrail.projectedMonthlySpendEur}/${res.spendGuardrail.budgetEur} EUR/mo\n${res.bootstrap.enrollCommand}` }));
-        toast("Dry-run cost & bootstrap check passed", "ok");
+        f.previewBox.textContent = ""; f.previewBox.appendChild(el("pre", { class: "code-box", text: `Dry-Run OK · Projected ${res.spendGuardrail.projectedMonthlySpendEur}/${res.spendGuardrail.budgetEur} EUR/mo\n${res.bootstrap.enrollCommand}` })); toast("Dry-run cost & bootstrap check passed", "ok");
       } else { closeModal(); toast(`Provisioned ${res.server.hostname} on ${offering.provider}/${f.dcSel.value}`, "ok"); onDone(); }
     } catch (e) { toast(String(e.message || e), "err"); }
   };
@@ -231,8 +230,7 @@ function _bmOpenTcoBenchmarkModal() {
 function _bmOpenAuctionWatchlistsModal() {
   const [nameIn, capIn, coresIn, ramIn, dcIn, outSlot] = [el("input", { class: "input", placeholder: "Rule name (e.g. hetzner-epyc-bargain)", style: "max-width:210px" }), el("input", { class: "input", type: "number", value: "90", style: "max-width:90px" }), el("input", { class: "input", type: "number", value: "8", style: "max-width:80px" }), el("input", { class: "input", type: "number", value: "64", style: "max-width:85px" }), el("input", { class: "input", placeholder: "DCs (FSN1,NBG1)", style: "max-width:130px" }), divText("Loading saved watchlists & scored EU bare-metal deals…")];
   const load = async (live) => {
-    const res = await apiRequest("GET", `/baremetal/auction/matches${live ? "?live=true" : ""}`);
-    outSlot.textContent = "";
+    const res = await apiRequest("GET", `/baremetal/auction/matches${live ? "?live=true" : ""}`); outSlot.textContent = "";
     const top = res.bestDeal ? `${res.bestDeal.sku} (${res.bestDeal.monthlyEur} €/mo, score ${res.bestDeal.dealScore}/100)` : "No matches yet";
     outSlot.appendChild(kpiRow(kpiCard("Watchlists", String(res.watchlistsEvaluated || 0), "Active rules"), kpiCard("Deals Matched", String(res.totalMatches || 0), `${res.liveAuctionCount || 0} live auction`), kpiCard("Top Deal", top, "Ranked by €/core & ECC")));
     const rows = (res.results || []).map((r) => [cellStrong(r.watchlist.name), `<= ${r.watchlist.maxMonthlyEur}€ · ${r.watchlist.minCores}C/${r.watchlist.minRamGib}G`, String(r.matchCount), r.matches[0] ? `${r.matches[0].sku} (${r.matches[0].monthlyEur}€, ${r.matches[0].dealScore}/100)` : "—", btnSm("Delete", async () => { await apiRequest("DELETE", `/baremetal/auction/watchlists/${encodeURIComponent(r.watchlist.id)}`); toast("Deleted watchlist", "ok"); load(false); })]);
@@ -299,8 +297,7 @@ function _bmRenderMatcherTab(slot, provList, refreshAll) {
     outSlot.textContent = ""; outSlot.appendChild(cardSub(res.profile.notes));
     outSlot.appendChild(buildTable(["Recommended SKU", "Allocatable RAM", "Longhorn Schedulable", "Cluster Total", "Action"], (res.recommendations || []).map((r) => [
       divBox(cellStrong(r.sku), cardSub(`${r.providerDisplayName} · ${r.cores}C / ${r.ramGib} GiB / ${r.storageSummary}`)),
-      `${r.headroom.totalAllocatableRamGib} GiB (N-1: ${r.headroom.nMinus1SurvivableRamGib} GiB)`,
-      `${r.headroom.totalLonghornSchedulableGib} GiB (after 30% reserve)`, `${r.headroom.totalMonthlyEur} €/mo (${res.nodeCount}x)`,
+      `${r.headroom.totalAllocatableRamGib} GiB (N-1: ${r.headroom.nMinus1SurvivableRamGib} GiB)`, `${r.headroom.totalLonghornSchedulableGib} GiB (after 30% reserve)`, `${r.headroom.totalMonthlyEur} €/mo (${res.nodeCount}x)`,
       btnSm("Provision →", () => _bmOpenProvisionModal(r, provMap[r.provider], refreshAll)),
     ])));
   };
@@ -335,10 +332,7 @@ function _bmOpenProviderConfigModal(p, refreshAll) {
     formField("Default EU Datacenter", dcSel), formField("Default Private VLAN / vRack", vlanIn), formField("Vault Credential Binding", boundSel),
   ), [btn("Save Guardrails", async () => {
     try {
-      await apiRequest("PUT", `/baremetal/providers/${encodeURIComponent(p.provider)}`, {
-        monthly_budget_eur: Number(budgetIn.value || 1500), approval_threshold_eur: Number(threshIn.value || 250),
-        default_datacenter: dcSel.value, default_vlan_id: vlanIn.value.trim(), vault_bound: boundSel.value === "true",
-      });
+      await apiRequest("PUT", `/baremetal/providers/${encodeURIComponent(p.provider)}`, { monthly_budget_eur: Number(budgetIn.value || 1500), approval_threshold_eur: Number(threshIn.value || 250), default_datacenter: dcSel.value, default_vlan_id: vlanIn.value.trim(), vault_bound: boundSel.value === "true" });
       closeModal(); toast(`Saved guardrails for ${p.displayName}`, "ok"); refreshAll();
     } catch (e) { toast(String(e.message || e), "err"); }
   }, "btn btn-primary")]);
@@ -476,11 +470,7 @@ function _bmOpenFailoverPlanModal() {
     outSlot.appendChild(rows.length ? buildTable(["Primary", "Location", "Standby Peer", "Failover", "Provider Mechanism"], rows) : cardSub("No active dedicated servers yet — MetalLB BGP YAML below is ready for enrollment."));
     outSlot.appendChild(el("pre", { class: "code-box", text: lastYaml }));
   };
-  openModal("EU Floating-IP, BGP Anycast & Reverse-DNS (PTR) Failover Plan", divBox(_bmRow([domIn, asnIn, btnSm("Recompute Plan", load, "btn btn-sm btn-primary")]), outSlot), [
-    btnSm("Copy MetalLB BGP YAML", () => copyText(lastYaml, "MetalLB BGP YAML")),
-    btnSm("Download bgp.yaml", () => downloadFile("swirl-eu-metallb-bgp.yaml", lastYaml, "text/yaml")),
-  ]);
-  load();
+  openModal("EU Floating-IP, BGP Anycast & Reverse-DNS (PTR) Failover Plan", divBox(_bmRow([domIn, asnIn, btnSm("Recompute Plan", load, "btn btn-sm btn-primary")]), outSlot), [btnSm("Copy MetalLB BGP YAML", () => copyText(lastYaml, "MetalLB BGP YAML")), btnSm("Download bgp.yaml", () => downloadFile("swirl-eu-metallb-bgp.yaml", lastYaml, "text/yaml"))]); load();
 }
 
 function _bmOpenSustainabilityModal() {
@@ -504,18 +494,13 @@ function _bmOpenIpxeProfileModal() {
   let lastScript = "";
   const load = async () => {
     const q = new URLSearchParams({ os_profile: osSel.value, kernel_mirror: mirIn.value.trim() || "https://boot.example.eu/ipxe" });
-    const r = await apiRequest("GET", `/baremetal/ipxe-profile?${q.toString()}`);
-    lastScript = r.ipxeScript || ""; outSlot.textContent = "";
+    const r = await apiRequest("GET", `/baremetal/ipxe-profile?${q.toString()}`); lastScript = r.ipxeScript || ""; outSlot.textContent = "";
     outSlot.appendChild(kpiRow(kpiCard("Default OS Profile", r.osProfile, r.profileLabel || ""), kpiCard("PXE Targets", `${r.targetCount || 0} host(s)`, "HTTPS-only · secret-free"), kpiCard("Profile SHA-256", String(r.profileSha256 || "").slice(0, 12), "OVH / Scaleway / Hetzner / Redfish")));
     const rows = (r.targets || []).map((t) => [cellStrong(t.hostname), `${t.provider}/${t.datacenter}`, t.k3sRole, cellMono(t.seedUrl)]);
     if (rows.length) outSlot.appendChild(buildTable(["Hostname", "Location", "Role", "Cloud-Init Seed URL"], rows));
     outSlot.appendChild(el("pre", { class: "code-box", text: lastScript }));
   };
-  openModal("Sovereign EU Bare-Metal iPXE / Netboot Profile Generator", divBox(_bmRow([osSel, mirIn, btnSm("Render #!ipxe", load, "btn btn-sm btn-primary")]), outSlot), [
-    btnSm("Copy #!ipxe Script", () => copyText(lastScript, "iPXE netboot script")),
-    btnSm("Download boot.ipxe", () => downloadFile("swirl-eu-boot.ipxe", lastScript, "text/plain")),
-  ]);
-  load();
+  openModal("Sovereign EU Bare-Metal iPXE / Netboot Profile Generator", divBox(_bmRow([osSel, mirIn, btnSm("Render #!ipxe", load, "btn btn-sm btn-primary")]), outSlot), [btnSm("Copy #!ipxe Script", () => copyText(lastScript, "iPXE netboot script")), btnSm("Download boot.ipxe", () => downloadFile("swirl-eu-boot.ipxe", lastScript, "text/plain"))]); load();
 }
 
 function _bmOpenBackupPlacementModal() {

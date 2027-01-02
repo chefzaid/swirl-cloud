@@ -312,8 +312,7 @@ function el(tag, attrs, ...children) {
     else if (kl.startsWith("on")) { if (typeof v === "function") node.addEventListener(kl.slice(2), v); }
     else if (k === "dataset" && typeof v === "object") Object.entries(v).forEach(([dk, dv]) => { node.dataset[dk] = String(dv); });
     else if (k === "value") node.value = String(v);
-    else if (k === "checked") node.checked = Boolean(v);
-    else if (k === "disabled") node.disabled = Boolean(v);
+    else if (k === "checked" || k === "disabled") node[k] = Boolean(v);
     else if (kl === "href" || kl === "src" || kl === "action" || kl === "formaction") node.setAttribute(k, safeUrlAttr(v));
     else node.setAttribute(k, v === true ? "" : String(v));
   });
@@ -598,8 +597,7 @@ function renderCodeBox(text, lang = "yaml") {
     } else if (lang === "hcl") _appendHighlightedHclLine(pre, line);
     else {
       const m = line.match(/^(\s*-?\s*)([A-Za-z0-9_./-]+)(:\s*)(.*)$/);
-      if (m && line !== "---") _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { singleQuotes: true });
-      else pre.appendChild(line === "---" ? el("span", { class: "tok-kw", text: line }) : document.createTextNode(line));
+      if (m && line !== "---") _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { singleQuotes: true }); else pre.appendChild(line === "---" ? el("span", { class: "tok-kw", text: line }) : document.createTextNode(line));
     }
     if (idx < lines.length - 1) pre.appendChild(document.createTextNode("\n"));
   });
@@ -612,14 +610,11 @@ function openConfirmModal(title, message, expectedText, onConfirm) {
     class: "btn btn-danger", type: "button", text: t("confirm"), disabled: true,
     onclick: async () => {
       errSlot.textContent = "";
-      try { await onConfirm(); closeModal(); }
-      catch (e) { errSlot.appendChild(renderActionableError(e)); }
+      try { await onConfirm(); closeModal(); } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     },
   });
   confirmIn.addEventListener("input", () => { confirmBtn.disabled = confirmIn.value.trim() !== String(expectedText); });
-  openModal(title, el("div", null,
-    errSlot,
-    el("p", { style: "margin-top:0;color:var(--text-soft)", text: message }),
+  openModal(title, el("div", null, errSlot, el("p", { style: "margin-top:0;color:var(--text-soft)", text: message }),
     el("div", { class: "field" }, el("label", { text: `Type "${expectedText}" to confirm` }), confirmIn),
   ), [el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }), confirmBtn]);
   setTimeout(() => confirmIn.focus(), 20);

@@ -866,10 +866,8 @@ const _DIAG_HUB_RECENT_KEY = "swirl_console_recent_audits_v1";
 function _loadDiagnosticsHubPrefs() {
   let [pinnedSet, recentList] = [new Set(), []];
   try {
-    const saved = JSON.parse(localStorage.getItem(_DIAG_HUB_PIN_KEY) || "[]");
-    if (Array.isArray(saved)) pinnedSet = new Set(saved.map(String));
-    const savedRec = JSON.parse(localStorage.getItem(_DIAG_HUB_RECENT_KEY) || "[]");
-    if (Array.isArray(savedRec)) recentList = savedRec.map(String).slice(0, 15);
+    const saved = JSON.parse(localStorage.getItem(_DIAG_HUB_PIN_KEY) || "[]"); if (Array.isArray(saved)) pinnedSet = new Set(saved.map(String));
+    const savedRec = JSON.parse(localStorage.getItem(_DIAG_HUB_RECENT_KEY) || "[]"); if (Array.isArray(savedRec)) recentList = savedRec.map(String).slice(0, 15);
   } catch (_e) {}
   return {
     pinnedSet, getRecent: () => recentList,
@@ -953,13 +951,10 @@ function _registerDiagnosticsHubWindowHooks(searchInp, wrap, cats, handlers) {
 function _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, handlers) {
   searchInp.addEventListener("input", () => handlers.onQuery(searchInp.value));
   searchInp.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && searchInp.value) {
-      ev.preventDefault(); ev.stopPropagation(); searchInp.value = ""; handlers.onQuery(""); return;
-    }
+    if (ev.key === "Escape" && searchInp.value) { ev.preventDefault(); ev.stopPropagation(); searchInp.value = ""; handlers.onQuery(""); return; }
     if (ev.key === "ArrowDown") {
       const firstCard = listSlot.querySelector('[role="button"]');
-      if (firstCard) { ev.preventDefault(); firstCard.focus(); }
-      return;
+      if (firstCard) { ev.preventDefault(); firstCard.focus(); } return;
     }
     if (ev.key === "Enter") {
       const firstItem = handlers.getFirstFiltered();
@@ -1017,8 +1012,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const renderChips = () => _renderDiagnosticsHubChips(chipBar, cats, catalog, activeCat, pinnedSet, prefs.getRecent().length, (c) => { activeCat = c; renderChips(); renderList(); });
   const renderList = () => {
     const recentList = prefs.getRecent(); lastFiltered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
-    _renderDiagnosticsHubStatusLine(statusLine, { filteredCount: lastFiltered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList, onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); }, onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); } });
-    _renderDiagnosticsHubList(listSlot, lastFiltered, activeCat, { pinnedSet, togglePin, launchItem });
+    _renderDiagnosticsHubStatusLine(statusLine, { filteredCount: lastFiltered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList, onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); }, onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); } }); _renderDiagnosticsHubList(listSlot, lastFiltered, activeCat, { pinnedSet, togglePin, launchItem });
   };
   const wrap = divBox(sweepBanner, topRow, chipBar, statusLine, listSlot);
   _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, { onQuery: (q) => { query = q; renderList(); }, onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); }, getFirstFiltered: () => lastFiltered[0] || null, onLaunch: launchItem });
@@ -1064,17 +1058,12 @@ function _createDeploymentLogsControls(handlers) {
   const [podFilter, filterIn, prevCb] = [selStyled("max-width:210px", optEl("", "All pods (merged)")), searchInput("Filter merged logs…", "max-width:200px"), checkInput(false)];
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
-    podFilter, tailSel, filterIn,
-    el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous"),
-    btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }),
-    btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
-    btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }),
-    autoBtn, btnSm("Refresh", () => handlers.onRefresh()),
+    podFilter, tailSel, filterIn, el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous"),
+    btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }), btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
+    btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }), autoBtn, btnSm("Refresh", () => handlers.onRefresh()),
   );
-  tailSel.addEventListener("change", () => handlers.onRefresh());
-  prevCb.addEventListener("change", () => handlers.onPrevChange());
-  podFilter.addEventListener("change", () => handlers.onFilter());
-  filterIn.addEventListener("input", () => handlers.onFilter());
+  tailSel.addEventListener("change", () => handlers.onRefresh()); prevCb.addEventListener("change", () => handlers.onPrevChange());
+  podFilter.addEventListener("change", () => handlers.onFilter()); filterIn.addEventListener("input", () => handlers.onFilter());
   return { tailSel, podFilter, filterIn, prevCb, autoBtn, toolbar };
 }
 
@@ -1103,17 +1092,13 @@ async function _fetchMergedDeploymentLogs(namespace, deployment, controls, metaL
     const qs = new URLSearchParams({ tail: controls.tailSel.value });
     if (controls.prevCb.checked) qs.set("previous", "true");
     const r = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/logs?${qs.toString()}`);
-    const rawLogs = r.logs || "";
-    const podsScanned = r.podsScanned || [];
+    const [rawLogs, podsScanned] = [r.logs || "", r.podsScanned || []];
     _syncDeploymentLogsPodOptions(controls.podFilter, podsScanned);
     metaLine.textContent = `Merged ${r.totalLines || 0} timestamped lines across ${podsScanned.length} pod(s) · fetched ${formatDate(r.fetchedAt)}`;
     _paintMergedDeploymentLogs(pre, rawLogs, controls.podFilter, controls.filterIn);
     if (silent) pre.scrollTop = pre.scrollHeight;
     return rawLogs;
-  } catch (e) {
-    if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`;
-    return null;
-  }
+  } catch (e) { if (!silent) pre.textContent = `Error loading merged logs: ${e.message}`; return null; }
 }
 
 function openLiveDeploymentLogsModal(namespace, deployment) {
@@ -1206,17 +1191,13 @@ function _renderConsoleStatusMatrices(holder, hm, bk) {
     holder.appendChild(divStyled("margin-bottom:14px",
       cardSub(`Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)`, "font-weight:600;margin-bottom:6px"),
       buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
-        cellStrong(c.name),
-        cellPill(c.status, c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))),
-        cellMonoMd(c.detail || "—"),
+        cellStrong(c.name), cellPill(c.status, c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))), cellMonoMd(c.detail || "—"),
       ])),
     ));
   }
   holder.appendChild(divStyled("margin-bottom:14px", buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
-    cellMono(k, true),
-    cellPill(v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured"), v.healthy ? "ok" : (v.configured ? "err" : "muted")),
-    v.latencyMs != null ? `${v.latencyMs} ms` : "—",
-    cellMonoMd(v.detail || v.error || "—"),
+    cellMono(k, true), cellPill(v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured"), v.healthy ? "ok" : (v.configured ? "err" : "muted")),
+    v.latencyMs != null ? `${v.latencyMs} ms` : "—", cellMonoMd(v.detail || v.error || "—"),
   ]))));
 }
 
