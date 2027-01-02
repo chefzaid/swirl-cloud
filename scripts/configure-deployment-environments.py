@@ -182,7 +182,7 @@ def namespace_foundation(context):
                 # Outside prod, application mail goes to Mailpit (configure-application-data.py).
                 *([{"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
                             "podSelector": {"matchLabels": {"app": "mailpit"}}}],
-                    "ports": [{"protocol": "TCP", "port": 1025}]}] if context["environment"] != "prod" else []),
+                    "ports": [{"protocol": "TCP", "port": 1025}]}] * (context["environment"] != "prod")),
                 # Traces, errors and metrics go to the APM gateway (OTLP gRPC and HTTP, ADR 0034).
                 {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
                          "podSelector": {"matchLabels": {"app": "apm-gateway"}}}],
@@ -777,7 +777,7 @@ def _probe_local_ingress(platform, target, context, check, tls_cert):
 def register_local(args, inventory, context, platform, target, identity):
     """Add namespaces to an existing platform without replacing any shared controller."""
     current = platform.get("configmap", "deployment-environments", "infra", optional=True)
-    updated = publish_inventory(json.loads(current["data"][INVENTORY_KEY]) if current else None, inventory, args.environment)
+    updated = publish_inventory((current and json.loads(current["data"][INVENTORY_KEY])) or None, inventory, args.environment)
     services = effective_services(inventory, args.environment)
     nodes = target.get("nodes")["items"]
     if unready(nodes):
@@ -822,7 +822,7 @@ def register_local(args, inventory, context, platform, target, identity):
     probe(platform, "infra", check, {"mode": "api", "server": context["server"], "namespace": context["namespace"]},
           secret={"token": argo_token, CA_KEY: base64.b64decode(identity["caData"]).decode()})
     ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode() if services["vault"].get("caSecretName") else None
-    probe(target, context["namespace"], check, {"mode": "dependencies", "services": services}, secret={CA_KEY: ca} if ca else None)
+    probe(target, context["namespace"], check, {"mode": "dependencies", "services": services}, secret=(None, {CA_KEY: ca})[bool(ca)])
     _probe_local_ingress(platform, target, context, check, args.tls_cert)
     platform.apply(argo_project(context, inventory["platform"]["domain"], inventory["platform"]["internalDomain"]))
     registration = cluster_registration(context, identity, argo_token)
@@ -922,7 +922,7 @@ def _register_remote_environment(args, inventory, context, services, platform, t
         raise ValueError("Target is not the matching bootstrapped application cluster; run install-application-cluster.sh on that host first")
     hsts_max_age = origin_hsts(platform, target)
     current = platform.get("configmap", "deployment-environments", "infra", optional=True)
-    updated = publish_inventory(json.loads(current["data"][INVENTORY_KEY]) if current else None, inventory, args.environment)
+    updated = publish_inventory((current and json.loads(current["data"][INVENTORY_KEY])) or None, inventory, args.environment)
     routes = gateway_routes(inventory)
     gateway = inventory["platform"]["gateway"]
     gateway_resolution_guard(routes, gateway)

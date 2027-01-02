@@ -412,8 +412,8 @@ def install(dialog, values, output):
         dialog.message(f"The installation stopped (exit code {code}). Last lines:\n\n{tail(log)}\n\nFull log: {log}")
         return
     status, report = verify_report()
-    dialog.message(("Installation complete and verified.\n\n" if status == 0 else
-                    "Installation finished, but verification found problems:\n\n") + report + f"\n\nLog: {log}")
+    banner = ("Installation finished, but verification found problems:\n\n", "Installation complete and verified.\n\n")[status == 0]
+    dialog.message(banner + report + f"\n\nLog: {log}")
 
 
 def transport_environment(values):
@@ -641,14 +641,14 @@ def service_links(values):
     rows = sorted({(i["metadata"]["namespace"], rule["host"]) for i in items
                    for rule in i["spec"].get("rules", []) if rule.get("host")})
     domain = values.get("PLATFORM_DOMAIN", "")
-    lines = ([f"Portal: https://cloud.{domain}"] if domain else []) + ["Sign in with the platform administrator login.", ""]
+    lines = ([f"Portal: https://cloud.{domain}"] * bool(domain)) + ["Sign in with the platform administrator login.", ""]
     groups = {"infra": "Platform", "corp": "Corporate", "apps": "Applications"}
     for namespace, label in groups.items():
         hosts = [host for ns, host in rows if ns == namespace]
         if hosts:
             lines += [label] + [f"  https://{host}" for host in hosts]
     others = [f"  https://{host} ({ns})" for ns, host in rows if ns not in groups]
-    return "\n".join(lines + (["Other environments"] + others if others else []))
+    return "\n".join(lines + ((["Other environments"] + others) * bool(others)))
 
 
 def overview(values, origin, output):

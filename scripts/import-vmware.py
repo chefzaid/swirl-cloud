@@ -127,9 +127,9 @@ def _extract_ovf_hardware(vs) -> tuple[str, int, int]:
     for el in vs.iter():
         tag = el.tag.split("}")[-1]
         if tag == "OperatingSystemSection":
-            for child in el:
-                if child.tag.split("}")[-1] == "Description" and child.text:
-                    guest_os = child.text.strip()
+            desc = next((c.text.strip() for c in el if c.tag.split("}")[-1] == "Description" and c.text), None)
+            if desc:
+                guest_os = desc
         elif tag == "Item":
             rtype, qty = _parse_ovf_item(el)
             if rtype == "3" and qty:
@@ -155,12 +155,13 @@ def _parse_ovf(path: pathlib.Path) -> dict:
         raise VmwareImportError("OVF file missing VirtualSystem element")
     name = vs.attrib.get("{http://schemas.dmtf.org/ovf/envelope/1}id") or vs.attrib.get("id") or path.stem
     guest_os, vcpus, memory_mib = _extract_ovf_hardware(vs)
-    disks_gib: list[int] = []
-    for el in root.iter():
-        if el.tag.split("}")[-1] == "Disk":
-            cap = el.attrib.get("{http://schemas.dmtf.org/ovf/envelope/1}capacity") or el.attrib.get("capacity")
-            if cap and cap.isdigit():
-                disks_gib.append(max(10, int(cap)))
+    disks_gib = [
+        max(10, int(cap))
+        for el in root.iter()
+        if el.tag.split("}")[-1] == "Disk"
+        for cap in (el.attrib.get("{http://schemas.dmtf.org/ovf/envelope/1}capacity") or el.attrib.get("capacity"),)
+        if cap and cap.isdigit()
+    ]
     return _normalize_vm({
         "name": name,
         "guest_os": guest_os,

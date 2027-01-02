@@ -102,12 +102,8 @@ def redis_secret(admin, current=None, user_line=None):
     if current:
         try:
             previous = base64.b64decode(current["data"]["users.acl"], validate=True).decode().splitlines()
-            for line in previous:
-                if line.startswith("user default "):
-                    continue
-                scoped = REDIS_ACL_SCOPED.fullmatch(line)
-                legacy = REDIS_ACL_LEGACY.fullmatch(line)
-                if not scoped and not legacy:
+            for line in (ln for ln in previous if not ln.startswith("user default ")):
+                if not REDIS_ACL_SCOPED.fullmatch(line) and not REDIS_ACL_LEGACY.fullmatch(line):
                     raise ValueError()
                 lines.append(line)
         except (KeyError, ValueError):
@@ -544,9 +540,13 @@ def check_options(args, inventory):
         or any(parent.is_symlink() for parent in args.output_values.parents)
     ):
         raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten")
-    for option, seconds in (("--statement-timeout", args.statement_timeout), ("--lock-timeout", args.lock_timeout)):
-        if seconds is not None and seconds <= 0:
-            raise ServiceError(f"{option} must be a positive number of seconds")
+    bad_timeout = next(
+        (opt for opt, sec in (("--statement-timeout", args.statement_timeout), ("--lock-timeout", args.lock_timeout))
+         if sec is not None and sec <= 0),
+        None,
+    )
+    if bad_timeout is not None:
+        raise ServiceError(f"{bad_timeout} must be a positive number of seconds")
     check_tracing(args, inventory)
     if args.field_encryption and not SERVICE_ACCOUNT.fullmatch(args.field_encryption):
         raise ServiceError("Field encryption needs a valid service account and namespace")

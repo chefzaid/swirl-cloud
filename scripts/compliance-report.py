@@ -70,11 +70,11 @@ class Prometheus:
             result = subprocess.run(["kubectl", "--request-timeout=30s", "get", "--raw", f"{PROXY}{path}?{query}"],
                                     capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
             if result.returncode:
-                raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "kubectl failed")
+                raise RuntimeError((result.stderr.strip().splitlines() or ["kubectl failed"])[-1])
             body = result.stdout
         response = json.loads(body)
         if not isinstance(response, dict) or response.get("status") != "success":
-            err = response.get("error", "Prometheus query failed") if isinstance(response, dict) else "Prometheus query failed"
+            err = (isinstance(response, dict) and response.get("error")) or "Prometheus query failed"
             raise RuntimeError(err)
         return response["data"]
 
@@ -396,7 +396,7 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
 def _verify_pack_signature(sums_path, signature, allowed_signers, signer):
     if not signature.exists():
         print("UNSIGNED: no SHA256SUMS.sig in the archive")
-        return 1 if allowed_signers else 0
+        return int(bool(allowed_signers))
     if not allowed_signers:
         print("SIGNED: pass --allowed-signers FILE --signer ID to verify the signature")
         return 0
@@ -414,7 +414,7 @@ def _verify_pack_signature(sums_path, signature, allowed_signers, signer):
         except subprocess.TimeoutExpired:
             print("FAIL: ssh-keygen signature verification timed out")
             return 1
-    print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
+    print(("FAIL: ", "PASS: ")[result.returncode == 0] + (result.stdout + result.stderr).strip())
     return result.returncode
 
 

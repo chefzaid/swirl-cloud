@@ -172,12 +172,13 @@ def _read_first_signer_identity(allowed_signers) -> str:
 
 
 def _verify_continuity_signature(root: Path, manifest: dict, manifest_path: Path, allowed_signers) -> list[str]:
-    errors: list[str] = []
     sig_path = root / "CONTINUITY_MANIFEST.json.sig"
-    if manifest.get("signed") is not True:
-        errors.append("CONTINUITY_MANIFEST.json is not marked signed")
-    if manifest.get("signature_namespace") != SIGN_NAMESPACE:
-        errors.append(f"Unexpected signature_namespace {manifest.get('signature_namespace')!r}")
+    errors = [
+        msg for bad, msg in (
+            (manifest.get("signed") is not True, "CONTINUITY_MANIFEST.json is not marked signed"),
+            (manifest.get("signature_namespace") != SIGN_NAMESPACE, f"Unexpected signature_namespace {manifest.get('signature_namespace')!r}"),
+        ) if bad
+    ]
     if str(allowed_signers).startswith("-"):
         errors.append(f"Invalid allowed_signers path {allowed_signers!r}")
         return errors
@@ -228,10 +229,11 @@ def _verify_continuity_entry(root: Path, root_resolved: Path, rel: str, meta: ob
 
 
 def _verify_continuity_files(root: Path, files: dict) -> tuple[set[str], list[str]]:
-    errors: list[str] = []
-    for req_file in ("source.tar.gz", "CONTINUITY_GUIDE.md"):
-        if req_file not in files:
-            errors.append(f"CONTINUITY_MANIFEST.json missing required entry {req_file}")
+    errors = [
+        f"CONTINUITY_MANIFEST.json missing required entry {req_file}"
+        for req_file in ("source.tar.gz", "CONTINUITY_GUIDE.md")
+        if req_file not in files
+    ]
     root_resolved = root.resolve()
     listed_paths: set[str] = set()
     for rel, meta in files.items():

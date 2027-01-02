@@ -50,6 +50,15 @@ def _compile_rate_limit_spec(rate_limit: dict) -> dict:
     return {"rateLimit": {"average": avg, "burst": burst, "period": period}}
 
 
+def _validate_single_cors_origin(orig: str) -> None:
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in orig):
+        raise EdgeRulesError(f"Invalid CORS origin {orig!r}")
+    if orig != "*":
+        p = urlparse(orig)
+        if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or p.path not in ("", "/") or p.query or p.fragment:
+            raise EdgeRulesError(f"CORS origin {orig!r} must be '*' or a bare http(s)://host[:port] origin")
+
+
 def _validate_cors_origins(raw_origins: object, allow_creds: bool) -> list[str]:
     if not isinstance(raw_origins, (list, tuple)):
         raise EdgeRulesError("CORS allowed_origins must be a non-empty list")
@@ -57,12 +66,7 @@ def _validate_cors_origins(raw_origins: object, allow_creds: bool) -> list[str]:
     if not origins:
         raise EdgeRulesError("CORS configuration requires non-empty allowed_origins")
     for orig in origins:
-        if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in orig):
-            raise EdgeRulesError(f"Invalid CORS origin {orig!r}")
-        if orig != "*":
-            p = urlparse(orig)
-            if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or p.path not in ("", "/") or p.query or p.fragment:
-                raise EdgeRulesError(f"CORS origin {orig!r} must be '*' or a bare http(s)://host[:port] origin")
+        _validate_single_cors_origin(orig)
     if allow_creds and ("*" in origins or any(o.lower() == "null" for o in origins)):
         raise EdgeRulesError("CORS wildcard '*' or 'null' origin cannot be combined with allow_credentials=True")
     return origins
@@ -172,9 +176,7 @@ def compile_edge_rules(
         raise EdgeRulesError("sticky_sessions and grpc_backend must be booleans")
 
     # Previews default to staff-only unless explicitly opted out
-    effective_staff_gate = (
-        (not allow_public_preview) if (env_norm == "preview" and staff_gate is None) else bool(staff_gate)
-    )
+    effective_staff_gate = (bool(staff_gate), not allow_public_preview)[env_norm == "preview" and staff_gate is None]
     labels = {
         "app.kubernetes.io/name": app_name,
         "app.kubernetes.io/managed-by": "swirl-cloud",
@@ -191,8 +193,8 @@ def compile_edge_rules(
         cors=cors,
     )
     service_options = {
-        "scheme": "h2c" if grpc_backend else "http",
-        "sticky": {"cookie": {"httpOnly": True, "secure": True, "sameSite": "lax"}} if sticky_sessions else None,
+        "scheme": ("http", "h2c")[grpc_backend],
+        "sticky": (None, {"cookie": {"httpOnly": True, "secure": True, "sameSite": "lax"}})[sticky_sessions],
     }
     return {
         "staff_gate_enabled": effective_staff_gate,
