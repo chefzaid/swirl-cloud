@@ -4,17 +4,12 @@ function _createPodLogsControls(pod, handlers) {
   const tailSel = selStyled("max-width:130px", ...[100, 200, 500, 1000].map((n) => el("option", { value: String(n), text: `Last ${n} lines`, selected: n === 200 ? "selected" : null })));
   const [filterIn, prevCb, autoBtn] = [searchInput("Filter log lines…", "max-width:200px"), checkInput(false), el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (3s): OFF" })];
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
-    contSel, tailSel, filterIn,
-    el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous (--previous)"),
-    btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }),
-    btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
-    btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }),
-    autoBtn, btnSm("Refresh", () => handlers.onRefresh()),
+    contSel, tailSel, filterIn, el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous (--previous)"),
+    btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }), btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
+    btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }), autoBtn, btnSm("Refresh", () => handlers.onRefresh()),
   );
-  contSel.addEventListener("change", () => handlers.onRefresh());
-  tailSel.addEventListener("change", () => handlers.onRefresh());
-  prevCb.addEventListener("change", () => handlers.onPrevChange());
-  filterIn.addEventListener("input", () => handlers.onFilter());
+  contSel.addEventListener("change", () => handlers.onRefresh()); tailSel.addEventListener("change", () => handlers.onRefresh());
+  prevCb.addEventListener("change", () => handlers.onPrevChange()); filterIn.addEventListener("input", () => handlers.onFilter());
   return { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar };
 }
 
@@ -95,11 +90,7 @@ function openLivePodDetailModal(pod) {
   openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [btnSm("Live Logs", () => { closeModal(); openLivePodLogsModal(pod); }), btn(t("close"), closeModal)]);
   apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/detail`).then((d) => {
     bodySlot.textContent = "";
-    bodySlot.appendChild(kpiRow(
-      kpiCard("Phase / QoS", d.phase || "—", d.qosClass || "—"), kpiCard("Node / Pod IP", d.nodeName || "—", d.podIP || "—"),
-      kpiCard("ServiceAccount", d.serviceAccount || "default", formatDate(d.createdAt)),
-      kpiCard("Containers", String((d.containers || []).length), `${(d.volumes || []).length} volumes · ${(d.events || []).length} events`),
-    ));
+    bodySlot.appendChild(kpiRow(kpiCard("Phase / QoS", d.phase || "—", d.qosClass || "—"), kpiCard("Node / Pod IP", d.nodeName || "—", d.podIP || "—"), kpiCard("ServiceAccount", d.serviceAccount || "default", formatDate(d.createdAt)), kpiCard("Containers", String((d.containers || []).length), `${(d.volumes || []).length} volumes · ${(d.events || []).length} events`)));
     _renderPodDetailMetricsSection(bodySlot, pod);
     bodySlot.appendChild(subHeading("Containers & Hardening Posture", "margin:8px 0 6px"));
     bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map(_buildPodContainerRow)));
@@ -213,20 +204,15 @@ function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
 }
 
 function _renderIamActiveSessionsCard(slot, onReload) {
-  const sessCard = cardStyled("margin-bottom:14px;display:none");
-  slot.appendChild(sessCard);
+  const sessCard = cardStyled("margin-bottom:14px;display:none"); slot.appendChild(sessCard);
   apiGet("/v1/live/iam/sessions/summary").then((ss) => {
     if (!ss || !ss.available) return;
-    const [sm, list] = [ss.summary || {}, ss.sessions || []];
-    sessCard.style.display = "";
+    const [sm, list] = [ss.summary || {}, ss.sessions || []]; sessCard.style.display = "";
     sessCard.appendChild(cardHeader(`Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)`, `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.`, btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])))));
     sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
-      divBox(cellStrong(s.username), cardSub(s.email || "—")),
-      cellMono(s.ipAddress || "—"), (s.clients || []).join(", ") || "—",
+      divBox(cellStrong(s.username), cardSub(s.email || "—")), cellMono(s.ipAddress || "—"), (s.clients || []).join(", ") || "—",
       s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
-      btn("Revoke All", async () => {
-        try { await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(s.userId)}/logout`, {}); toast(`Revoked active SSO sessions for ${s.username}`, "warn"); onReload(); } catch (e) { toast(e.message, "err"); }
-      }, "btn btn-sm btn-danger"),
+      btn("Revoke All", async () => { try { await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(s.userId)}/logout`, {}); toast(`Revoked active SSO sessions for ${s.username}`, "warn"); onReload(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
     ])) : cardSub("No active Keycloak SSO sessions open right now."));
   }).catch(() => {});
 }
@@ -489,38 +475,32 @@ function openProbeHistoryModal(targetUrl) {
   let win = "24h";
   const [holder, winBar] = [cardSub(`Loading ${win} synthetic latency & uptime trend for ${targetUrl}…`), filterPills("margin-bottom:10px")];
   async function loadHist() {
-    winBar.textContent = "";
+    winBar.textContent = ""; holder.textContent = `Querying Prometheus ${win} probe history…`;
     for (const opt of ["6h", "24h", "7d"]) winBar.appendChild(filterPill(opt, win === opt, () => { win = opt; loadHist(); }));
-    holder.textContent = `Querying Prometheus ${win} probe history…`;
     try {
       const res = await apiGet(`/v1/live/probes/history?target=${encodeURIComponent(targetUrl)}&window=${encodeURIComponent(win)}`);
-      const [sm, vals] = [res.summary || {}, (res.points || []).filter((p) => p.latencyMs != null)];
-      holder.textContent = "";
+      const [sm, vals] = [res.summary || {}, (res.points || []).filter((p) => p.latencyMs != null)]; holder.textContent = "";
       holder.appendChild(kpiRow(kpiCard(`${win} Uptime`, `${sm.uptimePct ?? 100}%`, `${sm.outagesCount || 0} outage sample(s)`), kpiCard("Avg / P95 Latency", sm.avgLatencyMs != null ? `${sm.avgLatencyMs} ms` : "—", `P95: ${sm.p95LatencyMs ?? "—"} ms`), kpiCard("Peak Latency", sm.maxLatencyMs != null ? `${sm.maxLatencyMs} ms` : "—", `${sm.samples || 0} sample(s)`)));
       holder.appendChild(vals.length >= 2 ? _buildProbeLatencySvg(targetUrl, vals) : callout("Insufficient time-series samples yet for this window."));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
-  openModal(`Synthetic Probe Trend — ${targetUrl}`, el("div", {}, winBar, holder), [btn(t("close"), closeModal)]);
-  loadHist();
+  openModal(`Synthetic Probe Trend — ${targetUrl}`, el("div", {}, winBar, holder), [btn(t("close"), closeModal)]); loadHist();
 }
 
 function openClusterChangesModal() {
   let hrs = 24;
   const [holder, winBar] = [cardSub("Scanning recent Argo CD syncs, ReplicaSet rollouts, and Warning events…"), filterPills("margin-bottom:10px")];
   async function loadChanges() {
-    winBar.textContent = "";
+    winBar.textContent = ""; holder.textContent = `Scanning cluster changes in the last ${hrs}h…`;
     for (const hOpt of [6, 24, 72]) winBar.appendChild(filterPill(`Last ${hOpt}h`, hrs === hOpt, () => { hrs = hOpt; loadChanges(); }));
-    holder.textContent = `Scanning cluster changes in the last ${hrs}h…`;
     try {
       const res = await apiGet(`/v1/live/workloads/changes?hours=${hrs}`);
-      const [sm, rows] = [res.summary || {}, res.changes || []];
-      holder.textContent = "";
+      const [sm, rows] = [res.summary || {}, res.changes || []]; holder.textContent = "";
       holder.appendChild(kpiRow(kpiCard("Total Changes", String(sm.totalChanges || 0), `Window: ${res.hours || hrs}h`), kpiCard("Argo CD Syncs", String(sm.argocdSyncs || 0), `ReplicaSet rollouts: ${sm.replicaSetRollouts || 0}`), kpiCard("Warning Events", String(sm.warningEvents || 0), sm.warningEvents ? "Inspect below" : "Quiet cluster")));
       holder.appendChild(rows.length ? buildTable(["Timestamp", "Type", "Namespace / Resource", "Detail"], rows.slice(0, 60).map((c) => [formatDate(c.timestamp), cellPill(c.category, c.severity === "warning" ? "warn" : "muted"), cellMonoMd(`${c.namespace}/${c.resource}`, true), spanText(c.detail, "font-size:12px")])) : callout(`No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.`, "ok"));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
-  openModal("What Changed Recently? — SRE Cluster Change Timeline", el("div", {}, winBar, holder), [btn(t("close"), closeModal)]);
-  loadChanges();
+  openModal("What Changed Recently? — SRE Cluster Change Timeline", el("div", {}, winBar, holder), [btn(t("close"), closeModal)]); loadChanges();
 }
 
 function openClusterDensityModal() {
@@ -777,20 +757,14 @@ function openPromTargetsHealthModal() {
 }
 
 async function openInventoryExportModal() {
-  const slot = cardSub("Generating SHA-256 ISO 27001 Infrastructure Asset Register (CMDB)…");
-  let cachedMd = "";
-  openModal("Live ISO 27001 Infrastructure Asset Register (CMDB)", slot, [
-    btnSm("Copy Asset Register Markdown", () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); }, "btn btn-sm btn-primary"), btn(t("close"), closeModal),
-  ]);
+  const slot = cardSub("Generating SHA-256 ISO 27001 Infrastructure Asset Register (CMDB)…"); let cachedMd = "";
+  openModal("Live ISO 27001 Infrastructure Asset Register (CMDB)", slot, [btnSm("Copy Asset Register Markdown", () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); }, "btn btn-sm btn-primary"), btn(t("close"), closeModal)]);
   try {
     const res = await apiGet("/v1/live/inventory/export");
     cachedMd = res.markdown || ""; const sm = res.summary || {}; slot.textContent = "";
-    slot.appendChild(kpiRow(kpiCard("Cluster Assets", `${sm.nodes || 0} node · ${sm.namespaces || 0} ns`, `${sm.podsRunning || 0} running pods · ${sm.allocatedStorageGiB ?? 0} GiB`),
-      kpiCard("GitOps & Repos", `${sm.argocdApps || 0} Argo CD · ${sm.gitlabProjects || 0} GitLab`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`),
-    ));
+    slot.appendChild(kpiRow(kpiCard("Cluster Assets", `${sm.nodes || 0} node · ${sm.namespaces || 0} ns`, `${sm.podsRunning || 0} running pods · ${sm.allocatedStorageGiB ?? 0} GiB`), kpiCard("GitOps & Repos", `${sm.argocdApps || 0} Argo CD · ${sm.gitlabProjects || 0} GitLab`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`)));
     slot.appendChild(buildTable(["Namespace", "Running Pods", "Deployments", "StatefulSets", "Services", "Ingresses", "NetPols"], (res.namespaces || []).map((n) => [
-      cellMono(n.namespace, true), String(n.podsRunning || 0), String(n.deployments || 0), String(n.statefulSets || 0),
-      String(n.services || 0), String(n.ingresses || 0), String(n.networkPolicies || 0),
+      cellMono(n.namespace, true), String(n.podsRunning || 0), String(n.deployments || 0), String(n.statefulSets || 0), String(n.services || 0), String(n.ingresses || 0), String(n.networkPolicies || 0),
     ])));
   } catch (e) { slot.textContent = ""; slot.appendChild(renderActionableError(e)); }
 }
@@ -848,8 +822,7 @@ async function openWeeklyOpsModal() {
 }
 
 function openEventsTimelineModal() {
-  let evType = "";
-  const [holder, bar] = [cardSub("Loading chronological Kubernetes events…"), filterPills("margin-bottom:10px")];
+  let evType = ""; const [holder, bar] = [cardSub("Loading chronological Kubernetes events…"), filterPills("margin-bottom:10px")];
   async function loadEv() {
     bar.textContent = ""; holder.textContent = "Querying live Kubernetes events…";
     for (const [val, lbl] of [["", "All"], ["Warning", "Warnings Only"], ["Normal", "Normal Only"]]) bar.appendChild(filterPill(lbl, evType === val, () => { evType = val; loadEv(); }));
@@ -858,8 +831,7 @@ function openEventsTimelineModal() {
       const [sm, rows] = [res.summary || {}, res.events || []]; holder.textContent = "";
       holder.appendChild(kpiRow(kpiCard("Matched Events", String(sm.totalMatched || 0), `${sm.warningCount || 0} Warning · ${sm.normalCount || 0} Normal`)));
       holder.appendChild(rows.length ? buildTable(["Time", "Type", "Namespace / Object", "Reason (×)", "Message"], rows.slice(0, 60).map((e) => [
-        formatDate(e.timestamp), cellPill(e.type, e.type === "Warning" ? "warn" : "muted"),
-        cellMonoSm(`${e.namespace}/${e.kind}/${e.object}`, true), `${e.reason} (×${e.count})`, spanText(e.message, "font-size:11px"),
+        formatDate(e.timestamp), cellPill(e.type, e.type === "Warning" ? "warn" : "muted"), cellMonoSm(`${e.namespace}/${e.kind}/${e.object}`, true), `${e.reason} (×${e.count})`, spanText(e.message, "font-size:11px"),
       ])) : callout("No matching Kubernetes events.", "ok"));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
@@ -968,19 +940,11 @@ function openPssLabelsModal() {
 
 function openSilencesAuditModal() {
   openLiveAuditModal("Alertmanager Silence Hygiene & Expiry Radar", "Auditing Alertmanager silences for forgotten long-term (>30d) rules and 24h expirations…", "/v1/live/alerts/silences-audit", "alerts-silences-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.silences || [];
-    if (!res.available) {
-      slot.appendChild(callout(res.reason || "Alertmanager not configured.", "warn"));
-      return;
-    }
+    const [sm, rows] = [res.summary || {}, res.silences || []];
+    if (!res.available) { slot.appendChild(callout(res.reason || "Alertmanager not configured.", "warn")); return; }
     renderAuditKpiTable(slot, [kpiCard("Active Silences", String(sm.activeCount || 0), `${sm.expiringWithin24h || 0} expiring <24h`), kpiCard("Long-Term (>30d) Risk", String(sm.longTermOver30d || 0), `${sm.expiredHistoryCount || 0} expired in history`)], ["ID", "Author", "Matchers", "Duration", "Remaining", "Comment"], rows, (s) => [
-      cellMono(s.id),
-      s.createdBy || "—",
-      cellMonoSm((s.matchers || []).join(", ")),
-      cellPill(`${s.durationDays}d`, s.longTermRisk ? "warn" : "muted"),
-      `${s.remainingHours}h`,
-      spanText(s.comment, "font-size:11px"),
+      cellMono(s.id), s.createdBy || "—", cellMonoSm((s.matchers || []).join(", ")),
+      cellPill(`${s.durationDays}d`, s.longTermRisk ? "warn" : "muted"), `${s.remainingHours}h`, spanText(s.comment, "font-size:11px"),
     ], "Zero active Alertmanager silences — all alerts route unmuted.", "ok");
   });
 }

@@ -114,10 +114,7 @@ function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   sshSlot.appendChild(sshErr);
   sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), fieldEnd(btn("+ Add SSH Key", async () => {
     sshErr.textContent = "";
-    try {
-      await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
-      toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok"); renderView();
-    } catch (e) { sshErr.appendChild(renderActionableError(e)); }
+    try { await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() }); toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok"); renderView(); } catch (e) { sshErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary"))));
   sshSlot.appendChild(sshKeys.length ? buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"], sshKeys.map((k) => [
     cellStrong(k.name), cellMono(k.fingerprint), formatDate(k.created_at),
@@ -143,16 +140,12 @@ function _renderProjectApiKeysSlot(slot, keysRes) {
 async function renderKeys(container) {
   container.appendChild(pageHeader(t("navKeys"), t("keysDesc"), "overview", [btn("+ Create API Key", _openCreateApiKeyModal, "btn btn-primary")]));
   const tokIn = el("input", { type: "password", value: state.token, placeholder: "Optional swirl_k_* or OIDC JWT override (kept in memory only)" });
-  container.appendChild(cardBox(
-    cardHeader("Current Session & Authentication"),
-    formRow(
-      formField("Active Identity (/v1/me)", monoDiv(state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated")),
-      formField("Bearer Token Override (Optional)", divStyled("display:flex;gap:6px", tokIn, btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }))),
-    ),
-  ));
+  container.appendChild(cardBox(cardHeader("Current Session & Authentication"), formRow(
+    formField("Active Identity (/v1/me)", monoDiv(state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated")),
+    formField("Bearer Token Override (Optional)", divStyled("display:flex;gap:6px", tokIn, btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }))),
+  )));
   const [liveKeySlot, slot, sshSlot] = [divBox(), loadingCard(), loadingCard()];
-  container.appendChild(liveKeySlot); _renderLiveIdentityVaultCard(liveKeySlot);
-  container.appendChild(slot); container.appendChild(sshSlot);
+  container.appendChild(liveKeySlot); _renderLiveIdentityVaultCard(liveKeySlot); container.appendChild(slot); container.appendChild(sshSlot);
   const [keysRes, sshRes] = await Promise.allSettled([apiGet(`${scopeBase()}/keys`), apiGetOr("/me/ssh-keys", { items: [] })]);
   _renderProjectApiKeysSlot(slot, keysRes);
   if (sshRes.status === "fulfilled") _renderSshKeysAndCaCards(container, sshSlot, (sshRes.value && sshRes.value.items) || []);
@@ -268,17 +261,14 @@ async function renderTransparency(container) {
   const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [doc, maint, liveAud] = await Promise.all([apiGet(`/orgs/${encodeURIComponent(state.org)}/transparency-log`), apiGetLive("/v1/live/host/maintenance", { backups: {} }), apiGetOr("/v1/live/audit?limit=100", { items: [] })]);
-    const [entries, bk, liveOps] = [doc.entries || [], (maint && maint.backups) || {}, (liveAud && liveAud.items) || []];
-    slot.textContent = "";
+    const [entries, bk, liveOps] = [doc.entries || [], (maint && maint.backups) || {}, (liveAud && liveAud.items) || []]; slot.textContent = "";
     if (maint && maint.available) {
       slot.appendChild(kpiRow(kpiCard("Daily Audit Log Seal", bk.auditSealAgeHours != null ? `${bk.auditSealAgeHours}h ago` : "—", bk.auditSealDayDocuments != null ? `${bk.auditSealDayDocuments} sealed docs` : "SHA-256 hash chain"),
         kpiCard("Weekly Evidence Pack", bk.evidencePackAgeDays != null ? `${bk.evidencePackAgeDays}d ago` : "—", formatDate(bk.evidencePackLastSuccessAt)),
-        kpiCard("Live Audited Actions", String(liveOps.length), "Recorded in SQLite ledger"),
-        kpiCard("Org Hash Chain", doc.chain_valid !== false ? "VERIFIED" : "BROKEN", `${entries.length} org entries`),
+        kpiCard("Live Audited Actions", String(liveOps.length), "Recorded in SQLite ledger"), kpiCard("Org Hash Chain", doc.chain_valid !== false ? "VERIFIED" : "BROKEN", `${entries.length} org entries`),
       ));
     }
-    _renderTransparencyLiveLedgerCard(slot, liveOps);
-    _renderOrgTransparencyCard(slot, doc, entries);
+    _renderTransparencyLiveLedgerCard(slot, liveOps); _renderOrgTransparencyCard(slot, doc, entries);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
@@ -299,7 +289,7 @@ function renderRegions(container) {
 
 function renderRecycleBin(container) {
   container.appendChild(pageHeader(t("navRecycle"), t("recycleDesc"), "resources", []));
-  const card = cardBox(state.deletedResources.length ? buildTable(
+  container.appendChild(cardBox(state.deletedResources.length ? buildTable(
     ["Name", "ID", "Kind", "Size", "Deleted At", "Purge After", "Action"],
     state.deletedResources.map((r) => [
       cellStrong(r.name), cellMono(r.id), r.kind, r.size, r.deleted_at, r.purge_after,
@@ -307,13 +297,11 @@ function renderRecycleBin(container) {
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(r.id)}/restore`, {});
           await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          toast(`Restored ${r.name} from Recycle Bin`, "ok");
-          await refreshCoreData(); renderView();
+          toast(`Restored ${r.name} from Recycle Bin`, "ok"); await refreshCoreData(); renderView();
         } catch (e) { toast(e.message, "err"); }
       }, "btn btn-sm btn-ok"),
     ]),
-  ) : emptyState("Recycle Bin is empty. Soft-deleted resources appear here for 7 days before permanent purge."));
-  container.appendChild(card);
+  ) : emptyState("Recycle Bin is empty. Soft-deleted resources appear here for 7 days before permanent purge.")));
 }
 
 function docHeadingSlug(text) {
@@ -537,19 +525,15 @@ function _openRegisterMarketplacePackageModal(onChanged) {
   const [slugIn, nameIn, verIn] = [textInput("qdrant-vector"), textInput("Qdrant Vector Engine"), textInput("", "1.13.0")];
   const [srcIn, imgIn, licIn, pErr] = [textInput("oci://ghcr.io/qdrant/charts/qdrant"), textInput("docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>"), textInput("", "Apache-2.0"), divBox()];
   openModal("Register SwirlCatalogPackage", divBox(pErr,
-    formRow(formField("Slug", slugIn), formField("Display Name", nameIn)),
-    formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
+    formRow(formField("Slug", slugIn), formField("Display Name", nameIn)), formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
     formField("Helm/OCI Source Reference", srcIn), formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
-  ), [
-    btn(t("cancel"), closeModal),
-    btn("Register", async () => {
-      pErr.textContent = "";
-      try {
-        await apiRequest("POST", "/catalog/packages", { slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(), spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()] });
-        closeModal(); toast(`Registered package ${slugIn.value.trim()}`, "ok"); await onChanged();
-      } catch (err) { pErr.appendChild(renderActionableError(err)); }
-    }, "btn btn-primary"),
-  ]);
+  ), [btn(t("cancel"), closeModal), btn("Register", async () => {
+    pErr.textContent = "";
+    try {
+      await apiRequest("POST", "/catalog/packages", { slug: slugIn.value.trim(), displayName: nameIn.value.trim(), version: verIn.value.trim(), spdxLicence: licIn.value.trim(), sourceType: "helm", sourceRef: srcIn.value.trim(), images: [imgIn.value.trim()] });
+      closeModal(); toast(`Registered package ${slugIn.value.trim()}`, "ok"); await onChanged();
+    } catch (err) { pErr.appendChild(renderActionableError(err)); }
+  }, "btn btn-primary")]);
 }
 
 function _renderMarketplacePackagesTables(pkgBody, pkgs, installs, onChanged) {
@@ -717,10 +701,7 @@ async function _openPlatformModuleInstallPlanModal(m) {
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-sm btn-primary"));
     modalBtns.push(btn(t("close"), closeModal));
-    openModal(`Platform Module Install Plan — ${m.name}`, divBox(
-      actionRow("margin-bottom:10px", cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"), cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`)),
-      renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
-    ), modalBtns);
+    openModal(`Platform Module Install Plan — ${m.name}`, divBox(actionRow("margin-bottom:10px", cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"), cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`)), renderCodeBox(p.helmCommand || "# Core module already enabled", "bash")), modalBtns);
   } catch (e) { toast(e.message, "err"); }
 }
 
@@ -892,14 +873,8 @@ function _renderAiModelsGrid(models) {
     return cardBox(
       cardHeader(m.displayName || m.id, `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params`, cellPill(m.licence || "Open-Weight", "ok")),
       el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }),
-      actionRow("margin-bottom:10px",
-        cellPill(`EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}`),
-        (m.aiAct && m.aiAct.gpaiTransparencyReady) ? cellPill("GPAI Transparency Ready", "ok") : null,
-        m.commercialUseAllowed ? cellPill("Commercial OK", "ok") : null,
-      ),
-      buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"], quants.map(([q, qm]) => [
-        cellMono(q), `${qm.vramGiB} GiB VRAM`, cellMono(String(qm.sha256 || "").slice(0, 16) + "..."),
-      ])),
+      actionRow("margin-bottom:10px", cellPill(`EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}`), (m.aiAct && m.aiAct.gpaiTransparencyReady) ? cellPill("GPAI Transparency Ready", "ok") : null, m.commercialUseAllowed ? cellPill("Commercial OK", "ok") : null),
+      buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"], quants.map(([q, qm]) => [cellMono(q), `${qm.vramGiB} GiB VRAM`, cellMono(String(qm.sha256 || "").slice(0, 16) + "...")])),
       quants.length ? el("button", { class: "btn btn-sm btn-primary", style: "margin-top:10px", type: "button", text: `Render Air-Gapped vLLM YAML (${quants[0][0]})`, onclick: () => _openAirgappedVllmModal(m, quants[0][0]) }) : null,
     );
   }));
@@ -954,16 +929,13 @@ function _renderAiPlaygroundAndUsage(slot, models) {
   _hydrateAiPlaygroundModels(pgModelSel, pgMetaPill);
   slot.appendChild(cardMt(
     cardHeader("Sovereign AI Inference Playground", null, pgMetaPill),
-    formRow(formField("Model", pgModelSel), formField("Temperature", pgTempIn), formField("Max Tokens", pgMaxTokIn)),
-    formField("Prompt", pgPromptIn),
+    formRow(formField("Model", pgModelSel), formField("Temperature", pgTempIn), formField("Max Tokens", pgMaxTokIn)), formField("Prompt", pgPromptIn),
     el("div", { class: "btn-row" },
       btnSm("Run Sovereign Completion", () => _runAiPlaygroundCompletion(pgModelSel, pgTempIn, pgMaxTokIn, pgPromptIn, pgReplyBox), "btn btn-sm btn-primary"),
       btnSm("Copy OpenAI cURL", () => copyText(`curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`, "OpenAI cURL")),
-    ),
-    pgReplyBox,
+    ), pgReplyBox,
   ));
-  _renderAiUsageMeteringCard(slot);
-  return pgModelSel;
+  _renderAiUsageMeteringCard(slot); return pgModelSel;
 }
 
 async function _loadAiRagDocuments(ragWbDocsSlot) {
@@ -1006,10 +978,7 @@ function _renderAiRagWorkbench(slot, pgModelSel) {
     formField("Document Title", ragWbTitleIn), formField("Document Content", ragWbContentIn),
     el("div", { class: "btn-row" }, btnSm("Index Document", async () => {
       if (!ragWbTitleIn.value.trim() || !ragWbContentIn.value.trim()) { toast("Title and content required", "warn"); return; }
-      try {
-        const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() });
-        toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok"); ragWbTitleIn.value = ""; ragWbContentIn.value = ""; await loadRagDocs();
-      } catch (err) { toast(err.message, "err"); }
+      try { const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() }); toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok"); ragWbTitleIn.value = ""; ragWbContentIn.value = ""; await loadRagDocs(); } catch (err) { toast(err.message, "err"); }
     })),
     ragWbDocsSlot, fieldStyled("margin-top:10px", "RAG Question", ragWbQueryIn),
     el("div", { class: "btn-row" }, btnSm("Query & Synthesize", () => _runAiRagQuery(ragWbQueryIn, pgModelSel, ragWbOut), "btn btn-sm btn-primary")), ragWbOut));
@@ -1072,13 +1041,9 @@ function _renderAiRagAclWorkbenchCard() {
       ragOut.textContent = "";
       try {
         const r = await apiRequest("POST", `${scopeBase()}/ai/rag/simulate`, { caller_groups: ragGrpIn.value.split(",").map((s) => s.trim()).filter(Boolean), query: ragQIn.value.trim() });
-        ragOut.appendChild(divStyled("margin-top:10px",
-          cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`), codeBox(JSON.stringify(r.hits, null, 2)),
-          el("details", { style: "margin-top:8px" }, el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }), codeBox(r.pgvector_ddl, "margin-top:6px")),
-        ));
+        ragOut.appendChild(divStyled("margin-top:10px", cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`), codeBox(JSON.stringify(r.hits, null, 2)), el("details", { style: "margin-top:8px" }, el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }), codeBox(r.pgvector_ddl, "margin-top:6px"))));
       } catch (e) { ragOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"),
-    ragOut,
+    }, "btn btn-sm btn-primary"), ragOut,
   );
 }
 
@@ -1132,8 +1097,7 @@ function _renderLiveAuditPackBody(holder, pack) {
 }
 
 async function openLiveAuditPackModal() {
-  const holder = cardSub("Assembling SHA-256 checksummed Live Compliance & Sovereignty Audit Evidence Package across 7 live runtime pillars…");
-  let cachedPack = null;
+  const holder = cardSub("Assembling SHA-256 checksummed Live Compliance & Sovereignty Audit Evidence Package across 7 live runtime pillars…"); let cachedPack = null;
   openModal("Live Compliance & Sovereignty Audit Evidence Package (SHA-256)", holder, [
     btnSm("Download JSON Evidence", () => {
       if (!cachedPack) return;
@@ -1141,13 +1105,10 @@ async function openLiveAuditPackModal() {
       toast(`Downloaded audit pack (SHA-256 ${String(cachedPack.integritySha256 || "").slice(0, 12)}…)`, "ok");
     }, "btn btn-sm btn-primary"),
     btnSm("Download Markdown Attestation", () => { if (cachedPack) downloadFile("swirl-live-audit-attestation.md", cachedPack.markdown || "", "text/markdown"); }),
-    btnSm("Copy SHA-256", () => { if (cachedPack && cachedPack.integritySha256) copyText(cachedPack.integritySha256); }),
-    btn(t("close"), closeModal),
+    btnSm("Copy SHA-256", () => { if (cachedPack && cachedPack.integritySha256) copyText(cachedPack.integritySha256); }), btn(t("close"), closeModal),
   ]);
-  try {
-    cachedPack = await apiGet("/v1/live/compliance/audit-pack");
-    _renderLiveAuditPackBody(holder, cachedPack);
-  } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate live audit pack", "err")); }
+  try { cachedPack = await apiGet("/v1/live/compliance/audit-pack"); _renderLiveAuditPackBody(holder, cachedPack); }
+  catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate live audit pack", "err")); }
 }
 
 function _complianceStatusPill(val) {
