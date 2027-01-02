@@ -50,9 +50,7 @@ const HELP_TOPIC_DOC_MAP = {
 };
 
 function openHelpDrawer(topicKey) {
-  const entry = loc(HELP_TOPICS[topicKey] || HELP_TOPICS.overview);
-  const linkedDoc = HELP_TOPIC_DOC_MAP[topicKey] || "using/cloud-console";
-  const root = document.getElementById("drawer-root");
+  const [entry, linkedDoc, root] = [loc(HELP_TOPICS[topicKey] || HELP_TOPICS.overview), HELP_TOPIC_DOC_MAP[topicKey] || "using/cloud-console", document.getElementById("drawer-root")];
   root.textContent = "";
   const body = divBox(
     el("h3", { style: "margin-top:0", text: entry.title }),
@@ -62,15 +60,10 @@ function openHelpDrawer(topicKey) {
     el("div", { class: "nav-group-label", text: "Keyboard Shortcuts" }),
     cardSub("Ctrl/Cmd+K: Command Palette · Shift+D: Diagnostics Hub · Shift+K: Shortcuts · ?: Contextual Help · G then O/L/I/F/C/S/E/X: Jump views · Esc: Close", "margin-bottom:12px"),
     el("div", { class: "nav-group-label", text: "All Guide Topics" }),
-    el("div", { class: "cmd-list" }, Object.keys(HELP_TOPICS).map((k) =>
-      el("button", { class: "cmd-item", type: "button", onclick: () => openHelpDrawer(k) }, spanText(loc(HELP_TOPICS[k]).title), cellMono(k))
-    )),
+    el("div", { class: "cmd-list" }, Object.keys(HELP_TOPICS).map((k) => el("button", { class: "cmd-item", type: "button", onclick: () => openHelpDrawer(k) }, spanText(loc(HELP_TOPICS[k]).title), cellMono(k)))),
   );
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
-    el("div", { class: "drawer-header" },
-      cellStrong(t("helpTitle")),
-      el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { root.textContent = ""; } }),
-    ),
+    el("div", { class: "drawer-header" }, cellStrong(t("helpTitle")), el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { root.textContent = ""; } })),
     el("div", { class: "drawer-body" }, body),
   );
   root.appendChild(el("div", { class: "backdrop", onclick: () => { root.textContent = ""; } }, drawer));
@@ -924,8 +917,7 @@ function _sidebarNavGroups() {
   const grp = (key, items) => ({ label: t(key), items });
   return [
     grp("grpPlatform", [
-      item("overview", "OV", "navOverview"),
-      item("live-cluster", "K8", "navLiveCluster", { badge: (state.me && state.me.live_k8s) ? "LIVE" : null }),
+      item("overview", "OV", "navOverview"), item("live-cluster", "K8", "navLiveCluster", { badge: (state.me && state.me.live_k8s) ? "LIVE" : null }),
       item("live-iam", "ID", "navLiveIam", { badge: (state.me && state.me.live_keycloak) ? "LIVE" : null }),
       item("directory", "PR", "navDirectory", { badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null }),
     ]),
@@ -1350,24 +1342,18 @@ async function _renderResourceDrawerTab(body, res, tab) {
   const base = `${scopeBase()}/resources/${encodeURIComponent(res.id)}`;
   if (tab === "metrics") { await _renderResourceDrawerMetrics(body, base); return; }
   if (tab === "yaml") {
-    const doc = await apiGet(`${base}/manifests`);
-    body.textContent = "";
+    const doc = await apiGet(`${base}/manifests`); body.textContent = "";
     body.appendChild(codeHdr("Rendered Cozystack / Kubernetes YAML", btnSm(t("copy"), () => copyText(doc.yaml || ""))));
     body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
   } else if (tab === "tofu") {
-    const doc = await apiGet(`${base}/tofu`);
-    body.textContent = "";
-    body.appendChild(codeHdr("Equivalent swirl CLI Command", btnSm(t("copy"), () => copyText(doc.cli || ""))));
-    body.appendChild(codeBox(doc.cli || ""));
-    body.appendChild(codeHdr("OpenTofu HCL", btnSm(t("copy"), () => copyText(doc.hcl || "")), "margin-top:16px"));
-    body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
+    const doc = await apiGet(`${base}/tofu`); body.textContent = "";
+    body.appendChild(codeHdr("Equivalent swirl CLI Command", btnSm(t("copy"), () => copyText(doc.cli || "")))); body.appendChild(codeBox(doc.cli || ""));
+    body.appendChild(codeHdr("OpenTofu HCL", btnSm(t("copy"), () => copyText(doc.hcl || "")), "margin-top:16px")); body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
   } else if (tab === "ops") {
-    const mine = ((await apiGet(`${scopeBase()}/operations`)).items || []).filter((j) => j.resource_id === res.id);
-    body.textContent = "";
+    const mine = ((await apiGet(`${scopeBase()}/operations`)).items || []).filter((j) => j.resource_id === res.id); body.textContent = "";
     body.appendChild(mine.length ? buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"], mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at])) : emptyState("No durable jobs recorded for this resource yet."));
   } else if (tab === "audit") {
-    const mine = ((await apiGet(`${scopeBase()}/events?limit=100`)).items || []).filter((e) => e.resource_id === res.id);
-    body.textContent = "";
+    const mine = ((await apiGet(`${scopeBase()}/events?limit=100`)).items || []).filter((e) => e.resource_id === res.id); body.textContent = "";
     body.appendChild(mine.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason])) : emptyState("No audit events recorded for this resource."));
   }
 }
@@ -1378,30 +1364,18 @@ const _RESOURCE_DRAWER_TABS = [
 ];
 
 async function openResourceDrawer(res, tab = "overview") {
-  state.selectedResource = res;
-  state.drawerTab = tab;
-  const root = document.getElementById("drawer-root");
-  root.textContent = "";
+  state.selectedResource = res; state.drawerTab = tab;
+  const root = document.getElementById("drawer-root"); root.textContent = "";
   const body = el("div", { class: "drawer-body" }, divText(t("loading")));
-  const tabsBar = el("div", { class: "drawer-tabs" }, _RESOURCE_DRAWER_TABS.map(([tid, label]) => el("button", {
-    class: `drawer-tab${tab === tid ? " active" : ""}`, type: "button", text: label,
-    onclick: () => openResourceDrawer(res, tid),
-  })));
+  const tabsBar = el("div", { class: "drawer-tabs" }, _RESOURCE_DRAWER_TABS.map(([tid, label]) => el("button", { class: `drawer-tab${tab === tid ? " active" : ""}`, type: "button", text: label, onclick: () => openResourceDrawer(res, tid) })));
   const closeDrawer = () => { root.textContent = ""; state.selectedResource = null; };
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
-    el("div", { class: "drawer-header" },
-      divBox(cellStrong(`${res.name} `), statusPill(res.actual_state), monoDiv(`${res.id} · ${res.kind} · ${res.size} · ${res.region}`, "color:var(--muted)")),
-      btn(t("close"), closeDrawer, "btn btn-ghost btn-sm"),
-    ),
+    el("div", { class: "drawer-header" }, divBox(cellStrong(`${res.name} `), statusPill(res.actual_state), monoDiv(`${res.id} · ${res.kind} · ${res.size} · ${res.region}`, "color:var(--muted)")), btn(t("close"), closeDrawer, "btn btn-ghost btn-sm")),
     tabsBar, body,
   );
   root.appendChild(el("div", { class: "backdrop", onclick: closeDrawer }, drawer));
-  try {
-    await _renderResourceDrawerTab(body, res, tab);
-  } catch (err) {
-    body.textContent = "";
-    body.appendChild(renderActionableError(err));
-  }
+  try { await _renderResourceDrawerTab(body, res, tab); }
+  catch (err) { body.textContent = ""; body.appendChild(renderActionableError(err)); }
 }
 
 async function doLifecycle(res, action, errSlot) {
@@ -1551,29 +1525,18 @@ function openVmVolumesModal(res) {
 }
 
 function openPgReplicasModal(res) {
-  const countIn = numInput(String((res.spec && res.spec.readReplicas) || 0), { min: "0", max: "5" });
-  const modeSel = selBox(optEl("pooler-ro", "In-cluster CNPG Read-Only Pooler (-pooler-ro)"),
-    optEl("streaming", "Standalone Async Streaming Replica"),
-  );
-  const errSlot = divBox();
-  openModal(`PostgreSQL Read Replicas — ${res.name}`, divBox(errSlot,
-    formRow(formField("Read Replicas (0–5)", countIn), formField("Replica Topology", modeSel)),
-  ), [
+  const [countIn, errSlot] = [numInput(String((res.spec && res.spec.readReplicas) || 0), { min: "0", max: "5" }), divBox()];
+  const modeSel = selBox(optEl("pooler-ro", "In-cluster CNPG Read-Only Pooler (-pooler-ro)"), optEl("streaming", "Standalone Async Streaming Replica"));
+  openModal(`PostgreSQL Read Replicas — ${res.name}`, divBox(errSlot, formRow(formField("Read Replicas (0–5)", countIn), formField("Replica Topology", modeSel))), [
     btn(t("cancel"), closeModal),
     btn("Apply Replica Count", async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/replicas`, {
-            count: Number(countIn.value) || 0,
-            standalone: modeSel.value === "streaming",
-          });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          closeModal();
-          toast(`Updated read replicas for ${res.name} to ${countIn.value}`, "ok");
-          await refreshCoreData();
-          renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/replicas`, { count: Number(countIn.value) || 0, standalone: modeSel.value === "streaming" });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {}); closeModal();
+        toast(`Updated read replicas for ${res.name} to ${countIn.value}`, "ok"); await refreshCoreData(); renderView();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 

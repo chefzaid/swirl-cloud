@@ -543,22 +543,15 @@ function _buildCreateVmControls(row2) {
   const vpcSel = selBox(optEl("", "(None / default)"), ...state.resources.filter((r) => r.kind === "network").map((v) => optEl(v.id, `${v.name} (${(v.spec && v.spec.cidr) || v.id})`)));
   const sshSel = selBox(optEl("", state.sshKeys.length ? "(Select saved OpenSSH public key)" : "(No saved SSH keys — add under API Keys & Access)"), ...state.sshKeys.map((k) => optEl(k.public_key, `${k.name} (${k.fingerprint})`)));
   const [sevSnpCb, cloudInitIn] = [checkInput(), textArea("#cloud-config (optional, ssh_pwauth: false enforced)", { rows: "2" })];
-  row2.appendChild(formField("Verified OS Image", imgSel));
-  row2.appendChild(formField("Attach to Private VPC", vpcSel));
-  row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
+  row2.appendChild(formField("Verified OS Image", imgSel)); row2.appendChild(formField("Attach to Private VPC", vpcSel)); row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
   const extra = divStyled("margin-bottom:12px",
-    divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px",
-      checkRow(sevSnpCb, "Enable AMD SEV-SNP Confidential VM hardware memory encryption"),
-      btnSm("CDI Golden Image Manifests", _openCdiGoldenImageManifestsModal),
-    ),
+    divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px", checkRow(sevSnpCb, "Enable AMD SEV-SNP Confidential VM hardware memory encryption"), btnSm("CDI Golden Image Manifests", _openCdiGoldenImageManifestsModal)),
     formField("Optional cloud-init snippet", cloudInitIn),
   );
   const buildSpec = () => {
     const s = {};
-    if (imgSel.value) s.image = imgSel.value;
-    if (vpcSel.value) s.networkId = vpcSel.value;
-    if (sshSel.value) s.sshAuthorizedKeys = [sshSel.value];
-    if (sevSnpCb.checked) s.confidentialVm = "amd-sev-snp";
+    if (imgSel.value) s.image = imgSel.value; if (vpcSel.value) s.networkId = vpcSel.value;
+    if (sshSel.value) s.sshAuthorizedKeys = [sshSel.value]; if (sevSnpCb.checked) s.confidentialVm = "amd-sev-snp";
     if (cloudInitIn.value.trim()) s.cloudInit = cloudInitIn.value.trim();
     return s;
   };
@@ -748,10 +741,7 @@ function _normalizeLiveWorkloadRows(wl) {
 function _renderLiveWorkloadsCard(liveResSlot) {
   if (!(state.me && state.me.live_k8s)) return;
   liveResSlot.appendChild(cardMb(cardSub("Loading live Kubernetes workloads & namespace quotas…")));
-  Promise.all([
-    apiGetLive("/v1/live/workloads", { deployments: [], statefulSets: [], daemonSets: [], pods: [] }),
-    apiGetLive("/v1/live/quotas", { quotas: [] }),
-  ]).then(([wl, qt]) => {
+  Promise.all([apiGetLive("/v1/live/workloads", { deployments: [], statefulSets: [], daemonSets: [], pods: [] }), apiGetLive("/v1/live/quotas", { quotas: [] })]).then(([wl, qt]) => {
     liveResSlot.textContent = "";
     if (!wl || !wl.available) return;
     const { deps, stsList, dsList, rowsAll } = _normalizeLiveWorkloadRows(wl);
@@ -810,27 +800,19 @@ function _buildProjectResourceRow(r) {
 
 function _renderProjectResourcesCard(container) {
   const card = cardBox(cardHeader(`Project IaaS Resources & Blueprints (${state.resources.length})`, "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project."));
-  const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
-  const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
+  const [kinds, searchIn] = [["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()], el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." })];
   searchIn.addEventListener("input", () => { state.resSearch = searchIn.value; renderView(); });
-  card.appendChild(toolbarRow("",
-    filterPills("", kinds.map((k) => filterPill(k === "all" ? `All (${state.resources.length})` : k, state.resFilterKind === k, () => { state.resFilterKind = k; renderView(); }))),
-    searchIn,
-  ));
+  card.appendChild(toolbarRow("", filterPills("", kinds.map((k) => filterPill(k === "all" ? `All (${state.resources.length})` : k, state.resFilterKind === k, () => { state.resFilterKind = k; renderView(); }))), searchIn));
   const term = state.resSearch.trim().toLowerCase();
   const filtered = state.resources.filter((r) => (state.resFilterKind === "all" || r.kind === state.resFilterKind) && (!term || `${r.name} ${r.id} ${r.kind} ${r.size} ${r.region}`.toLowerCase().includes(term)));
   if (!filtered.length) {
     card.appendChild(emptyBox(t("emptyResourcesTitle"), t("emptyResourcesDesc"), btn(t("newResource"), () => { state.createOpen = true; renderView(); }, "btn btn-primary")));
-    container.appendChild(card);
-    return;
+    container.appendChild(card); return;
   }
   const selectedList = filtered.filter((r) => state.selectedIds.has(r.id));
   if (selectedList.length) card.appendChild(_renderProjectResourcesBulkBar(selectedList));
   const selAllCb = el("input", { type: "checkbox", checked: filtered.every((r) => state.selectedIds.has(r.id)), "aria-label": "Select all visible resources" });
-  selAllCb.addEventListener("change", () => {
-    if (selAllCb.checked) filtered.forEach((r) => state.selectedIds.add(r.id)); else filtered.forEach((r) => state.selectedIds.delete(r.id));
-    renderView();
-  });
+  selAllCb.addEventListener("change", () => { filtered.forEach((r) => (selAllCb.checked ? state.selectedIds.add(r.id) : state.selectedIds.delete(r.id))); renderView(); });
   card.appendChild(buildTable([selAllCb, "Name", "ID", "Kind", "Size", "Region", "State", "Fixed Price", "Actions"], filtered.map(_buildProjectResourceRow), { onRowClick: (r) => openResourceDrawer(r, "overview") }));
   container.appendChild(card);
 }
@@ -918,30 +900,20 @@ function renderDirectory(container) {
 }
 
 function _renderSnapshotsDrScorecard(slot, drRes) {
-  const ds = drRes.summary || {};
-  const drTone = drRes.drScore >= 85 ? "pill-ok" : (drRes.drScore >= 60 ? "pill-warn" : "pill-err");
-  slot.appendChild(kpiRow(kpiCard("DR Confidence Score", `${drRes.drScore ?? 0} / 100`, `Status: ${(drRes.status || "unknown").toUpperCase()}`),
+  const [ds, drTone] = [drRes.summary || {}, drRes.drScore >= 85 ? "pill-ok" : (drRes.drScore >= 60 ? "pill-warn" : "pill-err")];
+  slot.appendChild(kpiRow(
+    kpiCard("DR Confidence Score", `${drRes.drScore ?? 0} / 100`, `Status: ${(drRes.status || "unknown").toUpperCase()}`),
     kpiCard("RPO Controls Passing", `${ds.controlsPassed || 0} / ${ds.controlsTotal || 0}`, "Automated DR & backup proofs"),
     kpiCard("Off-Site Volumes Fresh", `${ds.backupVolumesFresh24h || 0} / ${ds.backupVolumesTotal || 0}`, `${ds.offsiteStoredMiB || 0} MiB stored off-site`),
     kpiCard("Local CSI Snapshots", String(ds.csiSnapshotsTotal || 0), `${ds.pvcsTotal || 0} live Longhorn PVCs`),
   ));
   slot.appendChild(cardMb(cardHeader("Live Disaster Recovery & RPO Readiness Scorecard", `Last evaluated ${formatDate(drRes.checkedAt)} — live Longhorn off-site backups, weekly restore drill proof, cryptographic audit seal, and host backup timers.`, pageActions(
     cellPill(`DR Score ${drRes.drScore}/100`, drTone),
-    btnSm("Export DR Proof CSV", () => downloadCsv(
-      "swirl-dr-readiness-proof.csv",
-      ["ControlID", "Control", "TargetSLA", "Observed", "Status", "Detail"],
-      (drRes.controls || []).map((c) => [c.id, c.label, c.target, c.observed, c.status, c.detail]),
-    )),
-  )), buildTable(
-    ["DR Control", "Target SLA / RPO", "Observed Live", "Status", "Detail"],
-    (drRes.controls || []).map((c) => [
-      cellStrong(c.label),
-      cellMonoMd(c.target),
-      cellMonoMd(c.observed),
-      cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
-      c.detail || "—",
-    ]),
-  )));
+    btnSm("Export DR Proof CSV", () => downloadCsv("swirl-dr-readiness-proof.csv", ["ControlID", "Control", "TargetSLA", "Observed", "Status", "Detail"], (drRes.controls || []).map((c) => [c.id, c.label, c.target, c.observed, c.status, c.detail]))),
+  )), buildTable(["DR Control", "Target SLA / RPO", "Observed Live", "Status", "Detail"], (drRes.controls || []).map((c) => [
+    cellStrong(c.label), cellMonoMd(c.target), cellMonoMd(c.observed),
+    cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")), c.detail || "—",
+  ]))));
 }
 
 function _renderSnapshotsLiveBackups(slot, liveBk, drRes) {
@@ -1070,12 +1042,8 @@ async function renderPeerings(container) {
 }
 
 function _openEnrollHostModal() {
-  const nameIn = textInput("hv-eu-west-01");
+  const [nameIn, cpuIn, memIn, diskIn, errSlot] = [textInput("hv-eu-west-01"), numInput("32"), numInput("131072"), numInput("2000"), divBox()];
   const regSel = selBox(...Object.keys(state.regions).map((r) => optEl(r, r)));
-  const cpuIn = numInput("32");
-  const memIn = numInput("131072");
-  const diskIn = numInput("2000");
-  const errSlot = divBox();
   openModal("Enroll Hypervisor Host", divBox(errSlot,
     formRow(formField("Host Name", nameIn), formField("EU Region", regSel)),
     formRow(formField("Total vCPU", cpuIn), formField("Total RAM (MiB)", memIn), formField("Total Disk (GiB)", diskIn)),
@@ -1084,13 +1052,8 @@ function _openEnrollHostModal() {
     btn("Enroll", async () => {
       errSlot.textContent = "";
       try {
-        await apiRequest("POST", "/hosts", {
-          name: nameIn.value.trim(), region: regSel.value || "eu-west-1",
-          total_vcpu: Number(cpuIn.value), total_memory_mib: Number(memIn.value), total_disk_gib: Number(diskIn.value),
-        });
-        closeModal();
-        toast(`Host ${nameIn.value.trim()} enrolled`, "ok");
-        renderView();
+        await apiRequest("POST", "/hosts", { name: nameIn.value.trim(), region: regSel.value || "eu-west-1", total_vcpu: Number(cpuIn.value), total_memory_mib: Number(memIn.value), total_disk_gib: Number(diskIn.value) });
+        closeModal(); toast(`Host ${nameIn.value.trim()} enrolled`, "ok"); renderView();
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
   ]);
@@ -1222,12 +1185,9 @@ async function _syncClusterNodesAction() {
 
 async function renderHosts(container) {
   container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [
-    btnSm("EU Bare-Metal Provisioner →", () => navigate("baremetal")),
-    btnSm("Sync Cluster Nodes", _syncClusterNodesAction),
-    btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary"),
+    btnSm("EU Bare-Metal Provisioner →", () => navigate("baremetal")), btnSm("Sync Cluster Nodes", _syncClusterNodesAction), btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary"),
   ]));
-  const slot = divText(t("loading"));
-  container.appendChild(slot);
+  const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [data, liveSum, liveCap, livePost, liveGov, liveStor] = await Promise.all([
       apiGetOr("/hosts", { items: [] }), apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
@@ -1235,14 +1195,12 @@ async function renderHosts(container) {
       apiGetLive("/v1/live/governance", { summary: {}, priorityClasses: [], podDisruptionBudgets: [], limitRanges: [], storageClasses: [] }),
       apiGetLive("/v1/live/host/storage", { summary: {}, filesystems: [], nvmeDrives: [], thermals: {} }),
     ]);
-    slot.textContent = "";
-    _renderLiveNodesCard(slot, liveSum, liveCap, livePost);
+    slot.textContent = ""; _renderLiveNodesCard(slot, liveSum, liveCap, livePost);
     slot.appendChild(cardMb(cardHeader("Multi-Node Production Cutover & Operator Substrate Kits", null, cellPill("Declarative · Idempotent · Flannel-Safe")), buildTable(["Kit", "Enables", "Command"], [
       [cellStrong("IaaS Operator Substrate"), "CNPG, COSI, KubeVirt, CDI, MetalLB, ClickHouse, Kamaji, CAPI, Kueue", btnSm("Copy --status", () => copyText("bash scripts/reconcile-iaas-substrate.sh --status", "Substrate status CLI"))],
       [cellStrong("Multi-Node SDN / Storage / MicroVM"), "Kube-OVN VPC (17/17 kinds), LINSTOR/DRBD, Kata microVM, MetalLB Dual-Stack, HA CNPG", btnSm("Copy --dry-run", () => copyText("bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha", "Multi-node cutover CLI"))],
     ])));
-    _renderClusterGovernanceCard(slot, liveGov);
-    _renderHostHardwareCard(slot, liveStor);
+    _renderClusterGovernanceCard(slot, liveGov); _renderHostHardwareCard(slot, liveStor);
     slot.appendChild(_buildEnrolledHostsCard(data.items || []));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
@@ -1488,28 +1446,14 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
 }
 
 async function _renderFinopsLiveMetering(container) {
-  const mSlot = divText(t("loading"));
-  const cbSlot = divBox();
-  const invSlot = divBox();
-  const effSlot = cardStyled("margin-bottom:14px;display:none");
-  container.appendChild(mSlot);
-  container.appendChild(cbSlot);
-  container.appendChild(effSlot);
-  container.appendChild(invSlot);
-  _renderFinopsEfficiencyCard(effSlot);
-  _loadFinopsChargebackCard(cbSlot, 149);
-
+  const [mSlot, cbSlot, invSlot, effSlot] = [divText(t("loading")), divBox(), divBox(), cardStyled("margin-bottom:14px;display:none")];
+  [mSlot, cbSlot, effSlot, invSlot].forEach((s) => container.appendChild(s));
+  _renderFinopsEfficiencyCard(effSlot); _loadFinopsChargebackCard(cbSlot, 149);
   try {
-    const [m, posture] = await Promise.all([
-      apiGet("/v1/live/metering"),
-      apiGetLive("/v1/live/telemetry/posture"),
-    ]);
+    const [m, posture] = await Promise.all([apiGet("/v1/live/metering"), apiGetLive("/v1/live/telemetry/posture")]);
     mSlot.textContent = "";
-    if (!m.available) {
-      mSlot.appendChild(cardBox(callout(`Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}`)));
-    } else {
-      _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture);
-    }
+    if (!m.available) mSlot.appendChild(cardBox(callout(`Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}`)));
+    else _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture);
     await _loadFinopsSealedInvoicesCard(invSlot);
   } catch (e) { mSlot.textContent = ""; mSlot.appendChild(renderActionableError(e)); }
 }
