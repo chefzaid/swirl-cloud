@@ -285,17 +285,24 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 5 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 9 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(5, len(bm_tools))
-        r_off = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "swirl_baremetal_offerings", "arguments": {"provider": "ovhcloud"}}})
-        self.assertFalse(r_off["result"]["isError"])
-        r_rec = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "swirl_baremetal_recommend", "arguments": {"workload_role": "ai-gpu-ollama", "node_count": 1}}})
-        self.assertFalse(r_rec["result"]["isError"])
+        self.assertEqual(9, len(bm_tools))
+        self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
+        for idx, (tname, targs) in enumerate((
+            ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
+            ("swirl_baremetal_recommend", {"workload_role": "ai-gpu-ollama", "node_count": 1}),
+            ("swirl_baremetal_summary", {}),
+            ("swirl_baremetal_network_plan", {}),
+            ("swirl_baremetal_tofu_export", {}),
+            ("swirl_baremetal_wipe_certificates", {}),
+        ), 1):
+            r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
+            self.assertFalse(r_mcp["result"]["isError"], tname)
 
         # CLI remote & local parity
         cli_out = subprocess.run(
@@ -349,6 +356,23 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers/{provider}/sync", oa["paths"])
         self.assertIn("/v1/baremetal/network/plan", oa["paths"])
         self.assertIn("/v1/baremetal/tofu-export", oa["paths"])
+        self.assertIn("/v1/baremetal/summary", oa["paths"])
+        self.assertIn("/v1/baremetal/servers/{id}/burn-in-script", oa["paths"])
+
+        # Burn-in collector bash probe script is valid bash syntax (bash -n)
+        st_bi, bi_res = self._req("GET", f"/v1/baremetal/servers/{sid}/burn-in-script")
+        self.assertEqual(200, st_bi)
+        self.assertEqual(64, len(bi_res["scriptSha256"]))
+        chk_bash = subprocess.run(["bash", "-n"], input=bi_res["script"], text=True, capture_output=True, check=False)
+        self.assertEqual(0, chk_bash.returncode, chk_bash.stderr)
+
+        # Fleet FinOps & physical capacity summary
+        st_sum, sum_res = self._req("GET", "/v1/baremetal/summary")
+        self.assertEqual(200, st_sum)
+        self.assertGreaterEqual(sum_res["activeServers"], 3)
+        self.assertGreater(sum_res["totalPhysicalCores"], 0)
+        self.assertGreater(sum_res["totalRamGib"], 0)
+        self.assertIn("EU/EEA", sum_res["sovereignty"])
 
         # Private L2 / WireGuard network plan (scaleway + hetzner -> cross-provider WireGuard mesh enabled!)
         st_np, np_res = self._req("GET", "/v1/baremetal/network/plan")
@@ -364,10 +388,12 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("./opentofu/modules/baremetal-eu", tf_res["hcl"])
         self.assertNotIn(sentinel_secret, tf_res["hcl"])
 
-        # New CLI subcommands parity (network-plan, tofu-export, bmc, power)
+        # New CLI subcommands parity (network-plan, tofu-export, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
+            ["baremetal", "summary"],
+            ["baremetal", "burn-in-script", sid],
             ["baremetal", "bmc", sid, "--ttl-minutes", "15"],
             ["baremetal", "power", sid, "--power-action", "soft-reboot", "--reason", "kernel-patch"],
             ["baremetal", "wipe-certificates"],
