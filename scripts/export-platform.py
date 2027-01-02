@@ -145,13 +145,17 @@ def _export_platform_k8s_domains(out: Path, kctl, artifacts: list[dict[str, Any]
     artifacts.append({"domain": "keycloak_realm", "path": "keycloak_realm/realm-structure.json"})
 
 
-def _export_database_domains(out: Path, kctl, schema_only_db: bool, artifacts: list[dict[str, Any]], warnings: list[str]) -> None:
+def _resolve_pg_target(kctl) -> str:
     rc_pg_ha, pg_ha_out, _ = kctl("-n", "infra", "get", "pod", "-l", "cnpg.io/cluster=postgres-ha,role=primary", "-o", "name", timeout=30)
     pg_ha_line = pg_ha_out.decode("utf-8", "replace").strip().splitlines()[0] if rc_pg_ha == 0 and pg_ha_out.strip() else ""
-    pg_target = pg_ha_line if pg_ha_line.startswith("pod/") else "deploy/postgres"
+    return pg_ha_line if pg_ha_line.startswith("pod/") else "deploy/postgres"
+
+
+def _export_database_domains(out: Path, kctl, schema_only_db: bool, artifacts: list[dict[str, Any]], warnings: list[str]) -> None:
+    pg_target = _resolve_pg_target(kctl)
 
     # 4. PostgreSQL dumps (real pg_dumpall streamed to gzip)
-    pg_flag = "--schema-only" if schema_only_db else "--clean --if-exists"
+    pg_flag = ("--clean --if-exists", "--schema-only")[bool(schema_only_db)]
     rc, pg_out, pg_err = kctl("-n", "infra", "exec", pg_target, "-c", "postgres", "--", "sh", "-c", f'pg_dumpall -U "${{POSTGRES_USER:-postgres}}" {pg_flag}', timeout=180)
     pg_path = out / "postgres_dumps/postgres-all.sql.gz"
     if rc == 0 and pg_out:
@@ -179,7 +183,8 @@ def _export_database_domains(out: Path, kctl, schema_only_db: bool, artifacts: l
     artifacts.append({"domain": "mongodb_dumps", "path": "mongodb_dumps/mongodb.archive.gz"})
 
     # 6. Odoo database & filestore inventory
-    rc, odoo_out, _ = kctl("-n", "infra", "exec", pg_target, "-c", "postgres", "--", "sh", "-c", f'pg_dump -Fc {"--schema-only" if schema_only_db else ""} -U "${{POSTGRES_USER:-postgres}}" -d odoo', timeout=180)
+    odoo_flag = ("", "--schema-only")[bool(schema_only_db)]
+    rc, odoo_out, _ = kctl("-n", "infra", "exec", pg_target, "-c", "postgres", "--", "sh", "-c", f'pg_dump -Fc {odoo_flag} -U "${{POSTGRES_USER:-postgres}}" -d odoo', timeout=180)
     odoo_dump = out / "odoo_db_and_filestore/odoo-db.dump"
     if rc == 0 and odoo_out:
         _write_private_bytes(odoo_dump, odoo_out)

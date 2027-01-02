@@ -123,6 +123,17 @@ def detect_runtime(src_dir):
     raise RuntimeEolError(f"Could not detect supported language/runtime in {root}")
 
 
+def _parse_as_of_date(today):
+    if isinstance(today, date):
+        return today
+    if not today:
+        return date.today()
+    try:
+        return date.fromisoformat(str(today))
+    except ValueError as exc:
+        raise RuntimeEolError(f"Invalid --as-of date {today!r}; expected YYYY-MM-DD") from exc
+
+
 def evaluate_runtime_eol(runtime_id, version, *, today=None, support_path=RUNTIME_SUPPORT_PATH):
     """Check runtime version against config/runtime-support.yaml; refuse past-EOL versions."""
     table = load_runtime_support(support_path)
@@ -137,15 +148,7 @@ def evaluate_runtime_eol(runtime_id, version, *, today=None, support_path=RUNTIM
             f"Unsupported {runtime_id} version {chosen_ver!r}; supported versions: {sorted(versions)}"
         )
 
-    if isinstance(today, date):
-        as_of = today
-    elif today:
-        try:
-            as_of = date.fromisoformat(str(today))
-        except ValueError as exc:
-            raise RuntimeEolError(f"Invalid --as-of date {today!r}; expected YYYY-MM-DD") from exc
-    else:
-        as_of = date.today()
+    as_of = _parse_as_of_date(today)
     eol = date.fromisoformat(str(versions[chosen_ver]["eolDate"]))
     warn_days = int(table.get("warnBeforeEolDays", 90))
     if as_of > eol:

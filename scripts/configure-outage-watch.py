@@ -68,6 +68,14 @@ def _read_cloudflare_response(response):
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _handle_cloudflare_http_error(error, missing, last):
+    with error:
+        if missing and error.code == 404:
+            return MISSING
+        result = _parse_http_error_json(error)
+        return result if error.code < 500 or last else RETRY
+
+
 def call_once(request, missing, last):
     """Cloudflare's answer, MISSING for a 404 the caller allows, or RETRY."""
     # Cloudflare's API occasionally answers 5xx or an empty body; retry those.
@@ -75,11 +83,7 @@ def call_once(request, missing, last):
         with urlopen(request, timeout=60) as response:
             return _read_cloudflare_response(response)
     except HTTPError as error:
-        with error:
-            if missing and error.code == 404:
-                return MISSING
-            result = _parse_http_error_json(error)
-            return result if error.code < 500 or last else RETRY
+        return _handle_cloudflare_http_error(error, missing, last)
     except (OSError, ValueError):
         if last:
             raise ServiceError("Cloudflare could not be reached") from None

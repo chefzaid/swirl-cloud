@@ -297,6 +297,36 @@ def wait_for(what, predicate, timeout, pause=3):
         time.sleep(pause)
 
 
+def _inspect_rollback_volume(checkpoint, item):
+    ns, claim_name, snap_name = item["namespace"], item["claim"], item["snapshot"]
+    snap_res = run("kubectl", REQUEST_TIMEOUT, "-n", ns, "get", "volumesnapshot", snap_name, "-o", "json", check=False)
+    if snap_res.returncode:
+        raise SystemExit(f"Snapshot {ns}/{snap_name} is missing (checkpoint may have expired).")
+    snap_status = json.loads(snap_res.stdout).get("status", {})
+    if not snap_status.get("readyToUse"):
+        raise SystemExit(f"Snapshot {ns}/{snap_name} is not readyToUse.")
+    pvc_res = run("kubectl", REQUEST_TIMEOUT, "-n", ns, "get", "pvc", claim_name, "-o", "json", check=False)
+    if pvc_res.returncode:
+        raise SystemExit(f"Live PVC {ns}/{claim_name} no longer exists.")
+    pvc = json.loads(pvc_res.stdout)
+    old_pv = (pvc.get("spec") or {}).get("volumeName")
+    if not old_pv:
+        raise SystemExit(f"Live PVC {ns}/{claim_name} is not bound.")
+    volume = {
+        "namespace": ns,
+        "claim": claim_name,
+        "snapshot": snap_name,
+        "cloneClaim": rollback_clone_name(checkpoint, claim_name),
+        "oldVolume": old_pv,
+        "storageClass": (pvc.get("spec") or {}).get("storageClassName"),
+        "accessModes": (pvc.get("spec") or {}).get("accessModes") or ["ReadWriteOnce"],
+        "storage": (pvc.get("status") or {}).get("capacity", {}).get("storage")
+        or (pvc.get("spec") or {}).get("resources", {}).get("requests", {}).get("storage", ""),
+        "labels": {k: v for k, v in ((pvc.get("metadata") or {}).get("labels") or {}).items() if k != LABEL},
+    }
+    return ns, volume, referencing_workloads(ns, claim_name)
+
+
 def plan_rollback(checkpoint, namespaces=None):
     """Verify checkpoint snapshots and live claims, returning a structured rollback plan."""
     data = load(checkpoint)
@@ -308,34 +338,10 @@ def plan_rollback(checkpoint, namespaces=None):
     workloads = {}
     target_namespaces = set()
     for item in selected:
-        ns, claim_name, snap_name = item["namespace"], item["claim"], item["snapshot"]
-        snap_res = run("kubectl", REQUEST_TIMEOUT, "-n", ns, "get", "volumesnapshot", snap_name, "-o", "json", check=False)
-        if snap_res.returncode:
-            raise SystemExit(f"Snapshot {ns}/{snap_name} is missing (checkpoint may have expired).")
-        snap_status = json.loads(snap_res.stdout).get("status", {})
-        if not snap_status.get("readyToUse"):
-            raise SystemExit(f"Snapshot {ns}/{snap_name} is not readyToUse.")
-        pvc_res = run("kubectl", REQUEST_TIMEOUT, "-n", ns, "get", "pvc", claim_name, "-o", "json", check=False)
-        if pvc_res.returncode:
-            raise SystemExit(f"Live PVC {ns}/{claim_name} no longer exists.")
-        pvc = json.loads(pvc_res.stdout)
-        old_pv = (pvc.get("spec") or {}).get("volumeName")
-        if not old_pv:
-            raise SystemExit(f"Live PVC {ns}/{claim_name} is not bound.")
+        ns, volume, refs = _inspect_rollback_volume(checkpoint, item)
         target_namespaces.add(ns)
-        volumes.append({
-            "namespace": ns,
-            "claim": claim_name,
-            "snapshot": snap_name,
-            "cloneClaim": rollback_clone_name(checkpoint, claim_name),
-            "oldVolume": old_pv,
-            "storageClass": (pvc.get("spec") or {}).get("storageClassName"),
-            "accessModes": (pvc.get("spec") or {}).get("accessModes") or ["ReadWriteOnce"],
-            "storage": (pvc.get("status") or {}).get("capacity", {}).get("storage")
-            or (pvc.get("spec") or {}).get("resources", {}).get("requests", {}).get("storage", ""),
-            "labels": {k: v for k, v in ((pvc.get("metadata") or {}).get("labels") or {}).items() if k != LABEL},
-        })
-        for kind, wname, replicas in referencing_workloads(ns, claim_name):
+        volumes.append(volume)
+        for kind, wname, replicas in refs:
             workloads[(ns, kind, wname)] = replicas
 
     apps = affected_argocd_apps(target_namespaces)

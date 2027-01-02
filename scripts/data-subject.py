@@ -343,13 +343,13 @@ def main(argv=None):
         print(erasure_plan(subject, found, now), end="")
         record_request(entry)
         _print_failed_sources(failed, found, stream=sys.stderr)
-        return 1 if failed else 0
+        return int(bool(failed))
     directory = Path(args.output_dir) / f"data-subject-{now:%Y%m%d-%H%M%S}"
     write_export(directory, subject, found, args.reference, now)
     record_request(entry)
     print(f"Wrote {directory} ({len(found) - len(failed)} of {len(found)} sources).")
     _print_failed_sources(failed, found)
-    return 1 if failed else 0
+    return int(bool(failed))
 
 
 if __name__ == "__main__":

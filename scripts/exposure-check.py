@@ -258,7 +258,7 @@ def main():
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
     print(markdown(result))
-    return 1 if result["findings"] else 0
+    return int(bool(result["findings"]))
 
 
 if __name__ == "__main__":

@@ -1653,16 +1653,13 @@ class McpServer:
         req_id = request.get("id")
         method = request.get("method")
         raw_params = request.get("params")
-        if raw_params is None:
-            params = {}
-        elif isinstance(raw_params, dict):
-            params = raw_params
-        else:
+        if raw_params is not None and not isinstance(raw_params, dict):
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32602, "message": "Invalid params: expected JSON object"},
             }
+        params = raw_params or {}
         if method == "initialize":
             return {
                 "jsonrpc": "2.0",

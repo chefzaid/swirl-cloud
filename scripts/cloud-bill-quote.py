@@ -168,8 +168,8 @@ def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_C
         })
 
     # Estimate dedicated 16-core / 128 GiB servers needed (with N+1 headroom when >1 server).
-    servers_for_cpu = max(1, -(-total_vcpu // 14)) if total_vcpu else 1
-    servers_for_mem = max(1, -(-total_mem_mib // (96 * 1024))) if total_mem_mib else 1
+    servers_for_cpu = max(1, -(-total_vcpu // 14))
+    servers_for_mem = max(1, -(-total_mem_mib // (96 * 1024)))
     estimated_servers = max(servers_for_cpu, servers_for_mem)
 
     return {

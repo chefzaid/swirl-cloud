@@ -264,16 +264,20 @@ def _configure_vault_app_database(
     return configured
 
 
-def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc.cluster.local") -> dict:
+def _load_live_vault_inputs(token_file: Path, internal_host: str) -> tuple[str, str]:
     host = str(internal_host or "").strip().lower()
     if not PG_HOST_RE.fullmatch(host) or ".." in host:
         raise ValueError(f"Unsafe PostgreSQL host: {internal_host!r}")
-    internal_host = host
     if token_file.is_symlink():
         raise ValueError(f"Refusing symlinked Vault bootstrap token file: {token_file}")
     root_token = _run(["sudo", "cat", "--", str(token_file)]).strip()
     if not root_token:
         raise RuntimeError(f"Empty Vault bootstrap token in {token_file}")
+    return host, root_token
+
+
+def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc.cluster.local") -> dict:
+    internal_host, root_token = _load_live_vault_inputs(token_file, internal_host)
 
     # 1. Discover all live databases, their owners, and application *_provisioner roles
     db_owners, provisioner_roles = _discover_live_databases_and_provisioners()

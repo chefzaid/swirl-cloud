@@ -291,24 +291,27 @@ def stamp(output, stamper):
     return done
 
 
+def _load_day_manifest(directory):
+    manifest_path = directory / MANIFEST
+    if manifest_path.is_symlink():
+        return None, f"{directory.name}: manifest is a symlink"
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except (OSError, ValueError):
+        return None, f"{directory.name}: manifest missing or unreadable"
+    if not isinstance(manifest, dict):
+        return None, f"{directory.name}: manifest must be a JSON object"
+    return manifest, None
+
+
 def verify(output=OUTPUT, allowed_signers=None, signer_id="evidence", tsa_ca=None):
     """Problems found across every sealed day, oldest first (empty when intact)."""
     problems, previous = [], None
     stamped = {directory.name for directory in stamped_since(output)} if tsa_ca else set()
     for directory in days(output):
-        manifest_path = directory / MANIFEST
-        if manifest_path.is_symlink():
-            problems.append(f"{directory.name}: manifest is a symlink")
-            previous = None
-            continue
-        try:
-            manifest = json.loads(manifest_path.read_text())
-        except (OSError, ValueError):
-            problems.append(f"{directory.name}: manifest missing or unreadable")
-            previous = None
-            continue
-        if not isinstance(manifest, dict):
-            problems.append(f"{directory.name}: manifest must be a JSON object")
+        manifest, error = _load_day_manifest(directory)
+        if error is not None:
+            problems.append(error)
             previous = None
             continue
         problems += chain_problems(directory, manifest, previous)

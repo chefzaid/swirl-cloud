@@ -159,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.render_signer_policy:
             bundle = vkc.render_evidence_signer_bundle()
-            print(json.dumps(bundle, indent=2, sort_keys=True) if args.json else bundle["policy_hcl"], end="" if not args.json else "\n")
+            rendered = json.dumps(bundle, indent=2, sort_keys=True) + "\n" if args.json else bundle["policy_hcl"]
+            print(rendered, end="")
             return 0
         if args.render_autounseal_hcl:
             print(vkc.render_transit_autounseal_hcl(kms_address=args.kms_address or ""), end="")
@@ -171,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     _print_custody_report(report, args.json)
-    return 0 if report["fully_hardened"] else 1
+    return int(not report["fully_hardened"])
 
 
 if __name__ == "__main__":

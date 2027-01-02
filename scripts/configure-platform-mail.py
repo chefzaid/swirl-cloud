@@ -300,7 +300,7 @@ def refresh_services(settings, restart):
     if refreshed:
         print("Refreshed from Vault: " + ", ".join(f"{namespace}/{name}" for namespace, name in refreshed))
     if restart_alertmanager():
-        print("Alertmanager restarted " + ("with the email route" if settings else "without email"))
+        print("Alertmanager restarted " + ("without email", "with the email route")[bool(settings)])
     if rerun_realm_reconciliation():
         print("Keycloak realm mail settings reconciled through an Argo CD sync")
     pending = restart_services(restart)

@@ -167,12 +167,12 @@ class _AiGatewayHandler(http.server.BaseHTTPRequestHandler):
                 resp = self._gateway.embeddings(self._plane.conn, body, org_id=org_id, project_id=project_id, actor=actor)
                 return self._send(200, resp)
             return self._send(404, {"error": "Not found"})
-        except aigw.AiGatewayPolicyError as exc:
-            return self._send(403, {"error": str(exc)})
-        except aigw.AiBackendError as exc:
-            return self._send(502, {"error": str(exc)})
-        except ValueError as exc:
-            return self._send(400, {"error": str(exc)})
+        except (aigw.AiGatewayPolicyError, aigw.AiBackendError, ValueError) as exc:
+            status = next(
+                (code for cls, code in ((aigw.AiGatewayPolicyError, 403), (aigw.AiBackendError, 502)) if isinstance(exc, cls)),
+                400,
+            )
+            return self._send(status, {"error": str(exc)})
 
 
 def make_ai_gateway_handler(

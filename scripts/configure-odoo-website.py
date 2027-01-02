@@ -293,7 +293,7 @@ def cloudflare(token, method, path, body=None, content_type="application/json"):
     except (OSError, ValueError):
         raise ServiceError("Cloudflare could not be reached") from None
     if not isinstance(result, dict) or not result.get("success"):
-        errs = result.get("errors", []) if isinstance(result, dict) and isinstance(result.get("errors"), list) else []
+        errs = (isinstance(result, dict) and isinstance(result.get("errors"), list) and result.get("errors")) or []
         codes = ", ".join(str(item.get("code")) for item in errs if isinstance(item, dict))
         raise ServiceError(f"Cloudflare refused {method} {path.split('?')[0]} ({codes or 'no details'}); "
                            "the token needs Workers Scripts: Edit and Email Routing Rules: Edit")
