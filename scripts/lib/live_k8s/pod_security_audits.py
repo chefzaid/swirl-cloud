@@ -154,18 +154,14 @@ class PodSecurityAuditsMixin:
                 has_aa = bool(csc.get("appArmorProfile") or psc.get("appArmorProfile") or ann.get(f"container.apparmor.security.beta.kubernetes.io/{cn}"))
                 has_se = bool(csc.get("seLinuxOptions") or psc.get("seLinuxOptions"))
                 is_priv = bool(csc.get("privileged"))
-                if has_sc:
-                    with_sc += 1
-                    b["seccomp"] += 1
-                if has_aa:
-                    with_aa += 1
-                    b["appArmor"] += 1
-                if has_se:
-                    with_se += 1
-                    b["seLinux"] += 1
-                if is_priv:
-                    priv_c += 1
-                    b["privileged"] += 1
+                with_sc += int(has_sc)
+                b["seccomp"] += int(has_sc)
+                with_aa += int(has_aa)
+                b["appArmor"] += int(has_aa)
+                with_se += int(has_se)
+                b["seLinux"] += int(has_se)
+                priv_c += int(is_priv)
+                b["privileged"] += int(is_priv)
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["privileged"], kv[0]))]
         return _ok_resp({
             "summary": {
@@ -174,7 +170,7 @@ class PodSecurityAuditsMixin:
                 "appArmorCount": with_aa,
                 "seLinuxCount": with_se,
                 "privilegedCount": priv_c,
-                "unprivilegedPct": round(((tot - priv_c) / tot) * 100.0, 1) if tot else 100.0,
+                "unprivilegedPct": _pct(tot - priv_c, tot),
             },
             "byNamespace": rows,
         })
@@ -290,6 +286,18 @@ class PodSecurityAuditsMixin:
             "byNamespace": rows,
         })
 
+    @staticmethod
+    def _projected_sa_token_flags(spec: dict[str, Any]) -> tuple[bool, bool]:
+        has_proj = has_short = False
+        for v in (spec.get("volumes") or []):
+            for src in ((v.get("projected") or {}).get("sources") or []):
+                sat = src.get("serviceAccountToken")
+                if sat is not None:
+                    has_proj = True
+                    if int(sat.get("expirationSeconds") or 3600) <= 3600:
+                        has_short = True
+        return has_proj, has_short
+
     def audit_pod_automount_tokens(self) -> dict[str, Any]:
         """Audit running Pods for bound projected serviceAccountToken volumes, expirationSeconds, and zero-token hardening."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
@@ -301,23 +309,12 @@ class PodSecurityAuditsMixin:
             tot += 1
             b = ns_map.setdefault(ns, {"pods": 0, "noTokenMounted": 0, "projectedBoundToken": 0, "shortLe1h": 0})
             b["pods"] += 1
-            has_proj = False
-            has_short = False
-            for v in ((p.get("spec") or {}).get("volumes") or []):
-                proj = v.get("projected") or {}
-                for src in (proj.get("sources") or []):
-                    sat = src.get("serviceAccountToken")
-                    if sat is not None:
-                        has_proj = True
-                        exp = int(sat.get("expirationSeconds") or 3600)
-                        if exp <= 3600:
-                            has_short = True
+            has_proj, has_short = self._projected_sa_token_flags(p.get("spec") or {})
             if has_proj:
                 proj_tok += 1
                 b["projectedBoundToken"] += 1
-                if has_short:
-                    short_exp += 1
-                    b["shortLe1h"] += 1
+                short_exp += int(has_short)
+                b["shortLe1h"] += int(has_short)
             else:
                 no_tok += 1
                 b["noTokenMounted"] += 1
@@ -418,42 +415,36 @@ class PodSecurityAuditsMixin:
             "byNamespace": rows,
         })
 
+    @staticmethod
+    def _collect_seccomp_by_ns(raw: dict[str, Any]) -> tuple[dict[str, dict[str, int]], dict[str, int], int]:
+        key_map = {"RuntimeDefault": "runtimeDefault", "Localhost": "localhost", "Unconfined": "unconfined"}
+        totals = {"runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = 0
+        for ns, p in _iter_running_pods(raw):
+            pod_sc = str((((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type") or "").strip()
+            b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                c_sc = str((((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or "").strip()
+                bucket = key_map.get(c_sc or pod_sc, "unset")
+                totals[bucket] += 1
+                b[bucket] += 1
+        return ns_map, totals, tot
+
     def audit_pod_seccomp_runtime_default(self) -> dict[str, Any]:
         """CIS 5.7.2 per-namespace effective Seccomp profile matrix (resolving container + pod inheritance)."""
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        tot = rt_def = loc_h = unconf = unset_c = 0
-        ns_map: dict[str, dict[str, int]] = {}
-        for ns, p in _iter_running_pods(raw):
-            pod_sc = (((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type")
-            b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
-            for c in ((p.get("spec") or {}).get("containers") or []):
-                tot += 1
-                b["containers"] += 1
-                c_sc = (((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type"))
-                eff = str(c_sc or pod_sc or "").strip()
-                if eff == "RuntimeDefault":
-                    rt_def += 1
-                    b["runtimeDefault"] += 1
-                elif eff == "Localhost":
-                    loc_h += 1
-                    b["localhost"] += 1
-                elif eff == "Unconfined":
-                    unconf += 1
-                    b["unconfined"] += 1
-                else:
-                    unset_c += 1
-                    b["unset"] += 1
+        ns_map, totals, tot = self._collect_seccomp_by_ns(raw)
+        rt_def, loc_h, unconf, unset_c = totals["runtimeDefault"], totals["localhost"], totals["unconfined"], totals["unset"]
         rows = [
             {
                 "namespace": k,
-                "containers": v["containers"],
-                "runtimeDefault": v["runtimeDefault"],
-                "localhost": v["localhost"],
-                "unconfined": v["unconfined"],
-                "unset": v["unset"],
-                "enforcedPct": round(((v["runtimeDefault"] + v["localhost"]) / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+                **v,
+                "enforcedPct": _pct(v["runtimeDefault"] + v["localhost"], v["containers"]),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: ((kv[1]["runtimeDefault"] + kv[1]["localhost"]) / max(1, kv[1]["containers"]), kv[0]))
         ]
@@ -464,7 +455,7 @@ class PodSecurityAuditsMixin:
                 "localhostCount": loc_h,
                 "unconfinedCount": unconf,
                 "unsetCount": unset_c,
-                "effectiveEnforcedPct": round(((rt_def + loc_h) / tot) * 100.0, 1) if tot else 100.0,
+                "effectiveEnforcedPct": _pct(rt_def + loc_h, tot),
             },
             "byNamespace": rows,
         })
@@ -994,33 +985,13 @@ class PodSecurityAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        ns_map: dict[str, dict[str, int]] = {}
-        tot = rd_cnt = loc_cnt = unc_cnt = unset_cnt = 0
-        for ns, p in _iter_running_pods(raw):
-            pod_sc = str((((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type") or "")
-            b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
-            for c in ((p.get("spec") or {}).get("containers") or []):
-                tot += 1
-                b["containers"] += 1
-                c_sc = str((((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or "")
-                eff = c_sc or pod_sc
-                if eff == "RuntimeDefault":
-                    rd_cnt += 1
-                    b["runtimeDefault"] += 1
-                elif eff == "Localhost":
-                    loc_cnt += 1
-                    b["localhost"] += 1
-                elif eff == "Unconfined":
-                    unc_cnt += 1
-                    b["unconfined"] += 1
-                else:
-                    unset_cnt += 1
-                    b["unset"] += 1
+        ns_map, totals, tot = self._collect_seccomp_by_ns(raw)
+        rd_cnt, loc_cnt, unc_cnt, unset_cnt = totals["runtimeDefault"], totals["localhost"], totals["unconfined"], totals["unset"]
         rows = [
             {
                 "namespace": k,
                 **v,
-                "hardenedPct": round(((v["runtimeDefault"] + v["localhost"]) / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "hardenedPct": _pct(v["runtimeDefault"] + v["localhost"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["unconfined"] + kv[1]["unset"]), kv[0]))
         ]
@@ -1030,7 +1001,7 @@ class PodSecurityAuditsMixin:
                 "runtimeDefaultCount": rd_cnt,
                 "localhostCount": loc_cnt,
                 "unconfinedOrUnsetCount": unc_cnt + unset_cnt,
-                "hardenedPct": round(((rd_cnt + loc_cnt) / tot) * 100.0, 1) if tot else 100.0,
+                "hardenedPct": _pct(rd_cnt + loc_cnt, tot),
             },
             "byNamespace": rows,
         })
@@ -1368,16 +1339,14 @@ class PodSecurityAuditsMixin:
             for c in list(spec.get("containers") or []) + list(spec.get("initContainers") or []):
                 for vm in (c.get("volumeMounts") or []):
                     if str(vm.get("name") or "") in hp_vols:
+                        is_ro = bool(vm.get("readOnly"))
                         tot_m += 1
                         b["mounts"] += 1
-                        if vm.get("readOnly"):
-                            ro_m += 1
-                            b["readOnly"] += 1
-                        else:
-                            rw_m += 1
-                            b["writable"] += 1
-                            if ns not in sys_ns:
-                                app_rw += 1
+                        ro_m += int(is_ro)
+                        b["readOnly"] += int(is_ro)
+                        rw_m += int(not is_ro)
+                        b["writable"] += int(not is_ro)
+                        app_rw += int((not is_ro) and (ns not in sys_ns))
         rows = [
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writable"], -kv[1]["mounts"], kv[0]))
@@ -1895,34 +1864,13 @@ class PodSecurityAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        ns_map: dict[str, dict[str, int]] = {}
-        tot = rt_def = loc = unconf = unset = 0
-        for ns, p in _iter_running_pods(raw):
-            pod_sc = ((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}
-            pod_type = str(pod_sc.get("type") or "")
-            b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
-            for c in ((p.get("spec") or {}).get("containers") or []):
-                c_sc = (c.get("securityContext") or {}).get("seccompProfile") or {}
-                eff = str(c_sc.get("type") or pod_type or "")
-                tot += 1
-                b["containers"] += 1
-                if eff == "RuntimeDefault":
-                    rt_def += 1
-                    b["runtimeDefault"] += 1
-                elif eff == "Localhost":
-                    loc += 1
-                    b["localhost"] += 1
-                elif eff == "Unconfined":
-                    unconf += 1
-                    b["unconfined"] += 1
-                else:
-                    unset += 1
-                    b["unset"] += 1
+        ns_map, totals, tot = self._collect_seccomp_by_ns(raw)
+        rt_def, loc, unconf, unset = totals["runtimeDefault"], totals["localhost"], totals["unconfined"], totals["unset"]
         rows = [
             {
                 "namespace": k,
                 **v,
-                "explicitSafePct": round(((v["runtimeDefault"] + v["localhost"]) / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "explicitSafePct": _pct(v["runtimeDefault"] + v["localhost"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["unconfined"] + kv[1]["unset"]), -kv[1]["containers"], kv[0]))
         ]
@@ -1933,7 +1881,7 @@ class PodSecurityAuditsMixin:
                 "localhostCount": loc,
                 "unconfinedCount": unconf,
                 "unsetCount": unset,
-                "explicitSafePct": round(((rt_def + loc) / tot) * 100.0, 1) if tot else 100.0,
+                "explicitSafePct": _pct(rt_def + loc, tot),
             },
             "byNamespace": rows,
         })
@@ -2225,10 +2173,8 @@ class PodSecurityAuditsMixin:
                 if eff is True:
                     ok_cnt += 1
                 else:
-                    if is_sys:
-                        gap_sys += 1
-                    else:
-                        gap_app += 1
+                    gap_sys += int(is_sys)
+                    gap_app += int(not is_sys)
                     rows.append({
                         "namespace": ns,
                         "pod": pname,
