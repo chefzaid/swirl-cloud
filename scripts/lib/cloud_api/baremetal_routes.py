@@ -290,6 +290,36 @@ def _handle_servers_route(ctx: RouteContext, handler, method: str, parsed, parts
     return False
 
 
+def _handle_auction_route(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
+    if len(parts) == 4 and parts[3] == "watchlists":
+        if method == "GET":
+            return bool(handler._send(200, eu_baremetal.list_auction_watchlists(ctx.plane)))
+        if method == "POST":
+            actor, role = _require_bm_admin(principal, allow_operator=True)
+            body = handler._read_json()
+            res = eu_baremetal.create_auction_watchlist(
+                ctx.plane,
+                name=str(body.get("name") or ""),
+                max_monthly_eur=_strict_float(body, "max_monthly_eur", 0.0),
+                min_cores=_strict_int(body, "min_cores", 4),
+                min_ram_gib=_strict_int(body, "min_ram_gib", 32),
+                min_storage_gib=_strict_int(body, "min_storage_gib", 400),
+                require_ecc=_strict_bool(body, "require_ecc", False),
+                require_gpu=_strict_bool(body, "require_gpu", False),
+                preferred_dcs=body.get("preferred_dcs") if isinstance(body.get("preferred_dcs"), list) else [],
+                provider=str(body.get("provider") or ""),
+                actor=actor, role=role,
+            )
+            return bool(handler._send(201, res))
+    if len(parts) == 5 and parts[3] == "watchlists" and method == "DELETE":
+        actor, role = _require_bm_admin(principal, allow_operator=True)
+        return bool(handler._send(200, eu_baremetal.delete_auction_watchlist(ctx.plane, parts[4], actor=actor, role=role)))
+    if len(parts) == 4 and parts[3] == "matches" and method == "GET":
+        qs = parse_qs(parsed.query)
+        return bool(handler._send(200, eu_baremetal.evaluate_auction_watchlists(ctx.plane, include_live_auction=_qs_bool(qs, "live"))))
+    return False
+
+
 def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, parts: list[str], principal: dict) -> bool:
     """Dispatch /v1/baremetal/* routes."""
     if len(parts) < 3 or parts[1] != "baremetal":
@@ -299,6 +329,8 @@ def dispatch_baremetal_routes(ctx: RouteContext, handler, method: str, parsed, p
         return _handle_providers_route(ctx, handler, method, parts, principal)
     if sub == "blueprints":
         return _handle_blueprints_route(ctx, handler, method, parts, principal)
+    if sub == "auction":
+        return _handle_auction_route(ctx, handler, method, parsed, parts, principal)
     if sub == "offerings" and len(parts) == 3 and method == "GET":
         return _handle_offerings_get(handler, parsed)
     if sub == "servers":

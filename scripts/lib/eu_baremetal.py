@@ -89,6 +89,22 @@ CREATE TABLE IF NOT EXISTS baremetal_wipe_certificates (
     issued_by TEXT NOT NULL,
     issued_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS baremetal_auction_watchlists (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    provider TEXT NOT NULL DEFAULT '',
+    max_monthly_eur REAL NOT NULL,
+    min_cores INTEGER NOT NULL DEFAULT 4,
+    min_ram_gib INTEGER NOT NULL DEFAULT 32,
+    min_storage_gib INTEGER NOT NULL DEFAULT 400,
+    require_ecc INTEGER NOT NULL DEFAULT 0,
+    require_gpu INTEGER NOT NULL DEFAULT 0,
+    preferred_dcs_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -1420,3 +1436,175 @@ def sync_provider_inventory(
             known_refs.add((prov, ref))
         imported.append(res["server"])
     return {"provider": prov, "discovered": len(discovered or []), "imported": len(imported), "skipped": skipped, "items": imported}
+
+
+def _row_to_watchlist(row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "provider": row["provider"],
+        "maxMonthlyEur": float(row["max_monthly_eur"]),
+        "minCores": int(row["min_cores"]),
+        "minRamGib": int(row["min_ram_gib"]),
+        "minStorageGib": int(row["min_storage_gib"]),
+        "requireEcc": bool(row["require_ecc"]),
+        "requireGpu": bool(row["require_gpu"]),
+        "preferredDcs": json.loads(row["preferred_dcs_json"] or "[]"),
+        "enabled": bool(row["enabled"]),
+        "createdBy": row["created_by"],
+        "createdAt": row["created_at"],
+    }
+
+
+def list_auction_watchlists(plane: cp.CloudControlPlane) -> dict[str, Any]:
+    """List saved EU bare-metal / Hetzner Server Auction deal watchlists."""
+    ensure_baremetal_schema(plane)
+    rows = plane.conn.execute("SELECT * FROM baremetal_auction_watchlists ORDER BY created_at DESC, name ASC").fetchall()
+    items = [_row_to_watchlist(r) for r in rows]
+    return {"count": len(items), "items": items}
+
+
+def create_auction_watchlist(
+    plane: cp.CloudControlPlane,
+    *,
+    name: str,
+    max_monthly_eur: float,
+    min_cores: int = 4,
+    min_ram_gib: int = 32,
+    min_storage_gib: int = 400,
+    require_ecc: bool = False,
+    require_gpu: bool = False,
+    preferred_dcs: list[str] | None = None,
+    provider: str = "",
+    actor: str = "admin",
+    role: str = "admin",
+    now=None,
+) -> dict[str, Any]:
+    """Save a persistent EU bare-metal / Hetzner Server Auction bargain hunter rule."""
+    ensure_baremetal_schema(plane)
+    clean_name = str(name or "").strip()
+    if not clean_name or len(clean_name) > 80:
+        raise BareMetalError("Watchlist name must be 1..80 characters")
+    cap = float(max_monthly_eur)
+    if not math.isfinite(cap) or cap <= 0 or cap > 20000:
+        raise BareMetalError("max_monthly_eur must be between 1 and 20000")
+    prov = str(provider or "").strip().lower()
+    if prov:
+        _lookup_provider(prov)
+    dcs = [str(d).strip().upper() for d in (preferred_dcs or []) if str(d).strip()][:12]
+    wid = f"bmwl-{sha256_canonical_json({'name': clean_name.lower()})[:12]}"
+    ts = cp.iso(now)
+    with plane.conn:
+        plane.conn.execute(
+            """INSERT INTO baremetal_auction_watchlists
+               (id, name, provider, max_monthly_eur, min_cores, min_ram_gib, min_storage_gib,
+                require_ecc, require_gpu, preferred_dcs_json, enabled, created_by, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+               ON CONFLICT(name) DO UPDATE SET
+                 provider = excluded.provider, max_monthly_eur = excluded.max_monthly_eur,
+                 min_cores = excluded.min_cores, min_ram_gib = excluded.min_ram_gib,
+                 min_storage_gib = excluded.min_storage_gib, require_ecc = excluded.require_ecc,
+                 require_gpu = excluded.require_gpu, preferred_dcs_json = excluded.preferred_dcs_json,
+                 enabled = 1""",
+            (
+                wid, clean_name, prov, round(cap, 2), max(1, int(min_cores)), max(4, int(min_ram_gib)),
+                max(0, int(min_storage_gib)), int(bool(require_ecc)), int(bool(require_gpu)),
+                json.dumps(dcs), actor, ts,
+            ),
+        )
+        plane._record_audit(
+            actor, role, "baremetal.watchlist.create", "platform", "baremetal", wid,
+            None, {"name": clean_name, "max_monthly_eur": round(cap, 2), "provider": prov},
+            "allowed", f"Saved watchlist {clean_name} (<= {cap:.2f} EUR/mo)", now,
+        )
+    row = plane.conn.execute("SELECT * FROM baremetal_auction_watchlists WHERE name = ?", (clean_name,)).fetchone()
+    return {"watchlist": _row_to_watchlist(row)}
+
+
+def delete_auction_watchlist(
+    plane: cp.CloudControlPlane,
+    watchlist_id: str,
+    *,
+    actor: str = "admin",
+    role: str = "admin",
+    now=None,
+) -> dict[str, Any]:
+    """Delete a saved bare-metal auction watchlist."""
+    ensure_baremetal_schema(plane)
+    wid = str(watchlist_id or "").strip()
+    row = plane.conn.execute("SELECT * FROM baremetal_auction_watchlists WHERE id = ?", (wid,)).fetchone()
+    if row is None:
+        raise BareMetalError(f"Unknown auction watchlist {wid!r}")
+    with plane.conn:
+        plane.conn.execute("DELETE FROM baremetal_auction_watchlists WHERE id = ?", (wid,))
+        plane._record_audit(
+            actor, role, "baremetal.watchlist.delete", "platform", "baremetal", wid,
+            {"name": row["name"]}, None, "allowed", f"Deleted watchlist {row['name']}", now,
+        )
+    return {"deleted": True, "id": wid, "name": row["name"]}
+
+
+def _score_watchlist_match(offer: dict[str, Any], wl: dict[str, Any]) -> dict[str, Any]:
+    cap = max(1.0, float(wl["maxMonthlyEur"]))
+    mo = float(offer.get("monthlyEur") or 0.0)
+    setup = float(offer.get("setupFeeEur") or 0.0)
+    headroom = max(0.0, (cap - mo) / cap)
+    dcs_want = set(wl.get("preferredDcs") or [])
+    offer_dcs = {str(d).upper() for d in (offer.get("datacenters") or [])}
+    dc_hit = bool(dcs_want and (dcs_want & offer_dcs))
+    bonus = int(bool(offer.get("ecc"))) * 8 + int(setup == 0.0) * 5 + int(dc_hit) * 7
+    score = min(100, int(round(50 + headroom * 35 + bonus)))
+    return {
+        "sku": offer["sku"], "provider": offer["provider"],
+        "name": f"{offer.get('providerDisplayName') or offer['provider']} {offer.get('family') or offer['sku']}",
+        "monthlyEur": mo, "setupFeeEur": setup,
+        "cores": int(offer.get("cores") or 0), "ramGib": int(offer.get("ramGib") or 0),
+        "usableStorageGib": int(offer.get("usableRaid1Gib") or offer.get("storageGib") or 0),
+        "ecc": bool(offer.get("ecc")), "datacenters": list(offer.get("datacenters") or []),
+        "auction": bool(offer.get("auction")), "dcAffinity": dc_hit, "dealScore": score,
+    }
+
+
+def evaluate_auction_watchlists(
+    plane: cp.CloudControlPlane,
+    *,
+    include_live_auction: bool = False,
+    extra_offerings: list[dict[str, Any]] | None = None,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Evaluate all enabled EU bare-metal / Hetzner auction watchlists and rank top deals."""
+    ensure_baremetal_schema(plane)
+    wls = [w for w in list_auction_watchlists(plane)["items"] if w["enabled"]]
+    extra = list(extra_offerings or [])
+    live_err = None
+    if include_live_auction and not extra:
+        extra, live_err = bm_cat.fetch_hetzner_auction_offerings(timeout=4)
+    results: list[dict[str, Any]] = []
+    best_deal: dict[str, Any] | None = None
+    total_matches = 0
+    for wl in wls:
+        found = bm_cat.search_offerings(
+            provider=wl["provider"] or None,
+            min_cores=wl["minCores"],
+            min_ram_gib=wl["minRamGib"],
+            min_storage_gib=wl["minStorageGib"],
+            max_monthly_eur=wl["maxMonthlyEur"],
+            require_ecc=wl["requireEcc"],
+            require_gpu=wl["requireGpu"],
+            sort_by="eur_per_core",
+            extra_offerings=extra,
+            catalog_path=catalog_path,
+        )["items"]
+        scored = sorted((_score_watchlist_match(o, wl) for o in found), key=lambda m: (-m["dealScore"], m["monthlyEur"]))[:8]
+        total_matches += len(scored)
+        if scored and (best_deal is None or scored[0]["dealScore"] > best_deal["dealScore"]):
+            best_deal = {**scored[0], "watchlistName": wl["name"]}
+        results.append({"watchlist": wl, "matchCount": len(scored), "matches": scored})
+    out: dict[str, Any] = {
+        "watchlistsEvaluated": len(wls), "totalMatches": total_matches,
+        "liveAuctionCount": len(extra), "bestDeal": best_deal, "results": results,
+        "evaluationSha256": sha256_canonical_json({"watchlists": len(wls), "matches": total_matches, "best": best_deal["sku"] if best_deal else ""}),
+    }
+    if live_err:
+        out["liveAuctionWarning"] = live_err
+    return out
