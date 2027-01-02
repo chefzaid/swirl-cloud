@@ -263,6 +263,11 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             target_pct=_qs_opt_float(qs, "target_pct") or 65.0,
             max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
         ),
+        "failover-plan": lambda: eu_baremetal.build_failover_plan(
+            ctx.plane,
+            base_domain=(qs.get("base_domain", ["example.com"])[0] or "example.com").strip(),
+            bgp_asn=_qs_int(qs, "bgp_asn") or 64512,
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False

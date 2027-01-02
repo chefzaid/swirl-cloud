@@ -996,6 +996,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/auction/matches": {"get": {"summary": "Evaluate saved watchlists against EU offerings & optional live Hetzner Server Auction deals"}},
     "/v1/baremetal/maintenance-plan": {"get": {"summary": "Build quorum-safe rolling OS, kernel & firmware maintenance waves across active EU dedicated servers"}},
     "/v1/baremetal/scale-advisor": {"get": {"summary": "Connect live Kubernetes capacity headroom to optimal anti-correlated EU dedicated server expansion SKUs"}},
+    "/v1/baremetal/failover-plan": {"get": {"summary": "Generate provider-native Floating/Failover IP, BGP Anycast, MetalLB YAML & Reverse-DNS (PTR) failover plan"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},
