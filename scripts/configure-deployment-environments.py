@@ -146,6 +146,37 @@ def identity_guard(platform, target, environment, registered, *, mode="remote"):
                 raise ValueError("Remote application environments need unique cluster UIDs and CAs")
 
 
+def _application_connectivity_netpol(name, context):
+    return object_("NetworkPolicy", "application-connectivity", namespace=name, api=NETWORKING_API, spec={
+        "podSelector": {}, "policyTypes": ["Ingress", "Egress"],
+        "ingress": [{"from": [{"podSelector": {}}]}, {"from": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+            "podSelector": {"matchLabels": {APP_NAME_LABEL: "traefik"}}}]},
+            {"from": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}}, "podSelector": {"matchLabels": {"app": "prometheus"}}}]}],
+        "egress": [{"to": [{"podSelector": {}}]},
+            {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
+             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
+            {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}}}],
+             "ports": [{"protocol": "TCP", "port": port} for port in (80, 443, 5432, 6379, 9094, 8200, 5050)]},
+            # Outside prod, application mail goes to Mailpit (configure-application-data.py).
+            *([{"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+                        "podSelector": {"matchLabels": {"app": "mailpit"}}}],
+                "ports": [{"protocol": "TCP", "port": 1025}]}] * (context["environment"] != "prod")),
+            # Traces, errors and metrics go to the APM gateway (OTLP gRPC and HTTP, ADR 0034).
+            {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+                     "podSelector": {"matchLabels": {"app": "apm-gateway"}}}],
+             "ports": [{"protocol": "TCP", "port": 4317}, {"protocol": "TCP", "port": 4318}]},
+            # Uploaded files go to ClamAV before the application keeps them
+            # (application onboarding, malware scanning).
+            {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+                     "podSelector": {"matchLabels": {"app": "clamav"}}}],
+             "ports": [{"protocol": "TCP", "port": 3310}]},
+            {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
+                "podSelector": {"matchLabels": {APP_NAME_LABEL: "traefik"}}}],
+             "ports": [{"protocol": "TCP", "port": port} for port in (8080, 8444)]},
+            {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8"]}}],
+             "ports": [{"protocol": "TCP", "port": 443}]}]})
+
+
 def namespace_foundation(context):
     name = context["namespace"]
     if context.get("sharedNamespace"):
@@ -169,34 +200,7 @@ def namespace_foundation(context):
             "defaultRequest": {"cpu": "100m", "memory": "128Mi"}, "default": {"cpu": "1", "memory": "1Gi"}}]}),
         object_("NetworkPolicy", "default-deny", namespace=name, api=NETWORKING_API,
             spec={"podSelector": {}, "policyTypes": ["Ingress", "Egress"]}),
-        object_("NetworkPolicy", "application-connectivity", namespace=name, api=NETWORKING_API, spec={
-            "podSelector": {}, "policyTypes": ["Ingress", "Egress"],
-            "ingress": [{"from": [{"podSelector": {}}]}, {"from": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
-                "podSelector": {"matchLabels": {APP_NAME_LABEL: "traefik"}}}]},
-                {"from": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}}, "podSelector": {"matchLabels": {"app": "prometheus"}}}]}],
-            "egress": [{"to": [{"podSelector": {}}]},
-                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
-                 "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
-                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}}}],
-                 "ports": [{"protocol": "TCP", "port": port} for port in (80, 443, 5432, 6379, 9094, 8200, 5050)]},
-                # Outside prod, application mail goes to Mailpit (configure-application-data.py).
-                *([{"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
-                            "podSelector": {"matchLabels": {"app": "mailpit"}}}],
-                    "ports": [{"protocol": "TCP", "port": 1025}]}] * (context["environment"] != "prod")),
-                # Traces, errors and metrics go to the APM gateway (OTLP gRPC and HTTP, ADR 0034).
-                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
-                         "podSelector": {"matchLabels": {"app": "apm-gateway"}}}],
-                 "ports": [{"protocol": "TCP", "port": 4317}, {"protocol": "TCP", "port": 4318}]},
-                # Uploaded files go to ClamAV before the application keeps them
-                # (application onboarding, malware scanning).
-                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
-                         "podSelector": {"matchLabels": {"app": "clamav"}}}],
-                 "ports": [{"protocol": "TCP", "port": 3310}]},
-                {"to": [{"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: "infra"}},
-                    "podSelector": {"matchLabels": {APP_NAME_LABEL: "traefik"}}}],
-                 "ports": [{"protocol": "TCP", "port": port} for port in (8080, 8444)]},
-                {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16", "127.0.0.0/8"]}}],
-                 "ports": [{"protocol": "TCP", "port": 443}]}]})]
+        _application_connectivity_netpol(name, context)]
     if context.get("mode") == "local":
         for name, role, service_account in (("application-observability-reader", "application-observability-reader", "grafana"),
                 ("sonar-apps-discovery", "sonar-apps-discovery-workloads", "sonar-apps-discovery")):

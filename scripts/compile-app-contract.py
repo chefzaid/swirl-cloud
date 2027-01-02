@@ -1043,6 +1043,19 @@ def _safe_write_text(path: Path, text: str, *, base: Path | None = None) -> None
     )
 
 
+def _write_env_contract_files(out, cfg, domain, repo_url, use_gateway_api, argocd_namespace):
+    written = []
+    for env in cfg["environments"]:
+        ns_path = out / f"platform/namespaces/{cfg['name']}-{env}.yaml"
+        _safe_write_text(ns_path, _dump_yaml(compile_project_namespace(cfg, env)), base=out)
+        env_path = out / f"environments/{env}/manifests.yaml"
+        _safe_write_text(env_path, _dump_yaml(compile_environment_manifests(cfg, env, domain=domain, use_gateway_api=use_gateway_api)), base=out)
+        argo_path = out / f"argocd/{cfg['name']}-{env}.yaml"
+        _safe_write_text(argo_path, _dump_yaml(compile_argocd_application(cfg, env, repo_url=repo_url, argocd_namespace=argocd_namespace)), base=out)
+        written.extend([str(ns_path), str(env_path), str(argo_path)])
+    return written
+
+
 def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.internal",
                             repo_url="https://gitlab.example.internal/platform/gitops.git",
                             use_gateway_api=False, allow_mutable_tag=False, environments_file=None,
@@ -1056,15 +1069,13 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     out.mkdir(parents=True, exist_ok=True)
 
     written = []
-    onboarding = compile_onboarding_json(cfg)
-    ob_path = out / "infra/onboarding.json"
-    _safe_write_text(ob_path, json.dumps(onboarding, indent=2) + "\n", base=out)
-    written.append(str(ob_path))
-
-    promo = compile_promotion_order(cfg)
-    promo_path = out / "infra/promotion-order.json"
-    _safe_write_text(promo_path, json.dumps(promo, indent=2) + "\n", base=out)
-    written.append(str(promo_path))
+    for rel, payload in (
+        ("infra/onboarding.json", compile_onboarding_json(cfg)),
+        ("infra/promotion-order.json", compile_promotion_order(cfg)),
+    ):
+        p = out / rel
+        _safe_write_text(p, json.dumps(payload, indent=2) + "\n", base=out)
+        written.append(str(p))
 
     custom_info = compile_custom_domains(cfg)
     if custom_info["customDomains"]:
@@ -1077,41 +1088,19 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     _safe_write_text(access_path, json.dumps(access, indent=2) + "\n", base=out)
     written.append(str(access_path))
 
-    argo_proj = compile_argocd_project(cfg, repo_url=repo_url, argocd_namespace=argocd_namespace)
     argo_proj_path = out / f"argocd/project-{cfg['name']}.yaml"
-    _safe_write_text(argo_proj_path, _dump_yaml(argo_proj), base=out)
+    _safe_write_text(argo_proj_path, _dump_yaml(compile_argocd_project(cfg, repo_url=repo_url, argocd_namespace=argocd_namespace)), base=out)
     written.append(str(argo_proj_path))
-
-    for env in cfg["environments"]:
-        ns_docs = compile_project_namespace(cfg, env)
-        ns_path = out / f"platform/namespaces/{cfg['name']}-{env}.yaml"
-        _safe_write_text(ns_path, _dump_yaml(ns_docs), base=out)
-        written.append(str(ns_path))
-
-        docs = compile_environment_manifests(cfg, env, domain=domain, use_gateway_api=use_gateway_api)
-        env_path = out / f"environments/{env}/manifests.yaml"
-        _safe_write_text(env_path, _dump_yaml(docs), base=out)
-        written.append(str(env_path))
-
-        argo = compile_argocd_application(cfg, env, repo_url=repo_url, argocd_namespace=argocd_namespace)
-        argo_path = out / f"argocd/{cfg['name']}-{env}.yaml"
-        _safe_write_text(argo_path, _dump_yaml(argo), base=out)
-        written.append(str(argo_path))
+    written.extend(_write_env_contract_files(out, cfg, domain, repo_url, use_gateway_api, argocd_namespace))
 
     ci_path = out / ".gitlab-ci-generated.yml"
     _safe_write_text(ci_path, compile_shared_ci_snippet(cfg), base=out)
     written.append(str(ci_path))
-
     return {
-        "name": cfg["name"],
-        "lineCount": cfg["lineCount"],
-        "compactUnder30Lines": cfg["lineCount"] <= 30,
-        "environments": cfg["environments"],
-        "namespaces": [f"apps-{cfg['name']}-{e}" for e in cfg["environments"]],
-        "accessGroups": [g["name"] for g in access["keycloakGroups"]],
-        "dataServices": cfg["data"],
-        "gatewayApi": use_gateway_api,
-        "files": written,
+        "name": cfg["name"], "lineCount": cfg["lineCount"], "compactUnder30Lines": cfg["lineCount"] <= 30,
+        "environments": cfg["environments"], "namespaces": [f"apps-{cfg['name']}-{e}" for e in cfg["environments"]],
+        "accessGroups": [g["name"] for g in access["keycloakGroups"]], "dataServices": cfg["data"],
+        "gatewayApi": use_gateway_api, "files": written,
     }
 
 

@@ -90,17 +90,7 @@ def _find_sku(sku: str) -> dict:
     raise cp.ControlPlaneError(f"Unknown provider server SKU {sku!r}")
 
 
-def evaluate_region_capacity(
-    plane,
-    region: str,
-    *,
-    low_free_ratio: float = 0.20,
-    monthly_hardware_ceiling_eur: float,
-    current_hardware_spend_eur: float,
-    preferred_provider: str = "ovhcloud",
-    arch: str = "x86_64",
-) -> dict:
-    """Inspect free CPU/RAM ratios in a region and recommend a ceiling-safe server SKU."""
+def _validate_capacity_inputs(low_free_ratio: float, monthly_hardware_ceiling_eur: float, current_hardware_spend_eur: float) -> None:
     if (
         isinstance(low_free_ratio, bool)
         or isinstance(monthly_hardware_ceiling_eur, bool)
@@ -113,6 +103,20 @@ def evaluate_region_capacity(
         or float(current_hardware_spend_eur) < 0
     ):
         raise cp.ControlPlaneError("Capacity ratios and hardware ceiling/spend must be finite valid numbers")
+
+
+def evaluate_region_capacity(
+    plane,
+    region: str,
+    *,
+    low_free_ratio: float = 0.20,
+    monthly_hardware_ceiling_eur: float,
+    current_hardware_spend_eur: float,
+    preferred_provider: str = "ovhcloud",
+    arch: str = "x86_64",
+) -> dict:
+    """Inspect free CPU/RAM ratios in a region and recommend a ceiling-safe server SKU."""
+    _validate_capacity_inputs(low_free_ratio, monthly_hardware_ceiling_eur, current_hardware_spend_eur)
     hosts = [
         dict(h)
         for h in plane.conn.execute(

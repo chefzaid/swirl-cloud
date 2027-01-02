@@ -226,13 +226,9 @@ def apply_update_with_checkpoint(
     if decision["action"] != "apply":
         log("upgrade.deferred", {"action": decision["action"], "reason": decision["reason"]})
         return {
-            "status": decision["action"],
-            "app": norm["app"],
-            "active_version": norm["from_version"],
-            "active_image": norm["from_image"],
-            "reason": decision["reason"],
-            "checkpoint": None,
-            "audit": audit,
+            "status": decision["action"], "app": norm["app"],
+            "active_version": norm["from_version"], "active_image": norm["from_image"],
+            "reason": decision["reason"], "checkpoint": None, "audit": audit,
         }
 
     checkpoint, abort_result = _create_upgrade_checkpoint(
@@ -246,23 +242,13 @@ def apply_update_with_checkpoint(
     )
     if healthy:
         return {
-            "status": "upgraded",
-            "app": norm["app"],
-            "active_version": norm["to_version"],
-            "active_image": norm["to_image"],
-            "trigger": decision["reason"],
-            "checkpoint": checkpoint,
-            "data_integrity_verified": True,
-            "audit": audit,
+            "status": "upgraded", "app": norm["app"],
+            "active_version": norm["to_version"], "active_image": norm["to_image"],
+            "trigger": decision["reason"], "checkpoint": checkpoint,
+            "data_integrity_verified": True, "audit": audit,
         }
 
     return _rollback_upgrade_checkpoint(
-        norm,
-        checkpoint=checkpoint,
-        restore_snapshot_fn=restore_snapshot_fn,
-        deploy_fn=deploy_fn,
-        data_checksum_fn=data_checksum_fn,
-        health_error=health_error,
-        log=log,
-        audit=audit,
+        norm, checkpoint=checkpoint, restore_snapshot_fn=restore_snapshot_fn, deploy_fn=deploy_fn,
+        data_checksum_fn=data_checksum_fn, health_error=health_error, log=log, audit=audit,
     )

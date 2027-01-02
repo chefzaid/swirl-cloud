@@ -1076,23 +1076,7 @@ class ResourcesMixin:
             out.append(d)
         return out
 
-    def restore_deleted_resource(self, resource_id, *, actor="system", role="developer",
-                                 tag_scope=None, allowed_actions=None, now=None):
-        """Restore a soft-deleted resource from the Recycle Bin before purge_after."""
-        row = self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
-        if row is None:
-            raise NotFoundError(f"Resource {resource_id!r} not found")
-        before = self._row_to_resource(row)
-        if not before.get("deleted_at"):
-            raise ControlPlaneError(f"Resource {resource_id!r} is not deleted")
-        current_dt = utcnow(now)
-        if before.get("purge_after") and parse_iso(before["purge_after"]) < current_dt:
-            raise ControlPlaneError(f"Resource {resource_id!r} passed its retention purge deadline")
-        self._check_not_suspended(before["org_id"])
-        self._enforce(actor, role, "resource.create", before["org_id"], before["project_id"],
-                      resource_id=resource_id, tags=before["tags"],
-                      tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
-
+    def _check_restore_quotas(self, before, resource_id):
         size_entry = self._size_entry(before["kind"], before["size"])
         fp = self._footprint(before["kind"], size_entry, before["spec"])
         quota = self.get_quota(before["org_id"], before["project_id"])
@@ -1109,6 +1093,24 @@ class ResourcesMixin:
             raise QuotaExceededError(f"Restoring {resource_id!r} exceeds project quota '{exceeded}'")
         if quota["used"]["monthly_eur"] + before["monthly_eur"] > quota["limits"]["monthly_ceiling_eur"]:
             raise QuotaExceededError(f"Restoring {resource_id!r} exceeds project monthly EUR ceiling")
+
+    def restore_deleted_resource(self, resource_id, *, actor="system", role="developer",
+                                 tag_scope=None, allowed_actions=None, now=None):
+        """Restore a soft-deleted resource from the Recycle Bin before purge_after."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"Resource {resource_id!r} not found")
+        before = self._row_to_resource(row)
+        if not before.get("deleted_at"):
+            raise ControlPlaneError(f"Resource {resource_id!r} is not deleted")
+        current_dt = utcnow(now)
+        if before.get("purge_after") and parse_iso(before["purge_after"]) < current_dt:
+            raise ControlPlaneError(f"Resource {resource_id!r} passed its retention purge deadline")
+        self._check_not_suspended(before["org_id"])
+        self._enforce(actor, role, "resource.create", before["org_id"], before["project_id"],
+                      resource_id=resource_id, tags=before["tags"],
+                      tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
+        self._check_restore_quotas(before, resource_id)
 
         ts = iso(current_dt)
         self.conn.execute("BEGIN IMMEDIATE")

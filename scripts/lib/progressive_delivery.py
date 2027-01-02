@@ -83,15 +83,7 @@ def check_release_freeze(
     }
 
 
-def compile_analysis_template(
-    *,
-    app_name: str,
-    namespace: str,
-    max_error_rate: float = 0.01,
-    max_p95_latency_seconds: float = 0.5,
-    prometheus_url: str = PROMETHEUS_INTERNAL_URL,
-) -> dict:
-    """Compile a namespace-pinned Prometheus AnalysisTemplate for automatic rollback on SLO breach."""
+def _validate_analysis_inputs(app_name: str, namespace: str, max_error_rate: float, max_p95_latency_seconds: float, prometheus_url: str) -> str:
     if not DNS_LABEL_RE.fullmatch(app_name) or not DNS_LABEL_RE.fullmatch(namespace):
         raise ProgressiveDeliveryError("app_name and namespace must be valid lowercase DNS labels")
     if namespace in RESERVED_PLATFORM_NAMESPACES:
@@ -106,12 +98,24 @@ def compile_analysis_template(
         or any(ch.isspace() or ord(ch) < 32 for ch in prom_url)
     ):
         raise ProgressiveDeliveryError(f"Invalid prometheus_url {prometheus_url!r}")
-    err_f = float(max_error_rate)
-    lat_f = float(max_p95_latency_seconds)
+    err_f, lat_f = float(max_error_rate), float(max_p95_latency_seconds)
     if isinstance(max_error_rate, bool) or not math.isfinite(err_f) or not (0.0 < err_f <= 0.5):
         raise ProgressiveDeliveryError(f"max_error_rate must be in (0, 0.5], got {max_error_rate}")
     if isinstance(max_p95_latency_seconds, bool) or not math.isfinite(lat_f) or not (0.01 <= lat_f <= 30.0):
         raise ProgressiveDeliveryError(f"max_p95_latency_seconds must be in [0.01, 30.0], got {max_p95_latency_seconds}")
+    return prom_url
+
+
+def compile_analysis_template(
+    *,
+    app_name: str,
+    namespace: str,
+    max_error_rate: float = 0.01,
+    max_p95_latency_seconds: float = 0.5,
+    prometheus_url: str = PROMETHEUS_INTERNAL_URL,
+) -> dict:
+    """Compile a namespace-pinned Prometheus AnalysisTemplate for automatic rollback on SLO breach."""
+    prom_url = _validate_analysis_inputs(app_name, namespace, max_error_rate, max_p95_latency_seconds, prometheus_url)
 
     err_expr = (
         f'sum(rate(traefik_service_requests_total{{exported_service=~"{namespace}-{app_name}-.*",code=~"5.."}}[2m])) / '

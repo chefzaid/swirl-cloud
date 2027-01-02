@@ -475,6 +475,25 @@ def parse_k8s_manifests(src_dir):
     }
 
 
+def _render_migration_report_md(parsed, data_commands):
+    return "\n".join([
+        f"# Swirl Cloud Migration Report — `{parsed['name']}` (from {parsed['source']})",
+        "",
+        "## Mapped Data Services",
+        *([f"- `{s}`" for s in parsed["data"]] or ["- None"]),
+        "",
+        "## Unmapped / Proprietary Items Requiring Review",
+        *([f"- `{u}`" for u in parsed["unmapped"]] or ["- None"]),
+        "",
+        "## Secrets Excluded From Git (Seed Into Vault)",
+        *([f"- `{k}` -> `vault kv put secret/apps/{parsed['name']}/int/app {k}=...`" for k in parsed["secretKeys"]] or ["- None"]),
+        "",
+        "## Data Cut-Over Commands",
+        *([f"- **{svc}:** `{cmd}`" for svc, cmd in data_commands.items()] or ["- None"]),
+        "",
+    ])
+
+
 def import_application(src_dir, output_dir, *, source="auto"):
     chosen = detect_source(src_dir) if source == "auto" else source
     parsers = {
@@ -493,17 +512,11 @@ def import_application(src_dir, output_dir, *, source="auto"):
     parsed["unmapped"] = sorted(set(parsed["unmapped"]))
 
     contract = {
-        "schemaVersion": 1,
-        "name": parsed["name"],
-        "image": parsed["image"],
-        "port": parsed["port"],
-        "healthPath": parsed["healthPath"],
-        "environments": ["int", "uat", "prod"],
-        "replicas": {"int": 1, "uat": 2, "prod": 2},
-        "data": parsed["data"],
-        "env": parsed["env"],
+        "schemaVersion": 1, "name": parsed["name"], "image": parsed["image"],
+        "port": parsed["port"], "healthPath": parsed["healthPath"],
+        "environments": ["int", "uat", "prod"], "replicas": {"int": 1, "uat": 2, "prod": 2},
+        "data": parsed["data"], "env": parsed["env"],
     }
-
     out = Path(output_dir)
     if out.is_symlink():
         raise ImportErrorBase(f"Refusing symlinked output directory: {out}")
@@ -516,34 +529,13 @@ def import_application(src_dir, output_dir, *, source="auto"):
 
     data_commands = {svc: DATA_COPY_COMMANDS[svc] for svc in parsed["data"] if svc in DATA_COPY_COMMANDS}
     report = {
-        "sourcePlatform": parsed["source"],
-        "applicationName": parsed["name"],
-        "contractPath": str(contract_path),
-        "mappedDataServices": parsed["data"],
-        "unmappedItems": parsed["unmapped"],
-        "vaultSecretsToMigrate": parsed["secretKeys"],
-        "dataMigrationCommands": data_commands,
-        "notes": parsed["notes"],
+        "sourcePlatform": parsed["source"], "applicationName": parsed["name"],
+        "contractPath": str(contract_path), "mappedDataServices": parsed["data"],
+        "unmappedItems": parsed["unmapped"], "vaultSecretsToMigrate": parsed["secretKeys"],
+        "dataMigrationCommands": data_commands, "notes": parsed["notes"],
     }
     _safe_write_text(out / "migration-report.json", json.dumps(report, indent=2, sort_keys=True) + "\n")
-
-    md_lines = [
-        f"# Swirl Cloud Migration Report — `{parsed['name']}` (from {parsed['source']})",
-        "",
-        "## Mapped Data Services",
-        *([f"- `{s}`" for s in parsed["data"]] or ["- None"]),
-        "",
-        "## Unmapped / Proprietary Items Requiring Review",
-        *([f"- `{u}`" for u in parsed["unmapped"]] or ["- None"]),
-        "",
-        "## Secrets Excluded From Git (Seed Into Vault)",
-        *([f"- `{k}` -> `vault kv put secret/apps/{parsed['name']}/int/app {k}=...`" for k in parsed["secretKeys"]] or ["- None"]),
-        "",
-        "## Data Cut-Over Commands",
-        *([f"- **{svc}:** `{cmd}`" for svc, cmd in data_commands.items()] or ["- None"]),
-        "",
-    ]
-    _safe_write_text(out / "migration-report.md", "\n".join(md_lines))
+    _safe_write_text(out / "migration-report.md", _render_migration_report_md(parsed, data_commands))
     return report
 
 
