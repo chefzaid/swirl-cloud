@@ -269,8 +269,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
   let [latestPayload, prevSummary] = [null, null];
   const { metaBar, deltaBar, bodySlot, rawPre, wrap } = _createLiveAuditChrome(apiPath, loadingText);
   const load = async () => {
-    const t0 = Date.now();
-    bodySlot.textContent = loadingText;
+    const t0 = Date.now(); bodySlot.textContent = loadingText;
     if (metaBar.lastChild) metaBar.lastChild.textContent = "fetching…";
     try {
       const res = await apiGet(apiPath);
@@ -289,8 +288,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
   const btns = _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre });
   const backHub = () => { stopAuto(); closeModal(); openDiagnosticsHubModal(); };
   _bindAuditModalShortcuts(wrap, bodySlot, { reload: load, ...btns, backHub, autoBtn });
-  openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto }));
-  load();
+  openModal(title, wrap, _buildLiveAuditFooterButtons({ btns, autoBtn, load, backHub, stopAuto })); load();
 }
 
 function openPriorityAuditModal() {

@@ -904,27 +904,17 @@ function _loadDiagnosticsHubPrefs() {
 
 function _buildDiagnosticsHubCard(item, { isPinned, onTogglePin, onLaunch }) {
   const pinBtn = el("button", {
-    type: "button",
-    class: "btn btn-sm",
-    title: isPinned ? "Unpin favorite" : "Pin to favorites",
-    style: "padding:1px 6px;font-size:11px;line-height:1.2",
-    text: isPinned ? "★" : "☆",
-    onclick: (ev) => {
-      ev.stopPropagation();
-      onTogglePin(item.title);
-    },
+    type: "button", class: "btn btn-sm", title: isPinned ? "Unpin favorite" : "Pin to favorites",
+    style: "padding:1px 6px;font-size:11px;line-height:1.2", text: isPinned ? "★" : "☆",
+    onclick: (ev) => { ev.stopPropagation(); onTogglePin(item.title); },
   });
   return el("div", {
-    role: "button",
-    tabindex: "0",
-    class: "card",
-    onclick: () => onLaunch(item),
+    role: "button", tabindex: "0", class: "card", onclick: () => onLaunch(item),
     onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); onLaunch(item); } },
   },
     divStyled("display:flex;justify-content:space-between;align-items:center;gap:6px",
       el("strong", { style: "font-size:12px;flex:1", text: item.title }),
-      el("span", { class: "pill pill-info", style: "font-size:10px", text: item.cat }),
-      pinBtn,
+      el("span", { class: "pill pill-info", style: "font-size:10px", text: item.cat }), pinBtn,
     ),
     cardSub(item.desc, "font-size:11px;margin:0"),
   );

@@ -98,12 +98,10 @@ function _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes
 
 function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal) {
   if (!liveCap || !liveCap.available || !Array.isArray(liveCap.namespaces) || !liveCap.namespaces.length) return;
-  const npByNs = Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x]));
-  const svcByNs = {};
-  for (const s of (liveSvc.services || [])) svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1;
+  const [npByNs, svcByNs] = [Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x])), {}];
+  (liveSvc.services || []).forEach((s) => { svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1; });
   const routeCount = (liveRt.ingresses || []).reduce((acc, ing) => acc + ((ing.routes || []).length), 0);
-  const nsNodes = liveCap.namespaces.slice(0, 6);
-  const dsSummary = liveDs.summary || {};
+  const [nsNodes, dsSummary, ct] = [liveCap.namespaces.slice(0, 6), liveDs.summary || {}, liveCap.totals || {}];
   const dsNodes = [
     ...(liveDs.services || []).map((s) => ({ name: s.name, up: Boolean(s.up), detail: s.detail || (s.up ? "Healthy" : "Down") })),
     { name: "Longhorn Storage", up: (dsSummary.longhornDegraded || 0) === 0, detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB` },
@@ -116,7 +114,6 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
   const [colW, gap] = [186, 16];
   const lSvgW = Math.max(920, Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4) * (colW + gap) + 56);
   const lSvg = _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes, npByNs, svcByNs);
-  const ct = liveCap.totals || {};
   slot.appendChild(cardMb(cardHeader(
     "Live Sovereign Kubernetes Cluster Architecture Map",
     `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`,
@@ -126,8 +123,7 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
 
 function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos, wlY, pal }) {
   workloads.forEach((w) => {
-    const wp = posMap[w.id];
-    const netId = w.spec && (w.spec.network_id || w.spec.vpc_id);
+    const [wp, netId] = [posMap[w.id], w.spec && (w.spec.network_id || w.spec.vpc_id)];
     const vp = (netId && posMap[netId]) || defaultVpcPos;
     if (wp && vp) {
       const midY = (vp.botY + wp.topY) / 2;
@@ -141,15 +137,14 @@ function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, po
       svg.appendChild(svgEl("path", { d: `M ${ep.x} ${ep.botY} C ${ep.x} ${midY}, ${defaultVpcPos.x} ${midY}, ${defaultVpcPos.x} ${defaultVpcPos.topY}`, fill: "none", stroke: pal.orange, "stroke-width": 1.6, "stroke-dasharray": "5 3" }));
     }
   });
-  if (peerings.length) {
-    const py = wlY + 136;
-    svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
-    peerings.slice(0, 4).forEach((p, i) => {
-      const px = 26 + i * 240;
-      svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange }));
-      svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${String(p.direction || "").toUpperCase()} · ${p.status || ""} · ${String(p.target_project_id || p.source_project_id || "").slice(0, 14)}` }));
-    });
-  }
+  if (!peerings.length) return;
+  const py = wlY + 136;
+  svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
+  peerings.slice(0, 4).forEach((p, i) => {
+    const px = 26 + i * 240;
+    svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange }));
+    svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${String(p.direction || "").toUpperCase()} · ${p.status || ""} · ${String(p.target_project_id || p.source_project_id || "").slice(0, 14)}` }));
+  });
 }
 
 function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor, pal, posMap }) {
@@ -516,29 +511,20 @@ async function _openDrainManifestsModal(d) {
 }
 
 function _renderTelemetryDrainsCard(drains) {
-  const dNameIn = textInput("", "siem-logs");
+  const [dNameIn, dUrlIn, dAllowIn, dErr] = [textInput("", "siem-logs"), textInput("", "https://siem.example.eu/v1/logs"), textInput("", "siem.example.eu"), divBox()];
   const dTypeSel = selBox(...["otlp-http", "syslog-tls", "loki", "http-json"].map((x) => optEl(x, x)));
-  const dUrlIn = textInput("", "https://siem.example.eu/v1/logs");
-  const dAllowIn = textInput("", "siem.example.eu");
-  const dErr = divBox();
   return cardBox(
-    cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")),
-    dErr,
+    cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")), dErr,
     formRow(formField("Drain Name", dNameIn), formField("Protocol", dTypeSel), formField("Encrypted Endpoint URL", dUrlIn), formField("Allowed Egress Hosts (comma)", dAllowIn)),
     btnSm("Register Telemetry Drain", async () => {
       dErr.textContent = "";
       try {
-        const res = await apiRequest("POST", `${scopeBase()}/drains`, {
-          name: dNameIn.value.trim(), drain_type: dTypeSel.value, endpoint_url: dUrlIn.value.trim(),
-          allowed_egress_hosts: dAllowIn.value.split(",").map((s) => s.trim()).filter(Boolean), signals: ["logs", "metrics"],
-        });
-        toast(`Drain ${res.drain.name} created`, "ok");
-        renderView();
+        const res = await apiRequest("POST", `${scopeBase()}/drains`, { name: dNameIn.value.trim(), drain_type: dTypeSel.value, endpoint_url: dUrlIn.value.trim(), allowed_egress_hosts: dAllowIn.value.split(",").map((s) => s.trim()).filter(Boolean), signals: ["logs", "metrics"] });
+        toast(`Drain ${res.drain.name} created`, "ok"); renderView();
       } catch (e) { dErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
     drains.length ? divStyled("margin-top:12px", buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"], drains.map((d) => [
-      cellStrong(d.name), cellMono(d.drain_type), cellMono(d.endpoint_url), (d.signals || []).join(", "), cellMono(d.vault_secret_path),
-      btnSm("View YAML", () => _openDrainManifestsModal(d)),
+      cellStrong(d.name), cellMono(d.drain_type), cellMono(d.endpoint_url), (d.signals || []).join(", "), cellMono(d.vault_secret_path), btnSm("View YAML", () => _openDrainManifestsModal(d)),
     ]))) : cardSub("No external telemetry drains configured for this project.", "margin-top:10px"),
   );
 }
@@ -946,11 +932,7 @@ async function _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vEr
 }
 
 function _renderLiveVaultKvCard(slot, envVal, appVal) {
-  const [vAppIn, vEnvSel, vSubIn, vKeyIn] = [
-    textInput("app slug (e.g. shop)", appVal || state.project || "shop"),
-    selBox(...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null }))),
-    textInput("subpath (default: app)", "app"), textInput("SECRET_KEY_NAME"),
-  ];
+  const [vAppIn, vEnvSel, vSubIn, vKeyIn] = [textInput("app slug (e.g. shop)", appVal || state.project || "shop"), selBox(...["int", "uat", "prod", "preview"].map((x) => el("option", { value: x, text: x, selected: x === envVal ? "selected" : null }))), textInput("subpath (default: app)", "app"), textInput("SECRET_KEY_NAME")];
   const [vValIn, vErr, vMetaSlot] = [el("input", { type: "password", placeholder: "Write-only value (cleared immediately after save)" }), divBox(), cardSub("Click Load Vault Metadata to inspect current version & managed key names (values are never readable).", "margin:8px 0")];
   const vaultUrl = () => `/v1/live/vault/apps/${encodeURIComponent(vAppIn.value.trim())}/${encodeURIComponent(vEnvSel.value)}`;
   const loadVaultMeta = () => _loadLiveVaultKvMetadata({ vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, vMetaSlot });
@@ -963,8 +945,7 @@ function _renderLiveVaultKvCard(slot, envVal, appVal) {
         vErr.textContent = "";
         try {
           const r = await apiRequest("POST", vaultUrl(), { subkey: vSubIn.value.trim() || "app", secrets: { [vKeyIn.value.trim()]: vValIn.value }, patch: true });
-          vValIn.value = ""; vKeyIn.value = "";
-          toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok"); loadVaultMeta();
+          vValIn.value = ""; vKeyIn.value = ""; toast(`Wrote ${r.writtenKeys.join(", ")} to Vault ${r.path} (v${r.version})`, "ok"); loadVaultMeta();
         } catch (e) { vErr.appendChild(renderActionableError(e)); }
       }, "btn btn-primary btn-sm"),
       btn("Delete Vault Subpath", () => _openVaultSubpathDeleteModal(vaultUrl, vAppIn, vEnvSel, vSubIn, vErr, loadVaultMeta), "btn btn-sm btn-danger"),
@@ -1209,29 +1190,20 @@ function _buildWebhookRowActions(w, onChanged) {
 }
 
 function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
-  const wErr = divBox();
-  const wNameIn = textInput("", "chat-deploys");
-  const wUrlIn = textInput("", "https://hooks.example.eu/swirl-deploys");
-  const wSecIn = el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" });
+  const [wErr, wNameIn, wUrlIn, wSecIn] = [divBox(), textInput("", "chat-deploys"), textInput("", "https://hooks.example.eu/swirl-deploys"), el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" })];
   const items = wh.items || [];
   slot.appendChild(cardBox(
-    cardHeader(`Signed HMAC-SHA256 Deployment Webhooks (${items.length})`, null, cellPill("Anti-SSRF · X-Swirl-Signature-256", "ok")),
-    wErr,
+    cardHeader(`Signed HMAC-SHA256 Deployment Webhooks (${items.length})`, null, cellPill("Anti-SSRF · X-Swirl-Signature-256", "ok")), wErr,
     formRow(formField("Webhook Name", wNameIn), formField("HTTPS Destination URL", wUrlIn), formField("HMAC Signing Secret (>=16 chars)", wSecIn)),
     btnSm("Add Deployment Webhook", async () => {
       wErr.textContent = "";
       try {
         await apiRequest("POST", `${scopeBase()}/webhooks`, { name: wNameIn.value.trim(), url: wUrlIn.value.trim(), secret: wSecIn.value, environments: ["int", "uat", "prod"] });
-        toast(`Added webhook ${wNameIn.value.trim()}`, "ok");
-        onChanged();
+        toast(`Added webhook ${wNameIn.value.trim()}`, "ok"); onChanged();
       } catch (e) { wErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
     items.length ? divStyled("margin-top:12px", buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"], items.map((w) => [
-      cellStrong(w.name),
-      cellMono(w.url),
-      `${(w.events || []).length} events`,
-      cellMono(`${w.secret_sha256_prefix}...`),
-      _buildWebhookRowActions(w, onChanged),
+      cellStrong(w.name), cellMono(w.url), `${(w.events || []).length} events`, cellMono(`${w.secret_sha256_prefix}...`), _buildWebhookRowActions(w, onChanged),
     ]))) : cardSub("No deployment webhooks configured yet.", "margin-top:10px"),
   ));
 }
@@ -1568,29 +1540,22 @@ function _renderJmlLifecycleCard(slot) {
 
 function _renderVaultCredentialAgesCard(slot, credRes) {
   if (!(credRes && credRes.available && (credRes.secrets || []).length)) return;
-  const cSum = credRes.summary || {};
-  const cList = credRes.secrets || [];
-  const cSearch = searchInput("Filter Vault path…", "max-width:220px");
-  const cSlot = divBox();
+  const [cSum, cList, cSearch, cSlot] = [credRes.summary || {}, credRes.secrets || [], searchInput("Filter Vault path…", "max-width:220px"), divBox()];
   function paintCreds() {
     const q = cSearch.value.trim().toLowerCase();
     const rows = cList.filter((s) => !q || s.path.toLowerCase().includes(q));
     cSlot.textContent = "";
     cSlot.appendChild(buildTable(["Vault Path (Metadata Only)", "Version", "Last Rotated", "Age", "Status"], rows.map((s) => [
-      cellMono(s.path), s.version != null ? `v${s.version}` : "—", s.lastRotatedIso ? formatDate(s.lastRotatedIso) : "—",
-      s.ageDays != null ? `${s.ageDays}d` : "—",
+      cellMono(s.path), s.version != null ? `v${s.version}` : "—", s.lastRotatedIso ? formatDate(s.lastRotatedIso) : "—", s.ageDays != null ? `${s.ageDays}d` : "—",
       cellPill(s.status === "fresh" ? "Fresh (<90d)" : (s.status === "aging" ? "Aging (90-300d)" : "Rotation Due"), s.status === "fresh" ? "pill-ok" : (s.status === "aging" ? "pill-warn" : "pill-err")),
     ])));
   }
-  cSearch.addEventListener("input", paintCreds);
-  paintCreds();
+  cSearch.addEventListener("input", paintCreds); paintCreds();
   slot.appendChild(detailsCard(
     `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)`,
     `Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`,
     cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
-    null,
-    divStyled("margin:8px 0", cSearch),
-    cSlot,
+    null, divStyled("margin:8px 0", cSearch), cSlot,
   ));
 }
 
@@ -1736,26 +1701,16 @@ function _renderDevTabEdge(container, errSlot, outSlot) {
 }
 
 function _renderDevTabClones(container, errSlot, outSlot) {
-  const srcSel = selBox(...["uat", "int", "prod"].map((x) => optEl(x, x)));
-  const cnameIn = textInput("", "mr-42");
-  const ttlIn = numInput("7", { min: "1", max: "30" });
-  const anonIn = textInput("Required if cloning from prod (e.g. sql/anonymize-pii.sql)");
+  const [srcSel, cnameIn, ttlIn, anonIn] = [selBox(...["uat", "int", "prod"].map((x) => optEl(x, x))), textInput("", "mr-42"), numInput("7", { min: "1", max: "30" }), textInput("Required if cloning from prod (e.g. sql/anonymize-pii.sql)")];
   container.appendChild(cardBox(
-    cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")),
-    errSlot,
+    cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")), errSlot,
     formRow(formField("Source Environment", srcSel), formField("Clone Name", cnameIn), formField("TTL Days (1-30)", ttlIn)),
     fieldStyled("margin-bottom:12px", "Anonymization SQL Path (GDPR Art. 5(1)(c) — mandatory for prod)", anonIn),
     btn("Build Environment Clone Plan", async () => {
-      errSlot.textContent = "";
-      outSlot.textContent = "";
+      errSlot.textContent = ""; outSlot.textContent = "";
       try {
-        const r = await apiRequest("POST", `${scopeBase()}/clones/plan`, {
-          source_env: srcSel.value, clone_name: cnameIn.value.trim(),
-          ttl_days: Number(ttlIn.value) || 7, anonymize_sql_path: anonIn.value.trim() || null,
-        });
-        outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Clone Plan: ${r.target_namespace} (expires ${r.expires_at})`, null, cellPill(r.clone_hostname)),
-          codeBox(JSON.stringify(r, null, 2)),
-        ));
+        const r = await apiRequest("POST", `${scopeBase()}/clones/plan`, { source_env: srcSel.value, clone_name: cnameIn.value.trim(), ttl_days: Number(ttlIn.value) || 7, anonymize_sql_path: anonIn.value.trim() || null });
+        outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Clone Plan: ${r.target_namespace} (expires ${r.expires_at})`, null, cellPill(r.clone_hostname)), codeBox(JSON.stringify(r, null, 2))));
         toast("Environment clone plan generated", "ok");
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
@@ -2105,8 +2060,7 @@ function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
     } catch (e) { bErr.appendChild(renderActionableError(e)); }
   }), btn("Reset Default Theme", async () => {
     try {
-      const rst = await apiRequest("DELETE", "/partner/branding/apply", {});
-      applyRuntimeBrandingToDom({ active: false });
+      const rst = await apiRequest("DELETE", "/partner/branding/apply", {}); applyRuntimeBrandingToDom({ active: false });
       toast(`Reset Console theme to Swirl Cloud defaults${(rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : ""}`, "warn");
     } catch (e) { toast(e.message, "err"); }
   }, "btn btn-sm btn-danger"));

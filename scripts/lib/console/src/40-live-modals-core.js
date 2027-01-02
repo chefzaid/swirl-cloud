@@ -52,8 +52,7 @@ function openLivePodLogsModal(pod) {
   const pre = codeBox(t("loading"), "max-height:60vh;overflow:auto;white-space:pre-wrap;word-break:break-word");
   let [rawLogs, stopAutoTail] = ["", () => {}];
   const controls = _createPodLogsControls(pod, {
-    onFilter: () => { pre.textContent = _filterPodLogLines(rawLogs, filterIn.value); },
-    onRefresh: () => fetchLogs(false),
+    onFilter: () => { pre.textContent = _filterPodLogLines(rawLogs, filterIn.value); }, onRefresh: () => fetchLogs(false),
     onPrevChange: () => { if (controls.prevCb.checked) stopAutoTail(); fetchLogs(false); },
   });
   const { contSel, tailSel, filterIn, prevCb, autoBtn, toolbar } = controls;
@@ -61,8 +60,7 @@ function openLivePodLogsModal(pod) {
     if (!silent) pre.textContent = t("loading");
     try {
       const qs = new URLSearchParams({ tail: tailSel.value });
-      if (contSel.value) qs.set("container", contSel.value);
-      if (prevCb.checked) qs.set("previous", "true");
+      if (contSel.value) qs.set("container", contSel.value); if (prevCb.checked) qs.set("previous", "true");
       const r = await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`);
       rawLogs = r.logs || ""; pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
       if (silent) pre.scrollTop = pre.scrollHeight;
@@ -531,30 +529,25 @@ function _appendEnvKeysContainerSection(holder, c) {
 }
 
 function openLiveDeploymentEnvKeysModal(namespace, deployment) {
-  const cmpSel = selStyled("max-width:200px", optEl("", "No cross-env comparison"),
-    ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => optEl(n, `Compare vs ${n}`)),
-  );
+  const cmpSel = selStyled("max-width:200px", optEl("", "No cross-env comparison"), ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => optEl(n, `Compare vs ${n}`)));
   const holder = cardSub(`Inspecting zero-secret env keys for ${namespace}/${deployment}…`);
   async function loadKeys() {
     holder.textContent = "Inspecting environment key metadata (zero secret or literal values exposed)…";
     try {
       const qs = cmpSel.value ? `?compareNamespace=${encodeURIComponent(cmpSel.value)}` : "";
       const res = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/env-keys${qs}`);
-      const sm = res.summary || {};
-      holder.textContent = "";
-      holder.appendChild(kpiRow(kpiCard("Total Env Keys", String(sm.totalKeys || 0), `${sm.containers || 0} container(s) · values redacted`),
+      const sm = res.summary || {}; holder.textContent = "";
+      holder.appendChild(kpiRow(
+        kpiCard("Total Env Keys", String(sm.totalKeys || 0), `${sm.containers || 0} container(s) · values redacted`),
         kpiCard("Secret Refs", String(sm.secretKeyRefs || 0), `envFrom blocks: ${sm.envFromCount || 0}`),
         kpiCard("ConfigMap Refs", String(sm.configMapKeyRefs || 0), `Literal keys: ${sm.literalKeys || 0}`),
       ));
       _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, res.diff);
-      for (const c of (res.containers || [])) _appendEnvKeysContainerSection(holder, c);
+      (res.containers || []).forEach((c) => _appendEnvKeysContainerSection(holder, c));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
   cmpSel.addEventListener("change", loadKeys);
-  openModal(`Zero-Secret Env Keys — ${namespace}/${deployment}`, el("div", {},
-    divStyled("display:flex;gap:8px;align-items:center;margin-bottom:10px", subSpan("Cross-env parity:"), cmpSel),
-    holder,
-  ), [btn(t("close"), closeModal)]);
+  openModal(`Zero-Secret Env Keys — ${namespace}/${deployment}`, el("div", {}, divStyled("display:flex;gap:8px;align-items:center;margin-bottom:10px", subSpan("Cross-env parity:"), cmpSel), holder), [btn(t("close"), closeModal)]);
   loadKeys();
 }
 
