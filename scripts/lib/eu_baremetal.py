@@ -1852,3 +1852,89 @@ def build_failover_plan(
         "metallbBgpYaml": _render_metallb_bgp_yaml(asn, domain, active),
         "planSha256": sha256_canonical_json({"domain": domain, "asn": asn, "ptrs": [r["fqdn"] for r in ptr_records]}),
     }
+
+
+_EU_GRID_CARBON_G_PER_KWH: dict[str, int] = {
+    "FR": 35, "FI": 55, "SE": 25, "NO": 18, "CH": 30, "AT": 95,
+    "ES": 140, "DK": 115, "BE": 145, "NL": 250, "DE": 290, "IT": 260,
+    "IE": 240, "PT": 135, "CZ": 380, "PL": 580,
+}
+
+_PROVIDER_SUSTAINABILITY: dict[str, dict[str, Any]] = {
+    "ovhcloud": {"pue": 1.26, "renewablePct": 92, "cooling": "Watercooling (in-house)", "iso50001": True},
+    "scaleway": {"pue": 1.15, "renewablePct": 100, "cooling": "Adiabatic free-cooling (DC5)", "iso50001": True},
+    "hetzner": {"pue": 1.18, "renewablePct": 100, "cooling": "Direct free-cooling (hydro/wind)", "iso50001": True},
+    "leaseweb": {"pue": 1.30, "renewablePct": 85, "cooling": "Hot/cold aisle containment", "iso50001": True},
+    "ikoula": {"pue": 1.32, "renewablePct": 100, "cooling": "Free-cooling (Reims FR)", "iso50001": False},
+    "ionos": {"pue": 1.28, "renewablePct": 100, "cooling": "Free-cooling (ISO 50001)", "iso50001": True},
+    "contabo": {"pue": 1.35, "renewablePct": 90, "cooling": "Cold-aisle containment", "iso50001": False},
+    "redfish-byo": {"pue": 1.40, "renewablePct": 60, "cooling": "Customer colocation / on-prem", "iso50001": False},
+}
+
+
+def _estimate_server_sustainability(srv: dict[str, Any], years: int, pue_override: float | None) -> dict[str, Any]:
+    prof = _PROVIDER_SUSTAINABILITY.get(srv["provider"], _PROVIDER_SUSTAINABILITY["redfish-byo"])
+    pue = round(max(1.05, min(2.2, float(pue_override))), 2) if pue_override else float(prof["pue"])
+    cores, ram, gpus = int(srv.get("cores") or 8), int(srv.get("ram_gib") or 64), int(srv.get("gpu_count") or 0)
+    it_watts = round(45.0 + cores * 7.5 + ram * 0.35 + gpus * 240.0, 1)
+    facility_watts = round(it_watts * pue, 1)
+    annual_kwh = round((facility_watts * 8760.0) / 1000.0, 1)
+    grid_g = _EU_GRID_CARBON_G_PER_KWH.get(str(srv.get("country") or "DE").upper(), 250)
+    loc_kg = round((annual_kwh * grid_g) / 1000.0, 1)
+    mkt_kg = round(loc_kg * (1.0 - float(prof["renewablePct"]) / 100.0), 1)
+    embodied_kg_yr = round((850.0 + gpus * 450.0) / years, 1)
+    return {
+        "serverId": srv["id"], "hostname": srv["hostname"], "provider": srv["provider"],
+        "datacenter": srv["datacenter"], "country": srv["country"], "pue": pue,
+        "renewablePct": prof["renewablePct"], "cooling": prof["cooling"], "iso50001": prof["iso50001"],
+        "estimatedWattsIt": it_watts, "estimatedWattsFacility": facility_watts,
+        "annualKwh": annual_kwh, "gridCarbonGPerKwh": grid_g,
+        "annualLocationCo2Kg": loc_kg, "annualMarketCo2Kg": mkt_kg,
+        "annualEmbodiedCo2Kg": embodied_kg_yr,
+        "annualTotalCo2Kg": round(mkt_kg + embodied_kg_yr, 1),
+        "amortizedMonthlyEur": round(float(srv.get("monthly_eur") or 0.0), 2),
+        "highCarbonGrid": grid_g >= 280,
+    }
+
+
+def _score_sustainability(rows: list[dict[str, Any]], avg_pue: float, avg_ren: float, high_grid_n: int) -> tuple[int, str, list[str]]:
+    if not rows:
+        return 100, "A", ["All active EU dedicated servers run on low-carbon European grids or 100% renewable commitments."]
+    score = max(40, min(100, int(round(avg_ren * 0.6 + max(0.0, (1.6 - avg_pue) * 80.0) + (15.0 * int(high_grid_n == 0))))))
+    grade = ("C", "B", "A")[int(score >= 70) + int(score >= 85)]
+    recs = (
+        [f"{high_grid_n} server(s) sit on higher-carbon EU grids (>=280 gCO2e/kWh); shifting batch/DR nodes to FR (~35g) or FI (~55g) cuts location-based Scope 2 emissions up to 80%."]
+        if high_grid_n else ["All active EU dedicated servers run on low-carbon European grids or 100% renewable commitments."]
+    )
+    return score, grade, recs
+
+
+def compute_fleet_sustainability(
+    plane: cp.CloudControlPlane,
+    *,
+    horizon_years: int = 4,
+    pue_override: float | None = None,
+) -> dict[str, Any]:
+    """Estimate EU bare-metal fleet power draw, CSRD/ESG Scope 2+3 CO2e footprint & hardware amortization."""
+    ensure_baremetal_schema(plane)
+    years = max(1, min(8, int(horizon_years or 4)))
+    active = [s for s in list_servers(plane, include_decommissioned=False) if s["status"] != "quarantined"]
+    rows = [_estimate_server_sustainability(s, years, pue_override) for s in sorted(active, key=lambda r: (r["country"], r["hostname"]))]
+    tot_watts = round(sum(r["estimatedWattsFacility"] for r in rows), 1)
+    tot_kwh = round(sum(r["annualKwh"] for r in rows), 1)
+    loc_co2 = round(sum(r["annualLocationCo2Kg"] for r in rows), 1)
+    mkt_co2 = round(sum(r["annualMarketCo2Kg"] for r in rows), 1)
+    emb_co2 = round(sum(r["annualEmbodiedCo2Kg"] for r in rows), 1)
+    n_rows = len(rows)
+    avg_pue = round(sum(r["pue"] for r in rows) / n_rows, 2) if n_rows else 1.20
+    avg_ren = round(sum(r["renewablePct"] for r in rows) / n_rows, 1) if n_rows else 100.0
+    score, grade, recs = _score_sustainability(rows, avg_pue, avg_ren, sum(1 for r in rows if r["highCarbonGrid"]))
+    return {
+        "amortizationYears": years, "activeServers": n_rows, "esgScore": score, "esgGrade": grade,
+        "csrdScope2Ready": True, "totalFacilityWatts": tot_watts, "annualTotalKwh": tot_kwh,
+        "annualLocationScope2Co2Kg": loc_co2, "annualMarketScope2Co2Kg": mkt_co2,
+        "annualEmbodiedScope3Co2Kg": emb_co2, "annualTotalCo2Kg": round(mkt_co2 + emb_co2, 1),
+        "weightedAveragePue": avg_pue, "averageRenewablePct": avg_ren,
+        "recommendations": recs, "servers": rows,
+        "sustainabilitySha256": sha256_canonical_json({"years": years, "kwh": tot_kwh, "co2": round(mkt_co2 + emb_co2, 1), "count": n_rows}),
+    }

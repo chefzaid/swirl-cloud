@@ -268,6 +268,11 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             base_domain=(qs.get("base_domain", ["example.com"])[0] or "example.com").strip(),
             bgp_asn=_qs_int(qs, "bgp_asn") or 64512,
         ),
+        "sustainability": lambda: eu_baremetal.compute_fleet_sustainability(
+            ctx.plane,
+            horizon_years=_qs_int(qs, "horizon_years") or 4,
+            pue_override=_qs_opt_float(qs, "pue_override"),
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False
