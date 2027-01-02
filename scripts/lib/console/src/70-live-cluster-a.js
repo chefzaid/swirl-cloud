@@ -77,11 +77,8 @@ function _renderApps360EnvMatrix(slot, envMat) {
         cellMono(f.family, true), _renderApps360EnvCell(e.int), _renderApps360EnvCell(e.uat), _renderApps360EnvCell(e.prod), _renderApps360EnvCell(e.corp),
         divStyled("display:flex;flex-direction:column;gap:4px",
           cellPill(f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env"), f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted")),
-          ...(f.driftReasons || []).slice(0, 2).map((r) => monoSpan(r, "font-size:11px;color:var(--muted)")),
-        ),
-      ];
-    })),
-  ));
+          ...(f.driftReasons || []).slice(0, 2).map((r) => monoSpan(r, "font-size:11px;color:var(--muted)")))];
+    }))));
 }
 
 function _buildAppTrafficBadge(a, appTrf) {
@@ -143,8 +140,7 @@ async function renderLiveTabApps360(slot, ctx) {
   const [sm, list] = [a360.summary || {}, a360.applications || []];
   const [envSel, qIn, cardsGrid] = [
     selStyled("max-width:160px", optEl("", `All envs (${list.length})`), optEl("prod", "Production"), optEl("uat", "UAT"), optEl("int", "Integration"), optEl("corp", "Corp")),
-    searchInput("Search applications or URLs…", "max-width:240px"), grid2(),
-  ];
+    searchInput("Search applications or URLs…", "max-width:240px"), grid2()];
   function paintApps360() {
     const [ef, q] = [envSel.value, qIn.value.trim().toLowerCase()];
     const rows = list.filter((a) => (!ef || a.environment === ef) && (!q || `${a.name} ${a.namespace} ${(a.urls || []).join(" ")}`.toLowerCase().includes(q)));
@@ -344,8 +340,7 @@ function _buildLiveDeploymentRow(d) {
   const isSleeping = d.replicas === 0;
   const [repPill, shortImg] = [
     cellPill(isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`, isSleeping ? "muted" : (d.readyReplicas >= d.replicas ? "ok" : "warn")),
-    d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—",
-  ];
+    d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—"];
   const actions = pageActions(btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)), btnSm("Rollout", () => openLiveRolloutWatchModal(d.namespace, d.name)), btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)), btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)));
   if (d.canRestart) actions.appendChild(btnSm("Restart", async () => {
     try { await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {}); toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok"); openLiveRolloutWatchModal(d.namespace, d.name); } catch (e) { toast(e.message, "err"); }
@@ -488,18 +483,15 @@ async function _openCronjobsScheduleOverlapModal() {
   openModal("Live CronJob Schedule Collision & Concurrency Audit", sSlot, [btn(t("close"), closeModal)]);
   try {
     const res = await apiGet("/v1/live/cronjobs/schedule");
-    const [sm, ovs, rows] = [res.summary || {}, res.overlaps || [], res.cronJobs || []];
-    sSlot.textContent = "";
+    const [sm, ovs, rows] = [res.summary || {}, res.overlaps || [], res.cronJobs || []]; sSlot.textContent = "";
     sSlot.appendChild(kpiRow(
       kpiCard("Active CronJobs", `${sm.activeCount || 0} / ${sm.cronJobsTotal || 0}`, `${sm.allowConcurrencyActive || 0} Allow concurrency`),
-      kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions"),
-    ));
+      kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions")));
     if (ovs.length) sSlot.appendChild(callout(`Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}`, "warn", "margin-bottom:10px"));
     sSlot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Concurrency", "History (OK/Fail)", "State"], rows.map((c) => [
       cellMonoMd(`${c.namespace}/${c.name}`, true), el("code", { class: "mono", text: c.schedule }),
       cellPill(c.concurrencyPolicy, c.concurrencyPolicy === "Forbid" ? "ok" : "muted"),
-      `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`, cellPill(c.suspend ? "Suspended" : "Active", c.suspend ? "warn" : "ok"),
-    ])));
+      `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`, cellPill(c.suspend ? "Suspended" : "Active", c.suspend ? "warn" : "ok")])));
   } catch (e) { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); }
 }
 
@@ -600,23 +592,15 @@ function _openRoutingTlsComplianceModal() {
 }
 
 function _openRoutingPacketDropsModal() {
-  openAsyncAuditModal(
-    "Live 24h Network Packet Drops & TCP Retransmissions",
-    "Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…",
-    "/v1/live/network/drops",
-    (dSlot, res) => {
-      const sm = res.summary || {};
-      const rows = res.pods || [];
-      dSlot.appendChild(kpiRow(
-        kpiCard("24h Drops / Errors", `${sm.totalDrops24h || 0} / ${sm.totalErrors24h || 0}`, `${sm.podsWithDropsOrErrors24h || 0} pod(s) affected`),
-        kpiCard("Host TCP Retrans/s", `${sm.hostTcpRetransPerSec ?? 0}/s`, `Status: ${sm.status || "healthy"}`),
-      ));
-      dSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX Drops", "TX Drops", "RX Errors", "TX Errors"], rows.map((p) => [
-        cellMonoMd(`${p.namespace}/${p.pod}`, true),
-        String(p.rxDropped24h), String(p.txDropped24h), String(p.rxErrors24h), String(p.txErrors24h),
-      ])) : callout("Zero Pod/CNI packet drops or RX/TX interface errors in the last 24 hours.", "ok"));
-    },
-  );
+  openAsyncAuditModal("Live 24h Network Packet Drops & TCP Retransmissions", "Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…", "/v1/live/network/drops", (dSlot, res) => {
+    const [sm, rows] = [res.summary || {}, res.pods || []];
+    dSlot.appendChild(kpiRow(
+      kpiCard("24h Drops / Errors", `${sm.totalDrops24h || 0} / ${sm.totalErrors24h || 0}`, `${sm.podsWithDropsOrErrors24h || 0} pod(s) affected`),
+      kpiCard("Host TCP Retrans/s", `${sm.hostTcpRetransPerSec ?? 0}/s`, `Status: ${sm.status || "healthy"}`)));
+    dSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX Drops", "TX Drops", "RX Errors", "TX Errors"], rows.map((p) => [
+      cellMonoMd(`${p.namespace}/${p.pod}`, true), String(p.rxDropped24h), String(p.txDropped24h), String(p.rxErrors24h), String(p.txErrors24h)]))
+      : callout("Zero Pod/CNI packet drops or RX/TX interface errors in the last 24 hours.", "ok"));
+  });
 }
 
 function _openRoutingTlsAuditModal() {
@@ -653,18 +637,14 @@ function _renderRoutingEdgeAuditBody(rSlot, res) {
   rSlot.appendChild(kpiRow(
     kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
     kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
-    kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
-  ));
+    kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`)));
   rSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-    btnSm("Export CSV", () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")]))),
-  ));
+    btnSm("Export CSV", () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")])))));
   rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
     cellMonoMd(`${r.host}${r.path}`, true), cellMonoMd(`${r.namespace}/${r.service}`),
-    cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
-    cellPill(r.readyEndpoints, r.readyEndpoints > 0 ? "ok" : "err", true),
+    cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"), cellPill(r.readyEndpoints, r.readyEndpoints > 0 ? "ok" : "err", true),
     cellPill(r.status, r.status === "healthy" ? "ok" : (r.status === "warning" ? "warn" : "err")),
-    btnSm("Trace", () => openLiveRouteTraceModal(r.namespace, r.host, r.service)),
-  ])));
+    btnSm("Trace", () => openLiveRouteTraceModal(r.namespace, r.host, r.service))])));
 }
 
 function _openRoutingEdgeAuditModal() {
@@ -966,21 +946,15 @@ function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, cert
 function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
   return [
     trCerts.length ? divStyled("margin-bottom:10px", buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
-      cellStrong(c.cn || "—"), cellMono(c.sans || "—"), c.node || "—", formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status)),
-    ]))) : null,
+      cellStrong(c.cn || "—"), cellMono(c.sans || "—"), c.node || "—", formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status))]))) : null,
     httpsCerts.length ? el("details", { style: "margin-top:8px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
       divStyled("margin-top:8px", buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
-        cellMono(c.url), cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"), formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status)),
-      ]))),
-    ) : null,
+        cellMono(c.url), cellPill(c.tlsVersion || "—", c.tlsVersion === "TLS 1.3" ? "ok" : "warn"), formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status))])))) : null,
     k3sCerts.length ? el("details", { style: "margin-top:8px" },
       el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
       divStyled("margin-top:8px", buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
-        c.scope || "—", cellMono(c.file), c.isCa ? "CA" : "Leaf", formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status)),
-      ]))),
-    ) : null,
-  ];
+        c.scope || "—", cellMono(c.file), c.isCa ? "CA" : "Leaf", formatDate(c.expiresAt), `${c.daysRemaining}d`, cellPill(c.status, certPill(c.status))])))) : null];
 }
 
 function _buildCertManagerCertsCard(certs) {
@@ -1270,8 +1244,7 @@ function _buildAlertRuleCatalogRow(r, pqIn, runPromql) {
 function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
   const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…")); slot.appendChild(arCard);
   apiGet("/v1/live/alerts/rules").then((ar) => {
-    arCard.textContent = "";
-    if (!ar || !ar.available) return arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable."));
+    arCard.textContent = ""; if (!ar || !ar.available) return arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable."));
     const [rs, rules, groups] = [ar.summary || {}, ar.rules || [], ar.groups || []];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
     const [gSel, rSearch, stPills, rSlot] = [selStyled("max-width:200px", optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`))), searchInput("Search alert name or PromQL…", "max-width:220px"), filterPills(), divBox()];
@@ -1345,8 +1318,7 @@ function _buildPrometheusTargetRows(vis) {
 function _renderPrometheusTargetsCard(slot) {
   const tgCard = cardMt(cardSub("Loading live Prometheus scrape targets & TSDB health…")); slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
-    tgCard.textContent = "";
-    if (!tg || !tg.available) return tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable."));
+    tgCard.textContent = ""; if (!tg || !tg.available) return tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable."));
     const [ts, targets, jobs] = [tg.summary || {}, tg.targets || [], tg.jobs || []];
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
     const [jSel, fPills, tSlot] = [selStyled("max-width:180px", optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`))), filterPills(), divBox()];
@@ -1371,18 +1343,13 @@ async function renderLiveTabAlerts(slot, ctx) {
   const [al, silRes, silAud] = await Promise.all([
     apiGetLive("/v1/live/alerts", { summary: {}, alerts: [], ruleGroups: [] }),
     apiGetLive("/v1/live/alerts/silences", { silences: [] }),
-    apiGetLive("/v1/live/alerts/silences/audit", { summary: {}, longLivedSilences: [], suppressedAlerts: [] }),
-  ]);
+    apiGetLive("/v1/live/alerts/silences/audit", { summary: {}, longLivedSilences: [], suppressedAlerts: [] })]);
   if (silAud && silAud.available && silAud.summary && ((silAud.summary.longLivedOver7d || 0) > 0 || (silAud.summary.suppressedAlertsCount || 0) > 0)) {
     const sas = silAud.summary;
     slot.appendChild(callout(`Alertmanager Silence Hygiene: ${sas.longLivedOver7d || 0} long-lived silence(s) (>7d remaining) · ${sas.suppressedAlertsCount || 0} firing alert(s) currently suppressed by active silences.`, "warn", "margin-bottom:12px"));
   }
-  if (!al.available) {
-    slot.appendChild(cardBox(callout(`Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}`)));
-    return;
-  }
-  _renderAlertsTriageAndSlo(slot);
-  _renderAlertsActiveAndSilences(slot, al, silRes);
+  if (!al.available) { slot.appendChild(cardBox(callout(`Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}`))); return; }
+  _renderAlertsTriageAndSlo(slot); _renderAlertsActiveAndSilences(slot, al, silRes);
   const { pqIn, runPromql } = _renderAlertsPromqlWorkbench(slot);
   _renderAlertsRulesAndTargets(slot, pqIn, runPromql);
 }
