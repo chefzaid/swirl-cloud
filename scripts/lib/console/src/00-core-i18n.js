@@ -596,14 +596,12 @@ function renderCodeBox(text, lang = "yaml") {
     if (trimmed.startsWith("#") || trimmed.startsWith("//")) pre.appendChild(el("span", { class: "tok-cmt", text: line }));
     else if (lang === "json") {
       const m = line.match(/^(\s*)("[^"]+")(\s*:\s*)(.*)$/);
-      if (m) _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { trailingComma: true });
-      else pre.appendChild(document.createTextNode(line));
+      if (m) _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { trailingComma: true }); else pre.appendChild(document.createTextNode(line));
     } else if (lang === "hcl") _appendHighlightedHclLine(pre, line);
     else {
       const m = line.match(/^(\s*-?\s*)([A-Za-z0-9_./-]+)(:\s*)(.*)$/);
       if (m && line !== "---") _appendHighlightedKv(pre, m[1], m[2], m[3], m[4], { singleQuotes: true });
-      else if (line === "---") pre.appendChild(el("span", { class: "tok-kw", text: line }));
-      else pre.appendChild(document.createTextNode(line));
+      else pre.appendChild(line === "---" ? el("span", { class: "tok-kw", text: line }) : document.createTextNode(line));
     }
     if (idx < lines.length - 1) pre.appendChild(document.createTextNode("\n"));
   });

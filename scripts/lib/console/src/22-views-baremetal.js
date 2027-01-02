@@ -48,18 +48,13 @@ function _bmOpenBootstrapModal(serverId, hostname) {
   apiRequest("GET", `/baremetal/servers/${encodeURIComponent(serverId)}/bootstrap`).then((kit) => {
     const body = divBox(
       cardSub(`${kit.provider} · ${kit.osTemplate} · ${kit.diskLayout} · ${kit.privateNetworkType} · SHA-256 ${String(kit.bootstrapSha256 || "").slice(0, 12)}`),
-      el("div", { class: "nav-group-label", text: "1. Signed Node Enrollment & CIS/ANSSI Hardening Command" }),
-      el("pre", { class: "code-box", text: kit.enrollCommand || "" }),
-      el("div", { class: "nav-group-label", text: "2. Zero-Touch Cloud-Init (Passwordless SSH + Metadata)" }),
-      el("pre", { class: "code-box", text: kit.cloudInitYaml || "" }),
-      el("div", { class: "nav-group-label", text: "3. Declarative Secret-Free OpenTofu HCL" }),
-      el("pre", { class: "code-box", text: kit.tofuHcl || "" }),
+      el("div", { class: "nav-group-label", text: "1. Signed Node Enrollment & CIS/ANSSI Hardening Command" }), el("pre", { class: "code-box", text: kit.enrollCommand || "" }),
+      el("div", { class: "nav-group-label", text: "2. Zero-Touch Cloud-Init (Passwordless SSH + Metadata)" }), el("pre", { class: "code-box", text: kit.cloudInitYaml || "" }),
+      el("div", { class: "nav-group-label", text: "3. Declarative Secret-Free OpenTofu HCL" }), el("pre", { class: "code-box", text: kit.tofuHcl || "" }),
     );
     openModal(`Bootstrap Kit — ${hostname}`, body, [
-      btnSm("Provider API Payload", () => _bmOpenOrderPayloadModal(serverId, hostname)),
-      btnSm("Copy Enroll CLI", () => copyText(kit.enrollCommand || "", "Enroll command")),
-      btnSm("Copy Cloud-Init", () => copyText(kit.cloudInitYaml || "", "Cloud-Init YAML")),
-      btnSm("Copy OpenTofu HCL", () => copyText(kit.tofuHcl || "", "OpenTofu HCL")),
+      btnSm("Provider API Payload", () => _bmOpenOrderPayloadModal(serverId, hostname)), btnSm("Copy Enroll CLI", () => copyText(kit.enrollCommand || "", "Enroll command")),
+      btnSm("Copy Cloud-Init", () => copyText(kit.cloudInitYaml || "", "Cloud-Init YAML")), btnSm("Copy OpenTofu HCL", () => copyText(kit.tofuHcl || "", "OpenTofu HCL")),
     ]);
   }).catch((e) => toast(String(e.message || e), "err"));
 }
@@ -227,15 +222,9 @@ function _bmOpenTcoBenchmarkModal() {
     const months = Number(mSel.value || 12);
     const [tco, cmp] = await Promise.all([apiRequest("GET", `/baremetal/tco?months=${months}`), apiRequest("POST", "/baremetal/compare", { months })]);
     outSlot.textContent = "";
-    outSlot.appendChild(kpiRow(
-      kpiCard(`Active Fleet (${months}m)`, `${tco.bareMetalTcoEur} €`, `${tco.bareMetalMonthlyEur} €/mo · ${tco.activeServers} server(s)`),
-      kpiCard(`Hyperscaler Equiv (${months}m)`, `${tco.hyperscalerTcoEur} €`, `${tco.hyperscalerMonthlyEur} €/mo`),
-      kpiCard("Sovereign Savings", `${tco.savingsTcoEur} €`, `${tco.savingsPct}% lower than hyperscaler cloud`),
-    ));
+    outSlot.appendChild(kpiRow(kpiCard(`Active Fleet (${months}m)`, `${tco.bareMetalTcoEur} €`, `${tco.bareMetalMonthlyEur} €/mo · ${tco.activeServers} server(s)`), kpiCard(`Hyperscaler Equiv (${months}m)`, `${tco.hyperscalerTcoEur} €`, `${tco.hyperscalerMonthlyEur} €/mo`), kpiCard("Sovereign Savings", `${tco.savingsTcoEur} €`, `${tco.savingsPct}% lower than hyperscaler cloud`)));
     outSlot.appendChild(cardSub(`Top EU Dedicated Deals Side-by-Side (${months}m TCO · Best TCO: ${cmp.bestTcoSku || "—"} · Best €/core: ${cmp.bestEurPerCoreSku || "—"})`));
-    outSlot.appendChild(buildTable(["SKU", "Provider", "Hardware", `${months}m TCO`, "Hyperscaler", "Savings"], (cmp.items || []).map((r) => [
-      cellStrong(r.sku), r.providerDisplayName, `${r.cores}C / ${r.ramGib}G`, `${r.tcoEur} € (${r.effectiveMonthlyEur}€/mo)`, `${r.hyperscalerTcoEur} €`, cellPill(`-${r.savingsPct}% (${r.savingsEur}€)`, "ok"),
-    ])));
+    outSlot.appendChild(buildTable(["SKU", "Provider", "Hardware", `${months}m TCO`, "Hyperscaler", "Savings"], (cmp.items || []).map((r) => [cellStrong(r.sku), r.providerDisplayName, `${r.cores}C / ${r.ramGib}G`, `${r.tcoEur} € (${r.effectiveMonthlyEur}€/mo)`, `${r.hyperscalerTcoEur} €`, cellPill(`-${r.savingsPct}% (${r.savingsEur}€)`, "ok")])));
   };
   mSel.addEventListener("change", load);
   openModal("EU Bare-Metal TCO & Hyperscaler Benchmark", divBox(formField("Horizon", mSel), outSlot), [btnSm("Refresh", load)]);
@@ -243,8 +232,7 @@ function _bmOpenTcoBenchmarkModal() {
 }
 
 function _bmOpenAuctionWatchlistsModal() {
-  const [nameIn, capIn, coresIn, ramIn, dcIn] = [el("input", { class: "input", placeholder: "Rule name (e.g. hetzner-epyc-bargain)", style: "max-width:210px" }), el("input", { class: "input", type: "number", value: "90", style: "max-width:90px" }), el("input", { class: "input", type: "number", value: "8", style: "max-width:80px" }), el("input", { class: "input", type: "number", value: "64", style: "max-width:85px" }), el("input", { class: "input", placeholder: "DCs (FSN1,NBG1)", style: "max-width:130px" })];
-  const outSlot = divText("Loading saved watchlists & scored EU bare-metal deals…");
+  const [nameIn, capIn, coresIn, ramIn, dcIn, outSlot] = [el("input", { class: "input", placeholder: "Rule name (e.g. hetzner-epyc-bargain)", style: "max-width:210px" }), el("input", { class: "input", type: "number", value: "90", style: "max-width:90px" }), el("input", { class: "input", type: "number", value: "8", style: "max-width:80px" }), el("input", { class: "input", type: "number", value: "64", style: "max-width:85px" }), el("input", { class: "input", placeholder: "DCs (FSN1,NBG1)", style: "max-width:130px" }), divText("Loading saved watchlists & scored EU bare-metal deals…")];
   const load = async (live) => {
     const res = await apiRequest("GET", `/baremetal/auction/matches${live ? "?live=true" : ""}`);
     outSlot.textContent = "";
@@ -349,10 +337,8 @@ function _bmRenderTopologyTab(slot, servers) {
 
 function _bmOpenProviderConfigModal(p, refreshAll) {
   const [budgetIn, threshIn, vlanIn] = [el("input", { class: "input", type: "number", value: String(p.monthlyBudgetEur) }), el("input", { class: "input", type: "number", value: String(p.approvalThresholdEur) }), el("input", { class: "input", value: p.defaultVlanId || "", placeholder: "vRack / vSwitch / VLAN ID" })];
-  const dcSel = el("select", { class: "input" }, _bmOptionList((p.datacenters || []).map((d) => [d.id, `${d.id} (${d.city}, ${d.country})`])));
-  dcSel.value = p.defaultDatacenter;
-  const boundSel = el("select", { class: "input" }, _bmOptionList([["false", "Dry-Run Catalog Mode"], ["true", "Vault Secret Bound (Live Ready)"]]));
-  boundSel.value = String(Boolean(p.vaultBound));
+  const [dcSel, boundSel] = [el("select", { class: "input" }, _bmOptionList((p.datacenters || []).map((d) => [d.id, `${d.id} (${d.city}, ${d.country})`]))), el("select", { class: "input" }, _bmOptionList([["false", "Dry-Run Catalog Mode"], ["true", "Vault Secret Bound (Live Ready)"]]))];
+  dcSel.value = p.defaultDatacenter; boundSel.value = String(Boolean(p.vaultBound));
   openModal(`Configure ${p.displayName}`, divBox(
     cardSub(`Vault path: secret/data/${p.vaultSecretPath} · Required keys: ${(p.requiredSecretKeys || []).join(", ")} (NEVER stored in SQLite)`),
     formField("Monthly Budget Ceiling (EUR)", budgetIn), formField("Dual-Person Approval Threshold (EUR)", threshIn),
@@ -428,15 +414,12 @@ function _bmOpenBlueprintsModal(refreshAll) {
   };
   apiGetOr("/baremetal/blueprints", { items: [] }).then((b) => { (b.items || []).forEach((x) => bpSel.appendChild(el("option", { value: x.id, text: `${x.title} (${x.totalMonthlyEur} €/mo)` }))); if (bpSel.options.length) preview(); });
   bpSel.addEventListener("change", preview);
-  openModal("Sovereign Multi-Hoster EU Cluster Blueprints", divBox(formField("Cluster Blueprint", bpSel), formField("Hostname Prefix", pfxIn), formField("Second Approver (Dual-Person Gate)", apprIn), outSlot), [
-    btnSm("Preview Plan", preview),
-    btn("Provision Whole Cluster", async () => {
-      try {
-        const res = await apiRequest("POST", "/baremetal/blueprints/apply", { blueprint_id: bpSel.value, prefix: pfxIn.value.trim() || "eu-prod", approved_by: apprIn.value.trim() || undefined });
-        closeModal(); toast(`Provisioned ${res.provisionedCount} servers (${res.totalMonthlyEur} €/mo)`, "ok"); refreshAll();
-      } catch (e) { toast(String(e.message || e), "err"); }
-    }, "btn btn-primary"),
-  ]);
+  openModal("Sovereign Multi-Hoster EU Cluster Blueprints", divBox(formField("Cluster Blueprint", bpSel), formField("Hostname Prefix", pfxIn), formField("Second Approver (Dual-Person Gate)", apprIn), outSlot), [btnSm("Preview Plan", preview), btn("Provision Whole Cluster", async () => {
+    try {
+      const res = await apiRequest("POST", "/baremetal/blueprints/apply", { blueprint_id: bpSel.value, prefix: pfxIn.value.trim() || "eu-prod", approved_by: apprIn.value.trim() || undefined });
+      closeModal(); toast(`Provisioned ${res.provisionedCount} servers (${res.totalMonthlyEur} €/mo)`, "ok"); refreshAll();
+    } catch (e) { toast(String(e.message || e), "err"); }
+  }, "btn btn-primary")]);
 }
 
 function _bmBuildSummaryStrip(sum) {

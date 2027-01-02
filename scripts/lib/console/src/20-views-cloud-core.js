@@ -83,24 +83,16 @@ async function openReleasePreflightModal() {
 }
 
 function _openOverviewGoldenSignalsModal() {
-  openAsyncAuditModal(
-    "Swirl Cloud — Live SRE Four Golden Signals",
-    "Querying live Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation)…",
-    "/v1/live/observability/golden-signals",
-    (gSlot, res) => {
-      const sg = res.signals || {};
-      const lat = sg.latency || {};
-      const trf = sg.traffic || {};
-      const err = sg.errors || {};
-      const sat = sg.saturation || {};
-      gSlot.appendChild(kpiGrid(
-        kpiCard("1. Latency (Edge P95)", lat.traefikP95Ms != null ? `${lat.traefikP95Ms} ms` : "—", `P50 ${lat.traefikP50Ms ?? "—"} ms · P99 ${lat.traefikP99Ms ?? "—"} ms`),
-        kpiCard("2. Traffic (5m RPS)", `${trf.traefikRps5m ?? 0} req/s`, "Traefik HTTPS edge throughput"),
-        kpiCard("3. Errors (5xx Rate)", `${err.error5xxPct ?? 0}%`, `4xx: ${err.error4xxRps ?? 0}/s · ${err.firingAlerts || 0} firing alerts`),
-        kpiCard("4. Saturation (Host)", `CPU ${sat.hostCpuPct ?? "—"}% · RAM ${sat.hostRamPct ?? "—"}%`, `Disk ${sat.rootDiskPct ?? "—"}% · PG Pool ${sat.postgresPoolPct ?? "—"}%`),
-      ));
-    },
-  );
+  openAsyncAuditModal("Swirl Cloud — Live SRE Four Golden Signals", "Querying live Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation)…", "/v1/live/observability/golden-signals", (gSlot, res) => {
+    const sg = res.signals || {};
+    const [lat, trf, err, sat] = [sg.latency || {}, sg.traffic || {}, sg.errors || {}, sg.saturation || {}];
+    gSlot.appendChild(kpiGrid(
+      kpiCard("1. Latency (Edge P95)", lat.traefikP95Ms != null ? `${lat.traefikP95Ms} ms` : "—", `P50 ${lat.traefikP50Ms ?? "—"} ms · P99 ${lat.traefikP99Ms ?? "—"} ms`),
+      kpiCard("2. Traffic (5m RPS)", `${trf.traefikRps5m ?? 0} req/s`, "Traefik HTTPS edge throughput"),
+      kpiCard("3. Errors (5xx Rate)", `${err.error5xxPct ?? 0}%`, `4xx: ${err.error4xxRps ?? 0}/s · ${err.firingAlerts || 0} firing alerts`),
+      kpiCard("4. Saturation (Host)", `CPU ${sat.hostCpuPct ?? "—"}% · RAM ${sat.hostRamPct ?? "—"}%`, `Disk ${sat.rootDiskPct ?? "—"}% · PG Pool ${sat.postgresPoolPct ?? "—"}%`),
+    ));
+  });
 }
 
 async function _openOverviewScorecardModal() {
@@ -114,13 +106,8 @@ async function _openOverviewScorecardModal() {
     const res = await apiGet("/v1/live/platform/scorecard");
     cachedMd = res.markdown || "";
     const dims = res.dimensions || []; pSlot.textContent = "";
-    pSlot.appendChild(kpiRow(
-      kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
-      kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`),
-    ));
-    pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [
-      cellStrong(d.name), cellPill(`${d.score} / 100`, d.score >= 90 ? "ok" : (d.score >= 70 ? "warn" : "err"), true), cellMonoMd(d.detail),
-    ])));
+    pSlot.appendChild(kpiRow(kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`), kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`)));
+    pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [cellStrong(d.name), cellPill(`${d.score} / 100`, d.score >= 90 ? "ok" : (d.score >= 70 ? "warn" : "err"), true), cellMonoMd(d.detail)])));
   } catch (e) { pSlot.textContent = ""; pSlot.appendChild(renderActionableError(e)); }
 }
 
@@ -134,13 +121,8 @@ async function _openOverviewHandoverModal() {
   try {
     const res = await apiGet("/v1/live/sre/handover");
     cachedMd = res.markdown || "";
-    const smH = res.summary || {};
-    hSlot.textContent = "";
-    hSlot.appendChild(kpiRow(
-      kpiCard("Firing Alerts", String(smH.firingAlerts || 0), "Active Prometheus alerts"),
-      kpiCard("Fleet Rollouts", `${smH.rolloutsReadyPct ?? 100}%`, `${smH.stalledRollouts || 0} stalled`),
-      kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`),
-    ));
+    const smH = res.summary || {}; hSlot.textContent = "";
+    hSlot.appendChild(kpiRow(kpiCard("Firing Alerts", String(smH.firingAlerts || 0), "Active Prometheus alerts"), kpiCard("Fleet Rollouts", `${smH.rolloutsReadyPct ?? 100}%`, `${smH.stalledRollouts || 0} stalled`), kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`)));
     hSlot.appendChild(codeBox(cachedMd, "max-height:50vh;overflow:auto;font-size:11.5px"));
   } catch (e) { hSlot.textContent = ""; hSlot.appendChild(renderActionableError(e)); }
 }
@@ -309,8 +291,7 @@ function _drawOverviewSparkline(series, stroke) {
 }
 
 function _renderOverviewLiveObsCard(obsSlot, obs) {
-  const alerts = obs.firing_alerts || [];
-  const argoApps = obs.argocd_apps || [];
+  const [alerts, argoApps] = [obs.firing_alerts || [], obs.argocd_apps || []];
   obsSlot.appendChild(cardBox(
     cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, cellPill(`${obs.targets_up} targets up · ${obs.targets_down} down`, obs.targets_down ? "err" : "ok")),
     kpiGridStyled("margin-bottom:0",
@@ -321,9 +302,8 @@ function _renderOverviewLiveObsCard(obsSlot, obs) {
     argoApps.length ? divStyled("margin-top:14px;padding-top:12px;border-top:1px solid var(--border)",
       el("div", { class: "kpi-label", style: "margin-bottom:8px", text: `Live Argo CD GitOps Applications (${argoApps.length})` }),
       pageActions(argoApps.map((app) => {
-        const ok = app.sync_status === "Synced" && app.health_status === "Healthy";
-        const warn = app.health_status === "Progressing";
-        return el("span", { class: `pill ${ok ? "pill-ok" : warn ? "pill-warn" : "pill-err"}`, title: `${app.sync_status} / ${app.health_status}`, text: `${app.name}: ${app.sync_status} · ${app.health_status}` });
+        const cls = app.sync_status === "Synced" && app.health_status === "Healthy" ? "pill-ok" : (app.health_status === "Progressing" ? "pill-warn" : "pill-err");
+        return el("span", { class: `pill ${cls}`, title: `${app.sync_status} / ${app.health_status}`, text: `${app.name}: ${app.sync_status} · ${app.health_status}` });
       })),
     ) : null,
   ));
@@ -337,7 +317,7 @@ function _renderOverviewChecklistAndObs(container) {
     { done: Boolean(state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur), label: "Verify fixed EUR quotas, FOCUS 1.0 export & Office-Hours savings", action: "Open FinOps", run: () => navigate("finops") },
     { done: false, label: "Review live cluster compliance proof (NIS2 / ISO 27001 / DORA)", action: "Open Compliance", run: () => navigate("compliance") },
   ];
-  const doneCnt = steps.filter((s) => s.done).length;
+  const [doneCnt, obsSlot] = [steps.filter((s) => s.done).length, divBox()];
   container.appendChild(cardBox(
     cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })),
     meter(doneCnt, steps.length),
@@ -345,7 +325,6 @@ function _renderOverviewChecklistAndObs(container) {
       toolbarRow("margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)", checkRowBox("", cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)), btnSm(s.action, s.run)),
     )),
   ));
-  const obsSlot = divBox();
   container.appendChild(obsSlot);
   apiGet("/observability/cluster").then((obs) => { if (obs && obs.available) _renderOverviewLiveObsCard(obsSlot, obs); }).catch(() => {});
 }
@@ -597,12 +576,10 @@ function renderCreatePanel(parent) {
 }
 
 function _buildLiveWorkloadRow(r) {
-  const ok = r.ready >= r.desired && r.desired > 0;
-  const img = (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/");
+  const [ok, img] = [r.ready >= r.desired && r.desired > 0, (r.images[0] || "—").split("@")[0].split("/").slice(-2).join("/")];
   return [
     cellPillMono(r.namespace), cellPill(r.kind), cellMono(r.name, true),
-    cellPill(`${r.ready}/${r.desired}`, ok ? "ok" : "warn"),
-    monoSpan(img, "font-size:11.5px;color:var(--muted)"),
+    cellPill(`${r.ready}/${r.desired}`, ok ? "ok" : "warn"), monoSpan(img, "font-size:11.5px;color:var(--muted)"),
     pageActions(
       btnSm("Spec", () => openLiveWorkloadDetailModal(r.namespace, r.kind.toLowerCase(), r.name)),
       r.kind === "Deployment" ? btnSm("Rollout", () => openLiveRolloutWatchModal(r.namespace, r.name)) : null,
@@ -1046,8 +1023,7 @@ function _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn) {
   if (prices.length) body.prices = prices;
   if (Object.keys(metering).length) body.metering = metering;
   const cur = currencyIn.value.trim().toUpperCase();
-  if (cur && cur !== card.currency) body.currency = cur;
-  return body;
+  return (cur && cur !== card.currency && (body.currency = cur), body);
 }
 
 function _buildRateCardTransferControls(card, canEdit, submit) {
@@ -1181,10 +1157,8 @@ async function _loadFinopsSealedInvoicesCard(invSlot) {
       ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total", "SHA-256 Seal", "Issued", "Export"],
       invs.map((inv) => [
         cellMono(inv.invoice_id, true), cellMono(inv.billing_period), cellPill(inv.source, inv.source === "live-prometheus" ? "ok" : "info"),
-        `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
-        cellPill(`${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}`),
-        el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
-        `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
+        `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`, cellPill(`${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}`),
+        el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }), `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
         divStyled("display:flex;gap:6px",
           btnSm("CSV", () => downloadCsv(`${inv.invoice_id}.csv`, ["InvoiceId", "BillingPeriod", "Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "MonthlyEur", "Sha256Seal"], (inv.namespaces || []).map((r) => [inv.invoice_id, inv.billing_period, r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur, inv.sha256]))),
           btnSm("JSON", () => downloadFile(`${inv.invoice_id}.json`, JSON.stringify(inv, null, 2), "application/json")),
@@ -1206,10 +1180,7 @@ function _renderFinopsBenchmarkCallout(mSlot, tot, fc) {
 
 function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
   const [tot, rows, periodIn] = [m.totals || {}, m.namespaces || [], el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" })];
-  mSlot.appendChild(kpiRow(
-    kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`), kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
-    kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"), kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
-  ));
+  mSlot.appendChild(kpiRow(kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`), kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"), kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"), kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`)));
   _renderFinopsBenchmarkCallout(mSlot, tot, (posture && posture.available && posture.finopsComparison) || {});
   const actions = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap", periodIn,
     btnSm("Seal & Issue Monthly Invoice", async () => {
@@ -1278,16 +1249,10 @@ function _renderFinopsWasteBody(wSlot, res) {
     kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
     kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
   ));
-  if (!opps.length) {
-    wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
-    return;
-  }
-  wSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-    btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action]))),
-  ));
+  if (!opps.length) return wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
+  wSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end", btnSm("Export CSV", () => downloadCsv("swirl-finops-waste.csv", ["Category", "Target", "Reclaimable", "EstMonthlyEur", "Action"], opps.map((o) => [o.category, o.target, o.reclaimable, o.estMonthlySavingsEur, o.action])))));
   wSlot.appendChild(buildTable(["Category", "Target", "Reclaimable", "Est. Value", "Recommended Action"], opps.map((o) => [
-    cellPill(o.category, "warn"), cellMonoMd(o.target, true), cellMonoMd(o.reclaimable),
-    cellStrong(`€${o.estMonthlySavingsEur}/mo`), spanText(o.action, "font-size:12px;color:var(--muted)"),
+    cellPill(o.category, "warn"), cellMonoMd(o.target, true), cellMonoMd(o.reclaimable), cellStrong(`€${o.estMonthlySavingsEur}/mo`), spanText(o.action, "font-size:12px;color:var(--muted)"),
   ])));
 }
 
@@ -1438,21 +1403,18 @@ function _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn) {
 
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   const [liveOhSlot, ohNsSel, ohDepIn, ohRepIn, ohLiveErr, ohLiveTableSlot] = [divStyled("margin-top:14px"), selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)")), textInput("e.g. storefront-web"), numInput("1", { min: "1", max: "10" }), divBox(), divBox()];
-  async function loadLiveOfficeHours() {
+  const loadLiveOfficeHours = async () => {
     ohLiveTableSlot.textContent = "";
     try {
       const res = await apiGet("/v1/live/finops/office-hours");
-      if (!res.available) { ohLiveTableSlot.appendChild(callout("Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs.")); return; }
+      if (!res.available) return ohLiveTableSlot.appendChild(callout("Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs."));
       _renderLiveOfficeHoursTable(ohLiveTableSlot, res.items || [], loadLiveOfficeHours);
     } catch (e) { ohLiveTableSlot.appendChild(renderActionableError(e)); }
-  }
+  };
   _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn);
   liveOhSlot.appendChild(cardBox(cardHeader("Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)", "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked.", cellPill("Live K8s Mutation", "ok")), ohLiveErr, formRow(formField("Non-Prod Namespace", ohNsSel), formField("Deployment Name", ohDepIn), formField("Wake Replicas (1-10)", ohRepIn), fieldEnd(btn("Apply Live Sleep/Wake CronJobs", async () => {
     ohLiveErr.textContent = "";
-    try {
-      const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", { namespace: ohNsSel.value, deployment: ohDepIn.value.trim(), wake_replicas: Number(ohRepIn.value) || 1, timezone: tzIn.value.trim() || "Europe/Paris", start_hour: Number(startIn.value), end_hour: Number(endIn.value) });
-      toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok"); await loadLiveOfficeHours();
-    } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
+    try { const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", { namespace: ohNsSel.value, deployment: ohDepIn.value.trim(), wake_replicas: Number(ohRepIn.value) || 1, timezone: tzIn.value.trim() || "Europe/Paris", start_hour: Number(startIn.value), end_hour: Number(endIn.value) }); toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok"); await loadLiveOfficeHours(); } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary"))), ohLiveTableSlot));
   loadLiveOfficeHours(); return liveOhSlot;
 }

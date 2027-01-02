@@ -922,15 +922,10 @@ function renderSidebar() {
     const sec = el("div", { class: "nav-group" }, el("div", { class: "nav-group-label", text: g.label }));
     g.items.forEach((item) => {
       sec.appendChild(el("button", {
-        class: `nav-item${state.view === item.id ? " active" : ""}`,
-        type: "button",
-        dataset: { view: item.id },
-        onclick: () => navigate(item.id),
-      },
-        el("span", { class: "nav-icon" }, navIconSvg(item.id)),
-        el("span", { class: "nav-label", text: item.label }),
-        item.badge ? el("span", { class: `nav-badge${item.warn ? " warn" : ""}`, text: String(item.badge) }) : null,
-      ));
+        class: `nav-item${state.view === item.id ? " active" : ""}`, type: "button",
+        dataset: { view: item.id }, onclick: () => navigate(item.id),
+      }, el("span", { class: "nav-icon" }, navIconSvg(item.id)), el("span", { class: "nav-label", text: item.label }),
+      item.badge ? el("span", { class: `nav-badge${item.warn ? " warn" : ""}`, text: String(item.badge) }) : null));
     });
     nav.appendChild(sec);
   });
@@ -1111,18 +1106,16 @@ async function _mintVmVncTicket(res, origin) {
 async function _openVmSerialConsoleModal(res, errSlot) {
   errSlot.textContent = "";
   try {
-    const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
-    const origin = window.location ? window.location.origin : "";
+    const [s, origin] = [await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 }), window.location ? window.location.origin : ""];
     const cmd = `./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol serial --connect`;
     const [protoBadge, inputEl, termOut] = [el("span", { class: "badge", text: "disconnected" }), el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true }), codeBox("Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL).", "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap")];
     const wsCtrl = _createVmSerialWsController(res, s, protoBadge, termOut, inputEl);
     inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
-    const bodyNode = divBox(
+    openModal(`Audited Serial Console — ${res.name}`, divBox(
       el("div", { class: "secret-once" }, cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`), codeBox(cmd, "margin-top:8px")),
       toolbarRow("margin-top:12px", cellStrong("Live KubeVirt Serial WebSocket Stream"), protoBadge), termOut,
       divStyled("display:flex;gap:8px;margin-top:8px", inputEl, btnSm("Send", wsCtrl.sendLine)),
-    );
-    openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
+    ), [
       btnSm("Connect Live Serial", () => { wsCtrl.connect().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
       btnSm("VNC Ticket", () => _mintVmVncTicket(res, origin)), btnSm("Copy CLI", () => copyText(cmd, "Console ticket CLI")), btn(t("close"), closeModal),
     ], wsCtrl.disconnect);
@@ -1164,24 +1157,23 @@ async function _openK8sTenantAddonsModal(res, errSlot) {
 }
 
 function _appendResourceKindActions(actions, res, errSlot) {
-  if (res.kind === "vm") {
-    [
+  const byKind = {
+    vm: [
       btnSm(t("start"), () => doLifecycle(res, "start", errSlot), "btn btn-sm btn-ok"),
       btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)), btnSm("Reboot", () => openVmRebootModal(res)),
       btnSm("Volumes", () => openVmVolumesModal(res)), btnSm("IMDS", () => _openVmImdsModal(res, errSlot)),
       btnSm(t("rebuild"), () => openRebuildModal(res)), btnSm("Console", () => _openVmSerialConsoleModal(res, errSlot), "btn btn-sm btn-primary"),
-    ].forEach((b) => actions.appendChild(b));
-  } else if (res.kind === "postgres") {
-    [
+    ],
+    postgres: [
       btnSm(t("pitr"), () => openPitrModal(res), "btn btn-sm btn-primary"), btnSm("Read Replicas", () => openPgReplicasModal(res)),
       btnSm("Major Upgrade", () => openPgUpgradeModal(res)), btnSm("Instant Fork", () => openPgForkModal(res)), btnSm("Live Metrics", () => openPgMetricsModal(res)),
-    ].forEach((b) => actions.appendChild(b));
-  } else if (res.kind === "kubernetes") {
-    [
+    ],
+    kubernetes: [
       btnSm("OIDC kubeconfig", () => _downloadK8sKubeconfig(res, errSlot), "btn btn-sm btn-primary"), btnSm("Node Pools", () => openK8sNodePoolsModal(res)),
       btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)), btnSm("Tenant Add-ons (CCM/CSI)", () => _openK8sTenantAddonsModal(res, errSlot)),
-    ].forEach((b) => actions.appendChild(b));
-  }
+    ],
+  };
+  (byKind[res.kind] || []).forEach((b) => actions.appendChild(b));
 }
 
 function _buildResourceDrawerActions(res, errSlot) {
@@ -1260,13 +1252,12 @@ async function _renderResourceDrawerMetrics(body, base) {
 }
 
 async function _renderResourceDrawerTab(body, res, tab) {
-  if (tab === "overview") { _renderResourceDrawerOverview(body, res); return; }
+  if (tab === "overview") return _renderResourceDrawerOverview(body, res);
   const base = `${scopeBase()}/resources/${encodeURIComponent(res.id)}`;
-  if (tab === "metrics") { await _renderResourceDrawerMetrics(body, base); return; }
+  if (tab === "metrics") return _renderResourceDrawerMetrics(body, base);
   if (tab === "yaml") {
     const doc = await apiGet(`${base}/manifests`); body.textContent = "";
-    body.appendChild(codeHdr("Rendered Cozystack / Kubernetes YAML", btnSm(t("copy"), () => copyText(doc.yaml || ""))));
-    body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
+    body.appendChild(codeHdr("Rendered Cozystack / Kubernetes YAML", btnSm(t("copy"), () => copyText(doc.yaml || "")))); body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
   } else if (tab === "tofu") {
     const doc = await apiGet(`${base}/tofu`); body.textContent = "";
     body.appendChild(codeHdr("Equivalent swirl CLI Command", btnSm(t("copy"), () => copyText(doc.cli || "")))); body.appendChild(codeBox(doc.cli || ""));
