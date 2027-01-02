@@ -94,7 +94,7 @@ def _wl_handle_deployment_post(ctx, self, target_ns, target_dep, sub, principal)
         plane._record_audit(actor, role, "live.deployment.restart", "cluster", "live", f"{target_ns}/{target_dep}", None, res, "allowed", "triggered live rollout restart", None)
         plane.conn.commit()
         live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env="int" if target_ns == "apps-int" else ("uat" if target_ns == "apps-uat" else "prod"),
+            plane, event="deployment.started", env={"apps-int": "int", "apps-uat": "uat"}.get(target_ns, "prod"),
             app=target_dep, actor=actor, message=f"Rollout restart triggered on {target_ns}/{target_dep}", transport=webhook_transport,
         )
         return self._send(200, res)
@@ -208,7 +208,7 @@ def _wl_section_cronjobs_cm(ctx, self, method, parsed, parts, principal) -> bool
         return self._send(200, _wl_cronjobs_health(k8s_client))
     if len(parts) == 6 and parts[2] == "cronjobs" and parts[5] == "trigger" and method == "POST":
         cj_ns, cj_name = parts[3], parts[4]
-        (_require_live_dev_or_admin if cj_ns in ("apps-int", "apps-uat") else _require_live_admin)()
+        (_require_live_admin, _require_live_dev_or_admin)[cj_ns in ("apps-int", "apps-uat")]()
         _check_any_active_freeze(cj_ns)
         res = k8s_client.trigger_cronjob(cj_ns, cj_name, actor=actor)
         plane._record_audit(actor, role, "live.cronjob.trigger", "cluster", cj_ns, f"{cj_ns}/{cj_name}", None, res, "allowed", f"triggered manual Job {res['jobName']}", None)
@@ -287,6 +287,24 @@ def _wl_pod_metrics(prom_base, parsed, raw_ns: str, raw_pod: str) -> dict:
     return {"available": True, "namespace": p_ns, "pod": p_name, "window": win, "stepSeconds": step_s, "series": pod_series}
 
 
+def _verify_prod_jit_grant(plane, target_ns: str, jit_grant_id: str, actor: str) -> None:
+    if not jit_grant_id:
+        raise cp.AuthorizationError(f"Production namespace {target_ns!r} requires an active dual-person JIT grant (jit_grant_id)")
+    row = plane.conn.execute(
+        "SELECT after_json FROM audit_events WHERE action = 'exec.jit_grant' AND resource_id = ? ORDER BY timestamp DESC LIMIT 1",
+        (jit_grant_id,),
+    ).fetchone()
+    if not row:
+        raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
+    gdata = json.loads(row[0] or "{}")
+    if (gdata.get("grantee") or "").lower() != actor.lower():
+        raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
+    if (gdata.get("approver") or "").lower() == actor.lower():
+        raise cp.AuthorizationError("Self-approved JIT grants are forbidden")
+    if str(gdata.get("expires_at") or "") < utc_now_iso():
+        raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} expired at {gdata.get('expires_at')}")
+
+
 def _wl_pod_exec(ctx, self, target_ns: str, target_pod: str, principal) -> bool:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
@@ -295,21 +313,7 @@ def _wl_pod_exec(ctx, self, target_ns: str, target_pod: str, principal) -> bool:
     body = self._read_json()
     jit_grant_id = str(body.get("jit_grant_id") or "").strip()
     if target_ns in ("apps", "corp"):
-        if not jit_grant_id:
-            raise cp.AuthorizationError(f"Production namespace {target_ns!r} requires an active dual-person JIT grant (jit_grant_id)")
-        row = plane.conn.execute(
-            "SELECT after_json FROM audit_events WHERE action = 'exec.jit_grant' AND resource_id = ? ORDER BY timestamp DESC LIMIT 1",
-            (jit_grant_id,),
-        ).fetchone()
-        if not row:
-            raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
-        gdata = json.loads(row[0] or "{}")
-        if (gdata.get("grantee") or "").lower() != actor.lower():
-            raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
-        if (gdata.get("approver") or "").lower() == actor.lower():
-            raise cp.AuthorizationError("Self-approved JIT grants are forbidden")
-        if str(gdata.get("expires_at") or "") < utc_now_iso():
-            raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} expired at {gdata.get('expires_at')}")
+        _verify_prod_jit_grant(plane, target_ns, jit_grant_id, actor)
     cmd = body.get("command")
     if isinstance(cmd, str):
         cmd = ["/bin/sh", "-c", cmd]
@@ -344,10 +348,9 @@ def _wl_section_pods(ctx, self, method, parsed, parts, principal) -> bool:
     if len(parts) != 6:
         return False
     sub = parts[5]
-    if sub == "detail" and method == "GET":
-        return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
-    if sub == "metrics" and method == "GET":
-        return self._send(200, _wl_pod_metrics(prom_base, parsed, parts[3], parts[4]))
+    get_read = {"detail": lambda: k8s_client.get_pod_detail(parts[3], parts[4]), "metrics": lambda: _wl_pod_metrics(prom_base, parsed, parts[3], parts[4])}.get(sub)
+    if method == "GET" and get_read is not None:
+        return self._send(200, get_read())
     if sub == "logs" and method == "GET":
         q = parse_qs(parsed.query)
         tail = int(q.get("tail", ["200"])[0] or "200")
@@ -386,7 +389,7 @@ def _wl_apps_enrich_metrics(ctx, apps_res):
             total_cpu += a_cpu
             total_mem += a_mem
             slos = [slo_map[u.rstrip("/")] for u in (app.get("urls") or []) if u.rstrip("/") in slo_map]
-            app["slo6hPct"] = min(slos) if slos else None
+            app["slo6hPct"] = min(slos, default=None)
         apps_res["summary"]["totalCpuMillicores"] = round(total_cpu, 1)
         apps_res["summary"]["totalMemoryMiB"] = round(total_mem, 1)
     except Exception:
@@ -997,17 +1000,18 @@ def _net_services_audit(ctx, self, parsed):
     svcs_all = svc_r.get("services") or []
     svc_idx = {(s["namespace"], s["name"]): s for s in svcs_all}
     dead_backends = []
-    for ing in (rt_r.get("ingresses") or []):
-        i_ns = str(ing.get("namespace") or "")
-        for r in (ing.get("routes") or []):
-            b_svc = str(r.get("service") or "")
-            if not b_svc:
-                continue
-            s_obj = svc_idx.get((i_ns, b_svc))
-            if s_obj is None:
-                dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": "service-not-found"})
-            elif not s_obj.get("healthy"):
-                dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": f"zero-ready-endpoints (notReady={s_obj.get('notReadyEndpoints', 0)})"})
+    route_pairs = (
+        (str(ing.get("namespace") or ""), r, str(r.get("service") or ""))
+        for ing in (rt_r.get("ingresses") or [])
+        for r in (ing.get("routes") or [])
+        if str(r.get("service") or "")
+    )
+    for i_ns, r, b_svc in route_pairs:
+        s_obj = svc_idx.get((i_ns, b_svc))
+        if s_obj is None:
+            dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": "service-not-found"})
+        elif not s_obj.get("healthy"):
+            dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": f"zero-ready-endpoints (notReady={s_obj.get('notReadyEndpoints', 0)})"})
     unhealthy_svcs = [s for s in svcs_all if not s.get("healthy")]
     not_ready_svcs = [s for s in svcs_all if int(s.get("notReadyEndpoints") or 0) > 0]
     exposed_svcs = [s for s in svcs_all if s.get("type") in ("NodePort", "LoadBalancer")]
@@ -1156,11 +1160,15 @@ def _collect_route_probe_info(ctx, host: str) -> dict:
     now_ts = time.time()
 
     def _first_match(expr):
-        for r in (ctx.query_prom_instant(expr) or []):
-            inst = str((r.get("metric") or {}).get("instance") or "")
-            if inst.rstrip("/") == target_prefix or inst.startswith(target_prefix + "/"):
-                return inst, r
-        return None, None
+        return next(
+            (
+                (str((r.get("metric") or {}).get("instance") or ""), r)
+                for r in (ctx.query_prom_instant(expr) or [])
+                if str((r.get("metric") or {}).get("instance") or "").rstrip("/") == target_prefix
+                or str((r.get("metric") or {}).get("instance") or "").startswith(target_prefix + "/")
+            ),
+            (None, None),
+        )
 
     try:
         inst, r = _first_match("probe_success")
@@ -1480,14 +1488,18 @@ def _prom_datastores_saturation(ctx, parsed):
     es_heap = _ds_q("max(100 * elasticsearch_jvm_memory_used_bytes{area='heap'} / clamp_min(elasticsearch_jvm_memory_max_bytes{area='heap'}, 1))")
     es_disk = _ds_q("max(100 * (elasticsearch_filesystem_data_size_bytes - elasticsearch_filesystem_data_available_bytes) / clamp_min(elasticsearch_filesystem_data_size_bytes, 1))")
 
-    pg_hit_st = "healthy" if (pg_hit is None or pg_hit >= 95.0) else ("watch" if pg_hit >= 90.0 else "critical")
-    rd_hit_st = "watch" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "healthy"
+    pg_hit_st = "critical" if (pg_hit is not None and pg_hit < 90.0) else ("watch" if (pg_hit is not None and pg_hit < 95.0) else "healthy")
+    rd_hit_st = ("healthy", "watch")[bool((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0))]
+    pg_dl_st = ("healthy", "watch")[bool(pg_deadlocks is not None and pg_deadlocks >= 1)]
+    pg_conn_lbl = f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a"
+    rd_mem_lbl = f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)"
+    rd_hit_lbl = f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a"
     signals = [
         _sat_signal("PostgreSQL", "Shared Buffer Cache Hit Ratio", _fmt_opt_pct(pg_hit, 2), pg_hit_st, "Increase shared_buffers if sustained below 95%", "Optimal buffer cache hit ratio"),
-        _sat_signal("PostgreSQL", "Connection Pool Utilization", f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a", _sat_threshold_status(pg_conn_pct, 70.0, 85.0), "Enable PgBouncer transaction pooling or raise max_connections", "Healthy connection headroom"),
-        _sat_signal("PostgreSQL", "24h Deadlocks", str(int(round(pg_deadlocks or 0))), "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy", "Review transaction lock ordering", "Zero deadlocks in 24h"),
-        _sat_signal("Redis", "Memory Saturation", f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)", _sat_threshold_status(rd_mem_pct, 70.0, 85.0), "Raise Redis maxmemory or audit TTL expiration", "Healthy memory footprint"),
-        _sat_signal("Redis", "Keyspace Hit Rate / 24h Evictions", f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a", rd_hit_st, "Investigate cache evictions or cold keys", "Zero evictions & healthy hit ratio"),
+        _sat_signal("PostgreSQL", "Connection Pool Utilization", pg_conn_lbl, _sat_threshold_status(pg_conn_pct, 70.0, 85.0), "Enable PgBouncer transaction pooling or raise max_connections", "Healthy connection headroom"),
+        _sat_signal("PostgreSQL", "24h Deadlocks", str(int(round(pg_deadlocks or 0))), pg_dl_st, "Review transaction lock ordering", "Zero deadlocks in 24h"),
+        _sat_signal("Redis", "Memory Saturation", rd_mem_lbl, _sat_threshold_status(rd_mem_pct, 70.0, 85.0), "Raise Redis maxmemory or audit TTL expiration", "Healthy memory footprint"),
+        _sat_signal("Redis", "Keyspace Hit Rate / 24h Evictions", rd_hit_lbl, rd_hit_st, "Investigate cache evictions or cold keys", "Zero evictions & healthy hit ratio"),
         _sat_signal("Elasticsearch", "JVM Heap Pressure", _fmt_opt_pct(es_heap), _sat_threshold_status(es_heap, 75.0, 85.0), "Reduce shard count or increase ES JVM heap limit", "Healthy JVM heap headroom"),
         _sat_signal("Elasticsearch", "Data Disk Watermark", _fmt_opt_pct(es_disk), _sat_threshold_status(es_disk, 75.0, 85.0), "Tighten ILM retention policy or expand PVC", "Well below 85% low watermark"),
     ]
@@ -1535,9 +1547,9 @@ def _prom_workloads_memory_leaks(ctx, parsed):
         m = r.get("metric") or {}
         k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
         slope_mib_h = prom_val(r)
-        if not k[1] or k[0] == "gitlab-runners" or k[2] == "build" or k not in cur_m or cur_m[k] < 10.0 or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
-            continue
-        if cnt_m and cnt_m.get(k, 0) < 60:
+        if (not k[1] or k[0] == "gitlab-runners" or k[2] == "build" or k not in cur_m
+                or cur_m[k] < 10.0 or slope_mib_h != slope_mib_h or slope_mib_h < 2.0
+                or (cnt_m and cnt_m.get(k, 0) < 60)):
             continue
         cur_v = round(cur_m.get(k, 0.0), 1)
         lim_v = round(lim_m.get(k, 0.0), 1)
@@ -1556,7 +1568,7 @@ def _prom_workloads_memory_leaks(ctx, parsed):
             "suspectsCount": len(suspects),
             "criticalCount": sum(1 for x in suspects if x["severity"] == "critical"),
             "warningCount": sum(1 for x in suspects if x["severity"] == "warning"),
-            "maxSlopeMiBPerHour": suspects[0]["slopeMiBPerHour"] if suspects else 0.0,
+            "maxSlopeMiBPerHour": max((x["slopeMiBPerHour"] for x in suspects), default=0.0),
         },
         "suspects": suspects[:30],
     }
@@ -1682,7 +1694,8 @@ def _prom_storage_longhorn_volume_robustness_matrix(ctx, parsed):
     st_r = ctx.query_prom_instant("longhorn_volume_state == 1") or []
     st_m = {str((r.get("metric") or {}).get("volume") or ""): str((r.get("metric") or {}).get("state") or "unknown") for r in st_r}
     rows_lr = []
-    hlth_c = deg_c = flt_c = att_c = 0
+    rob_counts = {"healthy": 0, "degraded": 0, "faulted": 0}
+    att_c = 0
     for r in rob_r:
         m = r.get("metric") or {}
         vol = str(m.get("volume") or "")
@@ -1690,14 +1703,9 @@ def _prom_storage_longhorn_volume_robustness_matrix(ctx, parsed):
             continue
         rob = str(m.get("state") or "unknown").lower()
         vst = st_m.get(vol, "unknown").lower()
-        if rob == "healthy":
-            hlth_c += 1
-        elif rob == "degraded":
-            deg_c += 1
-        elif rob == "faulted":
-            flt_c += 1
-        if vst == "attached":
-            att_c += 1
+        if rob in rob_counts:
+            rob_counts[rob] += 1
+        att_c += int(vst == "attached")
         rows_lr.append({
             "namespace": str(m.get("pvc_namespace") or "—"),
             "pvc": str(m.get("pvc") or vol),
@@ -1707,12 +1715,13 @@ def _prom_storage_longhorn_volume_robustness_matrix(ctx, parsed):
         })
     rows_lr.sort(key=lambda x: (x["robustness"] == "healthy", x["namespace"], x["pvc"]))
     tot_v = len(rows_lr)
+    hlth_c = rob_counts["healthy"]
     return {
         "summary": {
             "volumesTotal": tot_v,
             "healthyVolumes": hlth_c,
-            "degradedVolumes": deg_c,
-            "faultedVolumes": flt_c,
+            "degradedVolumes": rob_counts["degraded"],
+            "faultedVolumes": rob_counts["faulted"],
             "attachedVolumes": att_c,
             "healthyPct": round((hlth_c / tot_v) * 100.0, 1) if tot_v else 100.0,
         },
@@ -2126,6 +2135,12 @@ def _prom_storage_iops(ctx, parsed):
     }
 
 
+def _ephemeral_status(metric_mode: str, mib: float) -> str:
+    if metric_mode == "cumulative-writes":
+        return "info"
+    return "critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok")
+
+
 def _prom_storage_ephemeral(ctx, parsed):
     metric_mode = "fs-usage"
     rows_e = ctx.query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_usage_bytes{pod!='',container!=''}))") or []
@@ -2142,8 +2157,7 @@ def _prom_storage_ephemeral(ctx, parsed):
             continue
         mib = round(prom_val(r) / (1024.0 * 1024.0), 1)
         tot_mib += mib
-        st_e = "info" if metric_mode == "cumulative-writes" else ("critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok"))
-        pods_e.append({"namespace": ns_e, "pod": pod_e, "usedMiB": mib, "status": st_e})
+        pods_e.append({"namespace": ns_e, "pod": pod_e, "usedMiB": mib, "status": _ephemeral_status(metric_mode, mib)})
     pods_e.sort(key=lambda x: -x["usedMiB"])
     return {
         "metricMode": metric_mode,
@@ -2152,7 +2166,7 @@ def _prom_storage_ephemeral(ctx, parsed):
             "totalTopEphemeralMiB": round(tot_mib, 1),
             "over1GiB": sum(1 for x in pods_e if x["usedMiB"] >= 1024.0),
             "over5GiB": sum(1 for x in pods_e if x["usedMiB"] >= 5120.0),
-            "topPodMiB": pods_e[0]["usedMiB"] if pods_e else 0.0,
+            "topPodMiB": max((x["usedMiB"] for x in pods_e), default=0.0),
         },
         "pods": pods_e[:20],
     }
@@ -2443,10 +2457,8 @@ def _get_or_init_traefik_svc(svc_map: dict, raw_svc: str) -> dict:
 
 def _accumulate_traefik_traffic(ctx, win):
     svc_map = {}
-    for row in (ctx.query_prom_instant("sum by (service) (rate(traefik_service_requests_total[5m]))") or []):
-        s = str((row.get("metric") or {}).get("service") or "")
-        if s:
-            _get_or_init_traefik_svc(svc_map, s)["rps5m"] = round(prom_val(row), 3)
+    for s, row in ((str((r.get("metric") or {}).get("service") or ""), r) for r in (ctx.query_prom_instant("sum by (service) (rate(traefik_service_requests_total[5m]))") or []) if (r.get("metric") or {}).get("service")):
+        _get_or_init_traefik_svc(svc_map, s)["rps5m"] = round(prom_val(row), 3)
     for row in (ctx.query_prom_instant(f"sum by (service, code) (increase(traefik_service_requests_total[{win}]))") or []):
         m = row.get("metric") or {}
         s, code_s = str(m.get("service") or ""), str(m.get("code") or "")
@@ -2458,10 +2470,8 @@ def _accumulate_traefik_traffic(ctx, win):
         bucket = _TRAEFIK_CODE_BUCKETS.get(code_s[:1])
         if bucket:
             rec[bucket] += cnt
-    for row in (ctx.query_prom_instant("histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000") or []):
-        s = str((row.get("metric") or {}).get("service") or "")
-        if s:
-            _get_or_init_traefik_svc(svc_map, s)["p95LatencyMs"] = round(prom_val(row), 1)
+    for s, row in ((str((r.get("metric") or {}).get("service") or ""), r) for r in (ctx.query_prom_instant("histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000") or []) if (r.get("metric") or {}).get("service")):
+        _get_or_init_traefik_svc(svc_map, s)["p95LatencyMs"] = round(prom_val(row), 1)
     return svc_map
 
 

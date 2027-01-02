@@ -20,25 +20,19 @@ class WorkloadAuditsMixin:
     def _check_container_hardening_gaps(c: dict[str, Any], pod_nonroot: Any, pod_seccomp: str) -> list[str]:
         cname = c.get("name", "")
         csc = c.get("securityContext") or {}
-        gaps: list[str] = []
-        if csc.get("privileged") is True:
-            gaps.append(f"{cname}:privileged")
-        if csc.get("runAsNonRoot", pod_nonroot) is not True:
-            gaps.append(f"{cname}:runAsNonRoot")
-        if csc.get("allowPrivilegeEscalation") is not False:
-            gaps.append(f"{cname}:allowPrivilegeEscalation")
-        if csc.get("readOnlyRootFilesystem") is not True:
-            gaps.append(f"{cname}:readOnlyRootFilesystem")
-        dropped = [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]
-        if "ALL" not in dropped:
-            gaps.append(f"{cname}:dropAllCapabilities")
+        dropped = {str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])}
         c_seccomp = (csc.get("seccompProfile") or {}).get("type", "") or pod_seccomp
-        if c_seccomp not in ("RuntimeDefault", "Localhost"):
-            gaps.append(f"{cname}:seccompProfile")
         limits = (c.get("resources") or {}).get("limits") or {}
-        if not limits.get("cpu") or not limits.get("memory"):
-            gaps.append(f"{cname}:resourceLimits")
-        return gaps
+        checks = (
+            (csc.get("privileged") is True, "privileged"),
+            (csc.get("runAsNonRoot", pod_nonroot) is not True, "runAsNonRoot"),
+            (csc.get("allowPrivilegeEscalation") is not False, "allowPrivilegeEscalation"),
+            (csc.get("readOnlyRootFilesystem") is not True, "readOnlyRootFilesystem"),
+            ("ALL" not in dropped, "dropAllCapabilities"),
+            (c_seccomp not in ("RuntimeDefault", "Localhost"), "seccompProfile"),
+            (not limits.get("cpu") or not limits.get("memory"), "resourceLimits"),
+        )
+        return [f"{cname}:{label}" for failed, label in checks if failed]
 
     @classmethod
     def _check_workload_hardening_spec(cls, kind: str, ns_name: str, item: dict[str, Any]) -> dict[str, Any]:
@@ -191,22 +185,17 @@ class WorkloadAuditsMixin:
         del_ts: str, reason: str, wait_reasons: list[str], phase: str, age_min: float
     ) -> tuple[str, str, str]:
         image_errs = ("ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError")
-        if del_ts:
-            return "Terminating", "warning", "Check stuck finalizers or CSI volume detach on node"
-        if reason == "Evicted":
-            return "Evicted", "warning", "Free node ephemeral storage / disk pressure and clean evicted pod"
         img_err = next((r for r in wait_reasons if r in image_errs), "")
-        if img_err:
-            return img_err, "critical", "Verify OCI registry pull secret, image tag/digest, and referenced ConfigMap/Secret"
-        if "CrashLoopBackOff" in wait_reasons:
-            return "CrashLoopBackOff", "critical", "Inspect --previous logs and OOMKill exit codes"
-        if phase == "Failed":
-            return "Failed", "warning", "Inspect failed Job/Pod logs before cleanup"
-        if phase == "Pending" and age_min >= 2.0:
-            return "Pending", "critical", "Check ResourceQuota, PVC binding, or node CPU/RAM headroom"
-        if phase == "Succeeded" and age_min >= 60.0:
-            return "StaleCompleted", "info", "Review CronJob successfulJobsHistoryLimit / ttlSecondsAfterFinished"
-        return "", "warning", ""
+        rules = (
+            (bool(del_ts), ("Terminating", "warning", "Check stuck finalizers or CSI volume detach on node")),
+            (reason == "Evicted", ("Evicted", "warning", "Free node ephemeral storage / disk pressure and clean evicted pod")),
+            (bool(img_err), (img_err, "critical", "Verify OCI registry pull secret, image tag/digest, and referenced ConfigMap/Secret")),
+            ("CrashLoopBackOff" in wait_reasons, ("CrashLoopBackOff", "critical", "Inspect --previous logs and OOMKill exit codes")),
+            (phase == "Failed", ("Failed", "warning", "Inspect failed Job/Pod logs before cleanup")),
+            (phase == "Pending" and age_min >= 2.0, ("Pending", "critical", "Check ResourceQuota, PVC binding, or node CPU/RAM headroom")),
+            (phase == "Succeeded" and age_min >= 60.0, ("StaleCompleted", "info", "Review CronJob successfulJobsHistoryLimit / ttlSecondsAfterFinished")),
+        )
+        return next((result for matched, result in rules if matched), ("", "warning", ""))
 
     @classmethod
     def _classify_stuck_pod(cls, pod: dict[str, Any], ns: str, now_dt: dt.datetime) -> dict[str, Any] | None:
@@ -386,16 +375,11 @@ class WorkloadAuditsMixin:
         total_c = digest_pinned = mutable_tag = sovereign_c = pull_always = pull_if_not_present = 0
         reg_counts: dict[str, int] = {}
         violations: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
-            if ns not in READABLE_NAMESPACES or (ns_filter and ns != ns_filter):
-                continue
-            pname = str(meta.get("name") or "")
+        for ns, p in ((n, pod) for n, pod in _iter_readable_items(raw) if not ns_filter or n == ns_filter):
+            pname = str((p.get("metadata") or {}).get("name") or "")
             spec = p.get("spec") or {}
-            for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
-                if not str(c.get("image") or ""):
-                    continue
+            containers = (spec.get("containers") or []) + (spec.get("initContainers") or [])
+            for c in (x for x in containers if str(x.get("image") or "")):
                 total_c += 1
                 pp, reg, is_sovereign, has_digest, violation = self._inspect_container_image_policy(ns, pname, c)
                 pull_always += int(pp == "Always")
@@ -439,10 +423,10 @@ class WorkloadAuditsMixin:
             ready = int(st.get("readyReplicas") or 0)
             updated = int(st.get("updatedReplicas") or ready)
             unavail = int(st.get("unavailableReplicas") or max(0, desired - ready))
-        stalled_reason = ""
-        for cond in (st.get("conditions") or []):
-            if cond.get("type") == "Progressing" and cond.get("status") == "False":
-                stalled_reason = str(cond.get("reason") or "ProgressDeadlineExceeded")
+        stalled_reason = next(
+            (str(c.get("reason") or "ProgressDeadlineExceeded") for c in (st.get("conditions") or []) if c.get("type") == "Progressing" and c.get("status") == "False"),
+            "",
+        )
         if desired == 0:
             state = "scaled-to-zero"
         elif stalled_reason or (unavail > 0 and ready == 0):
@@ -553,10 +537,8 @@ class WorkloadAuditsMixin:
             reg = str(im.get("registry") or "docker.io")
             is_sov = bool(im.get("sovereignRegistry")) or (reg.startswith("registry.") and reg != "registry.k8s.io")
             cnt = int(im.get("containerCount") or 1)
-            if is_sov:
-                sov_cnt += cnt
-            else:
-                ext_cnt += cnt
+            sov_cnt += cnt * int(is_sov)
+            ext_cnt += cnt * int(not is_sov)
             b = reg_map.setdefault(reg, {
                 "registry": reg,
                 "sovereign": is_sov,
@@ -566,12 +548,8 @@ class WorkloadAuditsMixin:
             })
             b["uniqueImages"] += 1
             b["containerCount"] += cnt
-            if im.get("digestPinned"):
-                b["digestPinnedImages"] += 1
-        rows = []
-        for b in reg_map.values():
-            b["digestPinnedPct"] = round(100.0 * b["digestPinnedImages"] / b["uniqueImages"], 1) if b["uniqueImages"] else 100.0
-            rows.append(b)
+            b["digestPinnedImages"] += int(bool(im.get("digestPinned")))
+        rows = [{**b, "digestPinnedPct": _pct(b["digestPinnedImages"], b["uniqueImages"])} for b in reg_map.values()]
         rows.sort(key=lambda x: (-x["containerCount"], x["registry"]))
         tot_c = sov_cnt + ext_cnt
         return _ok_resp({
@@ -580,7 +558,7 @@ class WorkloadAuditsMixin:
                 "totalContainers": tot_c,
                 "sovereignContainers": sov_cnt,
                 "externalContainers": ext_cnt,
-                "sovereignSharePct": round(100.0 * sov_cnt / tot_c, 1) if tot_c else 0.0,
+                "sovereignSharePct": _pct(sov_cnt, tot_c, 0.0),
             },
             "registries": rows,
         })
@@ -639,7 +617,7 @@ class WorkloadAuditsMixin:
             pname = str(meta.get("name") or "")
             cts = str(meta.get("creationTimestamp") or "")
             parsed_cts = _parse_iso_dt(cts)
-            age_d = round(max(0.0, (now_dt - parsed_cts).total_seconds() / 86400.0), 1) if parsed_cts is not None else 0.0
+            age_d = (parsed_cts is not None and round(max(0.0, (now_dt - parsed_cts).total_seconds() / 86400.0), 1)) or 0.0
             stale_30d += int(age_d >= 30.0)
             for c in ((pod.get("spec") or {}).get("containers") or []):
                 tot_c += 1
@@ -1075,16 +1053,16 @@ class WorkloadAuditsMixin:
                 res = c.get("resources") or {}
                 rq = res.get("requests") or {}
                 lm = res.get("limits") or {}
-                miss = []
-                if not rq.get("cpu"):
-                    no_cpu_req += 1
-                    miss.append("requests.cpu")
-                if not rq.get("memory"):
-                    no_mem_req += 1
-                    miss.append("requests.memory")
-                if not lm.get("memory"):
-                    no_mem_lim += 1
-                    miss.append("limits.memory")
+                miss = [
+                    lbl for missing, lbl in (
+                        (not rq.get("cpu"), "requests.cpu"),
+                        (not rq.get("memory"), "requests.memory"),
+                        (not lm.get("memory"), "limits.memory"),
+                    ) if missing
+                ]
+                no_cpu_req += int("requests.cpu" in miss)
+                no_mem_req += int("requests.memory" in miss)
+                no_mem_lim += int("limits.memory" in miss)
                 if not miss:
                     fully_bounded += 1
                 else:
@@ -1377,10 +1355,8 @@ class WorkloadAuditsMixin:
             return _err
         counts = {"running": 0, "waiting": 0, "terminated": 0, "not_ready": 0}
         non_run: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
+        for p in (x for x in (raw.get("items") or []) if str((x.get("status") or {}).get("phase") or "") != "Succeeded"):
             meta, st = p.get("metadata") or {}, p.get("status") or {}
-            if str(st.get("phase") or "") == "Succeeded":
-                continue
             ns, pname = str(meta.get("namespace") or ""), str(meta.get("name") or "")
             for cs in (st.get("containerStatuses") or []):
                 kind, item = self._classify_container_state(ns, pname, cs)
@@ -1574,19 +1550,17 @@ class WorkloadAuditsMixin:
             ru = st.get("rollingUpdate") or {}
             mu = ru.get("maxUnavailable", "25%")
             ms = ru.get("maxSurge", "25%")
-            if stype == "Recreate":
-                recreate += 1
-            else:
-                rolling += 1
-                if str(mu) in ("0", "0%"):
-                    zero_unavail += 1
+            is_rec = stype == "Recreate"
+            recreate += int(is_rec)
+            rolling += int(not is_rec)
+            zero_unavail += int(not is_rec and str(mu) in ("0", "0%"))
             rows.append({
                 "namespace": str(meta.get("namespace") or ""),
                 "deployment": str(meta.get("name") or ""),
                 "replicas": int(spec.get("replicas") if spec.get("replicas") is not None else 1),
                 "strategy": stype,
-                "maxUnavailable": str(mu) if stype != "Recreate" else "—",
-                "maxSurge": str(ms) if stype != "Recreate" else "—",
+                "maxUnavailable": (str(mu), "—")[is_rec],
+                "maxSurge": (str(ms), "—")[is_rec],
             })
         rows.sort(key=lambda x: (x["strategy"] != "Recreate", x["namespace"], x["deployment"]))
         return _ok_resp({
@@ -1753,10 +1727,7 @@ class WorkloadAuditsMixin:
             pod = str((p.get("metadata") or {}).get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 cn = str(c.get("name") or "")
-                for pk in ("livenessProbe", "readinessProbe", "startupProbe"):
-                    pr = c.get(pk)
-                    if not isinstance(pr, dict):
-                        continue
+                for pk, pr in ((k, c.get(k)) for k in ("livenessProbe", "readinessProbe", "startupProbe") if isinstance(c.get(k), dict)):
                     ptype = self._detect_probe_handler(pr)
                     if ptype in counts:
                         counts[ptype] += 1
@@ -1832,19 +1803,12 @@ class WorkloadAuditsMixin:
             des = 1 if spec.get("replicas") is None else int(spec.get("replicas"))
             rdy = int(st.get("readyReplicas") or 0)
             paused = bool(spec.get("paused"))
-            if paused:
-                paused_c += 1
-            if des == 0:
-                zero_r += 1
-                tier = "dormant-0"
-            elif des == 1:
-                one_r += 1
-                tier = "single-1"
-            else:
-                ha_r += 1
-                tier = "ha-2+"
-            if rdy < des:
-                unready_c += 1
+            paused_c += int(paused)
+            unready_c += int(rdy < des)
+            tier = {0: "dormant-0", 1: "single-1"}.get(des, "ha-2+")
+            zero_r += int(des == 0)
+            one_r += int(des == 1)
+            ha_r += int(des >= 2)
             rows.append({
                 "namespace": ns,
                 "deployment": str(meta.get("name") or ""),
