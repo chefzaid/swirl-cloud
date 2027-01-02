@@ -245,20 +245,18 @@ def _query_prom_range(prom_base: str, expr: str, minutes=60, step=300):
     url = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
     with urlopen(url, timeout=3) as resp:
         payload = _read_http_json(resp)
-        if payload.get("status") != "success":
-            return []
-        res = (payload.get("data") or {}).get("result") or []
-        if not res:
-            return []
-        out = []
-        for v in (res[0].get("values") or []):
-            try:
-                fv = float(v[1])
-            except (TypeError, ValueError, IndexError):
-                continue
-            if math.isfinite(fv):
-                out.append(round(fv, 2))
-        return out
+    res = (payload.get("data") or {}).get("result") or []
+    if payload.get("status") != "success" or not res:
+        return []
+    out = []
+    for v in (res[0].get("values") or []):
+        try:
+            fv = float(v[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if math.isfinite(fv):
+            out.append(round(fv, 2))
+    return out
 
 
 def _fetch_cluster_observability(prom_base: str):
@@ -410,21 +408,15 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         rkey = getattr(self, "_req_route", "")
         with ctx.api_stats_lock:
             ctx.api_stats["requests"] += 1
-            if 200 <= code < 300:
-                ctx.api_stats["ok2xx"] += 1
-            elif 400 <= code < 500:
-                ctx.api_stats["err4xx"] += 1
-            elif code >= 500:
-                ctx.api_stats["err5xx"] += 1
+            ctx.api_stats["ok2xx"] += int(200 <= code < 300)
+            ctx.api_stats["err4xx"] += int(400 <= code < 500)
+            ctx.api_stats["err5xx"] += int(code >= 500)
             ctx.api_stats["gzipSavedBytes"] += max(0, saved)
             if rkey and (rkey in ctx.api_stats["routes"] or len(ctx.api_stats["routes"]) < 200):
                 rec = ctx.api_stats["routes"].setdefault(rkey, {"count": 0, "errors": 0, "samples": []})
                 rec["count"] += 1
-                if code >= 400:
-                    rec["errors"] += 1
-                rec["samples"].append(lat_ms)
-                if len(rec["samples"]) > 50:
-                    del rec["samples"][:-50]
+                rec["errors"] += int(code >= 400)
+                rec["samples"] = (rec["samples"] + [lat_ms])[-50:]
 
     def _send(self, code, payload, *, extra_headers=None):
         raw_body = json.dumps(payload, sort_keys=True).encode("utf-8")
@@ -567,10 +559,8 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
 
     def _send_console_asset(self, filename):
         console_root = self._console_root
-        if console_root is None or filename not in _CONSOLE_FILES:
-            return self._send(404, {"error": "Not found"})
-        target = (console_root / filename).resolve()
-        if target.parent != console_root or not target.is_file():
+        target = (console_root / filename).resolve() if (console_root is not None and filename in _CONSOLE_FILES) else None
+        if target is None or target.parent != console_root or not target.is_file():
             return self._send(404, {"error": "Not found"})
         raw_bytes, gz_bytes, etag = self._load_cached_console_asset(filename, target)
         ctx = self._route_ctx
@@ -579,7 +569,7 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             return self._send_304_not_modified(ctx, etag)
         ae = (self.headers.get("Accept-Encoding") or "").lower()
         use_gzip = "gzip" in ae and len(gz_bytes) < len(raw_bytes)
-        body = gz_bytes if use_gzip else raw_bytes
+        body = (raw_bytes, gz_bytes)[use_gzip]
         if use_gzip:
             with ctx.api_stats_lock:
                 ctx.api_stats["gzipSavedBytes"] += max(0, len(raw_bytes) - len(gz_bytes))
@@ -633,38 +623,23 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
 
     def _validate_vm_console_ws_upgrade(self, parsed, protocol, k8s_client):
         qs_map = parse_qs(parsed.query)
-        if "ticket" in qs_map or "token" in qs_map:
-            self._send(
-                400,
-                {"error": "Console tickets must never be passed in URL query parameters; use X-Swirl-Console-Ticket or Sec-WebSocket-Protocol"},
-            )
-            return None
-        if protocol not in cloud_console_session.ALLOWED_PROTOCOLS:
-            self._send(400, {"error": f"Unsupported console protocol {protocol!r}; expected serial or vnc"})
-            return None
         upgrade_hdr = (self.headers.get("Upgrade") or "").lower()
         ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
-        if "websocket" not in upgrade_hdr or not ws_key:
-            self._send(426, {"error": "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"})
-            return None
         origin_hdr = (self.headers.get("Origin") or "").strip()
-        if origin_hdr and not _ws_origin_allowed(
-            origin_hdr,
-            self.headers.get("Host") or "",
-            (self.headers.get("X-Forwarded-Host") or "") if self._trust_forward_auth else "",
-        ):
-            self._send(403, {"error": "Cross-origin WebSocket upgrade refused"})
-            return None
+        fwd_host = (self.headers.get("X-Forwarded-Host") or "") if self._trust_forward_auth else ""
         ticket, echo_proto = cloud_console_session.extract_console_ticket(self.headers)
-        if not ticket:
-            self._send(401, {"error": "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"})
-            return None
-        if k8s_client._ws_subresource_opener is None and not (k8s_client.api_base and k8s_client._token):
-            self._send(
-                503,
-                {"error": "Live KubeVirt console WebSocket proxy requires an in-cluster Kubernetes API connection and KubeVirt operator (--driver kubectl)"},
-            )
-            return None
+        checks = (
+            ("ticket" in qs_map or "token" in qs_map, 400, "Console tickets must never be passed in URL query parameters; use X-Swirl-Console-Ticket or Sec-WebSocket-Protocol"),
+            (protocol not in cloud_console_session.ALLOWED_PROTOCOLS, 400, f"Unsupported console protocol {protocol!r}; expected serial or vnc"),
+            ("websocket" not in upgrade_hdr or not ws_key, 426, "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"),
+            (bool(origin_hdr) and not _ws_origin_allowed(origin_hdr, self.headers.get("Host") or "", fwd_host), 403, "Cross-origin WebSocket upgrade refused"),
+            (not ticket, 401, "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"),
+            (k8s_client._ws_subresource_opener is None and not (k8s_client.api_base and k8s_client._token), 503, "Live KubeVirt console WebSocket proxy requires an in-cluster Kubernetes API connection and KubeVirt operator (--driver kubectl)"),
+        )
+        for failed, code, msg in checks:
+            if failed:
+                self._send(code, {"error": msg})
+                return None
         return ws_key, ticket, echo_proto
 
     @staticmethod
@@ -866,11 +841,9 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
     def _handle_core_authenticated_route(self, method, parsed, principal) -> bool:
         ctx = self._route_ctx
         plane = ctx.plane
-        actor = principal["actor"]
-        role = principal["role"]
-        path = parsed.path
+        actor, role, path = principal["actor"], principal["role"], parsed.path
         live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-        drv_name = "kubectl" if live_driver else "memory"
+        drv_name = ("memory", "kubectl")[live_driver]
         if method == "POST" and self._handle_module_plan_route(ctx, path):
             return True
         if path == "/v1/me" and method == "GET":

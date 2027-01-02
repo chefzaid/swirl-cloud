@@ -811,12 +811,7 @@ def _build_resource_spec(args, kind):
         spec.setdefault("cidr", args.cidr)
     elif kind == "vm":
         spec.setdefault("image", args.image)
-        if args.network_id:
-            spec["networkId"] = args.network_id
-        if args.volume_ids:
-            spec["volumeIds"] = args.volume_ids
-        if args.ssh_public_key:
-            spec["sshPublicKey"] = args.ssh_public_key
+        spec.update({k: v for k, v in (("networkId", args.network_id), ("volumeIds", args.volume_ids), ("sshPublicKey", args.ssh_public_key)) if v})
     elif kind == "firewall":
         spec["targetResourceId"] = args.target_id
         spec["ingress"] = [{"protocol": args.protocol, "port": args.port, "cidr": args.cidr}]
@@ -841,6 +836,16 @@ def _parse_rate_card_prices(price_items):
     return prices
 
 
+def _parse_rate_card_metering(entries):
+    metering = {}
+    for item in entries:
+        if "=" not in item:
+            raise ValueError(f"--metering entry {item!r} must be KEY=VALUE")
+        k, v = item.split("=", 1)
+        metering[k.strip()] = _parse_opt_rate_float(v)
+    return metering
+
+
 def _build_rate_card_payload(args):
     if args.from_json:
         raw = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
@@ -851,13 +856,7 @@ def _build_rate_card_payload(args):
     if args.currency:
         body["currency"] = args.currency
     if args.metering:
-        metering = {}
-        for item in args.metering:
-            if "=" not in item:
-                raise ValueError(f"--metering entry {item!r} must be KEY=VALUE")
-            k, v = item.split("=", 1)
-            metering[k.strip()] = _parse_opt_rate_float(v)
-        body["metering"] = metering
+        body["metering"] = _parse_rate_card_metering(args.metering)
     if args.price:
         body["prices"] = _parse_rate_card_prices(args.price)
     return body
@@ -1024,16 +1023,19 @@ def _build_live_json_request(act, args):
     return builder() if builder is not None else None
 
 
+def _emit_or_write_text(output_path, text, receipt):
+    if output_path:
+        _safe_write_output(output_path, text)
+        return _print_json(receipt)
+    sys.stdout.write(text)
+    return 0
+
+
 def _run_remote_live_exports(act, args, base):
     if act == "audit-pack":
         res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
         out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
-        if args.output:
-            _safe_write_output(args.output, out_txt)
-            print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
-        else:
-            sys.stdout.write(out_txt)
-        return 0
+        return _emit_or_write_text(args.output, out_txt, {"written": args.output, "integritySha256": res_ap.get("integritySha256")})
     if act == "postmortem":
         res_pm = _remote_request(base, "GET", f"/v1/live/incidents/postmortem?hours={args.hours}")
         if args.markdown:
@@ -1043,11 +1045,7 @@ def _run_remote_live_exports(act, args, base):
     if act == "diagnostics":
         res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
         payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
-        if args.output:
-            _safe_write_output(args.output, payload)
-            return _print_json({"written": args.output, "sha256": res.get("sha256", "")})
-        print(payload, end="")
-        return 0
+        return _emit_or_write_text(args.output, payload, {"written": args.output, "sha256": res.get("sha256", "")})
     return None
 
 
@@ -1186,21 +1184,22 @@ def _run_remote_resource_io(args, base, proj_prefix, act):
     conn_rc = _run_remote_ssh_or_psql(args, base, proj_prefix, act)
     if conn_rc is not None:
         return conn_rc
-    if act == "kubeconfig":
-        return _run_remote_kubeconfig(args, base, proj_prefix)
     if act == "addons":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/addons")
         if getattr(args, "as_json", False):
             return _print_json(res)
         sys.stdout.write(res.get("yaml") or "")
         return 0
-    if act == "node-pools":
-        return _run_remote_node_pools(args, base, proj_prefix)
-    if act == "presign":
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
+    dispatch = {
+        "kubeconfig": lambda: _run_remote_kubeconfig(args, base, proj_prefix),
+        "node-pools": lambda: _run_remote_node_pools(args, base, proj_prefix),
+        "console": lambda: _run_remote_console(args, base, proj_prefix),
+        "presign": lambda: _print_json(_remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
             "bucket_name": args.bucket_name, "object_key": args.object_key, "method": args.method, "expires_seconds": args.expires,
-        }))
-    return _run_remote_console(args, base, proj_prefix) if act == "console" else None
+        })),
+    }
+    fn = dispatch.get(act)
+    return fn() if fn is not None else None
 
 
 def _db_lifecycle_action_request(args, kind, act):
@@ -1231,19 +1230,17 @@ def _run_remote_resource_lifecycle(args, base, proj_prefix, kind, act):
 
 
 def _run_remote_resource_basic(args, base, proj_prefix, kind, act):
-    if act == "list":
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})["items"])
-    if act == "delete":
-        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}"))
-    if act in ("stop", "start"):
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}"))
-    if act == "resize":
-        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}))
-    if act == "metrics":
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics"))
-    if act == "imds":
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/imds", query={"path": args.path} if args.path else None))
-    return None
+    dispatch = {
+        "list": lambda: _remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})["items"],
+        "delete": lambda: _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}"),
+        "stop": lambda: _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/stop"),
+        "start": lambda: _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/start"),
+        "resize": lambda: _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}),
+        "metrics": lambda: _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics"),
+        "imds": lambda: _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/imds", query={"path": args.path} if args.path else None),
+    }
+    fn = dispatch.get(act)
+    return _print_json(fn()) if fn is not None else None
 
 
 def _run_remote_resource(args, base, proj_prefix, kind):
@@ -1381,23 +1378,20 @@ def _run_remote_governance(args, base, proj_prefix):
 
 def _run_remote_rag_or_pkg(cmd, args, base, proj_prefix):
     if cmd == "rag":
-        if args.action == "list":
-            res = _remote_request(base, "GET", f"{proj_prefix}/rag/documents")
-        elif args.action == "ingest":
-            res = _remote_request(base, "POST", f"{proj_prefix}/rag/ingest", payload={"title": args.title, "content": args.content})
-        elif args.action == "query":
-            res = _remote_request(base, "POST", f"{proj_prefix}/rag/query", payload={"question": args.question, "top_k": args.top_k, "model": args.model})
-        else:
-            res = _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{_q(args.document_id)}")
-        return _print_json(res)
+        rag_map = {
+            "list": lambda: _remote_request(base, "GET", f"{proj_prefix}/rag/documents"),
+            "ingest": lambda: _remote_request(base, "POST", f"{proj_prefix}/rag/ingest", payload={"title": args.title, "content": args.content}),
+            "query": lambda: _remote_request(base, "POST", f"{proj_prefix}/rag/query", payload={"question": args.question, "top_k": args.top_k, "model": args.model}),
+        }
+        fn = rag_map.get(args.action, lambda: _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{_q(args.document_id)}"))
+        return _print_json(fn())
     if cmd == "pkg":
-        if args.action == "list":
-            return _print_json(_remote_request(base, "GET", "/v1/catalog/packages"))
-        if args.action == "install":
-            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/packages", payload={
-                "slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json),
-            }))
-        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{_q(args.release)}"))
+        pkg_map = {
+            "list": lambda: _remote_request(base, "GET", "/v1/catalog/packages"),
+            "install": lambda: _remote_request(base, "POST", f"{proj_prefix}/packages", payload={"slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json)}),
+        }
+        fn = pkg_map.get(args.action, lambda: _remote_request(base, "DELETE", f"{proj_prefix}/packages/{_q(args.release)}"))
+        return _print_json(fn())
     return None
 
 
@@ -1459,19 +1453,15 @@ def _run_remote_project_ops(cmd, args, base, proj_prefix):
         res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"limit": 500})
         print(cloud_tofu.render_opentofu(args.org, args.project, res["items"], endpoint=args.endpoint))
         return 0
-    if cmd == "invoice":
-        return _run_remote_invoice(args, base, proj_prefix)
-    if cmd == "events":
-        query = {"role": args.role_filter} if args.role_filter else None
-        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/events", query=query)["items"])
-    simple = {
-        "reconcile": ("POST", f"{proj_prefix}/reconcile"),
-        "meter": ("GET", f"{proj_prefix}/metering"),
-        "drift": ("POST", f"{proj_prefix}/drift") if getattr(args, "refresh", False) else ("GET", "/v1/drift/status"),
+    dispatch = {
+        "invoice": lambda: _run_remote_invoice(args, base, proj_prefix),
+        "events": lambda: _print_json(_remote_request(base, "GET", f"{proj_prefix}/events", query={"role": args.role_filter} if args.role_filter else None)["items"]),
+        "reconcile": lambda: _print_json(_remote_request(base, "POST", f"{proj_prefix}/reconcile")),
+        "meter": lambda: _print_json(_remote_request(base, "GET", f"{proj_prefix}/metering")),
+        "drift": lambda: _print_json(_remote_request(base, *(("POST", f"{proj_prefix}/drift") if getattr(args, "refresh", False) else ("GET", "/v1/drift/status")))),
     }
-    if cmd in simple:
-        return _print_json(_remote_request(base, *simple[cmd]))
-    return None
+    fn = dispatch.get(cmd)
+    return fn() if fn is not None else None
 
 
 def _run_remote_baremetal_server_action(args, base):
@@ -1624,46 +1614,39 @@ def _run_local_host(plane, args):
 
 def _run_local_org_or_host(plane, args):
     if args.command == "org":
-        if args.action == "quotas":
-            return _print_json(plane.get_org_quota_rollup(args.org))
-        if args.action == "policy-show":
-            return _print_json(plane.get_org_order_policy(args.org))
-        if args.action == "policy-set":
-            return _print_json(plane.set_org_order_policy(
+        org_ops = {
+            "quotas": lambda: plane.get_org_quota_rollup(args.org),
+            "policy-show": lambda: plane.get_org_order_policy(args.org),
+            "policy-set": lambda: plane.set_org_order_policy(
                 args.org, monthly_ceiling_eur=args.monthly_ceiling_eur,
                 dual_approval_threshold_eur=args.dual_approval_threshold_eur, actor=args.actor, role=args.role,
-            ))
-        if args.action == "suspend":
-            return _print_json(plane.suspend_organization(args.org, reason=args.reason, actor=args.actor, role=args.role))
-        if args.action == "unsuspend":
-            return _print_json(plane.unsuspend_organization(args.org, actor=args.actor, role=args.role))
+            ),
+            "suspend": lambda: plane.suspend_organization(args.org, reason=args.reason, actor=args.actor, role=args.role),
+            "unsuspend": lambda: plane.unsuspend_organization(args.org, actor=args.actor, role=args.role),
+        }
+        fn = org_ops.get(args.action)
+        return _print_json(fn()) if fn is not None else None
     if args.command == "host":
         return _run_local_host(plane, args)
     return None
 
 
 def _run_local_peering_or_snapshot(plane, args):
-    cmd = args.command
-    if cmd == "peering":
-        if args.action == "request":
-            return _print_json({"peering": plane.request_peering(
-                args.source_network_id, args.target_network_id,
-                endpoint_resource_id=args.endpoint_resource_id, endpoint_port=args.endpoint_port,
-                actor=args.actor, role=args.role,
-            )})
-        if args.action == "approve":
-            return _print_json(plane.approve_peering(
-                args.peering_id, actor=args.actor, role=args.role, approver_org_id=args.org, approver_project_id=args.project,
-            ))
-    if cmd == "snapshot":
-        if args.action == "list":
-            return _print_json(plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role))
-        if args.action == "create":
-            return _print_json(plane.create_snapshot(args.resource_id, name=args.name, retention_days=args.retention_days, actor=args.actor, role=args.role))
-        if args.action == "restore":
-            res, job = plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)
-            return _print_json({"resource": res, "operation": job})
-    return None
+    ops = {
+        ("peering", "request"): lambda: {"peering": plane.request_peering(
+            args.source_network_id, args.target_network_id,
+            endpoint_resource_id=args.endpoint_resource_id, endpoint_port=args.endpoint_port,
+            actor=args.actor, role=args.role,
+        )},
+        ("peering", "approve"): lambda: plane.approve_peering(
+            args.peering_id, actor=args.actor, role=args.role, approver_org_id=args.org, approver_project_id=args.project,
+        ),
+        ("snapshot", "list"): lambda: plane.list_snapshots(args.org, args.project, actor=args.actor, role=args.role),
+        ("snapshot", "create"): lambda: plane.create_snapshot(args.resource_id, name=args.name, retention_days=args.retention_days, actor=args.actor, role=args.role),
+        ("snapshot", "restore"): lambda: (lambda rj: {"resource": rj[0], "operation": rj[1]})(plane.restore_snapshot(args.snapshot_id, new_name=args.name, actor=args.actor, role=args.role)),
+    }
+    fn = ops.get((args.command, getattr(args, "action", None)))
+    return _print_json(fn()) if fn is not None else None
 
 
 def _run_local_approval(plane, args):
@@ -1741,26 +1724,22 @@ def _run_local_project_ops(plane, args):
     if cmd == "render":
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in plane.render_resource_manifests(args.resource_id)))
         return 0
-    if cmd == "reconcile":
-        done = plane.reconcile_all(worker_id=args.worker_id)
-        return _print_json({"reconciled": [{"job_id": j, "resource_id": r, "state": s} for j, r, s in done]})
-    if cmd == "meter":
-        return _print_json(plane.metering_report(args.org, args.project, actor=args.actor, role=args.role))
-    if cmd == "invoice":
-        now_utc = cp.utcnow()
-        return _print_json(cloud_billing.generate_monthly_invoice(
-            plane, args.org, args.year or now_utc.year, args.month or now_utc.month,
-            customer_country=args.country, eu_vat_valid=args.eu_vat_valid,
-        ))
-    if cmd == "events":
-        return _print_json(plane.list_audit_events(args.org, args.project, actor=args.actor, role=args.role, role_filter=args.role_filter))
-    if cmd == "drift":
-        return _print_json(plane.reconcile_drift(actor=args.actor, role=args.role))
     if cmd == "export-tofu":
         resources = plane.list_resources(args.org, args.project, actor=args.actor, role=args.role)
         print(cloud_tofu.render_opentofu(args.org, args.project, resources, endpoint=args.endpoint))
         return 0
-    return None
+    json_ops = {
+        "reconcile": lambda: {"reconciled": [{"job_id": j, "resource_id": r, "state": s} for j, r, s in plane.reconcile_all(worker_id=args.worker_id)]},
+        "meter": lambda: plane.metering_report(args.org, args.project, actor=args.actor, role=args.role),
+        "invoice": lambda: (lambda now_utc: cloud_billing.generate_monthly_invoice(
+            plane, args.org, args.year or now_utc.year, args.month or now_utc.month,
+            customer_country=args.country, eu_vat_valid=args.eu_vat_valid,
+        ))(cp.utcnow()),
+        "events": lambda: plane.list_audit_events(args.org, args.project, actor=args.actor, role=args.role, role_filter=args.role_filter),
+        "drift": lambda: plane.reconcile_drift(actor=args.actor, role=args.role),
+    }
+    fn = json_ops.get(cmd)
+    return _print_json(fn()) if fn is not None else None
 
 
 def _run_local_baremetal_read(plane, args):
@@ -1880,12 +1859,6 @@ def _run_offline_baremetal_command(args):
 
 
 def _run_offline_catalog_command(args):
-    if args.command == "baremetal":
-        return _run_offline_baremetal_command(args)
-    if args.command == "sizes":
-        return _print_json(cloud_sizes.list_sizes(args.category))
-    if args.command == "price-promise":
-        return _print_json(cloud_billing.load_and_validate_price_history())
     if args.command == "image-manifests":
         res = cloud_images.render_golden_image_manifests(
             arch=args.arch, namespace=args.namespace, storage_class=args.storage_class, registry_prefix=args.registry_prefix,
@@ -1894,32 +1867,42 @@ def _run_offline_catalog_command(args):
             print(res["yaml"])
             return 0
         return _print_json(res)
-    if args.command == "driver-capabilities":
-        drv = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
-        return _print_json({"driver": args.driver, "available": True, "kinds": drv.capabilities()})
-    return None
+    dispatch = {
+        "baremetal": lambda: _run_offline_baremetal_command(args),
+        "sizes": lambda: _print_json(cloud_sizes.list_sizes(args.category)),
+        "price-promise": lambda: _print_json(cloud_billing.load_and_validate_price_history()),
+        "driver-capabilities": lambda: _print_json({
+            "driver": args.driver, "available": True,
+            "kinds": (cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()).capabilities(),
+        }),
+    }
+    fn = dispatch.get(args.command)
+    return fn() if fn is not None else None
+
+
+def _run_login_command(args):
+    cfg = {"api_url": _validate_base_url(args.endpoint), "token": args.token.strip(), "org": args.org, "project": args.project}
+    out = _safe_write_output(SWIRL_CONFIG_PATH, json.dumps(cfg, indent=2) + "\n")
+    print(json.dumps({"saved": str(out), "api_url": cfg["api_url"], "org": cfg["org"], "project": cfg["project"]}, indent=2))
+    return 0
+
+
+def _run_remote_checked(args):
+    try:
+        return _run_remote(args)
+    except (RemoteApiError, cp.ControlPlaneError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
 
 def main(argv=None):
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
+    args = build_parser().parse_args(argv)
     if args.command == "login":
-        cfg = {"api_url": _validate_base_url(args.endpoint), "token": args.token.strip(), "org": args.org, "project": args.project}
-        out = _safe_write_output(SWIRL_CONFIG_PATH, json.dumps(cfg, indent=2) + "\n")
-        print(json.dumps({"saved": str(out), "api_url": cfg["api_url"], "org": cfg["org"], "project": cfg["project"]}, indent=2))
-        return 0
-
+        return _run_login_command(args)
     if not args.db and not args.api_url:
         args.api_url = _load_saved_config().get("api_url") or args.api_url
-
     if args.api_url:
-        try:
-            return _run_remote(args)
-        except (RemoteApiError, cp.ControlPlaneError, ValueError) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
-
+        return _run_remote_checked(args)
     if args.command in ("ai-chat", "sync", "rag", "pkg", "live"):
         print(f"ERROR: '{args.command}' commands require --api-url URL (or SWIRL_CLOUD_API_URL) targeting a live Swirl Cloud API", file=sys.stderr)
         return 1
