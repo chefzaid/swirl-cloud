@@ -22,9 +22,7 @@ function _renderTopologyDepGraph(slot, liveGraph) {
   const gNsSet = Array.from(new Set((liveGraph.nodes || []).map((n) => n.namespace).filter(Boolean))).sort();
   const [gNsSel, gSlot] = [selStyled("max-width:165px", optEl("", `All namespaces (${allEdges.length} links)`), ...gNsSet.map((n) => optEl(n, n))), divBox()];
   function paintGraph() {
-    const nf = gNsSel.value;
-    const vis = allEdges.filter((e) => !nf || (nodeMap[e.from] && nodeMap[e.from].namespace === nf));
-    gSlot.textContent = "";
+    const nf = gNsSel.value; const vis = allEdges.filter((e) => !nf || (nodeMap[e.from] && nodeMap[e.from].namespace === nf)); gSlot.textContent = "";
     gSlot.appendChild(vis.length ? buildTable(["Namespace", "Source", "Relation", "Target", "Status"], vis.slice(0, 50).map((e) => {
       const [srcN, dstN] = [nodeMap[e.from] || { namespace: "", kind: "", label: e.from, status: "" }, nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" }];
       return [cellPillMono(srcN.namespace || "—"), cellMono(`${srcN.kind}: ${srcN.label}`), cellPill(e.relation), cellMono(`${dstN.kind}: ${dstN.label}`, true), cellPill(dstN.status || "active", dstN.status === "ready" || dstN.status === "linked" ? "ok" : "warn")];
@@ -70,8 +68,7 @@ function _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes
     lSvg.appendChild(svgEl("rect", { x: 14, y, width: lSvgW - 28, height: h, rx: 10, fill: "none", stroke: pal.strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
     lSvg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: label }));
   };
-  drawLane(14, 110, "TIER 1 — PUBLIC EDGE, TRAEFIK INGRESS & KEYCLOAK SSO");
-  drawLane(144, 134, "TIER 2 — ZERO-TRUST SEGMENTED KUBERNETES NAMESPACES");
+  drawLane(14, 110, "TIER 1 — PUBLIC EDGE, TRAEFIK INGRESS & KEYCLOAK SSO"); drawLane(144, 134, "TIER 2 — ZERO-TRUST SEGMENTED KUBERNETES NAMESPACES");
   drawLane(298, 132, "TIER 3 — SOVEREIGN PLATFORM DATASTORES & LONGHORN STORAGE");
   const edgePos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, edgeItems.map((e) => Object.assign({ accent: pal.orange }, e)), 38, pal.fillCard, pal.orange, () => { state.liveTab = "routing"; navigate("live-cluster"); });
   const nsPos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, nsNodes.map((ns) => {
@@ -79,8 +76,7 @@ function _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes
     return { name: ns.namespace, sub: `${ns.activePods} pods · ${ns.requestedCpuCores}c · ${ns.requestedMemoryGiB} GiB`, meta: `${svcByNs[ns.namespace] || 0} svcs · ${np.policyCount || 0} NetPol${np.defaultDenyIngress ? " · Deny" : ""}`, ok: true, accent: pal.plum };
   }), 172, pal.fillVpc, pal.plum, () => { state.liveTab = "workloads"; navigate("live-cluster"); });
   const dsPos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, dsNodes.map((d) => ({ name: d.name, sub: d.detail, meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED", ok: d.up, accent: d.up ? pal.okColor : pal.errColor })), 326, pal.fillCard, pal.strokeMuted, () => { state.liveTab = "datastores"; navigate("live-cluster"); });
-  _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal);
-  return lSvg;
+  _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal); return lSvg;
 }
 
 function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, liveSvc, pal) {
@@ -122,8 +118,7 @@ function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor
   const [gap, total] = [22, items.length * colW + Math.max(0, items.length - 1) * 22];
   const startX = Math.max(32, Math.floor((svgW - total) / 2));
   items.forEach((r, idx) => {
-    const x = startX + idx * (colW + gap);
-    posMap[r.id] = { x: x + colW / 2, topY: y, botY: y + 72, res: r };
+    const x = startX + idx * (colW + gap); posMap[r.id] = { x: x + colW / 2, topY: y, botY: y + 72, res: r };
     const g = svgEl("g", { class: "topo-node", onclick: () => openResourceDrawer(r) });
     g.appendChild(svgEl("rect", { x, y, width: colW, height: 72, rx: 9, fill, stroke: borderColor, "stroke-width": 1.4 }));
     const statusCol = r.actual_state === "running" ? pal.okColor : (r.actual_state === "stopped" ? pal.inkSub : pal.orange);
@@ -131,8 +126,7 @@ function _placeTopologyProjectRow(svg, items, y, { colW, svgW, fill, borderColor
     g.appendChild(svgEl("text", { x: x + 28, y: y + 24, fill: pal.inkMain, "font-size": 13, "font-weight": 700, text: String(r.name || "").slice(0, 20) }));
     const sub = r.kind === "network" ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region || ""}` : `${String(r.kind || "").toUpperCase()} · ${r.size || "standard"}`;
     g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: pal.inkSub, "font-size": 11, text: sub.slice(0, 28) }));
-    const rate = r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state;
-    g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? pal.plum : pal.okColor, "font-size": 11, "font-weight": 600, text: rate }));
+    g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? pal.plum : pal.okColor, "font-size": 11, "font-weight": 600, text: r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state }));
     svg.appendChild(g);
   });
 }
@@ -148,8 +142,7 @@ function _buildTopologyProjectSvg(vpcs, edgeNodes, workloads, peerings, pal) {
   const [svg, vpcY, posMap] = [svgEl("svg", { class: "topo-svg", viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": "Project VPC and workload topology map" }), edgeNodes.length ? 136 : 24, {}];
   const wlY = vpcY + 126;
   if (edgeNodes.length) _drawTopologyProjectBand(svg, svgW, 16, 102, "EDGE, GATEWAY & SECURITY GROUPS", pal);
-  _drawTopologyProjectBand(svg, svgW, vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)", pal);
-  _drawTopologyProjectBand(svg, svgW, wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE", pal);
+  _drawTopologyProjectBand(svg, svgW, vpcY, 106, "PRIVATE KUBE-OVN VPCS (ISOLATED RFC1918 SUBNETS)", pal); _drawTopologyProjectBand(svg, svgW, wlY, 120, "WORKLOADS, DATA SERVICES & STORAGE", pal);
   if (edgeNodes.length) _placeTopologyProjectRow(svg, edgeNodes, 40, { colW, svgW, fill: pal.fillCard, borderColor: pal.orange, pal, posMap });
   if (vpcs.length) _placeTopologyProjectRow(svg, vpcs, vpcY + 26, { colW, svgW, fill: pal.fillVpc, borderColor: pal.plum, pal, posMap });
   else {
@@ -213,19 +206,15 @@ function _renderLiveFirewallSummaryCard(liveFwSlot) {
 function _renderFirewallRuleList(targetEl, arr) {
   targetEl.textContent = "";
   arr.forEach((rule, idx) => {
-    const protoSel = selBox(...["TCP", "UDP", "SCTP"].map((p) => el("option", { value: p, text: p, selected: rule.protocol === p ? "selected" : null })),
-    );
-    protoSel.addEventListener("change", () => { rule.protocol = protoSel.value; });
+    const protoSel = selBox(...["TCP", "UDP", "SCTP"].map((p) => el("option", { value: p, text: p, selected: rule.protocol === p ? "selected" : null })));
     const pStart = numInput(String(rule.port), { min: "1", max: "65535", placeholder: "Port" });
-    pStart.addEventListener("input", () => { rule.port = Number(pStart.value) || 1; });
     const pEnd = numInput(String(rule.end_port || rule.port), { min: "1", max: "65535", placeholder: "End port" });
-    pEnd.addEventListener("input", () => { rule.end_port = Number(pEnd.value) || rule.port; });
     const cidrIn = textInput("CIDR (e.g. 10.0.0.0/8)", rule.cidr);
+    protoSel.addEventListener("change", () => { rule.protocol = protoSel.value; });
+    pStart.addEventListener("input", () => { rule.port = Number(pStart.value) || 1; });
+    pEnd.addEventListener("input", () => { rule.end_port = Number(pEnd.value) || rule.port; });
     cidrIn.addEventListener("input", () => { rule.cidr = cidrIn.value.trim(); });
-    targetEl.appendChild(el("div", { class: "rule-row" },
-      protoSel, pStart, pEnd, cidrIn,
-      btn("Remove", () => { arr.splice(idx, 1); _renderFirewallRuleList(targetEl, arr); }, "btn btn-sm btn-danger"),
-    ));
+    targetEl.appendChild(el("div", { class: "rule-row" }, protoSel, pStart, pEnd, cidrIn, btn("Remove", () => { arr.splice(idx, 1); _renderFirewallRuleList(targetEl, arr); }, "btn btn-sm btn-danger")));
   });
 }
 
@@ -288,8 +277,7 @@ function renderFirewalls(container) {
     el("div", { class: "form-row", style: "margin-top:12px" }, checkRow(fields.allowWorldCb, "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)"), checkRow(fields.allowSmtpCb, "Override outbound SMTP port 25 abuse block")),
     fieldStyled("margin-bottom:12px", "Security Justification (audited)", fields.justIn),
     pageActions(btn("Validate & Compile NetworkPolicy", () => runCompile(false), "btn btn-primary"), el("button", { class: "btn", type: "button", text: canLive ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)", disabled: !canLive || (state.me && state.me.role === "viewer"), onclick: () => runCompile(true) })),
-  ));
-  container.appendChild(outSlot);
+  )); container.appendChild(outSlot);
 }
 
 /* ---------- WireGuard Site-to-Site VPN Wizard ---------- */
@@ -391,12 +379,10 @@ function _buildS3WormCard() {
     btnSm("Compile WORM Object-Lock & Append-Only Writer Policy", async () => {
       wOut.textContent = "";
       try {
-        const r = await apiRequest("POST", `${scopeBase()}/buckets/worm`, { bucket_name: wBktIn.value.trim(), retention_days: Number(wDaysIn.value), legal_archive: wLegalCb.checked });
-        const txt = JSON.stringify(r, null, 2);
+        const txt = JSON.stringify(await apiRequest("POST", `${scopeBase()}/buckets/worm`, { bucket_name: wBktIn.value.trim(), retention_days: Number(wDaysIn.value), legal_archive: wLegalCb.checked }), null, 2);
         wOut.appendChild(divStyled("margin-top:10px", btnSm("Copy WORM Policy JSON", () => copyText(txt, "WORM policy JSON")), codeBox(txt, "margin-top:6px")));
       } catch (e) { wOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"),
-    wOut,
+    }, "btn btn-sm btn-primary"), wOut,
   );
 }
 
@@ -413,8 +399,7 @@ function _renderS3PolicyAndWormCards(buckets) {
         const txt = JSON.stringify({ policy: res.policy, lifecycle: res.lifecycle }, null, 2);
         polOut.appendChild(divStyled("margin-top:10px", btnSm("Copy JSON", () => copyText(txt, "Bucket policy JSON")), codeBox(txt, "margin-top:6px")));
       } catch (e) { polOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"),
-    polOut,
+    }, "btn btn-sm btn-primary"), polOut,
   );
   return [policyCard, _buildS3WormCard()];
 }
@@ -442,10 +427,7 @@ function _renderTelemetryDrainsCard(drains) {
     formRow(formField("Drain Name", dNameIn), formField("Protocol", dTypeSel), formField("Encrypted Endpoint URL", dUrlIn), formField("Allowed Egress Hosts (comma)", dAllowIn)),
     btnSm("Register Telemetry Drain", async () => {
       dErr.textContent = "";
-      try {
-        const res = await apiRequest("POST", `${scopeBase()}/drains`, { name: dNameIn.value.trim(), drain_type: dTypeSel.value, endpoint_url: dUrlIn.value.trim(), allowed_egress_hosts: dAllowIn.value.split(",").map((s) => s.trim()).filter(Boolean), signals: ["logs", "metrics"] });
-        toast(`Drain ${res.drain.name} created`, "ok"); renderView();
-      } catch (e) { dErr.appendChild(renderActionableError(e)); }
+      try { const res = await apiRequest("POST", `${scopeBase()}/drains`, { name: dNameIn.value.trim(), drain_type: dTypeSel.value, endpoint_url: dUrlIn.value.trim(), allowed_egress_hosts: dAllowIn.value.split(",").map((s) => s.trim()).filter(Boolean), signals: ["logs", "metrics"] }); toast(`Drain ${res.drain.name} created`, "ok"); renderView(); } catch (e) { dErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
     drains.length ? divStyled("margin-top:12px", buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"], drains.map((d) => [
       cellStrong(d.name), cellMono(d.drain_type), cellMono(d.endpoint_url), (d.signals || []).join(", "), cellMono(d.vault_secret_path), btnSm("View YAML", () => _openDrainManifestsModal(d)),
@@ -614,16 +596,11 @@ async function _downloadDataActExitBundle(payload) {
   try {
     const headers = { "Content-Type": "application/json" };
     if (state.token) headers.Authorization = "Bearer " + state.token;
-    const r = await fetch(`${API_BASE}/orgs/${encodeURIComponent(state.org)}/data-act/exit-bundle`, {
-      method: "POST", headers, credentials: "same-origin", body: JSON.stringify(payload),
-    });
+    const r = await fetch(`${API_BASE}/orgs/${encodeURIComponent(state.org)}/data-act/exit-bundle`, { method: "POST", headers, credentials: "same-origin", body: JSON.stringify(payload) });
     if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
     const url = URL.createObjectURL(await r.blob());
     const a = el("a", { href: url, download: `swirl-exit-${state.org}.tar.gz` });
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
     const sha = r.headers.get("X-Swirl-Exit-Sha256") || "";
     toast(`Downloaded signed exit bundle${sha ? ` (SHA-256 ${sha.slice(0, 12)}…)` : ""}`, "ok");
   } catch (e) { toast(e.message, "err"); }
@@ -918,13 +895,8 @@ async function _openWebhookRetriesModal(w, whBase) {
       q.map((x) => [cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")), cellMono(x.event), `${x.attempts}/${x.max_attempts}`, formatDate(x.next_attempt_at), x.last_error || "—"]),
     ) : cardSub("No pending or historical retries for this webhook."), [
       btnSm("Process Due Retries Now", async () => {
-        try {
-          const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true });
-          toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok");
-          closeModal();
-        } catch (err) { toast(err.message, "err"); }
-      }, "btn btn-sm btn-primary"),
-      btn(t("close"), closeModal),
+        try { const p = await apiRequest("POST", `${scopeBase()}/webhooks/process-retries`, { force: true }); toast(`Processed ${p.processed}: ${p.succeeded} ok, ${p.rescheduled} rescheduled, ${p.dead_lettered} dead-letter`, "ok"); closeModal(); } catch (err) { toast(err.message, "err"); }
+      }, "btn btn-sm btn-primary"), btn(t("close"), closeModal),
     ]);
   } catch (e) { toast(e.message, "err"); }
 }
@@ -965,10 +937,7 @@ function _renderDeploymentWebhooksCard(slot, wh, onChanged) {
     formRow(formField("Webhook Name", wNameIn), formField("HTTPS Destination URL", wUrlIn), formField("HMAC Signing Secret (>=16 chars)", wSecIn)),
     btnSm("Add Deployment Webhook", async () => {
       wErr.textContent = "";
-      try {
-        await apiRequest("POST", `${scopeBase()}/webhooks`, { name: wNameIn.value.trim(), url: wUrlIn.value.trim(), secret: wSecIn.value, environments: ["int", "uat", "prod"] });
-        toast(`Added webhook ${wNameIn.value.trim()}`, "ok"); onChanged();
-      } catch (e) { wErr.appendChild(renderActionableError(e)); }
+      try { await apiRequest("POST", `${scopeBase()}/webhooks`, { name: wNameIn.value.trim(), url: wUrlIn.value.trim(), secret: wSecIn.value, environments: ["int", "uat", "prod"] }); toast(`Added webhook ${wNameIn.value.trim()}`, "ok"); onChanged(); } catch (e) { wErr.appendChild(renderActionableError(e)); }
     }, "btn btn-primary btn-sm"),
     items.length ? divStyled("margin-top:12px", buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"], items.map((w) => [
       cellStrong(w.name), cellMono(w.url), `${(w.events || []).length} events`, cellMono(`${w.secret_sha256_prefix}...`), _buildWebhookRowActions(w, onChanged),
@@ -988,8 +957,7 @@ async function renderConfigWebhooks(container) {
       slot.textContent = "";
       if (state.me && state.me.live_vault) _renderLiveVaultKvCard(slot, envVal, appVal);
       if (state.me && state.me.live_k8s) await _renderLiveAppConfigMapsCard(slot, loadAll);
-      _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, loadAll);
-      _renderDeploymentWebhooksCard(slot, wh, loadAll);
+      _renderHierarchicalConfigCard(slot, cfg, envVal, appVal, envFilterSel, appFilterIn, loadAll); _renderDeploymentWebhooksCard(slot, wh, loadAll);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
   loadAll();
@@ -1260,12 +1228,9 @@ function _renderVaultCredentialAgesCard(slot, credRes) {
     ])));
   };
   cSearch.addEventListener("input", paintCreds); paintCreds();
-  slot.appendChild(detailsCard(
-    `Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)`,
+  slot.appendChild(detailsCard(`Live Vault Credential Rotation Hygiene (${cSum.total || cList.length} secrets · oldest ${cSum.oldestDays ?? "—"}d)`,
     `Live Prometheus credential-age metadata (zero secret values ever read): ${cSum.fresh || 0} fresh · ${cSum.aging || 0} aging · ${cSum.rotationDue || 0} rotation due.`,
-    cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"),
-    null, divStyled("margin:8px 0", cSearch), cSlot,
-  ));
+    cellPill((cSum.rotationDue || 0) === 0 ? "All Within Policy" : `${cSum.rotationDue} Due`, (cSum.rotationDue || 0) === 0 ? "ok" : "warn"), null, divStyled("margin:8px 0", cSearch), cSlot));
 }
 
 async function renderSecurityTrust(container) {
@@ -1321,11 +1286,7 @@ async function _loadManagedTraefikMiddlewares(nsSel, liveSlot) {
       items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
         cellMono(m.name), (m.specKeys || []).join(", ") || "—", formatDate(m.createdAt),
         btn("Delete Live", async () => {
-          try {
-            await apiRequest("DELETE", `/v1/live/apply/middleware/${encodeURIComponent(m.namespace)}/${encodeURIComponent(m.name)}`);
-            toast(`Deleted live Middleware ${m.namespace}/${m.name}`, "ok");
-            _loadManagedTraefikMiddlewares(nsSel, liveSlot);
-          } catch (e) { toast(e.message, "err"); }
+          try { await apiRequest("DELETE", `/v1/live/apply/middleware/${encodeURIComponent(m.namespace)}/${encodeURIComponent(m.name)}`); toast(`Deleted live Middleware ${m.namespace}/${m.name}`, "ok"); _loadManagedTraefikMiddlewares(nsSel, liveSlot); } catch (e) { toast(e.message, "err"); }
         }, "btn btn-sm btn-danger"),
       ])) : cardSub(`No console-managed Traefik Middlewares in ${nsSel.value} yet.`),
     ));
@@ -1444,15 +1405,12 @@ async function _execDevApiTryGet(pathTemplate, paramNames, paramInputs, metaBar,
     if (!v) { metaBar.textContent = `Missing required parameter: ${pn}`; return; }
     resolved = resolved.replace(`{${pn}}`, encodeURIComponent(v));
   }
-  metaBar.textContent = `GET ${resolved} …`; resSlot.textContent = "Executing live GET…";
-  const t0 = performance.now();
+  metaBar.textContent = `GET ${resolved} …`; resSlot.textContent = "Executing live GET…"; const t0 = performance.now();
   try {
     const txt = JSON.stringify(await apiGet(resolved), null, 2);
-    metaBar.textContent = `HTTP 200 · ${Math.round(performance.now() - t0)} ms · ${(txt.length / 1024).toFixed(1)} KiB · ${resolved}`;
-    resSlot.textContent = txt;
+    metaBar.textContent = `HTTP 200 · ${Math.round(performance.now() - t0)} ms · ${(txt.length / 1024).toFixed(1)} KiB · ${resolved}`; resSlot.textContent = txt;
   } catch (err) {
-    metaBar.textContent = `HTTP ${err.status || "error"} · ${Math.round(performance.now() - t0)} ms · ${resolved}`;
-    resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
+    metaBar.textContent = `HTTP ${err.status || "error"} · ${Math.round(performance.now() - t0)} ms · ${resolved}`; resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
   }
 }
 
@@ -1571,11 +1529,7 @@ async function _loadLiveManagedCronJobs(nsVal, liveJobsSlot, onRefresh) {
       items.length ? buildTable(["CronJob", "Schedule", "Last Schedule", "Actions"], items.map((j) => [
         cellMono(j.name), cellMono(j.schedule), j.lastScheduleTime ? formatDate(j.lastScheduleTime) : "Not yet run",
         btn("Delete Live", async () => {
-          try {
-            await apiRequest("DELETE", `/v1/live/apply/cronjob/${encodeURIComponent(j.namespace)}/${encodeURIComponent(j.name)}`);
-            toast(`Deleted live CronJob ${j.namespace}/${j.name}`, "ok");
-            onRefresh();
-          } catch (e) { toast(e.message, "err"); }
+          try { await apiRequest("DELETE", `/v1/live/apply/cronjob/${encodeURIComponent(j.namespace)}/${encodeURIComponent(j.name)}`); toast(`Deleted live CronJob ${j.namespace}/${j.name}`, "ok"); onRefresh(); } catch (e) { toast(e.message, "err"); }
         }, "btn btn-sm btn-danger"),
       ])) : cardSub(`No console-managed CronJobs in ${nsVal} yet.`),
     ));
@@ -1603,8 +1557,7 @@ function _renderDevTabJobs(container, errSlot, outSlot) {
   const fields = {
     app: textInput("", `${state.project}-web`), ns: selBox(...["apps-int", "apps-uat", "apps", "corp"].map((x) => optEl(x, x))),
     name: textInput("", "nightly-cleanup"), sched: textInput("", "0 3 * * *"), tz: textInput("", "Europe/Paris"),
-    img: textInput("", "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000"),
-    cmd: textInput("", "/bin/sh -c 'echo nightly maintenance'"),
+    img: textInput("", "ghcr.io/swirl-cloud/worker:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000001000"), cmd: textInput("", "/bin/sh -c 'echo nightly maintenance'"),
   };
   const [isLive, liveJobsSlot] = [Boolean(state.me && state.me.live_k8s), divBox()];
   const loadManagedCronJobs = () => { if (isLive) _loadLiveManagedCronJobs(fields.ns.value, liveJobsSlot, loadManagedCronJobs); };
@@ -1667,15 +1620,11 @@ function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
     bErr.textContent = ""; bOut.textContent = "";
     try {
       const res = await apiRequest("POST", "/partner/branding/compile", readBrandingPayload());
-      bOut.appendChild(divStyled("margin-top:12px", actionRow("margin-bottom:8px", cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"), cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"), cellPill(`Reseller Margin: ${res.marginPct}%`), btnSm("Copy Partner CSS", () => copyText(res.portalCss || "", "Partner CSS"))), codeBox(res.portalCss || JSON.stringify(res, null, 2))));
-      toast("Partner theme passed WCAG AA & SVG security checks", "ok");
+      bOut.appendChild(divStyled("margin-top:12px", actionRow("margin-bottom:8px", cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"), cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"), cellPill(`Reseller Margin: ${res.marginPct}%`), btnSm("Copy Partner CSS", () => copyText(res.portalCss || "", "Partner CSS"))), codeBox(res.portalCss || JSON.stringify(res, null, 2)))); toast("Partner theme passed WCAG AA & SVG security checks", "ok");
     } catch (e) { bErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary"), btnSm("Apply Live to Console", async () => {
     bErr.textContent = "";
-    try {
-      const applied = await apiRequest("PUT", "/partner/branding/apply", readBrandingPayload()); applyRuntimeBrandingToDom(applied);
-      toast(`Applied live white-label theme: ${applied.brandName}${(applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : ""}`, "ok");
-    } catch (e) { bErr.appendChild(renderActionableError(e)); }
+    try { const applied = await apiRequest("PUT", "/partner/branding/apply", readBrandingPayload()); applyRuntimeBrandingToDom(applied); toast(`Applied live white-label theme: ${applied.brandName}${(applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : ""}`, "ok"); } catch (e) { bErr.appendChild(renderActionableError(e)); }
   }), btn("Reset Default Theme", async () => {
     try { const rst = await apiRequest("DELETE", "/partner/branding/apply", {}); applyRuntimeBrandingToDom({ active: false }); toast(`Reset Console theme to Swirl Cloud defaults${(rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : ""}`, "warn"); } catch (e) { toast(e.message, "err"); }
   }, "btn btn-sm btn-danger"));
@@ -1686,17 +1635,12 @@ function renderPartnerStudio(container) {
   container.appendChild(pageHeader(t("navPartner"), t("partnerDesc"), "overview", []));
   const [bNameIn, slugIn, domIn, emailIn] = [textInput("", "Nordic Sovereign Cloud"), textInput("", "nordic-cloud"), textInput("", "cloud.nordic.example"), textInput("", "noc@nordic.example")];
   const [primIn, accIn, marginIn, bErr, bOut] = [textInput("", "#1B4332"), textInput("", "#6A33A6"), numInput("25", { min: "0", max: "80" }), divBox(), divBox()];
-  const readBrandingPayload = () => ({
-    brandName: bNameIn.value.trim(), slug: slugIn.value.trim(), domain: domIn.value.trim(), supportEmail: emailIn.value.trim(),
-    primaryColor: primIn.value.trim(), accentColor: accIn.value.trim(), marginPct: Number(marginIn.value), languages: ["en"],
-  });
+  const readBrandingPayload = () => ({ brandName: bNameIn.value.trim(), slug: slugIn.value.trim(), domain: domIn.value.trim(), supportEmail: emailIn.value.trim(), primaryColor: primIn.value.trim(), accentColor: accIn.value.trim(), marginPct: Number(marginIn.value), languages: ["en"] });
   container.appendChild(cardBox(
-    cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")),
-    bErr,
+    cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")), bErr,
     formRow(formField("Partner Brand Name", bNameIn), formField("Partner Slug", slugIn), formField("Portal Domain", domIn), formField("Support Email", emailIn)),
     formRow(formField("Primary Color (#RRGGBB)", primIn), formField("Accent Color (#RRGGBB)", accIn), formField("Reseller Margin (%)", marginIn)),
-    _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut),
-    bOut,
+    _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut), bOut,
   ));
   _renderPartnerFleetCard(container);
 }
