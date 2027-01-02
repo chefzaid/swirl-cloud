@@ -25,8 +25,8 @@ All eight adapters enforce EU/EEA datacenters only and keep provider API credent
 1. **Metal Radar & Auction:** filter offerings by hoster, EU country, GPU, ECC RAM, zero setup fee, or click **Fetch Live Hetzner Auction** to pull current Serverbörse deals; rank by `€/month`, `€/core`, `€/GiB RAM`, or delivery ETA.
 2. **Workload Auto-Matcher:** choose a Swirl Cloud role (`Control Plane HA`, `KubeVirt Hypervisor`, `Longhorn NVMe Storage`, `Sovereign AI / GPU`, `Dedicated Client Tenant`, or `Off-Site DR Standby`), node count, and optional EUR cap to get exact allocatable RAM, N-1 survival, and Longhorn 30%-reserve storage headroom math.
 3. **Sovereignty & Anti-Correlation Advisor:** scores your active dedicated fleet (`0–100`, Grade `A–F`) and flags single-hoster, single-datacenter, or non-EU blast-radius concentration.
-4. **Dedicated Fleet & Day-2 Cockpit:** inspect every ordered or adopted server, copy its **Bootstrap Kit** (cloud-init, `scripts/lib/node-enrollment.sh`, and secret-free OpenTofu HCL), run the **Hardware Burn-In Gate** (NVMe SMART, wear `< 80%`, ECC RAM, `/dev/kvm`, NTP — auto-enrolling into `/v1/hosts` on pass or quarantining with a pre-filled provider RMA ticket on fail), run audited **Power / Rescue / OS Reinstall** actions, open a time-boxed `<= 60 min` **BMC / KVM** session, or execute a **Safe Decommission & Cryptographic Wipe**.
-5. **Providers, Vault & Wipe Certs:** configure per-provider monthly EUR budget ceilings, dual-person approval thresholds (orders exceeding the threshold require a distinct `approved_by` approver), default EU datacenters and VLANs, and download SHA-256 sealed **ISO 27001 / GDPR Art. 17** media destruction certificates.
+4. **Dedicated Fleet & Day-2 Cockpit:** inspect every ordered or adopted server, copy its **Bootstrap Kit** (cloud-init, `scripts/lib/node-enrollment.sh`, and secret-free OpenTofu HCL), inspect the fleet **L2 / WireGuard Plan** (vRack/RPN/vSwitch VLAN segments + cross-provider WireGuard mesh) or **Export OpenTofu HCL**, run the **Hardware Burn-In Gate** (NVMe SMART, wear `< 80%`, ECC RAM, `/dev/kvm`, NTP — auto-enrolling into `/v1/hosts` on pass or quarantining with a pre-filled provider RMA ticket on fail), run audited **Power / Rescue / OS Reinstall** actions (with optional live Vault-backed provider REST dispatch), open a time-boxed `<= 60 min` **BMC / KVM** session, or execute a **Safe Decommission & Cryptographic Wipe**.
+5. **Providers, Vault & Wipe Certs:** bind write-only API keys into HashiCorp Vault (**Vault Keys**, never persisted in SQLite), adopt already-owned dedicated servers (**Sync Server**), configure per-provider monthly EUR budget ceilings and dual-person approval thresholds (orders exceeding the threshold require a distinct `approved_by` approver), and download SHA-256 sealed **ISO 27001 / GDPR Art. 17** media destruction certificates.
 
 ## CLI and read-only MCP parity
 
@@ -38,6 +38,10 @@ python3 scripts/swirl-cli.py baremetal recommend --role control-plane-ha --nodes
 # Dry-run cost & bootstrap check against a live API
 python3 scripts/swirl-cli.py --api-url https://cloud.example.eu baremetal provision \
   --provider hetzner --sku hetzner-auction-epyc-64g --hostname bm-fsn-01 --datacenter FSN1 --dry-run
+
+# Inspect private L2/WireGuard mesh plan & export secret-free OpenTofu HCL
+python3 scripts/swirl-cli.py baremetal network-plan
+python3 scripts/swirl-cli.py baremetal tofu-export
 ```
 
 AI coding agents connected via `scripts/cloud-mcp.py` receive read-only discovery tools (`swirl_baremetal_providers`, `swirl_baremetal_offerings`, `swirl_baremetal_recommend`, `swirl_baremetal_topology`, `swirl_baremetal_servers`) and can never place paid hardware orders unilaterally.

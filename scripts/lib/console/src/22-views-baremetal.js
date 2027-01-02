@@ -82,15 +82,16 @@ function _bmOpenPowerModal(srv, onDone) {
     ["power-off", "Power Off"], ["power-on", "Power On"],
   ]));
   const reasonIn = el("input", { class: "input", placeholder: "Maintenance / kernel patch / incident ticket" });
+  const liveSel = el("select", { class: "input" }, _bmOptionList([["false", "Audit-Recorded Control Plane Only"], ["true", "Dispatch Live to Provider REST API (Vault)"]]));
   openModal(`Out-of-Band Power & Rescue — ${srv.hostname}`, divBox(
     cardSub(`Provider: ${srv.provider} · DC: ${srv.datacenter} · Current status: ${srv.status}`),
-    formField("Out-of-Band Action", actSel), formField("Audit Reason", reasonIn),
+    formField("Out-of-Band Action", actSel), formField("Dispatch Mode", liveSel), formField("Audit Reason", reasonIn),
   ), [
     btn("Execute Action", async () => {
       try {
-        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/power`, { action: actSel.value, reason: reasonIn.value });
+        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/power`, { action: actSel.value, reason: reasonIn.value, live_dispatch: liveSel.value === "true" });
         closeModal();
-        toast(res.rescueNote || `${res.action} dispatched for ${srv.hostname}`, "ok");
+        toast(res.rescueNote || `${res.action} (${(res.liveDispatch && res.liveDispatch.mode) || "ok"}) for ${srv.hostname}`, "ok");
         onDone();
       } catch (e) { toast(String(e.message || e), "err"); }
     }, "btn btn-primary"),
@@ -188,6 +189,39 @@ function _bmOpenProvisionModal(offering, provMeta, onDone) {
   ]);
 }
 
+function _bmOpenNetworkPlanModal() {
+  openModal("Private L2 & WireGuard Mesh Plan", divText("Computing vRack/RPN/vSwitch & WireGuard overlay plan…"), []);
+  apiRequest("GET", "/baremetal/network/plan").then((p) => {
+    const segRows = (p.segments || []).map((s) => [cellStrong(s.displayName), s.privateNetworkType, s.cidr, (s.vlanIds || []).join(", "), String((s.nodes || []).length)]);
+    const fwRows = (p.privateOnlyFirewallPorts || []).map((r) => [`${r.proto.toUpperCase()}/${r.port}`, r.purpose]);
+    openModal("Private L2 & WireGuard Mesh Plan", divBox(
+      cardSub(`Cross-provider WireGuard mesh: ${p.crossProviderWireGuardMesh ? `ENABLED (${p.wireGuardOverlayCidr}, UDP ${p.wireGuardPortUdp})` : "Single-provider L2 only"} · SHA-256 ${String(p.planSha256 || "").slice(0, 12)}`),
+      segRows.length ? buildTable(["Provider", "Native L2 Fabric", "CIDR", "VLAN / vRack", "Nodes"], segRows) : cardSub("No active dedicated servers yet — provision or sync servers to generate L2 & WireGuard peer allocation."),
+      buildTable(["Private-Only Port", "Purpose (Blocked on Public NIC)"], fwRows),
+    ), [btnSm("Copy Plan JSON", () => copyText(JSON.stringify(p, null, 2), "Network plan JSON"))]);
+  }).catch((e) => toast(String(e.message || e), "err"));
+}
+
+function _bmOpenTofuExportModal() {
+  openModal("Export Bare-Metal Fleet OpenTofu HCL", divText("Generating secret-free OpenTofu HCL…"), []);
+  apiRequest("GET", "/baremetal/tofu-export").then((res) => {
+    openModal("Export Bare-Metal Fleet OpenTofu HCL", divBox(
+      cardSub(`${res.serverCount} active server(s) · SHA-256 ${String(res.hclSha256 || "").slice(0, 12)} · Credentials strictly via Vault/env vars`),
+      el("pre", { class: "code-box", text: res.hcl || "" }),
+    ), [btnSm("Copy OpenTofu HCL", () => copyText(res.hcl || "", "Fleet OpenTofu HCL"))]);
+  }).catch((e) => toast(String(e.message || e), "err"));
+}
+
+function _bmBuildRadarRows(items, provMap, refreshAll) {
+  return (items || []).map((o) => [
+    divBox(cellStrong(o.sku), cardSub(`${o.providerDisplayName} · ${o.family}${o.auction ? " ★ AUCTION" : ""}`)),
+    `${(o.countries || []).join(", ")} (${(o.datacenters || []).slice(0, 3).join("/")})`,
+    divBox(spanText(`${o.cores}C · ${o.ramGib} GiB${o.ecc ? " ECC" : ""}`), cardSub(`${o.storageSummary}${o.gpuCount ? ` · ${o.gpuCount}x ${o.gpuModel}` : ""}`)),
+    divBox(cellStrong(`${o.monthlyEur} €/mo`), cardSub(`${o.eurPerCore} €/C · ${o.eurPerGibRam} €/GiB · setup ${o.setupFeeEur}€ · ~${o.deliveryMinutes}m`)),
+    btnSm("Provision →", () => _bmOpenProvisionModal(o, provMap[o.provider], refreshAll)),
+  ]);
+}
+
 function _bmRenderRadarTab(slot, provList, refreshAll) {
   const provMap = Object.fromEntries(provList.map((p) => [p.provider, p]));
   const provSel = el("select", { class: "input", style: "max-width:200px" }, _bmOptionList([["", "All 8 EU Hosters"], ...provList.map((p) => [p.provider, p.displayName])]));
@@ -203,14 +237,7 @@ function _bmRenderRadarTab(slot, provList, refreshAll) {
     if (liveAuction) q.set("include_live_auction", "true");
     const res = await apiGetOr(`/baremetal/offerings?${q.toString()}`, { items: [] });
     tblSlot.textContent = "";
-    const rows = (res.items || []).map((o) => [
-      divBox(cellStrong(o.sku), cardSub(`${o.providerDisplayName} · ${o.family}${o.auction ? " ★ AUCTION" : ""}`)),
-      `${(o.countries || []).join(", ")} (${(o.datacenters || []).slice(0, 3).join("/")})`,
-      divBox(spanText(`${o.cores}C · ${o.ramGib} GiB${o.ecc ? " ECC" : ""}`), cardSub(`${o.storageSummary}${o.gpuCount ? ` · ${o.gpuCount}x ${o.gpuModel}` : ""}`)),
-      divBox(cellStrong(`${o.monthlyEur} €/mo`), cardSub(`${o.eurPerCore} €/C · ${o.eurPerGibRam} €/GiB · setup ${o.setupFeeEur}€ · ~${o.deliveryMinutes}m`)),
-      btnSm("Provision →", () => _bmOpenProvisionModal(o, provMap[o.provider], refreshAll)),
-    ]);
-    tblSlot.appendChild(buildTable(["SKU & Hoster", "EU DCs", "Hardware", "Pricing & ETA", "Action"], rows));
+    tblSlot.appendChild(buildTable(["SKU & Hoster", "EU DCs", "Hardware", "Pricing & ETA", "Action"], _bmBuildRadarRows(res.items, provMap, refreshAll)));
   };
   const bar = _bmRow([provSel, countryIn, gpuSel, sortSel, btnSm("Filter", () => load(false)), btnSm("Fetch Live Hetzner Auction", () => load(true))]);
   slot.appendChild(cardMb(cardHeader("European Metal Radar & Bargain Hunter", "Compare pure physical dedicated servers across 8 sovereign EU hosters — zero hyperscaler VM clouds.", cellPill("100% EU · CLOUD-Act-Free")), bar, tblSlot));
@@ -369,7 +396,10 @@ async function renderBareMetal(container) {
   const refreshAll = () => renderBareMetal(container);
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
-    btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
+    btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
+    btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal),
+    btnSm("Enrolled Hosts →", () => navigate("hosts")),
+    btnSm("Refresh", refreshAll),
   ]));
   const slot = divText(t("loading"));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) =>
