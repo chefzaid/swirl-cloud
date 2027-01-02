@@ -275,6 +275,14 @@ def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -
         "firmware-audit": lambda: eu_baremetal.build_firmware_audit(
             ctx.plane, require_secure_boot=not _qs_bool(qs, "allow_no_secure_boot"),
         ),
+        "rfp-pack": lambda: eu_baremetal.build_procurement_rfp_pack(
+            org_name=(qs.get("org_name", ["Sovereign EU Platform"])[0] or "Sovereign EU Platform").strip(),
+            node_count=_qs_int(qs, "nodes") or 3,
+            min_cores=_qs_int(qs, "min_cores") or 8,
+            min_ram_gib=_qs_int(qs, "min_ram_gib") or 64,
+            min_storage_gib=_qs_int(qs, "min_storage_gib") or 900,
+            max_unit_monthly_eur=_qs_opt_float(qs, "max_unit_eur"),
+        ),
     }
 
 

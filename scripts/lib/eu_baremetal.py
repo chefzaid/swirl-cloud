@@ -2779,3 +2779,73 @@ def build_firmware_audit(
         "averageFirmwareScore": avg_score, "items": rows,
         "auditSha256": sha256_canonical_json({"mode": ref_mode, "sb": bool(require_secure_boot), "scores": [(r["hostname"], r["firmwareScore"]) for r in rows]}),
     }
+
+
+def _render_rfp_markdown(
+    org_name: str, nodes: int, min_cores: int, min_ram: int, min_nvme: int,
+    shortlist: list[dict[str, Any]], est_36m_eur: float,
+) -> str:
+    lines = [
+        f"# Sovereign EU Dedicated Server RFP — {org_name}",
+        "",
+        "## 1. Mandatory Technical & Sovereignty Requirements",
+        f"- **Quantity:** {nodes} physical dedicated bare-metal server(s) (strictly single-tenant physical hardware, no shared VM clouds).",
+        f"- **Per-Server Minimum:** >= {min_cores} physical cores, >= {min_ram} GiB ECC RAM, >= {min_nvme} GiB usable RAID1 NVMe, >= 1 Gbps private L2 VLAN.",
+        "- **Jurisdiction:** 100% EU/EEA datacenter footprint, EU-headquartered entity preferred, GDPR Art. 28 DPA + ISO 27001 / NIS2 / DORA Art. 28 exit rights.",
+        "- **Operational Guarantees:** >= 99.9% hardware/network SLA with automated credit schedule, out-of-band IPMI/Redfish KVM, <= 4h hardware replacement, and ISO 27001 media wipe certificate on termination.",
+        "",
+        "## 2. Shortlisted European Hosters & Reference SKUs",
+        "| Provider | SKU | Spec | Datacenters | Monthly EUR (Unit) | 36m Fleet Est. |",
+        "| --- | --- | --- | --- | ---: | ---: |",
+    ]
+    for s in shortlist:
+        dcs = ", ".join(s["datacenters"][:3])
+        lines.append(f"| {s['providerDisplayName']} | `{s['sku']}` | {s['cores']}c / {s['ramGib']}G / {s['usableStorageGib']}G | {dcs} | {s['monthlyEur']} € | {s['fleet36mEur']} € |")
+    lines.extend(["", f"**Reference 36-Month Budget Envelope (Lowest Qualified Quote):** `{est_36m_eur} EUR` (net, excl. VAT)."])
+    return "\n".join(lines) + "\n"
+
+
+def build_procurement_rfp_pack(
+    *,
+    org_name: str = "Sovereign EU Platform",
+    node_count: int = 3,
+    min_cores: int = 8,
+    min_ram_gib: int = 64,
+    min_storage_gib: int = 900,
+    max_unit_monthly_eur: float | None = None,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Generate a procurement-ready EU dedicated-server RFP & multi-hoster quote pack."""
+    org = str(org_name or "Sovereign EU Platform").strip()[:80]
+    nodes = max(1, min(100, int(node_count or 3)))
+    cores = max(2, int(min_cores or 8))
+    ram = max(16, int(min_ram_gib or 64))
+    storage = max(200, int(min_storage_gib or 900))
+    offers = bm_cat.search_offerings(
+        min_cores=cores, min_ram_gib=ram, min_storage_gib=storage,
+        max_monthly_eur=max_unit_monthly_eur, sort_by="monthly_eur", catalog_path=catalog_path,
+    )["items"]
+    paid = [o for o in offers if float(o.get("monthlyEur") or 0.0) > 0]
+    per_provider: dict[str, dict[str, Any]] = {}
+    for o in paid:
+        if o["provider"] not in per_provider:
+            mo = float(o["monthlyEur"])
+            setup = float(o.get("setupFeeEur") or 0.0)
+            per_provider[o["provider"]] = {
+                "provider": o["provider"], "providerDisplayName": o.get("providerDisplayName") or o["provider"],
+                "sku": o["sku"], "cores": int(o.get("cores") or 0), "ramGib": int(o.get("ramGib") or 0),
+                "usableStorageGib": int(o.get("usableRaid1Gib") or o.get("storageGib") or 0),
+                "ecc": bool(o.get("ecc")), "datacenters": list(o.get("datacenters") or []),
+                "monthlyEur": round(mo, 2), "setupFeeEur": round(setup, 2),
+                "fleetMonthlyEur": round(mo * nodes, 2), "fleet36mEur": round((mo * 36.0 + setup) * nodes, 2),
+            }
+    shortlist = sorted(per_provider.values(), key=lambda x: x["fleet36mEur"])
+    best_36m = shortlist[0]["fleet36mEur"] if shortlist else 0.0
+    md = _render_rfp_markdown(org, nodes, cores, ram, storage, shortlist, best_36m)
+    return {
+        "orgName": org, "nodeCount": nodes,
+        "requirements": {"minCores": cores, "minRamGib": ram, "minStorageGib": storage, "euOnly": True, "dedicatedPhysicalOnly": True},
+        "shortlistCount": len(shortlist), "lowest36mBudgetEur": best_36m,
+        "shortlist": shortlist, "markdown": md,
+        "rfpSha256": sha256_canonical_json({"org": org, "nodes": nodes, "skus": [s["sku"] for s in shortlist]}),
+    }
