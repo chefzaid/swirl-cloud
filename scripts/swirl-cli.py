@@ -786,6 +786,10 @@ def _add_baremetal_parsers(sub):
     su = bm_sub.add_parser("sustainability", help="Estimate EU bare-metal fleet power draw, CSRD/ESG Scope 2+3 carbon footprint & amortization")
     su.add_argument("--horizon-years", type=int, default=4)
     su.add_argument("--pue-override", type=float)
+    ipxe = bm_sub.add_parser("ipxe-profile", help="Generate HTTPS-only secret-free #!ipxe netboot menu & per-host PXE profiles")
+    ipxe.add_argument("--os-profile", default="ubuntu-24.04-lts")
+    ipxe.add_argument("--kernel-mirror", default="https://boot.example.eu/ipxe")
+    ipxe.add_argument("--seed-base-url", default="https://cloud.example.eu/v1/baremetal/seed")
 
 
 def build_parser():
@@ -1520,6 +1524,11 @@ def _run_remote_baremetal(args, base):
             "horizon_years": getattr(args, "horizon_years", 4),
             "pue_override": getattr(args, "pue_override", None),
         }),
+        "ipxe-profile": ("GET", "/v1/baremetal/ipxe-profile", None, {
+            "os_profile": getattr(args, "os_profile", "ubuntu-24.04-lts"),
+            "kernel_mirror": getattr(args, "kernel_mirror", "https://boot.example.eu/ipxe"),
+            "seed_base_url": getattr(args, "seed_base_url", "https://cloud.example.eu/v1/baremetal/seed"),
+        }),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1793,6 +1802,11 @@ def _run_local_baremetal_read(plane, args):
         "sustainability": lambda: eu_baremetal.compute_fleet_sustainability(
             plane, horizon_years=getattr(args, "horizon_years", 4),
             pue_override=getattr(args, "pue_override", None),
+        ),
+        "ipxe-profile": lambda: eu_baremetal.render_ipxe_netboot_profile(
+            plane, os_profile=getattr(args, "os_profile", "ubuntu-24.04-lts"),
+            kernel_mirror=getattr(args, "kernel_mirror", "https://boot.example.eu/ipxe"),
+            seed_base_url=getattr(args, "seed_base_url", "https://cloud.example.eu/v1/baremetal/seed"),
         ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,

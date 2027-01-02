@@ -287,6 +287,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU bare-metal fleet power draw, CSRD/ESG Scope 2+3 carbon footprint & hardware amortization estimator.",
         "inputSchema": {"type": "object", "properties": {"horizon_years": {"type": "integer"}, "pue_override": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_ipxe_profile",
+        "description": "Read-only HTTPS-only secret-free #!ipxe netboot menu & per-host PXE profile generator for EU dedicated & BYO racks.",
+        "inputSchema": {"type": "object", "properties": {"os_profile": {"type": "string"}, "kernel_mirror": {"type": "string"}, "seed_base_url": {"type": "string"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1581,6 +1586,12 @@ class McpServer:
             self.plane,
             horizon_years=int(a.get("horizon_years") or 4),
             pue_override=float(a["pue_override"]) if a.get("pue_override") is not None else None,
+        ),
+        "swirl_baremetal_ipxe_profile": lambda self, a: eu_baremetal.render_ipxe_netboot_profile(
+            self.plane,
+            os_profile=str(a.get("os_profile") or "ubuntu-24.04-lts"),
+            kernel_mirror=str(a.get("kernel_mirror") or "https://boot.example.eu/ipxe"),
+            seed_base_url=str(a.get("seed_base_url") or "https://cloud.example.eu/v1/baremetal/seed"),
         ),
     }
 

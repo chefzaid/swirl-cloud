@@ -526,12 +526,31 @@ function _bmOpenSustainabilityModal() {
   load();
 }
 
+function _bmOpenIpxeProfileModal() {
+  const [osSel, mirIn, outSlot] = [el("select", { class: "input", style: "max-width:200px" }, _bmOptionList([["ubuntu-24.04-lts", "Ubuntu 24.04 LTS"], ["debian-12", "Debian 12"], ["talos-linux", "Talos Linux"], ["rescue-live", "Rescue RAMDisk"]])), el("input", { class: "input", value: "https://boot.example.eu/ipxe", style: "max-width:260px" }), divText("Rendering HTTPS-only #!ipxe netboot profile…")];
+  let lastScript = "";
+  const load = async () => {
+    const q = new URLSearchParams({ os_profile: osSel.value, kernel_mirror: mirIn.value.trim() || "https://boot.example.eu/ipxe" });
+    const r = await apiRequest("GET", `/baremetal/ipxe-profile?${q.toString()}`);
+    lastScript = r.ipxeScript || ""; outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Default OS Profile", r.osProfile, r.profileLabel || ""), kpiCard("PXE Targets", `${r.targetCount || 0} host(s)`, "HTTPS-only · secret-free"), kpiCard("Profile SHA-256", String(r.profileSha256 || "").slice(0, 12), "OVH / Scaleway / Hetzner / Redfish")));
+    const rows = (r.targets || []).map((t) => [cellStrong(t.hostname), `${t.provider}/${t.datacenter}`, t.k3sRole, cellMono(t.seedUrl)]);
+    if (rows.length) outSlot.appendChild(buildTable(["Hostname", "Location", "Role", "Cloud-Init Seed URL"], rows));
+    outSlot.appendChild(el("pre", { class: "code-box", text: lastScript }));
+  };
+  openModal("Sovereign EU Bare-Metal iPXE / Netboot Profile Generator", divBox(_bmRow([osSel, mirIn, btnSm("Render #!ipxe", load, "btn btn-sm btn-primary")]), outSlot), [
+    btnSm("Copy #!ipxe Script", () => copyText(lastScript, "iPXE netboot script")),
+    btnSm("Download boot.ipxe", () => downloadFile("swirl-eu-boot.ipxe", lastScript, "text/plain")),
+  ]);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
     btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
