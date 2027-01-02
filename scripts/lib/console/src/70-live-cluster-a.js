@@ -985,6 +985,27 @@ function _renderRoutingProbesSection(slot, probeRes) {
   ));
 }
 
+function _renderNetpolPodCoverageBody(holder, npa) {
+  const sm = npa.summary || {};
+  holder.textContent = "";
+  holder.appendChild(kpiRow(
+    kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
+    kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+    kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+    kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
+  ));
+  holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
+    cellMono(n.namespace, true), String(n.pods),
+    cellPill(`${n.ingressProtected}/${n.pods}`, n.ingressProtected === n.pods ? "ok" : "warn", true),
+    cellPill(`${n.egressProtected}/${n.pods}`, n.egressProtected === n.pods ? "ok" : "muted", true),
+    cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true), String(n.policies),
+  ])));
+  if ((npa.unprotectedPods || []).length) {
+    holder.appendChild(subHeading(`Unprotected Running Pods (${npa.unprotectedPods.length})`, "margin:12px 0 6px"));
+    holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [cellMono(p.namespace), cellMono(p.pod, true), cellMonoSm(p.labels || "—")])));
+  }
+}
+
 async function _openNetpolPodCoverageModal() {
   const holder = cardSub("Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…");
   let cachedNp = null;
@@ -995,24 +1016,8 @@ async function _openNetpolPodCoverageModal() {
     btn(t("close"), closeModal),
   ]);
   try {
-    const npa = await apiGet("/v1/live/networkpolicies/audit");
-    cachedNp = npa; const sm = npa.summary || {}; holder.textContent = "";
-    holder.appendChild(kpiRow(
-      kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
-      kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
-      kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
-      kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
-    ));
-    holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
-      cellMono(n.namespace, true), String(n.pods),
-      cellPill(`${n.ingressProtected}/${n.pods}`, n.ingressProtected === n.pods ? "ok" : "warn", true),
-      cellPill(`${n.egressProtected}/${n.pods}`, n.egressProtected === n.pods ? "ok" : "muted", true),
-      cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true), String(n.policies),
-    ])));
-    if ((npa.unprotectedPods || []).length) {
-      holder.appendChild(subHeading(`Unprotected Running Pods (${npa.unprotectedPods.length})`, "margin:12px 0 6px"));
-      holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [cellMono(p.namespace), cellMono(p.pod, true), cellMonoSm(p.labels || "—")])));
-    }
+    cachedNp = await apiGet("/v1/live/networkpolicies/audit");
+    _renderNetpolPodCoverageBody(holder, cachedNp);
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit NetworkPolicies", "err")); }
 }
 
@@ -1084,29 +1089,19 @@ async function _openServiceMeshAuditModal() {
 
 async function _gradeIngressRouteCell(host, path, cellEl, tlsGrades) {
   cellEl.textContent = "Checking…";
+  const target = `${host}${path || "/"}`;
   try {
     const g = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path || "/")}`);
-    tlsGrades.set(`${host}${path || "/"}`, g);
+    tlsGrades.set(target, g);
     cellEl.textContent = "";
-    if (g && g.available) {
-      const cls = (g.grade === "A+" || g.grade === "A") ? "pill-ok" : (g.grade === "B" ? "pill-warn" : "pill-err");
-      cellEl.appendChild(el("button", {
-        class: `pill ${cls} mono`,
-        type: "button",
-        style: "cursor:pointer;border:none",
-        title: "Click to inspect all 5 HTTP security headers",
-        text: `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms`,
-        onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g),
-      }));
-    } else {
-      cellEl.appendChild(el("button", {
-        class: "pill pill-err",
-        type: "button",
-        style: "cursor:pointer;border:none",
-        text: "Err",
-        onclick: () => _openTlsGradeDetailModal(`${host}${path || "/"}`, g || { available: false, error: "failed" }),
-      }));
-    }
+    const ok = Boolean(g && g.available);
+    const cls = ok ? ((g.grade === "A+" || g.grade === "A") ? "pill-ok" : (g.grade === "B" ? "pill-warn" : "pill-err")) : "pill-err";
+    cellEl.appendChild(el("button", {
+      class: `pill ${cls}${ok ? " mono" : ""}`, type: "button", style: "cursor:pointer;border:none",
+      title: ok ? "Click to inspect all 5 HTTP security headers" : null,
+      text: ok ? `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms` : "Err",
+      onclick: () => _openTlsGradeDetailModal(target, g || { available: false, error: "failed" }),
+    }));
   } catch (_e) {
     cellEl.textContent = "";
     cellEl.appendChild(cellPill("Err", "err"));

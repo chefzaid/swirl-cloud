@@ -195,6 +195,12 @@ function _exportAuditPayloadCsv(latestPayload, exportSlug) {
   toast(`Exported swirl-${exportSlug}.csv (${rowsArr.length} rows)`, "ok");
 }
 
+function _buildAuditCurlCmd(apiPath) {
+  const origin = (typeof window !== "undefined" && window.location && window.location.origin) ? window.location.origin : "";
+  const normPath = (API_BASE && apiPath.startsWith(API_BASE + "/")) ? apiPath.slice(API_BASE.length) : apiPath;
+  return `curl -sS -H "Authorization: Bearer $SWIRL_CLOUD_API_KEY" "${origin}${API_BASE}${normPath}"`;
+}
+
 function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload, bodySlot, rawPre }) {
   let showRaw = false;
   const mkBtn = (text, tip, onclick) => el("button", { class: "btn btn-sm", type: "button", text, title: tip, onclick });
@@ -208,21 +214,16 @@ function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload,
   const copyMdBtn = mkBtn("Copy MD (C)", "Copy Markdown summary to clipboard (keyboard shortcut: C)", () => _copyAuditSummaryMarkdown(title, apiPath, getPayload()));
   const exportCsvBtn = mkBtn("Export CSV (V)", "Download live audit CSV table (keyboard shortcut: V)", () => _exportAuditPayloadCsv(getPayload(), exportSlug));
   const exportJsonBtn = mkBtn("Export JSON (E)", "Download live audit JSON (keyboard shortcut: E)", () => {
-    const latestPayload = getPayload();
-    if (!latestPayload) return;
-    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    downloadFile(`swirl-${exportSlug}-${ts}.json`, JSON.stringify(latestPayload, null, 2), "application/json");
+    const p = getPayload();
+    if (!p) return;
+    downloadFile(`swirl-${exportSlug}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`, JSON.stringify(p, null, 2), "application/json");
     toast(`Exported swirl-${exportSlug}.json`, "ok");
   });
   const copyJsonBtn = mkBtn("Copy JSON (O)", "Copy full live audit JSON to clipboard (keyboard shortcut: O)", () => {
-    const latestPayload = getPayload();
-    if (latestPayload) _copyAuditClipboard(JSON.stringify(latestPayload, null, 2), "Live audit JSON copied to clipboard");
+    const p = getPayload();
+    if (p) _copyAuditClipboard(JSON.stringify(p, null, 2), "Live audit JSON copied to clipboard");
   });
-  const copyCurlBtn = mkBtn("Copy cURL (U)", "Copy API cURL command to clipboard (keyboard shortcut: U)", () => {
-    const origin = (typeof window !== "undefined" && window.location && window.location.origin) ? window.location.origin : "";
-    const normPath = (API_BASE && apiPath.startsWith(API_BASE + "/")) ? apiPath.slice(API_BASE.length) : apiPath;
-    _copyAuditClipboard(`curl -sS -H "Authorization: Bearer $SWIRL_CLOUD_API_KEY" "${origin}${API_BASE}${normPath}"`, "API cURL command copied to clipboard");
-  });
+  const copyCurlBtn = mkBtn("Copy cURL (U)", "Copy API cURL command to clipboard (keyboard shortcut: U)", () => _copyAuditClipboard(_buildAuditCurlCmd(apiPath), "API cURL command copied to clipboard"));
   return { rawBtn, copyMdBtn, exportCsvBtn, exportJsonBtn, copyJsonBtn, copyCurlBtn };
 }
 

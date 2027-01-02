@@ -511,23 +511,24 @@ async function _openRegistryHygieneModal() {
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit registry", "err")); }
 }
 
+function _openRegistryRepoTagsModal(r) {
+  openAsyncAuditModal(`OCI Tags — ${r.path}`, t("loading"), `/v1/live/gitlab/registry/${r.projectId}/${r.id}/tags`, (tSlot, tr) => {
+    const tlist = tr.tags || [];
+    tSlot.appendChild(tlist.length ? buildTable(["Tag", "Full OCI Reference", "Copy"], tlist.map((tg) => [
+      cellMono(tg.name, true), cellMonoMd(tg.location), btnSm("Copy", () => copyText(tg.location, tg.name)),
+    ])) : cardSub("No tags currently stored in this repository."));
+  });
+}
+
 function _renderPipelinesRegistryCard(slot, regRes) {
   if (!regRes || !regRes.available) return;
-  const repos = regRes.repositories || [];
-  const gc = regRes.onlineGc || {};
-  const hideCache = checkInput(true);
-  const regSlot = divBox();
+  const [repos, gc, hideCache, regSlot] = [regRes.repositories || [], regRes.onlineGc || {}, checkInput(true), divBox()];
   function paintRepos() {
     const rows = repos.filter((r) => !hideCache.checked || !r.isCache);
     regSlot.textContent = "";
     regSlot.appendChild(rows.length ? buildTable(["OCI Repository", "Type", "Location", "Action"], rows.map((r) => [
       cellMono(r.path, true), cellPill(r.isCache ? "build cache" : "image", r.isCache ? "muted" : "ok"), cellMonoMd(r.location),
-      btnSm("Tags", () => openAsyncAuditModal(`OCI Tags — ${r.path}`, t("loading"), `/v1/live/gitlab/registry/${r.projectId}/${r.id}/tags`, (tSlot, tr) => {
-        const tlist = tr.tags || [];
-        tSlot.appendChild(tlist.length ? buildTable(["Tag", "Full OCI Reference", "Copy"], tlist.map((tg) => [
-          cellMono(tg.name, true), cellMonoMd(tg.location), btnSm("Copy", () => copyText(tg.location, tg.name)),
-        ])) : cardSub("No tags currently stored in this repository."));
-      })),
+      btnSm("Tags", () => _openRegistryRepoTagsModal(r)),
     ])) : cardSub("No container repositories match this filter."));
   }
   hideCache.addEventListener("change", paintRepos);
@@ -928,34 +929,34 @@ function _openBackupRpoAuditModal() {
   });
 }
 
+function _populateBackupsLonghornHealthCard(lhCard, sh) {
+  const [ss, vols] = [sh.summary || {}, sh.volumes || []];
+  lhCard.style.display = "";
+  const statusCls = (ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok");
+  const statusText = (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`);
+  lhCard.appendChild(cardHeader(
+    `Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`,
+    `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`,
+    pageActions(
+      cellPill(statusText, statusCls),
+      btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"),
+      btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
+      btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))),
+    ),
+  ));
+  lhCard.appendChild(buildTable(["PVC / Volume", "State", "Robustness", "Replicas", "Actual / Nominal", "Last Off-Site Backup"], vols.slice(0, 25).map((v) => [
+    divBox(cellMonoMd(v.pvcRef || v.name, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
+    cellPill(v.state, v.state === "attached" ? "info" : "muted"),
+    cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
+    cellMono(String(v.replicas)), cellMono(`${v.actualGiB} / ${v.nominalGiB} GiB`), v.lastBackupAt ? formatDate(v.lastBackupAt) : "—",
+  ])));
+}
+
 function _renderBackupsLonghornHealth(slot) {
   const lhCard = cardStyled("margin-bottom:14px;display:none");
   slot.appendChild(lhCard);
   apiGet("/v1/live/storage/health").then((sh) => {
-    if (!sh || !sh.available || !(sh.volumes || []).length) return;
-    const ss = sh.summary || {};
-    const vols = sh.volumes || [];
-    lhCard.style.display = "";
-    const statusCls = (ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok");
-    const statusText = (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`);
-    lhCard.appendChild(cardHeader(
-      `Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`,
-      `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`,
-      pageActions(
-        cellPill(statusText, statusCls),
-        btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"),
-        btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
-        btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))),
-      ),
-    ));
-    lhCard.appendChild(buildTable(["PVC / Volume", "State", "Robustness", "Replicas", "Actual / Nominal", "Last Off-Site Backup"], vols.slice(0, 25).map((v) => [
-      divBox(cellMonoMd(v.pvcRef || v.name, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
-      cellPill(v.state, v.state === "attached" ? "info" : "muted"),
-      cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
-      cellMono(String(v.replicas)),
-      cellMono(`${v.actualGiB} / ${v.nominalGiB} GiB`),
-      v.lastBackupAt ? formatDate(v.lastBackupAt) : "—",
-    ])));
+    if (sh && sh.available && (sh.volumes || []).length) _populateBackupsLonghornHealthCard(lhCard, sh);
   }).catch(() => {});
 }
 
@@ -1137,6 +1138,21 @@ async function renderLiveTabBackups(slot, ctx) {
   _renderBackupsPvcsAndSnapshots(slot, backups.backupVolumes || [], backups.pvcs || [], backups.snapshots || []);
 }
 
+function _appendDrainReadinessDetails(holder, dr) {
+  if ((dr.pdbBlockers || []).length) {
+    holder.appendChild(subHeading(`PodDisruptionBudget Blockers (${dr.pdbBlockers.length})`, "margin:12px 0 6px"));
+    holder.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired", "Allowed"], dr.pdbBlockers.map((p) => [
+      cellMono(p.namespace), cellMono(p.name, true), `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(p.disruptionsAllowed, "warn", true),
+    ])));
+  }
+  if ((dr.statefulImpacts || []).length) {
+    holder.appendChild(el("details", { style: "margin-top:10px" },
+      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `StatefulSets requiring graceful unmount (${dr.statefulImpacts.length})` }),
+      divStyled("margin-top:6px", buildTable(["Namespace", "StatefulSet", "Ready / Replicas"], dr.statefulImpacts.map((s) => [cellMono(s.namespace), cellMono(s.name, true), `${s.ready} / ${s.replicas}`]))),
+    ));
+  }
+}
+
 function _renderDrainReadinessBody(holder, dr) {
   const sm = dr.summary || {};
   const vCls = dr.verdict === "ready-for-rolling-drain" ? "ok" : (dr.verdict === "blocked-by-freeze" ? "err" : "warn");
@@ -1153,19 +1169,7 @@ function _renderDrainReadinessBody(holder, dr) {
     cellPill(st.status, st.status === "pass" ? "pill-ok" : (st.status === "fail" ? "pill-err" : (st.status === "warn" ? "pill-warn" : "pill-muted"))),
     st.detail || "—",
   ])));
-  if ((dr.pdbBlockers || []).length) {
-    holder.appendChild(subHeading(`PodDisruptionBudget Blockers (${dr.pdbBlockers.length})`, "margin:12px 0 6px"));
-    holder.appendChild(buildTable(["Namespace", "PDB", "Healthy / Desired", "Allowed"], dr.pdbBlockers.map((p) => [
-      cellMono(p.namespace), cellMono(p.name, true), `${p.currentHealthy} / ${p.desiredHealthy}`,
-      cellPill(p.disruptionsAllowed, "warn", true),
-    ])));
-  }
-  if ((dr.statefulImpacts || []).length) {
-    holder.appendChild(el("details", { style: "margin-top:10px" },
-      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `StatefulSets requiring graceful unmount (${dr.statefulImpacts.length})` }),
-      divStyled("margin-top:6px", buildTable(["Namespace", "StatefulSet", "Ready / Replicas"], dr.statefulImpacts.map((s) => [cellMono(s.namespace), cellMono(s.name, true), `${s.ready} / ${s.replicas}`]))),
-    ));
-  }
+  _appendDrainReadinessDetails(holder, dr);
 }
 
 async function _openLiveDrainReadinessModal() {

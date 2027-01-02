@@ -801,29 +801,18 @@ async function _runDiagnosticsPillarSweep(sweepBanner) {
   const t0 = Date.now();
   try {
     const [pulse, sc, jobs, es, pvc, therm] = await Promise.all([
-      apiGet("/v1/live/executive/pulse"),
-      apiGet("/v1/live/platform/domains-scorecard"),
-      apiGet("/v1/live/prometheus/jobs-up"),
-      apiGet("/v1/live/vault/es-freshness"),
-      apiGet("/v1/live/storage/pvc-health"),
-      apiGet("/v1/live/host/thermals-fds"),
+      apiGet("/v1/live/executive/pulse"), apiGet("/v1/live/platform/domains-scorecard"),
+      apiGet("/v1/live/prometheus/jobs-up"), apiGet("/v1/live/vault/es-freshness"),
+      apiGet("/v1/live/storage/pvc-health"), apiGet("/v1/live/host/thermals-fds"),
     ]);
-    const ms = Date.now() - t0;
-    const scSm = sc.summary || {};
-    const jbSm = jobs.summary || {};
-    const esSm = es.summary || {};
-    const pvSm = pvc.summary || {};
-    const thSm = therm.summary || {};
+    const [scSm, jbSm, esSm, pvSm, thSm] = [sc.summary || {}, jobs.summary || {}, es.summary || {}, pvc.summary || {}, therm.summary || {}];
     const allGreen = pulse.status === "green" && jbSm.allUp !== false && esSm.failedCount === 0 && pvSm.allBound !== false;
     sweepBanner.textContent = "";
     sweepBanner.appendChild(el("div", { class: `callout ${allGreen ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" },
-      cellStrong(`6-Pillar Sweep (${ms}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}`),
+      cellStrong(`6-Pillar Sweep (${Date.now() - t0}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}`),
       cellMonoSm(`Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C`),
     ));
-  } catch (e) {
-    sweepBanner.textContent = "";
-    sweepBanner.appendChild(renderActionableError(e));
-  }
+  } catch (e) { sweepBanner.textContent = ""; sweepBanner.appendChild(renderActionableError(e)); }
 }
 
 async function _runDiagnosticsDomainSweep(sweepBanner, kind) {
@@ -1077,8 +1066,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     lastFiltered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
     _renderDiagnosticsHubStatusLine(statusLine, {
       filteredCount: lastFiltered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList,
-      onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); },
-      onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
+      onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); }, onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
     });
     _renderDiagnosticsHubList(listSlot, lastFiltered, activeCat, { pinnedSet, togglePin, launchItem });
   };

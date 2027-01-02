@@ -1592,10 +1592,10 @@ vm.runInContext(`(async () => {
                 for end in range(start + 1, len(lines)):
                     if lines[end] == "}":
                         length = end - start + 1
-                        if length >= 31:
+                        if length >= 30:
                             long_js.append(f"{js_path.name}:{start + 1} {m.group(1)} ({length}L)")
                         break
-        self.assertEqual([], long_js, f"Console JS functions >= 31L: {long_js}")
+        self.assertEqual([], long_js, f"Console JS functions >= 30L: {long_js}")
 
         branch_nodes = (_ast.If, _ast.For, _ast.AsyncFor, _ast.While, _ast.ExceptHandler, _ast.With, _ast.AsyncWith, _ast.IfExp)
         complex_py = []
@@ -1603,6 +1603,7 @@ vm.runInContext(`(async () => {
             sorted((ROOT / "scripts").glob("*.py"))
             + sorted((ROOT / "scripts/lib/cloud_api").rglob("*.py"))
             + sorted((ROOT / "scripts/lib/cloud_cp").rglob("*.py"))
+            + sorted((ROOT / "scripts/lib/live_k8s").rglob("*.py"))
         )
         strict_set = set(strict_br8_paths)
         other_lib_paths = [p for p in sorted((ROOT / "scripts/lib").rglob("*.py")) if p not in strict_set]
