@@ -844,6 +844,9 @@ def _add_baremetal_governance_parsers(bm_sub):
     wg.add_argument("--port", type=int, default=51820)
     wg.add_argument("--mtu", type=int, default=1420)
     wg.add_argument("--rotation-days", type=int, default=90)
+    rs = bm_sub.add_parser("readiness-seal", help="Generate SHA-256 5-pillar EU Bare-Metal Sovereignty & Readiness Seal")
+    rs.add_argument("--org-name", default="Sovereign EU Platform")
+    rs.add_argument("--allow-no-secure-boot", action="store_true")
 
 
 def build_parser():
@@ -1548,56 +1551,23 @@ def _run_remote_baremetal_server_action(args, base):
 
 
 def _remote_baremetal_planning_routes(args):
+    g = lambda k, d=None: getattr(args, k, d)
+    b = lambda k: (None, "true")[bool(g(k, False))]
     return {
         "sla-audit": ("GET", "/v1/baremetal/sla-audit", None, None),
-        "latency-matrix": ("GET", "/v1/baremetal/latency-matrix", None, {"target_rtt_ms": getattr(args, "target_rtt_ms", 15.0)}),
-        "renewals": ("GET", "/v1/baremetal/renewals", None, {
-            "refresh_horizon_months": getattr(args, "refresh_horizon_months", 36),
-            "notice_lead_days": getattr(args, "notice_lead_days", 30),
-        }),
-        "migration-plan": ("GET", "/v1/baremetal/migration-plan", None, {
-            "target_provider": getattr(args, "target_provider", "") or None,
-            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
-        }),
-        "benchmarks": ("GET", "/v1/baremetal/benchmarks", None, {
-            "workload": getattr(args, "workload", "general"),
-            "provider": getattr(args, "provider", "") or None,
-            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
-            "limit": getattr(args, "limit", 25),
-        }),
-        "dr-simulate": ("POST", "/v1/baremetal/dr-simulate", {
-            "scenario": getattr(args, "scenario", "provider"),
-            "target": getattr(args, "target", ""),
-        }, None),
-        "budget-forecast": ("GET", "/v1/baremetal/budget-forecast", None, {
-            "months": getattr(args, "months", 24),
-            "growth_per_quarter": getattr(args, "growth_per_quarter", 1),
-            "vat_pct": getattr(args, "vat_pct", 20.0),
-            "avg_node_eur": getattr(args, "avg_node_eur", 89.0),
-        }),
-        "firmware-audit": ("GET", "/v1/baremetal/firmware-audit", None, {
-            "allow_no_secure_boot": (None, "true")[bool(getattr(args, "allow_no_secure_boot", False))],
-        }),
-        "rfp-pack": ("GET", "/v1/baremetal/rfp-pack", None, {
-            "org_name": getattr(args, "org_name", "Sovereign EU Platform"),
-            "nodes": getattr(args, "nodes", 3), "min_cores": getattr(args, "min_cores", 8),
-            "min_ram_gib": getattr(args, "min_ram_gib", 64), "min_storage_gib": getattr(args, "min_storage_gib", 900),
-            "max_unit_eur": getattr(args, "max_unit_eur", None),
-        }),
-        "rack-plan": ("GET", "/v1/baremetal/rack-plan", None, {
-            "rack_u": getattr(args, "rack_u", 42), "voltage_v": getattr(args, "voltage_v", 230),
-            "pdu_amps": getattr(args, "pdu_amps", 16.0),
-        }),
-        "jurisdiction-audit": ("GET", "/v1/baremetal/jurisdiction-audit", None, {
-            "allow_non_eu_parent": (None, "true")[bool(getattr(args, "allow_non_eu_parent", False))],
-        }),
-        "burn-in-summary": ("GET", "/v1/baremetal/burn-in-summary", None, {
-            "max_wear_pct": getattr(args, "max_wear_pct", 80.0),
-        }),
-        "wireguard-mesh": ("GET", "/v1/baremetal/wireguard-mesh", None, {
-            "port": getattr(args, "port", 51820), "mtu": getattr(args, "mtu", 1420),
-            "rotation_days": getattr(args, "rotation_days", 90),
-        }),
+        "latency-matrix": ("GET", "/v1/baremetal/latency-matrix", None, {"target_rtt_ms": g("target_rtt_ms", 15.0)}),
+        "renewals": ("GET", "/v1/baremetal/renewals", None, {"refresh_horizon_months": g("refresh_horizon_months", 36), "notice_lead_days": g("notice_lead_days", 30)}),
+        "migration-plan": ("GET", "/v1/baremetal/migration-plan", None, {"target_provider": g("target_provider", "") or None, "max_monthly_eur": g("max_monthly_eur")}),
+        "benchmarks": ("GET", "/v1/baremetal/benchmarks", None, {"workload": g("workload", "general"), "provider": g("provider", "") or None, "max_monthly_eur": g("max_monthly_eur"), "limit": g("limit", 25)}),
+        "dr-simulate": ("POST", "/v1/baremetal/dr-simulate", {"scenario": g("scenario", "provider"), "target": g("target", "")}, None),
+        "budget-forecast": ("GET", "/v1/baremetal/budget-forecast", None, {"months": g("months", 24), "growth_per_quarter": g("growth_per_quarter", 1), "vat_pct": g("vat_pct", 20.0), "avg_node_eur": g("avg_node_eur", 89.0)}),
+        "firmware-audit": ("GET", "/v1/baremetal/firmware-audit", None, {"allow_no_secure_boot": b("allow_no_secure_boot")}),
+        "rfp-pack": ("GET", "/v1/baremetal/rfp-pack", None, {"org_name": g("org_name", "Sovereign EU Platform"), "nodes": g("nodes", 3), "min_cores": g("min_cores", 8), "min_ram_gib": g("min_ram_gib", 64), "min_storage_gib": g("min_storage_gib", 900), "max_unit_eur": g("max_unit_eur")}),
+        "rack-plan": ("GET", "/v1/baremetal/rack-plan", None, {"rack_u": g("rack_u", 42), "voltage_v": g("voltage_v", 230), "pdu_amps": g("pdu_amps", 16.0)}),
+        "jurisdiction-audit": ("GET", "/v1/baremetal/jurisdiction-audit", None, {"allow_non_eu_parent": b("allow_non_eu_parent")}),
+        "burn-in-summary": ("GET", "/v1/baremetal/burn-in-summary", None, {"max_wear_pct": g("max_wear_pct", 80.0)}),
+        "wireguard-mesh": ("GET", "/v1/baremetal/wireguard-mesh", None, {"port": g("port", 51820), "mtu": g("mtu", 1420), "rotation_days": g("rotation_days", 90)}),
+        "readiness-seal": ("GET", "/v1/baremetal/readiness-seal", None, {"org_name": g("org_name", "Sovereign EU Platform"), "allow_no_secure_boot": b("allow_no_secure_boot")}),
     }
 
 
@@ -1907,6 +1877,7 @@ def _local_baremetal_planning_handlers(plane, args):
         "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(plane, require_eu_owned=not bool(g("allow_non_eu_parent", False))),
         "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(plane, max_wear_pct=g("max_wear_pct", 80.0)),
         "wireguard-mesh": lambda: eu_baremetal.build_wireguard_mesh_configs(plane, listen_port=g("port", 51820), mtu=g("mtu", 1420), rotation_days=g("rotation_days", 90)),
+        "readiness-seal": lambda: eu_baremetal.build_readiness_seal(plane, org_name=g("org_name", "Sovereign EU Platform"), require_secure_boot=not bool(g("allow_no_secure_boot", False))),
     }
 
 

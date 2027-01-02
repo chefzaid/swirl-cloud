@@ -367,6 +367,11 @@ _TOOL_SPECS = [
         "description": "Read-only zero-secret WireGuard full-mesh wg0.conf peer template & Vault key rotation planner for EU dedicated servers.",
         "inputSchema": {"type": "object", "properties": {"port": {"type": "integer"}, "mtu": {"type": "integer"}, "rotation_days": {"type": "integer"}}},
     },
+    {
+        "name": "swirl_baremetal_readiness_seal",
+        "description": "Read-only SHA-256 sealed 5-pillar EU Bare-Metal Sovereignty & Operational Readiness Executive Certificate.",
+        "inputSchema": {"type": "object", "properties": {"org_name": {"type": "string"}, "allow_no_secure_boot": {"type": "boolean"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1730,6 +1735,10 @@ class McpServer:
         "swirl_baremetal_wireguard_mesh": lambda self, a: eu_baremetal.build_wireguard_mesh_configs(
             self.plane, listen_port=int(a.get("port") or 51820),
             mtu=int(a.get("mtu") or 1420), rotation_days=int(a.get("rotation_days") or 90),
+        ),
+        "swirl_baremetal_readiness_seal": lambda self, a: eu_baremetal.build_readiness_seal(
+            self.plane, org_name=str(a.get("org_name") or "Sovereign EU Platform"),
+            require_secure_boot=not bool(a.get("allow_no_secure_boot")),
         ),
     }
 
