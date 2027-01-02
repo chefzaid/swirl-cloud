@@ -1609,10 +1609,10 @@ vm.runInContext(`(async () => {
                     if br >= 7:
                         complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br} >= 7)")
                     fn_len = node.end_lineno - node.lineno + 1
-                    if fn_len >= 80:
-                        long_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} ({fn_len}L >= 80L)")
+                    if fn_len >= 70:
+                        long_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} ({fn_len}L >= 70L)")
         self.assertEqual([], complex_py, f"Python functions with br >= 7: {complex_py}")
-        self.assertEqual([], long_py, f"Python functions with length >= 80L: {long_py}")
+        self.assertEqual([], long_py, f"Python functions with length >= 70L: {long_py}")
 
     def test_no_undefined_python_names_in_scripts(self):
         import ast as _ast
