@@ -794,6 +794,16 @@ def _add_baremetal_parsers(sub):
     bp_adv.add_argument("--retention-days", type=int, default=35)
     bp_adv.add_argument("--storage-multiplier", type=float, default=1.5)
     bp_adv.add_argument("--allow-non-worm", action="store_true")
+    inc_ls = bm_sub.add_parser("incidents", help="List recorded EU dedicated-server hoster outage incidents")
+    inc_ls.add_argument("--provider", default="")
+    inc_add = bm_sub.add_parser("incident-add", help="Record an audited EU hoster outage incident for SLA credit tracking")
+    inc_add.add_argument("--provider", required=True)
+    inc_add.add_argument("--downtime-minutes", type=int, required=True)
+    inc_add.add_argument("--summary", required=True)
+    inc_add.add_argument("--datacenter", default="")
+    inc_add.add_argument("--category", default="network")
+    inc_add.add_argument("--ticket-ref", default="")
+    bm_sub.add_parser("sla-audit", help="Audit EU hoster monthly uptime % against contractual SLAs & calculate EUR credits")
 
 
 def build_parser():
@@ -1538,6 +1548,13 @@ def _run_remote_baremetal(args, base):
             "storage_multiplier": getattr(args, "storage_multiplier", 1.5),
             "allow_non_worm": "true" if getattr(args, "allow_non_worm", False) else None,
         }),
+        "incidents": ("GET", "/v1/baremetal/incidents", None, {"provider": getattr(args, "provider", None) or None}),
+        "incident-add": ("POST", "/v1/baremetal/incidents", {
+            "provider": getattr(args, "provider", ""), "downtime_minutes": getattr(args, "downtime_minutes", 0),
+            "summary": getattr(args, "summary", ""), "datacenter": getattr(args, "datacenter", ""),
+            "category": getattr(args, "category", "network"), "ticket_ref": getattr(args, "ticket_ref", ""),
+        }, None),
+        "sla-audit": ("GET", "/v1/baremetal/sla-audit", None, None),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1822,6 +1839,13 @@ def _run_local_baremetal_read(plane, args):
             storage_multiplier=getattr(args, "storage_multiplier", 1.5),
             require_worm=not bool(getattr(args, "allow_non_worm", False)),
         ),
+        "incidents": lambda: eu_baremetal.list_provider_incidents(plane, provider=getattr(args, "provider", None) or None),
+        "incident-add": lambda: eu_baremetal.record_provider_incident(
+            plane, provider=args.provider, downtime_minutes=args.downtime_minutes, summary=args.summary,
+            datacenter=args.datacenter, category=args.category, ticket_ref=args.ticket_ref,
+            actor=args.actor, role=args.role,
+        ),
+        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(plane),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,
             min_ram_gib=args.min_ram_gib, provider=args.provider, require_ecc=args.ecc,

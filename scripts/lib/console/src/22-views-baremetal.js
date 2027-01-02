@@ -559,13 +559,29 @@ function _bmOpenBackupPlacementModal() {
   load();
 }
 
+function _bmOpenSlaAuditModal() {
+  const [provSel, minIn, sumIn, outSlot] = [el("select", { class: "input", style: "max-width:140px" }, _bmOptionList(["ovhcloud", "scaleway", "hetzner", "leaseweb", "ikoula", "ionos", "contabo", "redfish-byo"].map((p) => [p, p]))), el("input", { class: "input", type: "number", value: "60", min: "1", style: "max-width:85px", placeholder: "Mins" }), el("input", { class: "input", placeholder: "Outage summary (e.g. GRA uplink drop)", style: "min-width:220px" }), divText("Auditing EU hoster SLA compliance & claimable EUR credits…")];
+  const load = async () => {
+    const r = await apiRequest("GET", "/baremetal/sla-audit");
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("SLA Breaches", `${r.breachedProviders || 0} hoster(s)`, `${r.totalIncidents || 0} logged incident(s)`), kpiCard("Claimable Credits", `${r.totalClaimableCreditEur || 0} €/mo`, "Contractual SLA refund tiers"), kpiCard("Audit SHA-256", String(r.auditSha256 || "").slice(0, 12), "Ready for provider billing ticket")));
+    const rows = (r.providers || []).map((p) => [cellStrong(p.displayName), `${p.contractSlaPct}%`, `${p.observedUptimePct}% (${p.downtimeMinutes}m)`, cellPill(p.slaBreached ? `BREACH (${p.creditPct}% credit)` : "MEETS SLA", p.slaBreached ? "err" : "ok"), `${p.claimableCreditEur} €`]);
+    outSlot.appendChild(buildTable(["EU Hoster", "SLA", "Observed Uptime", "Status", "Credit Claim"], rows));
+  };
+  const logInc = async () => {
+    try { await apiRequest("POST", "/baremetal/incidents", { provider: provSel.value, downtime_minutes: Number(minIn.value || 60), summary: sumIn.value.trim() || "Provider network outage" }); sumIn.value = ""; toast("Recorded provider outage incident", "ok"); load(); } catch (e) { toast(String(e.message || e), "err"); }
+  };
+  openModal("EU Dedicated Hoster SLA Compliance & Credit Claim Tracker", divBox(_bmRow([provSel, minIn, sumIn, btnSm("Log Incident", logInc, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal),
-    btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
   container.appendChild(slot);
