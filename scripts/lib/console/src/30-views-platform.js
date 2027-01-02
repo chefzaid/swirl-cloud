@@ -1833,6 +1833,18 @@ function _buildDevJitGrantCard(onGrant) {
   );
 }
 
+async function _authorizeDevExecSession(errSlot, outSlot, payload) {
+  errSlot.textContent = "";
+  outSlot.textContent = "";
+  try {
+    const r = await apiRequest("POST", `${scopeBase()}/exec/session`, payload);
+    outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Session Authorized: ${r.session.session_id}`, null, btnSm("Copy Command", () => copyText(r.cli, "Session CLI"))),
+      codeBox(r.cli),
+    ));
+    toast(`Authorized ${r.session.action} session ${r.session.session_id}`, "ok");
+  } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+}
+
 function _renderDevTabExec(container, errSlot, outSlot) {
   const actSel = selBox(...["logs", "shell", "port-forward"].map((x) => optEl(x, x)));
   const envSel = selBox(...["int", "uat", "preview", "prod"].map((x) => optEl(x, x)));
@@ -1848,22 +1860,31 @@ function _renderDevTabExec(container, errSlot, outSlot) {
       checkRow(dbCb, "Target is a database"),
       checkRow(persCb, "Using personal short-lived DB login"),
     ),
-    btn("Authorize Session & Generate CLI Command", async () => {
-      errSlot.textContent = "";
-      outSlot.textContent = "";
-      try {
-        const r = await apiRequest("POST", `${scopeBase()}/exec/session`, {
-          action: actSel.value, env: envSel.value, target: tgtIn.value.trim(),
-          is_database: dbCb.checked, personal_db_login: persCb.checked, jit_grant: envSel.value === "prod" ? lastJitGrant : null,
-        });
-        outSlot.appendChild(cardStyled("margin-top:12px", cardHeader(`Session Authorized: ${r.session.session_id}`, null, btnSm("Copy Command", () => copyText(r.cli, "Session CLI"))),
-          codeBox(r.cli),
-        ));
-        toast(`Authorized ${r.session.action} session ${r.session.session_id}`, "ok");
-      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary"),
+    btn("Authorize Session & Generate CLI Command", () => _authorizeDevExecSession(errSlot, outSlot, {
+      action: actSel.value, env: envSel.value, target: tgtIn.value.trim(),
+      is_database: dbCb.checked, personal_db_login: persCb.checked, jit_grant: envSel.value === "prod" ? lastJitGrant : null,
+    }), "btn btn-primary"),
   ));
   container.appendChild(outSlot);
+}
+
+async function _execDevApiTryGet(pathTemplate, paramNames, paramInputs, metaBar, resSlot) {
+  let resolved = pathTemplate;
+  for (const pn of paramNames) {
+    const v = (paramInputs[pn].value || "").trim();
+    if (!v) { metaBar.textContent = `Missing required parameter: ${pn}`; return; }
+    resolved = resolved.replace(`{${pn}}`, encodeURIComponent(v));
+  }
+  metaBar.textContent = `GET ${resolved} …`; resSlot.textContent = "Executing live GET…";
+  const t0 = performance.now();
+  try {
+    const txt = JSON.stringify(await apiGet(resolved), null, 2);
+    metaBar.textContent = `HTTP 200 · ${Math.round(performance.now() - t0)} ms · ${(txt.length / 1024).toFixed(1)} KiB · ${resolved}`;
+    resSlot.textContent = txt;
+  } catch (err) {
+    metaBar.textContent = `HTTP ${err.status || "error"} · ${Math.round(performance.now() - t0)} ms · ${resolved}`;
+    resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
+  }
 }
 
 function _openDevApiTryGetModal(pathTemplate) {
@@ -1876,24 +1897,7 @@ function _openDevApiTryGetModal(pathTemplate) {
   }
   const metaBar = el("div", { class: "card-sub mono", style: "margin-bottom:6px", text: "Ready" });
   const resSlot = codeBox(paramNames.length ? "Fill path parameter(s) above and click Run GET." : "Executing live GET…", "max-height:55vh;overflow:auto");
-  async function execGet() {
-    let resolved = pathTemplate;
-    for (const pn of paramNames) {
-      const v = (paramInputs[pn].value || "").trim();
-      if (!v) { metaBar.textContent = `Missing required parameter: ${pn}`; return; }
-      resolved = resolved.replace(`{${pn}}`, encodeURIComponent(v));
-    }
-    metaBar.textContent = `GET ${resolved} …`; resSlot.textContent = "Executing live GET…";
-    const t0 = performance.now();
-    try {
-      const txt = JSON.stringify(await apiGet(resolved), null, 2);
-      metaBar.textContent = `HTTP 200 · ${Math.round(performance.now() - t0)} ms · ${(txt.length / 1024).toFixed(1)} KiB · ${resolved}`;
-      resSlot.textContent = txt;
-    } catch (err) {
-      metaBar.textContent = `HTTP ${err.status || "error"} · ${Math.round(performance.now() - t0)} ms · ${resolved}`;
-      resSlot.textContent = `HTTP ${err.status || "error"}: ${err.message}`;
-    }
-  }
+  const execGet = () => _execDevApiTryGet(pathTemplate, paramNames, paramInputs, metaBar, resSlot);
   openModal(`Live API Explorer — GET ${pathTemplate}`, divBox(paramNames.length ? divStyled("display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap", paramRow, el("button", { class: "btn btn-sm btn-primary", type: "button", style: "margin-bottom:10px", text: "Run GET", onclick: execGet })) : null, metaBar, resSlot),
     [btnSm("Copy JSON", () => copyText(resSlot.textContent, pathTemplate)), btn(t("close"), closeModal)]);
   if (!paramNames.length) execGet();

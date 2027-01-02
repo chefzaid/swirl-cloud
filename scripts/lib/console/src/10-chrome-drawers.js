@@ -941,10 +941,7 @@ function _sidebarNavGroups() {
       item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"),
       item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"),
     ]),
-    grp("grpApps", [
-      item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"),
-      item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub"),
-    ]),
+    grp("grpApps", [item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"), item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub")]),
     grp("grpFinops", [
       item("finops", "EU", "navFinops"), item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }),
       item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys"),

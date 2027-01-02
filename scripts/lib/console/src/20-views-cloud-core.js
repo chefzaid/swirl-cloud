@@ -195,6 +195,15 @@ function _populateOverviewLiveKpis(liveKpiSlot) {
   });
 }
 
+const _OVERVIEW_LIVE_LAUNCHERS = [
+  { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
+  { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
+  { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
+  { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
+  { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
+  { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
+];
+
 function _renderOverviewLiveHero(container, me) {
   const liveKpiSlot = kpiRow(kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
     kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
@@ -213,14 +222,7 @@ function _renderOverviewLiveHero(container, me) {
       cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
     )),
     liveKpiSlot,
-    grid3([
-      { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
-      { title: "Backups & 1-Click DB Restore", tag: "DR", desc: "Longhorn snapshots, sandbox PVC restore, and PostgreSQL/MongoDB restore verification Jobs.", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
-      { title: "People & Access (IAM)", tag: "SSO", desc: "Live Keycloak users, groups, invites, password/MFA resets, and instant JML offboarding.", run: () => navigate("live-iam") },
-      { title: "Write-Only Vault & Webhooks", tag: "KV", desc: "Write/patch app secrets without exposing plaintext and dispatch signed HMAC webhooks.", run: () => navigate("config-webhooks") },
-      { title: "FinOps Invoices & Auto-Sleep", tag: "EUR", desc: "Live Prometheus EUR metering, SHA-256 sealed invoices, and non-prod office-hours CronJobs.", run: () => { state.finopsTab = "live-metering"; navigate("finops"); } },
-      { title: "HYOK Kill-Switch & Auditor Room", tag: "SEC", desc: "Live Vault Transit HYOK lock/restore, K8s support-access RBAC, and external Auditor Portal.", run: () => navigate("security-trust") },
-    ].map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
+    grid3(_OVERVIEW_LIVE_LAUNCHERS.map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
       choiceTitle(spanText(c.title), cellPill(c.tag, "ok")),
       choiceDesc(c.desc),
     ))),
@@ -1238,16 +1240,18 @@ function _buildEnrolledHostsCard(items) {
   return hvCard;
 }
 
+async function _syncClusterNodesAction() {
+  try {
+    const n = (await apiRequest("POST", "/sync/run", {})).nodes || {};
+    toast(`Synced ${n.nodes || 0} Kubernetes node(s) (${n.enrolled || 0} enrolled, ${n.updated || 0} updated)`, "ok");
+    await refreshCoreData();
+    renderView();
+  } catch (e) { toast(String(e.message || e), "err"); }
+}
+
 async function renderHosts(container) {
   container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [
-    btnSm("Sync Cluster Nodes", async () => {
-      try {
-        const n = (await apiRequest("POST", "/sync/run", {})).nodes || {};
-        toast(`Synced ${n.nodes || 0} Kubernetes node(s) (${n.enrolled || 0} enrolled, ${n.updated || 0} updated)`, "ok");
-        await refreshCoreData();
-        renderView();
-      } catch (e) { toast(String(e.message || e), "err"); }
-    }),
+    btnSm("Sync Cluster Nodes", _syncClusterNodesAction),
     btn("+ Enroll Host", _openEnrollHostModal, "btn btn-primary"),
   ]));
   const slot = divText(t("loading"));
@@ -1849,28 +1853,32 @@ function _quotaMeterCard(label, valText, used, limit) {
   return kpiCard(label, valText, "", meter(used || 0, limit || 1));
 }
 
+function _buildFinopsQuotaCard(quota) {
+  const [u, l, qErr] = [quota.used || {}, quota.limits || {}, divBox()];
+  const [ceilIn, vcpuIn, ramIn] = [numInput(String(l.monthly_ceiling_eur ?? 500)), numInput(String(l.vcpu ?? 16)), numInput(String(l.memory_mib ?? 32768))];
+  return cardBox(cardHeader(`Project Quotas & Spending Ceiling (${state.org}/${state.project})`), qErr, kpiGrid(
+    _quotaMeterCard("Monthly Spend", formatEur(u.monthly_eur), u.monthly_eur, l.monthly_ceiling_eur),
+    _quotaMeterCard("vCPU", `${u.vcpu ?? 0} / ${l.vcpu ?? 0}`, u.vcpu, l.vcpu),
+    _quotaMeterCard("Memory (MiB)", `${u.memory_mib ?? 0} / ${l.memory_mib ?? 0}`, u.memory_mib, l.memory_mib),
+    _quotaMeterCard("Block Storage (GiB)", `${u.volume_gib ?? 0} / ${l.volume_gib ?? 0}`, u.volume_gib, l.volume_gib),
+  ), formRow(formField(`Monthly Ceiling (${activeCurrency()})`, ceilIn), formField("Max vCPU", vcpuIn), formField("Max RAM (MiB)", ramIn)), btnSm("Save Project Limits", async () => {
+    qErr.textContent = "";
+    try {
+      await apiRequest("PUT", `${scopeBase()}/quotas`, { monthly_ceiling_eur: Number(ceilIn.value), vcpu: Number(vcpuIn.value), memory_mib: Number(ramIn.value) });
+      toast("Project quotas updated", "ok");
+      await refreshCoreData();
+      renderView();
+    } catch (e) { qErr.appendChild(renderActionableError(e)); }
+  }, "btn btn-primary btn-sm"));
+}
+
 async function _renderFinopsQuotas(container) {
   const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
     const [quota, pp, inv] = await Promise.all([apiGet(`${scopeBase()}/quotas`), apiGet("/price-promise"), apiGetOr(`${scopeBase()}/invoice`)]);
     slot.textContent = "";
-    const [u, l, qErr] = [quota.used || {}, quota.limits || {}, divBox()];
-    const [ceilIn, vcpuIn, ramIn] = [numInput(String(l.monthly_ceiling_eur ?? 500)), numInput(String(l.vcpu ?? 16)), numInput(String(l.memory_mib ?? 32768))];
-    slot.appendChild(cardBox(cardHeader(`Project Quotas & Spending Ceiling (${state.org}/${state.project})`), qErr, kpiGrid(
-      _quotaMeterCard("Monthly Spend", formatEur(u.monthly_eur), u.monthly_eur, l.monthly_ceiling_eur),
-      _quotaMeterCard("vCPU", `${u.vcpu ?? 0} / ${l.vcpu ?? 0}`, u.vcpu, l.vcpu),
-      _quotaMeterCard("Memory (MiB)", `${u.memory_mib ?? 0} / ${l.memory_mib ?? 0}`, u.memory_mib, l.memory_mib),
-      _quotaMeterCard("Block Storage (GiB)", `${u.volume_gib ?? 0} / ${l.volume_gib ?? 0}`, u.volume_gib, l.volume_gib),
-    ), formRow(formField(`Monthly Ceiling (${activeCurrency()})`, ceilIn), formField("Max vCPU", vcpuIn), formField("Max RAM (MiB)", ramIn)), btnSm("Save Project Limits", async () => {
-      qErr.textContent = "";
-      try {
-        await apiRequest("PUT", `${scopeBase()}/quotas`, { monthly_ceiling_eur: Number(ceilIn.value), vcpu: Number(vcpuIn.value), memory_mib: Number(ramIn.value) });
-        toast("Project quotas updated", "ok");
-        await refreshCoreData();
-        renderView();
-      } catch (e) { qErr.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary btn-sm")));
+    slot.appendChild(_buildFinopsQuotaCard(quota));
     if (inv) {
       slot.appendChild(cardBox(cardHeader(`Current Month ${inv.currency || activeCurrency()} Invoice Preview (${inv.period || "MTD"})`, null, cellPill(`Total incl. VAT: ${Number(inv.total_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}`, "ok")), cardSub(`Subtotal: ${Number(inv.subtotal_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()} · VAT (${inv.vat_rate_pct ?? 0}%): ${Number(inv.vat_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}`)));
     }

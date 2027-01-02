@@ -15,19 +15,14 @@ function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
   const reasonIn = textInput("Freeze reason", freeze.reason || "scheduled release freeze");
   slot.appendChild(cardBox(el("div", { class: "card-header" },
     el("h3", { class: "card-title" }, spanText("Production Release Freeze"), statusPill(freeze.frozen ? "frozen" : "open")),
-    el("button", {
-      class: `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`,
-      type: "button",
-      text: freeze.frozen ? "Lift Prod Freeze" : "Enable Prod Freeze",
-      onclick: async () => {
-        try {
-          await apiRequest("PUT", `${scopeBase()}/freeze`, { env: "prod", frozen: !freeze.frozen, reason: reasonIn.value.trim() || "operator freeze" });
-          toast(!freeze.frozen ? "Prod release freeze ENABLED" : "Prod release freeze lifted", "warn");
-          await refreshCoreData();
-          renderView();
-        } catch (e) { toast(e.message, "err"); }
-      },
-    }),
+    btnSm(freeze.frozen ? "Lift Prod Freeze" : "Enable Prod Freeze", async () => {
+      try {
+        await apiRequest("PUT", `${scopeBase()}/freeze`, { env: "prod", frozen: !freeze.frozen, reason: reasonIn.value.trim() || "operator freeze" });
+        toast(!freeze.frozen ? "Prod release freeze ENABLED" : "Prod release freeze lifted", "warn");
+        await refreshCoreData();
+        renderView();
+      } catch (e) { toast(e.message, "err"); }
+    }, `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`),
   ), formField("Freeze Reason", reasonIn)));
 }
 
@@ -344,6 +339,18 @@ function _renderTransparencyLiveLedgerCard(slot, liveOps) {
   ]))));
 }
 
+function _renderOrgTransparencyCard(slot, doc, entries) {
+  const orgCard = cardBox(
+    cardHeader(`Organization Cryptographic Transparency Log (${state.org})`),
+    callout(`Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}`, "ok"),
+  );
+  orgCard.appendChild(entries.length
+    ? buildTable(["Seq", "Timestamp", "Operator", "Action", "Target", "Ticket / Reason", "Hash"],
+        entries.map((e) => [e.seq, e.timestamp, e.operator, e.action, e.target_resource, e.reason_or_ticket, cellMono(String(e.entry_hash || "").slice(0, 14))]))
+    : cardSub("Zero break-glass organization interventions recorded on this tenant.", "margin-top:8px"));
+  slot.appendChild(orgCard);
+}
+
 async function renderTransparency(container) {
   container.appendChild(pageHeader(t("navTransparency"), t("transparencyDesc"), "transparency", []));
   const slot = divText(t("loading"));
@@ -354,9 +361,7 @@ async function renderTransparency(container) {
       apiGetLive("/v1/live/host/maintenance", { backups: {} }),
       apiGetOr("/v1/live/audit?limit=100", { items: [] }),
     ]);
-    const entries = doc.entries || [];
-    const bk = (maint && maint.backups) || {};
-    const liveOps = (liveAud && liveAud.items) || [];
+    const [entries, bk, liveOps] = [doc.entries || [], (maint && maint.backups) || {}, (liveAud && liveAud.items) || []];
     slot.textContent = "";
     if (maint && maint.available) {
       slot.appendChild(kpiRow(kpiCard("Daily Audit Log Seal", bk.auditSealAgeHours != null ? `${bk.auditSealAgeHours}h ago` : "—", bk.auditSealDayDocuments != null ? `${bk.auditSealDayDocuments} sealed docs` : "SHA-256 hash chain"),
@@ -366,14 +371,7 @@ async function renderTransparency(container) {
       ));
     }
     _renderTransparencyLiveLedgerCard(slot, liveOps);
-    const orgCard = cardBox(cardHeader(`Organization Cryptographic Transparency Log (${state.org})`), callout(`Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}`, "ok"));
-    if (!entries.length) {
-      orgCard.appendChild(cardSub("Zero break-glass organization interventions recorded on this tenant.", "margin-top:8px"));
-    } else {
-      orgCard.appendChild(buildTable(["Seq", "Timestamp", "Operator", "Action", "Target", "Ticket / Reason", "Hash"],
-        entries.map((e) => [e.seq, e.timestamp, e.operator, e.action, e.target_resource, e.reason_or_ticket, cellMono(String(e.entry_hash || "").slice(0, 14))])));
-    }
-    slot.appendChild(orgCard);
+    _renderOrgTransparencyCard(slot, doc, entries);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
@@ -1185,13 +1183,7 @@ async function _runAiPlaygroundCompletion(pgModelSel, pgTempIn, pgMaxTokIn, pgPr
   } catch (err) { pgReplyBox.textContent = ""; pgReplyBox.appendChild(renderActionableError(err)); }
 }
 
-function _renderAiPlaygroundAndUsage(slot, models) {
-  const pgModelSel = selBox(...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
-  const pgTempIn = numInput("0.2", { min: "0", max: "2", step: "0.1" });
-  const pgMaxTokIn = numInput("256", { min: "16", max: "4096" });
-  const pgPromptIn = textArea("Ask the sovereign EU model anything (zero external egress, metered in EUR)...", { rows: "3" });
-  const pgReplyBox = divStyled("margin-top:10px");
-  const pgMetaPill = cellPill("OpenAI-compatible · Zero Egress");
+function _hydrateAiPlaygroundModels(pgModelSel, pgMetaPill) {
   apiGet("/ai/openai/models").then((liveResp) => {
     const liveItems = (liveResp && liveResp.data) || [];
     if (!liveItems.length) return;
@@ -1199,7 +1191,14 @@ function _renderAiPlaygroundAndUsage(slot, models) {
     liveItems.forEach((m) => pgModelSel.appendChild(optEl(m.id, `${m.id}${m.loaded_live ? " (LIVE)" : " (catalogue)"}`)));
     pgMetaPill.textContent = `${liveResp.live_count || 0} live runtime model(s) · ${liveResp.backend || "ollama"}`;
   }).catch(() => {});
+}
 
+function _renderAiPlaygroundAndUsage(slot, models) {
+  const pgModelSel = selBox(...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)));
+  const [pgTempIn, pgMaxTokIn] = [numInput("0.2", { min: "0", max: "2", step: "0.1" }), numInput("256", { min: "16", max: "4096" })];
+  const pgPromptIn = textArea("Ask the sovereign EU model anything (zero external egress, metered in EUR)...", { rows: "3" });
+  const [pgReplyBox, pgMetaPill] = [divStyled("margin-top:10px"), cellPill("OpenAI-compatible · Zero Egress")];
+  _hydrateAiPlaygroundModels(pgModelSel, pgMetaPill);
   slot.appendChild(cardMt(
     cardHeader("Sovereign AI Inference Playground", null, pgMetaPill),
     formRow(formField("Model", pgModelSel), formField("Temperature", pgTempIn), formField("Max Tokens", pgMaxTokIn)),
@@ -1213,7 +1212,6 @@ function _renderAiPlaygroundAndUsage(slot, models) {
     ),
     pgReplyBox,
   ));
-
   _renderAiUsageMeteringCard(slot);
   return pgModelSel;
 }
