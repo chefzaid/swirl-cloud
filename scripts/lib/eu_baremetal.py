@@ -2227,3 +2227,101 @@ def audit_provider_sla_credits(plane: cp.CloudControlPlane, *, catalog_path=None
         "providers": rows,
         "auditSha256": sha256_canonical_json({"incidents": len(incidents), "breaches": breach_count, "credit": round(tot_credit, 2)}),
     }
+
+
+_EU_DC_GEO: dict[str, tuple[float, float, str, str]] = {
+    "GRA": (50.98, 2.13, "FR", "France-IX / AMS-IX"),
+    "RBX": (50.69, 3.17, "FR", "France-IX / DE-CIX"),
+    "SBG": (48.57, 7.75, "FR", "DE-CIX / France-IX"),
+    "LIM": (50.39, 8.06, "DE", "DE-CIX Frankfurt"),
+    "WAW": (52.23, 21.01, "PL", "PLIX Warsaw"),
+    "FR-PAR-1": (48.86, 2.35, "FR", "France-IX Paris"),
+    "FR-PAR-2": (48.92, 2.36, "FR", "France-IX Paris"),
+    "NL-AMS-1": (52.37, 4.90, "NL", "AMS-IX Amsterdam"),
+    "PL-WAW-2": (52.23, 21.01, "PL", "PLIX Warsaw"),
+    "FSN1": (50.47, 12.37, "DE", "DE-CIX Frankfurt"),
+    "NBG1": (49.45, 11.08, "DE", "DE-CIX Frankfurt"),
+    "HEL1": (60.17, 24.94, "FI", "FICIX Helsinki"),
+    "AMS-01": (52.37, 4.90, "NL", "AMS-IX Amsterdam"),
+    "FRA-10": (50.11, 8.68, "DE", "DE-CIX Frankfurt"),
+    "RMS1": (49.26, 4.03, "FR", "France-IX Paris"),
+    "DE/FRA": (50.11, 8.68, "DE", "DE-CIX Frankfurt"),
+    "DE/TXL": (52.52, 13.40, "DE", "BCIX / DE-CIX"),
+    "FR/PAR": (48.86, 2.35, "FR", "France-IX Paris"),
+    "ES/VIT": (42.85, -2.67, "ES", "ESPANIX Madrid"),
+    "EU-NUE": (49.45, 11.08, "DE", "DE-CIX Frankfurt"),
+    "EU-MUC": (48.14, 11.58, "DE", "DE-CIX Munich"),
+    "EU-DUS": (51.23, 6.77, "DE", "DE-CIX / AMS-IX"),
+}
+_DEFAULT_DC_GEO = (50.11, 8.68, "EU", "DE-CIX Frankfurt")
+_REF_EU_HUBS = (
+    ("ovhcloud", "GRA", "FR"),
+    ("scaleway", "fr-par-1", "FR"),
+    ("hetzner", "FSN1", "DE"),
+    ("leaseweb", "AMS-01", "NL"),
+)
+
+
+def _estimate_dc_pair_rtt(src_dc: str, dst_dc: str) -> tuple[float, float, str]:
+    lat1, lon1, _, ixp1 = _EU_DC_GEO.get(src_dc.upper(), _DEFAULT_DC_GEO)
+    lat2, lon2, _, ixp2 = _EU_DC_GEO.get(dst_dc.upper(), _DEFAULT_DC_GEO)
+    if src_dc.upper() == dst_dc.upper():
+        return 0.4, 0.0, ixp1
+    r1, r2 = math.radians(lat1), math.radians(lat2)
+    dlat, dlon = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2.0) ** 2 + math.cos(r1) * math.cos(r2) * math.sin(dlon / 2.0) ** 2
+    km = round(6371.0 * 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a))), 1)
+    shared = ixp1.split(" / ")[0] if ixp1.split(" / ")[0] in ixp2 else "DE-CIX / AMS-IX transit"
+    hop = 0.8 if ixp1.split(" / ")[0] in ixp2 else 2.4
+    return round(1.6 + km * 0.0145 + hop, 1), km, shared
+
+
+def _collect_latency_sites(plane: cp.CloudControlPlane) -> tuple[str, list[dict[str, Any]]]:
+    active = [s for s in list_servers(plane, include_decommissioned=False) if s["status"] != "quarantined"]
+    seen: dict[tuple[str, str], dict[str, Any]] = {}
+    for srv in active:
+        key = (srv["provider"], srv["datacenter"])
+        entry = seen.setdefault(key, {
+            "provider": srv["provider"], "datacenter": srv["datacenter"], "country": srv["country"],
+            "ixp": _EU_DC_GEO.get(srv["datacenter"].upper(), _DEFAULT_DC_GEO)[3], "serverCount": 0,
+        })
+        entry["serverCount"] += 1
+    if seen:
+        return "active-fleet", sorted(seen.values(), key=lambda x: (x["provider"], x["datacenter"]))
+    refs = [
+        {"provider": p, "datacenter": dc, "country": c, "ixp": _EU_DC_GEO.get(dc.upper(), _DEFAULT_DC_GEO)[3], "serverCount": 0}
+        for p, dc, c in _REF_EU_HUBS
+    ]
+    return "reference-eu-hubs", refs
+
+
+def build_latency_matrix(plane: cp.CloudControlPlane, *, target_rtt_ms: float = 15.0) -> dict[str, Any]:
+    """Compute inter-datacenter EU RTT latency, IXP peering & synchronous etcd/Longhorn quorum verdict."""
+    ensure_baremetal_schema(plane)
+    ceiling = max(2.0, min(100.0, float(target_rtt_ms or 15.0)))
+    mode, sites = _collect_latency_sites(plane)
+    pairs: list[dict[str, Any]] = []
+    for idx, src in enumerate(sites):
+        for dst in sites[idx + 1:]:
+            rtt, km, ixp = _estimate_dc_pair_rtt(src["datacenter"], dst["datacenter"])
+            sync_ok = rtt <= ceiling
+            pairs.append({
+                "source": f"{src['provider']}/{src['datacenter']}",
+                "target": f"{dst['provider']}/{dst['datacenter']}",
+                "crossProvider": src["provider"] != dst["provider"],
+                "distanceKm": km, "estimatedRttMs": rtt, "peeringHub": ixp,
+                "etcdQuorumSafe": rtt <= 10.0, "longhornSyncSafe": sync_ok,
+                "replicationMode": ("async-dr", "sync-quorum")[sync_ok],
+            })
+    pairs.sort(key=lambda p: p["estimatedRttMs"])
+    max_rtt = max((p["estimatedRttMs"] for p in pairs), default=0.4)
+    avg_rtt = round(sum(p["estimatedRttMs"] for p in pairs) / len(pairs), 1) if pairs else 0.4
+    sync_cnt = sum(1 for p in pairs if p["longhornSyncSafe"])
+    return {
+        "mode": mode, "targetRttMs": ceiling, "siteCount": len(sites), "pairCount": len(pairs),
+        "maxRttMs": max_rtt, "avgRttMs": avg_rtt,
+        "etcdQuorumReady": max_rtt <= 10.0, "syncReplicationPairs": sync_cnt,
+        "asyncDrPairs": len(pairs) - sync_cnt, "worstPair": pairs[-1] if pairs else None,
+        "sites": sites, "pairs": pairs,
+        "matrixSha256": sha256_canonical_json({"mode": mode, "ceiling": ceiling, "pairs": [(p["source"], p["target"], p["estimatedRttMs"]) for p in pairs]}),
+    }

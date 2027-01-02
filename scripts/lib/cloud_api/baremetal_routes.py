@@ -289,6 +289,9 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             require_worm=not _qs_bool(qs, "allow_non_worm"),
         ),
         "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(ctx.plane),
+        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(
+            ctx.plane, target_rtt_ms=_qs_opt_float(qs, "target_rtt_ms") or 15.0,
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False
