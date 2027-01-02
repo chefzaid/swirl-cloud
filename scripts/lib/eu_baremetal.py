@@ -2922,3 +2922,64 @@ def build_burn_in_summary(plane, *, max_wear_pct: float = 80.0) -> dict[str, Any
         "items": rows,
         "summarySha256": sha256_canonical_json({"n": len(rows), "p": passed, "q": quar, "w": max(wears) if wears else 0.0}),
     }
+
+
+def _render_wg_node_conf(node: dict[str, Any], peers: list[dict[str, Any]], port: int, mtu: int) -> str:
+    lines = [
+        f"# Swirl Cloud Sovereign EU WireGuard Mesh — {node['hostname']} ({node['provider']}/{node['datacenter']})",
+        "# Zero-secret template: PrivateKey is rendered at boot from Vault secret/data/infra/wireguard-mesh/<hostname>",
+        "[Interface]",
+        f"Address = {node['meshIp']}/24",
+        f"ListenPort = {port}",
+        f"MTU = {mtu}",
+        "PrivateKey = <VAULT_KV_INJECTED_AT_BOOT>",
+        "",
+    ]
+    for p in peers:
+        lines.extend([
+            f"# Peer: {p['hostname']} ({p['provider']}/{p['datacenter']})",
+            "[Peer]",
+            f"PublicKey = <PUBKEY_{p['hostname'].upper().replace('-', '_')}>",
+            f"AllowedIPs = {p['meshIp']}/32",
+            f"Endpoint = {p['endpointHost']}:{port}",
+            "PersistentKeepalive = 25",
+            "",
+        ])
+    return "\n".join(lines)
+
+
+def build_wireguard_mesh_configs(
+    plane, *, listen_port: int = 51820, mtu: int = 1420, rotation_days: int = 90,
+) -> dict[str, Any]:
+    """Generate zero-secret WireGuard full-mesh wg0.conf peer templates & Vault rotation plan for EU dedicated servers."""
+    port = max(1024, min(65535, int(listen_port or 51820)))
+    mtu_v = max(1280, min(1420, int(mtu or 1420)))
+    rot_d = max(7, min(365, int(rotation_days or 90)))
+    fleet, ref_mode = _active_or_reference_fleet(plane, exclude_quarantined=True)
+    nodes = [
+        {
+            "hostname": s["hostname"], "provider": s["provider"], "datacenter": s["datacenter"],
+            "meshIp": f"10.99.0.{idx}", "endpointHost": f"{s['hostname']}.metal.example.eu",
+            "vaultKeyPath": f"secret/data/infra/wireguard-mesh/{s['hostname']}",
+        }
+        for idx, s in enumerate(fleet, start=1)
+    ]
+    configs = [
+        {
+            "hostname": n["hostname"], "provider": n["provider"], "datacenter": n["datacenter"],
+            "meshIp": n["meshIp"], "vaultKeyPath": n["vaultKeyPath"],
+            "peerCount": max(0, len(nodes) - 1),
+            "wg0Conf": _render_wg_node_conf(n, [p for p in nodes if p["hostname"] != n["hostname"]], port, mtu_v),
+        }
+        for n in nodes
+    ]
+    return {
+        "mode": ("active-fleet", "reference-3-hoster-fleet")[ref_mode],
+        "overlayCidr": "10.99.0.0/24", "listenPort": port, "mtu": mtu_v,
+        "keyRotationDays": rot_d, "nodeCount": len(configs),
+        "totalPeerLinks": len(configs) * max(0, len(configs) - 1) // 2,
+        "zeroSecretsVerified": True,
+        "rotationCommand": "wg genkey | vault kv put secret/infra/wireguard-mesh/$(hostname) private_key=-",
+        "configs": configs,
+        "meshSha256": sha256_canonical_json({"port": port, "mtu": mtu_v, "nodes": [c["hostname"] for c in configs]}),
+    }

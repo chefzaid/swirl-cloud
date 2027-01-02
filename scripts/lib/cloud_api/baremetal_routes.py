@@ -243,51 +243,20 @@ def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, part
     return False
 
 
-def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -> dict:
+def _fleet_governance_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -> dict:
     return {
-        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(ctx.plane),
-        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(
-            ctx.plane, target_rtt_ms=_qs_opt_float(qs, "target_rtt_ms") or 15.0,
-        ),
-        "renewals": lambda: eu_baremetal.build_renewal_calendar(
-            ctx.plane,
-            refresh_horizon_months=_qs_int(qs, "refresh_horizon_months") or 36,
-            notice_lead_days=_qs_int(qs, "notice_lead_days") or 30,
-        ),
-        "migration-plan": lambda: eu_baremetal.build_migration_plan(
-            ctx.plane,
-            target_provider=(qs.get("target_provider", [""])[0] or "").strip(),
-            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
-        ),
-        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
-            workload=(qs.get("workload", ["general"])[0] or "general").strip(),
-            provider=(qs.get("provider", [""])[0] or "").strip(),
-            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
-            limit=_qs_int(qs, "limit") or 25,
-        ),
-        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
-            ctx.plane,
-            months=_qs_int(qs, "months") or 24,
-            growth_nodes_per_quarter=_qs_int(qs, "growth_per_quarter") if "growth_per_quarter" in qs else 1,
-            vat_pct=_qs_opt_float(qs, "vat_pct") if "vat_pct" in qs else 20.0,
-            avg_growth_node_eur=_qs_opt_float(qs, "avg_node_eur") or 89.0,
-        ),
         "firmware-audit": lambda: eu_baremetal.build_firmware_audit(
             ctx.plane, require_secure_boot=not _qs_bool(qs, "allow_no_secure_boot"),
         ),
         "rfp-pack": lambda: eu_baremetal.build_procurement_rfp_pack(
             org_name=(qs.get("org_name", ["Sovereign EU Platform"])[0] or "Sovereign EU Platform").strip(),
-            node_count=_qs_int(qs, "nodes") or 3,
-            min_cores=_qs_int(qs, "min_cores") or 8,
-            min_ram_gib=_qs_int(qs, "min_ram_gib") or 64,
-            min_storage_gib=_qs_int(qs, "min_storage_gib") or 900,
+            node_count=_qs_int(qs, "nodes") or 3, min_cores=_qs_int(qs, "min_cores") or 8,
+            min_ram_gib=_qs_int(qs, "min_ram_gib") or 64, min_storage_gib=_qs_int(qs, "min_storage_gib") or 900,
             max_unit_monthly_eur=_qs_opt_float(qs, "max_unit_eur"),
         ),
         "rack-plan": lambda: eu_baremetal.build_rack_power_plan(
-            ctx.plane,
-            rack_u=_qs_int(qs, "rack_u") or 42,
-            voltage_v=_qs_int(qs, "voltage_v") or 230,
-            pdu_breaker_amps=_qs_opt_float(qs, "pdu_amps") or 16.0,
+            ctx.plane, rack_u=_qs_int(qs, "rack_u") or 42,
+            voltage_v=_qs_int(qs, "voltage_v") or 230, pdu_breaker_amps=_qs_opt_float(qs, "pdu_amps") or 16.0,
         ),
         "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(
             ctx.plane, require_eu_owned=not _qs_bool(qs, "allow_non_eu_parent"),
@@ -295,6 +264,39 @@ def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -
         "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(
             ctx.plane, max_wear_pct=_qs_opt_float(qs, "max_wear_pct") or 80.0,
         ),
+        "wireguard-mesh": lambda: eu_baremetal.build_wireguard_mesh_configs(
+            ctx.plane, listen_port=_qs_int(qs, "port") or 51820,
+            mtu=_qs_int(qs, "mtu") or 1420, rotation_days=_qs_int(qs, "rotation_days") or 90,
+        ),
+    }
+
+
+def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -> dict:
+    return {
+        "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(ctx.plane),
+        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(
+            ctx.plane, target_rtt_ms=_qs_opt_float(qs, "target_rtt_ms") or 15.0,
+        ),
+        "renewals": lambda: eu_baremetal.build_renewal_calendar(
+            ctx.plane, refresh_horizon_months=_qs_int(qs, "refresh_horizon_months") or 36,
+            notice_lead_days=_qs_int(qs, "notice_lead_days") or 30,
+        ),
+        "migration-plan": lambda: eu_baremetal.build_migration_plan(
+            ctx.plane, target_provider=(qs.get("target_provider", [""])[0] or "").strip(),
+            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
+        ),
+        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
+            workload=(qs.get("workload", ["general"])[0] or "general").strip(),
+            provider=(qs.get("provider", [""])[0] or "").strip(),
+            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"), limit=_qs_int(qs, "limit") or 25,
+        ),
+        "budget-forecast": lambda: eu_baremetal.build_budget_forecast(
+            ctx.plane, months=_qs_int(qs, "months") or 24,
+            growth_nodes_per_quarter=_qs_int(qs, "growth_per_quarter") if "growth_per_quarter" in qs else 1,
+            vat_pct=_qs_opt_float(qs, "vat_pct") if "vat_pct" in qs else 20.0,
+            avg_growth_node_eur=_qs_opt_float(qs, "avg_node_eur") or 89.0,
+        ),
+        **_fleet_governance_read_dispatch(ctx, qs),
     }
 
 
