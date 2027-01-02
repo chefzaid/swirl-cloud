@@ -2930,3 +2930,45 @@ def build_jurisdiction_audit(plane, *, require_eu_owned: bool = True, catalog_pa
         "fleetSovereigntyScore": avg, "grade": grade, "items": rows,
         "auditSha256": sha256_canonical_json({"mode": bool(active), "avg": avg, "scores": [(r["provider"], r["sovereigntyScore"], r["activeServers"]) for r in rows]}),
     }
+
+
+def _burn_in_row(srv: dict[str, Any]) -> dict[str, Any]:
+    bi = srv.get("burn_in") or {}
+    m = bi.get("metrics") or {}
+    has_bi = bool(bi.get("checkedAt"))
+    wear = float(m["nvme_wear_pct"]) if "nvme_wear_pct" in m else None
+    ecc = int(m.get("ecc_uncorrected_errors") or 0) if has_bi else 0
+    state = "passed" if bi.get("passed") else ("quarantined" if srv.get("status") == "quarantined" or (has_bi and not bi.get("passed")) else "pending")
+    return {
+        "serverId": srv.get("id") or "", "hostname": srv.get("hostname") or "bm-node",
+        "provider": srv.get("provider") or "hetzner", "datacenter": srv.get("datacenter") or "FSN1",
+        "status": srv.get("status") or "pending", "burnInState": state,
+        "smartPassed": bool(m.get("smart_passed")) if has_bi else None,
+        "nvmeWearPct": wear, "eccUncorrectedErrors": ecc,
+        "kvmAvailable": bool(m.get("kvm_available")) if has_bi else None,
+        "rmaOpen": bool(bi.get("rmaTicket")), "checkedAt": bi.get("checkedAt") or "",
+    }
+
+
+def build_burn_in_summary(plane, *, max_wear_pct: float = 80.0) -> dict[str, Any]:
+    """Summarize fleet-wide EU bare-metal NVMe SMART, wear %, ECC errors, KVM & RMA burn-in posture."""
+    wear_cap = max(10.0, min(99.0, float(max_wear_pct or 80.0)))
+    servers = list_servers(plane, include_decommissioned=False)
+    rows = [_burn_in_row(s) for s in servers]
+    wears = [r["nvmeWearPct"] for r in rows if r["nvmeWearPct"] is not None]
+    passed = sum(1 for r in rows if r["burnInState"] == "passed")
+    quar = sum(1 for r in rows if r["burnInState"] == "quarantined")
+    pending = sum(1 for r in rows if r["burnInState"] == "pending")
+    high_wear = sum(1 for w in wears if w >= wear_cap)
+    return {
+        "mode": "active-fleet" if rows else "empty-fleet",
+        "serverCount": len(rows), "passedCount": passed, "quarantinedCount": quar, "pendingCount": pending,
+        "rmaTicketCount": sum(1 for r in rows if r["rmaOpen"]),
+        "highWearCount": high_wear, "wearThresholdPct": wear_cap,
+        "averageNvmeWearPct": round(sum(wears) / len(wears), 1) if wears else 0.0,
+        "maxNvmeWearPct": round(max(wears), 1) if wears else 0.0,
+        "eccErrorServers": sum(1 for r in rows if r["eccUncorrectedErrors"] > 0),
+        "passRatePct": round((passed / max(1, passed + quar)) * 100.0, 1) if (passed + quar) else 100.0,
+        "items": rows,
+        "summarySha256": sha256_canonical_json({"n": len(rows), "p": passed, "q": quar, "w": max(wears) if wears else 0.0}),
+    }

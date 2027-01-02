@@ -292,6 +292,9 @@ def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -
         "jurisdiction-audit": lambda: eu_baremetal.build_jurisdiction_audit(
             ctx.plane, require_eu_owned=not _qs_bool(qs, "allow_non_eu_parent"),
         ),
+        "burn-in-summary": lambda: eu_baremetal.build_burn_in_summary(
+            ctx.plane, max_wear_pct=_qs_opt_float(qs, "max_wear_pct") or 80.0,
+        ),
     }
 
 
