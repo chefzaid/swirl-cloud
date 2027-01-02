@@ -783,6 +783,9 @@ def _add_baremetal_parsers(sub):
     fp = bm_sub.add_parser("failover-plan", help="Generate provider Floating/Failover IP, BGP Anycast, MetalLB YAML & PTR failover plan")
     fp.add_argument("--base-domain", default="example.com")
     fp.add_argument("--bgp-asn", type=int, default=64512)
+    su = bm_sub.add_parser("sustainability", help="Estimate EU bare-metal fleet power draw, CSRD/ESG Scope 2+3 carbon footprint & amortization")
+    su.add_argument("--horizon-years", type=int, default=4)
+    su.add_argument("--pue-override", type=float)
 
 
 def build_parser():
@@ -1513,6 +1516,10 @@ def _run_remote_baremetal(args, base):
             "base_domain": getattr(args, "base_domain", "example.com"),
             "bgp_asn": getattr(args, "bgp_asn", 64512),
         }),
+        "sustainability": ("GET", "/v1/baremetal/sustainability", None, {
+            "horizon_years": getattr(args, "horizon_years", 4),
+            "pue_override": getattr(args, "pue_override", None),
+        }),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1782,6 +1789,10 @@ def _run_local_baremetal_read(plane, args):
         "failover-plan": lambda: eu_baremetal.build_failover_plan(
             plane, base_domain=getattr(args, "base_domain", "example.com"),
             bgp_asn=getattr(args, "bgp_asn", 64512),
+        ),
+        "sustainability": lambda: eu_baremetal.compute_fleet_sustainability(
+            plane, horizon_years=getattr(args, "horizon_years", 4),
+            pue_override=getattr(args, "pue_override", None),
         ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,

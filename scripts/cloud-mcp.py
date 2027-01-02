@@ -282,6 +282,11 @@ _TOOL_SPECS = [
         "description": "Read-only provider Floating/Failover IP, BGP Anycast, MetalLB YAML & Reverse-DNS (PTR) failover plan across EU dedicated servers.",
         "inputSchema": {"type": "object", "properties": {"base_domain": {"type": "string"}, "bgp_asn": {"type": "integer"}}},
     },
+    {
+        "name": "swirl_baremetal_sustainability",
+        "description": "Read-only EU bare-metal fleet power draw, CSRD/ESG Scope 2+3 carbon footprint & hardware amortization estimator.",
+        "inputSchema": {"type": "object", "properties": {"horizon_years": {"type": "integer"}, "pue_override": {"type": "number"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1571,6 +1576,11 @@ class McpServer:
             self.plane,
             base_domain=str(a.get("base_domain") or "example.com"),
             bgp_asn=int(a.get("bgp_asn") or 64512),
+        ),
+        "swirl_baremetal_sustainability": lambda self, a: eu_baremetal.compute_fleet_sustainability(
+            self.plane,
+            horizon_years=int(a.get("horizon_years") or 4),
+            pue_override=float(a["pue_override"]) if a.get("pue_override") is not None else None,
         ),
     }
 

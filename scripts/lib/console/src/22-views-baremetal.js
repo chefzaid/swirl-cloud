@@ -510,11 +510,27 @@ function _bmOpenFailoverPlanModal() {
   load();
 }
 
+function _bmOpenSustainabilityModal() {
+  const [yrsIn, pueIn, outSlot] = [el("input", { class: "input", type: "number", value: "4", min: "1", max: "8", style: "max-width:85px" }), el("input", { class: "input", type: "number", step: "0.05", placeholder: "PUE override", style: "max-width:125px" }), divText("Estimating EU bare-metal power draw & CSRD/ESG Scope 2+3 carbon footprint…")];
+  const load = async () => {
+    const q = new URLSearchParams({ horizon_years: yrsIn.value || "4" });
+    if (pueIn.value.trim()) q.set("pue_override", pueIn.value.trim());
+    const r = await apiRequest("GET", `/baremetal/sustainability?${q.toString()}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("EU ESG Grade", `Grade ${r.esgGrade} (${r.esgScore}/100)`, `CSRD Scope 2+3 · Avg PUE ${r.weightedAveragePue}`), kpiCard("Fleet Power Draw", `${r.totalFacilityWatts || 0} W`, `${r.annualTotalKwh || 0} kWh/yr · ${r.averageRenewablePct || 100}% renewable`), kpiCard("Annual CO2e", `${r.annualTotalCo2Kg || 0} kg/yr`, `Mkt Scope2: ${r.annualMarketScope2Co2Kg}kg · Scope3: ${r.annualEmbodiedScope3Co2Kg}kg`)));
+    (r.recommendations || []).forEach((msg) => outSlot.appendChild(callout(msg, "info", "margin-bottom:8px")));
+    const rows = (r.servers || []).map((s) => [cellStrong(s.hostname), `${s.provider} (${s.datacenter}/${s.country})`, `${s.estimatedWattsFacility} W (PUE ${s.pue})`, `${s.gridCarbonGPerKwh} g/kWh`, `${s.renewablePct}%`, `${s.annualTotalCo2Kg} kg`]);
+    outSlot.appendChild(rows.length ? buildTable(["Server", "Hoster & Grid", "Facility Power", "Grid Intensity", "Renewable", "Total CO2e/yr"], rows) : cardSub("No active EU dedicated servers enrolled yet."));
+  };
+  openModal("EU Bare-Metal Carbon Footprint, Power & CSRD/ESG Estimator", divBox(_bmRow([yrsIn, pueIn, btnSm("Recalculate ESG", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
-    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal),
+    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
     btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
     btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
