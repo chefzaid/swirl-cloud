@@ -1592,10 +1592,10 @@ vm.runInContext(`(async () => {
                 for end in range(start + 1, len(lines)):
                     if lines[end] == "}":
                         length = end - start + 1
-                        if length >= 25:
+                        if length >= 24:
                             long_js.append(f"{js_path.name}:{start + 1} {m.group(1)} ({length}L)")
                         break
-        self.assertEqual([], long_js, f"Console JS functions >= 25L: {long_js}")
+        self.assertEqual([], long_js, f"Console JS functions >= 24L: {long_js}")
 
         branch_nodes = (_ast.If, _ast.For, _ast.AsyncFor, _ast.While, _ast.ExceptHandler, _ast.With, _ast.AsyncWith, _ast.IfExp)
         complex_py = []

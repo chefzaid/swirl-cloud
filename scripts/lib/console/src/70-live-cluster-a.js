@@ -390,19 +390,14 @@ function _buildLiveDeploymentRow(d) {
     cellPill(isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`, isSleeping ? "muted" : (d.readyReplicas >= d.replicas ? "ok" : "warn")),
     d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—",
   ];
-  const actions = pageActions(
-    btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)), btnSm("Rollout", () => openLiveRolloutWatchModal(d.namespace, d.name)),
-    btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)), btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)),
-  );
+  const actions = pageActions(btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)), btnSm("Rollout", () => openLiveRolloutWatchModal(d.namespace, d.name)), btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)), btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)));
   if (d.canRestart) actions.appendChild(btnSm("Restart", async () => {
-    try { await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {}); toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok"); openLiveRolloutWatchModal(d.namespace, d.name); }
-    catch (e) { toast(e.message, "err"); }
+    try { await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {}); toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok"); openLiveRolloutWatchModal(d.namespace, d.name); } catch (e) { toast(e.message, "err"); }
   }));
   if (d.canSleep) {
     actions.appendChild(btnSm(isSleeping ? "Wake (1)" : "Sleep (0)", async () => {
       const targetRep = isSleeping ? 1 : 0;
-      try { await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep }); toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok"); renderView(); }
-      catch (e) { toast(e.message, "err"); }
+      try { await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep }); toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); }
     }, `btn btn-sm ${isSleeping ? "btn-primary" : ""}`));
     actions.appendChild(btnSm("Scale…", () => _openNonProdScaleModal(d)));
   } else if (!d.canRestart) actions.appendChild(cellPill("Protected (read-only)", "muted"));
@@ -707,28 +702,16 @@ function _openRoutingPacketDropsModal() {
 }
 
 function _openRoutingTlsAuditModal() {
-  openAsyncAuditModal(
-    "Live Ingress Host Conflict & TLS Certificate Readiness Audit",
-    "Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…",
-    "/v1/live/routing/tls-audit",
-    (tSlot, res) => {
-      const sm = res.summary || {};
-      const confs = res.conflicts || [];
-      const badC = res.notReadyCertificates || [];
-      tSlot.appendChild(kpiRow(
-        kpiCard("Host/Path Conflicts", String(sm.hostPathConflicts || 0), `${sm.uniqueHostPaths || 0} unique routes`),
-        kpiCard("cert-manager Ready", `${sm.certificatesReady || 0} / ${sm.certificatesTotal || 0}`, `${sm.certificatesNotReady || 0} not ready`),
-      ));
-      if (confs.length) {
-        tSlot.appendChild(buildTable(["Host", "Path", "Conflicting Ingresses"], confs.map((c) => [cellMono(c.host, true), c.path, (c.ingresses || []).join(", ")])));
-      } else if (!badC.length) {
-        tSlot.appendChild(callout("Zero Ingress (host, path) collisions and all cert-manager Certificates are Ready.", "ok"));
-      }
-      if (badC.length) {
-        tSlot.appendChild(buildTable(["Namespace", "Certificate", "Status"], badC.map((c) => [c.namespace, cellMono(c.name, true), cellPill("NotReady", "err")])));
-      }
-    },
-  );
+  openAsyncAuditModal("Live Ingress Host Conflict & TLS Certificate Readiness Audit", "Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…", "/v1/live/routing/tls-audit", (tSlot, res) => {
+    const [sm, confs, badC] = [res.summary || {}, res.conflicts || [], res.notReadyCertificates || []];
+    tSlot.appendChild(kpiRow(
+      kpiCard("Host/Path Conflicts", String(sm.hostPathConflicts || 0), `${sm.uniqueHostPaths || 0} unique routes`),
+      kpiCard("cert-manager Ready", `${sm.certificatesReady || 0} / ${sm.certificatesTotal || 0}`, `${sm.certificatesNotReady || 0} not ready`),
+    ));
+    if (confs.length) tSlot.appendChild(buildTable(["Host", "Path", "Conflicting Ingresses"], confs.map((c) => [cellMono(c.host, true), c.path, (c.ingresses || []).join(", ")])));
+    else if (!badC.length) tSlot.appendChild(callout("Zero Ingress (host, path) collisions and all cert-manager Certificates are Ready.", "ok"));
+    if (badC.length) tSlot.appendChild(buildTable(["Namespace", "Certificate", "Status"], badC.map((c) => [c.namespace, cellMono(c.name, true), cellPill("NotReady", "err")])));
+  });
 }
 
 function _openRoutingSlowEndpointsModal() {
@@ -952,8 +935,7 @@ function _openTlsGradeDetailModal(host, g) {
 }
 
 function _renderServiceMeshAuditBody(holder, sa) {
-  const sm = sa.summary || {};
-  holder.textContent = "";
+  const sm = sa.summary || {}; holder.textContent = "";
   holder.appendChild(kpiRow(
     kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
     kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
@@ -962,17 +944,11 @@ function _renderServiceMeshAuditBody(holder, sa) {
   ));
   if ((sa.deadIngressBackends || []).length) {
     holder.appendChild(subHeading(`Dead Ingress Backends (${sa.deadIngressBackends.length})`, "margin:8px 0 6px;color:var(--err)"));
-    holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
-      cellMono(d.namespace), cellMono(`${d.host}${d.path}`), cellMono(d.service, true), cellPill(d.reason, "err"),
-    ])));
-  } else {
-    holder.appendChild(callout("Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods.", "ok", "margin-bottom:10px"));
-  }
+    holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [cellMono(d.namespace), cellMono(`${d.host}${d.path}`), cellMono(d.service, true), cellPill(d.reason, "err")])));
+  } else holder.appendChild(callout("Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods.", "ok", "margin-bottom:10px"));
   if ((sa.exposedServices || []).length) {
     holder.appendChild(subHeading(`Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})`, "margin:10px 0 6px"));
-    holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
-      cellMono(s.namespace), cellMono(s.name, true), cellPill(s.type), cellMonoSm((s.ports || []).join(", ")), String(s.readyEndpoints),
-    ])));
+    holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [cellMono(s.namespace), cellMono(s.name, true), cellPill(s.type), cellMonoSm((s.ports || []).join(", ")), String(s.readyEndpoints)])));
   }
 }
 
@@ -1157,10 +1133,8 @@ function _collectSortedCerts(trCerts, httpsCerts, k3sCerts) {
 
 function _renderRoutingCertificatesSection(slot, certInv, certs) {
   if (certInv && certInv.available) {
-    const cs = certInv.summary || {};
-    const [trCerts, httpsCerts, k3sCerts] = [certInv.traefikCerts || [], certInv.httpsEndpoints || [], certInv.k3sCerts || []];
-    const certPill = (st) => st === "ok" ? "pill-ok" : (st === "warning" ? "pill-warn" : "pill-err");
-    const allCerts = _collectSortedCerts(trCerts, httpsCerts, k3sCerts);
+    const [cs, trCerts, httpsCerts, k3sCerts] = [certInv.summary || {}, certInv.traefikCerts || [], certInv.httpsEndpoints || [], certInv.k3sCerts || []];
+    const [certPill, allCerts] = [(st) => st === "ok" ? "pill-ok" : (st === "warning" ? "pill-warn" : "pill-err"), _collectSortedCerts(trCerts, httpsCerts, k3sCerts)];
     slot.appendChild(cardMb(
       cardHeader("Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)", `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).`, pageActions(
         btnSm("Export .ics Calendar", () => _exportCertsIcs(allCerts)),
@@ -1173,8 +1147,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
         kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
         kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
       ),
-      _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill),
-      ..._buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill),
+      _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill), ..._buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill),
     ));
   }
   if (certs.length) slot.appendChild(_buildCertManagerCertsCard(certs));
@@ -1561,8 +1534,7 @@ function _buildPrometheusTargetRows(vis) {
 }
 
 function _renderPrometheusTargetsCard(slot) {
-  const tgCard = cardMt(cardSub("Loading live Prometheus scrape targets & TSDB health…"));
-  slot.appendChild(tgCard);
+  const tgCard = cardMt(cardSub("Loading live Prometheus scrape targets & TSDB health…")); slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
     tgCard.textContent = "";
     if (!tg || !tg.available) { tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable.")); return; }
@@ -1577,10 +1549,7 @@ function _renderPrometheusTargetsCard(slot) {
       tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], _buildPrometheusTargetRows(vis)) : cardSub("No Prometheus scrape targets match this filter."));
     }
     jSel.addEventListener("change", paintTargets); paintTargets();
-    tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(
-      fPills, jSel, ..._buildPrometheusDiagnosticsButtons(),
-      btnSm("Export CSV", () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError]))),
-    )));
+    tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(fPills, jSel, ..._buildPrometheusDiagnosticsButtons(), btnSm("Export CSV", () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError]))))));
     tgCard.appendChild(tSlot);
   }).catch(() => {});
 }
