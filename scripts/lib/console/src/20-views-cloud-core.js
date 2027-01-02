@@ -1121,13 +1121,9 @@ async function renderPeerings(container) {
   const slot = loadingCard();
   container.appendChild(slot);
   try {
-    const data = await apiGet(`${scopeBase()}/peerings`);
-    const items = data.items || [];
+    const items = (await apiGet(`${scopeBase()}/peerings`)).items || [];
     slot.textContent = "";
-    if (!items.length) {
-      slot.appendChild(emptyState("No VPC peerings in this project."));
-      return;
-    }
+    if (!items.length) { slot.appendChild(emptyState("No VPC peerings in this project.")); return; }
     slot.appendChild(buildTable(["ID", "Direction", "Source VPC", "Target VPC", "Status", "Action"],
       items.map((p) => [
         cellMono(p.id), cellPill(p.direction),

@@ -92,36 +92,23 @@ function openLivePodLogsModal(pod) {
 }
 
 function _renderPodDetailMetricsSection(bodySlot, pod) {
-  const metricsGrid = grid3Styled("margin-bottom:12px", cardSub("Loading live pod CPU, memory & network telemetry…"));
-  const winBar = divStyled("display:flex;gap:4px");
+  const [metricsGrid, winBar] = [grid3Styled("margin-bottom:12px", cardSub("Loading live pod CPU, memory & network telemetry…")), divStyled("display:flex;gap:4px")];
   let podWin = "1h";
   async function loadPodMetrics(win) {
     podWin = win;
-    for (const b of winBar.querySelectorAll("button")) {
-      b.className = b.dataset.win === win ? "btn btn-sm btn-primary" : "btn btn-sm";
-    }
+    for (const b of winBar.querySelectorAll("button")) b.className = b.dataset.win === win ? "btn btn-sm btn-primary" : "btn btn-sm";
     try {
       const pm = await apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/metrics?window=${encodeURIComponent(win)}`);
       metricsGrid.textContent = "";
-      if (!pm.available || !(pm.series || []).length) {
-        metricsGrid.appendChild(cardSub("Live pod Prometheus metrics not available."));
-        return;
-      }
+      if (!pm.available || !(pm.series || []).length) { metricsGrid.appendChild(cardSub("Live pod Prometheus metrics not available.")); return; }
       for (const s of pm.series) metricsGrid.appendChild(renderTrendChartCard(s));
-    } catch (e) {
-      metricsGrid.textContent = "";
-      metricsGrid.appendChild(cardSub(e.message));
-    }
+    } catch (e) { metricsGrid.textContent = ""; metricsGrid.appendChild(cardSub(e.message)); }
   }
   for (const w of ["1h", "6h", "24h"]) {
     const winBtn = el("button", { class: w === podWin ? "btn btn-sm btn-primary" : "btn btn-sm", type: "button", text: w, onclick: () => loadPodMetrics(w) });
-    winBtn.dataset.win = w;
-    winBar.appendChild(winBtn);
+    winBtn.dataset.win = w; winBar.appendChild(winBtn);
   }
-  bodySlot.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;margin:8px 0 6px",
-    subHeading("Live Resource Telemetry (Prometheus)", "margin:0"),
-    winBar,
-  ));
+  bodySlot.appendChild(toolbarRow("margin:8px 0 6px", subHeading("Live Resource Telemetry (Prometheus)", "margin:0"), winBar));
   bodySlot.appendChild(metricsGrid);
   loadPodMetrics("1h");
 }

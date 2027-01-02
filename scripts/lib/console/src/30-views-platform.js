@@ -698,20 +698,21 @@ function _renderVmwareMigrationResult(outSlot, res) {
   )), codeBox(res.yaml || "")));
 }
 
+const _VMWARE_SAMPLE_CSV = [
+  "VM,OS,CPUs,Memory,DisksGiB,firmware,network,has_snapshots,has_rdm",
+  "erp-app-01,Ubuntu 24.04 LTS,4,8192,80;200,efi,corp-vlan,false,false",
+  "ad-dc-01,Windows Server 2022,4,16384,120,efi,corp-vlan,true,false",
+  "legacy-san-db,RHEL 9,8,32768,100;500,efi,db-vlan,false,true",
+].join("\n");
+
 function renderVmwareMigration(container) {
   container.appendChild(pageHeader(t("navVmware"), t("vmwareDesc"), "vmware", []));
   const csvIn = textArea("", { rows: "7" });
-  csvIn.value = [
-    "VM,OS,CPUs,Memory,DisksGiB,firmware,network,has_snapshots,has_rdm",
-    "erp-app-01,Ubuntu 24.04 LTS,4,8192,80;200,efi,corp-vlan,false,false",
-    "ad-dc-01,Windows Server 2022,4,16384,120,efi,corp-vlan,true,false",
-    "legacy-san-db,RHEL 9,8,32768,100;500,efi,db-vlan,false,true",
-  ].join("\n");
+  csvIn.value = _VMWARE_SAMPLE_CSV;
   const [nsIn, vcUrlIn] = [textInput("", `tenant-${state.org}-${state.project}`), textInput("https://vcenter.corp.example (optional for CDI VDDK)")];
   const [vcSecIn, vcThumbIn, errSlot, outSlot] = [textInput("vcenter-creds (optional Secret ref)"), textInput("AA:BB:CC:... (optional SHA-1 thumbprint)"), divBox(), divBox()];
   async function runPlan(applyLive) {
-    errSlot.textContent = "";
-    outSlot.textContent = "";
+    errSlot.textContent = ""; outSlot.textContent = "";
     try {
       const res = await apiRequest("POST", "/migrations/vmware/plan", {
         org_id: state.org, project_id: state.project, csv_text: csvIn.value,
@@ -2154,19 +2155,14 @@ function _renderPartnerFleetCard(container) {
 
 function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
   return pageActions(btn("Validate Contrast & Compile Partner Theme", async () => {
-    bErr.textContent = "";
-    bOut.textContent = "";
+    bErr.textContent = ""; bOut.textContent = "";
     try {
       const res = await apiRequest("POST", "/partner/branding/compile", readBrandingPayload());
-      bOut.appendChild(divStyled("margin-top:12px",
-        actionRow("margin-bottom:8px",
-          cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"),
-          cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"),
-          cellPill(`Reseller Margin: ${res.marginPct}%`),
-          btnSm("Copy Partner CSS", () => copyText(res.portalCss || "", "Partner CSS")),
-        ),
-        codeBox(res.portalCss || JSON.stringify(res, null, 2)),
-      ));
+      bOut.appendChild(divStyled("margin-top:12px", actionRow("margin-bottom:8px",
+        cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"),
+        cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"),
+        cellPill(`Reseller Margin: ${res.marginPct}%`), btnSm("Copy Partner CSS", () => copyText(res.portalCss || "", "Partner CSS")),
+      ), codeBox(res.portalCss || JSON.stringify(res, null, 2))));
       toast("Partner theme passed WCAG AA & SVG security checks", "ok");
     } catch (e) { bErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary"), btnSm("Apply Live to Console", async () => {
@@ -2174,15 +2170,13 @@ function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
     try {
       const applied = await apiRequest("PUT", "/partner/branding/apply", readBrandingPayload());
       applyRuntimeBrandingToDom(applied);
-      const kcNote = (applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : "";
-      toast(`Applied live white-label theme: ${applied.brandName}${kcNote}`, "ok");
+      toast(`Applied live white-label theme: ${applied.brandName}${(applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : ""}`, "ok");
     } catch (e) { bErr.appendChild(renderActionableError(e)); }
   }), btn("Reset Default Theme", async () => {
     try {
       const rst = await apiRequest("DELETE", "/partner/branding/apply", {});
       applyRuntimeBrandingToDom({ active: false });
-      const kcNote = (rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : "";
-      toast(`Reset Console theme to Swirl Cloud defaults${kcNote}`, "warn");
+      toast(`Reset Console theme to Swirl Cloud defaults${(rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : ""}`, "warn");
     } catch (e) { toast(e.message, "err"); }
   }, "btn btn-sm btn-danger"));
 }

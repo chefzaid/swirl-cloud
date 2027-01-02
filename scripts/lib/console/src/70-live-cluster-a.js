@@ -440,28 +440,23 @@ function _buildLiveDeploymentRow(d) {
     btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)),
     btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)),
   );
-  if (d.canRestart) {
-    actions.appendChild(btnSm("Restart", async () => {
-      try {
-        await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
-        toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok");
-        openLiveRolloutWatchModal(d.namespace, d.name);
-      } catch (e) { toast(e.message, "err"); }
-    }));
-  }
+  if (d.canRestart) actions.appendChild(btnSm("Restart", async () => {
+    try {
+      await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
+      toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok");
+      openLiveRolloutWatchModal(d.namespace, d.name);
+    } catch (e) { toast(e.message, "err"); }
+  }));
   if (d.canSleep) {
     actions.appendChild(btnSm(isSleeping ? "Wake (1)" : "Sleep (0)", async () => {
       const targetRep = isSleeping ? 1 : 0;
       try {
         await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
-        toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok");
-        renderView();
+        toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok"); renderView();
       } catch (e) { toast(e.message, "err"); }
     }, `btn btn-sm ${isSleeping ? "btn-primary" : ""}`));
     actions.appendChild(btnSm("Scale…", () => _openNonProdScaleModal(d)));
-  } else if (!d.canRestart) {
-    actions.appendChild(cellPill("Protected (read-only)", "muted"));
-  }
+  } else if (!d.canRestart) actions.appendChild(cellPill("Protected (read-only)", "muted"));
   return [d.namespace, cellStrong(d.name), repPill, cellMono(shortImg), actions];
 }
 

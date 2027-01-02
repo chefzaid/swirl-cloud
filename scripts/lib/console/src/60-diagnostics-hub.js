@@ -1127,22 +1127,17 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
     if (n === 250) o.selected = true;
     return o;
   }));
-  const prevCb = checkInput(false);
-  const holder = cardSub(`Scanning multi-pod logs for ${namespace}/${deployment}…`);
+  const [prevCb, holder] = [checkInput(false), cardSub(`Scanning multi-pod logs for ${namespace}/${deployment}…`)];
   let cachedRes = null;
-
   async function loadErrors() {
     holder.textContent = "Scanning and deduplicating error signatures…";
     try {
-      const url = `/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/errors?tail=${encodeURIComponent(tailSel.value)}&previous=${prevCb.checked ? "true" : "false"}`;
-      cachedRes = await apiGet(url);
+      cachedRes = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/errors?tail=${encodeURIComponent(tailSel.value)}&previous=${prevCb.checked ? "true" : "false"}`);
       _renderDeploymentErrorsBody(holder, cachedRes);
     } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to analyze logs", "err")); }
   }
-
   const controls = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px",
-    tailSel,
-    el("label", { style: "display:inline-flex;gap:4px;align-items:center;font-size:12px" }, prevCb, "Previous container"),
+    tailSel, el("label", { style: "display:inline-flex;gap:4px;align-items:center;font-size:12px" }, prevCb, "Previous container"),
     btnSm("Rescan", loadErrors, "btn btn-sm btn-primary"),
     btnSm("Raw All-Pod Logs", () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); }),
   );
