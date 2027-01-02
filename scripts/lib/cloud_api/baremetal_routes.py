@@ -273,6 +273,11 @@ def _fleet_governance_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]])
             org_name=(qs.get("org_name", ["Sovereign EU Platform"])[0] or "Sovereign EU Platform").strip(),
             require_secure_boot=not _qs_bool(qs, "allow_no_secure_boot"),
         ),
+        "bandwidth-audit": lambda: eu_baremetal.build_bandwidth_audit(
+            ctx.plane,
+            monthly_egress_tb=_qs_opt_float(qs, "egress_tb") or 20.0,
+            hyperscaler_eur_per_gb=_qs_opt_float(qs, "hyperscaler_rate") or 0.085,
+        ),
     }
 
 

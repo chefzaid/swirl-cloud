@@ -3020,3 +3020,51 @@ def build_readiness_seal(
         "auditReady": audit_ready, "cloudActExposedCount": jur["cloudActExposedCount"],
         "pillars": pillars, "markdown": "\n".join(md_lines), "sealSha256": seal_sha,
     }
+
+
+_PROVIDER_BANDWIDTH_SPECS: dict[str, dict[str, Any]] = {
+    "ovhcloud": {"uplinkGbps": 1.0, "includedTb": None, "overageEurPerTb": 0.0, "privateL2Free": True, "policy": "Unmetered public + vRack L2"},
+    "scaleway": {"uplinkGbps": 1.0, "includedTb": None, "overageEurPerTb": 0.0, "privateL2Free": True, "policy": "Unmetered public + RPN L2"},
+    "hetzner": {"uplinkGbps": 1.0, "includedTb": None, "overageEurPerTb": 0.0, "privateL2Free": True, "policy": "Unmetered EU (DE/FI) + vSwitch"},
+    "leaseweb": {"uplinkGbps": 10.0, "includedTb": 100.0, "overageEurPerTb": 1.5, "privateL2Free": True, "policy": "100 TB/mo per server + Private VLAN"},
+    "ikoula": {"uplinkGbps": 1.0, "includedTb": None, "overageEurPerTb": 0.0, "privateL2Free": True, "policy": "Unmetered FR + Private VLAN"},
+    "ionos": {"uplinkGbps": 1.0, "includedTb": None, "overageEurPerTb": 0.0, "privateL2Free": True, "policy": "Unmetered EU + Private LAN"},
+    "contabo": {"uplinkGbps": 1.0, "includedTb": 32.0, "overageEurPerTb": 0.0, "privateL2Free": True, "policy": "32 TB/mo included (no overage fees)"},
+    "redfish-byo": {"uplinkGbps": 10.0, "includedTb": 100.0, "overageEurPerTb": 1.0, "privateL2Free": True, "policy": "Colocation 10G commit + IXP peering"},
+}
+
+
+def build_bandwidth_audit(
+    plane, *, monthly_egress_tb: float = 20.0, hyperscaler_eur_per_gb: float = 0.085,
+) -> dict[str, Any]:
+    """Audit EU dedicated-server unmetered/included bandwidth vs hyperscaler egress charges."""
+    egress_tb = max(0.5, min(10000.0, float(monthly_egress_tb or 20.0)))
+    rate_gb = max(0.01, min(0.5, float(hyperscaler_eur_per_gb or 0.085)))
+    fleet, ref_mode = _active_or_reference_fleet(plane, exclude_quarantined=True)
+    per_srv_tb = egress_tb / max(1, len(fleet))
+    rows, total_overage, total_gbps = [], 0.0, 0.0
+    for s in fleet:
+        spec = _PROVIDER_BANDWIDTH_SPECS.get(s["provider"], _PROVIDER_BANDWIDTH_SPECS["redfish-byo"])
+        inc = spec["includedTb"]
+        over_tb = 0.0 if inc is None else max(0.0, round(per_srv_tb - inc, 2))
+        over_eur = round(over_tb * spec["overageEurPerTb"], 2)
+        total_overage += over_eur
+        total_gbps += spec["uplinkGbps"]
+        rows.append({
+            "hostname": s["hostname"], "provider": s["provider"], "datacenter": s["datacenter"],
+            "uplinkGbps": spec["uplinkGbps"], "includedTb": inc, "unmetered": inc is None,
+            "projectedTb": round(per_srv_tb, 2), "overageEur": over_eur, "policy": spec["policy"],
+        })
+    hyperscaler_eur = round(egress_tb * 1024.0 * rate_gb, 2)
+    bm_overage_eur = round(total_overage, 2)
+    monthly_savings = round(max(0.0, hyperscaler_eur - bm_overage_eur), 2)
+    return {
+        "mode": ("active-fleet", "reference-3-hoster-fleet")[ref_mode],
+        "serverCount": len(rows), "monthlyEgressTb": round(egress_tb, 2),
+        "hyperscalerRateEurPerGb": rate_gb, "aggregateUplinkGbps": round(total_gbps, 1),
+        "unmeteredServerCount": sum(1 for r in rows if r["unmetered"]),
+        "baremetalEgressOverageEur": bm_overage_eur, "hyperscalerEgressMonthlyEur": hyperscaler_eur,
+        "monthlyEgressSavingsEur": monthly_savings, "annualEgressSavingsEur": round(monthly_savings * 12.0, 2),
+        "items": rows,
+        "auditSha256": sha256_canonical_json({"tb": egress_tb, "rate": rate_gb, "sav": monthly_savings, "n": len(rows)}),
+    }
