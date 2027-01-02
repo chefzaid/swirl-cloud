@@ -69,40 +69,32 @@ function _attachAuditTableSort(tbl, tbody) {
   const ths = Array.from(tbl.tHead.rows[0].cells);
   let [sortCol, sortAsc] = [-1, true];
   ths.forEach((th, idx) => {
-    const baseLabel = th.textContent || "";
+    if (th.dataset) th.dataset.sortLabel = th.textContent || "";
     th.style.cursor = "pointer"; th.title = "Click to sort column";
     th.addEventListener("click", () => {
       sortAsc = sortCol === idx ? !sortAsc : true; sortCol = idx;
-      const rowsNow = Array.from(tbody.rows).sort((a, b) => {
+      Array.from(tbody.rows).sort((a, b) => {
         const [ta, tb] = [((a.cells[idx] && a.cells[idx].textContent) || "").trim(), ((b.cells[idx] && b.cells[idx].textContent) || "").trim()];
         const [na, nb] = [parseFloat(ta.replace(/[^0-9.\-]/g, "")), parseFloat(tb.replace(/[^0-9.\-]/g, ""))];
-        const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb))
-          ? (na - nb) : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
+        const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb)) ? (na - nb) : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
         return sortAsc ? cmp : -cmp;
-      });
-      rowsNow.forEach((r) => tbody.appendChild(r));
+      }).forEach((r) => tbody.appendChild(r));
       ths.forEach((h, i) => {
         if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = h.textContent || "";
         h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
       });
     });
-    if (th.dataset) th.dataset.sortLabel = baseLabel;
   });
 }
 
 function _attachAuditTableFilter(tbl, tbody, exportSlug) {
   if (tbody.rows.length < 6) return;
   const allRows = Array.from(tbody.rows);
-  const fCount = monoSpan(`${allRows.length}/${allRows.length} rows`, "font-size:11px;color:var(--muted)");
-  const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` });
+  const [fCount, fInp] = [monoSpan(`${allRows.length}/${allRows.length} rows`, "font-size:11px;color:var(--muted)"), el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` })];
   fInp.addEventListener("input", () => {
     const fq = fInp.value.trim().toLowerCase();
     let shown = 0;
-    allRows.forEach((tr) => {
-      const match = !fq || (tr.textContent || "").toLowerCase().includes(fq);
-      tr.style.display = match ? "" : "none";
-      if (match) shown += 1;
-    });
+    allRows.forEach((tr) => { const match = !fq || (tr.textContent || "").toLowerCase().includes(fq); tr.style.display = match ? "" : "none"; if (match) shown += 1; });
     fCount.textContent = `${shown}/${allRows.length} rows`;
   });
   const fCsvBtn = el("button", {
@@ -126,28 +118,24 @@ function _attachAuditTableControls(bodySlot, exportSlug) {
 
 function _bindAuditModalShortcuts(wrap, bodySlot, handlers) {
   if (typeof window === "undefined") return;
-  const guard = (fn) => () => {
-    if (!wrap.isConnected) return false;
-    fn();
-    return true;
-  };
-  window._swirlActiveAuditReload = guard(handlers.reload);
-  window._swirlActiveAuditToggleRaw = guard(() => handlers.rawBtn.click());
-  window._swirlActiveAuditCopyMd = guard(() => handlers.copyMdBtn.click());
-  window._swirlActiveAuditExportJson = guard(() => handlers.exportJsonBtn.click());
-  window._swirlActiveAuditExportCsv = guard(() => handlers.exportCsvBtn.click());
-  window._swirlActiveAuditFocusFilter = () => {
-    if (!wrap.isConnected) return false;
-    const inp = bodySlot.querySelector('input[type="search"]');
-    if (!inp) return false;
-    inp.focus();
-    inp.select();
-    return true;
-  };
-  window._swirlActiveAuditBackHub = guard(handlers.backHub);
-  window._swirlActiveAuditToggleAuto = guard(() => handlers.autoBtn.click());
-  window._swirlActiveAuditCopyCurl = guard(() => handlers.copyCurlBtn.click());
-  window._swirlActiveAuditCopyJson = guard(() => handlers.copyJsonBtn.click());
+  const guard = (fn) => () => { if (!wrap.isConnected) return false; fn(); return true; };
+  Object.assign(window, {
+    _swirlActiveAuditReload: guard(handlers.reload),
+    _swirlActiveAuditToggleRaw: guard(() => handlers.rawBtn.click()),
+    _swirlActiveAuditCopyMd: guard(() => handlers.copyMdBtn.click()),
+    _swirlActiveAuditExportJson: guard(() => handlers.exportJsonBtn.click()),
+    _swirlActiveAuditExportCsv: guard(() => handlers.exportCsvBtn.click()),
+    _swirlActiveAuditBackHub: guard(handlers.backHub),
+    _swirlActiveAuditToggleAuto: guard(() => handlers.autoBtn.click()),
+    _swirlActiveAuditCopyCurl: guard(() => handlers.copyCurlBtn.click()),
+    _swirlActiveAuditCopyJson: guard(() => handlers.copyJsonBtn.click()),
+    _swirlActiveAuditFocusFilter: () => {
+      if (!wrap.isConnected) return false;
+      const inp = bodySlot.querySelector('input[type="search"]');
+      if (!inp) return false;
+      inp.focus(); inp.select(); return true;
+    },
+  });
 }
 
 function _formatAuditSummaryDelta(prevSummary, nextSummary) {
@@ -203,23 +191,17 @@ function _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload,
   const mkBtn = (text, tip, onclick) => el("button", { class: "btn btn-sm", type: "button", text, title: tip, onclick });
   const rawBtn = mkBtn("Raw JSON (J)", "Toggle Raw JSON / Formatted view (keyboard shortcut: J)", () => {
     showRaw = !showRaw;
-    bodySlot.style.display = showRaw ? "none" : "";
-    rawPre.style.display = showRaw ? "block" : "none";
-    rawBtn.textContent = showRaw ? "Formatted (J)" : "Raw JSON (J)";
-    rawBtn.className = showRaw ? "btn btn-sm btn-primary" : "btn btn-sm";
+    bodySlot.style.display = showRaw ? "none" : ""; rawPre.style.display = showRaw ? "block" : "none";
+    rawBtn.textContent = showRaw ? "Formatted (J)" : "Raw JSON (J)"; rawBtn.className = showRaw ? "btn btn-sm btn-primary" : "btn btn-sm";
   });
   const copyMdBtn = mkBtn("Copy MD (C)", "Copy Markdown summary to clipboard (keyboard shortcut: C)", () => _copyAuditSummaryMarkdown(title, apiPath, getPayload()));
   const exportCsvBtn = mkBtn("Export CSV (V)", "Download live audit CSV table (keyboard shortcut: V)", () => _exportAuditPayloadCsv(getPayload(), exportSlug));
   const exportJsonBtn = mkBtn("Export JSON (E)", "Download live audit JSON (keyboard shortcut: E)", () => {
-    const p = getPayload();
-    if (!p) return;
+    const p = getPayload(); if (!p) return;
     downloadFile(`swirl-${exportSlug}-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.json`, JSON.stringify(p, null, 2), "application/json");
     toast(`Exported swirl-${exportSlug}.json`, "ok");
   });
-  const copyJsonBtn = mkBtn("Copy JSON (O)", "Copy full live audit JSON to clipboard (keyboard shortcut: O)", () => {
-    const p = getPayload();
-    if (p) _copyAuditClipboard(JSON.stringify(p, null, 2), "Live audit JSON copied to clipboard");
-  });
+  const copyJsonBtn = mkBtn("Copy JSON (O)", "Copy full live audit JSON to clipboard (keyboard shortcut: O)", () => { const p = getPayload(); if (p) _copyAuditClipboard(JSON.stringify(p, null, 2), "Live audit JSON copied to clipboard"); });
   const copyCurlBtn = mkBtn("Copy cURL (U)", "Copy API cURL command to clipboard (keyboard shortcut: U)", () => _copyAuditClipboard(_buildAuditCurlCmd(apiPath), "API cURL command copied to clipboard"));
   return { rawBtn, copyMdBtn, exportCsvBtn, exportJsonBtn, copyJsonBtn, copyCurlBtn };
 }
@@ -268,21 +250,17 @@ function _createLiveAuditChrome(apiPath, loadingText) {
 function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
   let [latestPayload, prevSummary] = [null, null];
   const { metaBar, deltaBar, bodySlot, rawPre, wrap } = _createLiveAuditChrome(apiPath, loadingText);
+  const setMeta = (txt) => { if (metaBar.lastChild) metaBar.lastChild.textContent = txt; };
   const load = async () => {
-    const t0 = Date.now(); bodySlot.textContent = loadingText;
-    if (metaBar.lastChild) metaBar.lastChild.textContent = "fetching…";
+    const t0 = Date.now(); bodySlot.textContent = loadingText; setMeta("fetching…");
     try {
       const res = await apiGet(apiPath);
       const nextSummary = (res && typeof res.summary === "object" && res.summary) ? res.summary : null;
       if (prevSummary && nextSummary) { deltaBar.style.display = "block"; deltaBar.textContent = _formatAuditSummaryDelta(prevSummary, nextSummary); }
       if (nextSummary) prevSummary = Object.assign({}, nextSummary);
-      latestPayload = res; rawPre.textContent = JSON.stringify(res, null, 2);
-      if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${Date.now() - t0}ms`;
+      latestPayload = res; rawPre.textContent = JSON.stringify(res, null, 2); setMeta(`live · ${Date.now() - t0}ms`);
       bodySlot.textContent = ""; renderBody(bodySlot, res); _attachAuditTableControls(bodySlot, exportSlug);
-    } catch (e) {
-      if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
-      bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e));
-    }
+    } catch (e) { setMeta("error"); bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); }
   };
   const { autoBtn, stopAuto } = _createAuditAutoRefreshToggle(wrap, load);
   const btns = _buildAuditModalActionButtons({ title, apiPath, exportSlug, getPayload: () => latestPayload, bodySlot, rawPre });

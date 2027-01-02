@@ -178,12 +178,8 @@ function _buildCvesImagesTable(rows) {
 
 function _renderCvesImagesCard(slot, imgRes) {
   if (!imgRes || !imgRes.available) return;
-  const [isum, imgs] = [imgRes.summary || {}, imgRes.images || []];
-  const imgFilter = selStyled("max-width:190px",
-    optEl("all", `All images (${imgs.length})`), optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`),
-    optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`), optEl("external", `External registry (${isum.externalRegistry || 0})`),
-  );
-  const imgSlot = divBox();
+  const [isum, imgs, imgSlot] = [imgRes.summary || {}, imgRes.images || [], divBox()];
+  const imgFilter = selStyled("max-width:190px", optEl("all", `All images (${imgs.length})`), optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`), optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`), optEl("external", `External registry (${isum.externalRegistry || 0})`));
   const paintImages = () => {
     const f = imgFilter.value;
     imgSlot.textContent = "";
@@ -191,14 +187,9 @@ function _renderCvesImagesCard(slot, imgRes) {
   };
   imgFilter.addEventListener("change", paintImages); paintImages();
   slot.appendChild(cardMt(
-    cardHeader(`Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)`, `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.`, pageActions(
-      imgFilter, btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))),
-    )),
-    kpiRow(kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`),
-      kpiCard("@sha256 Pinned", String(isum.digestPinned || 0), `${isum.tagOnly || 0} tag-only`),
-      kpiCard("Sovereign Registry", String(isum.sovereignRegistry || 0), "Private cluster registry"),
-      kpiCard("External Registries", String(isum.externalRegistry || 0), "Upstream verified images"),
-    ), imgSlot,
+    cardHeader(`Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)`, `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.`, pageActions(imgFilter, btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))))),
+    kpiRow(kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`), kpiCard("@sha256 Pinned", String(isum.digestPinned || 0), `${isum.tagOnly || 0} tag-only`), kpiCard("Sovereign Registry", String(isum.sovereignRegistry || 0), "Private cluster registry"), kpiCard("External Registries", String(isum.externalRegistry || 0), "Upstream verified images")),
+    imgSlot,
   ));
 }
 
@@ -404,13 +395,9 @@ function _buildDatastoresPgKafkaGrid(pgDbs, kfGroups, kfTopics, sm) {
 }
 
 async function renderLiveTabDatastores(slot, ctx) {
-  const [ds, logTel] = await Promise.all([
-    apiGetLive("/v1/live/datastores", { summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} }),
-    apiGetLive("/v1/live/observability/logging", { elasticsearch: {}, fluentbit: {} }),
-  ]);
+  const [ds, logTel] = await Promise.all([apiGetLive("/v1/live/datastores", { summary: {}, services: [], postgres: {}, kafka: {}, longhorn: {} }), apiGetLive("/v1/live/observability/logging", { elasticsearch: {}, fluentbit: {} })]);
   if (!ds.available) { slot.appendChild(cardBox(callout(ds.reason || "Live Prometheus datastore telemetry unavailable."))); return; }
-  const sm = ds.summary || {};
-  const svcs = ds.services || [];
+  const [sm, svcs] = [ds.summary || {}, ds.services || []];
   slot.appendChild(kpiRow(kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
     kpiCard("PostgreSQL Fleet", `${sm.postgresDatabases || 0} DBs`, `${sm.postgresTotalMiB || 0} MiB · ${sm.postgresConnections || 0} conns`),
     kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
@@ -418,11 +405,9 @@ async function renderLiveTabDatastores(slot, ctx) {
   ));
   _renderDatastoresLoggingCard(slot, logTel);
   slot.appendChild(cardMb(cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(
-    btnSm("Backup Policies", openLonghornRecurringJobsModal), btnSm("Pod Mounts Audit", openPodVolumeMountsModal),
-    btnSm("StorageClasses", openStorageClassesModal), btnSm("Thin Replicas", openLonghornReplicasModal),
-    btnSm("Backup Footprint", openBackupFootprintModal), btnSm("PVC Growth Runway", _openDatastoresForecastModal),
-    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal), btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal),
-    btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"),
+    btnSm("Backup Policies", openLonghornRecurringJobsModal), btnSm("Pod Mounts Audit", openPodVolumeMountsModal), btnSm("StorageClasses", openStorageClassesModal),
+    btnSm("Thin Replicas", openLonghornReplicasModal), btnSm("Backup Footprint", openBackupFootprintModal), btnSm("PVC Growth Runway", _openDatastoresForecastModal),
+    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal), btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal), btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"),
   )), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [cellStrong(s.name), cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"), cellMono(s.detail)]))));
   slot.appendChild(_buildDatastoresPgKafkaGrid((ds.postgres && ds.postgres.databases) || [], (ds.kafka && ds.kafka.consumerGroups) || [], (ds.kafka && ds.kafka.topicList) || [], sm));
   _renderDatastoresLonghornVolumesCard(slot, (ds.longhorn && ds.longhorn.volumes) || [], sm);
@@ -696,24 +681,17 @@ function _openArgocdVelocityModal() {
 function _openArgocdDriftModal() {
   openAsyncAuditModal("Live Argo CD Fleet-Wide GitOps Resource Drift Audit", "Auditing every Argo CD managed Kubernetes resource across the fleet…", "/v1/live/argocd/drift", (dSlot, res) => {
     if (!res || !res.available) { dSlot.appendChild(callout((res && res.reason) || "Fleet drift audit unavailable.", "warn")); return; }
-    const sm = res.summary || {};
-    const rows = res.driftedResources || [];
+    const [sm, rows] = [res.summary || {}, res.driftedResources || []];
     dSlot.appendChild(kpiRow(
       kpiCard("Fleet Sync Ratio", `${sm.fleetSyncPct ?? 100}%`, `${sm.resourcesSynced || 0} / ${sm.resourcesTotal || 0} resources Synced`),
       kpiCard("Fleet Health Ratio", `${sm.fleetHealthPct ?? 100}%`, `${sm.resourcesUnhealthy || 0} unhealthy resource(s)`),
       kpiCard("OutOfSync Resources", String(sm.resourcesOutOfSync || 0), `${sm.applicationsSynced || 0}/${sm.applicationsTotal || 0} apps Synced`),
     ));
-    if (!rows.length) {
-      dSlot.appendChild(callout(`100% GitOps convergence — all ${sm.resourcesTotal || 0} Kubernetes resources across ${sm.applicationsTotal || 0} Applications are Synced and Healthy.`, "ok"));
-      return;
-    }
-    dSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-      btnSm("Export Drift CSV", () => downloadCsv("swirl-argocd-fleet-drift.csv", ["Application", "Kind", "Namespace", "Name", "SyncStatus", "HealthStatus", "Message"], rows.map((r) => [r.application, r.kind, r.namespace, r.name, r.syncStatus, r.healthStatus, r.healthMessage]))),
-    ));
+    if (!rows.length) { dSlot.appendChild(callout(`100% GitOps convergence — all ${sm.resourcesTotal || 0} Kubernetes resources across ${sm.applicationsTotal || 0} Applications are Synced and Healthy.`, "ok")); return; }
+    dSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end", btnSm("Export Drift CSV", () => downloadCsv("swirl-argocd-fleet-drift.csv", ["Application", "Kind", "Namespace", "Name", "SyncStatus", "HealthStatus", "Message"], rows.map((r) => [r.application, r.kind, r.namespace, r.name, r.syncStatus, r.healthStatus, r.healthMessage])))));
     dSlot.appendChild(buildTable(["Application", "Kind", "Namespace / Name", "Sync", "Health", "Tree"], rows.slice(0, 60).map((r) => [
       cellStrong(r.application), cellMonoMd(r.kind), cellMonoMd(`${r.namespace ? `${r.namespace}/` : ""}${r.name}`),
-      cellPill(r.syncStatus, r.syncStatus === "Synced" ? "ok" : "warn"),
-      cellPill(r.healthStatus, r.healthStatus === "Healthy" || r.healthStatus === "None" ? "ok" : "err"),
+      cellPill(r.syncStatus, r.syncStatus === "Synced" ? "ok" : "warn"), cellPill(r.healthStatus, r.healthStatus === "Healthy" || r.healthStatus === "None" ? "ok" : "err"),
       btnSm("Tree", () => openLiveArgocdDetailsModal(r.application)),
     ])));
   });

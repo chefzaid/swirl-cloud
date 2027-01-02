@@ -604,26 +604,16 @@ function _buildCronJobRow(cj) {
 
 function _renderCronjobsTableCard(slot, cjs) {
   const cjNsSet = Array.from(new Set(cjs.map((c) => c.namespace).filter(Boolean))).sort();
-  const cjNsSel = selStyled("max-width:165px",
-    optEl("", `All namespaces (${cjs.length})`),
-    ...cjNsSet.map((n) => optEl(n, n)),
-  );
-  const cjSearch = searchInput("Search CronJobs…", "max-width:200px");
-  const cjTblSlot = divBox();
+  const [cjNsSel, cjSearch, cjTblSlot] = [selStyled("max-width:165px", optEl("", `All namespaces (${cjs.length})`), ...cjNsSet.map((n) => optEl(n, n))), searchInput("Search CronJobs…", "max-width:200px"), divBox()];
   function paintCronJobs() {
-    const nf = cjNsSel.value;
-    const q = cjSearch.value.trim().toLowerCase();
+    const [nf, q] = [cjNsSel.value, cjSearch.value.trim().toLowerCase()];
     const vis = cjs.filter((cj) => (!nf || cj.namespace === nf) && (!q || `${cj.namespace} ${cj.name} ${cj.schedule}`.toLowerCase().includes(q)));
     cjTblSlot.textContent = "";
     cjTblSlot.appendChild(vis.length ? buildTable(["Namespace", "CronJob", "Schedule", "State", "Last Run", "Action"], vis.map(_buildCronJobRow)) : cardSub("No CronJobs match the current filter."));
   }
-  cjNsSel.addEventListener("change", paintCronJobs);
-  cjSearch.addEventListener("input", paintCronJobs);
-  paintCronJobs();
+  cjNsSel.addEventListener("change", paintCronJobs); cjSearch.addEventListener("input", paintCronJobs); paintCronJobs();
   slot.appendChild(cardBox(cardHeader(`Live Kubernetes CronJobs (${cjs.length})`, "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template.", pageActions(
-    btnSm("Schedule & Overlap Audit", _openCronjobsScheduleOverlapModal),
-    cjNsSel,
-    cjSearch,
+    btnSm("Schedule & Overlap Audit", _openCronjobsScheduleOverlapModal), cjNsSel, cjSearch,
     btnSm("Export CSV", () => downloadCsv("swirl-live-cronjobs.csv", ["Namespace", "Name", "Schedule", "Suspended", "LastSchedule", "LastStatus"], cjs.map((c) => [c.namespace, c.name, c.schedule, c.suspend ? "yes" : "no", c.lastScheduleTime || "", (c.lastJob && c.lastJob.status) || ""]))),
   )), cjTblSlot));
 }
@@ -833,14 +823,11 @@ function _renderRoutingTrafficSection(slot, trfRes) {
   const trfSlot = cardMb();
   slot.appendChild(trfSlot);
   const paintTrafficCard = (data) => {
-    const ts = (data && data.summary) || {};
-    const svcs = (data && data.services) || [];
-    const win = data.window || "1h";
+    const [ts, svcs, win] = [(data && data.summary) || {}, (data && data.services) || [], data.window || "1h"];
     const wSel = filterPills("", ...["1h", "6h", "24h"].map((wopt) => filterPill(wopt, win === wopt, async () => {
-          const next = await apiGetOr(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`);
-          if (next && next.available) paintTrafficCard(next);
-        })),
-    );
+      const next = await apiGetOr(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`);
+      if (next && next.available) paintTrafficCard(next);
+    })));
     trfSlot.textContent = "";
     trfSlot.appendChild(_buildRoutingTrafficHeader(ts, svcs, win, wSel));
     trfSlot.appendChild(kpiRow(
@@ -1487,10 +1474,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => _buildAlertRuleCatalogRow(r, pqIn, runPromql))) : cardSub("No Prometheus alert rules match this filter."));
     };
     gSel.addEventListener("change", paintRules); rSearch.addEventListener("input", paintRules); paintRules();
-    arCard.appendChild(cardHeader(`Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)`, "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately.", pageActions(
-      btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))),
-      cellPill((rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors`, (rs.unhealthyRules || 0) === 0 ? "ok" : "err"),
-    )));
+    arCard.appendChild(cardHeader(`Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)`, "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately.", pageActions(btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))), cellPill((rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors`, (rs.unhealthyRules || 0) === 0 ? "ok" : "err"))));
     arCard.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px", stPills, gSel, rSearch)); arCard.appendChild(rSlot);
   }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
 }
