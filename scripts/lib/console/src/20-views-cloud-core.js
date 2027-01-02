@@ -123,8 +123,7 @@ async function _openOverviewScorecardModal() {
   let cachedMd = "";
   openModal("Swirl Cloud — Executive Platform Scorecard", pSlot, [
     btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-platform-scorecard.md", cachedMd, "text/markdown"); }, "btn btn-sm btn-primary"),
-    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }),
-    btn(t("close"), closeModal),
+    btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }), btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/platform/scorecard");
@@ -136,14 +135,9 @@ async function _openOverviewScorecardModal() {
       kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`),
     ));
     pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [
-      cellStrong(d.name),
-      cellPill(`${d.score} / 100`, d.score >= 90 ? "ok" : (d.score >= 70 ? "warn" : "err"), true),
-      cellMonoMd(d.detail),
+      cellStrong(d.name), cellPill(`${d.score} / 100`, d.score >= 90 ? "ok" : (d.score >= 70 ? "warn" : "err"), true), cellMonoMd(d.detail),
     ])));
-  } catch (e) {
-    pSlot.textContent = "";
-    pSlot.appendChild(renderActionableError(e));
-  }
+  } catch (e) { pSlot.textContent = ""; pSlot.appendChild(renderActionableError(e)); }
 }
 
 async function _openOverviewHandoverModal() {
@@ -308,30 +302,20 @@ function _renderOverviewLiveTrendsAndTop(container) {
 }
 
 function _renderOverviewResourceAndActivityRow(container) {
-  const twoCol = grid2();
+  const [twoCol, actBody] = [grid2(), divText(t("loading"))];
   const resCard = cardBox(cardHeader("Project Resources", null, btnSm("View All", () => navigate("resources"))));
-  if (!state.resources.length) {
-    resCard.appendChild(emptyBox(t("emptyResourcesTitle"), t("emptyResourcesDesc"), btnSm(t("newResource"), () => openCreateView("vm"), "btn btn-primary btn-sm")));
-  } else {
-    resCard.appendChild(buildTable(["Name", "Kind", "Size", "State", perMonthLabel()],
-      state.resources.slice(0, 6).map((r) => ({
-        raw: r,
-        cells: [cellStrong(r.name), r.kind, cellMono(r.size), statusPill(r.actual_state), formatEur(r.monthly_eur)],
-      })),
-      { onRowClick: (r) => openResourceDrawer(r) },
-    ));
-  }
-  const actBody = divText(t("loading"));
+  resCard.appendChild(!state.resources.length
+    ? emptyBox(t("emptyResourcesTitle"), t("emptyResourcesDesc"), btnSm(t("newResource"), () => openCreateView("vm"), "btn btn-primary btn-sm"))
+    : buildTable(["Name", "Kind", "Size", "State", perMonthLabel()], state.resources.slice(0, 6).map((r) => ({
+      raw: r, cells: [cellStrong(r.name), r.kind, cellMono(r.size), statusPill(r.actual_state), formatEur(r.monthly_eur)],
+    })), { onRowClick: (r) => openResourceDrawer(r) }));
   twoCol.appendChild(resCard);
   twoCol.appendChild(cardBox(cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))), actBody));
   container.appendChild(twoCol);
-
   apiGet(`${scopeBase()}/events?limit=8`).then((ev) => {
     actBody.textContent = "";
     const items = ev.items || [];
-    actBody.appendChild(items.length
-      ? buildTable(["Time", "Actor", "Action", "Result"], items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)]))
-      : emptyState("No project events yet."));
+    actBody.appendChild(items.length ? buildTable(["Time", "Actor", "Action", "Result"], items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)])) : emptyState("No project events yet."));
   }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
 }
 
@@ -693,25 +677,21 @@ async function _submitCreateResourceForm(nameIn, regSel, tagsIn, buildSpec, errS
 }
 
 function renderCreatePanel(parent) {
-  const card = cardBox();
+  const [card, errSlot] = [cardBox(), divBox()];
   card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", btn(t("close"), () => { state.createOpen = false; renderView(); }, "btn btn-ghost btn-sm")));
-  const errSlot = divBox();
   card.appendChild(errSlot);
-  const activeSizeObj = _buildCreateKindAndSizeGrids(card);
-
-  const nameIn = el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true });
-  const regSel = selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`)));
-  const tagsIn = textInput("env=dev, team=core (optional)");
-  const formRow1 = formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn));
+  const deltaEur = Number(_buildCreateKindAndSizeGrids(card).monthlyEur || 0);
+  const [nameIn, regSel, tagsIn] = [
+    el("input", { type: "text", placeholder: `e.g. app-${state.createKind}-01`, required: true }),
+    selBox(...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name} (${m.country})`))),
+    textInput("env=dev, team=core (optional)"),
+  ];
   const { row2, extra, buildSpec } = _buildCreateKindControls(state.createKind);
-
-  const deltaEur = Number(activeSizeObj.monthlyEur || 0);
-  const impact = _renderCreateImpactBox(nameIn, regSel, deltaEur);
-
   card.appendChild(el("form", {
     onsubmit: (ev) => { ev.preventDefault(); _submitCreateResourceForm(nameIn, regSel, tagsIn, buildSpec, errSlot); },
   },
-    formRow1, row2.childNodes.length ? row2 : null, extra, impact,
+    formRow(formField("Resource Name", nameIn), formField("EU Region", regSel), formField("Tags (key=value, ...)", tagsIn)),
+    row2.childNodes.length ? row2 : null, extra, _renderCreateImpactBox(nameIn, regSel, deltaEur),
     actionRow("margin-top:14px;justify-content:flex-end",
       btn(t("cancel"), () => { state.createOpen = false; renderView(); }),
       el("button", { class: "btn btn-primary", type: "submit", text: `${t("create")} ${state.createKind} (+${formatEur(deltaEur)})` }),
@@ -1161,11 +1141,9 @@ function _renderClusterGovernanceCard(slot, liveGov) {
   if (!pcs.length && !pdbs.length && !scs.length) return;
   const gs = liveGov.summary || {};
   slot.appendChild(cardMb(
-    cardHeader(
-      "Live Cluster Scheduling Governance, Disruption Guards & Storage Classes",
+    cardHeader("Live Cluster Scheduling Governance, Disruption Guards & Storage Classes",
       `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`,
-      btnSm("Export Governance CSV", () => _exportClusterGovernanceCsv(pcs, pdbs, scs)),
-    ),
+      btnSm("Export Governance CSV", () => _exportClusterGovernanceCsv(pcs, pdbs, scs))),
     pcs.length ? divStyled("margin-bottom:12px", subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
       cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods)),
     ]))) : null,
@@ -1331,30 +1309,24 @@ function _buildRateCardTransferControls(card, canEdit, submit) {
 }
 
 function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
-  const filterIn = el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" });
-  const sizesCard = cardBox();
-  const tableSlot = divBox();
+  const [filterIn, sizesCard, tableSlot] = [el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" }), cardBox(), divBox()];
   const drawSizes = () => {
     const q = filterIn.value.trim().toLowerCase();
     tableSlot.textContent = "";
     const rows = card.sizes.filter((s) => !q || `${s.category} ${s.name} ${RATE_CARD_CATEGORY_LABELS[s.category] || ""}`.toLowerCase().includes(q));
-    tableSlot.appendChild(buildTable(["Service", "Size", "Catalogue price", "Your price / month", "Status"], rows.map((s) => {
-      const inp = priceInputs.get(`${s.category}/${s.name}`);
-      return [RATE_CARD_CATEGORY_LABELS[s.category] || s.category, cellMono(s.name),
-        cellMono(s.catalogueMonthlyEur.toFixed(2)), inp,
-        cellPill(s.overridden ? "custom" : "catalogue", s.overridden ? "warn" : "muted")];
-    })));
+    tableSlot.appendChild(buildTable(["Service", "Size", "Catalogue price", "Your price / month", "Status"], rows.map((s) => [
+      RATE_CARD_CATEGORY_LABELS[s.category] || s.category, cellMono(s.name), cellMono(s.catalogueMonthlyEur.toFixed(2)),
+      priceInputs.get(`${s.category}/${s.name}`), cellPill(s.overridden ? "custom" : "catalogue", s.overridden ? "warn" : "muted"),
+    ])));
   };
   card.sizes.forEach((s) => {
     const key = `${s.category}/${s.name}`;
     const inp = numInput(String(s.monthlyEur), { min: "0.01", step: "0.01", style: "width:120px", disabled: !canEdit, "aria-label": `${key} monthly price` });
-    inp.addEventListener("input", updateStatus);
-    priceInputs.set(key, inp);
+    inp.addEventListener("input", updateStatus); priceInputs.set(key, inp);
   });
   filterIn.addEventListener("input", drawSizes);
   sizesCard.appendChild(cardHeader(`Size prices (${card.sizes.length})`, `Prices in ${card.currency} per month. Larger sizes in a family may not cost less than smaller ones.`, filterIn));
-  sizesCard.appendChild(tableSlot);
-  drawSizes();
+  sizesCard.appendChild(tableSlot); drawSizes();
   return sizesCard;
 }
 
@@ -1395,16 +1367,14 @@ async function _submitRateCardUpdate(body, label) {
 }
 
 async function renderRateCard(container) {
-  const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
-  const slot = divText(t("loading"));
+  const [canEdit, slot] = [["owner", "admin"].includes(state.me && state.me.role), divText(t("loading"))];
   container.appendChild(slot);
   let card;
   try { card = await apiGet("/pricing/rate-card"); }
   catch (e) { slot.textContent = ""; slot.appendChild(callout(`Rate card unavailable: ${e.message}`, "err")); return; }
   slot.textContent = "";
-  const [priceInputs, meterInputs] = [new Map(), new Map()];
+  const [priceInputs, meterInputs, status] = [new Map(), new Map(), cardSub("", "margin-top:8px")];
   const currencyIn = el("input", { type: "text", value: card.currency, maxlength: "3", style: "width:90px;text-transform:uppercase", disabled: !canEdit, "aria-label": "Currency code" });
-  const status = cardSub("", "margin-top:8px");
   const changedPayload = () => _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn);
   const { saveBtn, resetBtn } = _buildRateCardMutationButtons(card, canEdit, changedPayload, _submitRateCardUpdate);
   const updateStatus = () => {
@@ -1414,12 +1384,9 @@ async function renderRateCard(container) {
     saveBtn.disabled = !canEdit || n === 0;
   };
   const { exportBtn, importBtn, fileIn } = _buildRateCardTransferControls(card, canEdit, _submitRateCardUpdate);
-  container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), checkRowBox("margin-bottom:12px",
-    el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn, subSpan("Labels every price; amounts are not converted."),
-  ), subHeading("Live metering unit rates", "margin:6px 0"), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
+  container.appendChild(cardMb(cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", pageActions(exportBtn, importBtn, fileIn, resetBtn, saveBtn)), canEdit ? null : callout("Read-only: only owners and administrators can change the rate card.", "info", "margin-bottom:10px"), checkRowBox("margin-bottom:12px", el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn, subSpan("Labels every price; amounts are not converted.")), subHeading("Live metering unit rates", "margin:6px 0"), _renderRateCardMeteringTable(card, canEdit, meterInputs, updateStatus), status));
   currencyIn.addEventListener("input", updateStatus);
-  container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus));
-  updateStatus();
+  container.appendChild(_renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus)); updateStatus();
 }
 
 function _renderFinopsEfficiencyCard(effSlot) {
@@ -1467,24 +1434,17 @@ async function _loadFinopsChargebackCard(cbSlot, eurVal = 149) {
 async function _loadFinopsSealedInvoicesCard(invSlot) {
   invSlot.textContent = "";
   try {
-    const res = await apiGet("/v1/live/finops/invoices");
-    const invs = res.invoices || [];
+    const invs = (await apiGet("/v1/live/finops/invoices")).invoices || [];
     invSlot.appendChild(cardMt(cardHeader(`Sealed Monthly Metered Invoices (${invs.length})`, "SHA-256 sealed monthly EUR invoice snapshots persisted in the control-plane database from live Prometheus cluster usage."), invs.length ? buildTable(
       ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total", "SHA-256 Seal", "Issued", "Export"],
       invs.map((inv) => [
-        cellMono(inv.invoice_id, true),
-        cellMono(inv.billing_period),
-        cellPill(inv.source, inv.source === "live-prometheus" ? "ok" : "info"),
+        cellMono(inv.invoice_id, true), cellMono(inv.billing_period), cellPill(inv.source, inv.source === "live-prometheus" ? "ok" : "info"),
         `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
         cellPill(`${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}`),
         el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
         `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
         divStyled("display:flex;gap:6px",
-          btnSm("CSV", () => downloadCsv(
-            `${inv.invoice_id}.csv`,
-            ["InvoiceId", "BillingPeriod", "Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "MonthlyEur", "Sha256Seal"],
-            (inv.namespaces || []).map((r) => [inv.invoice_id, inv.billing_period, r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur, inv.sha256]),
-          )),
+          btnSm("CSV", () => downloadCsv(`${inv.invoice_id}.csv`, ["InvoiceId", "BillingPeriod", "Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "MonthlyEur", "Sha256Seal"], (inv.namespaces || []).map((r) => [inv.invoice_id, inv.billing_period, r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur, inv.sha256]))),
           btnSm("JSON", () => downloadFile(`${inv.invoice_id}.json`, JSON.stringify(inv, null, 2), "application/json")),
         ),
       ]),
@@ -1503,13 +1463,10 @@ function _renderFinopsBenchmarkCallout(mSlot, tot, fc) {
 }
 
 function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
-  const [tot, rows] = [m.totals || {}, m.namespaces || []];
-  const periodIn = el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" });
+  const [tot, rows, periodIn] = [m.totals || {}, m.namespaces || [], el("input", { type: "text", value: new Date().toISOString().slice(0, 7), style: "width:104px" })];
   mSlot.appendChild(kpiRow(
-    kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`),
-    kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
-    kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"),
-    kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
+    kpiCard("Metered Namespaces", String(tot.namespaces || 0), `${tot.pods || 0} live pods`), kpiCard("CPU Requests", `${tot.cpuCores || 0} cores`, "Live Prometheus"),
+    kpiCard("RAM Working Set", `${tot.memoryGiB || 0} GiB`, "Actual consumption"), kpiCard("PVC Storage", `${tot.storageGiB || 0} GiB`, `Est. ${formatEur(tot.estimatedMonthlyEur || 0)}/mo`),
   ));
   _renderFinopsBenchmarkCallout(mSlot, tot, (posture && posture.available && posture.finopsComparison) || {});
   const actions = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap", periodIn,
@@ -1783,8 +1740,7 @@ function _prefillOfficeHoursNonProdTarget(ohNsSel, ohDepIn) {
 }
 
 function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
-  const liveOhSlot = divStyled("margin-top:14px");
-  const ohNsSel = selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"));
+  const [liveOhSlot, ohNsSel] = [divStyled("margin-top:14px"), selBox(optEl("apps-int", "apps-int (Integration — Non-Prod)"), optEl("apps-uat", "apps-uat (UAT — Non-Prod)"))];
   const [ohDepIn, ohRepIn, ohLiveErr, ohLiveTableSlot] = [textInput("e.g. storefront-web"), numInput("1", { min: "1", max: "10" }), divBox(), divBox()];
   async function loadLiveOfficeHours() {
     ohLiveTableSlot.textContent = "";
@@ -1798,12 +1754,8 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
   liveOhSlot.appendChild(cardBox(cardHeader("Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)", "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked.", cellPill("Live K8s Mutation", "ok")), ohLiveErr, formRow(formField("Non-Prod Namespace", ohNsSel), formField("Deployment Name", ohDepIn), formField("Wake Replicas (1-10)", ohRepIn), fieldEnd(btn("Apply Live Sleep/Wake CronJobs", async () => {
     ohLiveErr.textContent = "";
     try {
-      const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", {
-        namespace: ohNsSel.value, deployment: ohDepIn.value.trim(), wake_replicas: Number(ohRepIn.value) || 1,
-        timezone: tzIn.value.trim() || "Europe/Paris", start_hour: Number(startIn.value), end_hour: Number(endIn.value),
-      });
-      toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok");
-      await loadLiveOfficeHours();
+      const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", { namespace: ohNsSel.value, deployment: ohDepIn.value.trim(), wake_replicas: Number(ohRepIn.value) || 1, timezone: tzIn.value.trim() || "Europe/Paris", start_hour: Number(startIn.value), end_hour: Number(endIn.value) });
+      toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok"); await loadLiveOfficeHours();
     } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary"))), ohLiveTableSlot));
   loadLiveOfficeHours();

@@ -1,26 +1,20 @@
 function _renderApprovalsDriftAndFreezeCards(slot, drift, freeze) {
-  const missing = (drift && drift.missing_in_driver) || [];
-  const orphaned = (drift && drift.orphaned_in_driver) || [];
+  const [missing, orphaned, reasonIn] = [(drift && drift.missing_in_driver) || [], (drift && drift.orphaned_in_driver) || [], textInput("Freeze reason", freeze.reason || "scheduled release freeze")];
   slot.appendChild(cardBox(el("div", { class: "card-header" },
-    el("h3", { class: "card-title" },
-      spanText("Scheduled Control-Plane Drift Sweep"),
-      statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
-    ),
+    el("h3", { class: "card-title" }, spanText("Scheduled Control-Plane Drift Sweep"), statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift"))),
     monoSpan(`driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}`, "font-size:12px;color:var(--muted)"),
   ), kpiGridStyled("margin-top:8px",
     kpiCard("Sync State", !drift || !drift.available ? "N/A" : (drift.in_sync ? "In Sync" : "Drift"), "5-minute background sweep"),
     kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
     kpiCard("Orphaned in Driver", String(orphaned.length), orphaned.length ? orphaned.slice(0, 3).join(", ") : "Zero unowned cluster objects"),
   )));
-  const reasonIn = textInput("Freeze reason", freeze.reason || "scheduled release freeze");
   slot.appendChild(cardBox(el("div", { class: "card-header" },
     el("h3", { class: "card-title" }, spanText("Production Release Freeze"), statusPill(freeze.frozen ? "frozen" : "open")),
     btnSm(freeze.frozen ? "Lift Prod Freeze" : "Enable Prod Freeze", async () => {
       try {
         await apiRequest("PUT", `${scopeBase()}/freeze`, { env: "prod", frozen: !freeze.frozen, reason: reasonIn.value.trim() || "operator freeze" });
         toast(!freeze.frozen ? "Prod release freeze ENABLED" : "Prod release freeze lifted", "warn");
-        await refreshCoreData();
-        renderView();
+        await refreshCoreData(); renderView();
       } catch (e) { toast(e.message, "err"); }
     }, `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`),
   ), formField("Freeze Reason", reasonIn)));
@@ -35,38 +29,28 @@ function _buildApprovalRow(a) {
 }
 
 async function renderApprovals(container) {
-  container.appendChild(pageHeader(t("navApprovals"), t("approvalsDesc"), "approvals", [
-    btnSm("Run Drift Check", async () => {
-      try {
-        const d = await apiRequest("POST", `${scopeBase()}/drift`, {});
-        toast(d.in_sync ? "Control plane & driver are 100% in sync" : `Drift detected: missing=${d.missing_in_driver.length}, orphaned=${d.orphaned_in_driver.length}`, d.in_sync ? "ok" : "warn");
-      } catch (e) { toast(e.message, "err"); }
-    }),
-  ]));
+  container.appendChild(pageHeader(t("navApprovals"), t("approvalsDesc"), "approvals", [btnSm("Run Drift Check", async () => {
+    try {
+      const d = await apiRequest("POST", `${scopeBase()}/drift`, {});
+      toast(d.in_sync ? "Control plane & driver are 100% in sync" : `Drift detected: missing=${d.missing_in_driver.length}, orphaned=${d.orphaned_in_driver.length}`, d.in_sync ? "ok" : "warn");
+    } catch (e) { toast(e.message, "err"); }
+  })]));
   const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
-    const [appr, freeze, drift] = await Promise.all([
-      apiGet(`${scopeBase()}/approvals`),
-      apiGet(`${scopeBase()}/freeze?env=prod`),
-      apiGetLive("/drift/status"),
-    ]);
+    const [appr, freeze, drift] = await Promise.all([apiGet(`${scopeBase()}/approvals`), apiGet(`${scopeBase()}/freeze?env=prod`), apiGetLive("/drift/status")]);
     slot.textContent = "";
     _renderApprovalsDriftAndFreezeCards(slot, drift, freeze);
     const items = appr.items || [];
     const apprCard = cardBox(cardHeader(`Dual-Approval Order Inbox (${items.length})`));
-    apprCard.appendChild(items.length
-      ? buildTable(["ID", "Kind", "Name", "Size", perMonthLabel(), "Requested By", "Status", "Decision"], items.map(_buildApprovalRow))
-      : emptyState("No pending or historical dual-approval requests."));
+    apprCard.appendChild(items.length ? buildTable(["ID", "Kind", "Name", "Size", perMonthLabel(), "Requested By", "Status", "Decision"], items.map(_buildApprovalRow)) : emptyState("No pending or historical dual-approval requests."));
     slot.appendChild(apprCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
 function _openCreateApiKeyModal() {
-  const nameIn = textInput("ci-deploy-key");
+  const [nameIn, expIn, errSlot] = [textInput("ci-deploy-key"), numInput("90"), divBox()];
   const roleSel = selBox(...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
-  const expIn = numInput("90");
-  const errSlot = divBox();
   openModal("Create Scoped Project API Key", divBox(errSlot,
     callout("The plaintext key is shown ONCE and stored only as a SHA-256 hash.", "warn"),
     formRow(formField("Key Name", nameIn), formField("Role", roleSel), formField("Expires (days)", expIn)),
@@ -75,15 +59,10 @@ function _openCreateApiKeyModal() {
     btn(t("create"), async () => {
       errSlot.textContent = "";
       try {
-        const res = await apiRequest("POST", `${scopeBase()}/keys`, {
-          name: nameIn.value.trim(), role: roleSel.value, expires_days: Number(expIn.value) || 90,
-        });
+        const res = await apiRequest("POST", `${scopeBase()}/keys`, { name: nameIn.value.trim(), role: roleSel.value, expires_days: Number(expIn.value) || 90 });
         const secret = res.plaintext_key || res.key || res.token || JSON.stringify(res);
-        openModal("API Key Created — Copy Now (Shown Once)", divBox(callout("Store this key safely in your password manager or CI Vault. It cannot be retrieved again.", "ok"),
-          codeBox(secret),
-        ), [
-          btn(t("copy"), () => copyText(secret), "btn btn-primary"),
-          btn(t("close"), () => { closeModal(); renderView(); }),
+        openModal("API Key Created — Copy Now (Shown Once)", divBox(callout("Store this key safely in your password manager or CI Vault. It cannot be retrieved again.", "ok"), codeBox(secret)), [
+          btn(t("copy"), () => copyText(secret), "btn btn-primary"), btn(t("close"), () => { closeModal(); renderView(); }),
         ]);
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
@@ -739,26 +718,16 @@ function _renderMarketplacePackagesCard(container) {
 }
 
 function _renderMarketplaceImportCard(container) {
-  const wrap = divBox();
+  const [wrap, nameIn, srcIn, out] = [divBox(), textInput("", "migrated-shop"), textArea("", { rows: "5" }), divBox()];
   const fmtSel = selBox(optEl("compose", "docker-compose.yml"), optEl("procfile", "Heroku / Scalingo Procfile"), optEl("app-json", "Heroku app.json"));
-  const nameIn = textInput("", "migrated-shop");
-  const srcIn = textArea("", { rows: "5" });
   srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
-  const out = divBox();
   wrap.appendChild(formRow(formField("Source Format", fmtSel), formField("Target App Name", nameIn)));
   wrap.appendChild(fieldStyled("margin-bottom:10px", "Paste Source Manifest", srcIn));
   wrap.appendChild(btnSm("Convert to swirl-app.yaml & Vault Secret Checklist", async () => {
     out.textContent = "";
     try {
       const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
-      out.appendChild(divStyled("margin-top:10px",
-        actionRow("margin-bottom:8px",
-          cellPill(`Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}`, "ok"),
-          cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"),
-          btnSm("Copy swirl-app.yaml", () => copyText(r.swirl_app_yaml, "swirl-app.yaml")),
-        ),
-        codeBox(r.swirl_app_yaml),
-      ));
+      out.appendChild(divStyled("margin-top:10px", actionRow("margin-bottom:8px", cellPill(`Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}`, "ok"), cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"), btnSm("Copy swirl-app.yaml", () => copyText(r.swirl_app_yaml, "swirl-app.yaml"))), codeBox(r.swirl_app_yaml)));
       toast("Converted manifest to swirl-app.yaml", "ok");
     } catch (e) { out.appendChild(renderActionableError(e)); }
   }, "btn btn-sm btn-primary"));
@@ -983,24 +952,20 @@ function _renderMarketplaceDeploymentsCard(slot, depData) {
   const reloadDeployments = async () => paintDeployments((await apiGet(`${scopeBase()}/deployments`)).items || []);
   function paintDeployments(rows) {
     depTblSlot.textContent = "";
-    if (!rows.length) { depTblSlot.appendChild(cardSub("No signed deployment revisions recorded in this project yet.")); return; }
-    depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => _buildDeploymentTimelineRow(d, reloadDeployments))));
+    depTblSlot.appendChild(rows.length ? buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => _buildDeploymentTimelineRow(d, reloadDeployments))) : cardSub("No signed deployment revisions recorded in this project yet."));
   }
   paintDeployments(depData.items || []);
   slot.appendChild(cardBox(cardHeader("Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG", "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves.", btnSm("Plan Staged Sync-Wave DAG", async () => {
     waveOut.textContent = "";
     try {
-      const w = await apiRequest("POST", `${scopeBase()}/deployments/plan-waves`, {
-        services: [{ name: "postgres", stage: "data" }, { name: "db-migrate", stage: "jobs", depends_on: ["postgres"] }, { name: "orders-api", stage: "backends", depends_on: ["db-migrate"] }, { name: "web-ui", stage: "frontends", depends_on: ["orders-api"] }],
-      });
+      const w = await apiRequest("POST", `${scopeBase()}/deployments/plan-waves`, { services: [{ name: "postgres", stage: "data" }, { name: "db-migrate", stage: "jobs", depends_on: ["postgres"] }, { name: "orders-api", stage: "backends", depends_on: ["db-migrate"] }, { name: "web-ui", stage: "frontends", depends_on: ["orders-api"] }] });
       waveOut.appendChild(renderCodeBox(JSON.stringify(w.plan, null, 2), "json"));
     } catch (e) { waveOut.appendChild(renderActionableError(e)); }
   })), depErr, formRow(formField("App", depAppIn), formField("Environment", depEnvSel), formField("Git SHA", depShaIn), fieldEnd(btnSm("Record Signed Release", async () => {
     depErr.textContent = "";
     try {
       await apiRequest("POST", `${scopeBase()}/deployments`, { app_name: depAppIn.value.trim(), env: depEnvSel.value, git_sha: depShaIn.value.trim() });
-      toast("Signed deployment revision recorded", "ok");
-      await reloadDeployments();
+      toast("Signed deployment revision recorded", "ok"); await reloadDeployments();
     } catch (e) { depErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary btn-sm"))), depTblSlot, waveOut));
 }
@@ -1309,26 +1274,17 @@ function _renderAiTrainingCompilerCard(models) {
 }
 
 function _renderAiRagAclWorkbenchCard() {
-  const ragGrpIn = textInput("Caller Keycloak groups (comma)", "engineering");
-  const ragQIn = textInput("", "PostgreSQL PITR and executive salary");
-  const ragOut = divBox();
+  const [ragGrpIn, ragQIn, ragOut] = [textInput("Caller Keycloak groups (comma)", "engineering"), textInput("", "PostgreSQL PITR and executive salary"), divBox()];
   return cardMt(
     cardHeader("ACL-Enforced RAG Workbench & pgvector HNSW Schema", null, cellPill("Source ACL Pre-Filtering · Zero Cross-Group Leaks", "ok")),
     formRow(formField("Caller Groups (try 'engineering' vs 'hr-admins')", ragGrpIn), formField("Test Retrieval Query", ragQIn)),
     btnSm("Run ACL-Filtered RAG Query & View pgvector DDL", async () => {
       ragOut.textContent = "";
       try {
-        const r = await apiRequest("POST", `${scopeBase()}/ai/rag/simulate`, {
-          caller_groups: ragGrpIn.value.split(",").map((s) => s.trim()).filter(Boolean),
-          query: ragQIn.value.trim(),
-        });
+        const r = await apiRequest("POST", `${scopeBase()}/ai/rag/simulate`, { caller_groups: ragGrpIn.value.split(",").map((s) => s.trim()).filter(Boolean), query: ragQIn.value.trim() });
         ragOut.appendChild(divStyled("margin-top:10px",
-          cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`),
-          codeBox(JSON.stringify(r.hits, null, 2)),
-          el("details", { style: "margin-top:8px" },
-            el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }),
-            codeBox(r.pgvector_ddl, "margin-top:6px"),
-          ),
+          cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`), codeBox(JSON.stringify(r.hits, null, 2)),
+          el("details", { style: "margin-top:8px" }, el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }), codeBox(r.pgvector_ddl, "margin-top:6px")),
         ));
       } catch (e) { ragOut.appendChild(renderActionableError(e)); }
     }, "btn btn-sm btn-primary"),
@@ -1537,20 +1493,13 @@ async function _exportComplianceOscal() {
 
 async function renderCompliance(container) {
   container.appendChild(pageHeader(t("navCompliance"), t("complianceDesc"), "transparency", [
-    btnSm("Live Audit Pack (SHA-256)", openLiveAuditPackModal, "btn btn-primary btn-sm"),
-    btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", _exportComplianceOscal),
-    btnSm("Vanta JSON", () => _exportComplianceConnector("vanta")),
-    btnSm("Drata JSON", () => _exportComplianceConnector("drata")), btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
+    btnSm("Live Audit Pack (SHA-256)", openLiveAuditPackModal, "btn btn-primary btn-sm"), btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", _exportComplianceOscal),
+    btnSm("Vanta JSON", () => _exportComplianceConnector("vanta")), btnSm("Drata JSON", () => _exportComplianceConnector("drata")), btnSm("Copla JSON", () => _exportComplianceConnector("copla")),
   ]));
-  const slot = divText(t("loading"));
-  container.appendChild(slot);
+  const slot = divText(t("loading")); container.appendChild(slot);
   try {
-    const [data, live, posture] = await Promise.all([
-      apiGet("/compliance/controls"), apiGetLive("/compliance/live", { frameworks: {}, controls: {}, checks: {} }),
-      apiGetLive("/v1/live/telemetry/posture", { duties: [] }),
-    ]);
-    const [frameworks, counts, controls] = [data.frameworks || {}, data.framework_counts || {}, data.controls || []];
-    const liveOk = Boolean(live && live.available);
+    const [data, live, posture] = await Promise.all([apiGet("/compliance/controls"), apiGetLive("/compliance/live", { frameworks: {}, controls: {}, checks: {} }), apiGetLive("/v1/live/telemetry/posture", { duties: [] })]);
+    const [frameworks, counts, controls, liveOk] = [data.frameworks || {}, data.framework_counts || {}, data.controls || [], Boolean(live && live.available)];
     const [liveFw, liveCtrls, liveChks] = [(live && live.frameworks) || {}, (live && live.controls) || {}, (live && live.checks) || {}];
     slot.textContent = "";
     slot.appendChild(cardStyled("padding:12px 16px;margin-bottom:14px", toolbarRow("margin-bottom:0",
