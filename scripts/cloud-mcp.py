@@ -252,6 +252,11 @@ _TOOL_SPECS = [
         "description": "Read-only 12m/36m TCO & hyperscaler cloud savings benchmark for the active European bare-metal dedicated fleet.",
         "inputSchema": {"type": "object", "properties": {"months": {"type": "integer"}}},
     },
+    {
+        "name": "swirl_baremetal_compliance_report",
+        "description": "Read-only SHA-256 sealed 8-control ISO 27001/NIS2/DORA/GDPR compliance report for the EU bare-metal fleet.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1522,6 +1527,7 @@ class McpServer:
         ),
         "swirl_baremetal_compare": lambda self, a: eu_baremetal.compare_offerings_tco(a.get("skus"), months=int(a.get("months") or 12)),
         "swirl_baremetal_tco": lambda self, a: eu_baremetal.compute_fleet_tco(self.plane, months=int(a.get("months") or 12)),
+        "swirl_baremetal_compliance_report": lambda self, a: eu_baremetal.build_baremetal_compliance_report(self.plane),
     }
 
     def _live_readonly_query(self, name, args):

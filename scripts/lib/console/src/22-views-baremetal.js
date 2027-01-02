@@ -93,26 +93,20 @@ function _bmOpenBurnInModal(srv, onDone) {
 }
 
 function _bmOpenPowerModal(srv, onDone) {
-  const actSel = el("select", { class: "input" }, _bmOptionList([
-    ["soft-reboot", "Soft Reboot (ACPI)"], ["hard-power-cycle", "Hard Power Cycle (BMC)"],
-    ["rescue", "Boot into Provider Rescue Mode"], ["os-reinstall", "Trigger OS Reinstall"],
-    ["power-off", "Power Off"], ["power-on", "Power On"],
-  ]));
-  const reasonIn = el("input", { class: "input", placeholder: "Maintenance / kernel patch / incident ticket" });
-  const liveSel = el("select", { class: "input" }, _bmOptionList([["false", "Audit-Recorded Control Plane Only"], ["true", "Dispatch Live to Provider REST API (Vault)"]]));
+  const [actSel, reasonIn, liveSel] = [
+    el("select", { class: "input" }, _bmOptionList([["soft-reboot", "Soft Reboot (ACPI)"], ["hard-power-cycle", "Hard Power Cycle (BMC)"], ["rescue", "Boot into Provider Rescue Mode"], ["os-reinstall", "Trigger OS Reinstall"], ["power-off", "Power Off"], ["power-on", "Power On"]])),
+    el("input", { class: "input", placeholder: "Maintenance / kernel patch / incident ticket" }),
+    el("select", { class: "input" }, _bmOptionList([["false", "Audit-Recorded Control Plane Only"], ["true", "Dispatch Live to Provider REST API (Vault)"]])),
+  ];
   openModal(`Out-of-Band Power & Rescue — ${srv.hostname}`, divBox(
     cardSub(`Provider: ${srv.provider} · DC: ${srv.datacenter} · Current status: ${srv.status}`),
     formField("Out-of-Band Action", actSel), formField("Dispatch Mode", liveSel), formField("Audit Reason", reasonIn),
-  ), [
-    btn("Execute Action", async () => {
-      try {
-        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/power`, { action: actSel.value, reason: reasonIn.value, live_dispatch: liveSel.value === "true" });
-        closeModal();
-        toast(res.rescueNote || `${res.action} (${(res.liveDispatch && res.liveDispatch.mode) || "ok"}) for ${srv.hostname}`, "ok");
-        onDone();
-      } catch (e) { toast(String(e.message || e), "err"); }
-    }, "btn btn-primary"),
-  ]);
+  ), [btn("Execute Action", async () => {
+    try {
+      const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/power`, { action: actSel.value, reason: reasonIn.value, live_dispatch: liveSel.value === "true" });
+      closeModal(); toast(res.rescueNote || `${res.action} (${(res.liveDispatch && res.liveDispatch.mode) || "ok"}) for ${srv.hostname}`, "ok"); onDone();
+    } catch (e) { toast(String(e.message || e), "err"); }
+  }, "btn btn-primary")]);
 }
 
 function _bmOpenBmcSession(srv) {
@@ -304,11 +298,7 @@ function _bmRenderFleetTab(slot, servers, refreshAll) {
 
 function _bmRenderMatcherTab(slot, provList, refreshAll) {
   const provMap = Object.fromEntries(provList.map((p) => [p.provider, p]));
-  const [roleSel, nodesIn, budgetIn, outSlot] = [
-    el("select", { class: "input", style: "max-width:260px" }, _bmOptionList(_BM_WORKLOADS)),
-    el("input", { class: "input", type: "number", value: "3", min: "1", max: "24", style: "max-width:90px" }),
-    el("input", { class: "input", type: "number", placeholder: "Max total €/mo", style: "max-width:150px" }), divBox(),
-  ];
+  const [roleSel, nodesIn, budgetIn, outSlot] = [el("select", { class: "input", style: "max-width:260px" }, _bmOptionList(_BM_WORKLOADS)), el("input", { class: "input", type: "number", value: "3", min: "1", max: "24", style: "max-width:90px" }), el("input", { class: "input", type: "number", placeholder: "Max total €/mo", style: "max-width:150px" }), divBox()];
   const runMatch = async () => {
     const body = { workload_role: roleSel.value, node_count: Number(nodesIn.value || 3) };
     if (budgetIn.value.trim()) body.max_total_monthly_eur = Number(budgetIn.value);
@@ -382,26 +372,18 @@ function _bmOpenVaultBindModal(p, refreshAll) {
 }
 
 function _bmOpenSyncModal(p, refreshAll) {
-  const hostIn = el("input", { class: "input", placeholder: `existing-${p.provider.slice(0, 3)}-01` });
-  const refIn = el("input", { class: "input", placeholder: "Provider server ID / NS name" });
-  const dcSel = el("select", { class: "input" }, _bmOptionList((p.datacenters || []).map((d) => [d.id, `${d.id} (${d.city})`])));
+  const [hostIn, refIn, dcSel] = [el("input", { class: "input", placeholder: `existing-${p.provider.slice(0, 3)}-01` }), el("input", { class: "input", placeholder: "Provider server ID / NS name" }), el("select", { class: "input" }, _bmOptionList((p.datacenters || []).map((d) => [d.id, `${d.id} (${d.city})`])))];
   openModal(`Adopt / Sync Existing Server — ${p.displayName}`, divBox(
     cardSub("Idempotently imports an already-owned physical server from your provider account at 0 EUR/mo incremental spend."),
     formField("Hostname", hostIn), formField("Provider Server Ref", refIn), formField("EU Datacenter", dcSel),
-  ), [
-    btn("Adopt into Fleet", async () => {
-      try {
-        const off = await apiGetOr(`/baremetal/offerings?provider=${encodeURIComponent(p.provider)}`, { items: [] });
-        const sku = (off.items && off.items[0] && off.items[0].sku) || "";
-        const res = await apiRequest("POST", `/baremetal/providers/${encodeURIComponent(p.provider)}/sync`, {
-          servers: [{ hostname: hostIn.value.trim(), provider_server_ref: refIn.value.trim(), datacenter: dcSel.value, sku }],
-        });
-        closeModal();
-        toast(`Synced ${res.imported} imported, ${res.skipped} skipped`, "ok");
-        refreshAll();
-      } catch (e) { toast(String(e.message || e), "err"); }
-    }, "btn btn-primary"),
-  ]);
+  ), [btn("Adopt into Fleet", async () => {
+    try {
+      const off = await apiGetOr(`/baremetal/offerings?provider=${encodeURIComponent(p.provider)}`, { items: [] });
+      const sku = (off.items && off.items[0] && off.items[0].sku) || "";
+      const res = await apiRequest("POST", `/baremetal/providers/${encodeURIComponent(p.provider)}/sync`, { servers: [{ hostname: hostIn.value.trim(), provider_server_ref: refIn.value.trim(), datacenter: dcSel.value, sku }] });
+      closeModal(); toast(`Synced ${res.imported} imported, ${res.skipped} skipped`, "ok"); refreshAll();
+    } catch (e) { toast(String(e.message || e), "err"); }
+  }, "btn btn-primary")]);
 }
 
 function _bmRenderProvidersTab(slot, provData, wipeCerts, refreshAll) {
@@ -452,14 +434,26 @@ function _bmBuildSummaryStrip(sum) {
   );
 }
 
+function _bmOpenComplianceReportModal() {
+  openModal("EU Bare-Metal Sovereignty & Compliance Report", divText("Evaluating 8 ISO 27001 / NIS2 / DORA / GDPR bare-metal controls…"), []);
+  apiRequest("GET", "/baremetal/compliance-report").then((r) => {
+    openModal("EU Bare-Metal Sovereignty & Compliance Report", divBox(
+      kpiRow(kpiCard("Compliance Grade", `Grade ${r.grade} (${r.score}%)`, `${r.passedCount}/${r.totalControls} controls passing`), kpiCard("Frameworks", "4 EU Standards", (r.frameworks || []).join(" · ")), kpiCard("Report SHA-256", String(r.reportSha256 || "").slice(0, 12), `${r.wipeCertificatesCount || 0} wipe cert(s)`)),
+      buildTable(["ID", "Framework", "Control", "Status", "Evidence"], (r.controls || []).map((c) => [cellMono(c.id), c.framework, cellStrong(c.title), cellPill(c.status.toUpperCase(), c.passed ? "ok" : "warn"), c.detail])),
+    ), [
+      btnSm("Copy Markdown", () => copyText(r.reportMarkdown || "", "Bare-metal compliance report")),
+      btnSm("Download .md", () => downloadFile("swirl-baremetal-compliance.md", r.reportMarkdown || "", "text/markdown")),
+    ]);
+  }).catch((e) => toast(String(e.message || e), "err"));
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
-    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"),
-    btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
-    btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal),
-    btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
+    btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal),
+    btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
+    btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
   container.appendChild(slot);

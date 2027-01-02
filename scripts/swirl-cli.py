@@ -756,6 +756,7 @@ def _add_baremetal_parsers(sub):
     cmp_p.add_argument("--months", type=int, default=12)
     tco_p = bm_sub.add_parser("tco", help="Compute active EU dedicated fleet 12m/36m TCO vs hyperscaler equivalent")
     tco_p.add_argument("--months", type=int, default=12)
+    bm_sub.add_parser("compliance-report", help="Generate SHA-256 sealed ISO 27001/NIS2/DORA/GDPR bare-metal compliance report")
 
 
 def build_parser():
@@ -1483,6 +1484,7 @@ def _run_remote_baremetal(args, base):
         "network-plan": ("GET", "/v1/baremetal/network/plan", None, {"provider": getattr(args, "provider", None)}),
         "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": "true" if getattr(args, "include_quarantined", False) else None, "ansible_user": getattr(args, "ansible_user", "swirl")}),
         "tco": ("GET", "/v1/baremetal/tco", None, {"months": getattr(args, "months", 12)}),
+        "compliance-report": ("GET", "/v1/baremetal/compliance-report", None, None),
         "compare": ("POST", "/v1/baremetal/compare", {"skus": [s.strip() for s in str(getattr(args, "skus", "")).split(",") if s.strip()] or None, "months": getattr(args, "months", 12)}, None),
         "recommend": ("POST", "/v1/baremetal/recommend", {"workload_role": getattr(args, "workload_role", ""), "node_count": getattr(args, "nodes", None), "max_total_monthly_eur": getattr(args, "max_total_eur", None), "preferred_country": getattr(args, "country", None)}, None),
         "provision": ("POST", "/v1/baremetal/servers", {
@@ -1740,6 +1742,7 @@ def _run_local_baremetal_read(plane, args):
         "blueprints": lambda: eu_baremetal.list_cluster_blueprints(),
         "blueprint-plan": lambda: eu_baremetal.plan_cluster_blueprint(plane, args.blueprint, prefix=args.prefix),
         "tco": lambda: eu_baremetal.compute_fleet_tco(plane, months=getattr(args, "months", 12)),
+        "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(plane),
         "compare": lambda: eu_baremetal.compare_offerings_tco(
             [s.strip() for s in str(getattr(args, "skus", "")).split(",") if s.strip()] or None,
             months=getattr(args, "months", 12),
