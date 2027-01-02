@@ -1,0 +1,658 @@
+# Sovereign European Bare-Metal Dedicated Server Provider & SKU Catalogue (TODO §68)
+# Pure physical dedicated servers across EU/EEA hosters (no hyperscaler VM clouds).
+schemaVersion: 1
+
+providers:
+  ovhcloud:
+    displayName: "OVHcloud Baremetal"
+    hqCountry: "FR"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://eu.api.ovh.com/1.0"
+    apiProtocol: "ovh-signed-rest"
+    vaultSecretPath: "infra/baremetal-providers/ovhcloud"
+    requiredSecretKeys:
+      - OVH_APPLICATION_KEY
+      - OVH_APPLICATION_SECRET
+      - OVH_CONSUMER_KEY
+    privateNetworkType: "vRack L2 VLAN"
+    firewallType: "OVH Edge Network Firewall"
+    bmcType: "IPMI / SOL KVM-over-IP"
+    auctionSupported: false
+    certifications: ["ISO 27001", "HDS", "SecNumCloud-adjacent", "C5"]
+    datacenters:
+      - { id: "GRA", city: "Gravelines", country: "FR", asn: "AS16276" }
+      - { id: "RBX", city: "Roubaix", country: "FR", asn: "AS16276" }
+      - { id: "SBG", city: "Strasbourg", country: "FR", asn: "AS16276" }
+      - { id: "LIM", city: "Limburg", country: "DE", asn: "AS16276" }
+      - { id: "WAW", city: "Warsaw", country: "PL", asn: "AS16276" }
+    osTemplates: ["ubuntu2404-server_64", "debian12_64", "talos-linux-byoi"]
+
+  scaleway:
+    displayName: "Scaleway Bare Metal (Elastic Metal & Dedibox)"
+    hqCountry: "FR"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://api.scaleway.com/baremetal/v1"
+    apiProtocol: "scaleway-bearer"
+    vaultSecretPath: "infra/baremetal-providers/scaleway"
+    requiredSecretKeys:
+      - SCW_ACCESS_KEY
+      - SCW_SECRET_KEY
+      - SCW_DEFAULT_PROJECT_ID
+    privateNetworkType: "Scaleway Private Network L2"
+    firewallType: "Host nftables + Private VLAN Isolation"
+    bmcType: "Scaleway BMC / KVM-over-IP"
+    auctionSupported: false
+    certifications: ["ISO 27001", "HDS", "SecNumCloud-aligned"]
+    datacenters:
+      - { id: "fr-par-1", city: "Paris DC3", country: "FR", asn: "AS12876" }
+      - { id: "fr-par-2", city: "Paris DC5", country: "FR", asn: "AS12876" }
+      - { id: "nl-ams-1", city: "Amsterdam AMS1", country: "NL", asn: "AS12876" }
+      - { id: "pl-waw-2", city: "Warsaw WAW2", country: "PL", asn: "AS12876" }
+    osTemplates: ["ubuntu_noble", "debian_bookworm", "talos_custom_ipxe"]
+
+  hetzner:
+    displayName: "Hetzner Dedicated (Robot & Server Auction)"
+    hqCountry: "DE"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://robot-ws.your-server.de"
+    apiProtocol: "hetzner-robot-basic"
+    vaultSecretPath: "infra/baremetal-providers/hetzner"
+    requiredSecretKeys:
+      - HETZNER_ROBOT_USER
+      - HETZNER_ROBOT_PASSWORD
+    privateNetworkType: "Hetzner vSwitch L2 VLAN"
+    firewallType: "Hetzner Robot Stateless Firewall"
+    bmcType: "Rescue System + Temporary KVM Console"
+    auctionSupported: true
+    auctionFeedUrl: "https://www.hetzner.com/_resources/app/data/app/live_data_sb_EUR.json"
+    certifications: ["ISO 27001", "BSI C5"]
+    datacenters:
+      - { id: "FSN1", city: "Falkenstein", country: "DE", asn: "AS24940" }
+      - { id: "NBG1", city: "Nuremberg", country: "DE", asn: "AS24940" }
+      - { id: "HEL1", city: "Helsinki", country: "FI", asn: "AS24940" }
+    osTemplates: ["ubuntu-24.04-installimage", "debian-12-installimage", "talos-rescue-dd"]
+
+  leaseweb:
+    displayName: "Leaseweb Bare Metal"
+    hqCountry: "NL"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://api.leaseweb.com/bareMetals/v2"
+    apiProtocol: "leaseweb-x-lsw-auth"
+    vaultSecretPath: "infra/baremetal-providers/leaseweb"
+    requiredSecretKeys:
+      - LEASEWEB_API_KEY
+    privateNetworkType: "Leaseweb Private Networking VLAN"
+    firewallType: "Leaseweb Edge ACL + Host nftables"
+    bmcType: "IPMI / iDRAC / iLO Remote Console"
+    auctionSupported: false
+    certifications: ["ISO 27001", "NEN 7510", "PCI-DSS"]
+    datacenters:
+      - { id: "AMS-01", city: "Amsterdam", country: "NL", asn: "AS60781" }
+      - { id: "FRA-10", city: "Frankfurt", country: "DE", asn: "AS60781" }
+    osTemplates: ["UBUNTU_24_04_64BIT", "DEBIAN_12_64BIT", "CUSTOM_IPXE"]
+
+  ikoula:
+    displayName: "Ikoula Dedicated Servers"
+    hqCountry: "FR"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://api.ikoula.com/v1"
+    apiProtocol: "ikoula-bearer"
+    vaultSecretPath: "infra/baremetal-providers/ikoula"
+    requiredSecretKeys:
+      - IKOULA_API_TOKEN
+    privateNetworkType: "Ikoula Private VLAN"
+    firewallType: "Host nftables + Edge Anti-DDoS"
+    bmcType: "IPMI / KVM-over-IP"
+    auctionSupported: false
+    certifications: ["ISO 27001", "HDS"]
+    datacenters:
+      - { id: "RMS1", city: "Reims", country: "FR", asn: "AS21409" }
+    osTemplates: ["ubuntu-24.04", "debian-12"]
+
+  ionos:
+    displayName: "IONOS Bare Metal"
+    hqCountry: "DE"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://api.ionos.com/cloudapi/v6"
+    apiProtocol: "ionos-bearer"
+    vaultSecretPath: "infra/baremetal-providers/ionos"
+    requiredSecretKeys:
+      - IONOS_TOKEN
+    privateNetworkType: "IONOS Private LAN"
+    firewallType: "IONOS Stateless Edge Firewall"
+    bmcType: "Remote Serial & IPMI Console"
+    auctionSupported: false
+    certifications: ["ISO 27001", "BSI C5"]
+    datacenters:
+      - { id: "de/fra", city: "Frankfurt", country: "DE", asn: "AS8560" }
+      - { id: "de/txl", city: "Berlin", country: "DE", asn: "AS8560" }
+      - { id: "fr/par", city: "Paris", country: "FR", asn: "AS8560" }
+      - { id: "es/vit", city: "Logrono", country: "ES", asn: "AS8560" }
+    osTemplates: ["ubuntu-24.04", "debian-12"]
+
+  contabo:
+    displayName: "Contabo Bare Metal"
+    hqCountry: "DE"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://api.contabo.com/v1"
+    apiProtocol: "contabo-oauth2"
+    vaultSecretPath: "infra/baremetal-providers/contabo"
+    requiredSecretKeys:
+      - CONTABO_CLIENT_ID
+      - CONTABO_CLIENT_SECRET
+      - CONTABO_API_USER
+      - CONTABO_API_PASSWORD
+    privateNetworkType: "Contabo Private Networking"
+    firewallType: "Host nftables + Edge Anti-DDoS"
+    bmcType: "IPMI / Rescue Mode"
+    auctionSupported: false
+    certifications: ["ISO 27001"]
+    datacenters:
+      - { id: "EU-NUE", city: "Nuremberg", country: "DE", asn: "AS51167" }
+      - { id: "EU-MUC", city: "Munich", country: "DE", asn: "AS51167" }
+      - { id: "EU-DUS", city: "Dusseldorf", country: "DE", asn: "AS51167" }
+    osTemplates: ["ubuntu-24.04", "debian-12"]
+
+  redfish-byo:
+    displayName: "Generic Colocation / BYO Bare Metal (Redfish + IPMI)"
+    hqCountry: "EU"
+    jurisdiction: "EU"
+    euOwned: true
+    cloudActFree: true
+    apiBaseUrl: "https://bmc.internal/redfish/v1"
+    apiProtocol: "dmtf-redfish-v1"
+    vaultSecretPath: "infra/baremetal-providers/redfish-byo"
+    requiredSecretKeys:
+      - REDFISH_USERNAME
+      - REDFISH_PASSWORD
+    privateNetworkType: "802.1Q Rack Switch VLAN / WireGuard Mesh"
+    firewallType: "Rack Top-of-Rack ACL + Host nftables"
+    bmcType: "DMTF Redfish v1 + IPMI SOL + iPXE Netboot"
+    auctionSupported: false
+    certifications: ["Customer-Controlled Colocation"]
+    datacenters:
+      - { id: "eu-colo-1", city: "Customer EU Rack 1", country: "EU", asn: "BYO-ASN" }
+      - { id: "eu-colo-2", city: "Customer EU Rack 2", country: "EU", asn: "BYO-ASN" }
+    osTemplates: ["ubuntu-24.04-ipxe", "debian-12-ipxe", "talos-pxe"]
+
+offerings:
+  # --- OVHcloud Baremetal ---
+  - sku: "ovh-rise-2"
+    provider: "ovhcloud"
+    family: "Rise"
+    cpuModel: "AMD Ryzen 5 5600X"
+    cores: 6
+    threads: 12
+    arch: "x86_64"
+    ramGib: 64
+    ecc: true
+    storageSummary: "2x 512 GiB NVMe"
+    storageGib: 1024
+    usableRaid1Gib: 512
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["GRA", "RBX", "SBG", "LIM", "WAW"]
+    monthlyEur: 69.0
+    hourlyEur: 0.14
+    setupFeeEur: 0.0
+    deliveryMinutes: 10
+    auction: false
+
+  - sku: "ovh-advance-2"
+    provider: "ovhcloud"
+    family: "Advance"
+    cpuModel: "AMD EPYC 4344P"
+    cores: 8
+    threads: 16
+    arch: "x86_64"
+    ramGib: 64
+    ecc: true
+    storageSummary: "2x 960 GiB NVMe Enterprise"
+    storageGib: 1920
+    usableRaid1Gib: 960
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 5.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["GRA", "RBX", "SBG", "LIM", "WAW"]
+    monthlyEur: 119.0
+    hourlyEur: 0.24
+    setupFeeEur: 0.0
+    deliveryMinutes: 10
+    auction: false
+
+  - sku: "ovh-scale-a3"
+    provider: "ovhcloud"
+    family: "Scale"
+    cpuModel: "AMD EPYC 9354P"
+    cores: 32
+    threads: 64
+    arch: "x86_64"
+    ramGib: 256
+    ecc: true
+    storageSummary: "2x 3.84 TiB NVMe Enterprise"
+    storageGib: 7680
+    usableRaid1Gib: 3840
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 25.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["GRA", "RBX", "SBG", "LIM"]
+    monthlyEur: 399.0
+    hourlyEur: 0.78
+    setupFeeEur: 0.0
+    deliveryMinutes: 15
+    auction: false
+
+  - sku: "ovh-scale-gpu-l4"
+    provider: "ovhcloud"
+    family: "Scale-GPU"
+    cpuModel: "AMD EPYC 9254"
+    cores: 24
+    threads: 48
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe Enterprise"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 25.0
+    gpuModel: "NVIDIA L4"
+    gpuCount: 2
+    gpuVramGib: 48
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["GRA", "SBG", "LIM"]
+    monthlyEur: 690.0
+    hourlyEur: 1.35
+    setupFeeEur: 0.0
+    deliveryMinutes: 20
+    auction: false
+
+  # --- Scaleway Bare Metal (Elastic Metal & Dedibox) ---
+  - sku: "scw-em-a610r-nvme"
+    provider: "scaleway"
+    family: "Elastic Metal"
+    cpuModel: "AMD Ryzen 7 PRO 8700GE"
+    cores: 8
+    threads: 16
+    arch: "x86_64"
+    ramGib: 64
+    ecc: true
+    storageSummary: "2x 1 TiB NVMe"
+    storageGib: 2000
+    usableRaid1Gib: 1000
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["fr-par-1", "fr-par-2", "nl-ams-1", "pl-waw-2"]
+    monthlyEur: 94.0
+    hourlyEur: 0.19
+    setupFeeEur: 0.0
+    deliveryMinutes: 8
+    auction: false
+
+  - sku: "scw-em-b320e-nvme"
+    provider: "scaleway"
+    family: "Elastic Metal"
+    cpuModel: "AMD EPYC 9124"
+    cores: 16
+    threads: 32
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 10.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["fr-par-1", "fr-par-2", "nl-ams-1"]
+    monthlyEur: 199.0
+    hourlyEur: 0.39
+    setupFeeEur: 0.0
+    deliveryMinutes: 8
+    auction: false
+
+  - sku: "scw-em-l40s-gpu"
+    provider: "scaleway"
+    family: "Elastic Metal GPU"
+    cpuModel: "AMD EPYC 9354"
+    cores: 32
+    threads: 64
+    arch: "x86_64"
+    ramGib: 256
+    ecc: true
+    storageSummary: "2x 3.84 TiB NVMe"
+    storageGib: 7680
+    usableRaid1Gib: 3840
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 10.0
+    gpuModel: "NVIDIA L40S"
+    gpuCount: 1
+    gpuVramGib: 48
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["fr-par-2"]
+    monthlyEur: 980.0
+    hourlyEur: 1.85
+    setupFeeEur: 0.0
+    deliveryMinutes: 12
+    auction: false
+
+  # --- Hetzner Dedicated (Robot & Auction) ---
+  - sku: "hetzner-ax42"
+    provider: "hetzner"
+    family: "AX-Line"
+    cpuModel: "AMD Ryzen 7 PRO 8700GE"
+    cores: 8
+    threads: 16
+    arch: "x86_64"
+    ramGib: 64
+    ecc: true
+    storageSummary: "2x 512 GiB NVMe Gen4"
+    storageGib: 1024
+    usableRaid1Gib: 512
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["FSN1", "NBG1", "HEL1"]
+    monthlyEur: 49.0
+    hourlyEur: 0.08
+    setupFeeEur: 39.0
+    deliveryMinutes: 15
+    auction: false
+
+  - sku: "hetzner-ax52"
+    provider: "hetzner"
+    family: "AX-Line"
+    cpuModel: "AMD Ryzen 9 7950X3D"
+    cores: 16
+    threads: 32
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe Datacenter"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["FSN1", "NBG1", "HEL1"]
+    monthlyEur: 104.0
+    hourlyEur: 0.17
+    setupFeeEur: 39.0
+    deliveryMinutes: 15
+    auction: false
+
+  - sku: "hetzner-ax102"
+    provider: "hetzner"
+    family: "AX-Line"
+    cpuModel: "AMD EPYC 9454P"
+    cores: 48
+    threads: 96
+    arch: "x86_64"
+    ramGib: 256
+    ecc: true
+    storageSummary: "2x 3.84 TiB NVMe Enterprise"
+    storageGib: 7680
+    usableRaid1Gib: 3840
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 10.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["FSN1", "NBG1", "HEL1"]
+    monthlyEur: 259.0
+    hourlyEur: 0.42
+    setupFeeEur: 79.0
+    deliveryMinutes: 20
+    auction: false
+
+  - sku: "hetzner-auction-epyc-64g"
+    provider: "hetzner"
+    family: "Server Auction"
+    cpuModel: "AMD EPYC 7502P"
+    cores: 32
+    threads: 64
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["FSN1", "NBG1", "HEL1"]
+    monthlyEur: 78.0
+    hourlyEur: 0.13
+    setupFeeEur: 0.0
+    deliveryMinutes: 5
+    auction: true
+
+  - sku: "hetzner-gex44-gpu"
+    provider: "hetzner"
+    family: "GPU Dedicated"
+    cpuModel: "Intel Core i5-13500"
+    cores: 14
+    threads: 20
+    arch: "x86_64"
+    ramGib: 64
+    ecc: false
+    storageSummary: "2x 1.92 TiB NVMe"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: "NVIDIA RTX 4000 SFF Ada"
+    gpuCount: 1
+    gpuVramGib: 20
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["FSN1", "HEL1"]
+    monthlyEur: 184.0
+    hourlyEur: 0.30
+    setupFeeEur: 79.0
+    deliveryMinutes: 15
+    auction: false
+
+  # --- Leaseweb Bare Metal ---
+  - sku: "lsw-epyc-16c-128g"
+    provider: "leaseweb"
+    family: "Pro Bare Metal"
+    cpuModel: "AMD EPYC 9124"
+    cores: 16
+    threads: 32
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 10.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["AMS-01", "FRA-10"]
+    monthlyEur: 189.0
+    hourlyEur: 0.36
+    setupFeeEur: 0.0
+    deliveryMinutes: 15
+    auction: false
+
+  # --- Ikoula Dedicated ---
+  - sku: "ikoula-agile-xxl"
+    provider: "ikoula"
+    family: "Agile Dedicated"
+    cpuModel: "AMD EPYC 4344P"
+    cores: 8
+    threads: 16
+    arch: "x86_64"
+    ramGib: 64
+    ecc: true
+    storageSummary: "2x 960 GiB NVMe"
+    storageGib: 1920
+    usableRaid1Gib: 960
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["RMS1"]
+    monthlyEur: 99.0
+    hourlyEur: 0.20
+    setupFeeEur: 0.0
+    deliveryMinutes: 30
+    auction: false
+
+  # --- IONOS Bare Metal ---
+  - sku: "ionos-bm-l-16c"
+    provider: "ionos"
+    family: "Server L"
+    cpuModel: "AMD EPYC 9124P"
+    cores: 16
+    threads: 32
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 10.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["de/fra", "de/txl", "fr/par", "es/vit"]
+    monthlyEur: 215.0
+    hourlyEur: 0.40
+    setupFeeEur: 0.0
+    deliveryMinutes: 15
+    auction: false
+
+  # --- Contabo Bare Metal ---
+  - sku: "contabo-bm-amd-12c"
+    provider: "contabo"
+    family: "Bare Metal"
+    cpuModel: "AMD Ryzen 9 7900"
+    cores: 12
+    threads: 24
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 1.0
+    privateNicGbps: 1.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: false
+    datacenters: ["EU-NUE", "EU-MUC", "EU-DUS"]
+    monthlyEur: 129.0
+    hourlyEur: 0.25
+    setupFeeEur: 0.0
+    deliveryMinutes: 45
+    auction: false
+
+  # --- Generic Colocation / BYO Bare Metal (Redfish + IPMI) ---
+  - sku: "byo-redfish-1u-standard"
+    provider: "redfish-byo"
+    family: "BYO Rack Server"
+    cpuModel: "Customer 1U/2U EPYC/Xeon"
+    cores: 16
+    threads: 32
+    arch: "x86_64"
+    ramGib: 128
+    ecc: true
+    storageSummary: "2x 1.92 TiB NVMe (Redfish/iPXE)"
+    storageGib: 3840
+    usableRaid1Gib: 1920
+    nvme: true
+    nicGbps: 10.0
+    privateNicGbps: 10.0
+    gpuModel: ""
+    gpuCount: 0
+    gpuVramGib: 0
+    kvmCapable: true
+    sevSnpCapable: true
+    datacenters: ["eu-colo-1", "eu-colo-2"]
+    monthlyEur: 0.0
+    hourlyEur: 0.0
+    setupFeeEur: 0.0
+    deliveryMinutes: 10
+    auction: false
