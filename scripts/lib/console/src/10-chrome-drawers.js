@@ -922,16 +922,14 @@ function _sidebarNavGroups() {
       item("directory", "PR", "navDirectory", { badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null }),
     ]),
     grp("grpInfra", [
-      item("resources", "RS", "navResources", { badge: state.resources.length || null }), item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"),
-      item("vpn", "WG", "navVpn"), item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"),
-      item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
+      item("resources", "RS", "navResources", { badge: state.resources.length || null }), item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"),
+      item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
     ]),
     grp("grpApps", [item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"), item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub")]),
     grp("grpFinops", [item("finops", "EU", "navFinops"), item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }), item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys")]),
     grp("grpSecurity", [
       item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"), item("audit", "AU", "navAudit"),
-      item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"), item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }),
-      item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
+      item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"), item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }), item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
     ]),
   ];
 }
@@ -1138,18 +1136,13 @@ function _bindVmSerialSocketEvents(ws, { protoBadge, termOut, inputEl, onClear }
 }
 
 function _createVmSerialWsController(res, initialSession, protoBadge, termOut, inputEl) {
-  let activeWs = null;
-  let ticketConsumed = false;
-  const disconnect = () => {
-    if (activeWs) { try { activeWs.close(); } catch (_e) {} activeWs = null; }
-    inputEl.disabled = true;
-  };
+  let [activeWs, ticketConsumed] = [null, false];
+  const disconnect = () => { if (activeWs) { try { activeWs.close(); } catch (_e) {} activeWs = null; } inputEl.disabled = true; };
   const connect = async () => {
     disconnect();
     let { ticket, session: { websocket_path: wsPath } } = initialSession;
     if (ticketConsumed) {
-      const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
-      ({ ticket, session: { websocket_path: wsPath } } = fresh);
+      ({ ticket, session: { websocket_path: wsPath } } = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 }));
     }
     ticketConsumed = true;
     if (typeof window.WebSocket !== "function") { protoBadge.textContent = "WebSocket unsupported in this browser"; return; }
@@ -1415,27 +1408,21 @@ function openConfirmDeleteModal(res) {
 }
 
 function openResizeModal(res) {
-  const sel = selBox(...(state.sizes[res.kind] || []).map((s) => optEl(s.name, `${s.name} — ${formatEur(s.monthlyEur)}`)),
-  );
+  const [sel, errSlot] = [selBox(...(state.sizes[res.kind] || []).map((s) => optEl(s.name, `${s.name} — ${formatEur(s.monthlyEur)}`))), divBox()];
   sel.value = res.size;
-  const errSlot = divBox();
-  openModal(`Resize ${res.name}`, divBox(errSlot,
-    formField("Target Size (non-shrinking disk guard active)", sel),
-  ), [
+  openModal(`Resize ${res.name}`, divBox(errSlot, formField("Target Size (non-shrinking disk guard active)", sel)), [
     btn(t("cancel"), closeModal),
     btn(t("resize"), async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/resize`, { size: sel.value });
-          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          closeModal();
-          toast(`${res.name} resized to ${sel.value}`, "ok");
-          await refreshCoreData();
-          const updated = state.resources.find((r) => r.id === res.id);
-          if (updated) openResourceDrawer(updated, "overview");
-          renderView();
-        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      }, "btn btn-primary"),
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/resize`, { size: sel.value });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+        closeModal(); toast(`${res.name} resized to ${sel.value}`, "ok"); await refreshCoreData();
+        const updated = state.resources.find((r) => r.id === res.id);
+        if (updated) openResourceDrawer(updated, "overview");
+        renderView();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    }, "btn btn-primary"),
   ]);
 }
 

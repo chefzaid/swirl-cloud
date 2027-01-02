@@ -33,23 +33,17 @@ async function openSovereigntyScorecardModal() {
   const holder = cardSub("Computing live 8-pillar Sovereign Cloud & Operational Maturity Scorecard…");
   let cachedSc = null;
   openModal("Swirl Cloud — Live 8-Pillar Sovereign Cloud Maturity Scorecard", holder, [
-    btnSm("Download Scorecard JSON", () => { if (cachedSc) downloadFile("swirl-sovereignty-scorecard.json", JSON.stringify(cachedSc, null, 2), "application/json"); }, "btn btn-sm btn-primary"),
-    btn(t("close"), closeModal),
+    btnSm("Download Scorecard JSON", () => { if (cachedSc) downloadFile("swirl-sovereignty-scorecard.json", JSON.stringify(cachedSc, null, 2), "application/json"); }, "btn btn-sm btn-primary"), btn(t("close"), closeModal),
   ]);
   try {
-    const sc = await apiGet("/v1/live/sovereignty/scorecard");
-    cachedSc = sc;
+    const sc = await apiGet("/v1/live/sovereignty/scorecard"); cachedSc = sc;
     const gCls = (sc.overallScore >= 90) ? "ok" : (sc.overallScore >= 80 ? "warn" : "err");
     holder.textContent = "";
     holder.appendChild(callout(`Overall Sovereign Cloud Maturity: Grade ${sc.grade || "—"} (${sc.overallScore ?? 0}/100) · Measured live at ${formatDate(sc.generatedAt)}`, gCls, "margin-bottom:12px"));
     holder.appendChild(buildTable(["Sovereignty & Ops Pillar", "Score", "Live Runtime Evidence"], (sc.pillars || []).map((p) => {
       const pct = Math.max(0, Math.min(100, Math.round(Number(p.score || 0))));
       const col = pct >= 90 ? "var(--ok)" : (pct >= 75 ? "var(--warn)" : "var(--err)");
-      return [
-        cellStrong(p.label),
-        divStyled("min-width:130px", monoDiv(`${p.score}%`, "font-size:12px;font-weight:700;margin-bottom:2px"), divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden", divStyled(`height:100%;width:${pct}%;background:${col}`))),
-        spanText(p.detail || "—", "font-size:12px"),
-      ];
+      return [cellStrong(p.label), divStyled("min-width:130px", monoDiv(`${p.score}%`, "font-size:12px;font-weight:700;margin-bottom:2px"), divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden", divStyled(`height:100%;width:${pct}%;background:${col}`))), spanText(p.detail || "—", "font-size:12px")];
     })));
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to compute sovereignty scorecard", "err")); }
 }
@@ -145,8 +139,7 @@ async function _openOverviewHandoverModal() {
   let cachedMd = "";
   openModal("Swirl Cloud — SRE On-Call Shift Handover Brief", hSlot, [
     btnSm("Copy Markdown", () => { if (cachedMd) copyText(cachedMd); }, "btn btn-sm btn-primary"),
-    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-sre-handover.md", cachedMd, "text/markdown"); }),
-    btn(t("close"), closeModal),
+    btnSm("Download .md", () => { if (cachedMd) downloadFile("swirl-sre-handover.md", cachedMd, "text/markdown"); }), btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/sre/handover");
@@ -159,10 +152,7 @@ async function _openOverviewHandoverModal() {
       kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`),
     ));
     hSlot.appendChild(codeBox(cachedMd, "max-height:50vh;overflow:auto;font-size:11.5px"));
-  } catch (e) {
-    hSlot.textContent = "";
-    hSlot.appendChild(renderActionableError(e));
-  }
+  } catch (e) { hSlot.textContent = ""; hSlot.appendChild(renderActionableError(e)); }
 }
 
 function _populateOverviewLiveKpis(liveKpiSlot) {
@@ -418,20 +408,15 @@ function _renderOverviewParityHub(container) {
     cardHeader("Cloud IaaS & PaaS Parity Hub (Ubicloud + Cozystack)", `Live driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "kubectl"} · ${liveReadyCnt}/${totalCapCnt} resource kinds ready · direct links to every compute, DBaaS, K8s, S3, LB, AI, RAG & IaC module.`, pageActions(
       btnSm("Sync Live State", async () => {
         try {
-          const s = await apiRequest("POST", "/sync/run", {});
-          toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok");
+          const s = await apiRequest("POST", "/sync/run", {}); toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok");
           await refreshCoreData(); renderView();
         } catch (e) { toast(String(e.message || e), "err"); }
-      }),
-      btnSm("OpenTofu Provider HCL", _openTofuProviderModal),
+      }), btnSm("OpenTofu Provider HCL", _openTofuProviderModal),
     )),
     actionRow("flex-wrap:wrap;gap:8px",
       ..._PARITY_HUB_CREATE_KINDS.map(([label, kind, cls]) => btnSm(label, () => openCreateView(kind), cls)),
-      btnSm("S3 & SeaweedFS", () => navigate("storage-drains")),
-      btnSm("CI Runners & Cache", () => { state.devTab = "runners"; navigate("dev-studio"); }),
-      btnSm("AI Playground & RAG", () => navigate("ai-hub")),
-      btnSm("Catalog Packages", () => navigate("apps")),
-      btnSm("Hosts & Multi-Node", () => navigate("hosts")),
+      btnSm("S3 & SeaweedFS", () => navigate("storage-drains")), btnSm("CI Runners & Cache", () => { state.devTab = "runners"; navigate("dev-studio"); }),
+      btnSm("AI Playground & RAG", () => navigate("ai-hub")), btnSm("Catalog Packages", () => navigate("apps")), btnSm("Hosts & Multi-Node", () => navigate("hosts")),
     ),
   ));
 }
@@ -856,22 +841,20 @@ function _buildDirectoryOrgCard(org) {
       el("h3", { class: "card-title" }, spanText(`Organization: ${org.org_id}`), org.suspended ? statusPill("suspended") : statusPill("active")),
       cardSub(`${org.active_resources} active resources · ${formatEur(org.monthly_eur)}`),
     )),
-    buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"],
-      org.projects.map((p) => {
-        const isActive = state.org === p.org_id && state.project === p.project_id;
-        return [
-          divBox(cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
-          cellPill(p.environment || "dev"), p.default_region || "eu-west-1", p.active_resources, p.deleted_resources, formatEur(p.monthly_eur),
-          btnSm(isActive ? "Active" : "Switch", async () => {
-            try {
-              state.org = p.org_id; state.project = p.project_id;
-              safeStorageSet("swirl_console_org", state.org); safeStorageSet("swirl_console_project", state.project);
-              await refreshCoreData(); navigate("overview");
-            } catch (e) { toast(e.message, "err"); }
-          }, `btn btn-sm${isActive ? " btn-ok" : " btn-primary"}`),
-        ];
-      }),
-    ),
+    buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"], org.projects.map((p) => {
+      const isActive = state.org === p.org_id && state.project === p.project_id;
+      return [
+        divBox(cellStrong(p.display_name || p.project_id), monoDiv(p.project_id, "color:var(--muted)")),
+        cellPill(p.environment || "dev"), p.default_region || "eu-west-1", p.active_resources, p.deleted_resources, formatEur(p.monthly_eur),
+        btnSm(isActive ? "Active" : "Switch", async () => {
+          try {
+            state.org = p.org_id; state.project = p.project_id;
+            safeStorageSet("swirl_console_org", state.org); safeStorageSet("swirl_console_project", state.project);
+            await refreshCoreData(); navigate("overview");
+          } catch (e) { toast(e.message, "err"); }
+        }, `btn btn-sm${isActive ? " btn-ok" : " btn-primary"}`),
+      ];
+    })),
   );
 }
 
@@ -1108,19 +1091,13 @@ function _renderHostHardwareCard(slot, liveStor) {
   const [fss, nvs, ss, th] = [liveStor.filesystems || [], liveStor.nvmeDrives || [], liveStor.summary || {}, liveStor.thermals || {}];
   if (!fss.length && !nvs.length) return;
   slot.appendChild(cardMb(
-    cardHeader(
-      `Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals`,
-      `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}`,
-      btnSm("Export Hardware CSV", () => _exportHostHardwareCsv(fss, nvs)),
-    ),
+    cardHeader(`Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals`, `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}`, btnSm("Export Hardware CSV", () => _exportHostHardwareCsv(fss, nvs))),
     fss.length ? divStyled("margin-bottom:12px", buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
-      cellMono(f.node), cellMono(f.mountpoint, true), cellMonoMd(`${f.device} (${f.fstype})`),
-      cellMono(`${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)`),
+      cellMono(f.node), cellMono(f.mountpoint, true), cellMonoMd(`${f.device} (${f.fstype})`), cellMono(`${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)`),
       cellPill(`${f.usedPct}%`, f.usedPct >= 85 ? "err" : (f.usedPct >= 70 ? "warn" : "ok"), true),
     ]))) : null,
     nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
-      cellMono(`/dev/${n.device}`, true),
-      divBox(divText(n.model || "—"), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
+      cellMono(`/dev/${n.device}`, true), divBox(divText(n.model || "—"), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
       cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
       n.wearPct != null ? cellPill(`${n.wearPct}% used (${n.remainingLifePct}% left)`, n.wearPct >= 80 ? "err" : (n.wearPct >= 50 ? "warn" : "ok"), true) : "—",
       cellMono(`R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s`),
@@ -1403,14 +1380,10 @@ function _renderFinopsLiveMeteringContent(mSlot, invSlot, m, posture) {
     btnSm("Seal & Issue Monthly Invoice", async () => {
       try {
         const inv = (await apiRequest("POST", "/v1/live/finops/invoices", { billing_period: periodIn.value.trim() })).invoice || {};
-        toast(`Issued ${inv.invoice_id} (${formatEur(inv.total_eur)}) · SHA-256 ${String(inv.sha256 || "").slice(0, 10)}…`, "ok");
-        await _loadFinopsSealedInvoicesCard(invSlot);
+        toast(`Issued ${inv.invoice_id} (${formatEur(inv.total_eur)}) · SHA-256 ${String(inv.sha256 || "").slice(0, 10)}…`, "ok"); await _loadFinopsSealedInvoicesCard(invSlot);
       } catch (e) { toast(e.message, "err"); }
     }, "btn btn-primary btn-sm"),
-    btnSm("Export Metering CSV", () => {
-      downloadCsv("swirl-live-namespace-metering.csv", ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur]));
-      toast("Downloaded live namespace metering CSV", "ok");
-    }),
+    btnSm("Export Metering CSV", () => { downloadCsv("swirl-live-namespace-metering.csv", ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur])); toast("Downloaded live namespace metering CSV", "ok"); }),
   );
   mSlot.appendChild(cardBox(cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", actions),
     buildTable(["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"], rows.map((r) => [cellMono(r.namespace, true), String(r.pods), `${r.cpuCores} vCPU`, `${r.memoryGiB} GiB`, `${r.storageGiB} GiB`, cellPill(formatEur(r.estimatedMonthlyEur))])),
@@ -1505,13 +1478,11 @@ async function _openRightsizingYamlPatchesModal() {
   let cachedY = "";
   openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
     btnSm("Copy All YAML", () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); }, "btn btn-sm btn-primary"),
-    btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }),
-    btn(t("close"), closeModal),
+    btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }), btn(t("close"), closeModal),
   ]);
   try {
     const pr = await apiGet("/v1/live/finops/rightsizing/patches");
-    const ps = pr.summary || {};
-    cachedY = (pr.patches || []).map((p) => p.yaml).join("\n\n");
+    const ps = pr.summary || {}; cachedY = (pr.patches || []).map((p) => p.yaml).join("\n\n");
     holder.textContent = "";
     holder.appendChild(kpiRow(
       kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
@@ -1519,10 +1490,7 @@ async function _openRightsizingYamlPatchesModal() {
       kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
     ));
     holder.appendChild(codeBox(cachedY || "# All containers are already right-sized!", "max-height:52vh;overflow:auto;font-size:11.5px"));
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(callout(e.message || "Failed to generate patches", "err"));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate patches", "err")); }
 }
 
 function _buildFinopsRightsizingAuditButtons() {
@@ -1548,23 +1516,14 @@ function _renderFinopsRightsizingCard(rSlot, rs) {
   const [sm, list] = [rs.summary || {}, rs.containers || []];
   const [stSel, nsSel, tblSlot] = [
     selStyled("max-width:190px", optEl("", `All containers (${list.length})`), optEl("oom-risk", `OOM Risk (${sm.oomRisk || 0})`), optEl("cpu-throttled", `CPU Throttled (${sm.cpuThrottled || 0})`), optEl("over-provisioned", `Over-Provisioned (${sm.overProvisioned || 0})`), optEl("missing-limits", `Missing Limits (${sm.missingLimits || 0})`), optEl("right-sized", `Right-Sized (${sm.rightSized || 0})`)),
-    selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n))),
-    divBox(),
+    selStyled("max-width:160px", optEl("", "All namespaces"), ...Array.from(new Set(list.map((x) => x.namespace))).sort().map((n) => optEl(n, n))), divBox(),
   ];
-  const paintRs = () => {
-    tblSlot.textContent = "";
-    tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!stSel.value || x.status === stSel.value) && (!nsSel.value || x.namespace === nsSel.value))));
-  };
+  const paintRs = () => { tblSlot.textContent = ""; tblSlot.appendChild(_buildFinopsRightsizingTable(list.filter((x) => (!stSel.value || x.status === stSel.value) && (!nsSel.value || x.namespace === nsSel.value)))); };
   stSel.addEventListener("change", paintRs); nsSel.addEventListener("change", paintRs); paintRs();
-  rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(
-    ..._buildFinopsRightsizingAuditButtons(), stSel, nsSel,
-    btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))),
-  )));
+  rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", pageActions(..._buildFinopsRightsizingAuditButtons(), stSel, nsSel, btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))))));
   rSlot.appendChild(kpiRow(
-    kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"),
-    kpiCard("Over-Provisioned", String(sm.overProvisioned || 0), `${sm.rightSized || 0} right-sized`),
-    kpiCard("Reclaimable RAM", `${sm.reclaimableMemoryGiB ?? 0} GiB`, "Request headroom above 2× actual"),
-    kpiCard("Reclaimable CPU", `${sm.reclaimableCpuCores ?? 0} cores`, "Request headroom above 2.5× actual"),
+    kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"), kpiCard("Over-Provisioned", String(sm.overProvisioned || 0), `${sm.rightSized || 0} right-sized`),
+    kpiCard("Reclaimable RAM", `${sm.reclaimableMemoryGiB ?? 0} GiB`, "Request headroom above 2× actual"), kpiCard("Reclaimable CPU", `${sm.reclaimableCpuCores ?? 0} cores`, "Request headroom above 2.5× actual"),
   ));
   rSlot.appendChild(tblSlot);
 }
