@@ -50,26 +50,29 @@ function _bmOpenBootstrapModal(serverId, hostname) {
   }).catch((e) => toast(String(e.message || e), "err"));
 }
 
+function _bmCopyBurnInProbe(srv) {
+  apiRequest("GET", `/baremetal/servers/${encodeURIComponent(srv.id)}/burn-in-script`)
+    .then((res) => copyText(res.script || "", "SSH burn-in probe script"))
+    .catch((e) => toast(String(e.message || e), "err"));
+}
+
 function _bmOpenBurnInModal(srv, onDone) {
   const smartSel = el("select", { class: "input" }, _bmOptionList([["true", "SMART Passed"], ["false", "SMART Failed (Quarantine & RMA)"]]));
-  const wearIn = el("input", { class: "input", type: "number", value: "3", min: "0", max: "100" });
-  const eccIn = el("input", { class: "input", type: "number", value: "0", min: "0" });
+  const [wearIn, eccIn] = [el("input", { class: "input", type: "number", value: "3", min: "0", max: "100" }), el("input", { class: "input", type: "number", value: "0", min: "0" })];
   const kvmSel = el("select", { class: "input" }, _bmOptionList([["true", "/dev/kvm Available"], ["false", "No KVM"]]));
+  const jsonIn = el("input", { class: "input", placeholder: "Optional: paste JSON from SSH burn-in probe to override fields" });
   const body = divBox(
     cardSub("Verify NVMe SMART health, wear, ECC RAM, /dev/kvm, and NTP before uncordon & auto-enrollment into /v1/hosts."),
-    formField("NVMe SMART Self-Test", smartSel), formField("NVMe Wear % (< 80%)", wearIn),
-    formField("ECC Uncorrected Errors", eccIn), formField("Hardware Virtualization", kvmSel),
+    formField("Paste SSH Probe JSON (Optional)", jsonIn), formField("NVMe SMART Self-Test", smartSel),
+    formField("NVMe Wear % (< 80%)", wearIn), formField("ECC Uncorrected Errors", eccIn), formField("Hardware Virtualization", kvmSel),
   );
   openModal(`Hardware Burn-In Gate — ${srv.hostname}`, body, [
+    btnSm("Copy SSH Burn-In Probe", () => _bmCopyBurnInProbe(srv)),
     btn("Run Burn-In Gate", async () => {
       try {
-        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/burn-in`, {
-          auto_enroll: true,
-          metrics: { smart_passed: smartSel.value === "true", nvme_wear_pct: Number(wearIn.value || 0), media_errors: 0, ecc_uncorrected_errors: Number(eccIn.value || 0), kvm_available: kvmSel.value === "true", ntp_synced: true },
-        });
-        closeModal();
-        toast(res.burnIn.passed ? `${srv.hostname} passed burn-in & enrolled!` : `${srv.hostname} quarantined — RMA ticket ready`, res.burnIn.passed ? "ok" : "err");
-        onDone();
+        const metrics = jsonIn.value.trim() ? JSON.parse(jsonIn.value.trim()) : { smart_passed: smartSel.value === "true", nvme_wear_pct: Number(wearIn.value || 0), media_errors: 0, ecc_uncorrected_errors: Number(eccIn.value || 0), kvm_available: kvmSel.value === "true", ntp_synced: true };
+        const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/burn-in`, { auto_enroll: true, metrics });
+        closeModal(); toast(res.burnIn.passed ? `${srv.hostname} passed burn-in & enrolled!` : `${srv.hostname} quarantined — RMA ticket ready`, res.burnIn.passed ? "ok" : "err"); onDone();
       } catch (e) { toast(String(e.message || e), "err"); }
     }, "btn btn-primary"),
   ]);
@@ -170,23 +173,15 @@ function _bmOpenProvisionModal(offering, provMeta, onDone) {
         f.previewBox.textContent = "";
         f.previewBox.appendChild(el("pre", { class: "code-box", text: `Dry-Run OK · Projected ${res.spendGuardrail.projectedMonthlySpendEur}/${res.spendGuardrail.budgetEur} EUR/mo\n${res.bootstrap.enrollCommand}` }));
         toast("Dry-run cost & bootstrap check passed", "ok");
-      } else {
-        closeModal();
-        toast(`Provisioned ${res.server.hostname} on ${offering.provider}/${f.dcSel.value}`, "ok");
-        onDone();
-      }
+      } else { closeModal(); toast(`Provisioned ${res.server.hostname} on ${offering.provider}/${f.dcSel.value}`, "ok"); onDone(); }
     } catch (e) { toast(String(e.message || e), "err"); }
   };
-  const body = divBox(
+  openModal(`Provision Bare Metal — ${offering.sku}`, divBox(
     cardSub(`${offering.providerDisplayName || offering.provider} · ${offering.sku} · ${offering.cores}C / ${offering.ramGib} GiB / ${offering.storageSummary} · ${offering.monthlyEur} EUR/mo`),
     formField("Hostname", f.hostIn), formField("EU Datacenter", f.dcSel), formField("Swirl K3s Role", f.roleSel),
     formField("OS Template", f.osSel), formField("Disk & LUKS Layout", f.layoutSel), formField("Provision Mode", f.modeSel),
     formField("Private VLAN / vRack / vSwitch", f.vlanIn), formField("Second Approver (if > threshold)", f.apprIn), f.previewBox,
-  );
-  openModal(`Provision Bare Metal — ${offering.sku}`, body, [
-    btnSm("Dry-Run Cost & Bootstrap", () => run(true)),
-    btn("Provision Dedicated Server", () => run(false), "btn btn-primary"),
-  ]);
+  ), [btnSm("Dry-Run Cost & Bootstrap", () => run(true)), btn("Provision Dedicated Server", () => run(false), "btn btn-primary")]);
 }
 
 function _bmOpenNetworkPlanModal() {
@@ -391,6 +386,16 @@ function _bmRenderProvidersTab(slot, provData, wipeCerts, refreshAll) {
   slot.appendChild(cardMb(cardHeader("Cryptographic Wipe & Destruction Certificates (ISO 27001 / GDPR Art. 17)", "SHA-256 sealed records from scripts/lib/wipe-node.sh decommissions."), certRows.length ? buildTable(["Hostname", "Location", "Method", "SHA-256", "Issued"], certRows) : cardSub("No decommissioned servers yet.")));
 }
 
+function _bmBuildSummaryStrip(sum) {
+  const nvmeTib = (Number(sum.totalUsableStorageGib || 0) / 1024).toFixed(1);
+  return kpiRow(
+    kpiCard("EU Dedicated Fleet", `${sum.activeServers || 0} active`, `${sum.enrolledServers || 0} enrolled · ${sum.quarantinedServers || 0} quarantined`),
+    kpiCard("Physical Capacity", `${sum.totalPhysicalCores || 0}C · ${sum.totalRamGib || 0} GiB`, `${nvmeTib} TiB NVMe · ${sum.totalGpus || 0} GPU(s)`),
+    kpiCard("Active Monthly Spend", `${sum.activeMonthlySpendEur || 0} €/mo`, `Budget ceiling: ${sum.totalMonthlyBudgetEur || 0} €/mo`),
+    kpiCard("Vault-Bound Hosters", `${sum.vaultBoundProviders || 0} / ${sum.totalProviders || 8}`, `${sum.wipeCertificatesCount || 0} wipe cert(s) · EU-only`),
+  );
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
@@ -403,11 +408,12 @@ async function renderBareMetal(container) {
   )));
   container.appendChild(slot);
   try {
-    const [provData, srvData, certData] = await Promise.all([
+    const [provData, srvData, certData, sumData] = await Promise.all([
       apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }),
       apiGetOr("/baremetal/servers", { items: [] }), apiGetOr("/baremetal/wipe-certificates", { items: [] }),
+      apiGetOr("/baremetal/summary", {}),
     ]);
-    slot.textContent = "";
+    slot.textContent = ""; slot.appendChild(_bmBuildSummaryStrip(sumData));
     const servers = srvData.items || [];
     if (activeTab === "radar") _bmRenderRadarTab(slot, provData.items || [], refreshAll);
     else if (activeTab === "fleet") _bmRenderFleetTab(slot, servers, refreshAll);
