@@ -308,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(21, len(bm_tools))
+        self.assertEqual(22, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -329,6 +329,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_failover_plan", {"base_domain": "infra.example.eu", "bgp_asn": 64520}),
             ("swirl_baremetal_sustainability", {"horizon_years": 5}),
             ("swirl_baremetal_ipxe_profile", {"os_profile": "talos-linux"}),
+            ("swirl_baremetal_backup_placement", {"retention_days": 60}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -588,7 +589,19 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         st_pxe_bad, _ = self._req("GET", "/v1/baremetal/ipxe-profile?kernel_mirror=http://insecure.example")
         self.assertEqual(400, st_pxe_bad)
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, bmc, power, summary, burn-in-script)
+        # Anti-correlated 3-2-1-1-0 EU off-site WORM backup placement advisor
+        self.assertIn("/v1/baremetal/backup-placement", oa["paths"])
+        st_bp, bp_res = self._req("GET", "/v1/baremetal/backup-placement?retention_days=60&storage_multiplier=2.0")
+        self.assertEqual(200, st_bp)
+        self.assertEqual(60, bp_res["retentionDays"])
+        self.assertTrue(bp_res["requireWorm"])
+        self.assertTrue(bp_res["crossProviderAndCountryCompliant"])
+        self.assertGreater(bp_res["totalEstimatedBackupTb"], 0)
+        self.assertGreater(bp_res["totalEstimatedMonthlyEur"], 0)
+        self.assertTrue(all(p["wormObjectLock"] and p["crossProvider"] and p["crossCountry"] for p in bp_res["placements"]))
+        self.assertEqual(64, len(bp_res["planSha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -601,6 +614,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "failover-plan", "--base-domain", "infra.example.eu", "--bgp-asn", "64520"],
             ["baremetal", "sustainability", "--horizon-years", "5"],
             ["baremetal", "ipxe-profile", "--os-profile", "ubuntu-24.04-lts"],
+            ["baremetal", "backup-placement", "--retention-days", "60"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
