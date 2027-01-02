@@ -285,13 +285,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 9 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 10 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(9, len(bm_tools))
+        self.assertEqual(10, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -300,6 +300,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_network_plan", {}),
             ("swirl_baremetal_tofu_export", {}),
             ("swirl_baremetal_wipe_certificates", {}),
+            ("swirl_baremetal_blueprints", {}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -359,6 +360,24 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/summary", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/burn-in-script", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/order-payload", oa["paths"])
+        self.assertIn("/v1/baremetal/blueprints", oa["paths"])
+        self.assertIn("/v1/baremetal/blueprints/plan", oa["paths"])
+        self.assertIn("/v1/baremetal/blueprints/apply", oa["paths"])
+
+        # Multi-hoster EU cluster blueprints list, Grade A plan, RBAC & batch apply
+        st_bp, bp_list = self._req("GET", "/v1/baremetal/blueprints")
+        self.assertEqual(200, st_bp)
+        self.assertEqual(4, bp_list["count"])
+        st_pl, bp_plan = self._req("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": "ha-control-plane-3", "prefix": "sov-eu"})
+        self.assertEqual(200, st_pl)
+        self.assertEqual(3, bp_plan["nodeCount"])
+        self.assertEqual(100, bp_plan["resilience"]["resilienceScore"])
+        self.assertEqual("A", bp_plan["resilience"]["grade"])
+        st_bp_forbid, _ = self._req("POST", "/v1/baremetal/blueprints/apply", {"blueprint_id": "ha-control-plane-3"}, token="viewer-tok")
+        self.assertEqual(403, st_bp_forbid)
+        st_ap, bp_ap = self._req("POST", "/v1/baremetal/blueprints/apply", {"blueprint_id": "ha-control-plane-3", "prefix": "sov-eu"})
+        self.assertEqual(201, st_ap)
+        self.assertEqual(3, bp_ap["provisionedCount"])
 
         # Order payload & 5-check preflight readiness via HTTP API
         st_op, op_res = self._req("GET", f"/v1/baremetal/servers/{sid}/order-payload")
@@ -384,11 +403,11 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertGreater(sum_res["totalRamGib"], 0)
         self.assertIn("EU/EEA", sum_res["sovereignty"])
 
-        # Private L2 / WireGuard network plan (scaleway + hetzner -> cross-provider WireGuard mesh enabled!)
+        # Private L2 / WireGuard network plan (scaleway + hetzner + ovhcloud -> cross-provider WireGuard mesh enabled!)
         st_np, np_res = self._req("GET", "/v1/baremetal/network/plan")
         self.assertEqual(200, st_np)
         self.assertTrue(np_res["crossProviderWireGuardMesh"])
-        self.assertEqual(2, np_res["providerSegmentCount"])
+        self.assertEqual(3, np_res["providerSegmentCount"])
         self.assertEqual(64, len(np_res["planSha256"]))
 
         # OpenTofu HCL fleet export
@@ -405,6 +424,8 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "summary"],
             ["baremetal", "burn-in-script", sid],
             ["baremetal", "order-payload", sid],
+            ["baremetal", "blueprints"],
+            ["baremetal", "blueprint-plan", "--blueprint", "sovereign-ai-cluster", "--prefix", "ai-eu"],
             ["baremetal", "bmc", sid, "--ttl-minutes", "15"],
             ["baremetal", "power", sid, "--power-action", "soft-reboot", "--reason", "kernel-patch"],
             ["baremetal", "wipe-certificates"],
