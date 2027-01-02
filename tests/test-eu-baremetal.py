@@ -7,6 +7,7 @@ from http.server import ThreadingHTTPServer
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -285,13 +286,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 10 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 11 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(10, len(bm_tools))
+        self.assertEqual(11, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -301,6 +302,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_tofu_export", {}),
             ("swirl_baremetal_wipe_certificates", {}),
             ("swirl_baremetal_blueprints", {}),
+            ("swirl_baremetal_ansible_inventory", {}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -363,6 +365,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/blueprints", oa["paths"])
         self.assertIn("/v1/baremetal/blueprints/plan", oa["paths"])
         self.assertIn("/v1/baremetal/blueprints/apply", oa["paths"])
+        self.assertIn("/v1/baremetal/ansible-inventory", oa["paths"])
 
         # Multi-hoster EU cluster blueprints list, Grade A plan, RBAC & batch apply
         st_bp, bp_list = self._req("GET", "/v1/baremetal/blueprints")
@@ -417,10 +420,29 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("./opentofu/modules/baremetal-eu", tf_res["hcl"])
         self.assertNotIn(sentinel_secret, tf_res["hcl"])
 
-        # New CLI subcommands parity (network-plan, tofu-export, bmc, power, summary, burn-in-script)
+        # Ansible INI fleet export (secret-free, user sanitized, parseable by ansible-inventory)
+        st_ai, ai_res = self._req("GET", "/v1/baremetal/ansible-inventory?ansible_user=ops;bad")
+        self.assertEqual(200, st_ai)
+        self.assertEqual("opsbad", ai_res["ansibleUser"])
+        self.assertGreaterEqual(ai_res["serverCount"], 6)
+        self.assertGreaterEqual(ai_res["groupCounts"]["control_plane"], 3)
+        self.assertEqual(64, len(ai_res["inventorySha256"]))
+        self.assertIn("[swirl_cluster:children]", ai_res["inventoryIni"])
+        self.assertIn("swirl_sovereignty_zone=EU", ai_res["inventoryIni"])
+        self.assertNotIn(sentinel_secret, ai_res["inventoryIni"])
+        inv_path = Path(self.tmp.name) / "inventory-eu.ini"
+        inv_path.write_text(ai_res["inventoryIni"], encoding="utf-8")
+        if shutil.which("ansible-inventory"):
+            chk_inv = subprocess.run(["ansible-inventory", "-i", str(inv_path), "--list"], capture_output=True, text=True, check=False)
+            self.assertEqual(0, chk_inv.returncode, chk_inv.stderr)
+            parsed_inv = json.loads(chk_inv.stdout)
+            self.assertIn("control_plane", parsed_inv)
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
+            ["baremetal", "ansible-inventory"],
             ["baremetal", "summary"],
             ["baremetal", "burn-in-script", sid],
             ["baremetal", "order-payload", sid],
