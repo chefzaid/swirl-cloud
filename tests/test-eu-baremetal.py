@@ -308,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(28, len(bm_tools))
+        self.assertEqual(29, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -336,6 +336,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_renewals", {"refresh_horizon_months": 36}),
             ("swirl_baremetal_migration_plan", {"target_provider": "hetzner"}),
             ("swirl_baremetal_benchmarks", {"workload": "database", "limit": 10}),
+            ("swirl_baremetal_dr_simulate", {"scenario": "provider", "target": "hetzner"}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -672,7 +673,17 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         st_bn_bad, _ = self._req("GET", "/v1/baremetal/benchmarks?workload=invalid")
         self.assertEqual(400, st_bn_bad)
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, bmc, power, summary, burn-in-script)
+        # EU Bare-Metal DR Failover Drill Simulator
+        self.assertIn("/v1/baremetal/dr-simulate", oa["paths"])
+        st_dr, dr_res = self._req("POST", "/v1/baremetal/dr-simulate", {"scenario": "provider", "target": "hetzner"})
+        self.assertEqual(200, st_dr)
+        self.assertEqual("active-fleet", dr_res["mode"])
+        self.assertEqual(6, len(dr_res["recoverySteps"]))
+        self.assertEqual(64, len(dr_res["drillSha256"]))
+        st_dr_bad, _ = self._req("POST", "/v1/baremetal/dr-simulate", {"scenario": "invalid"})
+        self.assertEqual(400, st_dr_bad)
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -693,6 +704,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "renewals", "--refresh-horizon-months", "36"],
             ["baremetal", "migration-plan"],
             ["baremetal", "benchmarks", "--workload", "database", "--limit", "5"],
+            ["baremetal", "dr-simulate", "--scenario", "provider", "--target", "hetzner"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
