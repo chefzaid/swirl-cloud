@@ -601,12 +601,25 @@ function _bmOpenRenewalsModal() {
   load();
 }
 
+function _bmOpenMigrationPlanModal() {
+  const [provSel, outSlot] = [el("select", { class: "input", style: "max-width:160px" }, _bmOptionList([["", "Any Cross-Hoster"], ...["ovhcloud", "scaleway", "hetzner", "leaseweb", "ikoula", "ionos", "contabo", "redfish-byo"].map((p) => [p, p])])), divText("Building zero-downtime EU dedicated server migration plan…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/migration-plan?target_provider=${encodeURIComponent(provSel.value)}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Migrations Planned", `${r.migrationCount || 0} server(s)`, `${r.crossProviderMoves || 0} cross-hoster move(s)`), kpiCard("Projected Savings", `${r.monthlySavingsEur || 0} €/mo`, `${r.annualSavingsEur || 0} €/yr delta`), kpiCard("Cutover Posture", r.zeroDowntimeEligible ? "ZERO DOWNTIME" : "ROLLING WINDOW", `SHA ${String(r.planSha256 || "").slice(0, 12)}`)));
+    const rows = (r.migrations || []).map((m) => [cellStrong(m.sourceHostname), `${m.sourceProvider}/${m.sourceDatacenter}`, `${m.targetProvider}/${m.targetDatacenter}`, cellMono(m.targetSku), `${m.currentMonthlyEur} → ${m.targetMonthlyEur} €`, cellPill(m.estimatedDowntimeMinutes === 0 ? "0m live" : `${m.estimatedDowntimeMinutes}m`, m.estimatedDowntimeMinutes === 0 ? "ok" : "warn")]);
+    outSlot.appendChild(buildTable(["Server", "From", "To EU Target", "Target SKU", "Monthly EUR", "Downtime"], rows));
+  };
+  openModal("Zero-Downtime EU Dedicated Server Migration & Cutover Planner", divBox(_bmRow([provSel, btnSm("Compute Migration Plan", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

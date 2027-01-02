@@ -317,6 +317,11 @@ _TOOL_SPECS = [
         "description": "Read-only EU dedicated-server contract renewal, cancellation notice & hardware refresh calendar.",
         "inputSchema": {"type": "object", "properties": {"refresh_horizon_months": {"type": "integer"}, "notice_lead_days": {"type": "integer"}}},
     },
+    {
+        "name": "swirl_baremetal_migration_plan",
+        "description": "Read-only zero-downtime cross-hoster EU dedicated server migration & cutover planner with EUR savings.",
+        "inputSchema": {"type": "object", "properties": {"target_provider": {"type": "string"}, "max_monthly_eur": {"type": "number"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1635,6 +1640,11 @@ class McpServer:
             self.plane,
             refresh_horizon_months=int(a.get("refresh_horizon_months") or 36),
             notice_lead_days=int(a.get("notice_lead_days") or 30),
+        ),
+        "swirl_baremetal_migration_plan": lambda self, a: eu_baremetal.build_migration_plan(
+            self.plane,
+            target_provider=str(a.get("target_provider") or ""),
+            max_monthly_eur=float(a["max_monthly_eur"]) if a.get("max_monthly_eur") is not None else None,
         ),
     }
 

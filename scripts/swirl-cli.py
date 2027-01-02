@@ -820,6 +820,9 @@ def _add_baremetal_advisor_parsers(bm_sub):
     ren = bm_sub.add_parser("renewals", help="Build EU dedicated-server contract renewal, notice deadline & hardware refresh calendar")
     ren.add_argument("--refresh-horizon-months", type=int, default=36)
     ren.add_argument("--notice-lead-days", type=int, default=30)
+    mig = bm_sub.add_parser("migration-plan", help="Plan zero-downtime cross-hoster EU dedicated server migrations & EUR savings")
+    mig.add_argument("--target-provider", default="")
+    mig.add_argument("--max-monthly-eur", type=float)
 
 
 def build_parser():
@@ -1560,6 +1563,10 @@ def _remote_baremetal_advisor_routes(args):
             "refresh_horizon_months": getattr(args, "refresh_horizon_months", 36),
             "notice_lead_days": getattr(args, "notice_lead_days", 30),
         }),
+        "migration-plan": ("GET", "/v1/baremetal/migration-plan", None, {
+            "target_provider": getattr(args, "target_provider", "") or None,
+            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
+        }),
     }
 
 
@@ -1878,6 +1885,11 @@ def _run_local_baremetal_read(plane, args):
             plane,
             refresh_horizon_months=getattr(args, "refresh_horizon_months", 36),
             notice_lead_days=getattr(args, "notice_lead_days", 30),
+        ),
+        "migration-plan": lambda: eu_baremetal.build_migration_plan(
+            plane,
+            target_provider=getattr(args, "target_provider", ""),
+            max_monthly_eur=getattr(args, "max_monthly_eur", None),
         ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,
