@@ -710,10 +710,7 @@ function _renderRoutingTrafficSection(slot, trfRes) {
   const trfSlot = cardMb(); slot.appendChild(trfSlot);
   const paintTrafficCard = (data) => {
     const [ts, svcs, win] = [(data && data.summary) || {}, (data && data.services) || [], data.window || "1h"];
-    const wSel = filterPills("", ...["1h", "6h", "24h"].map((wopt) => filterPill(wopt, win === wopt, async () => {
-      const next = await apiGetOr(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`);
-      if (next && next.available) paintTrafficCard(next);
-    })));
+    const wSel = filterPills("", ...["1h", "6h", "24h"].map((wopt) => filterPill(wopt, win === wopt, async () => { const next = await apiGetOr(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`); if (next && next.available) paintTrafficCard(next); })));
     trfSlot.textContent = ""; trfSlot.appendChild(_buildRoutingTrafficHeader(ts, svcs, win, wSel));
     trfSlot.appendChild(kpiRow(
       kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${win})`),
@@ -765,8 +762,7 @@ function _renderRoutingProbesSection(slot, probeRes) {
 }
 
 function _renderNetpolPodCoverageBody(holder, npa) {
-  const sm = npa.summary || {};
-  holder.textContent = "";
+  const sm = npa.summary || {}; holder.textContent = "";
   holder.appendChild(kpiRow(
     kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
     kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
@@ -779,10 +775,7 @@ function _renderNetpolPodCoverageBody(holder, npa) {
     cellPill(`${n.egressProtected}/${n.pods}`, n.egressProtected === n.pods ? "ok" : "muted", true),
     cellPill(n.unprotected, n.unprotected === 0 ? "ok" : "err", true), String(n.policies),
   ])));
-  if ((npa.unprotectedPods || []).length) {
-    holder.appendChild(subHeading(`Unprotected Running Pods (${npa.unprotectedPods.length})`, "margin:12px 0 6px"));
-    holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [cellMono(p.namespace), cellMono(p.pod, true), cellMonoSm(p.labels || "—")])));
-  }
+  if ((npa.unprotectedPods || []).length) { holder.appendChild(subHeading(`Unprotected Running Pods (${npa.unprotectedPods.length})`, "margin:12px 0 6px")); holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [cellMono(p.namespace), cellMono(p.pod, true), cellMonoSm(p.labels || "—")]))); }
 }
 
 async function _openNetpolPodCoverageModal() {
@@ -864,8 +857,7 @@ async function _gradeIngressRouteCell(host, path, cellEl, tlsGrades) {
   const target = `${host}${path || "/"}`;
   try {
     const g = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path || "/")}`);
-    tlsGrades.set(target, g);
-    cellEl.textContent = "";
+    tlsGrades.set(target, g); cellEl.textContent = "";
     const ok = Boolean(g && g.available);
     const cls = ok ? ((g.grade === "A+" || g.grade === "A") ? "pill-ok" : (g.grade === "B" ? "pill-warn" : "pill-err")) : "pill-err";
     cellEl.appendChild(el("button", {
@@ -874,10 +866,7 @@ async function _gradeIngressRouteCell(host, path, cellEl, tlsGrades) {
       text: ok ? `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms` : "Err",
       onclick: () => _openTlsGradeDetailModal(target, g || { available: false, error: "failed" }),
     }));
-  } catch (_e) {
-    cellEl.textContent = "";
-    cellEl.appendChild(cellPill("Err", "err"));
-  }
+  } catch (_e) { cellEl.textContent = ""; cellEl.appendChild(cellPill("Err", "err")); }
 }
 
 function _buildIngressRouteTableRow(r, tlsGrades, gradeBtns) {
@@ -961,24 +950,17 @@ function _buildCertCountdownCell(c, certPill) {
 }
 
 function _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill) {
-  const tlWrap = divStyled("margin-bottom:12px");
-  let tlFilter = "all";
-  function paintCertTimeline() {
+  const tlWrap = divStyled("margin-bottom:12px"); let tlFilter = "all";
+  const paintCertTimeline = () => {
     tlWrap.textContent = "";
     const shown = allCerts.filter((c) => (tlFilter === "soon" ? c.days <= 90 : (tlFilter === "all" || c.cat === tlFilter)));
     tlWrap.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px",
       el("strong", { style: "font-size:13px", text: `Chronological Renewal Timeline (Nearest-First · ${shown.length} shown)` }),
-      filterPills("", ...[
-        ["all", `All (${allCerts.length})`], ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`],
-        ["HTTPS", `HTTPS (${httpsCerts.length})`], ["Traefik", `Traefik (${trCerts.length})`], ["K3s PKI", `K3s PKI (${k3sCerts.length})`],
-      ].map(([fid, flabel]) => filterPill(flabel, tlFilter === fid, () => { tlFilter = fid; paintCertTimeline(); }))),
+      filterPills("", ...[["all", `All (${allCerts.length})`], ["soon", `<=90d (${allCerts.filter((c) => c.days <= 90).length})`], ["HTTPS", `HTTPS (${httpsCerts.length})`], ["Traefik", `Traefik (${trCerts.length})`], ["K3s PKI", `K3s PKI (${k3sCerts.length})`]].map(([fid, flabel]) => filterPill(flabel, tlFilter === fid, () => { tlFilter = fid; paintCertTimeline(); }))),
     ));
-    tlWrap.appendChild(shown.length ? buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => [
-      cellPill(c.cat, "muted"), cellMonoMd(c.target), cellPill(c.type, c.type === "TLS 1.3" ? "ok" : "muted"), formatDate(c.expiresAt), _buildCertCountdownCell(c, certPill),
-    ])) : cardSub("No certificates match this expiry filter."));
-  }
-  paintCertTimeline();
-  return tlWrap;
+    tlWrap.appendChild(shown.length ? buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => [cellPill(c.cat, "muted"), cellMonoMd(c.target), cellPill(c.type, c.type === "TLS 1.3" ? "ok" : "muted"), formatDate(c.expiresAt), _buildCertCountdownCell(c, certPill)])) : cardSub("No certificates match this expiry filter."));
+  };
+  paintCertTimeline(); return tlWrap;
 }
 
 function _buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill) {
@@ -1026,12 +1008,7 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
         btnSm("Export .ics Calendar", () => _exportCertsIcs(allCerts)), btnSm("Export CSV", () => downloadCsv("swirl-live-certificates.csv", ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"], allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]))),
         cellPill((cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid"), (cs.expiredCount || 0) > 0 ? "err" : ((cs.expiringSoonCount || 0) > 0 ? "warn" : "ok")),
       )),
-      kpiRow(
-        kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
-        kpiCard("Traefik Origin Certs", String(cs.traefikTotal || 0), cs.minTraefikDays != null ? `Earliest expiry: ${cs.minTraefikDays}d` : "No Traefik cert data"),
-        kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
-        kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
-      ),
+      kpiRow(kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"), kpiCard("Traefik Origin Certs", String(cs.traefikTotal || 0), cs.minTraefikDays != null ? `Earliest expiry: ${cs.minTraefikDays}d` : "No Traefik cert data"), kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"), kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`)),
       _buildCertTimelineSection(allCerts, httpsCerts, trCerts, k3sCerts, certPill), ..._buildCertInventoryTables(trCerts, httpsCerts, k3sCerts, certPill),
     ));
   }
@@ -1119,22 +1096,12 @@ function _openAlertSilenceModal(presetAlert) {
 
 function _openAlertFatigueAuditModal() {
   openAsyncAuditModal("Live 7-Day Alert Fatigue & Flapping Leaderboard", "Computing 7-day Prometheus alert flapping and firing frequency…", "/v1/live/alerts/noise", (nSlot, res) => {
-    if (!res || !res.available) { nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn")); return; }
+    if (!res || !res.available) return nSlot.appendChild(callout((res && res.reason) || "Alert noise analysis unavailable.", "warn"));
     const [nsSm, aRows] = [res.summary || {}, res.alerts || []];
-    nSlot.appendChild(kpiRow(
-      kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
-      kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
-      kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
-    ));
-    if (!aRows.length) { nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok")); return; }
-    nSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-      btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status]))),
-    ));
-    nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
-      cellMonoMd(a.alertname, true), cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
-      cellMono(String(a.flaps7d)), cellMono(String(a.firingSamples7d)),
-      cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok")),
-    ])));
+    nSlot.appendChild(kpiRow(kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`), kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"), kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions")));
+    if (!aRows.length) return nSlot.appendChild(callout("Zero alert firing noise recorded over the past 7 days — clean signal-to-noise ratio.", "ok"));
+    nSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end", btnSm("Export CSV", () => downloadCsv("swirl-alerts-noise-7d.csv", ["AlertName", "Severity", "Flaps7d", "FiringSamples7d", "Status"], aRows.map((a) => [a.alertname, a.severity, a.flaps7d, a.firingSamples7d, a.status])))));
+    nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [cellMonoMd(a.alertname, true), cellPill(a.severity, a.severity === "critical" ? "err" : "warn"), cellMono(String(a.flaps7d)), cellMono(String(a.firingSamples7d)), cellPill(a.status, a.status === "flapping" ? "err" : (a.status === "noisy" ? "warn" : "ok"))])));
   });
 }
 
@@ -1224,20 +1191,16 @@ function _buildAlertmanagerSilencesCard(silences) {
 function _renderAlertsActiveAndSilences(slot, al, silRes) {
   const [sm, list, silences] = [al.summary || {}, al.alerts || [], (silRes && silRes.silences) || []];
   const [sevSel, tblSlot] = [selStyled("max-width:150px", optEl("", "All severities"), optEl("critical", "Critical only"), optEl("warning", "Warning only"), optEl("info", "Info only")), divBox()];
-  function paintAlerts() {
+  const paintAlerts = () => {
     const rows = list.filter((a) => !sevSel.value || a.severity === sevSel.value); tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["State", "Severity", "Alert", "Target / Scope", "Summary", "Actions"], rows.map((a) => [
       cellPill(a.state, a.state === "firing" ? "err" : "warn"), cellPill(a.severity, a.severity === "critical" ? "err" : (a.severity === "warning" ? "warn" : "info")),
       cellMono(a.alertname, true), cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"), spanText(a.summary || a.description || "—"),
       pageActions(silRes && silRes.available ? btnSm("Silence", () => _openAlertSilenceModal(a)) : null, a.runbookUrl && /^https:\/\//.test(a.runbookUrl) ? extLink(a.runbookUrl, "Runbook", "btn btn-sm") : null),
     ])) : callout("Zero matching active Prometheus alerts.", "ok"));
-  }
+  };
   sevSel.addEventListener("change", paintAlerts); paintAlerts();
-  slot.appendChild(kpiRow(kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`),
-    kpiCard("Critical", String(sm.critical || 0), sm.critical ? "Immediate attention" : "0 critical alerts"),
-    kpiCard("Active Silences", silRes && silRes.available ? String(silences.length) : "—", "Alertmanager v2"),
-    kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`),
-  ));
+  slot.appendChild(kpiRow(kpiCard("Firing Alerts", String(sm.firing || 0), `${sm.pending || 0} pending`), kpiCard("Critical", String(sm.critical || 0), sm.critical ? "Immediate attention" : "0 critical alerts"), kpiCard("Active Silences", silRes && silRes.available ? String(silences.length) : "—", "Alertmanager v2"), kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`)));
   slot.appendChild(cardMb(cardHeader(`Live Prometheus Firing & Pending Alerts (${list.length})`, `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.`, pageActions(silRes && silRes.available ? btnSm("+ New Silence", () => _openAlertSilenceModal(null), "btn btn-sm btn-primary") : null, sevSel)), tblSlot));
   if (silRes && silRes.available) slot.appendChild(_buildAlertmanagerSilencesCard(silences));
 }
@@ -1308,14 +1271,13 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
   const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…")); slot.appendChild(arCard);
   apiGet("/v1/live/alerts/rules").then((ar) => {
     arCard.textContent = "";
-    if (!ar || !ar.available) { arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable.")); return; }
+    if (!ar || !ar.available) return arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable."));
     const [rs, rules, groups] = [ar.summary || {}, ar.rules || [], ar.groups || []];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
     const [gSel, rSearch, stPills, rSlot] = [selStyled("max-width:200px", optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`))), searchInput("Search alert name or PromQL…", "max-width:220px"), filterPills(), divBox()];
     const paintRules = () => {
-      const [gf, q] = [gSel.value, rSearch.value.trim().toLowerCase()];
+      const [gf, q] = [gSel.value, rSearch.value.trim().toLowerCase()]; stPills.textContent = ""; rSlot.textContent = "";
       const vis = rules.filter((r) => (stFilter === "all" || r.state === stFilter) && (!gf || r.group === gf) && (!q || `${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)));
-      stPills.textContent = ""; rSlot.textContent = "";
       [["all", `All (${rules.length})`], ["firing", `Firing (${rs.firingCount || 0})`], ["pending", `Pending (${rs.pendingCount || 0})`], ["inactive", `Inactive (${rs.inactiveCount || 0})`]].forEach(([fid, flbl]) => stPills.appendChild(filterPill(flbl, stFilter === fid, () => { stFilter = fid; paintRules(); })));
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => _buildAlertRuleCatalogRow(r, pqIn, runPromql))) : cardSub("No Prometheus alert rules match this filter."));
     };
@@ -1384,17 +1346,16 @@ function _renderPrometheusTargetsCard(slot) {
   const tgCard = cardMt(cardSub("Loading live Prometheus scrape targets & TSDB health…")); slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
     tgCard.textContent = "";
-    if (!tg || !tg.available) { tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable.")); return; }
+    if (!tg || !tg.available) return tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable."));
     const [ts, targets, jobs] = [tg.summary || {}, tg.targets || [], tg.jobs || []];
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
     const [jSel, fPills, tSlot] = [selStyled("max-width:180px", optEl("", `All jobs (${jobs.length})`), ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`))), filterPills(), divBox()];
-    function paintTargets() {
+    const paintTargets = () => {
       const vis = targets.filter((t) => (!jSel.value || t.job === jSel.value) && (tFilter === "all" || (tFilter === "down" ? t.health !== "up" : Number(t.scrapeDurationMs || 0) >= 500)));
-      fPills.textContent = "";
+      fPills.textContent = ""; tSlot.textContent = "";
       [["all", `All (${targets.length})`], ["down", `Down (${ts.targetsDown || 0})`], ["slow", "Slow (>=500ms)"]].forEach(([id, lbl]) => fPills.appendChild(filterPill(lbl, tFilter === id, () => { tFilter = id; paintTargets(); })));
-      tSlot.textContent = "";
       tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], _buildPrometheusTargetRows(vis)) : cardSub("No Prometheus scrape targets match this filter."));
-    }
+    };
     jSel.addEventListener("change", paintTargets); paintTargets();
     tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(fPills, jSel, ..._buildPrometheusDiagnosticsButtons(), btnSm("Export CSV", () => downloadCsv("swirl-prometheus-targets.csv", ["Job", "Instance", "Namespace", "Health", "ScrapeDurationMs", "LastError"], targets.map((t) => [t.job, t.instance, t.namespace, t.health, t.scrapeDurationMs, t.lastError]))))));
     tgCard.appendChild(tSlot);

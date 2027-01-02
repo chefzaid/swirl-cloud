@@ -921,22 +921,11 @@ function _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, re
 
 function _renderDiagnosticsHubStatusLine(statusLine, { filteredCount, totalCount, activeCat, query, pinnedSet, recentList, onClearRecent, onClearPins }) {
   statusLine.textContent = "";
-  const trimmedQ = query.trim();
+  const [trimmedQ, rightCtrl] = [query.trim(), el("span", { style: "display:flex;gap:8px;align-items:center" })];
   statusLine.appendChild(spanText(`Showing ${filteredCount} of ${totalCount} live diagnostics${trimmedQ ? ` matching "${trimmedQ}"` : ""}`));
-  const rightCtrl = el("span", { style: "display:flex;gap:8px;align-items:center" });
-  if (activeCat === "Recent" && recentList.length) {
-    rightCtrl.appendChild(el("button", {
-      type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Recent",
-      onclick: onClearRecent,
-    }));
-  } else if (activeCat === "Pinned" && pinnedSet.size) {
-    rightCtrl.appendChild(el("button", {
-      type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Pins",
-      onclick: onClearPins,
-    }));
-  } else if (filteredCount) {
-    rightCtrl.appendChild(spanText("Enter: launch · Esc: clear"));
-  }
+  if (activeCat === "Recent" && recentList.length) rightCtrl.appendChild(el("button", { type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Recent", onclick: onClearRecent }));
+  else if (activeCat === "Pinned" && pinnedSet.size) rightCtrl.appendChild(el("button", { type: "button", class: "btn btn-sm", style: "padding:1px 6px;font-size:10px", text: "Clear Pins", onclick: onClearPins }));
+  else if (filteredCount) rightCtrl.appendChild(spanText("Enter: launch · Esc: clear"));
   statusLine.appendChild(rightCtrl);
 }
 
@@ -1142,18 +1131,13 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   let [rawLogs, stopAuto] = ["", () => {}];
   const controls = _createDeploymentLogsControls({
     onFilter: () => _paintMergedDeploymentLogs(pre, rawLogs, controls.podFilter, controls.filterIn),
-    onRefresh: () => loadMerged(false),
-    onPrevChange: () => { if (controls.prevCb.checked) stopAuto(); loadMerged(false); },
+    onRefresh: () => loadMerged(false), onPrevChange: () => { if (controls.prevCb.checked) stopAuto(); loadMerged(false); },
   });
-  async function loadMerged(silent = false) {
-    const next = await _fetchMergedDeploymentLogs(namespace, deployment, controls, metaLine, pre, silent);
-    if (next !== null) rawLogs = next;
-  }
+  const loadMerged = async (silent = false) => { const next = await _fetchMergedDeploymentLogs(namespace, deployment, controls, metaLine, pre, silent); if (next !== null) rawLogs = next; };
   stopAuto = _bindPodLogsAutoTail(controls.autoBtn, loadMerged, 5);
   openModal(`Aggregated Deployment Logs — ${namespace}/${deployment}`, divBox(metaLine, controls.toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),
-    btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")),
-    btn(t("close"), closeModal),
+    btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")), btn(t("close"), closeModal),
   ], stopAuto);
   loadMerged(false);
 }
@@ -1190,13 +1174,8 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
       kpiCard("Containers / Volumes", `${(d.containers || []).length} / ${(d.volumes || []).length}`, "Env values strictly redacted"),
     ));
     for (const c of (d.containers || [])) holder.appendChild(_buildWorkloadContainerSpecCard(c));
-    if (d.volumes && d.volumes.length) {
-      holder.appendChild(buildTable(["Volume Name", "Source / Type"], d.volumes.map((v) => [cellMono(v.name, true), cellMono(v.type)])));
-    }
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(errCallout(e.message));
-  }
+    if (d.volumes && d.volumes.length) holder.appendChild(buildTable(["Volume Name", "Source / Type"], d.volumes.map((v) => [cellMono(v.name, true), cellMono(v.type)])));
+  } catch (e) { holder.textContent = ""; holder.appendChild(errCallout(e.message)); }
 }
 
 const _CONSOLE_STATUS_SHORTCUTS = [
@@ -1262,11 +1241,7 @@ async function openConsoleStatusModal() {
   const holder = cardSub("Probing live control plane backend integrations…");
   openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [btn(t("close"), closeModal)]);
   try {
-    const [st, apiM, capM, hm, rdy] = await Promise.all([
-      apiGet("/v1/live/status"), apiGetLive("/v1/live/api/metrics"),
-      apiGetLive("/v1/live/capabilities", { permissions: {} }),
-      apiGetLive("/v1/live/health/matrix", { components: [] }), apiGetLive("/v1/live/readiness/summary"),
-    ]);
+    const [st, apiM, capM, hm, rdy] = await Promise.all([apiGet("/v1/live/status"), apiGetLive("/v1/live/api/metrics"), apiGetLive("/v1/live/capabilities", { permissions: {} }), apiGetLive("/v1/live/health/matrix", { components: [] }), apiGetLive("/v1/live/readiness/summary")]);
     holder.textContent = ""; const bk = (st && st.backends) || {};
     _renderConsoleStatusReadinessBanner(holder, rdy);
     holder.appendChild(kpiRow(kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
@@ -1284,17 +1259,11 @@ function _renderRouteTraceHttpsGradeSlot(host) {
   secSlot.appendChild(btnSm(`Run Live HTTPS & Security-Headers Grade on ${host}`, async () => {
     secSlot.textContent = `Probing live TLS & security headers on https://${host}/…`;
     try {
-      const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}`);
-      secSlot.textContent = "";
-      if (!chk.available) { secSlot.appendChild(callout(`Live HTTPS probe failed: ${chk.error || "unreachable"}`, "warn")); return; }
+      const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}`); secSlot.textContent = "";
+      if (!chk.available) return secSlot.appendChild(callout(`Live HTTPS probe failed: ${chk.error || "unreachable"}`, "warn"));
       const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
-      secSlot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px",
-        cellPill(`Security Grade: ${chk.grade}`, gCls),
-        cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`),
-      ));
-      secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
-        cellMono(h.header, true), cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"), monoSpan(h.value || "—", "font-size:11.5px"),
-      ])));
+      secSlot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px", cellPill(`Security Grade: ${chk.grade}`, gCls), cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`)));
+      secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [cellMono(h.header, true), cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"), monoSpan(h.value || "—", "font-size:11.5px")])));
     } catch (e) { secSlot.textContent = ""; secSlot.appendChild(renderActionableError(e)); }
   }, "btn btn-sm btn-primary"));
   return secSlot;
