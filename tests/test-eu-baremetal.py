@@ -286,13 +286,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 11 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 13 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(11, len(bm_tools))
+        self.assertEqual(13, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -303,6 +303,8 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_wipe_certificates", {}),
             ("swirl_baremetal_blueprints", {}),
             ("swirl_baremetal_ansible_inventory", {}),
+            ("swirl_baremetal_compare", {"months": 24}),
+            ("swirl_baremetal_tco", {"months": 36}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -366,6 +368,8 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/blueprints/plan", oa["paths"])
         self.assertIn("/v1/baremetal/blueprints/apply", oa["paths"])
         self.assertIn("/v1/baremetal/ansible-inventory", oa["paths"])
+        self.assertIn("/v1/baremetal/compare", oa["paths"])
+        self.assertIn("/v1/baremetal/tco", oa["paths"])
 
         # Multi-hoster EU cluster blueprints list, Grade A plan, RBAC & batch apply
         st_bp, bp_list = self._req("GET", "/v1/baremetal/blueprints")
@@ -438,11 +442,27 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             parsed_inv = json.loads(chk_inv.stdout)
             self.assertIn("control_plane", parsed_inv)
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, bmc, power, summary, burn-in-script)
+        # Side-by-side SKU TCO comparator & fleet hyperscaler savings benchmark
+        st_cmp, cmp_res = self._req("POST", "/v1/baremetal/compare", {"skus": ["hetzner-ax42", "ovh-rise-2", "scw-em-a610r-nvme"], "months": 36})
+        self.assertEqual(200, st_cmp)
+        self.assertEqual(3, cmp_res["count"])
+        self.assertEqual(36, cmp_res["months"])
+        self.assertEqual(64, len(cmp_res["comparisonSha256"]))
+        self.assertTrue(all(r["savingsPct"] > 50.0 for r in cmp_res["items"]))
+        st_tco, tco_res = self._req("GET", "/v1/baremetal/tco?months=24")
+        self.assertEqual(200, st_tco)
+        self.assertEqual(24, tco_res["months"])
+        self.assertGreater(tco_res["savingsTcoEur"], 0)
+        self.assertGreater(tco_res["savingsPct"], 50.0)
+        self.assertEqual(64, len(tco_res["tcoSha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
             ["baremetal", "ansible-inventory"],
+            ["baremetal", "compare", "--months", "12"],
+            ["baremetal", "tco", "--months", "36"],
             ["baremetal", "summary"],
             ["baremetal", "burn-in-script", sid],
             ["baremetal", "order-payload", sid],
