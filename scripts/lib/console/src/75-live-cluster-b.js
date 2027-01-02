@@ -45,21 +45,16 @@ function _openCvesPrivilegesModal() {
 
 function _openCvesRotationCalendarModal() {
   openAsyncAuditModal("Live 90-Day Security Rotation Calendar", "Building unified 90-day TLS certificate & Vault credential rotation calendar…", "/v1/live/security/rotation-calendar", (cSlot, res) => {
-    const sm = res.summary || {};
-    const items = res.items || [];
+    const [sm, items] = [res.summary || {}, res.items || []];
     cSlot.appendChild(kpiRow(
       kpiCard("Tracked Assets", String(sm.itemsTotal || 0), `${sm.overdue || 0} overdue · ${sm.due14d || 0} <=14d`),
-      kpiCard("Due Within 30d", String(sm.due30d || 0), "TLS certs + Vault KV secrets"),
-    ));
+      kpiCard("Due Within 30d", String(sm.due30d || 0), "TLS certs + Vault KV secrets")));
     if (!items.length) { cSlot.appendChild(callout("No TLS certificates or Vault credentials tracked in Prometheus yet.")); return; }
     cSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-      btnSm("Export CSV", () => downloadCsv("swirl-rotation-calendar.csv", ["Kind", "Target", "DaysRemaining", "Urgency", "Action"], items.map((x) => [x.kind, x.target, x.daysRemaining, x.urgency, x.action]))),
-    ));
+      btnSm("Export CSV", () => downloadCsv("swirl-rotation-calendar.csv", ["Kind", "Target", "DaysRemaining", "Urgency", "Action"], items.map((x) => [x.kind, x.target, x.daysRemaining, x.urgency, x.action])))));
     cSlot.appendChild(buildTable(["Type", "Target", "Days Left", "Urgency", "Action"], items.slice(0, 50).map((x) => [
       cellPill(x.kind, "muted"), cellMonoMd(x.target, true), cellMono(`${x.daysRemaining}d`),
-      cellPill(x.urgency, x.urgency === "ok" ? "ok" : (x.urgency === "overdue" ? "err" : "warn")),
-      spanText(x.action, "font-size:11.5px;color:var(--muted)"),
-    ])));
+      cellPill(x.urgency, x.urgency === "ok" ? "ok" : (x.urgency === "overdue" ? "err" : "warn")), spanText(x.action, "font-size:11.5px;color:var(--muted)")])));
   });
 }
 
@@ -258,20 +253,15 @@ function _openDatastoresEphemeralModal() {
 function _openDatastoresSaturationModal() {
   openAsyncAuditModal("Live Datastore Saturation & Tuning Advisor", "Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…", "/v1/live/datastores/saturation", (sSlot, res) => {
     if (!res || !res.available) { sSlot.appendChild(callout((res && res.reason) || "Saturation advisor unavailable.", "warn")); return; }
-    const smS = res.summary || {};
-    const sigs = res.signals || [];
+    const [smS, sigs] = [res.summary || {}, res.signals || []];
     sSlot.appendChild(kpiRow(
       kpiCard("Overall Posture", (res.overallStatus || "healthy").toUpperCase(), `${smS.signalsTotal || 0} datastore signals`),
-      kpiCard("Healthy Signals", String(smS.healthyCount || 0), `${smS.watchCount || 0} watch · ${smS.criticalCount || 0} critical`),
-    ));
+      kpiCard("Healthy Signals", String(smS.healthyCount || 0), `${smS.watchCount || 0} watch · ${smS.criticalCount || 0} critical`)));
     sSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-      btnSm("Export CSV", () => downloadCsv("swirl-datastores-saturation.csv", ["Engine", "Metric", "Value", "Status", "Recommendation"], sigs.map((s) => [s.engine, s.metric, s.value, s.status, s.recommendation]))),
-    ));
+      btnSm("Export CSV", () => downloadCsv("swirl-datastores-saturation.csv", ["Engine", "Metric", "Value", "Status", "Recommendation"], sigs.map((s) => [s.engine, s.metric, s.value, s.status, s.recommendation])))));
     sSlot.appendChild(buildTable(["Engine", "Signal", "Live Value", "Status", "Tuning Recommendation"], sigs.map((s) => [
       cellStrong(s.engine), s.metric, cellMonoMd(s.value),
-      cellPill(s.status, s.status === "healthy" ? "ok" : (s.status === "watch" ? "warn" : "err")),
-      spanText(s.recommendation, "font-size:12px;color:var(--muted)"),
-    ])));
+      cellPill(s.status, s.status === "healthy" ? "ok" : (s.status === "watch" ? "warn" : "err")), spanText(s.recommendation, "font-size:12px;color:var(--muted)")])));
   });
 }
 
@@ -321,12 +311,10 @@ function _renderDatastoresLonghornVolumesCard(slot, lhVols, sm) {
 }
 
 function _renderDatastoresPvcInodesCard(slot) {
-  const pvcCard = cardStyled("margin-top:14px;display:none");
-  slot.appendChild(pvcCard);
+  const pvcCard = cardStyled("margin-top:14px;display:none"); slot.appendChild(pvcCard);
   apiGet("/v1/live/storage/pvcs").then((pvcRes) => {
     if (!pvcRes || !pvcRes.available || !(pvcRes.pvcs || []).length) return;
-    const ps = pvcRes.summary || {};
-    const rows = pvcRes.pvcs || [];
+    const [ps, rows] = [pvcRes.summary || {}, pvcRes.pvcs || []];
     pvcCard.style.display = "";
     pvcCard.appendChild(cardHeader(`Live All-Cluster PersistentVolumeClaims & Inode Health (${ps.pvcsTotal || rows.length} PVCs)`, `${ps.totalUsedGiB ?? 0} / ${ps.totalCapacityGiB ?? 0} GiB used · >=75% byte fill: ${ps.highFillCount || 0} · >=75% inode fill: ${ps.highInodeCount || 0} · <=14d runway: ${ps.shortRunwayCount || 0}`, btnSm("Export PVC CSV", () => downloadCsv("swirl-live-pvcs-inodes.csv", ["Namespace", "PVC", "StorageClass", "UsedGiB", "CapacityGiB", "UsedPct", "InodeUsedPct", "DaysUntilFull"], rows.map((p) => [p.namespace, p.name, p.storageClass, p.usedGiB ?? "", p.capacityGiB ?? "", p.usedPct ?? "", p.inodeUsedPct ?? "", p.daysUntilFull ?? ""])))));
     pvcCard.appendChild(buildTable(["Namespace", "PVC", "Used / Capacity", "Byte Fill", "Inode Fill", "Runway"], rows.slice(0, 40).map((p) => [
@@ -335,8 +323,7 @@ function _renderDatastoresPvcInodesCard(slot) {
       p.usedGiB != null ? cellMono(`${p.usedGiB} / ${p.capacityGiB} GiB`) : (p.capacity || "—"),
       p.usedPct != null ? cellPill(`${p.usedPct}%`, p.usedPct >= 85 ? "err" : (p.usedPct >= 70 ? "warn" : "ok"), true) : "—",
       p.inodeUsedPct != null ? cellPill(`${p.inodeUsedPct}%`, p.inodeUsedPct >= 80 ? "warn" : "muted", true) : "—",
-      p.daysUntilFull != null ? cellPill(`${p.daysUntilFull}d`, p.daysUntilFull <= 7 ? "err" : (p.daysUntilFull <= 14 ? "warn" : "ok"), true) : "—",
-    ])));
+      p.daysUntilFull != null ? cellPill(`${p.daysUntilFull}d`, p.daysUntilFull <= 7 ? "err" : (p.daysUntilFull <= 14 ? "warn" : "ok"), true) : "—"])));
   }).catch(() => {});
 }
 
@@ -361,17 +348,15 @@ async function renderLiveTabDatastores(slot, ctx) {
   slot.appendChild(kpiRow(kpiCard("Platform Datastores", `${sm.servicesHealthy || 0} / ${sm.servicesTotal || 0} Up`, "PG · Redis · Kafka · Mongo · ES"),
     kpiCard("PostgreSQL Fleet", `${sm.postgresDatabases || 0} DBs`, `${sm.postgresTotalMiB || 0} MiB · ${sm.postgresConnections || 0} conns`),
     kpiCard("Kafka & Redis", `${sm.kafkaBrokers || 0} broker · ${sm.kafkaTopics || 0} topics`, `Redis: ${sm.redisClients || 0} clients · ${sm.redisMemoryMiB || 0} MiB`),
-    kpiCard("Longhorn Storage", `${sm.longhornHealthy || 0} / ${sm.longhornVolumes || 0} Healthy`, `${sm.longhornDiskUsedGiB || 0} / ${sm.longhornDiskCapacityGiB || 0} GiB disk`),
-  ));
+    kpiCard("Longhorn Storage", `${sm.longhornHealthy || 0} / ${sm.longhornVolumes || 0} Healthy`, `${sm.longhornDiskUsedGiB || 0} / ${sm.longhornDiskCapacityGiB || 0} GiB disk`)));
   _renderDatastoresLoggingCard(slot, logTel);
   slot.appendChild(cardMb(cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(
     btnSm("Backup Policies", openLonghornRecurringJobsModal), btnSm("Pod Mounts Audit", openPodVolumeMountsModal), btnSm("StorageClasses", openStorageClassesModal),
     btnSm("Thin Replicas", openLonghornReplicasModal), btnSm("Backup Footprint", openBackupFootprintModal), btnSm("PVC Growth Runway", _openDatastoresForecastModal),
-    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal), btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal), btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"),
-  )), buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [cellStrong(s.name), cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"), cellMono(s.detail)]))));
+    btnSm("NVMe IOPS & Latency", _openDatastoresIopsModal), btnSm("Ephemeral Disk Top-Pods", _openDatastoresEphemeralModal), btnSm("Saturation Advisor", _openDatastoresSaturationModal, "btn btn-sm btn-primary"))),
+    buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [cellStrong(s.name), cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"), cellMono(s.detail)]))));
   slot.appendChild(_buildDatastoresPgKafkaGrid((ds.postgres && ds.postgres.databases) || [], (ds.kafka && ds.kafka.consumerGroups) || [], (ds.kafka && ds.kafka.topicList) || [], sm));
-  _renderDatastoresLonghornVolumesCard(slot, (ds.longhorn && ds.longhorn.volumes) || [], sm);
-  _renderDatastoresPvcInodesCard(slot);
+  _renderDatastoresLonghornVolumesCard(slot, (ds.longhorn && ds.longhorn.volumes) || [], sm); _renderDatastoresPvcInodesCard(slot);
 }
 
 function _openPipelinesReleasesModal() {
@@ -433,17 +418,14 @@ function _renderPipelinesRegistryCard(slot, regRes) {
     const rows = repos.filter((r) => !hideCache.checked || !r.isCache); regSlot.textContent = "";
     regSlot.appendChild(rows.length ? buildTable(["OCI Repository", "Type", "Location", "Action"], rows.map((r) => [
       cellMono(r.path, true), cellPill(r.isCache ? "build cache" : "image", r.isCache ? "muted" : "ok"), cellMonoMd(r.location),
-      btnSm("Tags", () => _openRegistryRepoTagsModal(r)),
-    ])) : cardSub("No container repositories match this filter."));
+      btnSm("Tags", () => _openRegistryRepoTagsModal(r))])) : cardSub("No container repositories match this filter."));
   }
   hideCache.addEventListener("change", paintRepos); paintRepos();
   slot.appendChild(cardBox(
     cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", pageActions(
       btnSm("Audit Usage vs Cluster", _openRegistryHygieneModal),
       el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"),
-      gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null,
-    )), regSlot,
-  ));
+      gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null)), regSlot));
 }
 
 function _renderPipelinesDoraCard(slot, doraRes) {
@@ -466,22 +448,18 @@ function _renderPipelinesDoraCard(slot, doraRes) {
 }
 
 function _renderPipelinesMrRadarCard(slot) {
-  const mrRadarCard = cardStyled("margin-bottom:14px;display:none");
-  slot.appendChild(mrRadarCard);
+  const mrRadarCard = cardStyled("margin-bottom:14px;display:none"); slot.appendChild(mrRadarCard);
   apiGet("/v1/live/gitlab/mrs/audit").then((mra) => {
     if (!mra || !mra.available) return;
-    const ms = mra.summary || {};
-    const mrs = mra.mergeRequests || [];
+    const [ms, mrs] = [mra.summary || {}, mra.mergeRequests || []];
     mrRadarCard.style.display = "";
     mrRadarCard.appendChild(cardHeader(`Live GitLab Open Merge Requests & Stale MR Radar (${ms.openTotal || 0} open)`, `Stale (>7d): ${ms.staleOver7d || 0} · Draft/WIP: ${ms.draftCount || 0} · Active authors: ${ms.activeAuthors || 0}`, pageActions(
       cellPill((ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs", (ms.staleOver7d || 0) > 0 ? "warn" : "ok"),
-      mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null,
-    )));
+      mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null)));
     mrRadarCard.appendChild(mrs.length ? buildTable(["MR", "Author", "Branch", "Age", "State"], mrs.slice(0, 15).map((m) => [
       /^https:\/\//.test(m.webUrl || "") ? extLink(m.webUrl, `!${m.iid} ${m.title}`) : cellStrong(`!${m.iid} ${m.title}`),
       cellMono(m.author), cellMonoSm(`${m.sourceBranch} -> ${m.targetBranch}`), m.ageDays != null ? `${m.ageDays}d` : "—",
-      cellPill(m.stale ? "Stale >7d" : (m.draft ? "Draft" : "Active"), m.stale ? "warn" : (m.draft ? "muted" : "ok")),
-    ])) : callout("Zero open Merge Requests across all GitLab repositories — clean review queue!", "ok"));
+      cellPill(m.stale ? "Stale >7d" : (m.draft ? "Draft" : "Active"), m.stale ? "warn" : (m.draft ? "muted" : "ok"))])) : callout("Zero open Merge Requests across all GitLab repositories — clean review queue!", "ok"));
   }).catch(() => {});
 }
 
@@ -744,37 +722,29 @@ function _openBackupRpoAuditModal() {
     bSlot.appendChild(kpiRow(
       kpiCard("Backup Coverage", `${sm.backupCoveragePct ?? 0}%`, `${sm.backedUpCount || 0} / ${sm.volumesTotal || 0} volumes`),
       kpiCard("Fresh (<=26h)", String(sm.freshUnder26h || 0), `${sm.staleOver24h || 0} >24h · ${sm.staleOver72h || 0} >72h`),
-      kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`),
-    ));
+      kpiCard("Never Backed Up", String(sm.neverBackedUp || 0), `Max RPO: ${sm.maxRpoAgeHours ?? 0}h · ${sm.snapshotsTotal || 0} snapshots`)));
     bSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-      btnSm("Export CSV", () => downloadCsv("swirl-backup-rpo-audit.csv", ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"], rows.map((v) => [v.pvcRef, v.volume, v.state, v.actualGiB, v.rpoAgeHours ?? "", v.snapshotCount, v.status, v.lastBackupAt]))),
-    ));
+      btnSm("Export CSV", () => downloadCsv("swirl-backup-rpo-audit.csv", ["PVC", "Volume", "State", "ActualGiB", "RpoAgeHours", "Snapshots", "Status", "LastBackupAt"], rows.map((v) => [v.pvcRef, v.volume, v.state, v.actualGiB, v.rpoAgeHours ?? "", v.snapshotCount, v.status, v.lastBackupAt])))));
     bSlot.appendChild(buildTable(["PVC / Volume", "Actual GiB", "RPO Age", "Snapshots", "Status"], rows.slice(0, 50).map((v) => [
       divBox(cellMonoMd(v.pvcRef || v.volume, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.volume }) : null),
       `${v.actualGiB} GiB`, v.rpoAgeHours != null ? `${v.rpoAgeHours}h` : "never", String(v.snapshotCount || 0),
-      cellPill(v.status, v.status === "fresh" ? "ok" : (v.status === "stale-24h" ? "warn" : "err")),
-    ])));
+      cellPill(v.status, v.status === "fresh" ? "ok" : (v.status === "stale-24h" ? "warn" : "err"))])));
   });
 }
 
 function _populateBackupsLonghornHealthCard(lhCard, sh) {
-  const [ss, vols] = [sh.summary || {}, sh.volumes || []];
-  lhCard.style.display = "";
+  const [ss, vols] = [sh.summary || {}, sh.volumes || []]; lhCard.style.display = "";
   const statusCls = (ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok");
   const statusText = (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`);
   lhCard.appendChild(cardHeader(`Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`,
     `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`,
-    pageActions(
-      cellPill(statusText, statusCls), btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"), btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
-      btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))),
-    ),
-  ));
+    pageActions(cellPill(statusText, statusCls), btnSm("DR Evidence Report", _openDrReportModal, "btn btn-sm btn-primary"), btnSm("Backup RPO Audit", _openBackupRpoAuditModal),
+      btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))))));
   lhCard.appendChild(buildTable(["PVC / Volume", "State", "Robustness", "Replicas", "Actual / Nominal", "Last Off-Site Backup"], vols.slice(0, 25).map((v) => [
     divBox(cellMonoMd(v.pvcRef || v.name, true), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
     cellPill(v.state, v.state === "attached" ? "info" : "muted"),
     cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
-    cellMono(String(v.replicas)), cellMono(`${v.actualGiB} / ${v.nominalGiB} GiB`), v.lastBackupAt ? formatDate(v.lastBackupAt) : "—",
-  ])));
+    cellMono(String(v.replicas)), cellMono(`${v.actualGiB} / ${v.nominalGiB} GiB`), v.lastBackupAt ? formatDate(v.lastBackupAt) : "—"])));
 }
 
 function _renderBackupsLonghornHealth(slot) {
@@ -836,8 +806,7 @@ function _renderBackupsDbRestoreCard(slot) {
   const [dbJobsSlot, dbEngSel, dbNameIn, dbModeSel, dbErr, dbChips] = [
     cardSub(t("loading")), selBox(optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"), optEl("mongodb", "MongoDB (mongodump -> mongorestore)")),
     textInput("e.g. keycloak or app_db"), selBox(optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"), optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB")),
-    divBox(), divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"),
-  ];
+    divBox(), divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px")];
   async function loadDbRestoreJobs() {
     try {
       const res = await apiGet("/v1/live/backups/database-jobs");
@@ -847,8 +816,7 @@ function _renderBackupsDbRestoreCard(slot) {
   }
   slot.appendChild(cardBox(
     cardHeader("1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)", "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live.", btnSm("Refresh Jobs", loadDbRestoreJobs)),
-    dbErr, dbChips, formRow(formField("Database Engine", dbEngSel), formField("Target Database Name", dbNameIn), formField("Execution Mode", dbModeSel), fieldEnd(btn("Run Live Restore Job", () => _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, loadDbRestoreJobs), "btn btn-primary"))), dbJobsSlot,
-  ));
+    dbErr, dbChips, formRow(formField("Database Engine", dbEngSel), formField("Target Database Name", dbNameIn), formField("Execution Mode", dbModeSel), fieldEnd(btn("Run Live Restore Job", () => _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, loadDbRestoreJobs), "btn btn-primary"))), dbJobsSlot));
   loadDbRestoreJobs();
 }
 
@@ -1083,23 +1051,16 @@ function _openPdbCoverageAuditModal() {
 }
 
 function _openHostSecurityAuditModal() {
-  openAsyncAuditModal(
-    "Live Bare-Metal Host Hardening & Integrity Audit",
-    "Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…",
-    "/v1/live/host/security",
-    (hsSlot, res) => {
-      if (!res || !res.available) { hsSlot.appendChild(callout((res && res.reason) || "Host security telemetry unavailable.", "warn")); return; }
-      const smH = res.summary || {};
-      hsSlot.appendChild(kpiRow(
-        kpiCard("Host Hardening Score", `${res.score ?? 0} / 100`, `${smH.passed || 0}/${smH.total || 0} checks passed`),
-        kpiCard("Warnings / Failures", `${smH.warned || 0} / ${smH.failed || 0}`, "Bare-metal swirl-node-01"),
-      ));
-      hsSlot.appendChild(buildTable(["Security Check", "Live Value", "Status"], (res.checks || []).map((c) => [
-        cellStrong(c.name), cellMono(c.value),
-        cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live Bare-Metal Host Hardening & Integrity Audit", "Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…", "/v1/live/host/security", (hsSlot, res) => {
+    if (!res || !res.available) { hsSlot.appendChild(callout((res && res.reason) || "Host security telemetry unavailable.", "warn")); return; }
+    const smH = res.summary || {};
+    hsSlot.appendChild(kpiRow(
+      kpiCard("Host Hardening Score", `${res.score ?? 0} / 100`, `${smH.passed || 0}/${smH.total || 0} checks passed`),
+      kpiCard("Warnings / Failures", `${smH.warned || 0} / ${smH.failed || 0}`, "Bare-metal swirl-node-01")));
+    hsSlot.appendChild(buildTable(["Security Check", "Live Value", "Status"], (res.checks || []).map((c) => [
+      cellStrong(c.name), cellMono(c.value),
+      cellPill(String(c.status || "").toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err"))])));
+  });
 }
 
 function _buildNodesControlPlaneAuditButtons() {
@@ -1123,32 +1084,26 @@ function _renderNodesControlPlaneCard(slot, cpTel) {
     btnSm("8-Domain Score", openPlatformScorecardModal), btnSm("Exec Pulse", openExecPulseModal), btnSm("Readiness Cert", openPlatformCertModal),
     ..._buildNodesControlPlaneAuditButtons(), btnSm("ExternalSecrets Audit", _openExternalSecretsAuditModal),
     btnSm("Post-Mortem Timeline", _openIncidentPostmortemModal, "btn btn-sm btn-primary"), btnSm("Reboot / Drain Readiness", _openLiveDrainReadinessModal),
-    cellPill((dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL`, (dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "ok" : "warn"),
-  )), kpiGrid(
+    cellPill((dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL`, (dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "ok" : "warn"))), kpiGrid(
     kpiCard("CoreDNS Query Rate", `${dns.queriesPerSec ?? 0} req/s`, dns.p95LatencyMs != null ? `P95 latency: ${dns.p95LatencyMs} ms` : "In-cluster DNS"),
     kpiCard("CoreDNS Cache Hit", dns.cacheHitPct != null ? `${dns.cacheHitPct}%` : "—", `${(dns.cacheEntries || 0).toLocaleString()} cached DNS entries`),
     kpiCard("CoreDNS SERVFAIL (1h)", String(dns.servfail1h || 0), `${(rcodes.NOERROR || 0).toLocaleString()} NOERROR`),
-    kpiCard("K3s API Server SLI", api.sliP95LatencyMs != null ? `${api.sliP95LatencyMs} ms P95` : "—", `5xx rate: ${api.errors5xxPerSec ?? 0}/s`),
-  )));
+    kpiCard("K3s API Server SLI", api.sliP95LatencyMs != null ? `${api.sliP95LatencyMs} ms P95` : "—", `5xx rate: ${api.errors5xxPerSec ?? 0}/s`))));
 }
 
 function _renderNodesCapacityForecastCard(slot) {
-  const fcCard = cardStyled("margin-bottom:14px;display:none");
-  slot.appendChild(fcCard);
+  const fcCard = cardStyled("margin-bottom:14px;display:none"); slot.appendChild(fcCard);
   apiGet("/v1/live/observability/capacity-forecast").then((fc) => {
     if (!fc || !fc.available || !(fc.dimensions || []).length) return;
-    const [fs, dims] = [fc.summary || {}, fc.dimensions || []];
-    fcCard.style.display = "";
+    const [fs, dims] = [fc.summary || {}, fc.dimensions || []]; fcCard.style.display = "";
     fcCard.appendChild(cardHeader("Live 30-Day / 90-Day Linear Capacity Runway Forecast (Prometheus)", "Extrapolated via Prometheus predict_linear() over trailing 7-day telemetry to anticipate saturation weeks ahead.", pageActions(
       cellPill((fs.atRiskCount || 0) === 0 ? "90d Runway Healthy" : `${fs.atRiskCount} Dimension(s) At Risk`, (fs.atRiskCount || 0) === 0 ? "ok" : "warn"),
-      btnSm("Export CSV", () => downloadCsv("swirl-capacity-forecast.csv", ["Dimension", "Current", "Forecast30d", "Forecast90d", "Unit", "DaysTo85Pct", "Status"], dims.map((d) => [d.label, d.current ?? "", d.forecast30d ?? "", d.forecast90d ?? "", d.unit, d.daysTo85Pct ?? "", d.status]))),
-    )));
+      btnSm("Export CSV", () => downloadCsv("swirl-capacity-forecast.csv", ["Dimension", "Current", "Forecast30d", "Forecast90d", "Unit", "DaysTo85Pct", "Status"], dims.map((d) => [d.label, d.current ?? "", d.forecast30d ?? "", d.forecast90d ?? "", d.unit, d.daysTo85Pct ?? "", d.status]))))));
     const fmtD = (v, u) => v != null ? `${v}${u === "%" ? "%" : ` ${u}`}` : "—";
     fcCard.appendChild(buildTable(["Capacity Dimension", "Current", "30-Day Forecast", "90-Day Forecast", "Est. Days to 85%", "Status"], dims.map((d) => [
       cellStrong(d.label), cellMono(fmtD(d.current, d.unit)), cellMono(fmtD(d.forecast30d, d.unit)), cellMono(fmtD(d.forecast90d, d.unit)),
       cellMono(d.daysTo85Pct != null ? `${d.daysTo85Pct}d` : (d.unit === "%" ? ">90d / flat" : "—")),
-      cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "warning" ? "warn" : "err")),
-    ])));
+      cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "warning" ? "warn" : "err"))])));
   }).catch(() => {});
 }
 
@@ -1334,19 +1289,15 @@ function _renderLiveClusterKpis(slot, summary, argo, backups, c) {
 async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [buildAutoRefreshControl(), btnSm(t("refresh"), renderView)]));
-  container.appendChild(el("div", { class: "tabs" }, _LIVE_CLUSTER_TABS.map((tb) => el("button", {
-    class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`, type: "button", text: tb.label, onclick: () => { state.liveTab = tb.id; syncUrlHash(); renderView(); },
-  }))));
+  container.appendChild(el("div", { class: "tabs" }, _LIVE_CLUSTER_TABS.map((tb) => el("button", { class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`, type: "button", text: tb.label, onclick: () => { state.liveTab = tb.id; syncUrlHash(); renderView(); } }))));
   const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [summary, workloads, argo, backups] = await Promise.all([
       apiGetLive("/live/cluster/summary"), apiGetLive("/live/workloads", { deployments: [], pods: [] }),
-      apiGetLive("/live/argocd/applications", { applications: [] }), apiGetLive("/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] }),
-    ]);
+      apiGetLive("/live/argocd/applications", { applications: [] }), apiGetLive("/live/backups", { backupVolumes: [], snapshots: [], pvcs: [] })]);
     slot.textContent = "";
     if (!summary.available) { slot.appendChild(el("div", { class: "callout warn" }, el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }), divText(summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations."))); return; }
-    const c = summary.counts || {};
-    _renderLiveClusterKpis(slot, summary, argo, backups, c);
+    const c = summary.counts || {}; _renderLiveClusterKpis(slot, summary, argo, backups, c);
     await (_LIVE_CLUSTER_TAB_RENDERERS[state.liveTab] || renderLiveTabNodes)(slot, { summary, workloads, argo, backups, c });
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
