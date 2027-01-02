@@ -800,6 +800,10 @@ def _add_baremetal_advisor_parsers(bm_sub):
     su = bm_sub.add_parser("sustainability", help="Estimate EU bare-metal fleet power draw, CSRD/ESG Scope 2+3 carbon footprint & amortization")
     su.add_argument("--horizon-years", type=int, default=4)
     su.add_argument("--pue-override", type=float)
+    _add_baremetal_planning_parsers(bm_sub)
+
+
+def _add_baremetal_planning_parsers(bm_sub):
     ipxe = bm_sub.add_parser("ipxe-profile", help="Generate HTTPS-only secret-free #!ipxe netboot menu & per-host PXE profiles")
     ipxe.add_argument("--os-profile", default="ubuntu-24.04-lts")
     ipxe.add_argument("--kernel-mirror", default="https://boot.example.eu/ipxe")
@@ -826,6 +830,11 @@ def _add_baremetal_advisor_parsers(bm_sub):
     mig = bm_sub.add_parser("migration-plan", help="Plan zero-downtime cross-hoster EU dedicated server migrations & EUR savings")
     mig.add_argument("--target-provider", default="")
     mig.add_argument("--max-monthly-eur", type=float)
+    bn = bm_sub.add_parser("benchmarks", help="Rank EU dedicated server SKUs across 8 hosters by hardware benchmark & EUR value")
+    bn.add_argument("--workload", default="general", choices=("general", "database", "ai", "storage", "edge"))
+    bn.add_argument("--provider", default="")
+    bn.add_argument("--max-monthly-eur", type=float)
+    bn.add_argument("--limit", type=int, default=25)
 
 
 def build_parser():
@@ -1570,6 +1579,12 @@ def _remote_baremetal_advisor_routes(args):
             "target_provider": getattr(args, "target_provider", "") or None,
             "max_monthly_eur": getattr(args, "max_monthly_eur", None),
         }),
+        "benchmarks": ("GET", "/v1/baremetal/benchmarks", None, {
+            "workload": getattr(args, "workload", "general"),
+            "provider": getattr(args, "provider", "") or None,
+            "max_monthly_eur": getattr(args, "max_monthly_eur", None),
+            "limit": getattr(args, "limit", 25),
+        }),
     }
 
 
@@ -1870,6 +1885,12 @@ def _local_baremetal_advisor_handlers(plane, args):
             plane,
             target_provider=getattr(args, "target_provider", ""),
             max_monthly_eur=getattr(args, "max_monthly_eur", None),
+        ),
+        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
+            workload=getattr(args, "workload", "general"),
+            provider=getattr(args, "provider", ""),
+            max_monthly_eur=getattr(args, "max_monthly_eur", None),
+            limit=getattr(args, "limit", 25),
         ),
     }
 

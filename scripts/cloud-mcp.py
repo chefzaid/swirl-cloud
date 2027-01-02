@@ -322,6 +322,11 @@ _TOOL_SPECS = [
         "description": "Read-only zero-downtime cross-hoster EU dedicated server migration & cutover planner with EUR savings.",
         "inputSchema": {"type": "object", "properties": {"target_provider": {"type": "string"}, "max_monthly_eur": {"type": "number"}}},
     },
+    {
+        "name": "swirl_baremetal_benchmarks",
+        "description": "Read-only EU dedicated server hardware benchmark & EUR price/performance index across all 8 EU hosters.",
+        "inputSchema": {"type": "object", "properties": {"workload": {"type": "string"}, "provider": {"type": "string"}, "max_monthly_eur": {"type": "number"}, "limit": {"type": "integer"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1645,6 +1650,12 @@ class McpServer:
             self.plane,
             target_provider=str(a.get("target_provider") or ""),
             max_monthly_eur=float(a["max_monthly_eur"]) if a.get("max_monthly_eur") is not None else None,
+        ),
+        "swirl_baremetal_benchmarks": lambda self, a: eu_baremetal.build_hardware_benchmarks(
+            workload=str(a.get("workload") or "general"),
+            provider=str(a.get("provider") or ""),
+            max_monthly_eur=float(a["max_monthly_eur"]) if a.get("max_monthly_eur") is not None else None,
+            limit=int(a.get("limit") or 25),
         ),
     }
 

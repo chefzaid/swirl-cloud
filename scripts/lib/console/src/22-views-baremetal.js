@@ -614,12 +614,27 @@ function _bmOpenMigrationPlanModal() {
   load();
 }
 
+function _bmOpenBenchmarksModal() {
+  const [wlSel, outSlot] = [el("select", { class: "input", style: "max-width:150px" }, _bmOptionList(["general", "database", "ai", "storage", "edge"].map((w) => [w, `Workload: ${w}`]))), divText("Ranking EU dedicated servers by hardware benchmark & EUR value…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/benchmarks?workload=${encodeURIComponent(wlSel.value)}&limit=15`);
+    outSlot.textContent = "";
+    const tv = r.topValue || {};
+    const tr = r.topRawPerformance || {};
+    outSlot.appendChild(kpiRow(kpiCard("Best EUR Value", tv.sku || "—", `${tv.scorePerEur || 0} pts/€ · ${tv.monthlyEur || 0} €/mo`), kpiCard("Top Raw Performance", tr.sku || "—", `Score ${tr.benchmarkScore || 0} · ${tr.cores || 0}c / ${tr.ramGib || 0} GiB`), kpiCard("Evaluated Catalog", `${r.evaluatedCount || 0} SKUs`, `${(r.providerWinners || []).length} EU hoster winners`)));
+    const rows = (r.items || []).map((x) => [cellMono(x.sku), x.provider, `${x.cores}c / ${x.ramGib}G`, `${x.monthlyEur} €`, `${x.benchmarkScore}`, cellPill(`${x.scorePerEur} pts/€`, x.scorePerEur >= 30 ? "ok" : "info")]);
+    outSlot.appendChild(buildTable(["SKU", "Hoster", "Spec", "EUR/mo", "Bench Score", "Value Index"], rows));
+  };
+  openModal("EU Dedicated Server Hardware Benchmark & EUR Value Index", divBox(_bmRow([wlSel, btnSm("Rank SKUs", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
