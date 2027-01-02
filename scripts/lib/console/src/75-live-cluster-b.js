@@ -452,9 +452,7 @@ function _openPipelinesReleasesModal() {
 function _openPipelinesFailuresModal() {
   openAsyncAuditModal("Live GitLab CI Failure & Flaky Project Forensics", "Analyzing recent GitLab CI pipeline success rates and failed branches…", "/v1/live/gitlab/ci/failures", (fSlot, res) => {
     if (!res || !res.available) { fSlot.appendChild(callout((res && res.reason) || "GitLab CI failure forensics unavailable.", "warn")); return; }
-    const smF = res.summary || {};
-    const projs = res.projects || [];
-    const fails = res.recentFailures || [];
+    const [smF, projs, fails] = [res.summary || {}, res.projects || [], res.recentFailures || []];
     fSlot.appendChild(kpiRow(
       kpiCard("Overall CI Pass Rate", `${smF.overallSuccessRatePct ?? 100}%`, `${smF.pipelinesScanned || 0} recent pipelines`),
       kpiCard("Failed Pipelines", String(smF.failedCount || 0), `${smF.projectsTracked || 0} projects scanned`),
@@ -462,16 +460,14 @@ function _openPipelinesFailuresModal() {
     if (projs.length) {
       fSlot.appendChild(cardSub("Per-Project CI Success Rate", "font-weight:600;margin-bottom:6px"));
       fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [
-        cellMono(p.project, true),
-        cellPill(`${p.successRatePct}%`, p.successRatePct >= 90 ? "ok" : (p.successRatePct >= 75 ? "warn" : "err"), true),
+        cellMono(p.project, true), cellPill(`${p.successRatePct}%`, p.successRatePct >= 90 ? "ok" : (p.successRatePct >= 75 ? "warn" : "err"), true),
         String(p.success), cellPill(p.failed, p.failed > 0 ? "err" : "ok", true), String(p.canceled),
       ])));
     }
     if (fails.length) {
       fSlot.appendChild(cardSub("Recent Failed Pipelines", "font-weight:600;margin:12px 0 6px"));
       fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
-        /^https:\/\//.test(f.webUrl || "") ? extLink(f.webUrl, `#${f.id}`) : `#${f.id}`,
-        cellMono(f.project, true), cellMono(`${f.ref} @ ${f.sha}`), formatDate(f.createdAt),
+        /^https:\/\//.test(f.webUrl || "") ? extLink(f.webUrl, `#${f.id}`) : `#${f.id}`, cellMono(f.project, true), cellMono(`${f.ref} @ ${f.sha}`), formatDate(f.createdAt),
       ])));
     }
   });
@@ -481,25 +477,19 @@ async function _openRegistryHygieneModal() {
   const holder = cardSub("Cross-referencing Container Registry repositories against running Kubernetes pods…");
   let cachedRh = null;
   openModal("Sovereign Container Registry Hygiene Audit", holder, [
-    btnSm("Export CSV", () => {
-      if (!cachedRh) return;
-      downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location]));
-    }),
+    btnSm("Export CSV", () => { if (cachedRh) downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location])); }),
     btn(t("close"), closeModal),
   ]);
   try {
     const rh = await apiGet("/v1/live/gitlab/registry/hygiene");
-    cachedRh = rh;
-    const sm = rh.summary || {};
-    holder.textContent = "";
+    cachedRh = rh; const sm = rh.summary || {}; holder.textContent = "";
     holder.appendChild(kpiRow(
       kpiCard("Active App Repos", String(sm.activeAppRepos || 0), `${sm.activeClusterPodsUsingRegistry || 0} running pods`),
       kpiCard("Unused App Repos", String(sm.unusedAppRepos || 0), "Cleanup review candidates"),
       kpiCard("Build Cache Repos", String(sm.cacheRepos || 0), `${sm.repositoriesTotal || 0} total`),
     ));
     holder.appendChild(buildTable(["Repository", "Status", "Running Pods", "Location"], (rh.repositories || []).map((r) => [
-      cellMono(r.path, true),
-      cellPill(r.status, r.status === "active-in-cluster" ? "ok" : (r.status === "unused-in-cluster" ? "warn" : "muted")),
+      cellMono(r.path, true), cellPill(r.status, r.status === "active-in-cluster" ? "ok" : (r.status === "unused-in-cluster" ? "warn" : "muted")),
       cellMono(String(r.activePodCount)), cellMonoSm(r.location),
     ])));
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to audit registry", "err")); }
@@ -1513,9 +1503,8 @@ function _renderNodesExternalSecretsCard(slot, externalSecrets) {
 }
 
 function _renderNodesEventsExplorerCard(slot, allEvents) {
-  const evNsSet = Array.from(new Set(allEvents.map((e) => e.namespace).filter(Boolean))).sort();
-  const reasonCounts = {};
-  for (const ev of allEvents) { const rsn = ev.reason || "Unknown"; reasonCounts[rsn] = (reasonCounts[rsn] || 0) + Number(ev.count || 1); }
+  const [evNsSet, reasonCounts] = [Array.from(new Set(allEvents.map((e) => e.namespace).filter(Boolean))).sort(), {}];
+  allEvents.forEach((ev) => { const rsn = ev.reason || "Unknown"; reasonCounts[rsn] = (reasonCounts[rsn] || 0) + Number(ev.count || 1); });
   const topReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]).slice(0, 10);
   let activeReason = "";
   const [evTypeSel, evNsSel, evSearch, reasonBar, evSlot] = [
@@ -1528,7 +1517,7 @@ function _renderNodesEventsExplorerCard(slot, allEvents) {
     reasonBar.textContent = "";
     if (topReasons.length) {
       reasonBar.appendChild(filterPill("All Reasons", !activeReason, () => { activeReason = ""; paintEvents(); }));
-      for (const [rsn, cnt] of topReasons) reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); }));
+      topReasons.forEach(([rsn, cnt]) => reasonBar.appendChild(filterPill(`${rsn} (${cnt})`, activeReason === rsn, () => { activeReason = (activeReason === rsn ? "" : rsn); paintEvents(); })));
     }
     const rows = allEvents.filter((e) => (!tf || e.type === tf) && (!nf || e.namespace === nf) && (!activeReason || (e.reason || "Unknown") === activeReason) && (!q || `${e.object || ""} ${e.reason || ""} ${e.message || ""}`.toLowerCase().includes(q)));
     evSlot.textContent = "";
@@ -1620,11 +1609,9 @@ async function renderLiveCluster(container) {
   state.liveTab = state.liveTab || "workloads";
   container.appendChild(pageHeader(t("navLiveCluster"), t("liveClusterDesc"), "overview", [buildAutoRefreshControl(), btnSm(t("refresh"), renderView)]));
   container.appendChild(el("div", { class: "tabs" }, _LIVE_CLUSTER_TABS.map((tb) => el("button", {
-    class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`, type: "button", text: tb.label,
-    onclick: () => { state.liveTab = tb.id; syncUrlHash(); renderView(); },
+    class: `tab-btn${state.liveTab === tb.id ? " active" : ""}`, type: "button", text: tb.label, onclick: () => { state.liveTab = tb.id; syncUrlHash(); renderView(); },
   }))));
-  const slot = divText(t("loading"));
-  container.appendChild(slot);
+  const slot = divText(t("loading")); container.appendChild(slot);
   try {
     const [summary, workloads, argo, backups] = await Promise.all([
       apiGetLive("/live/cluster/summary"), apiGetLive("/live/workloads", { deployments: [], pods: [] }),
@@ -1632,10 +1619,7 @@ async function renderLiveCluster(container) {
     ]);
     slot.textContent = "";
     if (!summary.available) {
-      slot.appendChild(el("div", { class: "callout warn" },
-        el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }),
-        divText(summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations."),
-      ));
+      slot.appendChild(el("div", { class: "callout warn" }, el("div", { class: "callout-title", text: "In-cluster Kubernetes API credentials not mounted" }), divText(summary.reason || "Deploy cloud-control-plane with ServiceAccount token mounted to enable live cluster operations.")));
       return;
     }
     const c = summary.counts || {};

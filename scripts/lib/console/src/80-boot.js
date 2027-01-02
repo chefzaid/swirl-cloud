@@ -116,20 +116,15 @@ function applyRuntimeBrandingToDom(b) {
 }
 
 async function boot() {
-  document.documentElement.dataset.theme = state.theme;
-  document.documentElement.lang = state.lang;
+  document.documentElement.dataset.theme = state.theme; document.documentElement.lang = state.lang;
   if (window.location.pathname.includes("/console/docs")) {
     state.view = "docs";
     const sub = window.location.pathname.split("/console/docs/")[1] || "";
     if (sub && sub.includes("/")) state.docsActiveId = sub.replace(/\/+$/, "");
-  } else {
-    applyUrlHash();
-  }
+  } else { applyUrlHash(); }
   const [sz, rg, im, me, docsMeta, sshMeta, brandMeta, capsMeta] = await Promise.all([
-    apiGetOr("/sizes", { sizes: {} }), apiGetOr("/regions", { regions: {} }),
-    apiGetOr("/images", { images: {} }), apiGetOr("/me"),
-    apiGetOr("/docs", { sections: [], articles: [] }), apiGetOr("/me/ssh-keys", { items: [] }),
-    apiGetOr("/branding", { active: false }), apiGetOr("/driver/capabilities", { kinds: {} }),
+    apiGetOr("/sizes", { sizes: {} }), apiGetOr("/regions", { regions: {} }), apiGetOr("/images", { images: {} }), apiGetOr("/me"),
+    apiGetOr("/docs", { sections: [], articles: [] }), apiGetOr("/me/ssh-keys", { items: [] }), apiGetOr("/branding", { active: false }), apiGetOr("/driver/capabilities", { kinds: {} }),
   ]);
   applyRuntimeBrandingToDom(brandMeta);
   Object.assign(state, {
@@ -137,8 +132,7 @@ async function boot() {
     regions: rg.regions || {}, images: im.images || {}, me,
     docsSections: docsMeta.sections || [], docsArticles: docsMeta.articles || [], sshKeys: sshMeta.items || [],
   });
-  await refreshCoreData();
-  connectProjectStream();
+  await refreshCoreData(); connectProjectStream();
   if (state.view === "docs" && state.docsActiveId) { await openDocArticle(state.docsActiveId); return; }
   renderView();
 }
