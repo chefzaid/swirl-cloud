@@ -104,15 +104,7 @@ class SharedGpuPool:
                 unloaded.append(ep.endpoint_id)
         return unloaded
 
-    def invoke(
-        self,
-        endpoint_id: str,
-        *,
-        now: float,
-        duration_seconds: float = 1.0,
-        reload_latency_ms: int = 2400,
-    ) -> dict:
-        """Serve an inference request: wake/load if fits, evict idle if needed, or enqueue by priority."""
+    def _validate_invoke_args(self, endpoint_id: str, now: float, duration_seconds: float, reload_latency_ms: int):
         ep = self.endpoints.get(endpoint_id)
         if ep is None:
             raise GpuCapacityError(f"Unknown endpoint {endpoint_id!r}")
@@ -122,6 +114,18 @@ class SharedGpuPool:
             raise GpuCapacityError(f"duration_seconds must be a finite non-negative number, got {duration_seconds!r}")
         if isinstance(reload_latency_ms, bool) or not isinstance(reload_latency_ms, int) or reload_latency_ms < 0:
             raise GpuCapacityError(f"reload_latency_ms must be a non-negative integer, got {reload_latency_ms!r}")
+        return ep
+
+    def invoke(
+        self,
+        endpoint_id: str,
+        *,
+        now: float,
+        duration_seconds: float = 1.0,
+        reload_latency_ms: int = 2400,
+    ) -> dict:
+        """Serve an inference request: wake/load if fits, evict idle if needed, or enqueue by priority."""
+        ep = self._validate_invoke_args(endpoint_id, now, duration_seconds, reload_latency_ms)
 
         cold_start_ms = 0
         if ep.state != "loaded":

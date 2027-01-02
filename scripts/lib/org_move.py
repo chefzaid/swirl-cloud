@@ -108,6 +108,19 @@ def verify_bundle_integrity(bundle: dict) -> None:
         raise OrgMoveError("Organization export bundle missing projects mapping")
 
 
+def _remap_resource_spec(raw_spec: dict | None, id_map: dict[str, str]) -> dict:
+    spec = dict(raw_spec or {})
+    if spec.get("networkId") in id_map:
+        spec["networkId"] = id_map[spec["networkId"]]
+    if isinstance(spec.get("volumeIds"), list):
+        spec["volumeIds"] = [id_map.get(v, v) for v in spec["volumeIds"]]
+    if spec.get("targetResourceId") in id_map:
+        spec["targetResourceId"] = id_map[spec["targetResourceId"]]
+    if spec.get("floatingIpId") in id_map:
+        spec["floatingIpId"] = id_map[spec["floatingIpId"]]
+    return spec
+
+
 def _import_into_target(
     target_plane: cp.CloudControlPlane,
     bundle: dict,
@@ -136,15 +149,7 @@ def _import_into_target(
         target_pid = f"{project_prefix}{pid}"
         target_plane.set_quota(org_id, target_pid, pdata["quotas"], actor=actor, role=role)
         for res in pdata["resources"]:
-            spec = dict(res.get("spec") or {})
-            if spec.get("networkId") in id_map:
-                spec["networkId"] = id_map[spec["networkId"]]
-            if isinstance(spec.get("volumeIds"), list):
-                spec["volumeIds"] = [id_map.get(v, v) for v in spec["volumeIds"]]
-            if spec.get("targetResourceId") in id_map:
-                spec["targetResourceId"] = id_map[spec["targetResourceId"]]
-            if spec.get("floatingIpId") in id_map:
-                spec["floatingIpId"] = id_map[spec["floatingIpId"]]
+            spec = _remap_resource_spec(res.get("spec"), id_map)
 
             created, _job = target_plane.create_resource(
                 org_id=org_id,

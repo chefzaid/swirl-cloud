@@ -96,7 +96,7 @@ def evaluate_workload_scaling(
             raise OfficeHoursError(f"Unknown workload environment {env!r}")
         elif in_hours or override_active:
             target = base_replicas
-            action = "wake_override" if (override_active and not in_hours) else "office_hours_active"
+            action = ("office_hours_active", "wake_override")[override_active and not in_hours]
         else:
             target = 0
             action = "scale_to_zero"

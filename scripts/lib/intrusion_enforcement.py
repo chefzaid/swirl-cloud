@@ -16,6 +16,18 @@ import sys
 ADDRESS = re.compile(r"[0-9A-Fa-f:.]+(?:/\d+)?")
 
 
+def _parse_nft_element(element):
+    value = element.get("elem", {}).get("val", element) if isinstance(element, dict) else element
+    if isinstance(value, dict) and "prefix" in value:
+        value = f'{value["prefix"]["addr"]}/{value["prefix"]["len"]}'
+    elif isinstance(value, dict) and "range" in value:
+        return None
+    try:
+        return ipaddress.ip_network(str(value), strict=False)
+    except ValueError:
+        return None
+
+
 def addresses_in_sets(document):
     """Every address and network in the nftables sets of a `nft -j` table listing."""
     found = []
@@ -25,15 +37,9 @@ def addresses_in_sets(document):
         return found
     for item in items:
         for element in (item.get("set") or {}).get("elem", []):
-            value = element.get("elem", {}).get("val", element) if isinstance(element, dict) else element
-            if isinstance(value, dict) and "prefix" in value:
-                value = f'{value["prefix"]["addr"]}/{value["prefix"]["len"]}'
-            elif isinstance(value, dict) and "range" in value:
-                continue
-            try:
-                found.append(ipaddress.ip_network(str(value), strict=False))
-            except ValueError:
-                continue
+            net = _parse_nft_element(element)
+            if net is not None:
+                found.append(net)
     return found
 
 

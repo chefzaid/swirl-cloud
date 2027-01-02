@@ -48,6 +48,14 @@ def _validate_https_url(url: str, label: str) -> str:
     return clean.rstrip("/") + "/"
 
 
+def _resolve_allowed_upstream_hosts(allowed_hosts: set[str] | list[str] | None) -> set[str]:
+    if allowed_hosts is None:
+        return {urlparse(u).hostname.lower() for u in DEFAULT_ALLOWED_UPSTREAMS.values()}
+    if isinstance(allowed_hosts, (str, bytes)) or not isinstance(allowed_hosts, (list, tuple, set, frozenset)):
+        raise PackageProxyError("allowed_hosts must be a list or set of hostnames")
+    return {str(h).lower().strip() for h in allowed_hosts}
+
+
 def compile_pulp_remotes(
     upstreams: dict[str, str] | None = None,
     *,
@@ -63,15 +71,7 @@ def compile_pulp_remotes(
                 )
             chosen[eco] = url
 
-    if allowed_hosts is not None and (
-        isinstance(allowed_hosts, (str, bytes)) or not isinstance(allowed_hosts, (list, tuple, set, frozenset))
-    ):
-        raise PackageProxyError("allowed_hosts must be a list or set of hostnames")
-    allow_set = (
-        {str(h).lower().strip() for h in allowed_hosts}
-        if allowed_hosts is not None
-        else {urlparse(u).hostname.lower() for u in DEFAULT_ALLOWED_UPSTREAMS.values()}
-    )
+    allow_set = _resolve_allowed_upstream_hosts(allowed_hosts)
 
     remotes = []
     for eco in sorted(chosen.keys()):

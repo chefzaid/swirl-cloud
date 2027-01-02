@@ -187,6 +187,48 @@ def _parse_auction_storage(raw: dict[str, Any]) -> tuple[int, bool, str]:
     return total_gib, is_nvme, summary
 
 
+def _normalize_single_auction_row(raw: object, idx: int) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    dc_full = str(raw.get("datacenter") or "FSN1").split("-")[0].upper()
+    if dc_full not in ("FSN1", "NBG1", "HEL1"):
+        return None
+    ram_gib = int(raw.get("ram_size") or 0)
+    price = float(raw.get("price") or 0.0)
+    if ram_gib < 32 or price <= 0:
+        return None
+    total_gib, is_nvme, storage_summary = _parse_auction_storage(raw)
+    sid = str(raw.get("id") or idx)
+    return {
+        "sku": f"hetzner-sb-{sid}",
+        "provider": "hetzner",
+        "family": "Server Auction (Live)",
+        "cpuModel": str(raw.get("cpu") or "Dedicated CPU"),
+        "cores": max(4, int(raw.get("cpu_count") or 1) * 8),
+        "threads": max(8, int(raw.get("cpu_count") or 1) * 16),
+        "arch": "x86_64",
+        "ramGib": ram_gib,
+        "ecc": bool(raw.get("is_ecc", True)),
+        "storageSummary": storage_summary,
+        "storageGib": total_gib,
+        "usableRaid1Gib": max(256, total_gib // 2),
+        "nvme": is_nvme,
+        "nicGbps": 1.0,
+        "privateNicGbps": 1.0,
+        "gpuModel": "",
+        "gpuCount": 0,
+        "gpuVramGib": 0,
+        "kvmCapable": True,
+        "sevSnpCapable": False,
+        "datacenters": [dc_full],
+        "monthlyEur": round(price, 2),
+        "hourlyEur": round(price / 600.0, 3),
+        "setupFeeEur": 0.0,
+        "deliveryMinutes": 5,
+        "auction": True,
+    }
+
+
 def normalize_hetzner_auction_feed(payload: dict[str, Any], *, max_items: int = 25) -> list[dict[str, Any]]:
     """Normalize live Hetzner Server Auction (Serverboerse) JSON into Swirl offering rows."""
     servers = payload.get("server") if isinstance(payload, dict) else []
@@ -194,45 +236,9 @@ def normalize_hetzner_auction_feed(payload: dict[str, Any], *, max_items: int = 
         return []
     out: list[dict[str, Any]] = []
     for raw in servers:
-        if not isinstance(raw, dict):
-            continue
-        dc_full = str(raw.get("datacenter") or "FSN1").split("-")[0].upper()
-        if dc_full not in ("FSN1", "NBG1", "HEL1"):
-            continue
-        ram_gib = int(raw.get("ram_size") or 0)
-        price = float(raw.get("price") or 0.0)
-        if ram_gib < 32 or price <= 0:
-            continue
-        total_gib, is_nvme, storage_summary = _parse_auction_storage(raw)
-        sid = str(raw.get("id") or len(out))
-        out.append({
-            "sku": f"hetzner-sb-{sid}",
-            "provider": "hetzner",
-            "family": "Server Auction (Live)",
-            "cpuModel": str(raw.get("cpu") or "Dedicated CPU"),
-            "cores": max(4, int(raw.get("cpu_count") or 1) * 8),
-            "threads": max(8, int(raw.get("cpu_count") or 1) * 16),
-            "arch": "x86_64",
-            "ramGib": ram_gib,
-            "ecc": bool(raw.get("is_ecc", True)),
-            "storageSummary": storage_summary,
-            "storageGib": total_gib,
-            "usableRaid1Gib": max(256, total_gib // 2),
-            "nvme": is_nvme,
-            "nicGbps": 1.0,
-            "privateNicGbps": 1.0,
-            "gpuModel": "",
-            "gpuCount": 0,
-            "gpuVramGib": 0,
-            "kvmCapable": True,
-            "sevSnpCapable": False,
-            "datacenters": [dc_full],
-            "monthlyEur": round(price, 2),
-            "hourlyEur": round(price / 600.0, 3),
-            "setupFeeEur": 0.0,
-            "deliveryMinutes": 5,
-            "auction": True,
-        })
+        row = _normalize_single_auction_row(raw, len(out))
+        if row is not None:
+            out.append(row)
         if len(out) >= max_items:
             break
     return out

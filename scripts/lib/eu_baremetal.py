@@ -630,7 +630,7 @@ def evaluate_burn_in(
             actor=actor, role=role, now=now,
         )
         enrolled_host_id = host["id"]
-    new_status = "enrolled" if (passed and enrolled_host_id) else ("burn-in" if passed else "quarantined")
+    new_status = ("quarantined", ("burn-in", "enrolled")[bool(enrolled_host_id)])[passed]
     with plane.conn:
         plane.conn.execute(
             "UPDATE baremetal_servers SET status=?, enrolled_host_id=?, burn_in_json=?, updated_at=? WHERE id=?",
@@ -639,7 +639,7 @@ def evaluate_burn_in(
         plane._record_audit(
             actor, role, "baremetal.server.burn_in", "platform", "baremetal", server_id,
             {"status": server["status"]}, {"status": new_status, "passed": passed, "enrolled_host_id": enrolled_host_id},
-            "allowed", f"Burn-in {'passed' if passed else 'quarantined'} for {server['hostname']}", now,
+            "allowed", f"Burn-in {('quarantined', 'passed')[passed]} for {server['hostname']}", now,
         )
     return {"server": get_server(plane, server_id), "burnIn": report}
 

@@ -427,7 +427,7 @@ def applies(item, values):
 
 def check_value(item, value):
     if item.kind == "bool":
-        return "must be true or false" if value.lower() not in TRUE + FALSE else None
+        return (None, "must be true or false")[value.lower() not in TRUE + FALSE]
     if item.kind == "int" and not WHOLE_NUMBER.fullmatch(value):
         return "must be a whole number"
     if item.kind == "choice" and value not in item.choices:

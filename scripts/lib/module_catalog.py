@@ -967,8 +967,10 @@ def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
         for p in (repo_root / "k8s" / "templates").glob("*.yaml")
         if p.name not in INFRASTRUCTURE_MODE_TEMPLATES
     }
-    for tpl in sorted(on_disk - cataloged_templates):
-        errors.append(f"uncataloged opt-in Helm template: k8s/templates/{tpl}")
+    errors.extend(
+        f"uncataloged opt-in Helm template: k8s/templates/{tpl}"
+        for tpl in sorted(on_disk - cataloged_templates)
+    )
 
     return {
         "ok": not errors,

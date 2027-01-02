@@ -29,6 +29,15 @@ def _validate_https_webhook(url: str, label: str) -> str:
     return cv.validate_https_url_no_ssrf(clean, label=label, error_cls=OnCallRoutingError)
 
 
+def _validate_escalation_delay(escalation_delay_minutes: int) -> int:
+    if isinstance(escalation_delay_minutes, bool):
+        raise OnCallRoutingError("escalation_delay_minutes must be an integer, not boolean")
+    delay = int(escalation_delay_minutes)
+    if delay < 5 or delay > 60:
+        raise OnCallRoutingError(f"escalation_delay_minutes must be in 5..60, got {delay}")
+    return delay
+
+
 def _validate_oncall_inputs(
     *,
     primary_name: str,
@@ -55,11 +64,7 @@ def _validate_oncall_inputs(
     if not EMAIL_RE.fullmatch(clean_email):
         raise OnCallRoutingError(f"Invalid warning_email {warning_email!r}")
 
-    if isinstance(escalation_delay_minutes, bool):
-        raise OnCallRoutingError("escalation_delay_minutes must be an integer, not boolean")
-    delay = int(escalation_delay_minutes)
-    if delay < 5 or delay > 60:
-        raise OnCallRoutingError(f"escalation_delay_minutes must be in 5..60, got {delay}")
+    delay = _validate_escalation_delay(escalation_delay_minutes)
     clean_tz = str(timezone_name or "").strip()
     try:
         ZoneInfo(clean_tz)

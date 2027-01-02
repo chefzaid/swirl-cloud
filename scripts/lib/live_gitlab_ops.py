@@ -176,7 +176,7 @@ class LiveGitLabClient:
         try:
             with urlopen(req, timeout=self._timeout) as resp:
                 raw = resp.read(16 * 1024 * 1024).decode("utf-8", errors="replace")
-                return json.loads(raw) if raw else {}
+                return json.loads(raw or "{}")
         except HTTPError as exc:
             raise LiveGitLabError(f"GitLab API {exc.code}: {self._parse_http_error(exc)}", status_code=exc.code) from exc
         except URLError as exc:

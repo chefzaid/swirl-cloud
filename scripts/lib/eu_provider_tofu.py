@@ -44,6 +44,18 @@ class EuProviderError(ValueError):
     """Raised when provider module inputs violate EU sovereignty or security rules."""
 
 
+def _validate_private_cidr(prov: str, private_cidr: str) -> ipaddress.IPv4Network:
+    try:
+        net = ipaddress.ip_network(private_cidr, strict=True)
+    except ValueError as exc:
+        raise EuProviderError(f"Invalid private_cidr {private_cidr!r}: {exc}") from None
+    if not net.is_private or net.version != 4 or net.is_loopback or net.is_link_local or net.is_unspecified:
+        raise EuProviderError(f"private_cidr must be a private RFC1918 IPv4 CIDR, got {private_cidr!r}")
+    if prov == "ovhcloud" and net.prefixlen > 24:
+        raise EuProviderError(f"OVHcloud private_cidr must be /24 or larger to fit the DHCP pool (.10-.250), got {private_cidr!r}")
+    return net
+
+
 def _validate_common_provider_inputs(
     prov: str,
     spec: dict,
@@ -60,14 +72,7 @@ def _validate_common_provider_inputs(
     raw_ssh_key = str(ssh_public_key or "").strip()
     if "\n" in raw_ssh_key or "\r" in raw_ssh_key or not SSH_KEY_RE.fullmatch(raw_ssh_key):
         raise EuProviderError("A valid single-line OpenSSH public key is required (password SSH is disabled)")
-    try:
-        net = ipaddress.ip_network(private_cidr, strict=True)
-    except ValueError as exc:
-        raise EuProviderError(f"Invalid private_cidr {private_cidr!r}: {exc}") from None
-    if not net.is_private or net.version != 4 or net.is_loopback or net.is_link_local or net.is_unspecified:
-        raise EuProviderError(f"private_cidr must be a private RFC1918 IPv4 CIDR, got {private_cidr!r}")
-    if prov == "ovhcloud" and net.prefixlen > 24:
-        raise EuProviderError(f"OVHcloud private_cidr must be /24 or larger to fit the DHCP pool (.10-.250), got {private_cidr!r}")
+    net = _validate_private_cidr(prov, private_cidr)
     if isinstance(node_count, bool) or not isinstance(node_count, int) or node_count < 1 or node_count > 9:
         raise EuProviderError(f"node_count must be an integer 1..9, got {node_count!r}")
     module_path = PROVIDERS_DIR / spec["module_dir"]
