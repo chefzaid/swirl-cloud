@@ -78,8 +78,7 @@ function _renderPodDetailMetricsSection(bodySlot, pod) {
     winBtn.dataset.win = w; winBar.appendChild(winBtn);
   }
   bodySlot.appendChild(toolbarRow("margin:8px 0 6px", subHeading("Live Resource Telemetry (Prometheus)", "margin:0"), winBar));
-  bodySlot.appendChild(metricsGrid);
-  loadPodMetrics("1h");
+  bodySlot.appendChild(metricsGrid); loadPodMetrics("1h");
 }
 
 function _buildPodContainerRow(c) {
@@ -109,10 +108,7 @@ function openLivePodDetailModal(pod) {
     _renderPodDetailMetricsSection(bodySlot, pod);
     bodySlot.appendChild(subHeading("Containers & Hardening Posture", "margin:8px 0 6px"));
     bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map(_buildPodContainerRow)));
-    if ((d.volumes || []).length) {
-      bodySlot.appendChild(subHeading("Volumes (Metadata Only)", "margin:12px 0 6px"));
-      bodySlot.appendChild(buildTable(["Name", "Type", "Reference"], d.volumes.map((v) => [cellMono(v.name), v.kind, cellMono(v.ref || "—")])));
-    }
+    if ((d.volumes || []).length) { bodySlot.appendChild(subHeading("Volumes (Metadata Only)", "margin:12px 0 6px")); bodySlot.appendChild(buildTable(["Name", "Type", "Reference"], d.volumes.map((v) => [cellMono(v.name), v.kind, cellMono(v.ref || "—")]))); }
     bodySlot.appendChild(subHeading(`Pod Events (${(d.events || []).length})`, "margin:12px 0 6px"));
     bodySlot.appendChild((d.events || []).length ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"), ev.reason, String(ev.count), ev.message])) : cardSub("No recent Kubernetes events for this pod."));
   }).catch((e) => { bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); });
@@ -303,23 +299,17 @@ function _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam
 }
 
 async function renderLiveIam(container) {
-  const isLiveKc = Boolean(state.me && state.me.live_keycloak);
-  const [searchIn, slot] = [searchInput("Search username, email, or name…", "max-width:260px"), divText(t("loading"))];
+  const [isLiveKc, searchIn, slot] = [Boolean(state.me && state.me.live_keycloak), searchInput("Search username, email, or name…", "max-width:260px"), divText(t("loading"))];
   let cachedGroups = [];
   async function loadIam() {
     slot.textContent = t("loading");
     try {
       const q = searchIn.value.trim();
-      const [uRes, gRes, oidcRes] = await Promise.all([
-        apiGet(`/v1/live/iam/users${q ? `?search=${encodeURIComponent(q)}` : ""}`),
-        apiGet("/v1/live/iam/groups"), apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
-      ]);
+      const [uRes, gRes, oidcRes] = await Promise.all([apiGet(`/v1/live/iam/users${q ? `?search=${encodeURIComponent(q)}` : ""}`), apiGet("/v1/live/iam/groups"), apiGetLive("/v1/live/iam/oidc-status", { keys: [] })]);
       cachedGroups = gRes.groups || []; _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
-  container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
-    isLiveKc ? btnSm("+ Invite User", () => _openIamInviteModal(cachedGroups, loadIam), "btn btn-sm btn-primary") : null, btnSm(t("refresh"), loadIam),
-  ].filter(Boolean)));
+  container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [isLiveKc ? btnSm("+ Invite User", () => _openIamInviteModal(cachedGroups, loadIam), "btn btn-sm btn-primary") : null, btnSm(t("refresh"), loadIam)].filter(Boolean)));
   if (!isLiveKc) { container.appendChild(cardBox(callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management."))); return; }
   container.appendChild(slot); loadIam();
 }
@@ -335,12 +325,7 @@ const _LIVE_POD_EXEC_PRESETS = [
 
 function openLivePodExecModal(pod) {
   const [isProd, containers] = [pod.namespace === "apps" || pod.namespace === "corp", pod.containers && pod.containers.length ? pod.containers : [""]];
-  const [cSel, cmdIn, jitIn, outPre] = [
-    selStyled("max-width:180px", ...containers.map((c) => optEl(c, c || "default"))),
-    textInput("Diagnostic shell command (<=15s)", "id && uname -a"),
-    textInput("Required for prod (apps/corp): JIT Grant ID from Dev Studio"),
-    codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto"),
-  ];
+  const [cSel, cmdIn, jitIn, outPre] = [selStyled("max-width:180px", ...containers.map((c) => optEl(c, c || "default"))), textInput("Diagnostic shell command (<=15s)", "id && uname -a"), textInput("Required for prod (apps/corp): JIT Grant ID from Dev Studio"), codeBox("Enter a diagnostic command and click Run Audited Command.", "max-height:360px;overflow:auto")];
   const metaSlot = cardSub(isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events.", "margin-bottom:8px");
   const runBtn = btnSm("Run Audited Command", async () => {
     outPre.textContent = "Executing inside container via K8s v5 WebSocket…";
@@ -416,14 +401,8 @@ function openLiveRolloutWatchModal(namespace, deployment) {
 
 function _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, df) {
   if (!df) return;
-  if (!df.found) {
-    holder.appendChild(callout(`Deployment "${deployment}" not found in ${df.compareNamespace} (${df.error || "missing"}).`, "warn", "margin-bottom:12px"));
-    return;
-  }
-  if (df.inParity) {
-    holder.appendChild(callout(`100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!`, "ok", "margin-bottom:12px"));
-    return;
-  }
+  if (!df.found) { holder.appendChild(callout(`Deployment "${deployment}" not found in ${df.compareNamespace} (${df.error || "missing"}).`, "warn", "margin-bottom:12px")); return; }
+  if (df.inParity) { holder.appendChild(callout(`100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!`, "ok", "margin-bottom:12px")); return; }
   holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px" },
     cellStrong(`Env Key Drift vs ${df.compareNamespace}: `),
     spanText(`Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}`),
@@ -451,19 +430,14 @@ function _appendEnvKeysContainerSection(holder, c) {
 }
 
 function openLiveDeploymentEnvKeysModal(namespace, deployment) {
-  const cmpSel = selStyled("max-width:200px", optEl("", "No cross-env comparison"), ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => optEl(n, `Compare vs ${n}`)));
-  const holder = cardSub(`Inspecting zero-secret env keys for ${namespace}/${deployment}…`);
+  const [cmpSel, holder] = [selStyled("max-width:200px", optEl("", "No cross-env comparison"), ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => optEl(n, `Compare vs ${n}`))), cardSub(`Inspecting zero-secret env keys for ${namespace}/${deployment}…`)];
   async function loadKeys() {
     holder.textContent = "Inspecting environment key metadata (zero secret or literal values exposed)…";
     try {
       const qs = cmpSel.value ? `?compareNamespace=${encodeURIComponent(cmpSel.value)}` : "";
       const res = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/env-keys${qs}`);
       const sm = res.summary || {}; holder.textContent = "";
-      holder.appendChild(kpiRow(
-        kpiCard("Total Env Keys", String(sm.totalKeys || 0), `${sm.containers || 0} container(s) · values redacted`),
-        kpiCard("Secret Refs", String(sm.secretKeyRefs || 0), `envFrom blocks: ${sm.envFromCount || 0}`),
-        kpiCard("ConfigMap Refs", String(sm.configMapKeyRefs || 0), `Literal keys: ${sm.literalKeys || 0}`),
-      ));
+      holder.appendChild(kpiRow(kpiCard("Total Env Keys", String(sm.totalKeys || 0), `${sm.containers || 0} container(s) · values redacted`), kpiCard("Secret Refs", String(sm.secretKeyRefs || 0), `envFrom blocks: ${sm.envFromCount || 0}`), kpiCard("ConfigMap Refs", String(sm.configMapKeyRefs || 0), `Literal keys: ${sm.literalKeys || 0}`)));
       _renderEnvKeysCrossEnvDiff(holder, namespace, deployment, res.diff);
       (res.containers || []).forEach((c) => _appendEnvKeysContainerSection(holder, c));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
@@ -474,11 +448,9 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
 
 function _renderLonghornRecurringJobsBody(slot, res) {
   const [sm, jobs, uncov] = [res.summary || {}, res.jobs || [], res.uncoveredVolumes || []];
-  if (!res.available) {
-    slot.appendChild(callout(res.error || "Longhorn RecurringJobs not readable.", "warn"));
-    return;
-  }
-  slot.appendChild(kpiRow(kpiCard("Recurring Jobs", String(sm.totalJobs || 0), `${sm.backupJobs || 0} backup · ${sm.snapshotJobs || 0} snap · ${sm.trimJobs || 0} trim`),
+  if (!res.available) { slot.appendChild(callout(res.error || "Longhorn RecurringJobs not readable.", "warn")); return; }
+  slot.appendChild(kpiRow(
+    kpiCard("Recurring Jobs", String(sm.totalJobs || 0), `${sm.backupJobs || 0} backup · ${sm.snapshotJobs || 0} snap · ${sm.trimJobs || 0} trim`),
     kpiCard("Backup Policy Coverage", `${sm.coveragePct ?? 0}%`, `${sm.backupCoveredVolumes || 0} / ${sm.totalVolumes || 0} volumes covered`),
     kpiCard("Uncovered Volumes", String(sm.uncoveredVolumes || 0), sm.uncoveredVolumes ? "No matching backup job" : "All volumes protected"),
   ));
@@ -488,9 +460,7 @@ function _renderLonghornRecurringJobsBody(slot, res) {
   ])) : callout("No Longhorn RecurringJob policies configured.", "warn"));
   if (uncov.length) {
     slot.appendChild(cardSub(`Volumes Without Matching Backup RecurringJob (${uncov.length})`, "font-weight:600;margin:12px 0 6px"));
-    slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [
-      cellMonoMd(u.pvc, true), u.state, String(u.sizeGiB), cellMonoSm((u.groups || []).join(", ") || "none"),
-    ])));
+    slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [cellMonoMd(u.pvc, true), u.state, String(u.sizeGiB), cellMonoSm((u.groups || []).join(", ") || "none")])));
   }
 }
 
@@ -506,21 +476,16 @@ function openLonghornRecurringJobsModal() {
 
 function openPodVolumeMountsModal() {
   openLiveAuditModal("Kubernetes Pod Volume & Mount Topology Auditor", "Auditing live Pod volume mounts across readable namespaces…", "/v1/live/storage/mounts", "storage-mounts", (slot, res) => {
-    const sm = res.summary || {};
-    const risks = res.riskFindings || [];
-    const mounts = res.mounts || [];
-    slot.appendChild(kpiRow(kpiCard("Total Live Mounts", String(sm.totalMounts || 0), `PVC ${sm.pvcMounts || 0} · CM ${sm.configMapMounts || 0} · Secret ${sm.secretMounts || 0}`),
+    const [sm, risks, mounts] = [res.summary || {}, res.riskFindings || [], res.mounts || []];
+    slot.appendChild(kpiRow(
+      kpiCard("Total Live Mounts", String(sm.totalMounts || 0), `PVC ${sm.pvcMounts || 0} · CM ${sm.configMapMounts || 0} · Secret ${sm.secretMounts || 0}`),
       kpiCard("Writable HostPath", String(sm.writableHostPathCount || 0), `${sm.hostPathMounts || 0} total hostPath mount(s)`),
       kpiCard("Unbounded EmptyDir", String(sm.unboundedEmptyDirCount || 0), `${sm.emptyDirMounts || 0} total emptyDir mount(s)`),
     ));
     const displayRows = risks.length ? risks : mounts.slice(0, 40);
     slot.appendChild(cardSub(risks.length ? `Risk Findings (${risks.length} writable hostPath / unbounded emptyDir)` : `Top Live Volume Mounts (${mounts.length} total)`, "font-weight:600;margin-bottom:6px"));
     slot.appendChild(buildTable(["Namespace / Pod", "Type", "Source", "Mount Path", "RO", "Risk"], displayRows.slice(0, 40).map((m) => [
-      cellMonoSm(`${m.namespace}/${m.pod}`, true),
-      cellPill(m.type, "muted"),
-      cellMonoSm(m.source),
-      cellMonoSm(m.mountPath),
-      m.readOnly ? "RO" : "RW",
+      cellMonoSm(`${m.namespace}/${m.pod}`, true), cellPill(m.type, "muted"), cellMonoSm(m.source), cellMonoSm(m.mountPath), m.readOnly ? "RO" : "RW",
       cellPill(m.risk, m.risk === "ok" ? "ok" : (m.risk === "writable-hostpath" ? "err" : "warn")),
     ])));
   });
@@ -683,22 +648,15 @@ function openStorageClassesModal() {
 
 function openGitLabBranchesModal() {
   openLiveAuditModal("GitLab Branch Hygiene & Protection Audit", "Auditing default-branch protection and stale branches (>30d) across GitLab projects…", "/v1/live/gitlab/branches", "gitlab-branches", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.projects || [];
-    if (!res.available) {
-      slot.appendChild(callout(res.reason || "GitLab API not configured.", "warn"));
-      return;
-    }
-    slot.appendChild(kpiRow(kpiCard("Projects / Branches", `${sm.projectsScanned || 0} / ${sm.totalBranches || 0}`, `${sm.unprotectedDefaults || 0} unprotected default`),
+    const [sm, rows] = [res.summary || {}, res.projects || []];
+    if (!res.available) { slot.appendChild(callout(res.reason || "GitLab API not configured.", "warn")); return; }
+    slot.appendChild(kpiRow(
+      kpiCard("Projects / Branches", `${sm.projectsScanned || 0} / ${sm.totalBranches || 0}`, `${sm.unprotectedDefaults || 0} unprotected default`),
       kpiCard("Stale (>30d) / Merged", `${sm.staleBranches || 0} / ${sm.mergedUnpruned || 0}`, "Cleanup candidates"),
     ));
     slot.appendChild(buildTable(["Project", "Default", "Protected", "Branches", "Stale >30d", "Merged Unpruned"], rows.map((p) => [
-      cellMonoMd(p.project, true),
-      cellMono(p.defaultBranch),
-      cellPill(p.defaultProtected ? "Protected" : "Unprotected", p.defaultProtected ? "ok" : "err"),
-      String(p.branchesTotal),
-      cellPill(p.staleBranches, p.staleBranches > 0 ? "warn" : "ok", true),
-      String(p.mergedUnpruned),
+      cellMonoMd(p.project, true), cellMono(p.defaultBranch), cellPill(p.defaultProtected ? "Protected" : "Unprotected", p.defaultProtected ? "ok" : "err"),
+      String(p.branchesTotal), cellPill(p.staleBranches, p.staleBranches > 0 ? "warn" : "ok", true), String(p.mergedUnpruned),
     ])));
   });
 }
@@ -855,14 +813,11 @@ async function openInventoryExportModal() {
   const slot = cardSub("Generating SHA-256 ISO 27001 Infrastructure Asset Register (CMDB)…");
   let cachedMd = "";
   openModal("Live ISO 27001 Infrastructure Asset Register (CMDB)", slot, [
-    btnSm("Copy Asset Register Markdown", () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); }, "btn btn-sm btn-primary"),
-    btn(t("close"), closeModal),
+    btnSm("Copy Asset Register Markdown", () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); }, "btn btn-sm btn-primary"), btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/inventory/export");
-    cachedMd = res.markdown || "";
-    const sm = res.summary || {};
-    slot.textContent = "";
+    cachedMd = res.markdown || ""; const sm = res.summary || {}; slot.textContent = "";
     slot.appendChild(kpiRow(kpiCard("Cluster Assets", `${sm.nodes || 0} node · ${sm.namespaces || 0} ns`, `${sm.podsRunning || 0} running pods · ${sm.allocatedStorageGiB ?? 0} GiB`),
       kpiCard("GitOps & Repos", `${sm.argocdApps || 0} Argo CD · ${sm.gitlabProjects || 0} GitLab`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`),
     ));
@@ -1226,22 +1181,16 @@ async function openPlatformCertModal() {
   const slot = cardSub("Issuing SHA-256 Sovereign Cloud Platform Readiness Certificate…");
   let cachedMd = "";
   openModal("Swirl Sovereign Cloud — Platform Readiness Certificate", slot, [
-    btnSm("Copy Certificate Markdown", () => { if (cachedMd) copyText(cachedMd, "Platform Readiness Certificate"); }, "btn btn-sm btn-primary"),
-    btn(t("close"), closeModal),
+    btnSm("Copy Certificate Markdown", () => { if (cachedMd) copyText(cachedMd, "Platform Readiness Certificate"); }, "btn btn-sm btn-primary"), btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/platform/certificate");
-    cachedMd = res.markdown || "";
-    const sf = res.surface || {};
-    slot.textContent = "";
+    cachedMd = res.markdown || ""; const sf = res.surface || {}; slot.textContent = "";
     slot.appendChild(kpiRow(kpiCard("Control Plane Surface", `${sf.openapiPaths || 404} OpenAPI`, `${sf.liveMcpTools || 214} read-only live MCP tools`),
       kpiCard("SHA-256 Digest", String(res.integritySha256 || "").slice(0, 14) + "…", formatDate(res.checkedAt)),
     ));
     slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  } catch (e) { slot.textContent = ""; slot.appendChild(renderActionableError(e)); }
 }
 
 function openNodesDetailModal() {
