@@ -302,13 +302,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 32 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 33 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(32, len(bm_tools))
+        self.assertEqual(33, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -340,6 +340,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_budget_forecast", {"months": 24, "growth_per_quarter": 1, "vat_pct": 20.0}),
             ("swirl_baremetal_firmware_audit", {}),
             ("swirl_baremetal_rfp_pack", {"org_name": "Acme EU", "node_count": 3, "min_cores": 8, "min_ram_gib": 64}),
+            ("swirl_baremetal_rack_plan", {"rack_u": 42, "voltage_v": 230, "pdu_amps": 16}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -714,7 +715,18 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("# Sovereign EU Dedicated Server RFP — Acme EU", rfp_res["markdown"])
         self.assertEqual(64, len(rfp_res["rfpSha256"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, firmware-audit, rfp-pack, bmc, power, summary, burn-in-script)
+        # EU Bare-Metal Rack Elevation, Dual-PSU Power & Colocation PDU Planner
+        self.assertIn("/v1/baremetal/rack-plan", oa["paths"])
+        st_rp, rp_res = self._req("GET", "/v1/baremetal/rack-plan?rack_u=42&voltage_v=230&pdu_amps=16")
+        self.assertEqual(200, st_rp)
+        self.assertEqual("active-fleet", rp_res["mode"])
+        self.assertEqual(42, rp_res["rackUnitsTotal"])
+        self.assertGreaterEqual(rp_res["rackUnitsUsed"], 4)
+        self.assertTrue(rp_res["pduRedundancySafe"])
+        self.assertIn("EU SOVEREIGN RACK (42U", rp_res["rackDiagramAscii"])
+        self.assertEqual(64, len(rp_res["planSha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, firmware-audit, rfp-pack, rack-plan, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -739,6 +751,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "budget-forecast", "--months", "12", "--growth-per-quarter", "1"],
             ["baremetal", "firmware-audit"],
             ["baremetal", "rfp-pack", "--org-name", "Acme EU", "--nodes", "3", "--min-cores", "8", "--min-ram-gib", "64"],
+            ["baremetal", "rack-plan", "--rack-u", "42", "--voltage-v", "230", "--pdu-amps", "16"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],

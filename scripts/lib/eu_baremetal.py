@@ -2861,7 +2861,7 @@ def build_rack_power_plan(
     breaker = max(10.0, min(63.0, float(pdu_breaker_amps or 16.0)))
     cat = bm_cat.load_catalog(catalog_path)
     sku_map = {o["sku"]: o for o in cat.get("offerings") or []}
-    active = [s for s in list_servers(plane)["items"] if s.get("status") not in ("decommissioned", "quarantined")]
+    active = [s for s in list_servers(plane, include_decommissioned=False) if s.get("status") != "quarantined"]
     ref_mode = not active
     targets = active or [
         {"hostname": "eu-cp-01", "provider": "ovhcloud", "datacenter": "GRA", "sku": "ovh-advance-1-gen2", "cores": 8, "ram_gib": 64},
