@@ -545,13 +545,27 @@ function _bmOpenIpxeProfileModal() {
   load();
 }
 
+function _bmOpenBackupPlacementModal() {
+  const [retIn, multIn, outSlot] = [el("input", { class: "input", type: "number", value: "35", min: "7", max: "3650", style: "max-width:95px" }), el("input", { class: "input", type: "number", step: "0.1", value: "1.5", min: "0.5", max: "5", style: "max-width:90px" }), divText("Computing anti-correlated 3-2-1-1-0 EU off-site backup targets…")];
+  const load = async () => {
+    const q = new URLSearchParams({ retention_days: retIn.value || "35", storage_multiplier: multIn.value || "1.5" });
+    const r = await apiRequest("GET", `/baremetal/backup-placement?${q.toString()}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Backup Rule", r.crossProviderAndCountryCompliant ? "3-2-1-1-0 PASS" : "REVIEW", `${r.retentionDays}d WORM retention`), kpiCard("Off-Site Footprint", `${r.totalEstimatedBackupTb || 0} TB`, `${r.activeServers || 0} dedicated server(s)`), kpiCard("Est. Off-Site Cost", `${r.totalEstimatedMonthlyEur || 0} €/mo`, `SHA: ${String(r.planSha256 || "").slice(0, 10)}`)));
+    const rows = (r.placements || []).map((p) => [cellStrong(p.hostname), `${p.sourceProvider} (${p.sourceCountry})`, `${p.targetDisplayName}`, cellPill(p.crossProvider && p.crossCountry ? "Cross-Hoster + EU" : "Partial", p.crossProvider && p.crossCountry ? "ok" : "warn"), `${p.estimatedBackupTb} TB · ${p.estimatedMonthlyEur} €/mo`, cellMono(p.longhornBackupTarget)]);
+    outSlot.appendChild(rows.length ? buildTable(["Server", "Source", "Off-Site EU Target", "Anti-Corr", "Est. Cost", "Longhorn S3 Target"], rows) : cardSub("No active EU dedicated servers enrolled yet."));
+  };
+  openModal("3-2-1-1-0 EU Bare-Metal Off-Site WORM Backup Placement Advisor", divBox(_bmRow([retIn, multIn, btnSm("Compute 3-2-1 Plan", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
-    btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal),
+    btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
   container.appendChild(slot);

@@ -292,6 +292,11 @@ _TOOL_SPECS = [
         "description": "Read-only HTTPS-only secret-free #!ipxe netboot menu & per-host PXE profile generator for EU dedicated & BYO racks.",
         "inputSchema": {"type": "object", "properties": {"os_profile": {"type": "string"}, "kernel_mirror": {"type": "string"}, "seed_base_url": {"type": "string"}}},
     },
+    {
+        "name": "swirl_baremetal_backup_placement",
+        "description": "Read-only anti-correlated 3-2-1-1-0 EU off-site WORM S3/Restic backup target placement advisor for dedicated servers.",
+        "inputSchema": {"type": "object", "properties": {"retention_days": {"type": "integer"}, "storage_multiplier": {"type": "number"}, "allow_non_worm": {"type": "boolean"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1592,6 +1597,12 @@ class McpServer:
             os_profile=str(a.get("os_profile") or "ubuntu-24.04-lts"),
             kernel_mirror=str(a.get("kernel_mirror") or "https://boot.example.eu/ipxe"),
             seed_base_url=str(a.get("seed_base_url") or "https://cloud.example.eu/v1/baremetal/seed"),
+        ),
+        "swirl_baremetal_backup_placement": lambda self, a: eu_baremetal.plan_offsite_backup_targets(
+            self.plane,
+            retention_days=int(a.get("retention_days") or 35),
+            storage_multiplier=float(a.get("storage_multiplier") or 1.5),
+            require_worm=not bool(a.get("allow_non_worm")),
         ),
     }
 

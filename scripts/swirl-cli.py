@@ -790,6 +790,10 @@ def _add_baremetal_parsers(sub):
     ipxe.add_argument("--os-profile", default="ubuntu-24.04-lts")
     ipxe.add_argument("--kernel-mirror", default="https://boot.example.eu/ipxe")
     ipxe.add_argument("--seed-base-url", default="https://cloud.example.eu/v1/baremetal/seed")
+    bp_adv = bm_sub.add_parser("backup-placement", help="Recommend anti-correlated 3-2-1-1-0 EU off-site WORM S3/Restic backup targets")
+    bp_adv.add_argument("--retention-days", type=int, default=35)
+    bp_adv.add_argument("--storage-multiplier", type=float, default=1.5)
+    bp_adv.add_argument("--allow-non-worm", action="store_true")
 
 
 def build_parser():
@@ -1529,6 +1533,11 @@ def _run_remote_baremetal(args, base):
             "kernel_mirror": getattr(args, "kernel_mirror", "https://boot.example.eu/ipxe"),
             "seed_base_url": getattr(args, "seed_base_url", "https://cloud.example.eu/v1/baremetal/seed"),
         }),
+        "backup-placement": ("GET", "/v1/baremetal/backup-placement", None, {
+            "retention_days": getattr(args, "retention_days", 35),
+            "storage_multiplier": getattr(args, "storage_multiplier", 1.5),
+            "allow_non_worm": "true" if getattr(args, "allow_non_worm", False) else None,
+        }),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1807,6 +1816,11 @@ def _run_local_baremetal_read(plane, args):
             plane, os_profile=getattr(args, "os_profile", "ubuntu-24.04-lts"),
             kernel_mirror=getattr(args, "kernel_mirror", "https://boot.example.eu/ipxe"),
             seed_base_url=getattr(args, "seed_base_url", "https://cloud.example.eu/v1/baremetal/seed"),
+        ),
+        "backup-placement": lambda: eu_baremetal.plan_offsite_backup_targets(
+            plane, retention_days=getattr(args, "retention_days", 35),
+            storage_multiplier=getattr(args, "storage_multiplier", 1.5),
+            require_worm=not bool(getattr(args, "allow_non_worm", False)),
         ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,
