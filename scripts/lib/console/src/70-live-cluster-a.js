@@ -122,13 +122,8 @@ function _buildAppTrafficBadge(a, appTrf) {
 }
 
 function _buildApp360CardActions(a) {
-  const primaryUrl = (a.urls && a.urls[0]) || "";
-  const firstPod = (a.pods && a.pods[0]) || null;
-  const firstDep = (a.deployments && a.deployments[0]) || null;
-  const cardActions = actionRow("margin-top:10px;flex-wrap:wrap");
-  if (primaryUrl && /^https:\/\//.test(primaryUrl)) {
-    cardActions.appendChild(extLink(primaryUrl, "Open App ↗", "btn btn-sm btn-primary"));
-  }
+  const [primaryUrl, firstPod, firstDep, cardActions] = [(a.urls && a.urls[0]) || "", (a.pods && a.pods[0]) || null, (a.deployments && a.deployments[0]) || null, actionRow("margin-top:10px;flex-wrap:wrap")];
+  if (primaryUrl && /^https:\/\//.test(primaryUrl)) cardActions.appendChild(extLink(primaryUrl, "Open App ↗", "btn btn-sm btn-primary"));
   if (firstPod) cardActions.appendChild(btnSm("Live Logs", () => openLivePodLogsModal(firstPod)));
   if (firstDep) {
     cardActions.appendChild(btnSm("Rollout", () => openLiveRolloutWatchModal(firstDep.namespace, firstDep.name)));
@@ -139,11 +134,8 @@ function _buildApp360CardActions(a) {
   cardActions.appendChild(btnSm("Timeline", () => openLiveAppTimelineModal(a.name)));
   cardActions.appendChild(btnSm("Argo CD Tree", () => openLiveArgocdDetailsModal(a.name)));
   cardActions.appendChild(btnSm("Sync GitOps", async () => {
-    try {
-      await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
-      toast(`Triggered live Argo CD sync on ${a.name}`, "ok");
-      renderView();
-    } catch (e) { toast(e.message, "err"); }
+    try { await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true }); toast(`Triggered live Argo CD sync on ${a.name}`, "ok"); renderView(); }
+    catch (e) { toast(e.message, "err"); }
   }));
   return cardActions;
 }
@@ -356,25 +348,22 @@ function _renderWorkloadsHealthCards(slot, rstRes, thrRes, schRes, ageRes, stRes
     slot.appendChild(kpiRow(kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods (${ss.bestEffortPods || 0} BestEffort)`),
       kpiCard("Pending / Unscheduled", String(ss.pendingPods || 0), (schRes.pendingPods || []).map((p) => `${p.namespace}/${p.pod}`).slice(0, 2).join(", ") || "All pods scheduled"),
       kpiCard("Pod Runtime Age", `Avg ${ag.avgAgeDays ?? 0}d · Max ${ag.maxAgeDays ?? 0}d`, `${ag.under24h || 0} <24h · ${ag.staleOver30d || 0} stale >30d`),
-      kpiCard("Stuck / Evicted Pods", String(stSm.stuckTotal || 0), stSm.stuckTotal ? `${stSm.critical || 0} critical · ${stSm.staleCompleted || 0} stale completed` : "Zero stuck or evicted pods"),
-    ));
+      kpiCard("Stuck / Evicted Pods", String(stSm.stuckTotal || 0), stSm.stuckTotal ? `${stSm.critical || 0} critical · ${stSm.staleCompleted || 0} stale completed` : "Zero stuck or evicted pods")));
   }
-  _renderWorkloadsStuckPodsCard(slot, stRes);
-  _renderWorkloadsThrottlingCard(slot, thrRes);
-  if (rstRes && rstRes.available && (rstRes.items || []).length) {
-    const [rs, rItems] = [rstRes.summary || {}, rstRes.items || []];
-    slot.appendChild(cardMb(
-      cardHeader(`Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)`, `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.`, btnSm("Export CSV", () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])))),
-      buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
-        const [pRef, pillCls, cause] = [{ namespace: x.namespace, name: x.pod, containers: [x.container] }, (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn", x.waitingReason || x.lastTerminatedReason || "Restarted"];
-        return [
-          cellPillMono(x.namespace), divBox(cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
-          cellPill(String(x.restarts), pillCls, true), cellPill(x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause, pillCls, true),
-          formatDate(x.lastFinishedAt), pageActions(btnSm("Logs", () => openLivePodLogsModal(pRef)), btnSm("Charts", () => openLivePodDetailModal(pRef))),
-        ];
-      })),
-    ));
-  }
+  _renderWorkloadsStuckPodsCard(slot, stRes); _renderWorkloadsThrottlingCard(slot, thrRes);
+  if (!(rstRes && rstRes.available && (rstRes.items || []).length)) return;
+  const [rs, rItems] = [rstRes.summary || {}, rstRes.items || []];
+  slot.appendChild(cardMb(
+    cardHeader(`Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)`, `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.`, btnSm("Export CSV", () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])))),
+    buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
+      const [pRef, pillCls, cause] = [{ namespace: x.namespace, name: x.pod, containers: [x.container] }, (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn", x.waitingReason || x.lastTerminatedReason || "Restarted"];
+      return [
+        cellPillMono(x.namespace), divBox(cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
+        cellPill(String(x.restarts), pillCls, true), cellPill(x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause, pillCls, true),
+        formatDate(x.lastFinishedAt), pageActions(btnSm("Logs", () => openLivePodLogsModal(pRef)), btnSm("Charts", () => openLivePodDetailModal(pRef))),
+      ];
+    })),
+  ));
 }
 
 function _openNonProdScaleModal(d) {
@@ -397,19 +386,17 @@ function _openNonProdScaleModal(d) {
 
 function _buildLiveDeploymentRow(d) {
   const isSleeping = d.replicas === 0;
-  const repPill = cellPill(isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`, isSleeping ? "muted" : (d.readyReplicas >= d.replicas ? "ok" : "warn"));
-  const shortImg = (d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—");
+  const [repPill, shortImg] = [
+    cellPill(isSleeping ? "0/0 (sleeping)" : `${d.readyReplicas}/${d.replicas}`, isSleeping ? "muted" : (d.readyReplicas >= d.replicas ? "ok" : "warn")),
+    d.images && d.images[0] ? d.images[0].split("@")[0].split("/").slice(-2).join("/") : "—",
+  ];
   const actions = pageActions(
-    btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)),
-    btnSm("Rollout", () => openLiveRolloutWatchModal(d.namespace, d.name)),
-    btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)),
-    btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)),
+    btnSm("Inspect", () => openLiveWorkloadDetailModal(d.namespace, "deployment", d.name)), btnSm("Rollout", () => openLiveRolloutWatchModal(d.namespace, d.name)),
+    btnSm("All Logs", () => openLiveDeploymentLogsModal(d.namespace, d.name)), btnSm("Errors", () => openLiveDeploymentErrorsModal(d.namespace, d.name)),
   );
   if (d.canRestart) actions.appendChild(btnSm("Restart", async () => {
-    try {
-      await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
-      toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok"); openLiveRolloutWatchModal(d.namespace, d.name);
-    } catch (e) { toast(e.message, "err"); }
+    try { await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {}); toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok"); openLiveRolloutWatchModal(d.namespace, d.name); }
+    catch (e) { toast(e.message, "err"); }
   }));
   if (d.canSleep) {
     actions.appendChild(btnSm(isSleeping ? "Wake (1)" : "Sleep (0)", async () => {
@@ -1208,28 +1195,20 @@ function _renderRoutingCertificatesSection(slot, certInv, certs) {
 
 function _renderRoutingNetworkPoliciesCard(slot, nps) {
   if (!nps.length) return;
-  const npSearch = searchInput("Filter NetworkPolicy…", "max-width:220px");
-  const npSlot = divBox();
+  const [npSearch, npSlot] = [searchInput("Filter NetworkPolicy…", "max-width:220px"), divBox()];
   function paintNps() {
     const q = npSearch.value.trim().toLowerCase();
     const rows = nps.filter((p) => !q || `${p.namespace} ${p.name} ${p.selector}`.toLowerCase().includes(q));
     npSlot.textContent = "";
     npSlot.appendChild(buildTable(["Namespace", "NetworkPolicy", "Target Pods", "Types", "Ports"], rows.map((p) => [
-      p.namespace,
-      cellMono(p.name, true),
-      cellMono(p.selector),
-      (p.policyTypes || []).join(", "),
+      p.namespace, cellMono(p.name, true), cellMono(p.selector), (p.policyTypes || []).join(", "),
       cellMono([...(p.ingressPorts || []), ...(p.egressPorts || [])].slice(0, 6).join(", ") || "deny / any"),
     ])));
   }
-  npSearch.addEventListener("input", paintNps);
-  paintNps();
+  npSearch.addEventListener("input", paintNps); paintNps();
   slot.appendChild(detailsCard(
-    `All Live Kubernetes NetworkPolicies (${nps.length})`,
-    "Expand to inspect pod selectors, policyTypes, and admitted ports.",
-    cellPill("Expand Policies"), { style: "margin-bottom:14px" },
-    divStyled("margin:8px 0", npSearch),
-    npSlot,
+    `All Live Kubernetes NetworkPolicies (${nps.length})`, "Expand to inspect pod selectors, policyTypes, and admitted ports.",
+    cellPill("Expand Policies"), { style: "margin-bottom:14px" }, divStyled("margin:8px 0", npSearch), npSlot,
   ));
 }
 
@@ -1359,25 +1338,17 @@ function _renderAlertsSloBudgetCard(slot) {
   slot.appendChild(sloCard);
   apiGet("/v1/live/slo/budgets").then((sloRes) => {
     if (!sloRes || !sloRes.available || !(sloRes.services || []).length) return;
-    const ss = sloRes.summary || {};
-    const svcs = sloRes.services || [];
+    const [ss, svcs] = [sloRes.summary || {}, sloRes.services || []];
     sloCard.style.display = "";
     sloCard.appendChild(cardHeader(`Live SRE Multi-Window SLO & Error-Budget Burn Matrix (Target ${ss.objectivePct ?? 99.5}%)`, `${ss.healthyCount || 0}/${ss.servicesTotal || 0} healthy · ${ss.slowBurnCount || 0} slow-burn (>=2x) · ${ss.fastBurnCount || 0} fast-burn (>=6x)`, pageActions(
       btnSm("Weekly SLA Digest", _openWeeklySlaDigestModal, "btn btn-sm btn-primary"),
       btnSm("Export SLO CSV", () => downloadCsv("swirl-slo-burn-rates.csv", ["URL", "Rate5mPct", "Rate30mPct", "Rate1hPct", "Rate6hPct", "Burn1h", "Burn6h", "Status"], svcs.map((x) => [x.url, x.rate5mPct ?? "", x.rate30mPct ?? "", x.rate1hPct ?? "", x.rate6hPct ?? "", x.burnRate1h, x.burnRate6h, x.status]))),
     )));
-    sloCard.appendChild(buildTable(["Service Endpoint", "5m", "30m", "1h", "6h", "1h / 6h Burn", "Budget State"], svcs.slice(0, 30).map((x) => {
-      const bCls = x.status === "fast-burn" ? "pill-err" : (x.status === "slow-burn" ? "pill-warn" : "pill-ok");
-      return [
-        cellMonoMd(x.url.replace("https://", "")),
-        x.rate5mPct != null ? `${x.rate5mPct}%` : "—",
-        x.rate30mPct != null ? `${x.rate30mPct}%` : "—",
-        x.rate1hPct != null ? `${x.rate1hPct}%` : "—",
-        x.rate6hPct != null ? `${x.rate6hPct}%` : "—",
-        cellMono(`${x.burnRate1h}x / ${x.burnRate6h}x`),
-        cellPill(String(x.status || "").toUpperCase(), bCls),
-      ];
-    })));
+    sloCard.appendChild(buildTable(["Service Endpoint", "5m", "30m", "1h", "6h", "1h / 6h Burn", "Budget State"], svcs.slice(0, 30).map((x) => [
+      cellMonoMd(x.url.replace("https://", "")), x.rate5mPct != null ? `${x.rate5mPct}%` : "—", x.rate30mPct != null ? `${x.rate30mPct}%` : "—",
+      x.rate1hPct != null ? `${x.rate1hPct}%` : "—", x.rate6hPct != null ? `${x.rate6hPct}%` : "—", cellMono(`${x.burnRate1h}x / ${x.burnRate6h}x`),
+      cellPill(String(x.status || "").toUpperCase(), x.status === "fast-burn" ? "pill-err" : (x.status === "slow-burn" ? "pill-warn" : "pill-ok")),
+    ])));
   }).catch(() => {});
 }
 
@@ -1417,14 +1388,9 @@ function _renderAlertsActiveAndSilences(slot, al, silRes) {
     const rows = list.filter((a) => !sevSel.value || a.severity === sevSel.value);
     tblSlot.textContent = "";
     tblSlot.appendChild(rows.length ? buildTable(["State", "Severity", "Alert", "Target / Scope", "Summary", "Actions"], rows.map((a) => [
-      cellPill(a.state, a.state === "firing" ? "err" : "warn"),
-      cellPill(a.severity, a.severity === "critical" ? "err" : (a.severity === "warning" ? "warn" : "info")),
-      cellMono(a.alertname, true), cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"),
-      spanText(a.summary || a.description || "—"),
-      pageActions(
-        silRes && silRes.available ? btnSm("Silence", () => _openAlertSilenceModal(a)) : null,
-        a.runbookUrl && /^https:\/\//.test(a.runbookUrl) ? extLink(a.runbookUrl, "Runbook", "btn btn-sm") : null,
-      ),
+      cellPill(a.state, a.state === "firing" ? "err" : "warn"), cellPill(a.severity, a.severity === "critical" ? "err" : (a.severity === "warning" ? "warn" : "info")),
+      cellMono(a.alertname, true), cellMono([a.namespace, a.target].filter(Boolean).join(" / ") || "cluster"), spanText(a.summary || a.description || "—"),
+      pageActions(silRes && silRes.available ? btnSm("Silence", () => _openAlertSilenceModal(a)) : null, a.runbookUrl && /^https:\/\//.test(a.runbookUrl) ? extLink(a.runbookUrl, "Runbook", "btn btn-sm") : null),
     ])) : callout("Zero matching active Prometheus alerts.", "ok"));
   }
   sevSel.addEventListener("change", paintAlerts); paintAlerts();
@@ -1485,11 +1451,7 @@ function _renderAlertsPromqlWorkbench(slot) {
     } catch (e) { pqOut.textContent = ""; pqOut.appendChild(errCallout(e.message)); }
   }
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
-  slot.appendChild(cardMt(
-    cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))),
-    divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px", ..._PROMQL_WORKBENCH_PRESETS.map((pr) => filterPill(pr.label, false, () => { pqIn.value = pr.expr; runPromql(); }))),
-    actionRow("flex-wrap:wrap", pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")), pqOut,
-  ));
+  slot.appendChild(cardMt(cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))), divStyled("display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px", ..._PROMQL_WORKBENCH_PRESETS.map((pr) => filterPill(pr.label, false, () => { pqIn.value = pr.expr; runPromql(); }))), actionRow("flex-wrap:wrap", pqIn, pqMode, pqWin, btnSm("Run Query", runPromql, "btn btn-sm btn-primary")), pqOut));
   return { pqIn, runPromql };
 }
 
@@ -1515,8 +1477,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     if (!ar || !ar.available) { arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable.")); return; }
     const [rs, rules, groups] = [ar.summary || {}, ar.rules || [], ar.groups || []];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
-    const gSel = selStyled("max-width:200px", optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
-    const [rSearch, stPills, rSlot] = [searchInput("Search alert name or PromQL…", "max-width:220px"), filterPills(), divBox()];
+    const [gSel, rSearch, stPills, rSlot] = [selStyled("max-width:200px", optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`))), searchInput("Search alert name or PromQL…", "max-width:220px"), filterPills(), divBox()];
     const paintRules = () => {
       const [gf, q] = [gSel.value, rSearch.value.trim().toLowerCase()];
       const vis = rules.filter((r) => (stFilter === "all" || r.state === stFilter) && (!gf || r.group === gf) && (!q || `${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)));
