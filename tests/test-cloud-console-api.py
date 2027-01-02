@@ -1609,6 +1609,163 @@ vm.runInContext(`(async () => {
                         complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br})")
         self.assertEqual([], complex_py, f"Python functions with br >= 9: {complex_py}")
 
+    def test_no_undefined_python_names_in_scripts(self):
+        import ast as _ast
+        import builtins as _builtins
+
+        builtin_names = set(dir(_builtins)) | {
+            "__file__", "__name__", "__doc__", "__package__", "__spec__", "__cached__", "__annotations__",
+        }
+
+        def collect_defs(stmts):
+            defs = set()
+            for node in stmts:
+                if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                    defs.add(node.name)
+                elif isinstance(node, _ast.Import):
+                    defs.update(a.asname or a.name.split(".")[0] for a in node.names)
+                elif isinstance(node, _ast.ImportFrom):
+                    if any(a.name == "*" for a in node.names):
+                        return None
+                    defs.update(a.asname or a.name for a in node.names)
+                elif isinstance(node, (_ast.Assign, _ast.AnnAssign, _ast.AugAssign)):
+                    targets = node.targets if isinstance(node, _ast.Assign) else [node.target]
+                    for t in targets:
+                        defs.update(n.id for n in _ast.walk(t) if isinstance(n, _ast.Name))
+                elif isinstance(node, (_ast.For, _ast.AsyncFor)):
+                    defs.update(n.id for n in _ast.walk(node.target) if isinstance(n, _ast.Name))
+                    sub = collect_defs(node.body + node.orelse)
+                    if sub is None:
+                        return None
+                    defs |= sub
+                elif isinstance(node, (_ast.If, _ast.While)):
+                    sub = collect_defs(node.body + node.orelse)
+                    if sub is None:
+                        return None
+                    defs |= sub
+                elif isinstance(node, (_ast.With, _ast.AsyncWith)):
+                    for item in node.items:
+                        if item.optional_vars:
+                            defs.update(n.id for n in _ast.walk(item.optional_vars) if isinstance(n, _ast.Name))
+                    sub = collect_defs(node.body)
+                    if sub is None:
+                        return None
+                    defs |= sub
+                elif isinstance(node, _ast.Try):
+                    for h in node.handlers:
+                        if h.name:
+                            defs.add(h.name)
+                        sub = collect_defs(h.body)
+                        if sub is None:
+                            return None
+                        defs |= sub
+                    sub = collect_defs(node.body + node.orelse + node.finalbody)
+                    if sub is None:
+                        return None
+                    defs |= sub
+            return defs
+
+        issues = []
+        py_paths = sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "scripts/lib").rglob("*.py"))
+        for py_path in py_paths:
+            tree = _ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            mod_defs = collect_defs(tree.body)
+            if mod_defs is None:
+                continue
+            rel = str(py_path.relative_to(ROOT))
+
+            def check_expr(expr, env, fn_name):
+                if expr is None:
+                    return
+                if isinstance(expr, _ast.Name):
+                    if isinstance(expr.ctx, _ast.Load) and expr.id not in env:
+                        issues.append(f"{rel}:{expr.lineno} in {fn_name}: undefined name {expr.id!r}")
+                elif isinstance(expr, _ast.Lambda):
+                    lam_env = set(env) | {a.arg for a in expr.args.posonlyargs + expr.args.args + expr.args.kwonlyargs}
+                    if expr.args.vararg:
+                        lam_env.add(expr.args.vararg.arg)
+                    if expr.args.kwarg:
+                        lam_env.add(expr.args.kwarg.arg)
+                    for d in expr.args.defaults + expr.args.kw_defaults:
+                        check_expr(d, env, fn_name)
+                    check_expr(expr.body, lam_env, fn_name)
+                elif isinstance(expr, (_ast.ListComp, _ast.SetComp, _ast.GeneratorExp, _ast.DictComp)):
+                    c_env = set(env)
+                    for gen in expr.generators:
+                        check_expr(gen.iter, c_env, fn_name)
+                        c_env.update(n.id for n in _ast.walk(gen.target) if isinstance(n, _ast.Name))
+                        for flt in gen.ifs:
+                            check_expr(flt, c_env, fn_name)
+                    if isinstance(expr, _ast.DictComp):
+                        check_expr(expr.key, c_env, fn_name)
+                        check_expr(expr.value, c_env, fn_name)
+                    else:
+                        check_expr(expr.elt, c_env, fn_name)
+                elif isinstance(expr, _ast.NamedExpr):
+                    check_expr(expr.value, env, fn_name)
+                    env.add(expr.target.id)
+                else:
+                    for child in _ast.iter_child_nodes(expr):
+                        check_expr(child, env, fn_name)
+
+            def walk_stmts(stmts, env, fn_name):
+                for st in stmts:
+                    if isinstance(st, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        for dec in st.decorator_list:
+                            check_expr(dec, env, fn_name)
+                        for d in st.args.defaults + st.args.kw_defaults:
+                            check_expr(d, env, fn_name)
+                        local_defs = collect_defs(st.body)
+                        if local_defs is None:
+                            continue
+                        fn_env = set(env) | local_defs | {st.name}
+                        fn_env.update(a.arg for a in st.args.posonlyargs + st.args.args + st.args.kwonlyargs)
+                        if st.args.vararg:
+                            fn_env.add(st.args.vararg.arg)
+                        if st.args.kwarg:
+                            fn_env.add(st.args.kwarg.arg)
+                        fn_env.update(n.target.id for n in _ast.walk(st) if isinstance(n, _ast.NamedExpr))
+                        walk_stmts(st.body, fn_env, st.name)
+                    elif isinstance(st, _ast.ClassDef):
+                        for dec in st.decorator_list:
+                            check_expr(dec, env, fn_name)
+                        for b in st.bases:
+                            check_expr(b, env, fn_name)
+                        cls_defs = collect_defs(st.body) or set()
+                        for item in st.body:
+                            if isinstance(item, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                                walk_stmts([item], env, f"{st.name}.{item.name}")
+                            else:
+                                check_expr(item, env | cls_defs, st.name)
+                    elif isinstance(st, (_ast.If, _ast.While)):
+                        check_expr(st.test, env, fn_name)
+                        walk_stmts(st.body, env, fn_name)
+                        walk_stmts(st.orelse, env, fn_name)
+                    elif isinstance(st, (_ast.For, _ast.AsyncFor)):
+                        check_expr(st.iter, env, fn_name)
+                        walk_stmts(st.body, env, fn_name)
+                        walk_stmts(st.orelse, env, fn_name)
+                    elif isinstance(st, (_ast.With, _ast.AsyncWith)):
+                        for item in st.items:
+                            check_expr(item.context_expr, env, fn_name)
+                        walk_stmts(st.body, env, fn_name)
+                    elif isinstance(st, _ast.Try):
+                        walk_stmts(st.body, env, fn_name)
+                        for h in st.handlers:
+                            check_expr(h.type, env, fn_name)
+                            walk_stmts(h.body, env, fn_name)
+                        walk_stmts(st.orelse, env, fn_name)
+                        walk_stmts(st.finalbody, env, fn_name)
+                    elif isinstance(st, (_ast.Import, _ast.ImportFrom, _ast.Global, _ast.Nonlocal, _ast.Pass, _ast.Break, _ast.Continue)):
+                        pass
+                    elif isinstance(st, _ast.AnnAssign):
+                        check_expr(st.value, env, fn_name)
+                    else:
+                        check_expr(st, env, fn_name)
+
+            walk_stmts(tree.body, builtin_names | mod_defs, "<module>")
+        self.assertEqual([], issues, f"Undefined Python names: {issues[:10]}")
+
 
 if __name__ == "__main__":
     unittest.main()
