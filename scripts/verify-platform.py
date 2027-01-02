@@ -375,6 +375,14 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _classify_url_error(host, reason):
+    if isinstance(reason, socket.gaierror):
+        return WARN, f"{host}: DNS does not resolve yet"
+    if isinstance(reason, ssl.SSLError):
+        return FAIL, f"{host}: TLS error ({reason.reason or reason})"
+    return WARN, f"{host}: {reason}"
+
+
 def probe(host):
     opener = build_opener(NoRedirect())
     try:
@@ -384,12 +392,7 @@ def probe(host):
         with error:
             code = error.code
     except URLError as error:
-        reason = error.reason
-        if isinstance(reason, socket.gaierror):
-            return WARN, f"{host}: DNS does not resolve yet"
-        if isinstance(reason, ssl.SSLError):
-            return FAIL, f"{host}: TLS error ({reason.reason or reason})"
-        return WARN, f"{host}: {reason}"
+        return _classify_url_error(host, error.reason)
     except OSError as error:
         return WARN, f"{host}: {error}"
     if code >= 500:

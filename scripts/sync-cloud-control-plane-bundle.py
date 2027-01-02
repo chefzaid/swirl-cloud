@@ -557,12 +557,7 @@ def _pack_docs_static_files(root: Path, data: dict[str, str], binary_data: dict[
             data[src.name] = raw_bytes.decode("utf-8")
 
 
-def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-docs") -> dict:
-    """Build a dedicated ConfigMap holding compiled offline Help Center pages, UI assets, compiler libs & catalogues."""
-    data: dict[str, str] = {}
-    binary_data: dict[str, str] = {}
-    _pack_docs_static_files(root, data, binary_data)
-
+def _pack_docs_python_libs(root: Path, data: dict[str, str], binary_data: dict[str, str]) -> None:
     docs_zip_entries: list[tuple[str, bytes]] = []
     for rel in DOCS_PYTHON_LIBS:
         src = root / rel
@@ -574,6 +569,8 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
     if docs_zip_entries:
         binary_data["docs-libs.zip"] = base64.b64encode(_pack_deterministic_zip(docs_zip_entries)).decode("ascii")
 
+
+def _pack_docs_yaml_configs(root: Path, binary_data: dict[str, str]) -> None:
     for rel_yaml, json_name in DOCS_YAML_TO_JSON_CONFIGS:
         src = root / rel_yaml
         if not src.is_file():
@@ -581,6 +578,15 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         parsed = yaml.safe_load(src.read_text(encoding="utf-8"))
         raw_j = (json.dumps(parsed, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
         binary_data[f"{json_name}.gz"] = _b64_gz(raw_j)
+
+
+def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: str = "cloud-control-plane-docs") -> dict:
+    """Build a dedicated ConfigMap holding compiled offline Help Center pages, UI assets, compiler libs & catalogues."""
+    data: dict[str, str] = {}
+    binary_data: dict[str, str] = {}
+    _pack_docs_static_files(root, data, binary_data)
+    _pack_docs_python_libs(root, data, binary_data)
+    _pack_docs_yaml_configs(root, binary_data)
 
     if (root / "docs/help/sections.yaml").is_file():
         raw_docs = (json.dumps(compile_help_docs(root), separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")

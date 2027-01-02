@@ -125,22 +125,30 @@ def _score_sov4_operational(*, strict_clean, transport, tls_source):
     return (1, "Control plane is self-hosted, but networking or edge ingress depends on non-EU managed services.", op_gaps)
 
 
-def _score_sov_governance_pillars(*, strict_clean, secnumcloud_iaas, iaas, in_eu, data_country, backup_country, non_eu_paths, transport, tls_source):
+def _score_sov1_strategic(*, strict_clean, secnumcloud_iaas, iaas, in_eu, data_country, backup_country):
     if strict_clean and secnumcloud_iaas:
-        sov1 = (4 if iaas == "on-premise-eu" else 3, "Self-hosted platform operated under EU/customer authority on qualified EU infrastructure.", [])
-    elif in_eu:
-        sov1 = (2, "Customer-operated platform hosted in the EU, but infrastructure provider qualification or strict isolation is not asserted.", ["Declare an EU/SecNumCloud IaaS or on-premise EU host and enable SOVEREIGNTY_MODE=strict"])
-    else:
-        sov1 = (0, f"Primary or backup residency ({data_country}/{backup_country}) falls outside the EU/EEA.", ["Move DATA_COUNTRY and BACKUP_COUNTRY inside the EU/EEA"])
+        return (4 if iaas == "on-premise-eu" else 3, "Self-hosted platform operated under EU/customer authority on qualified EU infrastructure.", [])
+    if in_eu:
+        return (2, "Customer-operated platform hosted in the EU, but infrastructure provider qualification or strict isolation is not asserted.", ["Declare an EU/SecNumCloud IaaS or on-premise EU host and enable SOVEREIGNTY_MODE=strict"])
+    return (0, f"Primary or backup residency ({data_country}/{backup_country}) falls outside the EU/EEA.", ["Move DATA_COUNTRY and BACKUP_COUNTRY inside the EU/EEA"])
 
+
+def _score_sov2_legal(*, strict_clean, in_eu, non_eu_paths):
     if strict_clean and not non_eu_paths:
-        sov2 = (3, "EU/EEA residency enforced with zero active US/non-EU edge, tunnel, SMTP relay, or worker paths.", [])
-    elif in_eu and len(non_eu_paths) <= 2:
-        sov2 = (2, f"EU/EEA data residency applies, with {len(non_eu_paths)} remaining non-EU control/edge path(s).", list(non_eu_paths))
-    elif in_eu:
-        sov2 = (1, f"EU/EEA data residency applies, but {len(non_eu_paths)} non-EU third-party dependencies expose edge/control metadata.", list(non_eu_paths))
-    else:
-        sov2 = (0, "Data or backups reside outside EU jurisdiction.", ["Relocate data and backups to EU/EEA jurisdiction"])
+        return (3, "EU/EEA residency enforced with zero active US/non-EU edge, tunnel, SMTP relay, or worker paths.", [])
+    if in_eu and len(non_eu_paths) <= 2:
+        return (2, f"EU/EEA data residency applies, with {len(non_eu_paths)} remaining non-EU control/edge path(s).", list(non_eu_paths))
+    if in_eu:
+        return (1, f"EU/EEA data residency applies, but {len(non_eu_paths)} non-EU third-party dependencies expose edge/control metadata.", list(non_eu_paths))
+    return (0, "Data or backups reside outside EU jurisdiction.", ["Relocate data and backups to EU/EEA jurisdiction"])
+
+
+def _score_sov_governance_pillars(*, strict_clean, secnumcloud_iaas, iaas, in_eu, data_country, backup_country, non_eu_paths, transport, tls_source):
+    sov1 = _score_sov1_strategic(
+        strict_clean=strict_clean, secnumcloud_iaas=secnumcloud_iaas, iaas=iaas,
+        in_eu=in_eu, data_country=data_country, backup_country=backup_country,
+    )
+    sov2 = _score_sov2_legal(strict_clean=strict_clean, in_eu=in_eu, non_eu_paths=non_eu_paths)
 
     if in_eu and strict_clean:
         sov3 = (4, "All databases, object storage, Vault KMS keys, and optional local AI weights stay strictly inside customer-controlled EU storage.", [])
@@ -433,6 +441,20 @@ def collect_live_config(*, mode="standard", iaas="on-premise-eu", data_country="
     }
 
 
+def _print_sovereignty_summary(report):
+    status = "PASS" if report["passed"] else "FAIL"
+    csf = report["cloudSovereigntyFramework"]
+    print(
+        f"[{status}] Sovereignty mode={report['sovereigntyMode']} IaaS={report['iaasProvider']} "
+        f"({report['iaasQualification']}) overall={csf['overallSealLabel']} "
+        f"tenderFloor={csf['meetsCommissionTenderFloor']}"
+    )
+    for v in report["violations"]:
+        print(f"  VIOLATION: {v}")
+    for w in report["warnings"]:
+        print(f"  WARNING: {w}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     src = parser.add_mutually_exclusive_group(required=True)
@@ -460,17 +482,7 @@ def main(argv=None):
     elif args.markdown:
         print(render_markdown_report(report), end="")
     else:
-        status = "PASS" if report["passed"] else "FAIL"
-        csf = report["cloudSovereigntyFramework"]
-        print(
-            f"[{status}] Sovereignty mode={report['sovereigntyMode']} IaaS={report['iaasProvider']} "
-            f"({report['iaasQualification']}) overall={csf['overallSealLabel']} "
-            f"tenderFloor={csf['meetsCommissionTenderFloor']}"
-        )
-        for v in report["violations"]:
-            print(f"  VIOLATION: {v}")
-        for w in report["warnings"]:
-            print(f"  WARNING: {w}")
+        _print_sovereignty_summary(report)
     return 0 if report["passed"] else 1
 
 

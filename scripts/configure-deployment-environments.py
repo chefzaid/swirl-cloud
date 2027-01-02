@@ -709,6 +709,21 @@ def middleware_boundary(context):
             "matchResources": {"namespaceSelector": {"matchLabels": {NAMESPACE_NAME_LABEL: context["namespace"]}}}})]
 
 
+def _probe_mixed_gateway_routes(platform, nodes, selected, gateway, remote):
+    namespace = "application-route-verification-" + os.urandom(4).hex()
+    try:
+        platform.apply(object_("Namespace", namespace))
+        script = (ROOT / "config/application-cluster/check-host-route.py").read_text()
+        for node in nodes:
+            own_gateway = node["metadata"]["name"] == selected["metadata"]["name"]
+            settings = {"address": urlparse(remote["server"]).hostname if own_gateway else gateway["address"], "interface": gateway["interface"]}
+            if own_gateway:
+                settings["localAddress"] = gateway["address"]
+            probe(platform, namespace, script, settings, node=node["metadata"]["name"], host_network=True)
+    finally:
+        platform.call("delete", "namespace", namespace, "--ignore-not-found", NO_WAIT)
+
+
 def prepare_mixed_gateway(platform, inventory, nodes):
     """Make the single advertised Kafka listener reachable regardless of target registration order."""
     gateway = inventory["platform"]["gateway"]
@@ -722,18 +737,7 @@ def prepare_mixed_gateway(platform, inventory, nodes):
         raise ValueError("The gateway must identify exactly one platform node")
     selected = selected[0]
     remote = next(target for target in inventory["environments"].values() if target["mode"] == "remote")
-    namespace = "application-route-verification-" + os.urandom(4).hex()
-    try:
-        platform.apply(object_("Namespace", namespace))
-        script = (ROOT / "config/application-cluster/check-host-route.py").read_text()
-        for node in nodes:
-            own_gateway = node["metadata"]["name"] == selected["metadata"]["name"]
-            settings = {"address": urlparse(remote["server"]).hostname if own_gateway else gateway["address"], "interface": gateway["interface"]}
-            if own_gateway:
-                settings["localAddress"] = gateway["address"]
-            probe(platform, namespace, script, settings, node=node["metadata"]["name"], host_network=True)
-    finally:
-        platform.call("delete", "namespace", namespace, "--ignore-not-found", NO_WAIT)
+    _probe_mixed_gateway_routes(platform, nodes, selected, gateway, remote)
     platform.apply(gateway_resources(inventory, selected["metadata"]["labels"][HOSTNAME_LABEL]))
     platform.call("rollout", "status", "deployment/application-service-gateway", "-n", "infra", WAIT_TIMEOUT)
 

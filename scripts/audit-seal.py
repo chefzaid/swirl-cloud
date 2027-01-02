@@ -68,6 +68,25 @@ def elasticsearch(method, path, body=None):
     return json.loads(result.stdout)
 
 
+def _export_pit_pages(output, query, pit, request):
+    count, after = 0, None
+    while True:
+        body = {"size": PAGE, "query": query, "pit": {"id": pit, "keep_alive": "5m"},
+                "sort": [{"@timestamp": "asc"}, {"_shard_doc": "asc"}]}
+        if after:
+            body["search_after"] = after
+        page = request("POST", "/_search", body)
+        pit = page.get("pit_id", pit)
+        hits = page["hits"]["hits"]
+        for hit in hits:
+            output.write(json.dumps({"_index": hit["_index"], "_id": hit["_id"], **hit["_source"]},
+                                    sort_keys=True, separators=(",", ":")) + "\n")
+        count += len(hits)
+        if len(hits) < PAGE:
+            return count, pit
+        after = hits[-1]["sort"]
+
+
 def export(pattern, day, target, request=elasticsearch, extra=None):
     """Every document of `pattern` (and `extra`, a filter) stamped on `day`, oldest
     first, as gzipped NDJSON; returns the count."""
@@ -75,24 +94,9 @@ def export(pattern, day, target, request=elasticsearch, extra=None):
     window = {"range": {"@timestamp": {"gte": start.isoformat(), "lt": (start + timedelta(days=1)).isoformat()}}}
     query = {"bool": {"filter": [window] + ([extra] if extra else [])}}
     pit = request("POST", f"/{pattern}/_pit?keep_alive=5m&ignore_unavailable=true&allow_no_indices=true")["id"]
-    count, after = 0, None
     try:
         with gzip.open(target, "wt", encoding="utf-8") as output:
-            while True:
-                body = {"size": PAGE, "query": query, "pit": {"id": pit, "keep_alive": "5m"},
-                        "sort": [{"@timestamp": "asc"}, {"_shard_doc": "asc"}]}
-                if after:
-                    body["search_after"] = after
-                page = request("POST", "/_search", body)
-                pit = page.get("pit_id", pit)
-                hits = page["hits"]["hits"]
-                for hit in hits:
-                    output.write(json.dumps({"_index": hit["_index"], "_id": hit["_id"], **hit["_source"]},
-                                            sort_keys=True, separators=(",", ":")) + "\n")
-                count += len(hits)
-                if len(hits) < PAGE:
-                    break
-                after = hits[-1]["sort"]
+            count, pit = _export_pit_pages(output, query, pit, request)
     finally:
         try:
             request("DELETE", "/_pit", {"id": pit})

@@ -111,13 +111,7 @@ def build_argocd_release_pin_patch(target_tag: str, *, mirror_repo_url: str | No
     }
 
 
-def evaluate_preflight(state: dict) -> tuple[bool, list[str]]:
-    """Run fail-closed upgrade preflight gates: health, backup freshness, capacity, deprecations."""
-    if not isinstance(state, dict):
-        return False, ["Preflight state must be a JSON object"]
-    failures: list[str] = []
-    if state.get("status_ok") is not True:
-        failures.append("Pre-upgrade ./install.sh --status check is not passing")
+def _check_preflight_numeric_limits(state: dict, failures: list[str]) -> None:
     raw_bh = state.get("last_backup_age_hours", 9999.0)
     if isinstance(raw_bh, bool) or not isinstance(raw_bh, (int, float)) or not math.isfinite(float(raw_bh)) or float(raw_bh) < 0.0:
         failures.append(f"Invalid last_backup_age_hours measurement: {raw_bh!r}")
@@ -128,6 +122,16 @@ def evaluate_preflight(state: dict) -> tuple[bool, list[str]]:
         failures.append(f"Invalid max_node_memory_pct measurement: {raw_mem!r}")
     elif float(raw_mem) > 85.0:
         failures.append(f"Node memory utilization {float(raw_mem):.1f}% exceeds 85% safe upgrade headroom")
+
+
+def evaluate_preflight(state: dict) -> tuple[bool, list[str]]:
+    """Run fail-closed upgrade preflight gates: health, backup freshness, capacity, deprecations."""
+    if not isinstance(state, dict):
+        return False, ["Preflight state must be a JSON object"]
+    failures: list[str] = []
+    if state.get("status_ok") is not True:
+        failures.append("Pre-upgrade ./install.sh --status check is not passing")
+    _check_preflight_numeric_limits(state, failures)
     deprecations = list(state.get("deprecated_apis") or [])
     if deprecations:
         failures.append(f"Deprecated Kubernetes APIs still in use: {', '.join(deprecations)}")
@@ -136,13 +140,7 @@ def evaluate_preflight(state: dict) -> tuple[bool, list[str]]:
     return len(failures) == 0, failures
 
 
-def verify_release_bundle(
-    bundle_path: str | Path,
-    *,
-    allowed_signers: str | Path | None,
-    signer: str = "release",
-) -> dict:
-    """Verify a signed release bundle via scripts/release.py verify; refuse unsigned or altered bundles."""
+def _validate_release_bundle_inputs(bundle_path: str | Path, allowed_signers: str | Path | None, signer: str) -> tuple[Path, Path]:
     if not allowed_signers:
         raise UpgradePolicyError(
             "Refusing unsigned release bundle: pass --allowed-signers FILE to verify the SSH signature"
@@ -155,6 +153,17 @@ def verify_release_bundle(
         raise UpgradePolicyError(f"Allowed-signers file not found or is a symlink: {signers}")
     if not re.fullmatch(r"[A-Za-z0-9._@+-]{1,128}", str(signer or "")):
         raise UpgradePolicyError(f"Invalid --signer identity: {signer!r}")
+    return bundle, signers
+
+
+def verify_release_bundle(
+    bundle_path: str | Path,
+    *,
+    allowed_signers: str | Path | None,
+    signer: str = "release",
+) -> dict:
+    """Verify a signed release bundle via scripts/release.py verify; refuse unsigned or altered bundles."""
+    bundle, signers = _validate_release_bundle_inputs(bundle_path, allowed_signers, signer)
 
     try:
         proc = subprocess.run(

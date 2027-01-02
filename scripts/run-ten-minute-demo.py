@@ -50,6 +50,14 @@ def _load_cloud_api():
     return mod
 
 
+def _read_http_json_response(resp, method: str, path: str):
+    raw_bytes = resp.read(8 * 1024 * 1024 + 1)
+    if len(raw_bytes) > 8 * 1024 * 1024:
+        raise RuntimeError(f"HTTP response for {method} {path} exceeded 8 MiB safety limit")
+    raw = raw_bytes.decode("utf-8")
+    return resp.status, json.loads(raw) if raw else {}
+
+
 def _http_json(base_url: str, method: str, path: str, *, headers: dict[str, str], body: dict | None = None):
     parsed = urllib.parse.urlparse(base_url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -61,11 +69,7 @@ def _http_json(base_url: str, method: str, path: str, *, headers: dict[str, str]
     req = urllib.request.Request(f"{base_url.rstrip('/')}{path}", data=data, headers=req_headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
-            raw_bytes = resp.read(8 * 1024 * 1024 + 1)
-            if len(raw_bytes) > 8 * 1024 * 1024:
-                raise RuntimeError(f"HTTP response for {method} {path} exceeded 8 MiB safety limit")
-            raw = raw_bytes.decode("utf-8")
-            return resp.status, json.loads(raw) if raw else {}
+            return _read_http_json_response(resp, method, path)
     except urllib.error.HTTPError as exc:
         with exc:
             err_body = exc.read(65_536).decode("utf-8", errors="replace")

@@ -226,6 +226,25 @@ def format_focus_csv(records):
     return buf.getvalue()
 
 
+def _run_quote_cli(args):
+    path = Path(args.input)
+    try:
+        if path.is_symlink():
+            raise ValueError(f"Refusing symlinked bill input file: {path}")
+        if path.suffix.lower() == ".json":
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(rows, list):
+                raise ValueError(f"JSON bill input {path} must be a list of rows")
+        else:
+            with path.open(encoding="utf-8", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        print(json.dumps(quote_bill_rows(rows, usd_to_eur=args.usd_to_eur), indent=2, sort_keys=True))
+    except (OSError, ValueError, csv.Error) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -242,22 +261,7 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
     if args.command == "quote":
-        path = Path(args.input)
-        try:
-            if path.is_symlink():
-                raise ValueError(f"Refusing symlinked bill input file: {path}")
-            if path.suffix.lower() == ".json":
-                rows = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(rows, list):
-                    raise ValueError(f"JSON bill input {path} must be a list of rows")
-            else:
-                with path.open(encoding="utf-8", newline="") as handle:
-                    rows = list(csv.DictReader(handle))
-            print(json.dumps(quote_bill_rows(rows, usd_to_eur=args.usd_to_eur), indent=2, sort_keys=True))
-        except (OSError, ValueError, csv.Error) as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
-        return 0
+        return _run_quote_cli(args)
 
     plane = cp.CloudControlPlane(args.db)
     try:
