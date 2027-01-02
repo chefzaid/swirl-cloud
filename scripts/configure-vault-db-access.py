@@ -159,28 +159,44 @@ def build_role_statements(database: str, owner: str, *, mode: str) -> tuple[list
     return creation, revocation
 
 
+def _validate_provisioner_roles(provisioner_roles: Iterable[str]) -> list[str]:
+    validated: list[str] = []
+    for role in sorted(set(provisioner_roles)):
+        if not ROLE_IDENT_RE.fullmatch(role) or not role.endswith("_provisioner"):
+            raise ValueError(f"Unsafe or non-provisioner role identifier: {role!r}")
+        validated.append(role)
+    return validated
+
+
+def _postgres_extra_connect_grants(
+    owner: str,
+    db_owners: dict[str, str],
+    validated_provisioners: list[str],
+) -> list[str]:
+    grants: list[str] = []
+    if "odoo" in db_owners.values() and owner != "odoo":
+        grants.append('GRANT CONNECT ON DATABASE "postgres" TO "odoo";')
+    grants.extend(
+        f'GRANT CONNECT ON DATABASE "postgres" TO "{role}";'
+        for role in validated_provisioners
+        if role != owner
+    )
+    return grants
+
+
 def build_hardening_statements(
     db_owners: dict[str, str],
     provisioner_roles: Iterable[str] = (),
 ) -> list[str]:
     """Build SQL statements revoking PUBLIC CONNECT while preserving owner, odoo, and *_provisioner access."""
-    validated_provisioners: list[str] = []
-    for role in sorted(set(provisioner_roles)):
-        if not ROLE_IDENT_RE.fullmatch(role) or not role.endswith("_provisioner"):
-            raise ValueError(f"Unsafe or non-provisioner role identifier: {role!r}")
-        validated_provisioners.append(role)
-
+    validated_provisioners = _validate_provisioner_roles(provisioner_roles)
     statements: list[str] = []
     for dn, ow in sorted(db_owners.items()):
         if not DB_IDENT_RE.fullmatch(dn) or not ROLE_IDENT_RE.fullmatch(ow):
             raise ValueError(f"Unsafe SQL identifier: database={dn!r}, owner={ow!r}")
         statements.append(f'GRANT CONNECT ON DATABASE "{dn}" TO "{ow}";')
         if dn == "postgres":
-            if "odoo" in db_owners.values() and ow != "odoo":
-                statements.append('GRANT CONNECT ON DATABASE "postgres" TO "odoo";')
-            for role in validated_provisioners:
-                if role != ow:
-                    statements.append(f'GRANT CONNECT ON DATABASE "postgres" TO "{role}";')
+            statements.extend(_postgres_extra_connect_grants(ow, db_owners, validated_provisioners))
         statements.append(f'REVOKE CONNECT ON DATABASE "{dn}" FROM PUBLIC;')
     return statements
 

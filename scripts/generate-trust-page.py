@@ -431,6 +431,21 @@ def _run_verify_cli(args):
     return 0 if ok else 1
 
 
+def _build_trust_config_from_args(args):
+    cfg = {}
+    if args.config:
+        cfg = _load_trust_config(args.config)
+        if cfg is None:
+            return None
+    if args.live:
+        for k, v in collect_live_trust_metadata().items():
+            cfg.setdefault(k, v)
+    if args.enable:
+        cfg["enabled"] = True
+    cfg.setdefault("organizationName", args.org_name or "Example Organization")
+    return cfg
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", help="JSON or YAML trust page configuration file")
@@ -448,17 +463,9 @@ def main():
     if args.verify:
         return _run_verify_cli(args)
 
-    cfg = {}
-    if args.config:
-        cfg = _load_trust_config(args.config)
-        if cfg is None:
-            return 1
-    if args.live:
-        for k, v in collect_live_trust_metadata().items():
-            cfg.setdefault(k, v)
-    if args.enable:
-        cfg["enabled"] = True
-    cfg.setdefault("organizationName", args.org_name or "Example Organization")
+    cfg = _build_trust_config_from_args(args)
+    if cfg is None:
+        return 1
 
     try:
         res = generate_trust_page(cfg, args.output, signing_key_path=args.sign_key)

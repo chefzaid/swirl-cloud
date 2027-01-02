@@ -111,20 +111,21 @@ def _load_yaml_or_json(path):
     return yaml.safe_load(text)
 
 
+_SOURCE_MARKERS = (
+    ("heroku", ("app.json", "scalingo.json", "Procfile")),
+    ("clever", ("clevercloud/application.json", ".clever.json")),
+    ("render", ("render.yaml",)),
+    ("qovery", (".qovery.yml", "qovery.yaml")),
+    ("railway", ("railway.json", "railway.toml")),
+    ("compose", ("docker-compose.yml", "compose.yaml")),
+)
+
+
 def detect_source(src_dir):
     root = Path(src_dir)
-    if (root / "app.json").exists() or (root / "scalingo.json").exists() or (root / "Procfile").exists():
-        return "heroku"
-    if (root / "clevercloud/application.json").exists() or (root / ".clever.json").exists():
-        return "clever"
-    if (root / "render.yaml").exists():
-        return "render"
-    if (root / ".qovery.yml").exists() or (root / "qovery.yaml").exists():
-        return "qovery"
-    if (root / "railway.json").exists() or (root / "railway.toml").exists():
-        return "railway"
-    if (root / "docker-compose.yml").exists() or (root / "compose.yaml").exists():
-        return "compose"
+    for source, markers in _SOURCE_MARKERS:
+        if any((root / marker).exists() for marker in markers):
+            return source
     for cand in sorted(root.glob("*.y*ml")):
         text = cand.read_text(encoding="utf-8", errors="ignore")
         if "apiVersion:" in text and "kind:" in text:
@@ -427,6 +428,26 @@ def _load_k8s_manifest_docs(root):
     return docs
 
 
+_K8S_STANDARD_AUX_KINDS = frozenset({
+    "Service", "Ingress", "ConfigMap", "Secret", "ServiceAccount",
+    "HorizontalPodAutoscaler", "PodDisruptionBudget",
+})
+
+
+def _classify_k8s_workload_doc(doc, kind, name, mapped_data, unmapped, app_dep):
+    containers = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
+    first_img = str(containers[0].get("image", "")) if containers else ""
+    addon_hit = _normalize_addon(first_img) or _normalize_addon(name)
+    if addon_hit:
+        if addon_hit not in mapped_data:
+            mapped_data.append(addon_hit)
+        return app_dep
+    if app_dep is None and kind == "Deployment":
+        return doc
+    unmapped.append(f"extra-k8s-{kind.lower()}:{name}")
+    return app_dep
+
+
 def parse_k8s_manifests(src_dir):
     root = Path(src_dir)
     docs = _load_k8s_manifest_docs(root)
@@ -437,17 +458,8 @@ def parse_k8s_manifests(src_dir):
         kind = str(doc.get("kind", ""))
         name = str((doc.get("metadata") or {}).get("name") or "")
         if kind in ("Deployment", "StatefulSet"):
-            containers = (((doc.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
-            first_img = str(containers[0].get("image", "")) if containers else ""
-            addon_hit = _normalize_addon(first_img) or _normalize_addon(name)
-            if addon_hit:
-                if addon_hit not in mapped_data:
-                    mapped_data.append(addon_hit)
-            elif app_dep is None and kind == "Deployment":
-                app_dep = doc
-            else:
-                unmapped.append(f"extra-k8s-{kind.lower()}:{name}")
-        elif kind not in ("Service", "Ingress", "ConfigMap", "Secret", "ServiceAccount", "HorizontalPodAutoscaler", "PodDisruptionBudget"):
+            app_dep = _classify_k8s_workload_doc(doc, kind, name, mapped_data, unmapped, app_dep)
+        elif kind not in _K8S_STANDARD_AUX_KINDS:
             unmapped.append(f"k8s-custom:{kind}/{name}")
 
     if app_dep is None:

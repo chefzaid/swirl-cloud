@@ -226,8 +226,7 @@ def drill_node_loss(args):
     return [{"node": target, "recovery_seconds": seconds, "outcome": outcome}]
 
 
-def drill_storage_degradation(args):
-    """Delete one running Longhorn replica of a multi-replica healthy volume and time rebuild."""
+def _select_storage_degradation_volume(requested_volume):
     volumes = kubectl_json("get", "volumes.longhorn.io", "-n", "longhorn-system").get("items", [])
     candidates = [
         v for v in volumes
@@ -235,19 +234,38 @@ def drill_storage_degradation(args):
         and v.get("status", {}).get("robustness") == "healthy"
         and v.get("status", {}).get("state") == "attached"
     ]
-    if args.volume:
-        selected = [v for v in candidates if v["metadata"]["name"] == args.volume]
+    if requested_volume:
+        selected = [v for v in candidates if v["metadata"]["name"] == requested_volume]
         if not selected:
             raise SystemExit(
-                f"Refusing storage-degradation: volume {args.volume!r} is not an attached healthy multi-replica Longhorn volume."
+                f"Refusing storage-degradation: volume {requested_volume!r} is not an attached healthy multi-replica Longhorn volume."
             )
-        target = selected[0]
-    else:
-        if not candidates:
-            raise SystemExit(
-                "Refusing storage-degradation: no attached healthy multi-replica (replicas >= 2) Longhorn volume found."
-            )
-        target = min(candidates, key=lambda v: v["metadata"]["name"])
+        return selected[0]
+    if not candidates:
+        raise SystemExit(
+            "Refusing storage-degradation: no attached healthy multi-replica (replicas >= 2) Longhorn volume found."
+        )
+    return min(candidates, key=lambda v: v["metadata"]["name"])
+
+
+def _wait_for_replica_rebuild(vol_name, victim, deadline):
+    while time.monotonic() < deadline:
+        time.sleep(5)
+        vol = kubectl_json("get", "volumes.longhorn.io", "-n", "longhorn-system", vol_name)
+        live_replicas = [
+            r for r in kubectl_json("get", "replicas.longhorn.io", "-n", "longhorn-system").get("items", [])
+            if r.get("spec", {}).get("volumeName") == vol_name
+            and r["metadata"]["name"] != victim
+            and r.get("status", {}).get("currentState") == "running"
+        ]
+        if vol.get("status", {}).get("robustness") == "healthy" and len(live_replicas) >= 2:
+            return True
+    return False
+
+
+def drill_storage_degradation(args):
+    """Delete one running Longhorn replica of a multi-replica healthy volume and time rebuild."""
+    target = _select_storage_degradation_volume(args.volume)
     vol_name = target["metadata"]["name"]
     replicas = [
         r for r in kubectl_json("get", "replicas.longhorn.io", "-n", "longhorn-system").get("items", [])
@@ -266,20 +284,7 @@ def drill_storage_degradation(args):
         ["kubectl", "-n", "longhorn-system", "delete", "replicas.longhorn.io", victim],
         capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=60,
     )
-    deadline = begin + int(args.timeout)
-    rebuilt = False
-    while time.monotonic() < deadline:
-        time.sleep(5)
-        vol = kubectl_json("get", "volumes.longhorn.io", "-n", "longhorn-system", vol_name)
-        live_replicas = [
-            r for r in kubectl_json("get", "replicas.longhorn.io", "-n", "longhorn-system").get("items", [])
-            if r.get("spec", {}).get("volumeName") == vol_name
-            and r["metadata"]["name"] != victim
-            and r.get("status", {}).get("currentState") == "running"
-        ]
-        if vol.get("status", {}).get("robustness") == "healthy" and len(live_replicas) >= 2:
-            rebuilt = True
-            break
+    rebuilt = _wait_for_replica_rebuild(vol_name, victim, begin + int(args.timeout))
     seconds = round(time.monotonic() - begin, 1)
     outcome = "recovered" if rebuilt else "not recovered"
     print(f"  volume {vol_name}: {outcome} in {seconds} s", flush=True)

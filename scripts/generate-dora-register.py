@@ -329,6 +329,20 @@ def generate_dora_register(
     }
 
 
+def _validate_dora_table_rules(loaded):
+    errors = [
+        f"B_02.02.csv: invalid data_storage_country {r['data_storage_country']!r}"
+        for r in loaded["B_02.02.csv"]
+        if not ISO_COUNTRY_RE.fullmatch(r["data_storage_country"])
+    ]
+    errors.extend(
+        "B_07.01.csv: exit plan must exist and be referenced"
+        for r in loaded["B_07.01.csv"]
+        if r["exit_plan_exists"] != "yes" or not r["exit_plan_reference"]
+    )
+    return errors
+
+
 def _validate_dora_cross_refs(loaded):
     errors = []
     contracts = {r["contract_reference_number"] for r in loaded["B_02.01.csv"]}
@@ -339,12 +353,7 @@ def _validate_dora_cross_refs(loaded):
                 errors.append(f"{fname}: unknown contract_reference_number {r['contract_reference_number']!r}")
             if r["provider_id"] not in providers:
                 errors.append(f"{fname}: unknown provider_id {r['provider_id']!r}")
-    for r in loaded["B_02.02.csv"]:
-        if not ISO_COUNTRY_RE.fullmatch(r["data_storage_country"]):
-            errors.append(f"B_02.02.csv: invalid data_storage_country {r['data_storage_country']!r}")
-    for r in loaded["B_07.01.csv"]:
-        if r["exit_plan_exists"] != "yes" or not r["exit_plan_reference"]:
-            errors.append("B_07.01.csv: exit plan must exist and be referenced")
+    errors.extend(_validate_dora_table_rules(loaded))
     return errors
 
 
@@ -427,6 +436,24 @@ def _collect_dora_duties_dates(kctl):
     return exit_test_date, audit_candidates
 
 
+def _read_live_provider_name(kctl):
+    rc_id, out_id = kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
+    if rc_id != 0 or not out_id.strip():
+        return None
+    try:
+        data = json.loads(out_id).get("data") or {}
+    except ValueError:
+        return None
+    name = str(data.get("ORGANIZATION_NAME") or "").strip()
+    return name or None
+
+
+def _format_prom_day(ts):
+    if ts and math.isfinite(ts) and ts > 0:
+        return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d")
+    return None
+
+
 def collect_live_dora_metadata(*, kubectl_runner=None, prom_query=None):
     """Collect non-sensitive provider and test/audit dates from the live cluster.
 
@@ -439,26 +466,20 @@ def collect_live_dora_metadata(*, kubectl_runner=None, prom_query=None):
         return prom_query(expr) if prom_query is not None else _query_live_prom_metric(kctl, expr)
 
     meta = {}
-    rc_id, out_id = kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
-    if rc_id == 0 and out_id.strip():
-        try:
-            data = json.loads(out_id).get("data") or {}
-        except ValueError:
-            data = {}
-        if data.get("ORGANIZATION_NAME"):
-            meta["provider_name"] = str(data["ORGANIZATION_NAME"]).strip()
+    provider_name = _read_live_provider_name(kctl)
+    if provider_name:
+        meta["provider_name"] = provider_name
 
     exit_test_date, audit_candidates = _collect_dora_duties_dates(kctl)
-    if exit_test_date:
-        meta["last_exit_test_date"] = exit_test_date
-    else:
-        ts_restore = _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
-        if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
-            meta["last_exit_test_date"] = datetime.fromtimestamp(ts_restore, timezone.utc).strftime("%Y-%m-%d")
+    exit_day = exit_test_date or _format_prom_day(
+        _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
+    )
+    if exit_day:
+        meta["last_exit_test_date"] = exit_day
 
-    ts_seal = _prom("max(swirl_cloud_audit_seal_day_timestamp_seconds)")
-    if ts_seal and math.isfinite(ts_seal) and ts_seal > 0:
-        audit_candidates.append(datetime.fromtimestamp(ts_seal, timezone.utc).strftime("%Y-%m-%d"))
+    seal_day = _format_prom_day(_prom("max(swirl_cloud_audit_seal_day_timestamp_seconds)"))
+    if seal_day:
+        audit_candidates.append(seal_day)
 
     if audit_candidates:
         meta["last_audit_date"] = max(audit_candidates)

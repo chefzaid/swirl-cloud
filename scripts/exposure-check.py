@@ -172,17 +172,31 @@ def _check_gated_hosts(domain: str, fetcher, result: dict) -> None:
             result["findings"].append(f"https://{host}/ answered HTTP {status} without the sign-in gate")
 
 
+def _parse_allowed_ports(raw_ports):
+    allowed = set()
+    for port in raw_ports:
+        p = int(port)
+        if p < 1 or p > 65535:
+            raise ValueError(f"Invalid allowed TCP port {port!r}")
+        allowed.add(p)
+    return allowed
+
+
+def _check_dnssec(domain, fetcher, result):
+    try:
+        result["dnssec"] = dnssec(domain, fetcher)
+        if not result["dnssec"]:
+            result["findings"].append(f"DNSSEC does not validate for {domain}")
+    except (OSError, RuntimeError, ValueError) as error:
+        result["findings"].append(f"DNSSEC could not be checked: {error}")
+
+
 def check(args, fetcher=fetch, scanner=None, records=None):
     domain = str(args.domain or "").strip().lower().rstrip(".")
     if not DOMAIN_RE.fullmatch(domain):
         raise ValueError(f"Invalid domain {args.domain!r}")
     scanner = scanner or (lambda address: asyncio.run(scan(address, range(1, 65536))))
-    allowed = set()
-    for port in args.allowed_ports:
-        p = int(port)
-        if p < 1 or p > 65535:
-            raise ValueError(f"Invalid allowed TCP port {port!r}")
-        allowed.add(p)
+    allowed = _parse_allowed_ports(args.allowed_ports)
     result = {"time": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "domain": domain,
               "addresses": {}, "gated_hosts": {}, "dnssec": None, "dns_records": [], "findings": []}
     for address in args.address:
@@ -191,12 +205,7 @@ def check(args, fetcher=fetch, scanner=None, records=None):
         for port in sorted(set(open_ports) - allowed):
             result["findings"].append(f"{address}: TCP {port} accepts connections from outside (allowed: {sorted(allowed)})")
     _check_gated_hosts(domain, fetcher, result)
-    try:
-        result["dnssec"] = dnssec(domain, fetcher)
-        if not result["dnssec"]:
-            result["findings"].append(f"DNSSEC does not validate for {domain}")
-    except (OSError, RuntimeError, ValueError) as error:
-        result["findings"].append(f"DNSSEC could not be checked: {error}")
+    _check_dnssec(domain, fetcher, result)
     if records is not None:
         result["dns_records"] = record_findings(records, args.address, fetcher)
         result["findings"] += result["dns_records"]
