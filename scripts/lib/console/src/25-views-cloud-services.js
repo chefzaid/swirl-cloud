@@ -193,29 +193,23 @@ async function renderKeys(container) {
 }
 
 function _openAuditActivityDigestModal() {
-  openAsyncAuditModal(
-    "Live Platform Audit Activity Digest",
-    "Aggregating platform audit activity by actor and action…",
-    "/v1/live/audit/summary",
-    (aSlot, res) => {
-      const smA = res.summary || {};
-      aSlot.appendChild(kpiRow(
-        kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
-        kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
-      ));
-      if ((res.topActors || []).length) {
-        aSlot.appendChild(cardSub("Top Actors", "font-weight:600;margin-bottom:6px"));
-        aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
-          cellMono(a.actor, true), cellPill(a.role, "muted"), String(a.total), String(a.allowed),
-          cellPill(a.denied, a.denied > 0 ? "warn" : "ok", true),
-        ])));
-      }
-      if ((res.topActions || []).length) {
-        aSlot.appendChild(cardSub("Top Actions", "font-weight:600;margin:12px 0 6px"));
-        aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [cellMono(x.action), String(x.count)])));
-      }
-    },
-  );
+  openAsyncAuditModal("Live Platform Audit Activity Digest", "Aggregating platform audit activity by actor and action…", "/v1/live/audit/summary", (aSlot, res) => {
+    const smA = res.summary || {};
+    aSlot.appendChild(kpiRow(
+      kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
+      kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
+    ));
+    if ((res.topActors || []).length) {
+      aSlot.appendChild(cardSub("Top Actors", "font-weight:600;margin-bottom:6px"));
+      aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
+        cellMono(a.actor, true), cellPill(a.role, "muted"), String(a.total), String(a.allowed), cellPill(a.denied, a.denied > 0 ? "warn" : "ok", true),
+      ])));
+    }
+    if ((res.topActions || []).length) {
+      aSlot.appendChild(cardSub("Top Actions", "font-weight:600;margin:12px 0 6px"));
+      aSlot.appendChild(buildTable(["Action", "Count"], res.topActions.map((x) => [cellMono(x.action), String(x.count)])));
+    }
+  });
 }
 
 function _openAuditEventDetailModal(ev) {
@@ -560,24 +554,18 @@ async function openDocArticle(articleId, anchor = "") {
 
 function _renderDocsArticleReaderCard(art) {
   const readerCard = cardBox();
-  if (!art) {
-    readerCard.appendChild(emptyState("Select an article from the left to read."));
-    return readerCard;
-  }
+  if (!art) { readerCard.appendChild(emptyState("Select an article from the left to read.")); return readerCard; }
   const headings = String(art.body || "").split("\n").filter((l) => l.startsWith("## ")).map((l) => l.slice(3).trim());
   readerCard.appendChild(el("div", { class: "card-header" },
-    divBox(el("h2", { style: "margin:0;font-size:20px", text: art.title }),
-      cardSub(art.description || ""),
-    ),
+    divBox(el("h2", { style: "margin:0;font-size:20px", text: art.title }), cardSub(art.description || "")),
     pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown"))),
   ));
   if (headings.length > 1) {
     readerCard.appendChild(filterPills("margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)", subSpan("On this page:", "margin-right:4px;align-self:center"),
       ...headings.map((h) => filterPill(h, false, () => {
-          const slug = "doc-h-" + docHeadingSlug(h);
-          const node = document.getElementById(slug);
-          if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
-        })),
+        const node = document.getElementById("doc-h-" + docHeadingSlug(h));
+        if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
+      })),
     ));
   }
   readerCard.appendChild(renderSafeMarkdown(art.body, art.section || ""));
@@ -976,8 +964,7 @@ function _renderMarketplaceLivePreviewsCard(slot, { prvAppIn, prvMrIn, prvTtlIn 
       const rows = (await apiGet("/v1/live/previews")).previews || [];
       livePrvSlot.textContent = "";
       livePrvSlot.appendChild(rows.length ? buildTable(["Namespace", "App", "MR", "Phase", "Expires", "Action"], rows.map((p) => [
-        cellMono(p.namespace), p.app || "—", p.mrNumber ? `!${p.mrNumber}` : "—",
-        cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"), formatDate(p.expiresAt),
+        cellMono(p.namespace), p.app || "—", p.mrNumber ? `!${p.mrNumber}` : "—", cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"), formatDate(p.expiresAt),
         btn("Delete Live Namespace", async () => {
           try { await apiRequest("DELETE", `/v1/live/previews/${encodeURIComponent(p.namespace)}`); toast(`Deleted live preview namespace ${p.namespace}`, "warn"); loadLivePreviews(); } catch (e) { toast(e.message, "err"); }
         }, "btn btn-sm btn-danger"),
@@ -987,8 +974,7 @@ function _renderMarketplaceLivePreviewsCard(slot, { prvAppIn, prvMrIn, prvTtlIn 
   slot.appendChild(cardBox(cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
     try {
       const res = await apiRequest("POST", "/v1/live/previews", { app_name: prvAppIn.value.trim(), mr_number: Number(prvMrIn.value) || 1, ttl_hours: Number(prvTtlIn.value) || 48 });
-      toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
-      loadLivePreviews();
+      toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok"); loadLivePreviews();
     } catch (e) { toast(e.message, "err"); }
   }, "btn btn-sm btn-primary"))), livePrvSlot));
   loadLivePreviews();
@@ -1191,22 +1177,17 @@ function _renderAiGatewayEvaluatorCard(models) {
     textInput("e.g. code-assistant or recruitment (Annex III)", "code-assistant"), textInput("Required for Annex III high-risk use cases"), textInput("Risk assessment ref (e.g. DPIA-2026-01)"), divBox(), divBox(),
   ];
   return cardMt(
-    cardHeader("Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator", null, cellPill("Zero Prompt Logging · Local-Only Confidential Routing", "ok")),
-    gwErr,
+    cardHeader("Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator", null, cellPill("Zero Prompt Logging · Local-Only Confidential Routing", "ok")), gwErr,
     formRow(formField("Target Model", gwModelSel), formField("Data Classification", gwClassSel), formField("Declared Use Case", gwUseIn)),
     formRow(formField("Human Oversight Owner (Annex III)", gwOwnerIn), formField("Risk Assessment Reference", gwRefIn)),
     btnSm("Evaluate AI Gateway Policy & Art. 50 Headers", async () => {
       gwErr.textContent = ""; gwOut.textContent = "";
       try {
-        const r = await apiRequest("POST", "/ai/gateway/simulate", {
-          project: state.project, model_id: gwModelSel.value, data_class: gwClassSel.value, use_case: gwUseIn.value.trim(),
-          oversight_owner: gwOwnerIn.value.trim() || null, risk_assessment_ref: gwRefIn.value.trim() || null,
-        });
+        const r = await apiRequest("POST", "/ai/gateway/simulate", { project: state.project, model_id: gwModelSel.value, data_class: gwClassSel.value, use_case: gwUseIn.value.trim(), oversight_owner: gwOwnerIn.value.trim() || null, risk_assessment_ref: gwRefIn.value.trim() || null });
         gwOut.appendChild(divStyled("margin-top:10px", callout(`Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached`, "ok"), codeBox(JSON.stringify(r, null, 2))));
         toast("AI Gateway policy passed with EU AI Act Art. 50 headers", "ok");
       } catch (e) { gwErr.appendChild(renderActionableError(e)); }
-    }, "btn btn-primary btn-sm"),
-    gwOut,
+    }, "btn btn-primary btn-sm"), gwOut,
   );
 }
 

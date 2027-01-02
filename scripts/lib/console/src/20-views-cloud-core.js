@@ -199,27 +199,21 @@ const _OVERVIEW_LIVE_LAUNCHERS = [
 ];
 
 function _renderOverviewLiveHero(container, me) {
-  const liveKpiSlot = kpiRow(kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"),
-    kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
-    kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"),
-    kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
-    kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"),
-    kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
+  const liveKpiSlot = kpiRow(
+    kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"), kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
+    kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"), kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
+    kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"), kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
   );
   container.appendChild(cardMb(
     cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", divStyled("display:flex;gap:6px;flex-wrap:wrap;align-items:center",
-      btnSm("Incident Triage", openLiveIncidentTriageModal),
-      buildAutoRefreshControl(),
+      btnSm("Incident Triage", openLiveIncidentTriageModal), buildAutoRefreshControl(),
       cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
       cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
       cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
       cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
     )),
     liveKpiSlot,
-    grid3(_OVERVIEW_LIVE_LAUNCHERS.map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run },
-      choiceTitle(spanText(c.title), cellPill(c.tag, "ok")),
-      choiceDesc(c.desc),
-    ))),
+    grid3(_OVERVIEW_LIVE_LAUNCHERS.map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run }, choiceTitle(spanText(c.title), cellPill(c.tag, "ok")), choiceDesc(c.desc)))),
   ));
   _populateOverviewLiveKpis(liveKpiSlot);
 }
@@ -277,8 +271,9 @@ function _renderOverviewTopConsumersCard(container) {
     if (!topData || !topData.available) return;
     let activeMode = "topCpu";
     const [tabsEl, bodyEl] = [filterPills(), divBox()];
+    const curMode = () => _TOP_CONSUMER_MODES.find((x) => x.id === activeMode) || _TOP_CONSUMER_MODES[0];
     function paintTop() {
-      const m = _TOP_CONSUMER_MODES.find((x) => x.id === activeMode) || _TOP_CONSUMER_MODES[0];
+      const m = curMode();
       tabsEl.textContent = "";
       for (const opt of _TOP_CONSUMER_MODES) tabsEl.appendChild(filterPill(`${opt.label} (${(topData[opt.id] || []).length})`, activeMode === opt.id, () => { activeMode = opt.id; paintTop(); }));
       const rows = topData[m.id] || [];
@@ -288,10 +283,7 @@ function _renderOverviewTopConsumersCard(container) {
     }
     paintTop();
     topCard.style.display = "";
-    topCard.appendChild(cardHeader("Live SRE Top-Consumers Leaderboard (kubectl top)", "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01.", pageActions(tabsEl, btnSm("Export CSV", () => {
-      const m = _TOP_CONSUMER_MODES.find((x) => x.id === activeMode) || _TOP_CONSUMER_MODES[0];
-      downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]]));
-    }))));
+    topCard.appendChild(cardHeader("Live SRE Top-Consumers Leaderboard (kubectl top)", "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01.", pageActions(tabsEl, btnSm("Export CSV", () => { const m = curMode(); downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]])); }))));
     topCard.appendChild(bodyEl);
   }).catch(() => {});
 }
@@ -395,17 +387,12 @@ function _renderOverviewChecklistAndObs(container) {
     cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })),
     meter(doneCnt, steps.length),
     divStyled("display:flex;flex-direction:column;gap:8px;margin-top:12px", steps.map((s) =>
-      toolbarRow("margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)",
-        checkRowBox("", cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)),
-        btnSm(s.action, s.run),
-      ),
+      toolbarRow("margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)", checkRowBox("", cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)), btnSm(s.action, s.run)),
     )),
   ));
   const obsSlot = divBox();
   container.appendChild(obsSlot);
-  apiGet("/observability/cluster").then((obs) => {
-    if (obs && obs.available) _renderOverviewLiveObsCard(obsSlot, obs);
-  }).catch(() => {});
+  apiGet("/observability/cluster").then((obs) => { if (obs && obs.available) _renderOverviewLiveObsCard(obsSlot, obs); }).catch(() => {});
 }
 
 function _openTofuProviderModal() {
@@ -983,28 +970,16 @@ async function renderSnapshots(container) {
 }
 
 function _openRequestPeeringModal(vpcs) {
-  const srcSel = selBox(...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`)));
-  const dstIn = textInput("Target VPC resource ID (net_...)");
-  const errSlot = divBox();
-  openModal("Request VPC Peering", divBox(errSlot,
-    fieldStyled("margin-bottom:10px", "Source VPC (this project)", srcSel),
-    formField("Target VPC ID", dstIn),
-  ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "Request",
-      onclick: async () => {
-        errSlot.textContent = "";
-        try {
-          await apiRequest("POST", `${scopeBase()}/peerings`, { source_network_id: srcSel.value, target_network_id: dstIn.value.trim() });
-          closeModal();
-          toast("VPC peering requested (awaits target owner approval)", "ok");
-          renderView();
-        } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-      },
-    }),
+  const [srcSel, dstIn, errSlot] = [selBox(...vpcs.map((v) => optEl(v.id, `${v.name} (${v.id})`))), textInput("Target VPC resource ID (net_...)"), divBox()];
+  openModal("Request VPC Peering", divBox(errSlot, fieldStyled("margin-bottom:10px", "Source VPC (this project)", srcSel), formField("Target VPC ID", dstIn)), [
+    btn(t("cancel"), closeModal),
+    btn("Request", async () => {
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/peerings`, { source_network_id: srcSel.value, target_network_id: dstIn.value.trim() });
+        closeModal(); toast("VPC peering requested (awaits target owner approval)", "ok"); renderView();
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    }, "btn btn-primary"),
   ]);
 }
 
@@ -1107,9 +1082,7 @@ function _renderClusterGovernanceCard(slot, liveGov) {
     cardHeader("Live Cluster Scheduling Governance, Disruption Guards & Storage Classes",
       `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`,
       btnSm("Export Governance CSV", () => _exportClusterGovernanceCsv(pcs, pdbs, scs))),
-    pcs.length ? divStyled("margin-bottom:12px", subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
-      cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods)),
-    ]))) : null,
+    pcs.length ? divStyled("margin-bottom:12px", subHeading(`Workload Priority Tiers (${pcs.length})`), buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [cellMono(p.name, true), cellPill(p.value, p.value >= 500000 ? "info" : (p.value < 0 ? "muted" : "ok"), true), p.preemptionPolicy, cellMono(String(p.activePods))]))) : null,
     pdbs.length ? divStyled("margin-bottom:12px", subHeading(`PodDisruptionBudgets (${pdbs.length})`), buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
       cellPillMono(p.namespace), cellMono(p.name, true), cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
       `${p.currentHealthy} / ${p.desiredHealthy}`, cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
@@ -1117,8 +1090,7 @@ function _renderClusterGovernanceCard(slot, liveGov) {
     scs.length ? divStyled("margin-bottom:10px", subHeading(`StorageClasses (${scs.length}) & Namespace LimitRanges (${lrs.length})`), buildTable(["StorageClass", "Provisioner", "Reclaim / Binding", "Expansion", "Encryption"], scs.map((s) => [
       divStyled("display:flex;gap:6px;align-items:center", cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
       cellMono(s.provisioner), `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
-      cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
-      cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
+      cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"), cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
     ]))) : null,
     _buildClusterLimitRangesStrip(lrs),
   ));

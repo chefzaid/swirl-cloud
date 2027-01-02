@@ -922,17 +922,16 @@ function _sidebarNavGroups() {
       item("directory", "PR", "navDirectory", { badge: state.directory.reduce((a, o) => a + o.projects.length, 0) || null }),
     ]),
     grp("grpInfra", [
-      item("resources", "RS", "navResources", { badge: state.resources.length || null }), item("topology", "TP", "navTopology"),
-      item("firewalls", "FW", "navFirewalls"), item("vpn", "WG", "navVpn"), item("peerings", "VP", "navPeerings"),
-      item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"), item("snapshots", "SN", "navSnapshots"),
-      item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
+      item("resources", "RS", "navResources", { badge: state.resources.length || null }), item("topology", "TP", "navTopology"), item("firewalls", "FW", "navFirewalls"),
+      item("vpn", "WG", "navVpn"), item("peerings", "VP", "navPeerings"), item("storage-drains", "S3", "navStorageDrains"), item("vmware", "VW", "navVmware"),
+      item("snapshots", "SN", "navSnapshots"), item("hosts", "HV", "navHosts"), item("baremetal", "BM", "navBareMetal"),
     ]),
     grp("grpApps", [item("apps", "AP", "navApps"), item("config-webhooks", "CF", "navConfigWebhooks"), item("dev-studio", "DW", "navDevStudio"), item("ai-hub", "AI", "navAiHub")]),
     grp("grpFinops", [item("finops", "EU", "navFinops"), item("approvals", "OK", "navApprovals", { badge: pendingAppr || null, warn: pendingAppr > 0 }), item("org-exit", "EX", "navOrgExit"), item("keys", "KY", "navKeys")]),
     grp("grpSecurity", [
-      item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"),
-      item("audit", "AU", "navAudit"), item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"),
-      item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }), item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
+      item("compliance", "CM", "navCompliance"), item("security-trust", "ZT", "navSecurityTrust"), item("partner", "PT", "navPartner"), item("audit", "AU", "navAudit"),
+      item("transparency", "TL", "navTransparency"), item("regions", "RG", "navRegions"), item("docs", "DC", "navDocs", { badge: state.docsArticles.length || null }),
+      item("recycle", "RB", "navRecycle", { badge: state.deletedResources.length || null }),
     ]),
   ];
 }
@@ -1176,22 +1175,18 @@ async function _openVmSerialConsoleModal(res, errSlot) {
     const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
     const origin = window.location ? window.location.origin : "";
     const cmd = `./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol serial --connect`;
-    const protoBadge = el("span", { class: "badge", text: "disconnected" });
+    const [protoBadge, inputEl] = [el("span", { class: "badge", text: "disconnected" }), el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true })];
     const termOut = codeBox("Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL).", "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap");
-    const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
     const wsCtrl = _createVmSerialWsController(res, s, protoBadge, termOut, inputEl);
     inputEl.addEventListener("keydown", (ev) => { if (ev.key === "Enter") wsCtrl.sendLine(); });
     const bodyNode = divBox(
       el("div", { class: "secret-once" }, cellStrong(`Single-use SHA-256 console ticket (expires ${formatDate(s.session.expires_at)} · logged to audit_events):`), codeBox(cmd, "margin-top:8px")),
-      toolbarRow("margin-top:12px", cellStrong("Live KubeVirt Serial WebSocket Stream"), protoBadge),
-      termOut,
+      toolbarRow("margin-top:12px", cellStrong("Live KubeVirt Serial WebSocket Stream"), protoBadge), termOut,
       divStyled("display:flex;gap:8px;margin-top:8px", inputEl, btnSm("Send", wsCtrl.sendLine)),
     );
     openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
       btnSm("Connect Live Serial", () => { wsCtrl.connect().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); }, "btn btn-sm btn-primary"),
-      btnSm("VNC Ticket", () => _mintVmVncTicket(res, origin)),
-      btnSm("Copy CLI", () => copyText(cmd, "Console ticket CLI")),
-      btn(t("close"), closeModal),
+      btnSm("VNC Ticket", () => _mintVmVncTicket(res, origin)), btnSm("Copy CLI", () => copyText(cmd, "Console ticket CLI")), btn(t("close"), closeModal),
     ], wsCtrl.disconnect);
   } catch (e) { errSlot.appendChild(renderActionableError(e)); }
 }

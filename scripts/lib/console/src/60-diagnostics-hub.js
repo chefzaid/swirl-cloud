@@ -877,8 +877,7 @@ const _DIAG_HUB_PIN_KEY = "swirl_console_pinned_audits_v1";
 const _DIAG_HUB_RECENT_KEY = "swirl_console_recent_audits_v1";
 
 function _loadDiagnosticsHubPrefs() {
-  let pinnedSet = new Set();
-  let recentList = [];
+  let [pinnedSet, recentList] = [new Set(), []];
   try {
     const saved = JSON.parse(localStorage.getItem(_DIAG_HUB_PIN_KEY) || "[]");
     if (Array.isArray(saved)) pinnedSet = new Set(saved.map(String));
@@ -886,15 +885,9 @@ function _loadDiagnosticsHubPrefs() {
     if (Array.isArray(savedRec)) recentList = savedRec.map(String).slice(0, 15);
   } catch (_e) {}
   return {
-    pinnedSet,
-    getRecent: () => recentList,
-    clearRecent: () => {
-      recentList = [];
-      try { localStorage.removeItem(_DIAG_HUB_RECENT_KEY); } catch (_e) {}
-    },
-    savePins: () => {
-      try { localStorage.setItem(_DIAG_HUB_PIN_KEY, JSON.stringify(Array.from(pinnedSet))); } catch (_e) {}
-    },
+    pinnedSet, getRecent: () => recentList,
+    clearRecent: () => { recentList = []; try { localStorage.removeItem(_DIAG_HUB_RECENT_KEY); } catch (_e) {} },
+    savePins: () => { try { localStorage.setItem(_DIAG_HUB_PIN_KEY, JSON.stringify(Array.from(pinnedSet))); } catch (_e) {} },
     recordRecent: (title) => {
       recentList = [title, ...recentList.filter((x) => x !== title)].slice(0, 15);
       try { localStorage.setItem(_DIAG_HUB_RECENT_KEY, JSON.stringify(recentList)); } catch (_e) {}
