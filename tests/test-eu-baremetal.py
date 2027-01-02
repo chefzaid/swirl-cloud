@@ -347,6 +347,36 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertEqual(2, s2["skipped"])
         self.assertIn("/v1/baremetal/providers/{provider}/credentials", oa["paths"])
         self.assertIn("/v1/baremetal/providers/{provider}/sync", oa["paths"])
+        self.assertIn("/v1/baremetal/network/plan", oa["paths"])
+        self.assertIn("/v1/baremetal/tofu-export", oa["paths"])
+
+        # Private L2 / WireGuard network plan (scaleway + hetzner -> cross-provider WireGuard mesh enabled!)
+        st_np, np_res = self._req("GET", "/v1/baremetal/network/plan")
+        self.assertEqual(200, st_np)
+        self.assertTrue(np_res["crossProviderWireGuardMesh"])
+        self.assertEqual(2, np_res["providerSegmentCount"])
+        self.assertEqual(64, len(np_res["planSha256"]))
+
+        # OpenTofu HCL fleet export
+        st_tf, tf_res = self._req("GET", "/v1/baremetal/tofu-export")
+        self.assertEqual(200, st_tf)
+        self.assertGreaterEqual(tf_res["serverCount"], 3)
+        self.assertIn("./opentofu/modules/baremetal-eu", tf_res["hcl"])
+        self.assertNotIn(sentinel_secret, tf_res["hcl"])
+
+        # New CLI subcommands parity (network-plan, tofu-export, bmc, power)
+        for sub_args in (
+            ["baremetal", "network-plan"],
+            ["baremetal", "tofu-export"],
+            ["baremetal", "bmc", sid, "--ttl-minutes", "15"],
+            ["baremetal", "power", sid, "--power-action", "soft-reboot", "--reason", "kernel-patch"],
+            ["baremetal", "wipe-certificates"],
+        ):
+            out = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/swirl-cli.py"), "--db", self.db_path, "--role", "admin", *sub_args],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertTrue(json.loads(out.stdout))
 
 
 class _MockVaultClient:
@@ -355,13 +385,19 @@ class _MockVaultClient:
 
     def __init__(self):
         self.writes = []
+        self.store = {}
 
     def _ensure_token(self):
         return "mock-vault-token"
 
     def _raw_request(self, method, path, body=None, token=None):
-        self.writes.append((method, path, body, token))
-        return 200, {"data": {"version": 1}}
+        if method == "POST":
+            self.writes.append((method, path, body, token))
+            self.store[path] = (body or {}).get("data") or {}
+            return 200, {"data": {"version": 1}}
+        if method == "GET" and path in self.store:
+            return 200, {"data": {"data": self.store[path]}}
+        return 404, {"errors": ["not found"]}
 
 
 class EuBareMetalAdapterAndVaultTests(unittest.TestCase):
@@ -462,6 +498,26 @@ class EuBareMetalAdapterAndVaultTests(unittest.TestCase):
         for tbl in ("baremetal_provider_accounts", "audit_events"):
             rows = [dict(r) for r in self.plane.conn.execute(f"SELECT * FROM {tbl}").fetchall()]
             self.assertNotIn(secret_val, json.dumps(rows))
+
+        # Live Vault-backed power dispatch uses in-memory Vault secret and never leaks it
+        hz_pass = "HZ-VAULT-ONLY-POWER-PASS-777"
+        bm.bind_provider_credentials(
+            self.plane, "hetzner", {"HETZNER_ROBOT_USER": "hz-u", "HETZNER_ROBOT_PASSWORD": hz_pass}, vault_client=vault,
+        )
+        srv = bm.provision_server(
+            self.plane, provider="hetzner", sku="hetzner-ax42", hostname="hz-live-pwr-01",
+            datacenter="FSN1", mode="adopt", provider_server_ref="888123",
+        )["server"]
+        dispatched_urls = []
+        pwr = bm.run_power_action(
+            self.plane, srv["id"], "hard-power-cycle", reason="hung-bmc",
+            live_dispatch=True, vault_client=vault,
+            transport=lambda m, u, h, b: (dispatched_urls.append((m, u, b)), (200, '{"reset": true}'))[1],
+        )
+        self.assertTrue(pwr["liveDispatch"]["dispatched"])
+        self.assertEqual("live-provider-api", pwr["liveDispatch"]["mode"])
+        self.assertTrue(any("/reset/888123" in u for _, u, _ in dispatched_urls))
+        self.assertNotIn(hz_pass, json.dumps(pwr))
 
 
 if __name__ == "__main__":
