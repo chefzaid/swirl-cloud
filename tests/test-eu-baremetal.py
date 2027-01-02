@@ -302,13 +302,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 36 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 37 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(36, len(bm_tools))
+        self.assertEqual(37, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -344,6 +344,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_jurisdiction_audit", {}),
             ("swirl_baremetal_burn_in_summary", {"max_wear_pct": 80}),
             ("swirl_baremetal_wireguard_mesh", {"port": 51820, "mtu": 1420, "rotation_days": 90}),
+            ("swirl_baremetal_readiness_seal", {"org_name": "Acme EU"}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -761,7 +762,18 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("<VAULT_KV_INJECTED_AT_BOOT>", wg_res["configs"][0]["wg0Conf"])
         self.assertEqual(64, len(wg_res["meshSha256"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, firmware-audit, rfp-pack, rack-plan, jurisdiction-audit, burn-in-summary, wireguard-mesh, bmc, power, summary, burn-in-script)
+        # EU Bare-Metal Sovereignty & Operational Readiness Seal (50th /v1/baremetal/* route)
+        self.assertIn("/v1/baremetal/readiness-seal", oa["paths"])
+        self.assertEqual(50, len([p for p in oa["paths"] if p.startswith("/v1/baremetal")]))
+        st_rs, rs_res = self._req("GET", "/v1/baremetal/readiness-seal?org_name=Acme+EU")
+        self.assertEqual(200, st_rs)
+        self.assertEqual("Acme EU", rs_res["orgName"])
+        self.assertEqual(5, len(rs_res["pillars"]))
+        self.assertEqual(0, rs_res["cloudActExposedCount"])
+        self.assertIn("# EU Bare-Metal Sovereignty & Readiness Seal — Acme EU", rs_res["markdown"])
+        self.assertEqual(64, len(rs_res["sealSha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, latency-matrix, renewals, migration-plan, benchmarks, dr-simulate, budget-forecast, firmware-audit, rfp-pack, rack-plan, jurisdiction-audit, burn-in-summary, wireguard-mesh, readiness-seal, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -790,6 +802,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "jurisdiction-audit"],
             ["baremetal", "burn-in-summary", "--max-wear-pct", "80"],
             ["baremetal", "wireguard-mesh", "--port", "51820", "--mtu", "1420", "--rotation-days", "90"],
+            ["baremetal", "readiness-seal", "--org-name", "Acme EU"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
