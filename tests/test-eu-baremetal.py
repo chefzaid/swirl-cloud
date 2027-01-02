@@ -358,6 +358,16 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/tofu-export", oa["paths"])
         self.assertIn("/v1/baremetal/summary", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/burn-in-script", oa["paths"])
+        self.assertIn("/v1/baremetal/servers/{id}/order-payload", oa["paths"])
+
+        # Order payload & 5-check preflight readiness via HTTP API
+        st_op, op_res = self._req("GET", f"/v1/baremetal/servers/{sid}/order-payload")
+        self.assertEqual(200, st_op)
+        self.assertEqual("POST", op_res["request"]["method"])
+        self.assertIn("/zones/fr-par-1/servers", op_res["request"]["endpoint"])
+        self.assertEqual(64, len(op_res["payloadSha256"]))
+        self.assertTrue(op_res["preflight"]["euJurisdiction"])
+        self.assertFalse(op_res["readyForLiveOrder"])  # not yet vault-bound & no ssh key
 
         # Burn-in collector bash probe script is valid bash syntax (bash -n)
         st_bi, bi_res = self._req("GET", f"/v1/baremetal/servers/{sid}/burn-in-script")
@@ -394,6 +404,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "tofu-export"],
             ["baremetal", "summary"],
             ["baremetal", "burn-in-script", sid],
+            ["baremetal", "order-payload", sid],
             ["baremetal", "bmc", sid, "--ttl-minutes", "15"],
             ["baremetal", "power", sid, "--power-action", "soft-reboot", "--reason", "kernel-patch"],
             ["baremetal", "wipe-certificates"],
@@ -544,6 +555,20 @@ class EuBareMetalAdapterAndVaultTests(unittest.TestCase):
         self.assertEqual("live-provider-api", pwr["liveDispatch"]["mode"])
         self.assertTrue(any("/reset/888123" in u for _, u, _ in dispatched_urls))
         self.assertNotIn(hz_pass, json.dumps(pwr))
+
+        # Order payload compiler supports all 8 EU dedicated hosters with zero secrets
+        cat = bm_cat.load_catalog()
+        for pid, meta in cat["providers"].items():
+            sku = next(o["sku"] for o in cat["offerings"] if o["provider"] == pid)
+            sample = {
+                "provider": pid, "sku": sku, "hostname": f"bm-{pid[:4]}-01",
+                "datacenter": meta["datacenters"][0]["id"], "k3s_role": "worker",
+                "os_template": meta["osTemplates"][0], "disk_layout": "raid1-nvme-luks", "vlan_id": "vlan-10",
+            }
+            compiled = bm_adapters.compile_provider_order_payload(sample, ssh_public_key="ssh-ed25519 AAAA test@eu")
+            self.assertEqual("POST", compiled["request"]["method"], pid)
+            self.assertTrue(compiled["request"]["endpoint"].startswith("https://"), pid)
+            self.assertNotIn(hz_pass, json.dumps(compiled))
 
 
 if __name__ == "__main__":
