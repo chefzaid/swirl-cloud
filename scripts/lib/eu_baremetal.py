@@ -2810,3 +2810,79 @@ def build_procurement_rfp_pack(
         "shortlist": shortlist, "markdown": md,
         "rfpSha256": sha256_canonical_json({"org": org, "nodes": nodes, "skus": [s["sku"] for s in shortlist]}),
     }
+
+
+def _rack_server_spec(srv: dict[str, Any], sku_map: dict[str, dict[str, Any]], voltage_v: int) -> dict[str, Any]:
+    sku_info = sku_map.get(str(srv.get("sku") or ""), {})
+    cores = int(srv.get("cores") or sku_info.get("cores") or 8)
+    ram = int(srv.get("ram_gib") or sku_info.get("ramGib") or 64)
+    has_gpu = bool(sku_info.get("gpu"))
+    u_height = 2 if (has_gpu or cores >= 48 or ram >= 256) else 1
+    load_w = round(110.0 + cores * 4.5 + ram * 0.35 + (280.0 if has_gpu else 0.0), 1)
+    peak_w = round(load_w * 1.35, 1)
+    return {
+        "hostname": srv.get("hostname") or "bm-node", "provider": srv.get("provider") or "redfish-byo",
+        "datacenter": srv.get("datacenter") or "EU-COLO", "sku": srv.get("sku") or "custom",
+        "uHeight": u_height, "dualPsu": True, "loadWatts": load_w, "peakWatts": peak_w,
+        "feedFailoverAmps": round(peak_w / float(voltage_v), 2),
+        "coolingBtuPerHour": round(load_w * 3.412, 1),
+        "torDataPorts": 2, "oobBmcPorts": 1,
+    }
+
+
+def _render_rack_ascii(items: list[dict[str, Any]], rack_u: int) -> str:
+    lines = [
+        f"+--- EU SOVEREIGN RACK ({rack_u}U · 230V A+B DUAL-PDU) ---+",
+        "| U42 | [ToR-SW-A] 10/25GbE Leaf Switch A (1U)     |",
+        "| U41 | [ToR-SW-B] 10/25GbE Leaf Switch B (1U)     |",
+        "| U40 | [OOB-MGMT] 1GbE IPMI/Redfish Switch (1U)   |",
+    ]
+    cur = rack_u - 3
+    for it in items:
+        span = f"U{cur:02d}" if it["uHeight"] == 1 else f"U{cur:02d}-U{cur - it['uHeight'] + 1:02d}"
+        lines.append(f"| {span:<7} | {it['hostname']:<18} {it['provider']:<10} {it['loadWatts']:>5.0f}W |")
+        cur -= it["uHeight"]
+    lines.append(f"| FREE    | {max(0, cur)}U remaining airflow / expansion space   |")
+    lines.append("+--------------------------------------------------+")
+    return "\n".join(lines) + "\n"
+
+
+def build_rack_power_plan(
+    plane,
+    *,
+    rack_u: int = 42,
+    voltage_v: int = 230,
+    pdu_breaker_amps: float = 16.0,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Plan EU dedicated-server rack U-height, dual-PSU A+B amps/kW, ToR ports & cooling BTU/h."""
+    rack_u = max(12, min(48, int(rack_u or 42)))
+    voltage_v = max(200, min(240, int(voltage_v or 230)))
+    breaker = max(10.0, min(63.0, float(pdu_breaker_amps or 16.0)))
+    cat = bm_cat.load_catalog(catalog_path)
+    sku_map = {o["sku"]: o for o in cat.get("offerings") or []}
+    active = [s for s in list_servers(plane)["items"] if s.get("status") not in ("decommissioned", "quarantined")]
+    ref_mode = not active
+    targets = active or [
+        {"hostname": "eu-cp-01", "provider": "ovhcloud", "datacenter": "GRA", "sku": "ovh-advance-1-gen2", "cores": 8, "ram_gib": 64},
+        {"hostname": "eu-cp-02", "provider": "scaleway", "datacenter": "fr-par-1", "sku": "scw-em-a610r-nvme", "cores": 12, "ram_gib": 64},
+        {"hostname": "eu-cp-03", "provider": "hetzner", "datacenter": "FSN1", "sku": "hetzner-ax42", "cores": 8, "ram_gib": 64},
+    ]
+    items = [_rack_server_spec(s, sku_map, voltage_v) for s in targets]
+    used_u = 3 + sum(x["uHeight"] for x in items)
+    total_load_w = round(sum(x["loadWatts"] for x in items) + 180.0, 1)
+    total_peak_w = round(sum(x["peakWatts"] for x in items) + 220.0, 1)
+    failover_amps = round(total_peak_w / float(voltage_v), 2)
+    safe_breaker = round(breaker * 0.80, 2)
+    return {
+        "mode": ("active-fleet", "reference-3-hoster-fleet")[ref_mode],
+        "rackUnitsTotal": rack_u, "rackUnitsUsed": used_u, "rackUnitsFree": max(0, rack_u - used_u),
+        "voltageV": voltage_v, "pduBreakerAmps": breaker, "safeBreakerAmps80Pct": safe_breaker,
+        "totalLoadKw": round(total_load_w / 1000.0, 2), "totalPeakKw": round(total_peak_w / 1000.0, 2),
+        "nPlus1FailoverAmps": failover_amps, "pduRedundancySafe": failover_amps <= safe_breaker,
+        "totalCoolingBtuPerHour": round(total_load_w * 3.412, 1),
+        "torDataPortsRequired": sum(x["torDataPorts"] for x in items),
+        "oobBmcPortsRequired": sum(x["oobBmcPorts"] for x in items),
+        "items": items, "rackDiagramAscii": _render_rack_ascii(items, rack_u),
+        "planSha256": sha256_canonical_json({"u": used_u, "amps": failover_amps, "hosts": [x["hostname"] for x in items]}),
+    }

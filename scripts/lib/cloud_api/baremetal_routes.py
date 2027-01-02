@@ -283,6 +283,12 @@ def _fleet_planning_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) -
             min_storage_gib=_qs_int(qs, "min_storage_gib") or 900,
             max_unit_monthly_eur=_qs_opt_float(qs, "max_unit_eur"),
         ),
+        "rack-plan": lambda: eu_baremetal.build_rack_power_plan(
+            ctx.plane,
+            rack_u=_qs_int(qs, "rack_u") or 42,
+            voltage_v=_qs_int(qs, "voltage_v") or 230,
+            pdu_breaker_amps=_qs_opt_float(qs, "pdu_amps") or 16.0,
+        ),
     }
 
 
