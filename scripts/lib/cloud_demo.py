@@ -270,50 +270,33 @@ def convert_demo_to_paid(plane, org_id, *, new_quota, target_host_id=None,
         raise cp.NotFoundError(f"Demo account {org_id!r} not found")
     if row["status"] == "deleted":
         raise DemoPolicyError("Cannot convert a deleted demo account")
-
     current = cp.utcnow(now)
     ts = cp.iso(current)
     plane.set_quota(org_id, row["project_id"], new_quota, actor=actor, role=role, now=current)
-
-    kept_ids = []
-    migrated_ids = []
+    kept_ids, migrated_ids = [], []
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
-        res_rows = plane.conn.execute(
-            "SELECT id, host_id, tags_json FROM resources WHERE org_id=? AND deleted_at IS NULL", (org_id,)
-        ).fetchall()
+        res_rows = plane.conn.execute("SELECT id, host_id, tags_json FROM resources WHERE org_id=? AND deleted_at IS NULL", (org_id,)).fetchall()
         for r in res_rows:
             kept_ids.append(r["id"])
-            tags = json.loads(r["tags_json"])
-            tags["tier"] = "paid"
+            tags = {**json.loads(r["tags_json"]), "tier": "paid"}
             new_host = target_host_id if (target_host_id and r["host_id"] is not None) else r["host_id"]
             if target_host_id and r["host_id"] is not None and new_host != r["host_id"]:
                 migrated_ids.append(r["id"])
-            plane.conn.execute(
-                "UPDATE resources SET tags_json=?, host_id=?, updated_at=? WHERE id=?",
-                (json.dumps(tags, sort_keys=True), new_host, ts, r["id"]),
-            )
-        plane.conn.execute(
-            "UPDATE demo_accounts SET status='converted', converted_at=? WHERE org_id=?",
-            (ts, org_id),
-        )
+            plane.conn.execute("UPDATE resources SET tags_json=?, host_id=?, updated_at=? WHERE id=?", (json.dumps(tags, sort_keys=True), new_host, ts, r["id"]))
+        plane.conn.execute("UPDATE demo_accounts SET status='converted', converted_at=? WHERE org_id=?", (ts, org_id))
         plane._record_audit(
             actor, role, "demo.convert_paid", org_id, row["project_id"], org_id,
-            {"status": row["status"]},
-            {"status": "converted", "kept_resources": kept_ids, "migrated_resources": migrated_ids},
+            {"status": row["status"]}, {"status": "converted", "kept_resources": kept_ids, "migrated_resources": migrated_ids},
             "allowed", "demo converted to paying account", current,
         )
         plane.conn.execute("COMMIT")
     except Exception:
         plane.conn.execute("ROLLBACK")
         raise
-
     return {
-        "org_id": org_id,
-        "status": "converted",
-        "converted_at": ts,
-        "kept_resources": kept_ids,
-        "migrated_resources": migrated_ids,
+        "org_id": org_id, "status": "converted", "converted_at": ts,
+        "kept_resources": kept_ids, "migrated_resources": migrated_ids,
         "quota": plane.get_quota(org_id, row["project_id"]),
     }
 

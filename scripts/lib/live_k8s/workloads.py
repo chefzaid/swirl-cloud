@@ -1177,42 +1177,30 @@ class WorkloadsMixin:
         timezone_name: str, action: str, target_rep: int, image: str,
     ) -> dict[str, Any]:
         return {
-            "apiVersion": "batch/v1",
-            "kind": "CronJob",
+            "apiVersion": "batch/v1", "kind": "CronJob",
             "metadata": {
-                "name": cj_name,
-                "namespace": ns,
+                "name": cj_name, "namespace": ns,
                 "labels": {
-                    "swirl-cloud.io/managed-by": "cloud-control-plane",
-                    "swirl-cloud.io/office-hours": "true",
-                    "swirl-cloud.io/deployment": dep,
-                    "swirl-cloud.io/office-hours-action": action,
+                    "swirl-cloud.io/managed-by": "cloud-control-plane", "swirl-cloud.io/office-hours": "true",
+                    "swirl-cloud.io/deployment": dep, "swirl-cloud.io/office-hours-action": action,
                     "swirl-cloud.io/target-replicas": str(target_rep),
                 },
             },
             "spec": {
-                "schedule": schedule_expr,
-                "timeZone": timezone_name,
-                "concurrencyPolicy": "Forbid",
-                "successfulJobsHistoryLimit": 2,
-                "failedJobsHistoryLimit": 2,
+                "schedule": schedule_expr, "timeZone": timezone_name, "concurrencyPolicy": "Forbid",
+                "successfulJobsHistoryLimit": 2, "failedJobsHistoryLimit": 2,
                 "jobTemplate": {
                     "spec": {
                         "ttlSecondsAfterFinished": 3600,
                         "template": {
                             "spec": {
-                                "serviceAccountName": "swirl-office-hours-scaler",
-                                "automountServiceAccountToken": True,
-                                "hostUsers": False,
-                                "restartPolicy": "OnFailure",
+                                "serviceAccountName": "swirl-office-hours-scaler", "automountServiceAccountToken": True,
+                                "hostUsers": False, "restartPolicy": "OnFailure",
                                 "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
                                 "containers": [{
-                                    "name": "scaler",
-                                    "image": image,
-                                    "command": ["python3", "-c", cls._OFFICE_HOURS_SCALE_PY],
+                                    "name": "scaler", "image": image, "command": ["python3", "-c", cls._OFFICE_HOURS_SCALE_PY],
                                     "env": [
-                                        {"name": "TARGET_NS", "value": ns},
-                                        {"name": "TARGET_DEP", "value": dep},
+                                        {"name": "TARGET_NS", "value": ns}, {"name": "TARGET_DEP", "value": dep},
                                         {"name": "TARGET_REPLICAS", "value": str(target_rep)},
                                     ],
                                     "resources": {

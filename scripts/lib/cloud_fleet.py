@@ -198,12 +198,23 @@ def _validate_heartbeat_payload(payload: dict) -> tuple:
     )
 
 
-def record_heartbeat(
-    plane: cp.CloudControlPlane,
-    payload: dict,
-    *,
-    now: datetime | None = None,
-) -> dict:
+_UPSERT_HEARTBEAT_SQL = """INSERT INTO fleet_installations (
+    installation_id, partner_id, release_version, sizing_profile, sector_profile,
+    sovereignty_mode, country_code, node_count, compliance_pass_ratio,
+    active_alerts, eol_warnings, last_backup_at, last_restore_drill_at,
+    last_heartbeat_at, metadata_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(installation_id) DO UPDATE SET
+    release_version=excluded.release_version, sizing_profile=excluded.sizing_profile,
+    sector_profile=excluded.sector_profile, sovereignty_mode=excluded.sovereignty_mode,
+    country_code=excluded.country_code, node_count=excluded.node_count,
+    compliance_pass_ratio=excluded.compliance_pass_ratio, active_alerts=excluded.active_alerts,
+    eol_warnings=excluded.eol_warnings, last_backup_at=excluded.last_backup_at,
+    last_restore_drill_at=excluded.last_restore_drill_at,
+    last_heartbeat_at=excluded.last_heartbeat_at, metadata_json=excluded.metadata_json"""
+
+
+def record_heartbeat(plane: cp.CloudControlPlane, payload: dict, *, now: datetime | None = None) -> dict:
     """Validate and upsert a zero-PII installation heartbeat."""
     ensure_fleet_schema(plane)
     (
@@ -211,39 +222,14 @@ def record_heartbeat(
         sovereignty_mode, country_code, node_count, ratio,
         active_alerts, eol_warnings, last_backup_at, last_restore_drill_at, metadata,
     ) = _validate_heartbeat_payload(payload)
-
-    # Prevent hijacking another partner's installation_id
     existing = plane.conn.execute(
-        "SELECT partner_id FROM fleet_installations WHERE installation_id=?",
-        (inst_id,),
+        "SELECT partner_id FROM fleet_installations WHERE installation_id=?", (inst_id,),
     ).fetchone()
     if existing is not None and existing["partner_id"] != partner_id:
-        raise cp.AuthorizationError(
-            f"Installation {inst_id!r} belongs to another partner and cannot be overwritten"
-        )
-
+        raise cp.AuthorizationError(f"Installation {inst_id!r} belongs to another partner and cannot be overwritten")
     ts = cp.iso(now)
     plane.conn.execute(
-        """INSERT INTO fleet_installations (
-               installation_id, partner_id, release_version, sizing_profile, sector_profile,
-               sovereignty_mode, country_code, node_count, compliance_pass_ratio,
-               active_alerts, eol_warnings, last_backup_at, last_restore_drill_at,
-               last_heartbeat_at, metadata_json
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(installation_id) DO UPDATE SET
-               release_version=excluded.release_version,
-               sizing_profile=excluded.sizing_profile,
-               sector_profile=excluded.sector_profile,
-               sovereignty_mode=excluded.sovereignty_mode,
-               country_code=excluded.country_code,
-               node_count=excluded.node_count,
-               compliance_pass_ratio=excluded.compliance_pass_ratio,
-               active_alerts=excluded.active_alerts,
-               eol_warnings=excluded.eol_warnings,
-               last_backup_at=excluded.last_backup_at,
-               last_restore_drill_at=excluded.last_restore_drill_at,
-               last_heartbeat_at=excluded.last_heartbeat_at,
-               metadata_json=excluded.metadata_json""",
+        _UPSERT_HEARTBEAT_SQL,
         (
             inst_id, partner_id, release_version, sizing_profile, sector_profile,
             sovereignty_mode, country_code, node_count, ratio,

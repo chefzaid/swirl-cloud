@@ -643,53 +643,36 @@ class ResourcesMixin:
     def upgrade_postgres_major(self, source_pg_id, *, target_version, image_name=None, dry_run=False,
                                actor="system", role="developer", tag_scope=None, allowed_actions=None, now=None):
         """Preflight and trigger a CloudNativePG major PostgreSQL version upgrade (16 -> 17 -> 18)."""
-        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL",
-                                (source_pg_id,)).fetchone()
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL", (source_pg_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"PostgreSQL cluster {source_pg_id!r} not found")
         src = self._row_to_resource(row)
         self._enforce(actor, role, "resource.update", src["org_id"], src["project_id"],
-                      resource_id=source_pg_id, tags=src["tags"], tag_scope=tag_scope,
-                      allowed_actions=allowed_actions, now=now)
+                      resource_id=source_pg_id, tags=src["tags"], tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
         current, target, resolved_image = self._validate_pg_major_upgrade(src, target_version, image_name)
-        size_entry = self._size_entry("postgres", src["size"])
         preflight = {
-            "resourceId": source_pg_id,
-            "currentVersion": current,
-            "targetVersion": target,
-            "imageName": resolved_image,
-            "zeroDowntimeHa": bool(size_entry.get("ha")),
+            "resourceId": source_pg_id, "currentVersion": current, "targetVersion": target,
+            "imageName": resolved_image, "zeroDowntimeHa": bool(self._size_entry("postgres", src["size"]).get("ha")),
             "pitrConfigured": bool(src["spec"].get("backupDestinationPath")),
-            "extensions": list(src["spec"].get("extensions") or []),
-            "ready": True,
+            "extensions": list(src["spec"].get("extensions") or []), "ready": True,
         }
         if dry_run:
             return src, {"status": "preflight", "preflight": preflight}
-        ts = iso(now)
-        new_spec = dict(src["spec"])
-        new_spec["pgVersion"] = target
-        new_spec["imageName"] = resolved_image
-        job_id = new_id("job")
+        ts, job_id = iso(now), new_id("job")
+        new_spec = {**src["spec"], "pgVersion": target, "imageName": resolved_image}
         self.conn.execute("BEGIN IMMEDIATE")
         try:
+            self.conn.execute("UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
+                              (json.dumps(new_spec, sort_keys=True), ts, source_pg_id))
             self.conn.execute(
-                "UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
-                (json.dumps(new_spec, sort_keys=True), ts, source_pg_id),
-            )
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'upgrade', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, "
+                "lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
+                "VALUES (?, ?, 'upgrade', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
                 (job_id, source_pg_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
             )
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (source_pg_id,)).fetchone())
-            self._record_audit(
-                actor, role, "resource.update", src["org_id"], src["project_id"],
-                source_pg_id, src, after, "allowed",
-                f"major upgrade postgres {current} -> {target}", now,
-            )
+            self._record_audit(actor, role, "resource.update", src["org_id"], src["project_id"],
+                               source_pg_id, src, after, "allowed", f"major upgrade postgres {current} -> {target}", now)
             self.conn.execute("COMMIT")
             return after, {"id": job_id, "status": "queued", "preflight": preflight}
         except Exception:

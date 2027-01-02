@@ -56,14 +56,8 @@ def _validate_cra_inputs(
 
 
 def build_cra_conformity_pack(
-    *,
-    release_version: str,
-    release_date: date,
-    support_end_date: date,
-    manufacturer_name: str,
-    manufacturer_address: str,
-    sbom_sha256: str,
-    vex_sha256: str,
+    *, release_version: str, release_date: date, support_end_date: date,
+    manufacturer_name: str, manufacturer_address: str, sbom_sha256: str, vex_sha256: str,
     controls_path: pathlib.Path | None = None,
 ) -> dict:
     """Build a CRA Annex VII / Annex V supplier conformity pack validated against compliance-controls.yaml."""
@@ -71,42 +65,27 @@ def build_cra_conformity_pack(
         release_version, release_date, support_end_date,
         manufacturer_name, manufacturer_address, sbom_sha256, vex_sha256,
     )
-
     cpath = controls_path or (ROOT / "k8s/files/compliance-controls.yaml")
     catalog = yaml.safe_load(cpath.read_text(encoding="utf-8"))
     known_ids = {c["id"] for c in catalog.get("controls") or []}
-
     for req_id, mapped in CRA_ANNEX_I_MAP.items():
         unknown = [cid for cid in mapped if cid not in known_ids]
         if unknown:
             raise CraConformityError(f"CRA mapping {req_id} references unknown controls: {unknown}")
-
     retention_until = date(release_date.year + 10, release_date.month, min(release_date.day, 28))
-    sec_md = ROOT / "SECURITY.md"
-    if not sec_md.is_file():
+    if not (ROOT / "SECURITY.md").is_file():
         raise CraConformityError("SECURITY.md coordinated vulnerability disclosure policy missing")
-
     declaration = {
-        "schemaVersion": 1,
-        "documentType": "EU-Declaration-of-Conformity-CRA-Annex-V",
-        "regulation": "Regulation (EU) 2024/2847 (Cyber Resilience Act)",
-        "product": "Swirl Cloud",
-        "releaseVersion": release_version,
-        "releaseDate": release_date.isoformat(),
-        "supportEndDate": support_end_date.isoformat(),
-        "technicalFileRetentionUntil": retention_until.isoformat(),
-        "manufacturer": {
-            "name": manufacturer_name,
-            "address": manufacturer_address,
-        },
+        "schemaVersion": 1, "documentType": "EU-Declaration-of-Conformity-CRA-Annex-V",
+        "regulation": "Regulation (EU) 2024/2847 (Cyber Resilience Act)", "product": "Swirl Cloud",
+        "releaseVersion": release_version, "releaseDate": release_date.isoformat(),
+        "supportEndDate": support_end_date.isoformat(), "technicalFileRetentionUntil": retention_until.isoformat(),
+        "manufacturer": {"name": manufacturer_name, "address": manufacturer_address},
         "artifacts": {
-            "sbomSha256": sbom_sha256,
-            "vexSha256": vex_sha256,
-            "disclosurePolicyFile": "SECURITY.md",
-            "userInstructionsRoot": "docs/",
+            "sbomSha256": sbom_sha256, "vexSha256": vex_sha256,
+            "disclosurePolicyFile": "SECURITY.md", "userInstructionsRoot": "docs/",
         },
-        "annexIEssentialRequirements": CRA_ANNEX_I_MAP,
-        "ceMarkingEligible": True,
+        "annexIEssentialRequirements": CRA_ANNEX_I_MAP, "ceMarkingEligible": True,
     }
     declaration["packSha256"] = sha256_canonical_json(declaration)
     return declaration

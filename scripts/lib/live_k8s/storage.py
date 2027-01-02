@@ -469,59 +469,33 @@ class StorageMixin:
         }
 
     def create_database_restore_job(
-        self,
-        engine: str,
-        database: str,
-        *,
-        mode: str = "verify",
-        actor: str = "admin",
+        self, engine: str, database: str, *, mode: str = "verify", actor: str = "admin",
     ) -> dict[str, Any]:
         """Launch a PSS-restricted PostgreSQL or MongoDB sandboxed restore verification/clone Job."""
-        eng = (engine or "").strip().lower()
+        eng, db, m = (engine or "").strip().lower(), (database or "").strip(), (mode or "verify").strip().lower()
         if eng not in ("postgresql", "mongodb"):
             raise LiveK8sError("engine must be 'postgresql' or 'mongodb'", status_code=400)
-        db = (database or "").strip()
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", db):
-            raise LiveK8sError(
-                f"Invalid database name {db!r}: must match ^[a-z][a-z0-9_]{{0,31}}$",
-                status_code=400,
-            )
+            raise LiveK8sError(f"Invalid database name {db!r}: must match ^[a-z][a-z0-9_]{{0,31}}$", status_code=400)
         if db in ("postgres", "template0", "template1", "admin", "local", "config"):
             raise LiveK8sError(f"System database {db!r} cannot be targeted by sandbox restore jobs", status_code=400)
-        m = (mode or "verify").strip().lower()
         if m not in ("verify", "clone"):
             raise LiveK8sError("mode must be 'verify' (restore, compare & drop) or 'clone' (restore beside live)", status_code=400)
-
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dt%H%M%S")
-        suffix = "verify" if m == "verify" else "sandbox"
-        sandbox_db = f"{db}_{suffix}_{stamp}"[:60]
+        sandbox_db = f"{db}_{'verify' if m == 'verify' else 'sandbox'}_{stamp}"[:60]
         db_slug = re.sub(r"[^a-z0-9]+", "-", db).strip("-")[:20] or "db"
         job_name = f"swirl-dbrestore-{eng[:2]}-{db_slug}-{stamp}"[:58].rstrip("-")
-
         image, script, env_vars = self._build_db_restore_engine_spec(eng, db, sandbox_db, m)
         if not PINNED_IMAGE_RE.fullmatch(image):
             raise LiveK8sError("Database restore image must be pinned by @sha256:<64-hex> digest", status_code=400)
-
         manifest = self._build_db_restore_job_manifest(
-            job_name=job_name,
-            eng=eng,
-            db=db,
-            sandbox_db=sandbox_db,
-            mode=m,
-            actor=actor,
-            image=image,
-            script=script,
-            env_vars=env_vars,
+            job_name=job_name, eng=eng, db=db, sandbox_db=sandbox_db, mode=m,
+            actor=actor, image=image, script=script, env_vars=env_vars,
         )
         created = self._request("POST", "/apis/batch/v1/namespaces/infra/jobs", manifest)
         return {
-            "created": True,
-            "name": (created.get("metadata") or {}).get("name", job_name),
-            "namespace": "infra",
-            "engine": eng,
-            "database": db,
-            "sandboxDatabase": sandbox_db,
-            "mode": m,
+            "created": True, "name": (created.get("metadata") or {}).get("name", job_name),
+            "namespace": "infra", "engine": eng, "database": db, "sandboxDatabase": sandbox_db, "mode": m,
         }
 
     def delete_database_restore_job(self, name: str) -> dict[str, Any]:
@@ -1348,15 +1322,12 @@ class StorageMixin:
             sm = sc.get("metadata") or {}
             sc_name = str(sm.get("name") or "")
             sc_expand[sc_name] = bool(sc.get("allowVolumeExpansion"))
-            ann = sm.get("annotations") or {}
-            if ann.get("storageclass.kubernetes.io/is-default-class") == "true":
+            if (sm.get("annotations") or {}).get("storageclass.kubernetes.io/is-default-class") == "true":
                 default_sc = sc_name
         expandable = non_expandable = resizing = 0
         rows: list[dict[str, Any]] = []
         for pvc in (pvc_raw.get("items") or []):
-            meta = pvc.get("metadata") or {}
-            spec = pvc.get("spec") or {}
-            st = pvc.get("status") or {}
+            meta, spec, st = pvc.get("metadata") or {}, pvc.get("spec") or {}, pvc.get("status") or {}
             sc_name = str(spec.get("storageClassName") or default_sc or "")
             can_exp = bool(sc_expand.get(sc_name, False))
             req = str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "")
@@ -1370,24 +1341,16 @@ class StorageMixin:
             if is_resizing:
                 resizing += 1
             rows.append({
-                "namespace": str(meta.get("namespace") or ""),
-                "pvc": str(meta.get("name") or ""),
-                "storageClass": sc_name or "default",
-                "allowExpansion": can_exp,
-                "requested": req or "—",
-                "capacity": cap or "—",
-                "resizePending": is_resizing,
-                "conditions": conds,
+                "namespace": str(meta.get("namespace") or ""), "pvc": str(meta.get("name") or ""),
+                "storageClass": sc_name or "default", "allowExpansion": can_exp,
+                "requested": req or "—", "capacity": cap or "—", "resizePending": is_resizing, "conditions": conds,
             })
         tot = len(rows)
         rows.sort(key=lambda x: (not x["resizePending"], x["allowExpansion"], x["namespace"], x["pvc"]))
         return _ok_resp({
             "summary": {
-                "pvcsTotal": tot,
-                "expandableCount": expandable,
-                "nonExpandableCount": non_expandable,
-                "resizingOrPendingCount": resizing,
-                "expandablePct": _pct(expandable, tot),
+                "pvcsTotal": tot, "expandableCount": expandable, "nonExpandableCount": non_expandable,
+                "resizingOrPendingCount": resizing, "expandablePct": _pct(expandable, tot),
             },
             "pvcs": rows[:60],
         })
