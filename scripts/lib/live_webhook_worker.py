@@ -401,6 +401,61 @@ def list_webhook_deliveries(
     ]
 
 
+def _find_matching_webhooks(plane: Any, *, event: str, env: str) -> list[dict[str, Any]]:
+    try:
+        rows = plane.conn.execute(
+            "SELECT id, org_id, project_id, url, events_json, environments_json, secret_sha256 FROM project_webhooks"
+        ).fetchall()
+    except Exception:
+        return []
+    targets: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            evs = json.loads(r[4] or "[]")
+            envs = json.loads(r[5] or "[]")
+        except Exception:
+            continue
+        if (evs and event not in evs) or (envs and env not in envs):
+            continue
+        targets.append({"id": r[0], "org_id": r[1], "project_id": r[2], "url": r[3], "signing_key": r[6] or "swirl-event"})
+    return targets
+
+
+def _deliver_webhook_batch(
+    plane: Any,
+    targets: list[dict[str, Any]],
+    *,
+    event: str,
+    env: str,
+    app: str,
+    actor: str,
+    message: str,
+    transport: Callable[[str, bytes, dict[str, str]], tuple[int, str]] | None,
+) -> list[dict[str, Any]]:
+    results = []
+    for t in targets:
+        try:
+            results.append(
+                deliver_webhook_now(
+                    plane,
+                    webhook_id=t["id"],
+                    org_id=t["org_id"],
+                    project_id=t["project_id"],
+                    event=event,
+                    url=t["url"],
+                    signing_secret=t["signing_key"],
+                    payload={"app": app, "env": env, "actor": actor, "message": message},
+                    actor=actor,
+                    timeout=5,
+                    transport=transport,
+                    skip_ssrf_for_test=bool(transport is not None),
+                )
+            )
+        except Exception:
+            pass
+    return results
+
+
 def dispatch_matching_webhooks(
     plane: Any,
     *,
@@ -414,52 +469,11 @@ def dispatch_matching_webhooks(
 ) -> list[dict[str, Any]]:
     """Best-effort dispatch to active deployment webhooks matching event & env."""
     ensure_delivery_schema(plane)
-    try:
-        rows = plane.conn.execute(
-            "SELECT id, org_id, project_id, url, events_json, environments_json, secret_sha256 FROM project_webhooks"
-        ).fetchall()
-    except Exception:
-        return []
-    targets = []
-    for r in rows:
-        try:
-            evs = json.loads(r[4] or "[]")
-            envs = json.loads(r[5] or "[]")
-        except Exception:
-            continue
-        if evs and event not in evs:
-            continue
-        if envs and env not in envs:
-            continue
-        targets.append({"id": r[0], "org_id": r[1], "project_id": r[2], "url": r[3], "signing_key": r[6] or "swirl-event"})
+    targets = _find_matching_webhooks(plane, event=event, env=env)
     if not targets:
         return []
-
-    def _run() -> list[dict[str, Any]]:
-        results = []
-        for t in targets:
-            try:
-                results.append(
-                    deliver_webhook_now(
-                        plane,
-                        webhook_id=t["id"],
-                        org_id=t["org_id"],
-                        project_id=t["project_id"],
-                        event=event,
-                        url=t["url"],
-                        signing_secret=t["signing_key"],
-                        payload={"app": app, "env": env, "actor": actor, "message": message},
-                        actor=actor,
-                        timeout=5,
-                        transport=transport,
-                        skip_ssrf_for_test=bool(transport is not None),
-                    )
-                )
-            except Exception:
-                pass
-        return results
-
+    kwargs = {"event": event, "env": env, "app": app, "actor": actor, "message": message, "transport": transport}
     if async_mode and transport is None:
-        threading.Thread(target=_run, daemon=True).start()
+        threading.Thread(target=_deliver_webhook_batch, args=(plane, targets), kwargs=kwargs, daemon=True).start()
         return []
-    return _run()
+    return _deliver_webhook_batch(plane, targets, **kwargs)

@@ -1097,7 +1097,7 @@ class Onboarding:
                 {"op": "test", "path": "/metadata/resourceVersion", "value": existing["metadata"]["resourceVersion"]},
                 {"op": "remove", "path": "/spec/syncPolicy/automated"}]))
         try:
-            return checkout.publish(paths)
+            return checkout.publish(paths), changed
         except BaseException:
             self.restore_unpublished_pause(checkout, state, save)
             raise
@@ -1141,26 +1141,11 @@ class Onboarding:
                 raise OnboardingError("GitLab rejected the rendered pipeline configuration")
             configuration = digest(settings)
             self.require_finished_pipeline(project_id, state, configuration)
-            sha = self._pause_and_publish_checkout(checkout, contract, app, existing, state, save)
+            sha, changed = self._pause_and_publish_checkout(checkout, contract, app, existing, state, save)
             state.update(configuration=configuration, configured_sha=sha, phase="configured")
             save()
             services.provision(resolved, checkout.root)
-            if not self.environments:
-                # Version 2 publishes its alert rules while provisioning; version 1
-                # runs in the shared apps namespace only.
-                from environment_onboarding import publish_application_alerts
-                publish_application_alerts(self.kubectl, context["APPLICATION_NAME"], checkout.root, resolved.get("alerts"), {"apps"})
-            self.repository_credentials(resolved, context)
-            if not self.environments:
-                self.bootstrap(checkout.root, resolved, context["APPLICATION_NAME"])
-            self.refresh_credentials(resolved)
-            if self.environments:
-                self.environments.refresh_credentials()
-            if self.environments:
-                self.environments.configure_delivery()
-            else:
-                self.api.call("PUT", f"projects/{project_id}", {"shared_runners_enabled": True,
-                              "ci_config_path": ".gitlab-ci.yml", "ci_push_repository_for_job_token_allowed": True})
+            self._finalize_post_provision(project_id, checkout, resolved, context)
             services.publish_dns(resolved)
             state["phase"] = "provisioned"
             save()
@@ -1169,3 +1154,20 @@ class Onboarding:
                 pipeline = self.start_pipeline(project, checkout, sha, configuration, resolved, state, save)
             self.verify_release(checkout, pipeline, project_id, resolved, app, state, save)
             print(f"[READY] {slug}: required delivery jobs succeeded; Application is Synced/Healthy and deployments are available", flush=True)
+
+    def _finalize_post_provision(self, project_id, checkout, resolved, context):
+        if not self.environments:
+            # Version 2 publishes its alert rules while provisioning; version 1
+            # runs in the shared apps namespace only.
+            from environment_onboarding import publish_application_alerts
+            publish_application_alerts(self.kubectl, context["APPLICATION_NAME"], checkout.root, resolved.get("alerts"), {"apps"})
+        self.repository_credentials(resolved, context)
+        if not self.environments:
+            self.bootstrap(checkout.root, resolved, context["APPLICATION_NAME"])
+        self.refresh_credentials(resolved)
+        if self.environments:
+            self.environments.refresh_credentials()
+            self.environments.configure_delivery()
+        else:
+            self.api.call("PUT", f"projects/{project_id}", {"shared_runners_enabled": True,
+                          "ci_config_path": ".gitlab-ci.yml", "ci_push_repository_for_job_token_allowed": True})

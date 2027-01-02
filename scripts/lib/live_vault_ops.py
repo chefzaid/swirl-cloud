@@ -403,6 +403,25 @@ class LiveVaultClient:
         "gitlab", "grafana", "dbgate", "matomo", "cloud_control_plane", "swirl_cloud",
     })
 
+    @classmethod
+    def _parse_db_role_entry(cls, rname: str) -> dict[str, Any] | None:
+        m = cls._DB_ROLE_RE.fullmatch(rname)
+        if not m:
+            return None
+        db_name, mode = m.group(1), m.group(2)
+        if db_name in cls._EXCLUDED_PLATFORM_DBS:
+            return None
+        env_name = "int" if db_name.endswith("_int") else ("uat" if db_name.endswith("_uat") else "prod")
+        return {
+            "role": rname,
+            "database": db_name,
+            "environment": env_name,
+            "mode": mode,
+            "privilege": "READ-WRITE" if mode == "rw" else "READ-ONLY",
+            "defaultTtl": "1h",
+            "maxTtl": "4h",
+        }
+
     def list_db_access_roles(self) -> dict[str, Any]:
         """List configured Vault dynamic application database roles (metadata only)."""
         if not self.available:
@@ -415,24 +434,7 @@ class LiveVaultClient:
             errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
             raise LiveVaultError(f"Vault database role list failed: {errs}", status_code=status)
         keys = sorted((payload.get("data") or {}).get("keys") or [])
-        roles: list[dict[str, Any]] = []
-        for rname in keys:
-            m = self._DB_ROLE_RE.fullmatch(rname)
-            if not m:
-                continue
-            db_name, mode = m.group(1), m.group(2)
-            if db_name in self._EXCLUDED_PLATFORM_DBS:
-                continue
-            env_name = "int" if db_name.endswith("_int") else ("uat" if db_name.endswith("_uat") else "prod")
-            roles.append({
-                "role": rname,
-                "database": db_name,
-                "environment": env_name,
-                "mode": mode,
-                "privilege": "READ-WRITE" if mode == "rw" else "READ-ONLY",
-                "defaultTtl": "1h",
-                "maxTtl": "4h",
-            })
+        roles = [entry for rname in keys if (entry := self._parse_db_role_entry(rname)) is not None]
         return {"available": True, "roles": roles}
 
     def issue_db_access_credentials(

@@ -26,6 +26,35 @@ APPROVED_PROVIDERS = {
 ALLOWED_RESOURCE_KINDS = ("dns_zone", "provider_bucket", "managed_service")
 
 
+def _validate_external_vault_and_gitlab(
+    *,
+    app_name: str,
+    environment: str,
+    gitlab_project_api_url: str,
+    vault_output_path: str | None,
+) -> tuple[str, str]:
+    expected_vault_path = f"apps/{app_name}/{environment}/external"
+    target_vault_path = str(vault_output_path or expected_vault_path).strip()
+    segs = target_vault_path.split("/")
+    if (
+        len(segs) < 4
+        or segs[0] != "apps"
+        or segs[1] != app_name
+        or segs[2] != environment
+        or any(not _VAULT_SEG_RE.fullmatch(s) or s in (".", "..") for s in segs[3:])
+    ):
+        raise PermissionError(
+            f"Vault output path {target_vault_path!r} escapes project/environment scope 'apps/{app_name}/{environment}/'"
+        )
+    gl_url = str(gitlab_project_api_url or "").strip()
+    if any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in gl_url):
+        raise ValueError("gitlab_project_api_url must not contain whitespace or control characters")
+    parsed_gl = urlparse(gl_url)
+    if parsed_gl.scheme != "https" or not parsed_gl.hostname or parsed_gl.username or parsed_gl.password:
+        raise ValueError(f"gitlab_project_api_url must be a credential-free https:// URL, got {gitlab_project_api_url!r}")
+    return target_vault_path, gl_url
+
+
 def _validate_external_tofu_inputs(
     *,
     app_name: str,
@@ -49,27 +78,12 @@ def _validate_external_tofu_inputs(
     for res in resources:
         if res.get("kind") not in ALLOWED_RESOURCE_KINDS:
             raise ValueError(f"Unsupported external resource kind {res.get('kind')!r}")
-
-    expected_vault_path = f"apps/{app_name}/{environment}/external"
-    target_vault_path = str(vault_output_path or expected_vault_path).strip()
-    segs = target_vault_path.split("/")
-    if (
-        len(segs) < 4
-        or segs[0] != "apps"
-        or segs[1] != app_name
-        or segs[2] != environment
-        or any(not _VAULT_SEG_RE.fullmatch(s) or s in (".", "..") for s in segs[3:])
-    ):
-        raise PermissionError(
-            f"Vault output path {target_vault_path!r} escapes project/environment scope 'apps/{app_name}/{environment}/'"
-        )
-    gl_url = str(gitlab_project_api_url or "").strip()
-    if any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in gl_url):
-        raise ValueError("gitlab_project_api_url must not contain whitespace or control characters")
-    parsed_gl = urlparse(gl_url)
-    if parsed_gl.scheme != "https" or not parsed_gl.hostname or parsed_gl.username or parsed_gl.password:
-        raise ValueError(f"gitlab_project_api_url must be a credential-free https:// URL, got {gitlab_project_api_url!r}")
-    return target_vault_path, gl_url
+    return _validate_external_vault_and_gitlab(
+        app_name=app_name,
+        environment=environment,
+        gitlab_project_api_url=gitlab_project_api_url,
+        vault_output_path=vault_output_path,
+    )
 
 
 def compile_project_external_tofu(

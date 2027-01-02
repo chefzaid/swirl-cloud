@@ -99,6 +99,16 @@ def render_asf_kafka_start_script() -> str:
     )
 
 
+def _find_non_exportable_transit_keys(transit_keys: list) -> list[str]:
+    non_exportable: list[str] = []
+    for k in transit_keys:
+        if not isinstance(k, dict) or not str(k.get("name") or "").strip():
+            raise OssMigrationError("Each transit_keys entry must be a mapping with a non-empty name")
+        if k.get("exportable") is not True:
+            non_exportable.append(str(k["name"]).strip())
+    return non_exportable
+
+
 def plan_vault_to_openbao_migration(inventory: dict) -> dict:
     """Plan and validate HashiCorp Vault 2.x (BUSL-1.1) -> OpenBao (MPL-2.0) migration."""
     if not isinstance(inventory, dict):
@@ -118,12 +128,7 @@ def plan_vault_to_openbao_migration(inventory: dict) -> dict:
     auth_methods = list(inventory.get("auth_methods") or [])
     audit_devices = list(inventory.get("audit_devices") or [])
     transit_keys = list(inventory.get("transit_keys") or [])
-    non_exportable_transit = []
-    for k in transit_keys:
-        if not isinstance(k, dict) or not str(k.get("name") or "").strip():
-            raise OssMigrationError("Each transit_keys entry must be a mapping with a non-empty name")
-        if k.get("exportable") is not True:
-            non_exportable_transit.append(str(k["name"]).strip())
+    non_exportable_transit = _find_non_exportable_transit_keys(transit_keys)
 
     warnings = []
     if not direct_raft_compatible:
