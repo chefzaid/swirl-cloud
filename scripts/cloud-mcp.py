@@ -307,6 +307,11 @@ _TOOL_SPECS = [
         "description": "Read-only audit of EU hoster monthly uptime % against contractual SLAs with claimable EUR refund credits.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_baremetal_latency_matrix",
+        "description": "Read-only EU inter-datacenter RTT latency, IXP peering & synchronous etcd/Longhorn quorum matrix.",
+        "inputSchema": {"type": "object", "properties": {"target_rtt_ms": {"type": "number"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1618,6 +1623,9 @@ class McpServer:
             self.plane, provider=str(a.get("provider") or "").strip() or None,
         ),
         "swirl_baremetal_sla_audit": lambda self, a: eu_baremetal.audit_provider_sla_credits(self.plane),
+        "swirl_baremetal_latency_matrix": lambda self, a: eu_baremetal.build_latency_matrix(
+            self.plane, target_rtt_ms=float(a.get("target_rtt_ms") or 15.0),
+        ),
     }
 
     def _live_readonly_query(self, name, args):

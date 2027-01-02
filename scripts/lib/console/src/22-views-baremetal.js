@@ -575,12 +575,25 @@ function _bmOpenSlaAuditModal() {
   load();
 }
 
+function _bmOpenLatencyMatrixModal() {
+  const [rttIn, outSlot] = [el("input", { class: "input", type: "number", value: "15", min: "2", max: "100", style: "max-width:95px" }), divText("Computing EU inter-datacenter RTT & IXP peering matrix…")];
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/latency-matrix?target_rtt_ms=${encodeURIComponent(rttIn.value || "15")}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Sites & Mode", `${r.siteCount || 0} EU site(s)`, r.mode === "active-fleet" ? "Active dedicated fleet" : "Reference 4-hoster EU hubs"), kpiCard("Avg / Max RTT", `${r.avgRttMs || 0} / ${r.maxRttMs || 0} ms`, r.etcdQuorumReady ? "etcd quorum safe (<=10ms)" : "Use regional etcd / async DR"), kpiCard("Sync vs Async Pairs", `${r.syncReplicationPairs || 0} sync / ${r.asyncDrPairs || 0} async`, `SHA ${String(r.matrixSha256 || "").slice(0, 12)}`)));
+    const rows = (r.pairs || []).map((p) => [cellStrong(`${p.source} ↔ ${p.target}`), `${p.distanceKm} km`, `${p.estimatedRttMs} ms`, p.peeringHub, cellPill(p.replicationMode === "sync-quorum" ? "SYNC QUORUM" : "ASYNC DR", p.replicationMode === "sync-quorum" ? "ok" : "warn")]);
+    outSlot.appendChild(buildTable(["EU Site Pair", "Distance", "Est. RTT", "Peering IXP", "Replication Verdict"], rows));
+  };
+  openModal("EU Datacenter Latency, IXP Peering & Quorum Matrix", divBox(_bmRow([el("label", { class: "card-sub", text: "Sync RTT ceiling (ms):" }), rttIn, btnSm("Recalculate Matrix", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

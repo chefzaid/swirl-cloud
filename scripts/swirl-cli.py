@@ -804,6 +804,8 @@ def _add_baremetal_parsers(sub):
     inc_add.add_argument("--category", default="network")
     inc_add.add_argument("--ticket-ref", default="")
     bm_sub.add_parser("sla-audit", help="Audit EU hoster monthly uptime % against contractual SLAs & calculate EUR credits")
+    lat = bm_sub.add_parser("latency-matrix", help="Compute EU inter-datacenter RTT latency, IXP peering & etcd/Longhorn quorum matrix")
+    lat.add_argument("--target-rtt-ms", type=float, default=15.0)
 
 
 def build_parser():
@@ -1555,6 +1557,7 @@ def _run_remote_baremetal(args, base):
             "category": getattr(args, "category", "network"), "ticket_ref": getattr(args, "ticket_ref", ""),
         }, None),
         "sla-audit": ("GET", "/v1/baremetal/sla-audit", None, None),
+        "latency-matrix": ("GET", "/v1/baremetal/latency-matrix", None, {"target_rtt_ms": getattr(args, "target_rtt_ms", 15.0)}),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1846,6 +1849,7 @@ def _run_local_baremetal_read(plane, args):
             actor=args.actor, role=args.role,
         ),
         "sla-audit": lambda: eu_baremetal.audit_provider_sla_credits(plane),
+        "latency-matrix": lambda: eu_baremetal.build_latency_matrix(plane, target_rtt_ms=getattr(args, "target_rtt_ms", 15.0)),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,
             min_ram_gib=args.min_ram_gib, provider=args.provider, require_ecc=args.ecc,
