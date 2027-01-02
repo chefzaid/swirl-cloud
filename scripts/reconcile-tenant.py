@@ -250,22 +250,14 @@ def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
     slug = str(cfg.get("slug") or "")
     if not SLUG_RE.fullmatch(slug):
         raise TenantContractError(f"Invalid tenant slug {slug!r}")
-    docs = []
-    namespaces = []
+    docs, namespaces = [], []
     for env in cfg["environments"]:
         ns_name, env_docs = _render_tenant_env_manifests(slug, env, cfg)
         namespaces.append(ns_name)
         docs.extend(env_docs)
-
-    # Argo CD AppProject strictly bound to tenant namespaces & tenant Git group.
     docs.append({
-        "apiVersion": "argoproj.io/v1alpha1",
-        "kind": "AppProject",
-        "metadata": {
-            "name": f"tenant-{slug}",
-            "namespace": argocd_namespace,
-            "labels": {"swirl.cloud/tenant": slug},
-        },
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject",
+        "metadata": {"name": f"tenant-{slug}", "namespace": argocd_namespace, "labels": {"swirl.cloud/tenant": slug}},
         "spec": {
             "description": f"Isolated GitOps project for {cfg['legalName']} (tier {cfg['tier']})",
             "sourceRepos": [cfg["gitGroupUrl"]],
@@ -273,37 +265,25 @@ def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
             "clusterResourceWhitelist": [],
         },
     })
-
-    # Tier 2 upgrades seamlessly to a dedicated Kamaji TenantControlPlane without re-onboarding.
     if cfg["tier"] == 2:
         docs.append({
-            "apiVersion": "kamaji.clastix.io/v1alpha1",
-            "kind": "TenantControlPlane",
-            "metadata": {
-                "name": f"tcp-{slug}",
-                "namespace": namespaces[0],
-                "labels": {"swirl.cloud/tenant": slug, "swirl.cloud/isolation-tier": "2"},
-            },
+            "apiVersion": "kamaji.clastix.io/v1alpha1", "kind": "TenantControlPlane",
+            "metadata": {"name": f"tcp-{slug}", "namespace": namespaces[0], "labels": {"swirl.cloud/tenant": slug, "swirl.cloud/isolation-tier": "2"}},
             "spec": {
                 "controlPlane": {"deployment": {"replicas": 2}, "service": {"serviceType": "ClusterIP"}},
                 "kubernetes": {"version": "v1.32.2", "kubelet": {"cgroupfs": "systemd"}},
                 "networkProfile": {"port": 6443},
             },
         })
-
     vault_policy = {
-        "tenant": slug,
-        "kvMount": f"tenants/{slug}/kv",
-        "transitKey": f"tenant-{slug}-kms",
-        "byok": cfg["byokTransitKey"],
-        "boundNamespaces": namespaces,
+        "tenant": slug, "kvMount": f"tenants/{slug}/kv", "transitKey": f"tenant-{slug}-kms",
+        "byok": cfg["byokTransitKey"], "boundNamespaces": namespaces,
         "hcl": (
             f'path "tenants/{slug}/kv/data/*" {{ capabilities = ["read", "list"] }}\n'
             f'path "transit/encrypt/tenant-{slug}-kms" {{ capabilities = ["update"] }}\n'
             f'path "transit/decrypt/tenant-{slug}-kms" {{ capabilities = ["update"] }}\n'
         ),
     }
-
     return {"manifests": docs, "vault_policy": vault_policy, "namespaces": namespaces}
 
 

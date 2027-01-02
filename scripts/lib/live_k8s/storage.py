@@ -364,66 +364,57 @@ class StorageMixin:
         return {"available": True, "jobs": jobs}
 
     @staticmethod
-    def _build_db_restore_engine_spec(eng: str, db: str, sandbox_db: str, mode: str) -> tuple[str, str, list[dict[str, Any]]]:
-        if eng == "postgresql":
-            image = (
-                os.environ.get("POSTGRES_RESTORE_IMAGE")
-                or "docker.io/library/postgres:18.7-bookworm@sha256:ece55f7868da684e400f82f1030a050718adbdd65c23aa500c486f6e2950dc0f"
-            ).strip()
-            script = (
-                "set -euo pipefail; set +x; "
-                "export PGHOST=postgres PGPORT=5432 PGUSER=\"$POSTGRES_USER\" PGPASSWORD=\"$POSTGRES_PASSWORD\"; "
-                "for _i in $(seq 1 15); do pg_isready -h postgres -p 5432 -U \"$POSTGRES_USER\" >/dev/null 2>&1 && break; sleep 1; done; "
-                "t0=$(date +%s); "
-                "cleanup() { if [ \"$RESTORE_MODE\" = \"verify\" ]; then psql -d postgres -v ON_ERROR_STOP=1 -c \"DROP DATABASE IF EXISTS \\\"${SANDBOX_DB}\\\" WITH (FORCE);\" >/dev/null 2>&1 || true; fi; }; "
-                "trap cleanup EXIT; "
-                "echo \"[swirl-db-restore] Dumping PostgreSQL database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
-                "pg_dump -Fc -d \"$TARGET_DB\" -f /tmp/db.dump; "
-                "dump_bytes=$(wc -c < /tmp/db.dump); "
-                "psql -d postgres -v ON_ERROR_STOP=1 -c \"CREATE DATABASE \\\"${SANDBOX_DB}\\\";\" >/dev/null; "
-                "pg_restore --no-owner --no-privileges -d \"$SANDBOX_DB\" /tmp/db.dump; "
-                "src_tables=$(psql -d \"$TARGET_DB\" -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');\"); "
-                "dst_tables=$(psql -d \"$SANDBOX_DB\" -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');\"); "
-                "t1=$(date +%s); "
-                "echo \"[swirl-db-restore] PASS engine=postgresql database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} src_tables=${src_tables} restored_tables=${dst_tables} rto_seconds=$((t1-t0))\"; "
-                "test \"$src_tables\" = \"$dst_tables\""
-            )
-            env_vars = [
-                {"name": "POSTGRES_USER", "valueFrom": {"secretKeyRef": {"name": "postgres-secret", "key": "POSTGRES_USER"}}},
-                {"name": "POSTGRES_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "postgres-secret", "key": "POSTGRES_PASSWORD"}}},
-                {"name": "TARGET_DB", "value": db},
-                {"name": "SANDBOX_DB", "value": sandbox_db},
-                {"name": "RESTORE_MODE", "value": mode},
-            ]
-            return image, script, env_vars
+    def _build_pg_restore_spec(db: str, sandbox_db: str, mode: str) -> tuple[str, str, list[dict[str, Any]]]:
+        image = (
+            os.environ.get("POSTGRES_RESTORE_IMAGE")
+            or "docker.io/library/postgres:18.7-bookworm@sha256:ece55f7868da684e400f82f1030a050718adbdd65c23aa500c486f6e2950dc0f"
+        ).strip()
+        script = (
+            "set -euo pipefail; set +x; export PGHOST=postgres PGPORT=5432 PGUSER=\"$POSTGRES_USER\" PGPASSWORD=\"$POSTGRES_PASSWORD\"; "
+            "for _i in $(seq 1 15); do pg_isready -h postgres -p 5432 -U \"$POSTGRES_USER\" >/dev/null 2>&1 && break; sleep 1; done; "
+            "t0=$(date +%s); "
+            "cleanup() { if [ \"$RESTORE_MODE\" = \"verify\" ]; then psql -d postgres -v ON_ERROR_STOP=1 -c \"DROP DATABASE IF EXISTS \\\"${SANDBOX_DB}\\\" WITH (FORCE);\" >/dev/null 2>&1 || true; fi; }; "
+            "trap cleanup EXIT; echo \"[swirl-db-restore] Dumping PostgreSQL database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
+            "pg_dump -Fc -d \"$TARGET_DB\" -f /tmp/db.dump; dump_bytes=$(wc -c < /tmp/db.dump); "
+            "psql -d postgres -v ON_ERROR_STOP=1 -c \"CREATE DATABASE \\\"${SANDBOX_DB}\\\";\" >/dev/null; "
+            "pg_restore --no-owner --no-privileges -d \"$SANDBOX_DB\" /tmp/db.dump; "
+            "src_tables=$(psql -d \"$TARGET_DB\" -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');\"); "
+            "dst_tables=$(psql -d \"$SANDBOX_DB\" -tAc \"SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');\"); "
+            "t1=$(date +%s); echo \"[swirl-db-restore] PASS engine=postgresql database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} src_tables=${src_tables} restored_tables=${dst_tables} rto_seconds=$((t1-t0))\"; "
+            "test \"$src_tables\" = \"$dst_tables\""
+        )
+        env_vars = [
+            {"name": "POSTGRES_USER", "valueFrom": {"secretKeyRef": {"name": "postgres-secret", "key": "POSTGRES_USER"}}},
+            {"name": "POSTGRES_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "postgres-secret", "key": "POSTGRES_PASSWORD"}}},
+            {"name": "TARGET_DB", "value": db}, {"name": "SANDBOX_DB", "value": sandbox_db}, {"name": "RESTORE_MODE", "value": mode},
+        ]
+        return image, script, env_vars
 
+    @classmethod
+    def _build_db_restore_engine_spec(cls, eng: str, db: str, sandbox_db: str, mode: str) -> tuple[str, str, list[dict[str, Any]]]:
+        if eng == "postgresql":
+            return cls._build_pg_restore_spec(db, sandbox_db, mode)
         image = (
             os.environ.get("MONGODB_RESTORE_IMAGE")
             or "docker.io/library/mongo:9.0.8-resolute@sha256:1c2e2674ed3adde7edcfe83f7a7a5cbe0204521161d4199ab34e9ec3da2db5c4"
         ).strip()
         script = (
-            "set -euo pipefail; set +x; umask 077; "
-            "quoted=$(printf '%s' \"$MONGO_PASS\" | sed \"s/'/''/g\"); "
+            "set -euo pipefail; set +x; umask 077; quoted=$(printf '%s' \"$MONGO_PASS\" | sed \"s/'/''/g\"); "
             "printf \"password: '%s'\\n\" \"$quoted\" > /tmp/mongo.cfg; "
             "for _i in $(seq 1 15); do mongosh --quiet --host mongodb --port 27017 --eval "
             "'db.getSiblingDB(\"admin\").auth(process.env.MONGO_USER, process.env.MONGO_PASS); db.runCommand({ping:1}).ok' >/dev/null 2>&1 && break; sleep 1; done; "
-            "t0=$(date +%s); "
-            "cleanup() { rm -f /tmp/mongo.cfg; if [ \"$RESTORE_MODE\" = \"verify\" ]; then mongosh --quiet --host mongodb --port 27017 --eval "
+            "t0=$(date +%s); cleanup() { rm -f /tmp/mongo.cfg; if [ \"$RESTORE_MODE\" = \"verify\" ]; then mongosh --quiet --host mongodb --port 27017 --eval "
             "'db.getSiblingDB(\"admin\").auth(process.env.MONGO_USER, process.env.MONGO_PASS); db.getSiblingDB(process.env.SANDBOX_DB).dropDatabase()' >/dev/null 2>&1 || true; fi; }; "
-            "trap cleanup EXIT; "
-            "echo \"[swirl-db-restore] Dumping MongoDB database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
+            "trap cleanup EXIT; echo \"[swirl-db-restore] Dumping MongoDB database=${TARGET_DB} mode=${RESTORE_MODE} sandbox=${SANDBOX_DB}\"; "
             "mongodump --host mongodb --port 27017 --username \"$MONGO_USER\" --config=/tmp/mongo.cfg --authenticationDatabase admin --db \"$TARGET_DB\" --archive=/tmp/db.archive --gzip; "
             "dump_bytes=$(wc -c < /tmp/db.archive); "
             "mongorestore --host mongodb --port 27017 --username \"$MONGO_USER\" --config=/tmp/mongo.cfg --authenticationDatabase admin --archive=/tmp/db.archive --gzip --nsFrom=\"${TARGET_DB}.*\" --nsTo=\"${SANDBOX_DB}.*\"; "
-            "t1=$(date +%s); "
-            "echo \"[swirl-db-restore] PASS engine=mongodb database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} rto_seconds=$((t1-t0))\""
+            "t1=$(date +%s); echo \"[swirl-db-restore] PASS engine=mongodb database=${TARGET_DB} sandbox=${SANDBOX_DB} mode=${RESTORE_MODE} dump_bytes=${dump_bytes} rto_seconds=$((t1-t0))\""
         )
         env_vars = [
             {"name": "MONGO_USER", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_USERNAME"}}},
             {"name": "MONGO_PASS", "valueFrom": {"secretKeyRef": {"name": "mongodb-secret", "key": "MONGO_INITDB_ROOT_PASSWORD"}}},
-            {"name": "TARGET_DB", "value": db},
-            {"name": "SANDBOX_DB", "value": sandbox_db},
-            {"name": "RESTORE_MODE", "value": mode},
+            {"name": "TARGET_DB", "value": db}, {"name": "SANDBOX_DB", "value": sandbox_db}, {"name": "RESTORE_MODE", "value": mode},
         ]
         return image, script, env_vars
 

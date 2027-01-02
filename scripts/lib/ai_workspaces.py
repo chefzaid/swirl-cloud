@@ -45,16 +45,10 @@ def _build_notebook_manifests(
         manifests.append({
             "apiVersion": "external-secrets.io/v1", "kind": "ExternalSecret",
             "metadata": {"name": f"{ws_name}-creds", "namespace": ns},
-            "spec": {
-                "refreshInterval": "1h", "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"},
-                "target": {"name": f"{ws_name}-creds", "creationPolicy": "Owner"}, "data": secret_data,
-            },
+            "spec": {"refreshInterval": "1h", "secretStoreRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}, "target": {"name": f"{ws_name}-creds", "creationPolicy": "Owner"}, "data": secret_data},
         })
     egress_rules: list[dict] = [
-        {
-            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}],
-            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-        },
+        {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}, "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}}], "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
         {"to": [{"podSelector": {}}]},
         *[{"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"protocol": "TCP", "port": 443}]} for cidr in allow_cidrs],
     ]
@@ -62,8 +56,7 @@ def _build_notebook_manifests(
         "apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
         "metadata": {"name": f"{ws_name}-egress", "namespace": ns},
         "spec": {
-            "podSelector": {"matchLabels": {"swirl.cloud/workspace": ws_name}},
-            "policyTypes": ["Ingress", "Egress"],
+            "podSelector": {"matchLabels": {"swirl.cloud/workspace": ws_name}}, "policyTypes": ["Ingress", "Egress"],
             "ingress": [{"from": [{"podSelector": {"matchLabels": {"app": "jupyterhub-proxy"}}}], "ports": [{"protocol": "TCP", "port": 8888}]}],
             "egress": egress_rules,
         },
@@ -72,8 +65,7 @@ def _build_notebook_manifests(
         "apiVersion": "apps/v1", "kind": "StatefulSet",
         "metadata": {"name": ws_name, "namespace": ns, "labels": {"swirl.cloud/workspace": ws_name, "swirl.cloud/size": size}},
         "spec": {
-            "serviceName": ws_name, "replicas": 1,
-            "selector": {"matchLabels": {"swirl.cloud/workspace": ws_name}},
+            "serviceName": ws_name, "replicas": 1, "selector": {"matchLabels": {"swirl.cloud/workspace": ws_name}},
             "template": {
                 "metadata": {"labels": {"swirl.cloud/workspace": ws_name}},
                 "spec": {
@@ -81,10 +73,7 @@ def _build_notebook_manifests(
                     "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [{
                         "name": "notebook", "image": image, "ports": [{"containerPort": 8888}],
-                        "env": [
-                            {"name": "JUPYTERHUB_OIDC_ISSUER", "value": keycloak_issuer_url},
-                            {"name": "JUPYTER_IDLE_CULL_SECONDS", "value": str(int(idle_cull_minutes) * 60)},
-                        ],
+                        "env": [{"name": "JUPYTERHUB_OIDC_ISSUER", "value": keycloak_issuer_url}, {"name": "JUPYTER_IDLE_CULL_SECONDS", "value": str(int(idle_cull_minutes) * 60)}],
                         "envFrom": [{"secretRef": {"name": f"{ws_name}-creds"}}] if secret_data else [],
                         "resources": {"limits": resources_limits, "requests": {"cpu": "500m", "memory": "1Gi"}},
                         "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},

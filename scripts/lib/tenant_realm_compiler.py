@@ -101,51 +101,30 @@ def compile_client_realm(
         raise ValueError(f"Invalid tenant_slug: {tenant_slug!r}")
     if not isinstance(public_domain, str) or not _DOMAIN_RE.fullmatch(public_domain):
         raise ValueError(f"Invalid public_domain: {public_domain!r}")
-    _validate_pattern_list(
-        entitled_apps, _SLUG_RE,
-        "Client realm must declare a non-empty list of entitled applications",
-        "entitled application slug",
-    )
+    _validate_pattern_list(entitled_apps, _SLUG_RE, "Client realm must declare a non-empty list of entitled applications", "entitled application slug")
     if not isinstance(require_mfa, bool):
         raise ValueError("require_mfa must be a boolean")
     if isinstance(session_idle_seconds, bool) or isinstance(session_max_seconds, bool):
         raise ValueError("Session timeouts must be integers, not booleans")
     if int(session_idle_seconds) < 60 or int(session_max_seconds) < int(session_idle_seconds):
         raise ValueError("session_idle_seconds must be >= 60 and <= session_max_seconds")
-
     realm_id = f"client-{tenant_slug}"
     groups = [{"name": f"access-{app}", "path": f"/access-{app}"} for app in sorted(set(entitled_apps))]
     groups.extend({"name": r, "path": f"/{r}"} for r in ("realm-admin", "app-owner", "support-agent"))
-
     required_actions = [
         {"alias": "TERMS_AND_CONDITIONS", "name": "IT Charter", "enabled": True, "defaultAction": True},
         {"alias": "VERIFY_EMAIL", "name": "Verify Email", "enabled": True, "defaultAction": True},
     ]
     if require_mfa:
-        required_actions.append(
-            {"alias": "CONFIGURE_TOTP", "name": "Configure OTP / Passkey", "enabled": True, "defaultAction": True}
-        )
-
+        required_actions.append({"alias": "CONFIGURE_TOTP", "name": "Configure OTP / Passkey", "enabled": True, "defaultAction": True})
     return {
-        "realm": realm_id,
-        "displayName": display_name,
-        "enabled": True,
-        "registrationAllowed": False,
-        "verifyEmail": True,
-        "loginWithEmailAllowed": True,
-        "bruteForceProtected": True,
-        "eventsEnabled": True,
-        "eventsExpiration": 7776000,  # 90 days
-        "adminEventsEnabled": True,
-        "adminEventsDetailsEnabled": True,
-        "ssoSessionIdleTimeout": session_idle_seconds,
-        "ssoSessionMaxLifespan": session_max_seconds,
+        "realm": realm_id, "displayName": display_name, "enabled": True, "registrationAllowed": False,
+        "verifyEmail": True, "loginWithEmailAllowed": True, "bruteForceProtected": True,
+        "eventsEnabled": True, "eventsExpiration": 7776000, "adminEventsEnabled": True, "adminEventsDetailsEnabled": True,
+        "ssoSessionIdleTimeout": session_idle_seconds, "ssoSessionMaxLifespan": session_max_seconds,
         "passwordPolicy": "length(12) and digits(1) and lowerCase(1) and upperCase(1) and specialChars(1) and passwordBlacklist(password-blacklist.txt)",
-        "cookieName": f"_oauth2_proxy_{tenant_slug}",
-        "issuerUrl": f"https://keycloak.{public_domain}/auth/realms/{realm_id}",
-        "groups": groups,
-        "entitledApps": sorted(set(entitled_apps)),
-        "requiredActions": required_actions,
+        "cookieName": f"_oauth2_proxy_{tenant_slug}", "issuerUrl": f"https://keycloak.{public_domain}/auth/realms/{realm_id}",
+        "groups": groups, "entitledApps": sorted(set(entitled_apps)), "requiredActions": required_actions,
         "delegatedPermissions": DELEGATED_ROLE_PERMISSIONS,
     }
 

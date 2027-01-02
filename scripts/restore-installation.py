@@ -130,15 +130,11 @@ _SERVICE_RESTORE_SPECS: tuple[tuple[str, str, str, list[str], str], ...] = (
 
 
 def build_installation_restore_plan(
-    inventory: dict,
-    *,
-    recovery_kit: Path | None = None,
-    target_domain: str = "example.com",
+    inventory: dict, *, recovery_kit: Path | None = None, target_domain: str = "example.com",
 ) -> dict:
     """Build deterministic ordered bare-metal installation recovery steps."""
     if not DOMAIN_RE.fullmatch(target_domain):
         raise ValueError(f"Invalid target_domain {target_domain!r}")
-
     steps: list[dict] = []
     if recovery_kit is not None:
         steps.append({
@@ -146,13 +142,7 @@ def build_installation_restore_plan(
             "description": "Verify Encrypt-then-MAC recovery kit before modifying the target host",
             "command": [str(ROOT / "scripts/export-recovery-kit.sh"), "--verify", str(recovery_kit)],
         })
-
-    steps.append({
-        "phase": "stop-k3s",
-        "description": "Stop K3s server before replacing datastore and configuration drop-ins",
-        "command": ["systemctl", "stop", "k3s"],
-    })
-
+    steps.append({"phase": "stop-k3s", "description": "Stop K3s server before replacing datastore and configuration drop-ins", "command": ["systemctl", "stop", "k3s"]})
     if inventory["datastore"] == "sqlite":
         steps.append({
             "phase": "restore-k3s-sqlite",
@@ -165,32 +155,16 @@ def build_installation_restore_plan(
             "description": f"Reset and restore embedded etcd snapshot ({inventory['k3s_db_member']})",
             "command": ["k3s", "server", "--cluster-reset", "--cluster-reset-restore-path", inventory["k3s_db_member"]],
         })
-
-    steps.append({
-        "phase": "start-k3s",
-        "description": "Start K3s server and verify secrets encryption status",
-        "command": ["systemctl", "start", "k3s"],
-    })
-
+    steps.append({"phase": "start-k3s", "description": "Start K3s server and verify secrets encryption status", "command": ["systemctl", "start", "k3s"]})
     for flag, phase, desc, selector, timeout in _SERVICE_RESTORE_SPECS:
         if inventory.get(flag):
-            steps.append({
-                "phase": phase,
-                "description": desc,
-                "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", *selector, f"--timeout={timeout}"],
-            })
-
+            steps.append({"phase": phase, "description": desc, "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", *selector, f"--timeout={timeout}"]})
     steps.append({
         "phase": "verify-platform",
         "description": "Verify all platform services, ingress, Vault, SSO, and compliance controls",
         "command": [sys.executable, str(ROOT / "scripts/verify-platform.py"), "--strict"],
     })
-
-    return {
-        "target_domain": target_domain,
-        "inventory": inventory,
-        "steps": steps,
-    }
+    return {"target_domain": target_domain, "inventory": inventory, "steps": steps}
 
 
 def _apply_restore_steps(plan: dict) -> None:

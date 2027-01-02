@@ -293,34 +293,17 @@ def generate_dora_register(
 ):
     """Render DORA ITS Register of Information CSV tables into output_dir."""
     prov_cc, data_cc, law_cc, start_s, end_s, audit_s, exit_test_s = _validate_dora_inputs(
-        contract_ref=contract_ref,
-        entity_lei=entity_lei,
-        provider_country=provider_country,
-        data_country=data_country,
-        governing_law=governing_law,
-        annual_expense_eur=annual_expense_eur,
-        start_date=start_date,
-        end_date=end_date,
-        notice_period_days=notice_period_days,
-        last_audit_date=last_audit_date,
-        last_exit_test_date=last_exit_test_date,
+        contract_ref=contract_ref, entity_lei=entity_lei, provider_country=provider_country,
+        data_country=data_country, governing_law=governing_law, annual_expense_eur=annual_expense_eur,
+        start_date=start_date, end_date=end_date, notice_period_days=notice_period_days,
+        last_audit_date=last_audit_date, last_exit_test_date=last_exit_test_date,
         critical_or_important=critical_or_important,
     )
     tables = _build_dora_tables(
-        contract_ref=contract_ref,
-        entity_lei=entity_lei,
-        provider_name=provider_name,
-        provider_id=provider_id,
-        prov_cc=prov_cc,
-        data_cc=data_cc,
-        law_cc=law_cc,
-        annual_expense_eur=annual_expense_eur,
-        start_s=start_s,
-        end_s=end_s,
-        notice_period_days=notice_period_days,
-        audit_s=audit_s,
-        exit_test_s=exit_test_s,
-        critical_or_important=critical_or_important,
+        contract_ref=contract_ref, entity_lei=entity_lei, provider_name=provider_name, provider_id=provider_id,
+        prov_cc=prov_cc, data_cc=data_cc, law_cc=law_cc, annual_expense_eur=annual_expense_eur,
+        start_s=start_s, end_s=end_s, notice_period_days=notice_period_days, audit_s=audit_s,
+        exit_test_s=exit_test_s, critical_or_important=critical_or_important,
         subcontractors=_load_external_services(external_services_doc),
     )
     out = Path(output_dir)
@@ -329,10 +312,8 @@ def generate_dora_register(
     if not validation["valid"]:
         raise DoraRegisterError(f"Generated register failed self-validation: {validation['errors']}")
     return {
-        "output_dir": str(out),
-        "tables": {k: len(v) for k, v in tables.items()},
-        "subcontractors_exported": len(tables["B_05.02.csv"]),
-        "validation": validation,
+        "output_dir": str(out), "tables": {k: len(v) for k, v in tables.items()},
+        "subcontractors_exported": len(tables["B_05.02.csv"]), "validation": validation,
     }
 
 
