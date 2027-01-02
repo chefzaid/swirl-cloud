@@ -64,16 +64,14 @@ function openLivePodLogsModal(pod) {
       if (contSel.value) qs.set("container", contSel.value);
       if (prevCb.checked) qs.set("previous", "true");
       const r = await apiGet(`/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/logs?${qs.toString()}`);
-      rawLogs = r.logs || "";
-      pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
+      rawLogs = r.logs || ""; pre.textContent = _filterPodLogLines(rawLogs, filterIn.value);
       if (silent) pre.scrollTop = pre.scrollHeight;
     } catch (e) { if (!silent) pre.textContent = `Error loading live logs: ${e.message}`; }
   }
   stopAutoTail = _bindPodLogsAutoTail(autoBtn, fetchLogs);
   openModal(`Live Pod Logs — ${pod.namespace}/${pod.name}`, divBox(toolbar, pre), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)),
-    btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")),
-    btn(t("close"), closeModal),
+    btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")), btn(t("close"), closeModal),
   ], stopAutoTail);
   fetchLogs(false);
 }
@@ -144,13 +142,9 @@ function openLivePodDetailModal(pod) {
 function _openIamInviteModal(cachedGroups, onDone) {
   const [uIn, eIn, fnIn, lnIn] = [textInput("e.g. jane.doe"), el("input", { type: "email", placeholder: "jane.doe@example.eu" }), textInput("Jane"), textInput("Doe")];
   const [totpCb, mailCb, mErr] = [checkInput(true), checkInput(true), divBox()];
-  const gChecks = cachedGroups.map((g) => {
-    const cb = el("input", { type: "checkbox", value: g.id });
-    return { cb, row: checkRow(cb, `${g.name} (${g.memberCount})`) };
-  });
+  const gChecks = cachedGroups.map((g) => { const cb = el("input", { type: "checkbox", value: g.id }); return { cb, row: checkRow(cb, `${g.name} (${g.memberCount})`) }; });
   openModal("Invite User to Live Keycloak Realm", divBox(mErr,
-    formRow(formField("Username", uIn), formField("Email", eIn)),
-    formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
+    formRow(formField("Username", uIn), formField("Email", eIn)), formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
     checkRow(totpCb, "Require MFA (TOTP Authenticator) on first login", "margin:8px 0"),
     checkRow(mailCb, "Send Keycloak invite & password setup email", "margin-bottom:10px"),
     gChecks.length ? formField("Assign Realm Groups", divStyled("max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px", ...gChecks.map((x) => x.row))) : null,
@@ -192,33 +186,26 @@ function _openIamGroupEditor(user, cachedGroups, onDone) {
 }
 
 function _openIamSecurityAuditModal() {
-  openAsyncAuditModal(
-    "Live Keycloak IAM Security Posture Audit",
-    "Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…",
-    "/v1/live/iam/security-audit",
-    (aSlot, res) => {
-      if (!res || !res.available) { aSlot.appendChild(callout((res && res.reason) || "IAM security audit unavailable.", "warn")); return; }
-      const sm = res.summary || {};
-      const findings = res.findings || [];
-      aSlot.appendChild(kpiRow(
-        kpiCard("IAM Security Score", `${res.score ?? 0} / 100`, `${sm.findingsCount || 0} finding(s)`),
-        kpiCard("MFA Coverage", `${sm.mfaCoveragePct ?? 0}%`, `${sm.enabledUsers || 0} enabled users`),
-        kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`),
-      ));
-      if (!findings.length) {
-        aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok"));
-        return;
-      }
-      aSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
-        btnSm("Export CSV", () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation]))),
-      ));
-      aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
-        cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
-        cellMonoMd(f.control, true), f.detail,
-        spanText(f.remediation, "font-size:12px;color:var(--muted)"),
-      ])));
-    },
-  );
+  openAsyncAuditModal("Live Keycloak IAM Security Posture Audit", "Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…", "/v1/live/iam/security-audit", (aSlot, res) => {
+    if (!res || !res.available) { aSlot.appendChild(callout((res && res.reason) || "IAM security audit unavailable.", "warn")); return; }
+    const [sm, findings] = [res.summary || {}, res.findings || []];
+    aSlot.appendChild(kpiRow(
+      kpiCard("IAM Security Score", `${res.score ?? 0} / 100`, `${sm.findingsCount || 0} finding(s)`),
+      kpiCard("MFA Coverage", `${sm.mfaCoveragePct ?? 0}%`, `${sm.enabledUsers || 0} enabled users`),
+      kpiCard("Privileged Admins", String(sm.privilegedAdmins || 0), `${sm.privilegedAdminsWithoutMfa || 0} without TOTP`),
+    ));
+    if (!findings.length) {
+      aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok"));
+      return;
+    }
+    aSlot.appendChild(divStyled("margin-bottom:8px;display:flex;justify-content:flex-end",
+      btnSm("Export CSV", () => downloadCsv("swirl-iam-security-audit.csv", ["Severity", "Control", "Detail", "Remediation"], findings.map((f) => [f.severity, f.control, f.detail, f.remediation]))),
+    ));
+    aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
+      cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
+      cellMonoMd(f.control, true), f.detail, spanText(f.remediation, "font-size:12px;color:var(--muted)"),
+    ])));
+  });
 }
 
 function _openIamUserSessionsModal(u) {
@@ -249,9 +236,7 @@ function _buildIamUserRow(u, cachedGroups, onReload) {
     divBox(cellStrong(u.username), cardSub(u.email || "—")),
     `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
     cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
-    divBox(cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
-      (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
-    ),
+    divBox(cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"), (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null),
     divStyled("display:flex;flex-wrap:wrap;gap:4px", ...(u.groups || []).map((g) => cellPill(g.name)), !(u.groups || []).length ? subSpan("none") : null),
     pageActions(
       btnSm("Groups", () => _openIamGroupEditor(u, cachedGroups, onReload)),
@@ -259,15 +244,13 @@ function _buildIamUserRow(u, cachedGroups, onReload) {
       btnSm("Reset PW/MFA", async () => {
         try {
           const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
-          toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
-          onReload();
+          toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok"); onReload();
         } catch (e) { toast(e.message, "err"); }
       }),
       btnSm(u.enabled ? "Disable" : "Enable", async () => {
         try {
           await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.enabled });
-          toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok");
-          onReload();
+          toast(`${u.enabled ? "Disabled" : "Enabled"} ${u.username}`, u.enabled ? "warn" : "ok"); onReload();
         } catch (e) { toast(e.message, "err"); }
       }, `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`),
     ),
@@ -1005,18 +988,10 @@ async function openInventoryExportModal() {
       kpiCard("GitOps & Repos", `${sm.argocdApps || 0} Argo CD · ${sm.gitlabProjects || 0} GitLab`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`),
     ));
     slot.appendChild(buildTable(["Namespace", "Running Pods", "Deployments", "StatefulSets", "Services", "Ingresses", "NetPols"], (res.namespaces || []).map((n) => [
-      cellMono(n.namespace, true),
-      String(n.podsRunning || 0),
-      String(n.deployments || 0),
-      String(n.statefulSets || 0),
-      String(n.services || 0),
-      String(n.ingresses || 0),
-      String(n.networkPolicies || 0),
+      cellMono(n.namespace, true), String(n.podsRunning || 0), String(n.deployments || 0), String(n.statefulSets || 0),
+      String(n.services || 0), String(n.ingresses || 0), String(n.networkPolicies || 0),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  } catch (e) { slot.textContent = ""; slot.appendChild(renderActionableError(e)); }
 }
 
 function openWorkloadsSaModal() {

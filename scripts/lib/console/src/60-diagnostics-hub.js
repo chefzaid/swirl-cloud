@@ -1064,17 +1064,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const renderList = () => {
     const recentList = prefs.getRecent();
     lastFiltered = _filterDiagnosticsHubCatalog(catalog, { activeCat, query, pinnedSet, recentList });
-    _renderDiagnosticsHubStatusLine(statusLine, {
-      filteredCount: lastFiltered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList,
-      onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); }, onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); },
-    });
+    _renderDiagnosticsHubStatusLine(statusLine, { filteredCount: lastFiltered.length, totalCount: catalog.length, activeCat, query, pinnedSet, recentList, onClearRecent: () => { prefs.clearRecent(); renderChips(); renderList(); }, onClearPins: () => { pinnedSet.clear(); savePins(); renderChips(); renderList(); } });
     _renderDiagnosticsHubList(listSlot, lastFiltered, activeCat, { pinnedSet, togglePin, launchItem });
   };
   const wrap = divBox(sweepBanner, topRow, chipBar, statusLine, listSlot);
-  _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, {
-    onQuery: (q) => { query = q; renderList(); }, onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); },
-    getFirstFiltered: () => lastFiltered[0] || null, onLaunch: launchItem,
-  });
+  _bindDiagnosticsHubKeyboard(searchInp, listSlot, wrap, cats, { onQuery: (q) => { query = q; renderList(); }, onSelectCat: (c) => { activeCat = c; renderChips(); renderList(); }, getFirstFiltered: () => lastFiltered[0] || null, onLaunch: launchItem });
   renderChips(); renderList();
   openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, _buildDiagnosticsHubFooter(catalog));
   setTimeout(() => searchInp.focus(), 20);
@@ -1110,11 +1104,7 @@ function _renderDeploymentErrorsBody(holder, res) {
 }
 
 function openLiveDeploymentErrorsModal(namespace, deployment) {
-  const tailSel = selStyled("max-width:140px", ...[100, 250, 500].map((n) => {
-    const o = optEl(String(n), `${n} lines / pod`);
-    if (n === 250) o.selected = true;
-    return o;
-  }));
+  const tailSel = selStyled("max-width:140px", ...[100, 250, 500].map((n) => Object.assign(optEl(String(n), `${n} lines / pod`), { selected: n === 250 })));
   const [prevCb, holder] = [checkInput(false), cardSub(`Scanning multi-pod logs for ${namespace}/${deployment}…`)];
   let cachedRes = null;
   async function loadErrors() {
@@ -1133,34 +1123,22 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
     btnSm("Export CSV", () => {
       if (!cachedRes) return;
       downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
-    }),
-    btn(t("close"), closeModal),
+    }), btn(t("close"), closeModal),
   ]);
   loadErrors();
 }
 
 function _createDeploymentLogsControls(handlers) {
-  const tailSel = selStyled("max-width:140px",
-    ...[50, 100, 200, 300].map((n) => {
-      const o = optEl(String(n), `${n} lines / pod`);
-      if (n === 100) o.selected = true;
-      return o;
-    }),
-  );
-  const podFilter = selStyled("max-width:210px", optEl("", "All pods (merged)"));
-  const filterIn = searchInput("Filter merged logs…", "max-width:200px");
-  const prevCb = checkInput(false);
+  const tailSel = selStyled("max-width:140px", ...[50, 100, 200, 300].map((n) => Object.assign(optEl(String(n), `${n} lines / pod`), { selected: n === 100 })));
+  const [podFilter, filterIn, prevCb] = [selStyled("max-width:210px", optEl("", "All pods (merged)")), searchInput("Filter merged logs…", "max-width:200px"), checkInput(false)];
   const autoBtn = el("button", { class: "btn btn-sm", type: "button", text: "Auto-Tail (5s): OFF" });
   const toolbar = actionRow("margin-bottom:10px;flex-wrap:wrap",
-    podFilter,
-    tailSel,
-    filterIn,
+    podFilter, tailSel, filterIn,
     el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous"),
     btnSm("Errors", () => { filterIn.value = "error"; handlers.onFilter(); }),
     btnSm("Warn", () => { filterIn.value = "warn"; handlers.onFilter(); }),
     btnSm("All", () => { filterIn.value = ""; handlers.onFilter(); }),
-    autoBtn,
-    btnSm("Refresh", () => handlers.onRefresh()),
+    autoBtn, btnSm("Refresh", () => handlers.onRefresh()),
   );
   tailSel.addEventListener("change", () => handlers.onRefresh());
   prevCb.addEventListener("change", () => handlers.onPrevChange());
@@ -1343,16 +1321,12 @@ function _renderConsoleStatusMatrices(holder, hm, bk) {
 
 async function openConsoleStatusModal() {
   const holder = cardSub("Probing live control plane backend integrations…");
-  openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [
-    btn(t("close"), closeModal),
-  ]);
+  openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [btn(t("close"), closeModal)]);
   try {
     const [st, apiM, capM, hm, rdy] = await Promise.all([
-      apiGet("/v1/live/status"),
-      apiGetLive("/v1/live/api/metrics"),
+      apiGet("/v1/live/status"), apiGetLive("/v1/live/api/metrics"),
       apiGetLive("/v1/live/capabilities", { permissions: {} }),
-      apiGetLive("/v1/live/health/matrix", { components: [] }),
-      apiGetLive("/v1/live/readiness/summary"),
+      apiGetLive("/v1/live/health/matrix", { components: [] }), apiGetLive("/v1/live/readiness/summary"),
     ]);
     holder.textContent = "";
     const bk = (st && st.backends) || {};
@@ -1365,10 +1339,7 @@ async function openConsoleStatusModal() {
     ));
     _renderConsoleStatusMatrices(holder, hm, bk);
     _renderConsoleStatusDetails(holder, apiM, capM);
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(errCallout(e.message));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(errCallout(e.message)); }
 }
 
 function _renderRouteTraceHttpsGradeSlot(host) {
@@ -1501,19 +1472,12 @@ function _renderTriagePlaybooksSection(holder, rb) {
 async function openLiveIncidentTriageModal() {
   const holder = cardSub("Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…");
   openModal("Live Automated Incident Triage & Health Score", holder, [
-    btnSm("Download Diagnostic Snapshot", downloadLiveDiagnosticsSnapshot),
-    btn(t("close"), closeModal),
+    btnSm("Download Diagnostic Snapshot", downloadLiveDiagnosticsSnapshot), btn(t("close"), closeModal),
   ]);
   try {
-    const [tr, rb] = await Promise.all([
-      apiGet("/v1/live/incidents/triage"),
-      apiGetLive("/v1/live/incidents/runbooks", { playbooks: [] }),
-    ]);
+    const [tr, rb] = await Promise.all([apiGet("/v1/live/incidents/triage"), apiGetLive("/v1/live/incidents/runbooks", { playbooks: [] })]);
     holder.textContent = "";
-    if (!tr || !tr.available) {
-      holder.appendChild(callout("Live triage unavailable.", "warn"));
-      return;
-    }
+    if (!tr || !tr.available) { holder.appendChild(callout("Live triage unavailable.", "warn")); return; }
     const sm = tr.summary || {};
     holder.appendChild(kpiRow(kpiCard("Cluster Health Score", `${tr.healthScore ?? 100} / 100`, `Status: ${tr.status || "healthy"}`),
       kpiCard("Critical Findings", String(sm.critical || 0), "Immediate attention"),
@@ -1522,10 +1486,7 @@ async function openLiveIncidentTriageModal() {
     ));
     _renderTriageFindingsSection(holder, tr);
     _renderTriagePlaybooksSection(holder, rb);
-  } catch (e) {
-    holder.textContent = "";
-    holder.appendChild(errCallout(e.message));
-  }
+  } catch (e) { holder.textContent = ""; holder.appendChild(errCallout(e.message)); }
 }
 
 function _renderAppTimelineBody(holder, appName, res) {

@@ -436,17 +436,14 @@ function _buildLiveDeploymentRow(d) {
   if (d.canRestart) actions.appendChild(btnSm("Restart", async () => {
     try {
       await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/restart`, {});
-      toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok");
-      openLiveRolloutWatchModal(d.namespace, d.name);
+      toast(`Triggered live rollout restart on ${d.namespace}/${d.name}`, "ok"); openLiveRolloutWatchModal(d.namespace, d.name);
     } catch (e) { toast(e.message, "err"); }
   }));
   if (d.canSleep) {
     actions.appendChild(btnSm(isSleeping ? "Wake (1)" : "Sleep (0)", async () => {
       const targetRep = isSleeping ? 1 : 0;
-      try {
-        await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep });
-        toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok"); renderView();
-      } catch (e) { toast(e.message, "err"); }
+      try { await apiRequest("POST", `/live/workloads/${encodeURIComponent(d.namespace)}/${encodeURIComponent(d.name)}/scale`, { replicas: targetRep }); toast(`Scaled ${d.namespace}/${d.name} to ${targetRep} replica(s)`, "ok"); renderView(); }
+      catch (e) { toast(e.message, "err"); }
     }, `btn btn-sm ${isSleeping ? "btn-primary" : ""}`));
     actions.appendChild(btnSm("Scale…", () => _openNonProdScaleModal(d)));
   } else if (!d.canRestart) actions.appendChild(cellPill("Protected (read-only)", "muted"));
@@ -925,27 +922,12 @@ function _renderRoutingNetworkTelemetrySection(slot) {
   slot.appendChild(netTelCard);
   apiGet("/v1/live/network/telemetry").then((nt) => {
     if (!nt || !nt.available) return;
-    const ns = nt.summary || {};
-    const ifs = nt.interfaces || [];
-    const nss = nt.namespaces || [];
+    const [ns, ifs, nss] = [nt.summary || {}, nt.interfaces || [], nt.namespaces || []];
     netTelCard.style.display = "";
     netTelCard.appendChild(cardHeader("Live Bare-Metal Network Interfaces, TCP Sockets & Namespace Pod Bandwidth", `Host NICs: RX ${ns.totalRxMbps ?? 0} Mbps · TX ${ns.totalTxMbps ?? 0} Mbps · TCP Established: ${ns.tcpEstablished || 0} (TIME_WAIT: ${ns.tcpTimeWait || 0}) · Drops (1h): ${ns.totalDrops1h || 0}`, btnSm("Export CSV", () => downloadCsv("swirl-network-bandwidth.csv", ["Namespace", "RxKiBs", "TxKiBs", "TotalKiBs"], nss.map((x) => [x.namespace, x.rxKiBs, x.txKiBs, x.totalKiBs])))));
-    netTelCard.appendChild(grid2(divBox(subHeading("Host Physical NICs (5m avg)"),
-        buildTable(["Interface", "RX Mbps", "TX Mbps", "Drops (1h)"], ifs.map((i) => [
-          cellMono(i.device, true),
-          `${i.rxMbps}`,
-          `${i.txMbps}`,
-          cellPill(i.drops1h, i.drops1h > 0 ? "warn" : "ok", true),
-        ])),
-      ),
-      divBox(subHeading("Pod Bandwidth by Namespace (5m avg)"),
-        buildTable(["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s"], nss.slice(0, 10).map((n) => [
-          cellMono(n.namespace, true),
-          String(n.rxKiBs),
-          String(n.txKiBs),
-          cellMono(`${n.totalKiBs}`),
-        ])),
-      ),
+    netTelCard.appendChild(grid2(
+      divBox(subHeading("Host Physical NICs (5m avg)"), buildTable(["Interface", "RX Mbps", "TX Mbps", "Drops (1h)"], ifs.map((i) => [cellMono(i.device, true), `${i.rxMbps}`, `${i.txMbps}`, cellPill(i.drops1h, i.drops1h > 0 ? "warn" : "ok", true)]))),
+      divBox(subHeading("Pod Bandwidth by Namespace (5m avg)"), buildTable(["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s"], nss.slice(0, 10).map((n) => [cellMono(n.namespace, true), String(n.rxKiBs), String(n.txKiBs), cellMono(`${n.totalKiBs}`)]))),
     ));
   }).catch(() => {});
 }
@@ -1603,16 +1585,14 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
     const gSel = selStyled("max-width:200px", optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
     const [rSearch, stPills, rSlot] = [searchInput("Search alert name or PromQL…", "max-width:220px"), filterPills(), divBox()];
-    function paintRules() {
+    const paintRules = () => {
       const [gf, q] = [gSel.value, rSearch.value.trim().toLowerCase()];
       const vis = rules.filter((r) => (stFilter === "all" || r.state === stFilter) && (!gf || r.group === gf) && (!q || `${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)));
       stPills.textContent = "";
-      for (const [fid, flbl] of [["all", `All (${rules.length})`], ["firing", `Firing (${rs.firingCount || 0})`], ["pending", `Pending (${rs.pendingCount || 0})`], ["inactive", `Inactive (${rs.inactiveCount || 0})`]]) {
-        stPills.appendChild(filterPill(flbl, stFilter === fid, () => { stFilter = fid; paintRules(); }));
-      }
+      for (const [fid, flbl] of [["all", `All (${rules.length})`], ["firing", `Firing (${rs.firingCount || 0})`], ["pending", `Pending (${rs.pendingCount || 0})`], ["inactive", `Inactive (${rs.inactiveCount || 0})`]]) stPills.appendChild(filterPill(flbl, stFilter === fid, () => { stFilter = fid; paintRules(); }));
       rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => _buildAlertRuleCatalogRow(r, pqIn, runPromql))) : cardSub("No Prometheus alert rules match this filter."));
-    }
+    };
     gSel.addEventListener("change", paintRules); rSearch.addEventListener("input", paintRules); paintRules();
     arCard.appendChild(cardHeader(`Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)`, "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately.", pageActions(
       btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))),

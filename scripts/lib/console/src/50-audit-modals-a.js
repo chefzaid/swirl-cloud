@@ -282,9 +282,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       if (nextSummary) prevSummary = Object.assign({}, nextSummary);
       latestPayload = res; rawPre.textContent = JSON.stringify(res, null, 2);
       if (metaBar.lastChild) metaBar.lastChild.textContent = `live · ${Date.now() - t0}ms`;
-      bodySlot.textContent = "";
-      renderBody(bodySlot, res);
-      _attachAuditTableControls(bodySlot, exportSlug);
+      bodySlot.textContent = ""; renderBody(bodySlot, res); _attachAuditTableControls(bodySlot, exportSlug);
     } catch (e) {
       if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
       bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e));

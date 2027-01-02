@@ -191,25 +191,21 @@ function _renderCvesImagesCard(slot, imgRes) {
     optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`), optEl("external", `External registry (${isum.externalRegistry || 0})`),
   );
   const imgSlot = divBox();
-  function paintImages() {
+  const paintImages = () => {
     const f = imgFilter.value;
     imgSlot.textContent = "";
     imgSlot.appendChild(_buildCvesImagesTable(imgs.filter((x) => f === "all" || (f === "tag" && !x.digestPinned) || (f === "sovereign" && x.sovereignRegistry) || (f === "external" && !x.sovereignRegistry))));
-  }
-  imgFilter.addEventListener("change", paintImages);
-  paintImages();
+  };
+  imgFilter.addEventListener("change", paintImages); paintImages();
   slot.appendChild(cardMt(
     cardHeader(`Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)`, `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.`, pageActions(
-      imgFilter,
-      btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))),
+      imgFilter, btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))),
     )),
-    kpiRow(
-      kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`),
+    kpiRow(kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`),
       kpiCard("@sha256 Pinned", String(isum.digestPinned || 0), `${isum.tagOnly || 0} tag-only`),
       kpiCard("Sovereign Registry", String(isum.sovereignRegistry || 0), "Private cluster registry"),
       kpiCard("External Registries", String(isum.externalRegistry || 0), "Upstream verified images"),
-    ),
-    imgSlot,
+    ), imgSlot,
   ));
 }
 
@@ -991,32 +987,23 @@ function _renderBackupsPlatformPosture(slot) {
 
 function _buildDbRestoreJobsTable(jobs, onChanged) {
   if (!jobs.length) return cardSub("No Console-triggered database restore verification jobs running or completed.");
-  return buildTable(
-    ["Job", "Engine", "Database -> Sandbox", "Mode", "Status", "RTO", "Actions"],
-    jobs.map((j) => [
-      cellMono(j.name, true),
-      cellPill(j.engine),
-      cellMono(`${j.database} -> ${j.sandboxDatabase}`),
-      j.mode,
-      cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")),
-      j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
-      divStyled("display:flex;gap:6px",
-        j.podName ? btnSm("Logs", async () => {
-          try {
-            const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
-            openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [btn(t("close"), closeModal)]);
-          } catch (e) { toast(e.message, "err"); }
-        }) : null,
-        btn("Delete", async () => {
-          try {
-            await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`);
-            toast(`Deleted restore job ${j.name}`, "warn");
-            onChanged();
-          } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger"),
-      ),
-    ]),
-  );
+  return buildTable(["Job", "Engine", "Database -> Sandbox", "Mode", "Status", "RTO", "Actions"], jobs.map((j) => [
+    cellMono(j.name, true), cellPill(j.engine), cellMono(`${j.database} -> ${j.sandboxDatabase}`), j.mode,
+    cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")),
+    j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
+    divStyled("display:flex;gap:6px",
+      j.podName ? btnSm("Logs", async () => {
+        try {
+          const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
+          openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [btn(t("close"), closeModal)]);
+        } catch (e) { toast(e.message, "err"); }
+      }) : null,
+      btn("Delete", async () => {
+        try { await apiRequest("DELETE", `/v1/live/backups/database-jobs/${encodeURIComponent(j.name)}`); toast(`Deleted restore job ${j.name}`, "warn"); onChanged(); }
+        catch (e) { toast(e.message, "err"); }
+      }, "btn btn-sm btn-danger"),
+    ),
+  ]));
 }
 
 async function _launchLiveDbRestoreJob(dbEngSel, dbNameIn, dbModeSel, dbErr, onLaunched) {
@@ -1467,34 +1454,36 @@ function _renderNodesCapacityAndForecastCards(slot, capRes) {
   _renderNodesCapacityForecastCard(slot);
 }
 
+function _renderNodesPostureCard(slot, posture) {
+  if (!(posture && posture.available)) return;
+  const [hw, slo, ca] = [posture.hardware || {}, posture.slo || {}, posture.credentialAge || {}];
+  const [ds, nvmes] = [slo.datastores || [], hw.nvmeDevices || []];
+  const dsUp = ds.filter((d) => d.up).length;
+  slot.appendChild(cardBox(cardHeader("Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)", `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)`, cellPill(`Datastores ${dsUp}/${ds.length} UP`, dsUp === ds.length && ds.length ? "ok" : "warn")), kpiRow(
+    kpiCard("Lynis Hardening", hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)} / 100` : "—", hw.hostFirewallActive ? "Host firewall active" : "Firewall check"),
+    kpiCard("K3s TLS Cert Expiry", hw.earliestCertDaysRemaining != null ? `${hw.earliestCertDaysRemaining}d` : "—", "Earliest rotation window"),
+    kpiCard("Intrusion Protection", `${hw.crowdsecDecisions || 0} CS · ${hw.fail2banBanned || 0} F2B`, `${hw.securityUpdatesPending || 0} pending sec updates`),
+    kpiCard("NVMe SMART Health", nvmes.length ? `${nvmes.filter((n) => n.smartHealthy).length}/${nvmes.length} Healthy` : "—", nvmes.map((n) => `${n.device.replace("/dev/", "")}: ${n.wearPct ?? "—"}% wear`).join(" · ") || "No NVMe metrics"),
+  ), ds.length ? buildTable(["Datastore SLI", "Status"], ds.map((d) => [cellStrong(d.service), cellPill(d.up ? "UP" : "DOWN", d.up ? "ok" : "err")])) : null));
+}
+
 function _renderNodesPostureAndMaintCards(slot, posture, maintRes) {
-  if (posture && posture.available) {
-    const [hw, slo, ca] = [posture.hardware || {}, posture.slo || {}, posture.credentialAge || {}];
-    const [ds, nvmes] = [slo.datastores || [], hw.nvmeDevices || []];
-    const dsUp = ds.filter((d) => d.up).length;
-    slot.appendChild(cardBox(cardHeader("Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)", `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)`, cellPill(`Datastores ${dsUp}/${ds.length} UP`, dsUp === ds.length && ds.length ? "ok" : "warn")), kpiRow(
-      kpiCard("Lynis Hardening", hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)} / 100` : "—", hw.hostFirewallActive ? "Host firewall active" : "Firewall check"),
-      kpiCard("K3s TLS Cert Expiry", hw.earliestCertDaysRemaining != null ? `${hw.earliestCertDaysRemaining}d` : "—", "Earliest rotation window"),
-      kpiCard("Intrusion Protection", `${hw.crowdsecDecisions || 0} CS · ${hw.fail2banBanned || 0} F2B`, `${hw.securityUpdatesPending || 0} pending sec updates`),
-      kpiCard("NVMe SMART Health", nvmes.length ? `${nvmes.filter((n) => n.smartHealthy).length}/${nvmes.length} Healthy` : "—", nvmes.map((n) => `${n.device.replace("/dev/", "")}: ${n.wearPct ?? "—"}% wear`).join(" · ") || "No NVMe metrics"),
-    ), ds.length ? buildTable(["Datastore SLI", "Status"], ds.map((d) => [cellStrong(d.service), cellPill(d.up ? "UP" : "DOWN", d.up ? "ok" : "err")])) : null));
-  }
-  if (maintRes && maintRes.available) {
-    const [ms, mUnits, mInt, mBak, mMail] = [maintRes.summary || {}, maintRes.systemdUnits || [], maintRes.integrity || {}, maintRes.backups || {}, maintRes.mailRelay || {}];
-    const aideE = mInt.aideEntries || {};
-    slot.appendChild(cardBox(cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, pageActions(
-      btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))),
-      cellPill(`${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK`, (ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "ok" : "warn"),
-    )), kpiRow(
-      kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
-      kpiCard("AIDE File Integrity", mInt.aideAgeHours != null ? `${mInt.aideAgeHours}h ago` : "—", `+${aideE.added || 0} ~${aideE.changed || 0} -${aideE.removed || 0} entries`),
-      kpiCard("Postfix Mail Relay", mMail.up ? "UP" : "DOWN", `${mMail.queueMessages || 0} queued · ${mMail.configuredSenders || 0} senders`),
-    ), mUnits.length ? buildTable(["Node", "Systemd Unit", "Last Run", "Last Success", "Status"], mUnits.map((u) => [
-      u.node || "—", cellMono(u.unit, true), u.lastRunAt ? formatDate(u.lastRunAt) : "—",
-      u.lastSuccessAt ? `${formatDate(u.lastSuccessAt)} (${u.lastSuccessAgeHours ?? "—"}h)` : "—",
-      cellPill(u.healthy ? "Succeeded" : "Failed", u.healthy ? "ok" : "err"),
-    ])) : cardSub("No host systemd maintenance metrics reported.")));
-  }
+  _renderNodesPostureCard(slot, posture);
+  if (!(maintRes && maintRes.available)) return;
+  const [ms, mUnits, mInt, mBak, mMail] = [maintRes.summary || {}, maintRes.systemdUnits || [], maintRes.integrity || {}, maintRes.backups || {}, maintRes.mailRelay || {}];
+  const aideE = mInt.aideEntries || {};
+  slot.appendChild(cardBox(cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, pageActions(
+    btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))),
+    cellPill(`${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK`, (ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "ok" : "warn"),
+  )), kpiRow(
+    kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
+    kpiCard("AIDE File Integrity", mInt.aideAgeHours != null ? `${mInt.aideAgeHours}h ago` : "—", `+${aideE.added || 0} ~${aideE.changed || 0} -${aideE.removed || 0} entries`),
+    kpiCard("Postfix Mail Relay", mMail.up ? "UP" : "DOWN", `${mMail.queueMessages || 0} queued · ${mMail.configuredSenders || 0} senders`),
+  ), mUnits.length ? buildTable(["Node", "Systemd Unit", "Last Run", "Last Success", "Status"], mUnits.map((u) => [
+    u.node || "—", cellMono(u.unit, true), u.lastRunAt ? formatDate(u.lastRunAt) : "—",
+    u.lastSuccessAt ? `${formatDate(u.lastSuccessAt)} (${u.lastSuccessAgeHours ?? "—"}h)` : "—",
+    cellPill(u.healthy ? "Succeeded" : "Failed", u.healthy ? "ok" : "err"),
+  ])) : cardSub("No host systemd maintenance metrics reported.")));
 }
 
 function _renderNodesCapacityPostureMaint(slot, capRes, posture, maintRes) {
