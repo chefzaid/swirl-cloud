@@ -308,7 +308,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(22, len(bm_tools))
+        self.assertEqual(24, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -330,6 +330,8 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_sustainability", {"horizon_years": 5}),
             ("swirl_baremetal_ipxe_profile", {"os_profile": "talos-linux"}),
             ("swirl_baremetal_backup_placement", {"retention_days": 60}),
+            ("swirl_baremetal_incidents", {}),
+            ("swirl_baremetal_sla_audit", {}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -601,7 +603,31 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertTrue(all(p["wormObjectLock"] and p["crossProvider"] and p["crossCountry"] for p in bp_res["placements"]))
         self.assertEqual(64, len(bp_res["planSha256"]))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, bmc, power, summary, burn-in-script)
+        # Provider Incident & Contractual SLA Credit Tracker
+        self.assertIn("/v1/baremetal/incidents", oa["paths"])
+        self.assertIn("/v1/baremetal/sla-audit", oa["paths"])
+        st_inc_403, _ = self._req("POST", "/v1/baremetal/incidents", {"provider": "ovhcloud", "downtime_minutes": 60, "summary": "blocked viewer"}, token="viewer-tok")
+        self.assertEqual(403, st_inc_403)
+        st_inc, inc_res = self._req("POST", "/v1/baremetal/incidents", {
+            "provider": "ovhcloud", "downtime_minutes": 90, "datacenter": "GRA",
+            "category": "network", "summary": "Gravelines spine uplink drop", "ticket_ref": "OVH-INC-42",
+        })
+        self.assertEqual(201, st_inc)
+        self.assertEqual("ovhcloud", inc_res["incident"]["provider"])
+        st_inc_ls, inc_ls = self._req("GET", "/v1/baremetal/incidents?provider=ovhcloud")
+        self.assertEqual(200, st_inc_ls)
+        self.assertEqual(1, inc_ls["count"])
+        self.assertEqual(90, inc_ls["totalDowntimeMinutes"])
+        st_sla, sla_res = self._req("GET", "/v1/baremetal/sla-audit")
+        self.assertEqual(200, st_sla)
+        self.assertGreaterEqual(sla_res["breachedProviders"], 1)
+        self.assertGreater(sla_res["totalClaimableCreditEur"], 0)
+        ovh_sla = next(p for p in sla_res["providers"] if p["provider"] == "ovhcloud")
+        self.assertTrue(ovh_sla["slaBreached"])
+        self.assertEqual(5, ovh_sla["creditPct"])
+        self.assertEqual(64, len(sla_res["auditSha256"]))
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, failover-plan, sustainability, ipxe-profile, backup-placement, incidents, sla-audit, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -615,6 +641,9 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "sustainability", "--horizon-years", "5"],
             ["baremetal", "ipxe-profile", "--os-profile", "ubuntu-24.04-lts"],
             ["baremetal", "backup-placement", "--retention-days", "60"],
+            ["baremetal", "incident-add", "--provider", "hetzner", "--downtime-minutes", "50", "--summary", "FSN1 switch reboot"],
+            ["baremetal", "incidents"],
+            ["baremetal", "sla-audit"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
