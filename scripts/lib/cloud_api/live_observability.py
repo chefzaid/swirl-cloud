@@ -567,28 +567,36 @@ def _prom_query_instant(prom_base: str, expr: str) -> tuple[int, dict]:
     }
 
 
+def _obs_prom_coverage_checks(ctx) -> list[dict]:
+    if not ctx.prom_base:
+        return [{"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Unconfigured"}]
+    try:
+        up_n = int(round(ctx.prom_scalar_zero("count(up == 1)")))
+        dn_n = int(round(ctx.prom_scalar_zero("count(up == 0)")))
+        pr_p = round(ctx.prom_scalar_zero("avg(probe_success) * 100"), 1)
+        fb_n = int(round(ctx.prom_scalar_zero('sum(kube_pod_status_ready{condition="true",pod=~"fluent-bit.*"})')))
+        return [
+            {"pillar": "Metrics (Prometheus Targets)", "healthy": up_n > 0 and dn_n == 0, "detail": f"{up_n} UP / {dn_n} DOWN"},
+            {"pillar": "Synthetic Blackbox Probes", "healthy": pr_p >= 99.0, "detail": f"{pr_p}% endpoints UP"},
+            {"pillar": "Log Shipping (Fluent Bit)", "healthy": fb_n >= 1, "detail": f"{fb_n} Ready daemon pod(s)"},
+        ]
+    except Exception:
+        return [{"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Query error"}]
+
+
+def _probe_am_v2_healthy(am_base: str) -> bool:
+    if not am_base:
+        return False
+    try:
+        with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _am_r:
+            return _am_r.status == 200
+    except Exception:
+        return False
+
+
 def _obs_coverage_payload(ctx) -> dict:
-    checks_oc = []
-    if ctx.prom_base:
-        try:
-            up_n = int(round(ctx.prom_scalar_zero("count(up == 1)")))
-            dn_n = int(round(ctx.prom_scalar_zero("count(up == 0)")))
-            checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": up_n > 0 and dn_n == 0, "detail": f"{up_n} UP / {dn_n} DOWN"})
-            pr_p = round(ctx.prom_scalar_zero("avg(probe_success) * 100"), 1)
-            checks_oc.append({"pillar": "Synthetic Blackbox Probes", "healthy": pr_p >= 99.0, "detail": f"{pr_p}% endpoints UP"})
-            fb_n = int(round(ctx.prom_scalar_zero('sum(kube_pod_status_ready{condition="true",pod=~"fluent-bit.*"})')))
-            checks_oc.append({"pillar": "Log Shipping (Fluent Bit)", "healthy": fb_n >= 1, "detail": f"{fb_n} Ready daemon pod(s)"})
-        except Exception:
-            checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Query error"})
-    else:
-        checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Unconfigured"})
-    am_ok = False
-    if ctx.am_base:
-        try:
-            with urlopen(Request(f"{ctx.am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _am_r:
-                am_ok = _am_r.status == 200
-        except Exception:
-            am_ok = False
+    checks_oc = _obs_prom_coverage_checks(ctx)
+    am_ok = _probe_am_v2_healthy(ctx.am_base)
     checks_oc.append({"pillar": "Alerting (Alertmanager v2)", "healthy": am_ok, "detail": "Operational" if am_ok else "Unavailable"})
     checks_oc.append({"pillar": "Control Plane API & Audit DB", "healthy": True, "detail": f"{len(openapi_spec()['paths'])} OpenAPI · 325 Live MCP Tools"})
     ok_n = sum(1 for c in checks_oc if c["healthy"])
@@ -867,6 +875,20 @@ def _prom_observability_alertmanager_status(ctx, parsed):
     }
 
 
+def _tally_alerting_rule(rl: dict, sev_map: dict[str, dict[str, int]]) -> tuple[int, int]:
+    st = str(rl.get("state") or "inactive")
+    sv = str(((rl.get("labels") or {}).get("severity")) or "unspecified")
+    sb = sev_map.setdefault(sv, {"severity": sv, "total": 0, "firing": 0, "pending": 0})
+    sb["total"] += 1
+    if st == "firing":
+        sb["firing"] += 1
+        return 1, 0
+    if st == "pending":
+        sb["pending"] += 1
+        return 0, 1
+    return 0, 0
+
+
 def _prom_observability_alert_rules_summary(ctx, parsed):
     groups = ((_prom_api_get(ctx, "/api/v1/rules", timeout=6).get("data") or {}).get("groups") or [])
     al_tot = rec_tot = firing_c = pend_c = err_c = 0
@@ -879,18 +901,9 @@ def _prom_observability_alert_rules_summary(ctx, parsed):
                 rec_tot += 1
             else:
                 al_tot += 1
-                st = str(rl.get("state") or "inactive")
-                if st == "firing":
-                    firing_c += 1
-                elif st == "pending":
-                    pend_c += 1
-                sv = str(((rl.get("labels") or {}).get("severity")) or "unspecified")
-                sb = sev_map.setdefault(sv, {"severity": sv, "total": 0, "firing": 0, "pending": 0})
-                sb["total"] += 1
-                if st == "firing":
-                    sb["firing"] += 1
-                elif st == "pending":
-                    sb["pending"] += 1
+                df, dp = _tally_alerting_rule(rl, sev_map)
+                firing_c += df
+                pend_c += dp
     return {
         "summary": {
             "groupsCount": len(groups),
@@ -1415,7 +1428,7 @@ def _inc_runbooks(ctx, self, parsed):
     return ctx.ok(self, {"activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"), "playbooks": playbooks})
 
 
-def _triage_collect_pods_and_argo(k8s_client, add_finding):
+def _triage_collect_pods(k8s_client, add_finding):
     try:
         for p in (k8s_client.list_workloads().get("pods") or []):
             pns, pname, phase, restarts = str(p.get("namespace") or ""), str(p.get("name") or ""), str(p.get("phase") or ""), int(p.get("restarts") or 0)
@@ -1425,6 +1438,9 @@ def _triage_collect_pods_and_argo(k8s_client, add_finding):
                 add_finding("warning", "pod", f"{pns}/{pname}", f"High container restarts ({restarts})", "Inspect --previous logs to diagnose crash loop", action_kind="pod", namespace=pns, name=pname)
     except Exception:
         pass
+
+
+def _triage_collect_argo(k8s_client, add_finding):
     try:
         for a in (k8s_client.list_argocd_applications().get("applications") or []):
             aname = str(a.get("name") or "")
@@ -1434,6 +1450,11 @@ def _triage_collect_pods_and_argo(k8s_client, add_finding):
                 add_finding("warning", "argocd", aname, f"Argo CD app {a.get('syncStatus')}", f"Health={a.get('healthStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
     except Exception:
         pass
+
+
+def _triage_collect_pods_and_argo(k8s_client, add_finding):
+    _triage_collect_pods(k8s_client, add_finding)
+    _triage_collect_argo(k8s_client, add_finding)
 
 
 def _triage_collect_k8s(k8s_client, add_finding):
@@ -1452,6 +1473,13 @@ def _triage_collect_k8s(k8s_client, add_finding):
         pass
 
 
+def _format_firing_alert_detail(sev: str, targets: list[str]) -> str:
+    if not targets:
+        return f"severity={sev}"
+    extra = f" +{len(targets) - 5} more" if len(targets) > 5 else ""
+    return f"severity={sev} · {', '.join(targets[:5])}{extra}"
+
+
 def _triage_collect_firing_alerts(ctx, add_finding):
     alert_groups = {}
     for r in (ctx.query_prom_instant('ALERTS{alertstate="firing"}') or []):
@@ -1465,12 +1493,12 @@ def _triage_collect_firing_alerts(ctx, add_finding):
         if lbl:
             grp["targets"].add(lbl)
     for (an, sev), grp in sorted(alert_groups.items()):
-        t_sample, cnt = sorted(grp["targets"]), grp["count"]
-        det_str = f"severity={sev}" + (f" · {', '.join(t_sample[:5])}" + (f" +{len(t_sample) - 5} more" if len(t_sample) > 5 else "") if t_sample else "")
-        add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
+        cnt = grp["count"]
+        suffix = f" ({cnt} active)" if cnt > 1 else ""
+        add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{suffix}", _format_firing_alert_detail(sev, sorted(grp["targets"])), action_kind="alerts")
 
 
-def _triage_collect_pvc_and_certs(ctx, add_finding):
+def _triage_collect_pvc_runway(ctx, add_finding):
     try:
         for r in (ctx.query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
             days = round(prom_val(r), 1)
@@ -1479,6 +1507,9 @@ def _triage_collect_pvc_and_certs(ctx, add_finding):
                 add_finding("critical" if days <= 3.0 else "warning", "storage", f"{m.get('namespace') or ''}/{m.get('persistentvolumeclaim') or ''}", f"PVC projected full in {days}d", "Expand PVC or verify log/index retention policy", action_kind="datastores")
     except Exception:
         pass
+
+
+def _triage_collect_expiring_certs(ctx, add_finding):
     try:
         now_ts = time.time()
         for r in (ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
@@ -1487,6 +1518,11 @@ def _triage_collect_pvc_and_certs(ctx, add_finding):
                 add_finding("critical" if days <= 14.0 else "warning", "certificate", str((r.get("metric") or {}).get("instance") or ""), f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
     except Exception:
         pass
+
+
+def _triage_collect_pvc_and_certs(ctx, add_finding):
+    _triage_collect_pvc_runway(ctx, add_finding)
+    _triage_collect_expiring_certs(ctx, add_finding)
 
 
 def _triage_collect_capacity_and_oom(ctx, k8s_client, add_finding):
@@ -1633,37 +1669,42 @@ def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
         return self._send(200, {"available": False, "target": target, "window": win_raw, "reason": str(exc), "summary": {}, "points": []})
 
 
+def _prom_slo_rate_map(ctx, expr: str) -> dict[str, float]:
+    out = {}
+    for r in (ctx.query_prom_instant(expr) or []):
+        inst = str((r.get("metric") or {}).get("instance") or "").strip()
+        if inst:
+            out[inst] = max(0.0, min(1.0, prom_val(r)))
+    return out
+
+
+def _slo_burn_status(burn1h: float, burn6h: float) -> str:
+    if burn1h >= 6.0 or burn6h >= 6.0:
+        return "fast-burn"
+    return "slow-burn" if (burn1h >= 2.0 or burn6h >= 2.0) else "healthy"
+
+
 def _prom_slo_budgets(ctx, parsed):
     objective = ctx.prom_scalar("swirl_cloud_slo:objective", 0.995)
     if objective is None or not (0.5 < objective < 1.0):
         objective = 0.995
     err_budget = max(1e-6, 1.0 - objective)
-
-    def _rate_map(expr):
-        out = {}
-        for r in (ctx.query_prom_instant(expr) or []):
-            inst = str((r.get("metric") or {}).get("instance") or "").strip()
-            if inst:
-                out[inst] = max(0.0, min(1.0, prom_val(r)))
-        return out
-
-    m5 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate5m")
-    m30 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate30m")
-    m1h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate1h")
-    m6h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate6h")
+    m5 = _prom_slo_rate_map(ctx, "swirl_cloud_slo:probe_success:ratio_rate5m")
+    m30 = _prom_slo_rate_map(ctx, "swirl_cloud_slo:probe_success:ratio_rate30m")
+    m1h = _prom_slo_rate_map(ctx, "swirl_cloud_slo:probe_success:ratio_rate1h")
+    m6h = _prom_slo_rate_map(ctx, "swirl_cloud_slo:probe_success:ratio_rate6h")
     svcs = []
     for u_key in sorted(set(m5) | set(m30) | set(m1h) | set(m6h)):
         r5, r30, r1, r6 = m5.get(u_key), m30.get(u_key), m1h.get(u_key), m6h.get(u_key)
         burn1h = round((1.0 - r1) / err_budget, 2) if r1 is not None else 0.0
         burn6h = round((1.0 - r6) / err_budget, 2) if r6 is not None else 0.0
-        status = "fast-burn" if (burn1h >= 6.0 or burn6h >= 6.0) else ("slow-burn" if (burn1h >= 2.0 or burn6h >= 2.0) else "healthy")
         svcs.append({
             "url": u_key,
             "rate5mPct": opt_round(r5, 2, scale=100.0),
             "rate30mPct": opt_round(r30, 2, scale=100.0),
             "rate1hPct": opt_round(r1, 2, scale=100.0),
             "rate6hPct": opt_round(r6, 2, scale=100.0),
-            "burnRate1h": burn1h, "burnRate6h": burn6h, "status": status,
+            "burnRate1h": burn1h, "burnRate6h": burn6h, "status": _slo_burn_status(burn1h, burn6h),
         })
     svcs.sort(key=lambda x: (-max(x["burnRate1h"], x["burnRate6h"]), x["url"]))
     return {
@@ -1788,9 +1829,20 @@ def _prom_probes(ctx, parsed):
     }
 
 
+def _golden_saturation_status(values: tuple) -> str:
+    if any(x is not None and x >= 85.0 for x in values):
+        return "critical"
+    return "watch" if any(x is not None and x >= 75.0 for x in values) else "healthy"
+
+
+def _golden_error_status(err5_pct: float, firing_g: int) -> str:
+    if err5_pct >= 1.0:
+        return "critical"
+    return "watch" if firing_g > 0 else "healthy"
+
+
 def _prom_observability_golden_signals(ctx, parsed):
     _gs_q = ctx.prom_scalar
-
     p50 = _gs_q("histogram_quantile(0.50, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
     p95 = _gs_q("histogram_quantile(0.95, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
     p99 = _gs_q("histogram_quantile(0.99, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
@@ -1813,21 +1865,21 @@ def _prom_observability_golden_signals(ctx, parsed):
                 "status": "watch" if (p95 is not None and p95 >= 500.0) else "healthy",
             },
             "traffic": {
-                "traefikRps5m": round(rps, 2) if rps is not None else 0.0,
+                "traefikRps5m": opt_round(rps, 2) or 0.0,
                 "status": "healthy",
             },
             "errors": {
                 "error5xxPct": err5_pct,
-                "error4xxRps": round(e4xx, 3) if e4xx is not None else 0.0,
+                "error4xxRps": opt_round(e4xx, 3) or 0.0,
                 "firingAlerts": firing_g,
-                "status": "critical" if err5_pct >= 1.0 else ("watch" if firing_g > 0 else "healthy"),
+                "status": _golden_error_status(err5_pct, firing_g),
             },
             "saturation": {
                 "hostCpuPct": opt_round(cpu_pct, 1),
                 "hostRamPct": opt_round(ram_pct, 1),
                 "rootDiskPct": opt_round(disk_pct, 1),
                 "postgresPoolPct": opt_round(pg_pool, 1),
-                "status": "critical" if any((x is not None and x >= 85.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else ("watch" if any((x is not None and x >= 75.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else "healthy"),
+                "status": _golden_saturation_status((cpu_pct, ram_pct, disk_pct, pg_pool)),
             },
         },
     }

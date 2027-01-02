@@ -334,6 +334,13 @@ def _int_iam_users_collection(ctx, self, method, parsed, principal) -> bool:
     return False
 
 
+def _int_iam_group_membership(ctx, self, method, parts, principal) -> bool:
+    member = method == "PUT"
+    res = ctx.kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=principal["actor"])
+    _audit_iam(ctx, principal, "live.iam.group.membership", f"{parts[4]}/{parts[6]}", res, f"{'added' if member else 'removed'} user group membership in Keycloak")
+    return self._send(200, res)
+
+
 def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
     if method == "GET":
         pub_fn = _IAM_PUBLIC_GET_HANDLERS.get(parsed.path)
@@ -349,10 +356,7 @@ def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
     if len(parts) == 6 and parts[3] == "users":
         return _int_iam_user_subroute(ctx, self, method, parts[4], parts[5], principal)
     if len(parts) == 7 and parts[3] == "users" and parts[5] == "groups" and method in ("PUT", "DELETE"):
-        member = method == "PUT"
-        res = ctx.kc_client.set_user_group(parts[4], parts[6], member=member, actor_email=principal["actor"])
-        _audit_iam(ctx, principal, "live.iam.group.membership", f"{parts[4]}/{parts[6]}", res, f"{'added' if member else 'removed'} user group membership in Keycloak")
-        return self._send(200, res)
+        return _int_iam_group_membership(ctx, self, method, parts, principal)
     return False
 
 
@@ -405,44 +409,52 @@ def _gl_get_hygiene(ctx, self, parsed):
     return _gl_guard(ctx, self, _run, summary={}, projects=[])
 
 
+def _tally_gl_pipeline_status(pr: dict[str, Any], p: dict[str, Any], pn: str, fails: list[dict[str, Any]]) -> None:
+    st_p = str(p.get("status") or "").lower()
+    pr["total"] += 1
+    if st_p == "success":
+        pr["success"] += 1
+    elif st_p == "failed":
+        pr["failed"] += 1
+        fails.append({
+            "id": p.get("pipelineId") or p.get("id"), "projectId": p.get("projectId"), "project": pn,
+            "ref": p.get("ref", ""), "sha": str(p.get("sha") or "")[:8],
+            "createdAt": p.get("createdAt") or p.get("updatedAt") or "", "webUrl": p.get("webUrl") or "",
+        })
+    elif st_p == "canceled":
+        pr["canceled"] += 1
+    elif st_p in ("running", "pending", "created"):
+        pr["running"] += 1
+
+
+def _summarize_gl_ci_failures(pls: list[dict[str, Any]]) -> dict[str, Any]:
+    proj_map: dict[str, dict[str, Any]] = {}
+    fails: list[dict[str, Any]] = []
+    for p in pls:
+        pn = str(p.get("project") or p.get("projectPath") or "unknown")
+        pr = proj_map.setdefault(pn, {"project": pn, "total": 0, "success": 0, "failed": 0, "canceled": 0, "running": 0})
+        _tally_gl_pipeline_status(pr, p, pn, fails)
+    proj_rows = []
+    for pr in proj_map.values():
+        done = pr["success"] + pr["failed"]
+        pr["successRatePct"] = round((pr["success"] / done) * 100.0, 1) if done else 100.0
+        proj_rows.append(pr)
+    proj_rows.sort(key=lambda x: (-x["failed"], x["successRatePct"], x["project"]))
+    tot_done = sum(x["success"] + x["failed"] for x in proj_rows)
+    tot_ok = sum(x["success"] for x in proj_rows)
+    return {
+        "summary": {
+            "pipelinesScanned": len(pls), "failedCount": len(fails), "projectsTracked": len(proj_rows),
+            "overallSuccessRatePct": round((tot_ok / tot_done) * 100.0, 1) if tot_done else 100.0,
+        },
+        "projects": proj_rows, "recentFailures": fails[:30],
+    }
+
+
 def _gl_get_ci_failures(ctx, self, parsed):
     def _run():
         pls = (ctx.gl_client.list_pipelines(per_project=10) or {}).get("pipelines") or []
-        proj_map: dict[str, dict[str, Any]] = {}
-        fails: list[dict[str, Any]] = []
-        for p in pls:
-            pn = str(p.get("project") or p.get("projectPath") or "unknown")
-            st_p = str(p.get("status") or "").lower()
-            pr = proj_map.setdefault(pn, {"project": pn, "total": 0, "success": 0, "failed": 0, "canceled": 0, "running": 0})
-            pr["total"] += 1
-            if st_p == "success":
-                pr["success"] += 1
-            elif st_p == "failed":
-                pr["failed"] += 1
-                fails.append({
-                    "id": p.get("pipelineId") or p.get("id"), "projectId": p.get("projectId"), "project": pn,
-                    "ref": p.get("ref", ""), "sha": str(p.get("sha") or "")[:8],
-                    "createdAt": p.get("createdAt") or p.get("updatedAt") or "", "webUrl": p.get("webUrl") or "",
-                })
-            elif st_p == "canceled":
-                pr["canceled"] += 1
-            elif st_p in ("running", "pending", "created"):
-                pr["running"] += 1
-        proj_rows = []
-        for pr in proj_map.values():
-            done = pr["success"] + pr["failed"]
-            pr["successRatePct"] = round((pr["success"] / done) * 100.0, 1) if done else 100.0
-            proj_rows.append(pr)
-        proj_rows.sort(key=lambda x: (-x["failed"], x["successRatePct"], x["project"]))
-        tot_done = sum(x["success"] + x["failed"] for x in proj_rows)
-        tot_ok = sum(x["success"] for x in proj_rows)
-        return ctx.ok(self, {
-            "summary": {
-                "pipelinesScanned": len(pls), "failedCount": len(fails), "projectsTracked": len(proj_rows),
-                "overallSuccessRatePct": round((tot_ok / tot_done) * 100.0, 1) if tot_done else 100.0,
-            },
-            "projects": proj_rows, "recentFailures": fails[:30],
-        })
+        return ctx.ok(self, _summarize_gl_ci_failures(pls))
     return _gl_guard(ctx, self, _run, summary={}, projects=[], recentFailures=[])
 
 
@@ -597,12 +609,50 @@ def _int_gitlab_get(ctx, self, parsed, parts) -> bool:
     return False
 
 
+def _int_gitlab_post_mr(ctx, self, parsed, principal) -> bool:
+    plane, gl_client = ctx.plane, ctx.gl_client
+    actor, role = principal["actor"], principal["role"]
+    if parsed.path == "/v1/live/gitlab/module-mr":
+        ctx.make_require_live_admin(principal)()
+        ctx.check_any_active_freeze("prod")
+        body = self._read_json()
+        res = gl_client.open_module_toggle_mr(
+            str(body.get("module") or ""), str(body.get("values_toggle") or ""),
+            enabled=_strict_bool(body, "enabled", True), actor=actor, target_branch=str(body.get("target_branch") or "main"),
+        )
+        plane._record_audit(actor, role, "live.gitlab.module_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab MR !{res['iid']} for platform module", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    if parsed.path == "/v1/live/gitlab/onboard-mr":
+        ctx.make_require_live_dev_or_admin(principal)()
+        ctx.check_any_active_freeze("int")
+        body = self._read_json()
+        res = gl_client.open_app_onboarding_mr(
+            body["project"], app_name=str(body.get("app_name") or ""),
+            swirl_app_yaml=str(body.get("swirl_app_yaml") or ""), gitlab_ci_yaml=str(body.get("gitlab_ci_yaml") or ""),
+            actor=actor, target_branch=str(body.get("target_branch") or "main"),
+        )
+        plane._record_audit(actor, role, "live.gitlab.onboard_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab onboarding MR !{res['iid']}", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    if parsed.path == "/v1/live/gitlab/observability-mr":
+        ctx.make_require_live_dev_or_admin(principal)()
+        ctx.check_any_active_freeze("prod")
+        body = self._read_json()
+        res = gl_client.open_observability_mr(
+            kind=str(body.get("kind") or ""), name=str(body.get("name") or ""),
+            yaml_content=str(body.get("yaml") or ""), actor=actor, target_branch=str(body.get("target_branch") or "main"),
+        )
+        plane._record_audit(actor, role, "live.gitlab.observability_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitOps MR !{res['iid']} for {body.get('kind')}/{body.get('name')}", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    return False
+
+
 def _int_gitlab_post(ctx, self, parsed, parts, principal) -> bool:
     plane, gl_client = ctx.plane, ctx.gl_client
     actor, role = principal["actor"], principal["role"]
-    _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
     if len(parts) == 7 and parts[3] == "pipelines" and parts[6] in ("retry", "cancel"):
         _require_live_dev_or_admin()
         act = parts[6]
@@ -618,41 +668,7 @@ def _int_gitlab_post(ctx, self, parsed, parts, principal) -> bool:
         plane._record_audit(actor, role, "live.gitlab.pipeline.trigger", "cluster", "gitlab", f"project:{parts[4]}@{ref}", None, res, "allowed", f"triggered live GitLab CI pipeline #{res.get('pipelineId')}", None)
         plane.conn.commit()
         return self._send(201, res)
-    if parsed.path == "/v1/live/gitlab/module-mr":
-        _require_live_admin()
-        _check_any_active_freeze("prod")
-        body = self._read_json()
-        res = gl_client.open_module_toggle_mr(
-            str(body.get("module") or ""), str(body.get("values_toggle") or ""),
-            enabled=_strict_bool(body, "enabled", True), actor=actor, target_branch=str(body.get("target_branch") or "main"),
-        )
-        plane._record_audit(actor, role, "live.gitlab.module_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab MR !{res['iid']} for platform module", None)
-        plane.conn.commit()
-        return self._send(201, res)
-    if parsed.path == "/v1/live/gitlab/onboard-mr":
-        _require_live_dev_or_admin()
-        _check_any_active_freeze("int")
-        body = self._read_json()
-        res = gl_client.open_app_onboarding_mr(
-            body["project"], app_name=str(body.get("app_name") or ""),
-            swirl_app_yaml=str(body.get("swirl_app_yaml") or ""), gitlab_ci_yaml=str(body.get("gitlab_ci_yaml") or ""),
-            actor=actor, target_branch=str(body.get("target_branch") or "main"),
-        )
-        plane._record_audit(actor, role, "live.gitlab.onboard_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab onboarding MR !{res['iid']}", None)
-        plane.conn.commit()
-        return self._send(201, res)
-    if parsed.path == "/v1/live/gitlab/observability-mr":
-        _require_live_dev_or_admin()
-        _check_any_active_freeze("prod")
-        body = self._read_json()
-        res = gl_client.open_observability_mr(
-            kind=str(body.get("kind") or ""), name=str(body.get("name") or ""),
-            yaml_content=str(body.get("yaml") or ""), actor=actor, target_branch=str(body.get("target_branch") or "main"),
-        )
-        plane._record_audit(actor, role, "live.gitlab.observability_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitOps MR !{res['iid']} for {body.get('kind')}/{body.get('name')}", None)
-        plane.conn.commit()
-        return self._send(201, res)
-    return False
+    return _int_gitlab_post_mr(ctx, self, parsed, principal)
 
 
 def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
@@ -701,6 +717,17 @@ def _argocd_sync_policies(ctx, self) -> bool:
     })
 
 
+def _exec_argocd_batch_sync(k8s_client, candidates: list[dict], actor: str) -> tuple[list[dict], list[dict]]:
+    synced_apps, failed_apps = [], []
+    for a in candidates:
+        try:
+            r_sync = k8s_client.sync_argocd_application(a["name"], actor=actor, trigger_sync=True)
+            synced_apps.append({"name": a["name"], "revision": r_sync.get("revision") or a.get("revision")})
+        except Exception as exc:
+            failed_apps.append({"name": a["name"], "error": str(exc)})
+    return synced_apps, failed_apps
+
+
 def _argocd_sync_outofsync(ctx, self, principal) -> bool:
     plane, k8s_client = ctx.plane, ctx.k8s_client
     actor, role = principal["actor"], principal["role"]
@@ -720,13 +747,7 @@ def _argocd_sync_outofsync(ctx, self, principal) -> bool:
             "available": True, "dryRun": True, "candidateCount": len(candidates),
             "candidates": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in candidates],
         })
-    synced_apps, failed_apps = [], []
-    for a in candidates:
-        try:
-            r_sync = k8s_client.sync_argocd_application(a["name"], actor=actor, trigger_sync=True)
-            synced_apps.append({"name": a["name"], "revision": r_sync.get("revision") or a.get("revision")})
-        except Exception as exc:
-            failed_apps.append({"name": a["name"], "error": str(exc)})
+    synced_apps, failed_apps = _exec_argocd_batch_sync(k8s_client, candidates, actor)
     out_res = {
         "available": True, "dryRun": False,
         "syncedCount": len(synced_apps), "failedCount": len(failed_apps),
