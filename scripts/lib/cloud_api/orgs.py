@@ -106,6 +106,15 @@ def _org_jml(ctx, self, method, parts, principal, target_org: str) -> bool:
     return self._send(200, plan)
 
 
+def _load_org_audit_events(plane, target_org: str, scoped_proj: str | None) -> list[dict]:
+    cols = "id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason"
+    if scoped_proj:
+        sql, params = f"SELECT {cols} FROM audit_events WHERE org_id=? AND project_id=? ORDER BY timestamp DESC LIMIT 500", (target_org, scoped_proj)
+    else:
+        sql, params = f"SELECT {cols} FROM audit_events WHERE org_id=? ORDER BY timestamp DESC LIMIT 500", (target_org,)
+    return [dict(r) for r in plane.conn.execute(sql, params).fetchall()]
+
+
 def _org_data_act(ctx, self, method, parts, principal, target_org: str) -> bool:
     if len(parts) != 5 or method != "POST" or parts[4] not in ("exit", "exit-bundle"):
         return False
@@ -113,64 +122,34 @@ def _org_data_act(ctx, self, method, parts, principal, target_org: str) -> bool:
     actor, role, allowed_actions = principal["actor"], principal["role"], principal.get("allowed_actions")
     if parts[4] == "exit":
         plane._enforce(actor, role, "resource.list", target_org, "platform", allowed_actions=allowed_actions)
-        body = self._read_json()
         _, schedule, _, _, exported_resources, hcl_blocks, _, _ = _collect_data_act_export(
-            plane, target_org, principal, body, include_manifests=False,
+            plane, target_org, principal, self._read_json(), include_manifests=False,
         )
-        return self._send(200, {
-            "schedule": schedule,
-            "resource_count": len(exported_resources),
-            "resources": exported_resources,
-            "opentofu_hcl": "\n\n".join(hcl_blocks),
-        })
+        return self._send(200, {"schedule": schedule, "resource_count": len(exported_resources), "resources": exported_resources, "opentofu_hcl": "\n\n".join(hcl_blocks)})
     if role not in ("owner", "admin"):
         raise cp.AuthorizationError(f"Role {role!r} cannot export signed org exit bundles; owner or admin required")
     plane._enforce(actor, role, "resource.list", target_org, "platform", allowed_actions=allowed_actions)
     plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
-    body = self._read_json()
     eff_date, schedule, scoped_proj, projects, exported_resources, hcl_blocks, manifest_docs, quotas_map = (
-        _collect_data_act_export(plane, target_org, principal, body, include_manifests=True)
+        _collect_data_act_export(plane, target_org, principal, self._read_json(), include_manifests=True)
     )
-    if scoped_proj:
-        q_sql = (
-            "SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
-            "FROM audit_events WHERE org_id=? AND project_id=? ORDER BY timestamp DESC LIMIT 500"
-        )
-        q_params = (target_org, scoped_proj)
-    else:
-        q_sql = (
-            "SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
-            "FROM audit_events WHERE org_id=? ORDER BY timestamp DESC LIMIT 500"
-        )
-        q_params = (target_org,)
-    org_events = [dict(r) for r in plane.conn.execute(q_sql, q_params).fetchall()]
     tar_bytes, manifest = data_act_exit.build_org_exit_tarball(
-        org_id=target_org,
-        schedule=schedule,
-        projects=projects,
-        resources=exported_resources,
-        opentofu_hcl="\n\n".join(hcl_blocks),
-        manifests_yaml="\n---\n".join(manifest_docs),
-        quotas=quotas_map,
+        org_id=target_org, schedule=schedule, projects=projects, resources=exported_resources,
+        opentofu_hcl="\n\n".join(hcl_blocks), manifests_yaml="\n---\n".join(manifest_docs), quotas=quotas_map,
         rate_card=cloud_rate_card.audit_summary(cloud_rate_card.snapshot(plane.conn, plane.catalog_path)),
-        audit_events=org_events,
+        audit_events=_load_org_audit_events(plane, target_org, scoped_proj),
     )
     plane._record_audit(
-        actor, role, "org.data_act.exit_bundle", target_org, "platform", target_org,
-        None, {"bundleSha256": manifest["bundleSha256"], "resourceCount": manifest["resourceCount"], "bytes": len(tar_bytes)},
+        actor, role, "org.data_act.exit_bundle", target_org, "platform", target_org, None,
+        {"bundleSha256": manifest["bundleSha256"], "resourceCount": manifest["resourceCount"], "bytes": len(tar_bytes)},
         "allowed", "exported EU Data Act zero-fee portability bundle", None,
     )
     plane.conn.commit()
     safe_org = "".join(c if (c.isalnum() or c in "-_") else "-" for c in target_org).strip("-") or "org"
     fname = f"swirl-exit-{safe_org}-{eff_date.isoformat()}.tar.gz"
     return self._send_bytes(
-        200,
-        tar_bytes,
-        content_type="application/gzip",
-        extra_headers={
-            "Content-Disposition": f'attachment; filename="{fname}"',
-            "X-Swirl-Exit-Sha256": manifest["bundleSha256"],
-        },
+        200, tar_bytes, content_type="application/gzip",
+        extra_headers={"Content-Disposition": f'attachment; filename="{fname}"', "X-Swirl-Exit-Sha256": manifest["bundleSha256"]},
     )
 
 

@@ -919,6 +919,20 @@ def main():
     _register_remote_environment(args, inventory, context, services, platform, target, target_id)
 
 
+def _probe_remote_environment_connectivity(args, platform, target, context, services, target_id, argo_token):
+    check = (ROOT / "config/application-cluster/check-connectivity.py").read_text()
+    probe(platform, "infra", check, {"mode": "api", "server": context["server"], "namespace": context["namespace"]},
+          secret={"token": argo_token, CA_KEY: base64.b64decode(target_id["caData"]).decode()})
+    ca = None
+    if services["vault"].get("caSecretName"):
+        ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode()
+    probe(target, "infra", check, {"mode": "dependencies", "services": services}, secret={CA_KEY: ca} if ca else None)
+    # Fails unless the application's TLS Secret exists in its namespace.
+    target.get("secret", context["tlsSecretName"], context["namespace"])
+    probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": application_hostname(context, "demo")},
+          secret={CA_KEY: ingress_trust(args.tls_cert)})
+
+
 def _register_remote_environment(args, inventory, context, services, platform, target, target_id):
     installed = target.get("configmap", "application-cluster-identity", "infra", optional=True)
     expected = {"environment": args.environment, "clusterName": context["clusterName"], "podCIDR": context["podCIDR"], "platformDomain": context["platformDomain"]}
@@ -927,8 +941,7 @@ def _register_remote_environment(args, inventory, context, services, platform, t
     hsts_max_age = origin_hsts(platform, target)
     current = platform.get("configmap", "deployment-environments", "infra", optional=True)
     updated = publish_inventory((current and json.loads(current["data"][INVENTORY_KEY])) or None, inventory, args.environment)
-    routes = gateway_routes(inventory)
-    gateway = inventory["platform"]["gateway"]
+    routes, gateway = gateway_routes(inventory), inventory["platform"]["gateway"]
     gateway_resolution_guard(routes, gateway)
     nodes = target.get("nodes")["items"]
     if unready(nodes):
@@ -936,10 +949,8 @@ def _register_remote_environment(args, inventory, context, services, platform, t
     node_address_guard(nodes, context)
     platform_nodes = platform.get("nodes")["items"]
     gateway_name = gateway_node_name(platform_nodes, gateway)
-    # Data auth migration must finish before exposing a single remote port.
     run(["env", "KUBECONFIG=" + platform.path, "python3", ROOT / "scripts/configure-application-data.py", "--inventory", args.config, "--check"], timeout=300)
-    context["gatewayAddress"] = gateway["address"]
-    context["gatewayPorts"] = [item[2] for item in routes]
+    context["gatewayAddress"], context["gatewayPorts"] = gateway["address"], [item[2] for item in routes]
     target.apply(namespace_foundation(context))
     target.apply(argo_rbac(context))
     verify_routes(platform, target, context, nodes, gateway, gateway_name)
@@ -966,23 +977,10 @@ def _register_remote_environment(args, inventory, context, services, platform, t
     target.apply(secret)
     target.call("wait", "--for=jsonpath={.data.token}", "secret/" + token_secret_name, "-n", "infra", "--timeout=60s")
     argo_token = base64.b64decode(target.get("secret", token_secret_name, "infra")["data"]["token"]).decode()
-    check = (ROOT / "config/application-cluster/check-connectivity.py").read_text()
-    probe(platform, "infra", check, {"mode": "api", "server": context["server"], "namespace": context["namespace"]},
-          secret={"token": argo_token, CA_KEY: base64.b64decode(target_id["caData"]).decode()})
-    ca = None
-    if services["vault"].get("caSecretName"):
-        ca = base64.b64decode(target.get("secret", services["vault"]["caSecretName"], "infra")["data"][CA_KEY]).decode()
-    probe(target, "infra", check, {"mode": "dependencies", "services": services}, secret={CA_KEY: ca} if ca else None)
-    # Fails unless the application's TLS Secret exists in its namespace.
-    target.get("secret", context["tlsSecretName"], context["namespace"])
-    trust = ingress_trust(args.tls_cert)
-    probe(platform, "infra", check, {"mode": "ingress", "address": context["ingressAddress"], "hostname": application_hostname(context, "demo")},
-          secret={CA_KEY: trust})
+    _probe_remote_environment_connectivity(args, platform, target, context, services, target_id, argo_token)
     platform.call("patch", "configmap", "argocd-cm", "-n", "infra", "--type=merge", "-p", json.dumps({"data": {"resource.respectRBAC": "normal"}}))
     platform.apply(argo_project(context, inventory["platform"]["domain"], inventory["platform"]["internalDomain"]))
-    registration = cluster_registration(context, target_id, argo_token)
-    # Optimistic concurrency prevents simultaneous registration from dropping a peer.
-    publish_registration(platform, target, registration, current, updated, token_secret_name, pending_tokens)
+    publish_registration(platform, target, cluster_registration(context, target_id, argo_token), current, updated, token_secret_name, pending_tokens)
     print(f"Registered {args.environment}: {context['clusterName']} / {context['namespace']} with the shared platform")
 
 

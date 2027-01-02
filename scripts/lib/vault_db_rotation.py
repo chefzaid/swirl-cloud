@@ -33,39 +33,20 @@ def compile_vault_postgres_dynamic_role(
     max_ttl_hours: int = 8,
 ) -> dict[str, Any]:
     """Compile a Vault PostgreSQL dynamic role enforcing bounded personal TTLs."""
-    if (
-        not isinstance(role_name, str) or not _IDENT_RE.fullmatch(role_name)
-        or not isinstance(database, str) or not _IDENT_RE.fullmatch(database)
-        or not isinstance(schema, str) or not _IDENT_RE.fullmatch(schema)
-    ):
+    if not all(isinstance(v, str) and _IDENT_RE.fullmatch(v) for v in (role_name, database, schema)):
         raise ValueError("role_name, database, and schema must be safe lowercase SQL identifiers")
     if database in _SYSTEM_DATABASES:
         raise ValueError(f"Refusing dynamic DB role on system database {database!r}")
     if access_level not in _SAFE_ACCESS_LEVELS:
         raise ValueError(f"Unsupported access_level {access_level!r}; expected {_SAFE_ACCESS_LEVELS}")
-    if (
-        isinstance(default_ttl_hours, bool)
-        or isinstance(max_ttl_hours, bool)
-        or not (1 <= default_ttl_hours <= max_ttl_hours <= 24)
-    ):
+    if isinstance(default_ttl_hours, bool) or isinstance(max_ttl_hours, bool) or not (1 <= default_ttl_hours <= max_ttl_hours <= 24):
         raise ValueError("Dynamic DB role TTL must satisfy 1 <= default_ttl_hours <= max_ttl_hours <= 24")
-
-    if access_level == "readonly":
-        grants = [
-            f'GRANT USAGE ON SCHEMA "{schema}" TO "{{{{name}}}}";',
-            f'GRANT SELECT ON ALL TABLES IN SCHEMA "{schema}" TO "{{{{name}}}}";',
-        ]
-    elif access_level == "readwrite":
-        grants = [
-            f'GRANT USAGE ON SCHEMA "{schema}" TO "{{{{name}}}}";',
-            f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema}" TO "{{{{name}}}}";',
-        ]
-    else:
-        grants = [
-            f'GRANT USAGE, CREATE ON SCHEMA "{schema}" TO "{{{{name}}}}";',
-            f'GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA "{schema}" TO "{{{{name}}}}";',
-        ]
-
+    grants_map = {
+        "readonly": [f'GRANT USAGE ON SCHEMA "{schema}" TO "{{{{name}}}}";', f'GRANT SELECT ON ALL TABLES IN SCHEMA "{schema}" TO "{{{{name}}}}";'],
+        "readwrite": [f'GRANT USAGE ON SCHEMA "{schema}" TO "{{{{name}}}}";', f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema}" TO "{{{{name}}}}";'],
+        "owner": [f'GRANT USAGE, CREATE ON SCHEMA "{schema}" TO "{{{{name}}}}";', f'GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA "{schema}" TO "{{{{name}}}}";'],
+    }
+    grants = grants_map.get(access_level, grants_map["owner"])
     creation_statements = [
         'CREATE ROLE "{{name}}" WITH LOGIN PASSWORD \'{{password}}\' VALID UNTIL \'{{expiration}}\' CONNECTION LIMIT 5;',
         f'GRANT CONNECT ON DATABASE "{database}" TO "{{{{name}}}}";',
@@ -77,15 +58,10 @@ def compile_vault_postgres_dynamic_role(
         'DROP OWNED BY "{{name}}";',
         'DROP ROLE IF EXISTS "{{name}}";',
     ]
-
     return {
-        "vaultPath": f"database/roles/{role_name}",
-        "db_name": database,
-        "accessLevel": access_level,
-        "default_ttl": f"{default_ttl_hours}h",
-        "max_ttl": f"{max_ttl_hours}h",
-        "creation_statements": creation_statements,
-        "revocation_statements": revocation_statements,
+        "vaultPath": f"database/roles/{role_name}", "db_name": database, "accessLevel": access_level,
+        "default_ttl": f"{default_ttl_hours}h", "max_ttl": f"{max_ttl_hours}h",
+        "creation_statements": creation_statements, "revocation_statements": revocation_statements,
         "superuserAllowed": False,
     }
 

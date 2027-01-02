@@ -681,70 +681,48 @@ class WorkloadsMixin:
             volumes.append({"name": vname, "kind": vkind, "ref": ref})
         return volumes
 
+    def _fetch_pod_events(self, ns: str, pod_name: str) -> list[dict[str, Any]]:
+        try:
+            fs = urlencode({"fieldSelector": f"involvedObject.name={pod_name},involvedObject.kind=Pod", "limit": "25"})
+            ev_raw = self._request("GET", f"/api/v1/namespaces/{ns}/events?{fs}")
+            return [
+                {
+                    "type": ev.get("type", "Normal"), "reason": ev.get("reason", ""),
+                    "count": int(ev.get("count") or 1), "message": str(ev.get("message") or "")[:240],
+                    "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
+                }
+                for ev in (ev_raw.get("items") or [])
+            ]
+        except LiveK8sError:
+            return []
+
     def get_pod_detail(self, namespace: str, pod: str) -> dict[str, Any]:
         """Return safe kubectl-describe-style pod status, resources, security posture, and events (never env values or secrets)."""
-        pod_name = _valid_name(pod, "pod")
-        ns = _require_readable_ns(namespace, required=True)
+        pod_name, ns = _valid_name(pod, "pod"), _require_readable_ns(namespace, required=True)
         obj = self._request("GET", f"/api/v1/namespaces/{ns}/pods/{pod_name}")
-        meta = obj.get("metadata") or {}
-        spec = obj.get("spec") or {}
-        st = obj.get("status") or {}
+        meta, spec, st = obj.get("metadata") or {}, obj.get("spec") or {}, obj.get("status") or {}
         cs_map = {c.get("name", ""): c for c in (st.get("containerStatuses") or [])}
         pod_sc = spec.get("securityContext") or {}
-
         containers = []
         for c in spec.get("containers") or []:
             cname = c.get("name", "")
-            cst = cs_map.get(cname) or {}
-            res = c.get("resources") or {}
-            sc = c.get("securityContext") or {}
+            cst, res, sc = cs_map.get(cname) or {}, c.get("resources") or {}, c.get("securityContext") or {}
             containers.append({
-                "name": cname,
-                "image": c.get("image", ""),
-                "ready": bool(cst.get("ready")),
-                "restarts": int(cst.get("restartCount") or 0),
-                "state": self._fmt_container_state(cst.get("state")),
+                "name": cname, "image": c.get("image", ""), "ready": bool(cst.get("ready")),
+                "restarts": int(cst.get("restartCount") or 0), "state": self._fmt_container_state(cst.get("state")),
                 "lastState": self._fmt_container_state(cst.get("lastState")) if cst.get("lastState") else "",
-                "requests": res.get("requests") or {},
-                "limits": res.get("limits") or {},
+                "requests": res.get("requests") or {}, "limits": res.get("limits") or {},
                 "readOnlyRootFilesystem": bool(sc.get("readOnlyRootFilesystem")),
                 "runAsNonRoot": bool(sc.get("runAsNonRoot", pod_sc.get("runAsNonRoot", False))),
                 "allowPrivilegeEscalation": sc.get("allowPrivilegeEscalation"),
             })
-
-        volumes = self._parse_pod_volumes(spec.get("volumes") or [])
-
-        events = []
-        try:
-            fs = urlencode({"fieldSelector": f"involvedObject.name={pod_name},involvedObject.kind=Pod", "limit": "25"})
-            ev_raw = self._request("GET", f"/api/v1/namespaces/{ns}/events?{fs}")
-            for ev in ev_raw.get("items") or []:
-                events.append({
-                    "type": ev.get("type", "Normal"),
-                    "reason": ev.get("reason", ""),
-                    "count": int(ev.get("count") or 1),
-                    "message": str(ev.get("message") or "")[:240],
-                    "lastTimestamp": ev.get("lastTimestamp") or ev.get("eventTime") or "",
-                })
-        except LiveK8sError:
-            events = []
-
         return {
-            "namespace": ns,
-            "name": meta.get("name", pod_name),
-            "phase": st.get("phase", "Unknown"),
-            "qosClass": st.get("qosClass", ""),
-            "nodeName": spec.get("nodeName", ""),
-            "podIP": st.get("podIP", ""),
-            "serviceAccount": spec.get("serviceAccountName", ""),
-            "createdAt": meta.get("creationTimestamp", ""),
-            "conditions": [
-                {"type": c.get("type", ""), "status": c.get("status", ""), "reason": c.get("reason", "")}
-                for c in (st.get("conditions") or [])
-            ],
-            "containers": containers,
-            "volumes": volumes,
-            "events": events,
+            "namespace": ns, "name": meta.get("name", pod_name), "phase": st.get("phase", "Unknown"),
+            "qosClass": st.get("qosClass", ""), "nodeName": spec.get("nodeName", ""), "podIP": st.get("podIP", ""),
+            "serviceAccount": spec.get("serviceAccountName", ""), "createdAt": meta.get("creationTimestamp", ""),
+            "conditions": [{"type": c.get("type", ""), "status": c.get("status", ""), "reason": c.get("reason", "")} for c in (st.get("conditions") or [])],
+            "containers": containers, "volumes": self._parse_pod_volumes(spec.get("volumes") or []),
+            "events": self._fetch_pod_events(ns, pod_name),
         }
 
     @staticmethod

@@ -287,44 +287,20 @@ def render_gateway_manifests(
         raise GatewayError(f"Invalid backend_port {backend_port}")
     if isinstance(default_rpm, bool) or isinstance(burst, bool) or int(default_rpm) < 1 or int(burst) < 1:
         raise GatewayError("default_rpm and burst must be integers >= 1")
-    ns = f"tenant-{org_id}-{project_id}"
-    mw_name = f"{api_name}-ratelimit"
+    ns, mw_name = f"tenant-{org_id}-{project_id}", f"{api_name}-ratelimit"
+    labels = {"swirl.cloud/api": api_name, "swirl.cloud/org": org_id}
     return [
         {
-            "apiVersion": "traefik.io/v1alpha1",
-            "kind": "Middleware",
-            "metadata": {
-                "name": mw_name,
-                "namespace": ns,
-                "labels": {"swirl.cloud/api": api_name, "swirl.cloud/org": org_id},
-            },
-            "spec": {
-                "rateLimit": {
-                    "average": max(1, int(default_rpm) // 60),
-                    "period": "1s",
-                    "burst": int(burst),
-                    "sourceCriterion": {"requestHeaderName": "X-Swirl-Consumer-Id"},
-                }
-            },
+            "apiVersion": "traefik.io/v1alpha1", "kind": "Middleware",
+            "metadata": {"name": mw_name, "namespace": ns, "labels": labels},
+            "spec": {"rateLimit": {"average": max(1, int(default_rpm) // 60), "period": "1s", "burst": int(burst), "sourceCriterion": {"requestHeaderName": "X-Swirl-Consumer-Id"}}},
         },
         {
-            "apiVersion": "traefik.io/v1alpha1",
-            "kind": "IngressRoute",
-            "metadata": {
-                "name": f"{api_name}-gateway",
-                "namespace": ns,
-                "labels": {"swirl.cloud/api": api_name, "swirl.cloud/org": org_id},
-            },
+            "apiVersion": "traefik.io/v1alpha1", "kind": "IngressRoute",
+            "metadata": {"name": f"{api_name}-gateway", "namespace": ns, "labels": labels},
             "spec": {
                 "entryPoints": ["websecure"],
-                "routes": [
-                    {
-                        "match": f"Host(`{clean_host}`)",
-                        "kind": "Rule",
-                        "middlewares": [{"name": mw_name, "namespace": ns}],
-                        "services": [{"name": backend_service, "port": int(backend_port)}],
-                    }
-                ],
+                "routes": [{"match": f"Host(`{clean_host}`)", "kind": "Rule", "middlewares": [{"name": mw_name, "namespace": ns}], "services": [{"name": backend_service, "port": int(backend_port)}]}],
                 "tls": {},
             },
         },

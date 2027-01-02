@@ -245,6 +245,17 @@ def _build_vpn_secret_and_configmap(
     return external_secret, config_map
 
 
+def _validate_vpn_numeric_params(listen_port: int, mtu: int, persistent_keepalive: int, key_generation: int) -> None:
+    if isinstance(listen_port, bool) or not (1024 <= int(listen_port) <= 65535):
+        raise CloudVpnError(f"listen_port must be in 1024..65535, got {listen_port}")
+    if isinstance(mtu, bool) or not (1280 <= int(mtu) <= 1420):
+        raise CloudVpnError(f"mtu must be in 1280..1420, got {mtu}")
+    if isinstance(persistent_keepalive, bool) or not (15 <= int(persistent_keepalive) <= 60):
+        raise CloudVpnError(f"persistent_keepalive must be in 15..60s, got {persistent_keepalive}")
+    if isinstance(key_generation, bool) or int(key_generation) < 1:
+        raise CloudVpnError("key_generation must be >= 1")
+
+
 def render_site_to_site_vpn(
     *,
     org: str,
@@ -265,48 +276,32 @@ def render_site_to_site_vpn(
     image: str = DEFAULT_IMAGE,
 ) -> list[dict]:
     """Compile a validated WireGuard site-to-site VPN tunnel into Kubernetes manifests."""
-    org = validate_slug(org, "org")
-    project = validate_slug(project, "project")
-    name = validate_slug(name, "name")
-    peer_pk = validate_wg_public_key(peer_public_key, "peer_public_key")
-    local_pk = validate_wg_public_key(local_public_key, "local_public_key")
+    org, project, name = validate_slug(org, "org"), validate_slug(project, "project"), validate_slug(name, "name")
+    peer_pk, local_pk = validate_wg_public_key(peer_public_key, "peer_public_key"), validate_wg_public_key(local_public_key, "local_public_key")
     if peer_pk == local_pk:
         raise CloudVpnError("peer_public_key and local_public_key must be distinct")
     endpoint = validate_endpoint(peer_endpoint)
     proj_net, remotes, tun_net = validate_cidrs(
-        project_cidr=project_cidr, remote_cidrs=remote_cidrs,
-        tunnel_cidr=tunnel_cidr, allow_default_route=allow_default_route,
+        project_cidr=project_cidr, remote_cidrs=remote_cidrs, tunnel_cidr=tunnel_cidr, allow_default_route=allow_default_route,
     )
     secret_store_name = validate_slug(secret_store_name, "secret_store_name")
     cv.validate_digest_image(image, label="VPN gateway image", error_cls=CloudVpnError)
-    if isinstance(listen_port, bool) or not (1024 <= int(listen_port) <= 65535):
-        raise CloudVpnError(f"listen_port must be in 1024..65535, got {listen_port}")
-    if isinstance(mtu, bool) or not (1280 <= int(mtu) <= 1420):
-        raise CloudVpnError(f"mtu must be in 1280..1420, got {mtu}")
-    if isinstance(persistent_keepalive, bool) or not (15 <= int(persistent_keepalive) <= 60):
-        raise CloudVpnError(f"persistent_keepalive must be in 15..60s, got {persistent_keepalive}")
-    if isinstance(key_generation, bool) or int(key_generation) < 1:
-        raise CloudVpnError("key_generation must be >= 1")
-
+    _validate_vpn_numeric_params(listen_port, mtu, persistent_keepalive, key_generation)
     namespace, resource_name = f"tenant-{org}-{project}", f"vpn-{name}"
-    secret_name = f"{resource_name}-keys"
-    vault_path = f"cloud/{org}/{project}/vpn/{name}/v{key_generation}"
+    secret_name, vault_path = f"{resource_name}-keys", f"cloud/{org}/{project}/vpn/{name}/v{key_generation}"
     labels = {
         "app.kubernetes.io/name": "swirl-vpn-gateway", "app.kubernetes.io/instance": resource_name,
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane", "swirl.cloud/org": org,
         "swirl.cloud/project": project, "swirl.cloud/tunnel": name, "swirl.cloud/key-generation": f"v{key_generation}",
     }
     external_secret, config_map = _build_vpn_secret_and_configmap(
-        resource_name=resource_name, namespace=namespace, labels=labels,
-        secret_name=secret_name, secret_store_name=secret_store_name, vault_path=vault_path,
-        tun_net=tun_net, proj_net=proj_net, remotes=remotes,
-        listen_port=listen_port, mtu=mtu, persistent_keepalive=persistent_keepalive,
-        local_pk=local_pk, peer_pk=peer_pk, endpoint=endpoint,
+        resource_name=resource_name, namespace=namespace, labels=labels, secret_name=secret_name,
+        secret_store_name=secret_store_name, vault_path=vault_path, tun_net=tun_net, proj_net=proj_net, remotes=remotes,
+        listen_port=listen_port, mtu=mtu, persistent_keepalive=persistent_keepalive, local_pk=local_pk, peer_pk=peer_pk, endpoint=endpoint,
     )
     deployment = _build_vpn_deployment(
-        resource_name=resource_name, namespace=namespace, labels=labels,
-        key_generation=key_generation, local_pk=local_pk, image=image,
-        listen_port=listen_port, secret_name=secret_name,
+        resource_name=resource_name, namespace=namespace, labels=labels, key_generation=key_generation,
+        local_pk=local_pk, image=image, listen_port=listen_port, secret_name=secret_name,
     )
     service, network_policy = _build_vpn_service_and_netpol(resource_name, namespace, labels, listen_port, endpoint)
     return [external_secret, config_map, deployment, service, network_policy]
