@@ -65,10 +65,7 @@ function _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal) {
 }
 
 function _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes, npByNs, svcByNs) {
-  const lSvg = svgEl("svg", {
-    xmlns: "http://www.w3.org/2000/svg", class: "topo-svg", viewBox: `0 0 ${lSvgW} 446`,
-    role: "img", "aria-label": "Live sovereign Kubernetes cluster network and datastore topology",
-  });
+  const lSvg = svgEl("svg", { xmlns: "http://www.w3.org/2000/svg", class: "topo-svg", viewBox: `0 0 ${lSvgW} 446`, role: "img", "aria-label": "Live sovereign Kubernetes cluster network and datastore topology" });
   const drawLane = (y, h, label) => {
     lSvg.appendChild(svgEl("rect", { x: 14, y, width: lSvgW - 28, height: h, rx: 10, fill: "none", stroke: pal.strokeMuted, "stroke-dasharray": "4 4", "stroke-opacity": "0.65" }));
     lSvg.appendChild(svgEl("text", { x: 26, y: y + 18, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: label }));
@@ -76,15 +73,12 @@ function _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes
   drawLane(14, 110, "TIER 1 — PUBLIC EDGE, TRAEFIK INGRESS & KEYCLOAK SSO");
   drawLane(144, 134, "TIER 2 — ZERO-TRUST SEGMENTED KUBERNETES NAMESPACES");
   drawLane(298, 132, "TIER 3 — SOVEREIGN PLATFORM DATASTORES & LONGHORN STORAGE");
-
   const edgePos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, edgeItems.map((e) => Object.assign({ accent: pal.orange }, e)), 38, pal.fillCard, pal.orange, () => { state.liveTab = "routing"; navigate("live-cluster"); });
   const nsPos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, nsNodes.map((ns) => {
     const np = npByNs[ns.namespace] || {};
     return { name: ns.namespace, sub: `${ns.activePods} pods · ${ns.requestedCpuCores}c · ${ns.requestedMemoryGiB} GiB`, meta: `${svcByNs[ns.namespace] || 0} svcs · ${np.policyCount || 0} NetPol${np.defaultDenyIngress ? " · Deny" : ""}`, ok: true, accent: pal.plum };
   }), 172, pal.fillVpc, pal.plum, () => { state.liveTab = "workloads"; navigate("live-cluster"); });
-  const dsPos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, dsNodes.map((d) => ({
-    name: d.name, sub: d.detail, meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED", ok: d.up, accent: d.up ? pal.okColor : pal.errColor,
-  })), 326, pal.fillCard, pal.strokeMuted, () => { state.liveTab = "datastores"; navigate("live-cluster"); });
+  const dsPos = _placeTopologyLiveRow(lSvg, lSvgW, colW, gap, pal, dsNodes.map((d) => ({ name: d.name, sub: d.detail, meta: d.up ? "UP · SCRAM / TLS" : "DEGRADED", ok: d.up, accent: d.up ? pal.okColor : pal.errColor })), 326, pal.fillCard, pal.strokeMuted, () => { state.liveTab = "datastores"; navigate("live-cluster"); });
   _drawTopologyLiveConnectors(lSvg, edgePos, nsPos, dsPos, pal);
   return lSvg;
 }
@@ -94,7 +88,7 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
   const [npByNs, svcByNs] = [Object.fromEntries((liveNp.namespaceSummary || []).map((x) => [x.namespace, x])), {}];
   (liveSvc.services || []).forEach((s) => { svcByNs[s.namespace] = (svcByNs[s.namespace] || 0) + 1; });
   const routeCount = (liveRt.ingresses || []).reduce((acc, ing) => acc + ((ing.routes || []).length), 0);
-  const [nsNodes, dsSummary, ct] = [liveCap.namespaces.slice(0, 6), liveDs.summary || {}, liveCap.totals || {}];
+  const [nsNodes, dsSummary, ct, colW, gap] = [liveCap.namespaces.slice(0, 6), liveDs.summary || {}, liveCap.totals || {}, 186, 16];
   const dsNodes = [
     ...(liveDs.services || []).map((s) => ({ name: s.name, up: Boolean(s.up), detail: s.detail || (s.up ? "Healthy" : "Down") })),
     { name: "Longhorn Storage", up: (dsSummary.longhornDegraded || 0) === 0, detail: `${dsSummary.longhornHealthy || 0}/${dsSummary.longhornVolumes || 0} vols · ${dsSummary.longhornDiskUsedGiB || 0} GiB` },
@@ -104,14 +98,9 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
     { name: "Traefik Ingress", sub: `${(liveRt.ingresses || []).length} Ingresses · ${(liveSvc.services || []).length} Services`, meta: `${liveSvc.unhealthyCount || 0} unhealthy svcs`, ok: (liveSvc.unhealthyCount || 0) === 0 },
     { name: "Keycloak SSO Gate", sub: "ForwardAuth · OIDC RS256", meta: `${(liveNp.policies || []).length} NetworkPolicies`, ok: true },
   ];
-  const [colW, gap] = [186, 16];
   const lSvgW = Math.max(920, Math.max(edgeItems.length, nsNodes.length, dsNodes.length, 4) * (colW + gap) + 56);
   const lSvg = _drawTopologyLiveSvg(lSvgW, colW, gap, pal, edgeItems, nsNodes, dsNodes, npByNs, svcByNs);
-  slot.appendChild(cardMb(cardHeader(
-    "Live Sovereign Kubernetes Cluster Architecture Map",
-    `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`,
-    pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok")),
-  ), el("div", { class: "topo-wrap" }, lSvg)));
+  slot.appendChild(cardMb(cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok"))), el("div", { class: "topo-wrap" }, lSvg)));
 }
 
 function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos, wlY, pal }) {
@@ -523,27 +512,17 @@ function _renderS3PresignCard(buckets) {
 }
 
 function _renderTenantAlertsCard() {
-  const alCpuIn = numInput("0.10", { step: "0.01" });
-  const alVolIn = numInput("0.85", { step: "0.05" });
-  const alPgIn = numInput("30", { step: "5" });
-  const alBktIn = numInput("0.85", { step: "0.05" });
-  const alOut = divBox();
+  const [alCpuIn, alVolIn, alPgIn, alBktIn, alOut] = [numInput("0.10", { step: "0.01" }), numInput("0.85", { step: "0.05" }), numInput("30", { step: "5" }), numInput("0.85", { step: "0.05" }), divBox()];
   return cardBox(
     cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")),
     formRow(formField("VM CPU Steal Ratio (0.02..0.50)", alCpuIn), formField("Volume Used Ratio (0.50..0.95)", alVolIn), formField("PostgreSQL Lag (5..300s)", alPgIn), formField("S3 Quota Ratio (0.50..0.98)", alBktIn)),
     btnSm("Compile Namespace-Isolated PrometheusRule", async () => {
       alOut.textContent = "";
       try {
-        const r = await apiRequest("POST", `${scopeBase()}/alerts/compile`, {
-          thresholds: {
-            vm_cpu_steal_ratio: Number(alCpuIn.value), volume_used_ratio: Number(alVolIn.value),
-            postgres_lag_seconds: Number(alPgIn.value), bucket_used_ratio: Number(alBktIn.value),
-          },
-        });
+        const r = await apiRequest("POST", `${scopeBase()}/alerts/compile`, { thresholds: { vm_cpu_steal_ratio: Number(alCpuIn.value), volume_used_ratio: Number(alVolIn.value), postgres_lag_seconds: Number(alPgIn.value), bucket_used_ratio: Number(alBktIn.value) } });
         alOut.appendChild(divStyled("margin-top:10px", btnSm("Copy PrometheusRule YAML", () => copyText(r.yaml, "PrometheusRule YAML")), codeBox(r.yaml, "margin-top:6px")));
       } catch (e) { alOut.appendChild(renderActionableError(e)); }
-    }, "btn btn-sm btn-primary"),
-    alOut,
+    }, "btn btn-sm btn-primary"), alOut,
   );
 }
 
@@ -621,10 +600,7 @@ const _VMWARE_SAMPLE_CSV = [
 function renderVmwareMigration(container) {
   container.appendChild(pageHeader(t("navVmware"), t("vmwareDesc"), "vmware", []));
   const csvIn = textArea("", { rows: "7" }); csvIn.value = _VMWARE_SAMPLE_CSV;
-  const [nsIn, vcUrlIn, vcSecIn, vcThumbIn, errSlot, outSlot] = [
-    textInput("", `tenant-${state.org}-${state.project}`), textInput("https://vcenter.corp.example (optional for CDI VDDK)"),
-    textInput("vcenter-creds (optional Secret ref)"), textInput("AA:BB:CC:... (optional SHA-1 thumbprint)"), divBox(), divBox(),
-  ];
+  const [nsIn, vcUrlIn, vcSecIn, vcThumbIn, errSlot, outSlot] = [textInput("", `tenant-${state.org}-${state.project}`), textInput("https://vcenter.corp.example (optional for CDI VDDK)"), textInput("vcenter-creds (optional Secret ref)"), textInput("AA:BB:CC:... (optional SHA-1 thumbprint)"), divBox(), divBox()];
   async function runPlan(applyLive) {
     errSlot.textContent = ""; outSlot.textContent = "";
     try {
@@ -1186,25 +1162,17 @@ function _buildPssHardeningTable(vis) {
 
 function _renderPssHardeningDrilldownCard(slot, hs, hardList) {
   let hMode = "gaps";
-  const hNsSel = selStyled("max-width:160px", optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n)));
-  const [hPills, hTblSlot] = [filterPills(), divBox()];
+  const [hNsSel, hPills, hTblSlot] = [selStyled("max-width:160px", optEl("", `All namespaces (${hardList.length})`), ...Array.from(new Set(hardList.map((w) => w.namespace))).sort().map((n) => optEl(n, n))), filterPills(), divBox()];
   function paintHardening() {
     const nf = hNsSel.value;
     const vis = hardList.filter((w) => (!nf || w.namespace === nf) && (hMode === "all" || (hMode === "gaps" ? !w.hardened : Boolean(w.hardened))));
     hPills.textContent = "";
-    for (const [id, lbl] of [["gaps", `With Gaps (${hs.withGaps || 0})`], ["ok", `Hardened (${hs.fullyHardened || 0})`], ["all", `All (${hardList.length})`]]) {
-      hPills.appendChild(filterPill(lbl, hMode === id, () => { hMode = id; paintHardening(); }));
-    }
-    hTblSlot.textContent = "";
-    hTblSlot.appendChild(_buildPssHardeningTable(vis));
+    for (const [id, lbl] of [["gaps", `With Gaps (${hs.withGaps || 0})`], ["ok", `Hardened (${hs.fullyHardened || 0})`], ["all", `All (${hardList.length})`]]) hPills.appendChild(filterPill(lbl, hMode === id, () => { hMode = id; paintHardening(); }));
+    hTblSlot.textContent = ""; hTblSlot.appendChild(_buildPssHardeningTable(vis));
   }
-  hNsSel.addEventListener("change", paintHardening);
-  paintHardening();
+  hNsSel.addEventListener("change", paintHardening); paintHardening();
   slot.appendChild(cardMb(
-    cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, pageActions(
-      hPills, hNsSel,
-      btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))),
-    )),
+    cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, pageActions(hPills, hNsSel, btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))))),
     hTblSlot,
   ));
 }

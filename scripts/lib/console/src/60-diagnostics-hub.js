@@ -1088,16 +1088,9 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
       _renderDeploymentErrorsBody(holder, cachedRes);
     } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to analyze logs", "err")); }
   }
-  const controls = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px",
-    tailSel, el("label", { style: "display:inline-flex;gap:4px;align-items:center;font-size:12px" }, prevCb, "Previous container"),
-    btnSm("Rescan", loadErrors, "btn btn-sm btn-primary"),
-    btnSm("Raw All-Pod Logs", () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); }),
-  );
+  const controls = divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px", tailSel, el("label", { style: "display:inline-flex;gap:4px;align-items:center;font-size:12px" }, prevCb, "Previous container"), btnSm("Rescan", loadErrors, "btn btn-sm btn-primary"), btnSm("Raw All-Pod Logs", () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); }));
   openModal(`Log Error Pattern Analyzer — ${namespace}/${deployment}`, divBox(controls, holder), [
-    btnSm("Export CSV", () => {
-      if (!cachedRes) return;
-      downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
-    }), btn(t("close"), closeModal),
+    btnSm("Export CSV", () => { if (cachedRes) downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""])); }), btn(t("close"), closeModal),
   ]);
   loadErrors();
 }

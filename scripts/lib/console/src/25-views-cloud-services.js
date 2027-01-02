@@ -96,15 +96,8 @@ function _renderLiveIdentityVaultCard(liveKeySlot) {
     const [jwks, roles, vk, eso, esList, cm] = [(oidc && oidc.keys) || [], (dbr && dbr.roles) || [], (vst && vst.vault) || {}, (vst && vst.eso) || {}, (vst && vst.externalSecrets) || [], (certs && certs.summary) || {}];
     const vState = vk.sealed === false ? `UNSEALED ${vk.version ? `v${vk.version}` : ""}`.trim() : (vk.sealed === true ? "SEALED" : "Vault KMS");
     liveKeySlot.appendChild(cardMb(
-      cardHeader("Live Platform Cryptographic Identity, Vault KMS & PKI Posture",
-        `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.`,
-        pageActions(btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }), btnSm("Live IAM / OIDC", () => navigate("live-iam")))),
-      kpiRow(
-        kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"),
-        kpiCard("Vault ExternalSecrets", `${eso.readyTotal || 0} / ${eso.total || 0}`, eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h · ${eso.syncErrors24h || 0} err` : "Synced via ESO"),
-        kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"),
-        kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
-      ),
+      cardHeader("Live Platform Cryptographic Identity, Vault KMS & PKI Posture", `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.`, pageActions(btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }), btnSm("Live IAM / OIDC", () => navigate("live-iam")))),
+      kpiRow(kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"), kpiCard("Vault ExternalSecrets", `${eso.readyTotal || 0} / ${eso.total || 0}`, eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h · ${eso.syncErrors24h || 0} err` : "Synced via ESO"), kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"), kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory")),
       jwks.length ? divStyled("margin-bottom:12px", buildTable(["JWKS Key ID (kid)", "Algorithm", "Key Type", "Use"], jwks.map((k) => [cellMono(String(k.kid || "—").slice(0, 24)), cellPill(k.alg || "—"), cellMono(k.kty || "—"), k.use || "—"]))) : null,
       esList.length ? _buildExternalSecretsSyncSection(eso, esList) : null,
     ));
@@ -136,17 +129,14 @@ function _buildSshCaSignerCard() {
 
 function _renderSshKeysAndCaCards(container, sshSlot, sshKeys) {
   sshSlot.textContent = "";
-  const sshErr = divBox();
-  const sshNameIn = textInput("e.g. laptop-ed25519");
-  const sshPubIn = textInput("ssh-ed25519 AAAA... user@host");
+  const [sshErr, sshNameIn, sshPubIn] = [divBox(), textInput("e.g. laptop-ed25519"), textInput("ssh-ed25519 AAAA... user@host")];
   sshSlot.appendChild(cardHeader(`Personal OpenSSH Public Keys (${sshKeys.length})`, null, cellPill("ssh_pwauth: false Enforced on VMs", "ok")));
   sshSlot.appendChild(sshErr);
   sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), fieldEnd(btn("+ Add SSH Key", async () => {
     sshErr.textContent = "";
     try {
       await apiRequest("POST", "/me/ssh-keys", { name: sshNameIn.value.trim(), public_key: sshPubIn.value.trim() });
-      toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok");
-      renderView();
+      toast(`Added SSH key ${sshNameIn.value.trim()}`, "ok"); renderView();
     } catch (e) { sshErr.appendChild(renderActionableError(e)); }
   }, "btn btn-primary"))));
   sshSlot.appendChild(sshKeys.length ? buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"], sshKeys.map((k) => [
@@ -245,8 +235,7 @@ function _filterAuditEvents(items, resFilter, cf, q) {
 }
 
 function _renderAuditLogCardBody(slot, { data, mode }) {
-  const items = data.items || [];
-  slot.textContent = "";
+  const items = data.items || []; slot.textContent = "";
   const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
   const [qIn, catSel, resPills, tblSlot] = [searchInput("Filter actor, action, resource…", "max-width:240px"), selStyled("max-width:180px", optEl("", `All actions (${actCategories.length})`), ...actCategories.map((c) => optEl(c, c))), filterPills(), divBox()];
   let [resFilter, visibleRows] = ["all", items];
@@ -265,8 +254,7 @@ function _renderAuditLogCardBody(slot, { data, mode }) {
     btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))),
   )));
   slot.appendChild(kpiRow(kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`), kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`), kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"), kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`)));
-  slot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px", resPills, catSel, qIn));
-  slot.appendChild(tblSlot);
+  slot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px", resPills, catSel, qIn)); slot.appendChild(tblSlot);
 }
 
 async function renderAudit(container) {
@@ -1333,23 +1321,16 @@ function _renderComplianceDutiesCard(slot, posture) {
 function _renderComplianceLiveChecksAndDuties(slot, liveOk, liveChks, posture) {
   if (liveOk && Object.keys(liveChks).length) {
     const chkEntries = Object.entries(liveChks).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
-    const failChks = chkEntries.filter(([, v]) => v === 0);
-    const passChks = chkEntries.filter(([, v]) => v === 2);
+    const [failChks, passChks] = [chkEntries.filter(([, v]) => v === 0), chkEntries.filter(([, v]) => v === 2)];
     slot.appendChild(detailsCard(
       `Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)`,
       failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing.",
       pageActions(
-        btnSm("Export Checks CSV", (ev) => {
-          ev.preventDefault();
-          downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
-        }),
+        btnSm("Export Checks CSV", (ev) => { ev.preventDefault(); downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")])); }),
         cellPill(failChks.length ? `${failChks.length} Failing` : "All Passing", failChks.length ? "err" : "ok"),
       ),
       { style: "margin-bottom:14px", open: failChks.length > 0 },
-      buildTable(["Compliance Check ID", "Live Status"], chkEntries.map(([k, v]) => [
-        cellMono(k, true),
-        cellPill(v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`), v === 2 ? "ok" : (v === 0 ? "err" : "warn")),
-      ])),
+      buildTable(["Compliance Check ID", "Live Status"], chkEntries.map(([k, v]) => [cellMono(k, true), cellPill(v === 2 ? "PASS (2)" : (v === 0 ? "FAIL (0)" : `OTHER (${v})`), v === 2 ? "ok" : (v === 0 ? "err" : "warn"))])),
     ));
   }
   _renderComplianceDutiesCard(slot, posture);

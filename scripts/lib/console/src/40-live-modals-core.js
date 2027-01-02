@@ -232,26 +232,19 @@ function _buildIamUserRow(u, cachedGroups, onReload) {
 }
 
 function _renderIamUsersCard(slot, users, cachedGroups, searchIn, onReload) {
-  const grpFilter = selStyled("max-width:170px", optEl("", "All groups"), ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`)));
-  const mfaFilter = selStyled("max-width:150px", optEl("", "All MFA states"), optEl("totp", "TOTP Active"), optEl("none", "Missing TOTP"));
-  const usersTableSlot = divBox();
+  const [grpFilter, mfaFilter, usersTableSlot] = [
+    selStyled("max-width:170px", optEl("", "All groups"), ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`))),
+    selStyled("max-width:150px", optEl("", "All MFA states"), optEl("totp", "TOTP Active"), optEl("none", "Missing TOTP")), divBox(),
+  ];
   function renderUsersTable() {
-    const gf = grpFilter.value;
-    const mf = mfaFilter.value;
+    const [gf, mf] = [grpFilter.value, mfaFilter.value];
     const filtered = users.filter((u) => (!gf || (u.groups || []).some((g) => g.name === gf)) && (mf !== "totp" || u.totp) && (mf !== "none" || !u.totp));
     usersTableSlot.textContent = "";
-    usersTableSlot.appendChild(filtered.length ? buildTable(
-      ["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"],
-      filtered.map((u) => _buildIamUserRow(u, cachedGroups, onReload)),
-    ) : cardSub("No matching Keycloak users found."));
+    usersTableSlot.appendChild(filtered.length ? buildTable(["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"], filtered.map((u) => _buildIamUserRow(u, cachedGroups, onReload))) : cardSub("No matching Keycloak users found."));
   }
-  grpFilter.addEventListener("change", renderUsersTable);
-  mfaFilter.addEventListener("change", renderUsersTable);
-  renderUsersTable();
+  grpFilter.addEventListener("change", renderUsersTable); mfaFilter.addEventListener("change", renderUsersTable); renderUsersTable();
   slot.appendChild(cardMb(cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", checkRowBox("flex-wrap:wrap",
-    grpFilter, mfaFilter, searchIn,
-    btnSm("Search", onReload),
-    btnSm("IAM Security Audit", _openIamSecurityAuditModal),
+    grpFilter, mfaFilter, searchIn, btnSm("Search", onReload), btnSm("IAM Security Audit", _openIamSecurityAuditModal),
     btnSm("Export CSV", () => downloadCsv("swirl-live-iam-users.csv", ["Username", "Email", "Name", "Enabled", "TOTP", "RequiredActions", "Groups"], users.map((u) => [u.username, u.email || "", `${u.firstName || ""} ${u.lastName || ""}`.trim(), u.enabled ? "yes" : "no", u.totp ? "yes" : "no", (u.requiredActions || []).join(";"), (u.groups || []).map((g) => g.name).join(";")]))),
   )), usersTableSlot));
 }
@@ -406,25 +399,13 @@ function _paintRolloutWatchBody(bodySlot, namespace, r, stopPoll) {
   bodySlot.textContent = "";
   const stCls = r.state === "complete" ? "pill-ok" : (r.state === "degraded" ? "pill-err" : (r.state === "scaled-to-zero" ? "pill-muted" : "pill-info"));
   const pct = r.replicas > 0 ? Math.min(100, Math.round((r.readyReplicas / r.replicas) * 100)) : 100;
-  bodySlot.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;margin-bottom:10px",
-    cellPill(`Rollout: ${(r.state || "unknown").toUpperCase()}`, stCls),
-    el("span", { class: "mono card-sub", text: `Gen ${r.observedGeneration}/${r.generation} · Checked ${formatDate(r.checkedAt)}` }),
-  ));
-  bodySlot.appendChild(divStyled("height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px",
-    divStyled(`height:100%;width:${pct}%;background:${r.state === "complete" ? "#16a34a" : (r.state === "degraded" ? "#ef4444" : "#e8650f")}`),
-  ));
-  bodySlot.appendChild(kpiRow(kpiCard("Desired / Updated", `${r.updatedReplicas} / ${r.replicas}`, "Updated replica template"),
-    kpiCard("Ready / Available", `${r.readyReplicas} / ${r.availableReplicas}`, `${r.unavailableReplicas || 0} unavailable`),
-    kpiCard("Backing Pods", String((r.pods || []).length), "Live pod instances"),
-  ));
+  bodySlot.appendChild(divStyled("display:flex;justify-content:space-between;align-items:center;margin-bottom:10px", cellPill(`Rollout: ${(r.state || "unknown").toUpperCase()}`, stCls), el("span", { class: "mono card-sub", text: `Gen ${r.observedGeneration}/${r.generation} · Checked ${formatDate(r.checkedAt)}` })));
+  bodySlot.appendChild(divStyled("height:8px;border-radius:4px;background:var(--border);overflow:hidden;margin-bottom:12px", divStyled(`height:100%;width:${pct}%;background:${r.state === "complete" ? "#16a34a" : (r.state === "degraded" ? "#ef4444" : "#e8650f")}`)));
+  bodySlot.appendChild(kpiRow(kpiCard("Desired / Updated", `${r.updatedReplicas} / ${r.replicas}`, "Updated replica template"), kpiCard("Ready / Available", `${r.readyReplicas} / ${r.availableReplicas}`, `${r.unavailableReplicas || 0} unavailable`), kpiCard("Backing Pods", String((r.pods || []).length), "Live pod instances")));
   if ((r.conditions || []).length) {
-    bodySlot.appendChild(divStyled("margin-bottom:12px", buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
-      cellStrong(c.type), cellPill(c.status, c.status === "True" ? "ok" : "warn"), cellMono(c.reason || "—"), c.message || "—",
-    ]))));
+    bodySlot.appendChild(divStyled("margin-bottom:12px", buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [cellStrong(c.type), cellPill(c.status, c.status === "True" ? "ok" : "warn"), cellMono(c.reason || "—"), c.message || "—"]))));
   }
-  if ((r.pods || []).length) {
-    bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => _buildRolloutWatchPodRow(namespace, p, stopPoll))));
-  }
+  if ((r.pods || []).length) bodySlot.appendChild(buildTable(["Pod", "Phase", "Ready", "Restarts", "Actions"], r.pods.map((p) => _buildRolloutWatchPodRow(namespace, p, stopPoll))));
 }
 
 function openLiveRolloutWatchModal(namespace, deployment) {
@@ -606,14 +587,8 @@ function openClusterChangesModal() {
       const res = await apiGet(`/v1/live/workloads/changes?hours=${hrs}`);
       const [sm, rows] = [res.summary || {}, res.changes || []];
       holder.textContent = "";
-      holder.appendChild(kpiRow(kpiCard("Total Changes", String(sm.totalChanges || 0), `Window: ${res.hours || hrs}h`),
-        kpiCard("Argo CD Syncs", String(sm.argocdSyncs || 0), `ReplicaSet rollouts: ${sm.replicaSetRollouts || 0}`),
-        kpiCard("Warning Events", String(sm.warningEvents || 0), sm.warningEvents ? "Inspect below" : "Quiet cluster"),
-      ));
-      holder.appendChild(rows.length ? buildTable(["Timestamp", "Type", "Namespace / Resource", "Detail"], rows.slice(0, 60).map((c) => [
-        formatDate(c.timestamp), cellPill(c.category, c.severity === "warning" ? "warn" : "muted"),
-        cellMonoMd(`${c.namespace}/${c.resource}`, true), spanText(c.detail, "font-size:12px"),
-      ])) : callout(`No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.`, "ok"));
+      holder.appendChild(kpiRow(kpiCard("Total Changes", String(sm.totalChanges || 0), `Window: ${res.hours || hrs}h`), kpiCard("Argo CD Syncs", String(sm.argocdSyncs || 0), `ReplicaSet rollouts: ${sm.replicaSetRollouts || 0}`), kpiCard("Warning Events", String(sm.warningEvents || 0), sm.warningEvents ? "Inspect below" : "Quiet cluster")));
+      holder.appendChild(rows.length ? buildTable(["Timestamp", "Type", "Namespace / Resource", "Detail"], rows.slice(0, 60).map((c) => [formatDate(c.timestamp), cellPill(c.category, c.severity === "warning" ? "warn" : "muted"), cellMonoMd(`${c.namespace}/${c.resource}`, true), spanText(c.detail, "font-size:12px")])) : callout(`No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.`, "ok"));
     } catch (e) { holder.textContent = ""; holder.appendChild(renderActionableError(e)); }
   }
   openModal("What Changed Recently? — SRE Cluster Change Timeline", el("div", {}, winBar, holder), [btn(t("close"), closeModal)]);
@@ -692,25 +667,14 @@ async function openExecutiveDigestModal() {
   const slot = cardSub("Computing SHA-256 Executive Compliance & SRE Certification Digest…");
   let cachedMd = "";
   openModal("Executive Compliance & SRE Certification Digest (SHA-256)", slot, [
-    btnSm("Copy Markdown Brief", () => { if (cachedMd) copyText(cachedMd, "Executive Certification Markdown"); }, "btn btn-sm btn-primary"),
-    btn(t("close"), closeModal),
+    btnSm("Copy Markdown Brief", () => { if (cachedMd) copyText(cachedMd, "Executive Certification Markdown"); }, "btn btn-sm btn-primary"), btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/compliance/executive-digest");
-    cachedMd = res.markdown || "";
-    slot.textContent = "";
-    slot.appendChild(kpiRow(kpiCard("Certification Grade", `${res.grade || "—"} (${res.overallScore ?? 0}/100)`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`),
-      kpiCard("Passing Pillars", `${(res.pillars || []).filter((p) => p.status === "pass").length} / ${(res.pillars || []).length}`, formatDate(res.checkedAt)),
-    ));
-    slot.appendChild(buildTable(["Control Pillar", "Live Score", "Status"], (res.pillars || []).map((p) => [
-      cellStrong(p.pillar),
-      `${p.scorePct}%`,
-      cellPill(String(p.status || "").toUpperCase(), p.status === "pass" ? "ok" : "warn"),
-    ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+    cachedMd = res.markdown || ""; slot.textContent = "";
+    slot.appendChild(kpiRow(kpiCard("Certification Grade", `${res.grade || "—"} (${res.overallScore ?? 0}/100)`, `SHA-256: ${String(res.integritySha256 || "").slice(0, 14)}…`), kpiCard("Passing Pillars", `${(res.pillars || []).filter((p) => p.status === "pass").length} / ${(res.pillars || []).length}`, formatDate(res.checkedAt))));
+    slot.appendChild(buildTable(["Control Pillar", "Live Score", "Status"], (res.pillars || []).map((p) => [cellStrong(p.pillar), `${p.scorePct}%`, cellPill(String(p.status || "").toUpperCase(), p.status === "pass" ? "ok" : "warn")])));
+  } catch (e) { slot.textContent = ""; slot.appendChild(renderActionableError(e)); }
 }
 
 function openVaultEsMapModal() {
