@@ -358,23 +358,17 @@ async function renderLiveIam(container) {
       const q = searchIn.value.trim();
       const [uRes, gRes, oidcRes] = await Promise.all([
         apiGet(`/v1/live/iam/users${q ? `?search=${encodeURIComponent(q)}` : ""}`),
-        apiGet("/v1/live/iam/groups"),
-        apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
+        apiGet("/v1/live/iam/groups"), apiGetLive("/v1/live/iam/oidc-status", { keys: [] }),
       ]);
       cachedGroups = gRes.groups || [];
       _renderLiveIamBody(slot, uRes, cachedGroups, oidcRes, searchIn, loadIam);
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
   container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
-    isLiveKc ? btnSm("+ Invite User", () => _openIamInviteModal(cachedGroups, loadIam), "btn btn-sm btn-primary") : null,
-    btnSm(t("refresh"), loadIam),
+    isLiveKc ? btnSm("+ Invite User", () => _openIamInviteModal(cachedGroups, loadIam), "btn btn-sm btn-primary") : null, btnSm(t("refresh"), loadIam),
   ].filter(Boolean)));
-  if (!isLiveKc) {
-    container.appendChild(cardBox(callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management.")));
-    return;
-  }
-  container.appendChild(slot);
-  loadIam();
+  if (!isLiveKc) { container.appendChild(cardBox(callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management."))); return; }
+  container.appendChild(slot); loadIam();
 }
 
 const _LIVE_POD_EXEC_PRESETS = [

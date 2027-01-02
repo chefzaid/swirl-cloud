@@ -87,26 +87,17 @@ function _exportApps360EnvMatrixCsv(families) {
 
 function _renderApps360EnvMatrix(slot, envMat) {
   if (!envMat || !envMat.available || !(envMat.families || []).length) return;
-  const ms = envMat.summary || {};
-  const families = envMat.families || [];
+  const [ms, families] = [envMat.summary || {}, envMat.families || []];
   slot.appendChild(cardMb(
-    cardHeader(
-      `Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`,
+    cardHeader(`Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`,
       `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod`,
-      pageActions(
-        btnSm("Env Parity Audit", _openEnvParityAuditModal),
-        btnSm("Non-Prod Sleep/Wake…", _openNonProdSleepWakeModal),
-        btnSm("Export Matrix CSV", () => _exportApps360EnvMatrixCsv(families)),
-      ),
-    ),
+      pageActions(btnSm("Env Parity Audit", _openEnvParityAuditModal), btnSm("Non-Prod Sleep/Wake…", _openNonProdSleepWakeModal), btnSm("Export Matrix CSV", () => _exportApps360EnvMatrixCsv(families)))),
     buildTable(["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"], families.map((f) => {
       const e = f.environments || {};
-      const pillCls = f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted");
-      const parityLbl = f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env");
       return [
         cellMono(f.family, true), _renderApps360EnvCell(e.int), _renderApps360EnvCell(e.uat), _renderApps360EnvCell(e.prod), _renderApps360EnvCell(e.corp),
         divStyled("display:flex;flex-direction:column;gap:4px",
-          cellPill(parityLbl, pillCls),
+          cellPill(f.parity === "drift" ? "Promotion Drift" : (f.parity === "in-sync" ? "In-Sync" : "Single Env"), f.parity === "drift" ? "pill-warn" : (f.parity === "in-sync" ? "pill-ok" : "pill-muted")),
           ...(f.driftReasons || []).slice(0, 2).map((r) => monoSpan(r, "font-size:11px;color:var(--muted)")),
         ),
       ];
@@ -587,28 +578,19 @@ async function _openCronjobsScheduleOverlapModal() {
   openModal("Live CronJob Schedule Collision & Concurrency Audit", sSlot, [btn(t("close"), closeModal)]);
   try {
     const res = await apiGet("/v1/live/cronjobs/schedule");
-    const sm = res.summary || {};
-    const ovs = res.overlaps || [];
-    const rows = res.cronJobs || [];
+    const [sm, ovs, rows] = [res.summary || {}, res.overlaps || [], res.cronJobs || []];
     sSlot.textContent = "";
     sSlot.appendChild(kpiRow(
       kpiCard("Active CronJobs", `${sm.activeCount || 0} / ${sm.cronJobsTotal || 0}`, `${sm.allowConcurrencyActive || 0} Allow concurrency`),
       kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions"),
     ));
-    if (ovs.length) {
-      sSlot.appendChild(callout(`Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}`, "warn", "margin-bottom:10px"));
-    }
+    if (ovs.length) sSlot.appendChild(callout(`Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}`, "warn", "margin-bottom:10px"));
     sSlot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Concurrency", "History (OK/Fail)", "State"], rows.map((c) => [
-      cellMonoMd(`${c.namespace}/${c.name}`, true),
-      el("code", { class: "mono", text: c.schedule }),
+      cellMonoMd(`${c.namespace}/${c.name}`, true), el("code", { class: "mono", text: c.schedule }),
       cellPill(c.concurrencyPolicy, c.concurrencyPolicy === "Forbid" ? "ok" : "muted"),
-      `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`,
-      cellPill(c.suspend ? "Suspended" : "Active", c.suspend ? "warn" : "ok"),
+      `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`, cellPill(c.suspend ? "Suspended" : "Active", c.suspend ? "warn" : "ok"),
     ])));
-  } catch (e) {
-    sSlot.textContent = "";
-    sSlot.appendChild(renderActionableError(e));
-  }
+  } catch (e) { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); }
 }
 
 function _renderRecentJobsTableCard(slot, rJobs, allPods) {
@@ -1286,29 +1268,19 @@ function _renderRoutingNetworkPoliciesCard(slot, nps) {
 function _renderRoutingServicesCard(slot, svcRes) {
   if (!svcRes || !svcRes.available) return;
   const svcs = svcRes.services || [];
-  const sNsSet = Array.from(new Set(svcs.map((s) => s.namespace))).sort();
-  const sNsSel = selStyled("max-width:170px",
-    optEl("", "All namespaces"),
-    ...sNsSet.map((n) => optEl(n, n)),
-  );
-  const sUnhealthy = checkInput(false);
-  const sSlot = divBox();
+  const [sNsSel, sUnhealthy, sSlot] = [
+    selStyled("max-width:170px", optEl("", "All namespaces"), ...Array.from(new Set(svcs.map((s) => s.namespace))).sort().map((n) => optEl(n, n))),
+    checkInput(false), divBox(),
+  ];
   function paintSvcs() {
-    const nf = sNsSel.value;
-    const uo = sUnhealthy.checked;
-    const rows = svcs.filter((s) => (!nf || s.namespace === nf) && (!uo || !s.healthy));
+    const rows = svcs.filter((s) => (!sNsSel.value || s.namespace === sNsSel.value) && (!sUnhealthy.checked || !s.healthy));
     sSlot.textContent = "";
     sSlot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type / IP", "Ports", "Ready Endpoints"], rows.map((s) => [
-      cellPill(s.namespace, "muted"),
-      cellMono(s.name, true),
-      cellMono(`${s.type} · ${s.clusterIP || "Headless"}`),
-      cellMonoMd((s.ports || []).slice(0, 4).join(", ") || "—"),
+      cellPill(s.namespace, "muted"), cellMono(s.name, true), cellMono(`${s.type} · ${s.clusterIP || "Headless"}`), cellMonoMd((s.ports || []).slice(0, 4).join(", ") || "—"),
       cellPill(!s.hasSelector ? "External / Headless" : (s.standbyOptional && s.readyEndpoints === 0 ? "Standby (0 on single-node)" : `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}`), s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")),
     ])) : callout("Zero matching unhealthy Services — all Service backends have Ready Endpoints.", "ok"));
   }
-  sNsSel.addEventListener("change", paintSvcs);
-  sUnhealthy.addEventListener("change", paintSvcs);
-  paintSvcs();
+  sNsSel.addEventListener("change", paintSvcs); sUnhealthy.addEventListener("change", paintSvcs); paintSvcs();
   slot.appendChild(cardBox(cardHeader(`Live Kubernetes Services & Endpoint Health (${svcs.length})`, `${svcRes.unhealthyCount || 0} service(s) with 0 ready backend endpoints across readable namespaces.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"), sNsSel, btnSm("Export CSV", () => downloadCsv("swirl-live-services.csv", ["Namespace", "Service", "Type", "ClusterIP", "ReadyEndpoints", "NotReadyEndpoints", "Healthy"], svcs.map((s) => [s.namespace, s.name, s.type, s.clusterIP, s.readyEndpoints, s.notReadyEndpoints, s.healthy]))))), sSlot));
 }
 
@@ -1336,12 +1308,12 @@ async function renderLiveTabRouting(slot, ctx) {
 }
 
 function _openAlertSilenceModal(presetAlert) {
-  const nameIn = textInput("e.g. HostMaintenanceServiceFailed", (presetAlert && presetAlert.alertname) || "");
-  const nsIn = textInput("Optional namespace (blank = all)", (presetAlert && presetAlert.namespace) || "");
-  const durSel = selBox(optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"),
-  );
-  const cmtIn = textInput("Maintenance window / investigation ticket reference");
-  const errSlot = divBox();
+  const [nameIn, nsIn, cmtIn, errSlot] = [
+    textInput("e.g. HostMaintenanceServiceFailed", (presetAlert && presetAlert.alertname) || ""),
+    textInput("Optional namespace (blank = all)", (presetAlert && presetAlert.namespace) || ""),
+    textInput("Maintenance window / investigation ticket reference"), divBox(),
+  ];
+  const durSel = selBox(optEl("60", "1 hour"), optEl("240", "4 hours"), optEl("720", "12 hours"), optEl("1440", "24 hours"), optEl("4320", "72 hours"));
   openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", divBox(errSlot,
     formRow(formField("Alertname (exact match)", nameIn), formField("Namespace (optional)", nsIn)),
     formRow(formField("Duration", durSel), formField("Audit Reason (required)", cmtIn)),
@@ -1350,15 +1322,8 @@ function _openAlertSilenceModal(presetAlert) {
     btn("Create Silence", async () => {
       errSlot.textContent = "";
       try {
-        const r = await apiRequest("POST", "/v1/live/alerts/silences", {
-          alertname: nameIn.value.trim(),
-          namespace: nsIn.value.trim() || null,
-          durationMinutes: Number(durSel.value || 60),
-          comment: cmtIn.value.trim(),
-        });
-        closeModal();
-        toast(`Created Alertmanager silence ${String(r.silenceId || "").slice(0, 8)} until ${formatDate(r.endsAt)}`, "ok");
-        renderView();
+        const r = await apiRequest("POST", "/v1/live/alerts/silences", { alertname: nameIn.value.trim(), namespace: nsIn.value.trim() || null, durationMinutes: Number(durSel.value || 60), comment: cmtIn.value.trim() });
+        closeModal(); toast(`Created Alertmanager silence ${String(r.silenceId || "").slice(0, 8)} until ${formatDate(r.endsAt)}`, "ok"); renderView();
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     }, "btn btn-primary"),
   ]);

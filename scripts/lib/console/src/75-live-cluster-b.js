@@ -120,8 +120,7 @@ function _renderCvesHardeningCard(slot, hard) {
     const rows = hlist.filter((w) => (!hNsSel.value || w.namespace === hNsSel.value) && (!hGapsOnly.checked || w.gapCount > 0));
     hSlot.textContent = "";
     hSlot.appendChild(rows.length ? buildTable(["Namespace", "Kind", "Workload", "Status", "Hardening Gaps"], rows.map((w) => [
-      cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true),
-      cellPill(w.hardened ? "Hardened" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
+      cellPill(w.namespace, "muted"), w.kind, cellMono(w.name, true), cellPill(w.hardened ? "Hardened" : `${w.gapCount} gap(s)`, w.hardened ? "ok" : "warn"),
       w.gaps.length ? divStyled("display:flex;gap:4px;flex-wrap:wrap", w.gaps.slice(0, 8).map((g) => cellPillMono(g))) : spanText("PSS-Restricted + limits OK", "color:var(--ok)"),
     ])) : callout("All matching workloads pass PSS-Restricted & resource-limit checks.", "ok"));
   }
@@ -136,8 +135,7 @@ function _renderCvesHardeningCard(slot, hard) {
       kpiCard("Non-Root / Privileged", `${hs.nonRootGaps || 0} / ${hs.privilegedCount || 0}`, "runAsNonRoot / privileged"),
       kpiCard("Read-Only FS / Caps", `${hs.readOnlyFsGaps || 0} / ${hs.capabilitiesGaps || 0}`, "readOnlyRootFs / drop ALL"),
       kpiCard("Seccomp / Limits", `${hs.seccompGaps || 0} / ${hs.resourceLimitGaps || 0}`, "RuntimeDefault / CPU+RAM"),
-    ),
-    hSlot,
+    ), hSlot,
   ));
 }
 
@@ -961,10 +959,7 @@ function _renderBackupsPlatformPosture(slot) {
   slot.appendChild(cardBox(cardHeader("Live Nightly Off-Site Backups, Weekly DB Restore Proof & Host Posture", "Real-time telemetry from Prometheus node-exporter (systemd backup timers, weekly PostgreSQL restore drill, Lynis & SMART).", cellPill("LIVE PROMETHEUS", "ok")), platBkSlot));
   apiGet("/v1/live/backups/platform").then((pb) => {
     platBkSlot.textContent = "";
-    if (!pb.available) {
-      platBkSlot.appendChild(cardSub(pb.reason || "Prometheus unavailable"));
-      return;
-    }
+    if (!pb.available) { platBkSlot.appendChild(cardSub(pb.reason || "Prometheus unavailable")); return; }
     const hp = pb.hostPosture || {};
     platBkSlot.appendChild(kpiRow(
       kpiCard("Lynis Hardening", hp.lynisHardeningIndex != null ? `${hp.lynisHardeningIndex}/100` : "—", "Host CIS score"),
@@ -972,16 +967,8 @@ function _renderBackupsPlatformPosture(slot) {
       kpiCard("Security Updates", hp.securityUpdatesPending != null ? String(hp.securityUpdatesPending) : "—", "Pending packages"),
       kpiCard("Mail Relay", hp.mailRelayUp === 1 ? "Up" : (hp.mailRelayUp === 0 ? "Down" : "—"), `${hp.mailRelayDeferredQueue ?? 0} deferred · ${hp.mailRelayConfiguredSenders ?? 0} senders`),
     ));
-    if ((pb.restoreChecks || []).length) {
-      platBkSlot.appendChild(buildTable(["Verified Restore Check", "Target DB", "Last Verified", "Measured RTO"], pb.restoreChecks.map((rc) => [
-        cellPill(rc.kind, "ok"), cellMono(rc.database, true), formatDate(rc.lastSuccessIso), `${rc.durationSeconds}s`,
-      ])));
-    }
-    if ((pb.systemdUnits || []).length) {
-      platBkSlot.appendChild(divStyled("margin-top:10px", buildTable(["Host Timer / Service", "Node", "Last Run", "Last Success"], pb.systemdUnits.map((u) => [
-        cellMono(u.unit), u.node || "—", cellPill(u.lastRunSuccess ? "OK" : "Failed", u.lastRunSuccess ? "ok" : "err"), formatDate(u.lastSuccessIso),
-      ]))));
-    }
+    if ((pb.restoreChecks || []).length) platBkSlot.appendChild(buildTable(["Verified Restore Check", "Target DB", "Last Verified", "Measured RTO"], pb.restoreChecks.map((rc) => [cellPill(rc.kind, "ok"), cellMono(rc.database, true), formatDate(rc.lastSuccessIso), `${rc.durationSeconds}s`])));
+    if ((pb.systemdUnits || []).length) platBkSlot.appendChild(divStyled("margin-top:10px", buildTable(["Host Timer / Service", "Node", "Last Run", "Last Success"], pb.systemdUnits.map((u) => [cellMono(u.unit), u.node || "—", cellPill(u.lastRunSuccess ? "OK" : "Failed", u.lastRunSuccess ? "ok" : "err"), formatDate(u.lastSuccessIso)]))));
   }).catch((e) => { platBkSlot.textContent = ""; platBkSlot.appendChild(renderActionableError(e)); });
 }
 
@@ -1223,10 +1210,7 @@ async function _openIncidentPostmortemModal() {
 }
 
 function _renderExternalSecretsAuditBody(holder, ea) {
-  const sm = ea.summary || {};
-  const list = ea.externalSecrets || [];
-  const qIn = searchInput("Filter namespace, name, store…", "max-width:240px;margin-bottom:8px");
-  const tSlot = divBox();
+  const [sm, list, qIn, tSlot] = [ea.summary || {}, ea.externalSecrets || [], searchInput("Filter namespace, name, store…", "max-width:240px;margin-bottom:8px"), divBox()];
   function paintEs() {
     const q = qIn.value.trim().toLowerCase();
     const vis = list.filter((x) => !q || `${x.namespace} ${x.name} ${x.secretStoreRef} ${x.reason}`.toLowerCase().includes(q));
@@ -1239,16 +1223,13 @@ function _renderExternalSecretsAuditBody(holder, ea) {
       }) : subSpan("GitOps only"),
     ])));
   }
-  qIn.addEventListener("input", paintEs);
-  paintEs();
-  holder.textContent = "";
+  qIn.addEventListener("input", paintEs); paintEs(); holder.textContent = "";
   holder.appendChild(kpiRow(
     kpiCard("Total ExternalSecrets", String(sm.total || 0), `${(sm.storesUsed || []).length} SecretStore(s)`),
     kpiCard("SecretSynced", String(sm.synced || 0), `${sm.failed || 0} failed`),
     kpiCard("Stale >24h", String(sm.staleOver24h || 0), "Last refresh age"),
   ));
-  holder.appendChild(qIn);
-  holder.appendChild(tSlot);
+  holder.appendChild(qIn); holder.appendChild(tSlot);
 }
 
 async function _openExternalSecretsAuditModal() {
@@ -1491,29 +1472,25 @@ function _renderNodesCapacityPostureMaint(slot, capRes, posture, maintRes) {
   _renderNodesPostureAndMaintCards(slot, posture, maintRes);
 }
 
+function _parseK8sQuotaQty(val) {
+  const m = /^([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]*)$/.exec(String(val || "").trim());
+  if (!m) return null;
+  const mul = { "": 1, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
+  return m[2] in mul ? Number(m[1]) * mul[m[2]] : Number(m[1]);
+}
+
 function _renderNodesResourceQuotasCard(slot, quotasRes) {
   if (!quotasRes || !quotasRes.available || !(quotasRes.quotas || []).length) return;
-  const parseK8sQty = (val) => {
-    const m = /^([0-9]+(?:\.[0-9]+)?)\s*([a-zA-Z]*)$/.exec(String(val || "").trim());
-    if (!m) return null;
-    const mul = { "": 1, m: 1e-3, k: 1e3, M: 1e6, G: 1e9, Ki: 1024, Mi: 1024 ** 2, Gi: 1024 ** 3, Ti: 1024 ** 4 };
-    return m[2] in mul ? Number(m[1]) * mul[m[2]] : Number(m[1]);
-  };
-  const rqFlat = [];
-  const rqRows = [];
+  const [rqFlat, rqRows] = [[], []];
   for (const rq of quotasRes.quotas) {
     for (const r of (rq.resources || [])) {
-      const uNum = parseK8sQty(r.used);
-      const hNum = parseK8sQty(r.hard);
+      const [uNum, hNum] = [_parseK8sQuotaQty(r.used), _parseK8sQuotaQty(r.hard)];
       const pct = (uNum != null && hNum != null && hNum > 0) ? Math.min(100, Math.round((uNum / hNum) * 100)) : null;
       const barColor = pct == null ? "#6a33a6" : (pct >= 85 ? "#ef4444" : (pct >= 70 ? "#e8650f" : "#16a34a"));
       rqFlat.push([rq.namespace, rq.name, r.resource, r.used, r.hard, pct != null ? `${pct}%` : ""]);
       rqRows.push([
         cellPillMono(rq.namespace), cellMono(rq.name, true), cellMono(r.resource), cellMono(`${r.used} / ${r.hard}`),
-        pct != null ? divStyled("min-width:130px",
-          monoDiv(`${pct}%`, "font-size:11.5px;margin-bottom:3px"),
-          divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden", divStyled(`height:100%;width:${pct}%;background:${barColor}`)),
-        ) : "—",
+        pct != null ? divStyled("min-width:130px", monoDiv(`${pct}%`, "font-size:11.5px;margin-bottom:3px"), divStyled("height:6px;border-radius:3px;background:var(--border);overflow:hidden", divStyled(`height:100%;width:${pct}%;background:${barColor}`))) : "—",
       ]);
     }
   }

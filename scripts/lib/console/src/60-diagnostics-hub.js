@@ -1075,32 +1075,23 @@ function openDiagnosticsHubModal(initialCat = "All") {
 }
 
 function _renderDeploymentErrorsBody(holder, res) {
-  const sm = res.summary || {};
-  const sigs = res.signatures || [];
+  const [sm, sigs] = [res.summary || {}, res.signatures || []];
   holder.textContent = "";
-  holder.appendChild(kpiRow(kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
+  holder.appendChild(kpiRow(
+    kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
     kpiCard("Fatal / Crash", String(sm.fatalCount || 0), "PANIC / OOM / CrashLoop"),
     kpiCard("Errors", String(sm.errorCount || 0), "Exception / 5xx / Refused"),
     kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`),
   ));
-  if (!sigs.length) {
-    holder.appendChild(callout(`Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).`, "ok"));
-    return;
-  }
-  holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => {
-    const pillCls = s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted");
-    return [
-      cellPill(String(s.severity || "").toUpperCase(), pillCls),
-      cellMono(`${s.count}×`, true),
-      cellMonoSm(String((s.affectedPods || []).length)),
-      divBox(monoDiv(s.signature, "font-size:12px;word-break:break-word"),
-        el("details", { style: "margin-top:4px" },
-          el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
-          codeBox(s.sampleLine || "", "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word"),
-        ),
-      ),
-    ];
-  })));
+  if (!sigs.length) { holder.appendChild(callout(`Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).`, "ok")); return; }
+  holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => [
+    cellPill(String(s.severity || "").toUpperCase(), s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted")),
+    cellMono(`${s.count}×`, true), cellMonoSm(String((s.affectedPods || []).length)),
+    divBox(monoDiv(s.signature, "font-size:12px;word-break:break-word"), el("details", { style: "margin-top:4px" },
+      el("summary", { style: "cursor:pointer;font-size:11px;color:var(--muted)", text: `Sample line (${s.lastSeen ? formatDate(s.lastSeen) : "recent"})` }),
+      codeBox(s.sampleLine || "", "margin-top:4px;font-size:11px;white-space:pre-wrap;word-break:break-word"),
+    )),
+  ])));
 }
 
 function openLiveDeploymentErrorsModal(namespace, deployment) {
@@ -1349,24 +1340,16 @@ function _renderRouteTraceHttpsGradeSlot(host) {
     try {
       const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}`);
       secSlot.textContent = "";
-      if (!chk.available) {
-        secSlot.appendChild(callout(`Live HTTPS probe failed: ${chk.error || "unreachable"}`, "warn"));
-        return;
-      }
+      if (!chk.available) { secSlot.appendChild(callout(`Live HTTPS probe failed: ${chk.error || "unreachable"}`, "warn")); return; }
       const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
       secSlot.appendChild(divStyled("display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px",
         cellPill(`Security Grade: ${chk.grade}`, gCls),
         cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`),
       ));
       secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
-        cellMono(h.header, true),
-        cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"),
-        monoSpan(h.value || "—", "font-size:11.5px"),
+        cellMono(h.header, true), cellPill(h.present ? "Present" : "Missing", h.present ? "ok" : "warn"), monoSpan(h.value || "—", "font-size:11.5px"),
       ])));
-    } catch (e) {
-      secSlot.textContent = "";
-      secSlot.appendChild(renderActionableError(e));
-    }
+    } catch (e) { secSlot.textContent = ""; secSlot.appendChild(renderActionableError(e)); }
   }, "btn btn-sm btn-primary"));
   return secSlot;
 }

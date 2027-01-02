@@ -108,15 +108,12 @@ function _attachAuditTableFilter(tbl, tbody, exportSlug) {
   const fCsvBtn = el("button", {
     class: "btn btn-sm", type: "button", text: "CSV Visible", title: "Export currently filtered and sorted rows to CSV",
     onclick: () => {
-      const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0])
-        ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim()) : [];
+      const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0]) ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim()) : [];
       const visRows = Array.from(tbody.rows).filter((tr) => tr.style.display !== "none").map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
-      downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows);
-      toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
+      downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows); toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
     },
   });
-  const fBar = toolbarRow("margin-bottom:8px", fInp, fCount, fCsvBtn);
-  if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
+  if (tbl.parentNode) tbl.parentNode.insertBefore(toolbarRow("margin-bottom:8px", fInp, fCount, fCsvBtn), tbl);
 }
 
 function _attachAuditTableControls(bodySlot, exportSlug) {
