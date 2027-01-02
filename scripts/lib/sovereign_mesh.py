@@ -33,6 +33,22 @@ def _is_routable_private_v4(net: ipaddress.IPv4Network) -> bool:
     return bool(net.is_private or net.subnet_of(ipaddress.ip_network("100.64.0.0/10")))
 
 
+def _parse_mesh_node_ips(name: str, n: dict, net: ipaddress.IPv4Network) -> tuple[str, str]:
+    try:
+        ep = ipaddress.ip_address(str(n.get("endpoint_ip") or "").strip())
+    except ValueError as exc:
+        raise SovereignMeshError(f"Node {name!r} has invalid endpoint_ip: {exc}") from None
+    if ep.is_loopback or ep.is_link_local or ep.is_unspecified or ep.is_multicast:
+        raise SovereignMeshError(f"Node {name!r} endpoint_ip {ep} must not be loopback, link-local, or unspecified")
+    try:
+        mip = ipaddress.ip_address(str(n.get("mesh_ip") or "").strip())
+    except ValueError as exc:
+        raise SovereignMeshError(f"Node {name!r} has invalid mesh_ip: {exc}") from None
+    if mip.version != 4 or mip not in net or (net.prefixlen < 31 and mip in (net.network_address, net.broadcast_address)):
+        raise SovereignMeshError(f"Node {name!r} mesh_ip {mip} must be a valid host address inside mesh_cidr {net}")
+    return str(ep), str(mip)
+
+
 def _normalize_mesh_nodes(nodes: list[dict], net: ipaddress.IPv4Network) -> list[dict]:
     seen_names: set[str] = set()
     seen_ips: set[str] = set()
@@ -44,27 +60,16 @@ def _normalize_mesh_nodes(nodes: list[dict], net: ipaddress.IPv4Network) -> list
         name = str(n.get("name") or "").strip()
         if not NODE_NAME_RE.fullmatch(name) or name in seen_names:
             raise SovereignMeshError(f"Invalid or duplicate node name {name!r}")
-        try:
-            ep = ipaddress.ip_address(str(n.get("endpoint_ip") or "").strip())
-        except ValueError as exc:
-            raise SovereignMeshError(f"Node {name!r} has invalid endpoint_ip: {exc}") from None
-        if ep.is_loopback or ep.is_link_local or ep.is_unspecified or ep.is_multicast:
-            raise SovereignMeshError(f"Node {name!r} endpoint_ip {ep} must not be loopback, link-local, or unspecified")
-        try:
-            mip = ipaddress.ip_address(str(n.get("mesh_ip") or "").strip())
-        except ValueError as exc:
-            raise SovereignMeshError(f"Node {name!r} has invalid mesh_ip: {exc}") from None
-        if mip.version != 4 or mip not in net or (net.prefixlen < 31 and mip in (net.network_address, net.broadcast_address)):
-            raise SovereignMeshError(f"Node {name!r} mesh_ip {mip} must be a valid host address inside mesh_cidr {net}")
-        if str(mip) in seen_ips:
-            raise SovereignMeshError(f"Duplicate mesh_ip {mip}")
+        ep_str, mip_str = _parse_mesh_node_ips(name, n, net)
+        if mip_str in seen_ips:
+            raise SovereignMeshError(f"Duplicate mesh_ip {mip_str}")
         pub = _validate_wg_pubkey(n.get("public_key", ""), f"{name}.public_key")
         if pub in seen_keys:
             raise SovereignMeshError(f"Duplicate WireGuard public key on node {name!r}")
         seen_names.add(name)
-        seen_ips.add(str(mip))
+        seen_ips.add(mip_str)
         seen_keys.add(pub)
-        normalized.append({"name": name, "endpoint_ip": str(ep), "mesh_ip": str(mip), "public_key": pub})
+        normalized.append({"name": name, "endpoint_ip": ep_str, "mesh_ip": mip_str, "public_key": pub})
     return normalized
 
 

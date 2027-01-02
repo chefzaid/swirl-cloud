@@ -29,14 +29,7 @@ def _finite_nonneg(value: object, label: str) -> float:
     return num
 
 
-def _validate_support_plan_entry(plan: object, seen_ids: dict[str, dict]) -> tuple[str, dict]:
-    if not isinstance(plan, dict):
-        raise SupportSlaError("Each support plan entry must be a mapping")
-    pid = str(plan.get("id", "")).strip()
-    if not pid or pid in seen_ids:
-        raise SupportSlaError(f"Missing or duplicate support plan id {pid!r}")
-    monthly_eur = _finite_nonneg(plan.get("monthlyEurPerInstallation", -1), f"Plan {pid!r} monthlyEurPerInstallation")
-    rt = plan.get("responseTimeMinutes")
+def _validate_response_times(pid: str, rt: object, monthly_eur: float) -> None:
     if not isinstance(rt, dict):
         raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes must be a mapping")
     for sev in SEVERITIES:
@@ -52,6 +45,16 @@ def _validate_support_plan_entry(plan: object, seen_ids: dict[str, dict]) -> tup
             raise SupportSlaError(f"Paid plan {pid!r} must define concrete targets for P1-P4")
         if not (vals[0] <= vals[1] <= vals[2] <= vals[3]):
             raise SupportSlaError(f"Plan {pid!r} response targets must be non-decreasing P1<=P2<=P3<=P4")
+
+
+def _validate_support_plan_entry(plan: object, seen_ids: dict[str, dict]) -> tuple[str, dict]:
+    if not isinstance(plan, dict):
+        raise SupportSlaError("Each support plan entry must be a mapping")
+    pid = str(plan.get("id", "")).strip()
+    if not pid or pid in seen_ids:
+        raise SupportSlaError(f"Missing or duplicate support plan id {pid!r}")
+    monthly_eur = _finite_nonneg(plan.get("monthlyEurPerInstallation", -1), f"Plan {pid!r} monthlyEurPerInstallation")
+    _validate_response_times(pid, plan.get("responseTimeMinutes"), monthly_eur)
     return pid, plan
 
 
@@ -76,6 +79,21 @@ def load_and_validate_support_plans(path: pathlib.Path | None = None) -> dict[st
     return out
 
 
+def _parse_sla_ticket(tk: object) -> tuple[str, str, float]:
+    if not isinstance(tk, dict):
+        raise SupportSlaError("Each ticket must be a mapping")
+    tid = str(tk.get("id") or "").strip()
+    if not tid:
+        raise SupportSlaError("Each ticket must include a non-empty 'id'")
+    sev = str(tk.get("severity") or "").upper()
+    if sev not in SEVERITIES:
+        raise SupportSlaError(f"Unknown ticket severity {sev!r}")
+    if "first_response_minutes" not in tk:
+        raise SupportSlaError(f"Ticket {tid!r} missing 'first_response_minutes'")
+    elapsed = _finite_nonneg(tk["first_response_minutes"], f"ticket {tid!r} first_response_minutes")
+    return tid, sev, elapsed
+
+
 def evaluate_monthly_ticket_sla(plan_id: str, tickets: list[dict], *, path: pathlib.Path | None = None) -> dict:
     """Evaluate a month of Zammad tickets against the contracted support plan's response SLAs."""
     plans = load_and_validate_support_plans(path)
@@ -90,17 +108,7 @@ def evaluate_monthly_ticket_sla(plan_id: str, tickets: list[dict], *, path: path
     if not isinstance(tickets, list):
         raise SupportSlaError("tickets must be a list of ticket mappings")
     for tk in tickets:
-        if not isinstance(tk, dict):
-            raise SupportSlaError("Each ticket must be a mapping")
-        tid = str(tk.get("id") or "").strip()
-        if not tid:
-            raise SupportSlaError("Each ticket must include a non-empty 'id'")
-        sev = str(tk.get("severity") or "").upper()
-        if sev not in SEVERITIES:
-            raise SupportSlaError(f"Unknown ticket severity {sev!r}")
-        if "first_response_minutes" not in tk:
-            raise SupportSlaError(f"Ticket {tid!r} missing 'first_response_minutes'")
-        elapsed = _finite_nonneg(tk["first_response_minutes"], f"ticket {tid!r} first_response_minutes")
+        tid, sev, elapsed = _parse_sla_ticket(tk)
         by_sev[sev]["total"] += 1
         target = targets[sev]
         if target is None or elapsed <= float(target):

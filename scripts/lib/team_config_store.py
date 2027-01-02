@@ -50,6 +50,17 @@ class TeamConfigStore:
         if str(env or "").strip().lower() == "prod" and role == "developer":
             raise TeamConfigAuthError("Developers may not modify production settings or secrets")
 
+    @staticmethod
+    def _validate_set_args(scope: str, clean_env: str, clean_app: str, is_secret: object, mount_as_file: object, build_time: object) -> None:
+        if scope not in SCOPES:
+            raise TeamConfigError(f"Invalid scope {scope!r}; expected {SCOPES}")
+        if scope in ("environment", "application") and not clean_env:
+            raise TeamConfigError(f"Scope {scope!r} requires env")
+        if scope == "application" and not clean_app:
+            raise TeamConfigError("Scope 'application' requires app")
+        if not isinstance(is_secret, bool) or not isinstance(mount_as_file, bool) or not isinstance(build_time, bool):
+            raise TeamConfigError("is_secret, mount_as_file, and build_time must be booleans")
+
     def set_value(
         self,
         *,
@@ -64,16 +75,9 @@ class TeamConfigStore:
         actor: str = "developer",
         role: str = "developer",
     ) -> dict:
-        if scope not in SCOPES:
-            raise TeamConfigError(f"Invalid scope {scope!r}; expected {SCOPES}")
         clean_env = str(env or "").strip()
         clean_app = str(app or "").strip()
-        if scope in ("environment", "application") and not clean_env:
-            raise TeamConfigError(f"Scope {scope!r} requires env")
-        if scope == "application" and not clean_app:
-            raise TeamConfigError("Scope 'application' requires app")
-        if not isinstance(is_secret, bool) or not isinstance(mount_as_file, bool) or not isinstance(build_time, bool):
-            raise TeamConfigError("is_secret, mount_as_file, and build_time must be booleans")
+        self._validate_set_args(scope, clean_env, clean_app, is_secret, mount_as_file, build_time)
         _validate_key(key)
         self._check_write_rbac(role=role, env=clean_env)
 
@@ -160,6 +164,16 @@ class TeamConfigStore:
             "mount_as_file": entry["mount_as_file"],
         }
 
+    def _compute_effective_checksum(self, resolved: dict[str, dict], clean_env: str, clean_app: str) -> str:
+        fingerprint_input = []
+        for key in sorted(resolved):
+            winner_scope = resolved[key]["scope"]
+            w_env = "" if winner_scope == "project" else clean_env
+            w_app = clean_app if winner_scope == "application" else ""
+            raw_entry = self._entries[(winner_scope, w_env, w_app, key)]
+            fingerprint_input.append((key, raw_entry["secret_sha256"] if raw_entry["is_secret"] else raw_entry["value"]))
+        return hashlib.sha256(json.dumps(fingerprint_input).encode("utf-8")).hexdigest()[:16]
+
     def list_effective(
         self,
         *,
@@ -185,15 +199,7 @@ class TeamConfigStore:
                 resolved[key] = self._format_effective_entry(key, sc, entry, clean_env=clean_env, role=role)
 
         # Deterministic checksum changes whenever any value or secret digest changes (triggers Reloader)
-        fingerprint_input = []
-        for key in sorted(resolved):
-            # Look up winning entry digest/value internally without exposing plaintext
-            winner_scope = resolved[key]["scope"]
-            w_env = "" if winner_scope == "project" else clean_env
-            w_app = clean_app if winner_scope == "application" else ""
-            raw_entry = self._entries[(winner_scope, w_env, w_app, key)]
-            fingerprint_input.append((key, raw_entry["secret_sha256"] if raw_entry["is_secret"] else raw_entry["value"]))
-        checksum = hashlib.sha256(json.dumps(fingerprint_input).encode("utf-8")).hexdigest()[:16]
+        checksum = self._compute_effective_checksum(resolved, clean_env, clean_app)
 
         return {
             "project": self.project,
