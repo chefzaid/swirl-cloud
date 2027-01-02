@@ -282,6 +282,12 @@ def _fleet_advisor_read_dispatch(ctx: RouteContext, qs: dict[str, list[str]]) ->
             target_provider=(qs.get("target_provider", [""])[0] or "").strip(),
             max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
         ),
+        "benchmarks": lambda: eu_baremetal.build_hardware_benchmarks(
+            workload=(qs.get("workload", ["general"])[0] or "general").strip(),
+            provider=(qs.get("provider", [""])[0] or "").strip(),
+            max_monthly_eur=_qs_opt_float(qs, "max_monthly_eur"),
+            limit=_qs_int(qs, "limit") or 25,
+        ),
     }
 
 

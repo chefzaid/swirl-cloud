@@ -2490,3 +2490,82 @@ def build_migration_plan(
         "migrations": plans,
         "planSha256": sha256_canonical_json({"mode": ref_mode, "plans": [(p["sourceHostname"], p["targetSku"]) for p in plans]}),
     }
+
+
+_BENCHMARK_WORKLOAD_WEIGHTS: dict[str, tuple[float, float, float, float]] = {
+    "general": (0.45, 0.25, 0.20, 0.10),
+    "database": (0.30, 0.35, 0.30, 0.05),
+    "ai": (0.35, 0.20, 0.10, 0.35),
+    "storage": (0.20, 0.20, 0.55, 0.05),
+    "edge": (0.50, 0.25, 0.20, 0.05),
+}
+
+
+def _cpu_arch_factor(cpu_name: str) -> float:
+    low = cpu_name.lower()
+    if "epyc 9" in low or "ryzen 9 7" in low or "ryzen 9 9" in low or "xeon 6" in low:
+        return 1.32
+    if "epyc" in low or "ryzen" in low or "xeon gold" in low or "xeon w" in low:
+        return 1.15
+    if "arm" in low or "ampere" in low:
+        return 0.96
+    return 1.0
+
+
+def _score_offering_benchmark(offer: dict[str, Any], weights: tuple[float, float, float, float]) -> dict[str, Any]:
+    cores = max(1, int(offer.get("cores") or 1))
+    ram = max(1, int(offer.get("ramGib") or 1))
+    storage = max(1, int(offer.get("usableRaid1Gib") or offer.get("storageGib") or 1))
+    raw_mo = float(offer.get("monthlyEur") or 0.0)
+    cpu_text = str(offer.get("cpu") or offer.get("cpuModel") or "")
+    cpu_idx = round(cores * 140.0 * _cpu_arch_factor(cpu_text), 1)
+    ram_idx = round(ram * (18.5 if offer.get("ecc") else 15.0), 1)
+    nvme_mult = 2.1 if "nvme" in str(offer.get("storage") or offer.get("storageType") or "nvme").lower() else 1.0
+    io_idx = round((storage ** 0.65) * 24.0 * nvme_mult, 1)
+    gpu_idx = 4200.0 if offer.get("gpu") else 0.0
+    w_cpu, w_ram, w_io, w_gpu = weights
+    composite = round(cpu_idx * w_cpu + ram_idx * w_ram + io_idx * w_io + gpu_idx * w_gpu, 1)
+    return {
+        "sku": offer["sku"], "provider": offer["provider"],
+        "providerDisplayName": offer.get("providerDisplayName") or offer["provider"],
+        "cpu": cpu_text or f"{cores}c dedicated", "cores": cores, "ramGib": ram,
+        "usableStorageGib": storage, "ecc": bool(offer.get("ecc")), "gpu": bool(offer.get("gpu")),
+        "monthlyEur": round(raw_mo, 2), "setupFeeEur": float(offer.get("setupFeeEur") or 0.0),
+        "cpuIndex": cpu_idx, "memoryIndex": ram_idx, "storageIoIndex": io_idx, "gpuIndex": gpu_idx,
+        "benchmarkScore": composite, "scorePerEur": round(composite / raw_mo, 2) if raw_mo > 0 else 0.0,
+        "datacenters": list(offer.get("datacenters") or []),
+    }
+
+
+def build_hardware_benchmarks(
+    *,
+    workload: str = "general",
+    provider: str = "",
+    max_monthly_eur: float | None = None,
+    limit: int = 25,
+    catalog_path=None,
+) -> dict[str, Any]:
+    """Rank EU dedicated server SKUs across all 8 hosters by workload hardware benchmark & EUR value."""
+    profile = str(workload or "general").strip().lower()
+    if profile not in _BENCHMARK_WORKLOAD_WEIGHTS:
+        raise ValueError(f"Unsupported benchmark workload '{workload}'; choose one of: {', '.join(sorted(_BENCHMARK_WORKLOAD_WEIGHTS))}")
+    prov = str(provider or "").strip().lower() or None
+    offers = bm_cat.search_offerings(
+        provider=prov, max_monthly_eur=max_monthly_eur, sort_by="monthly_eur", catalog_path=catalog_path,
+    )["items"]
+    weights = _BENCHMARK_WORKLOAD_WEIGHTS[profile]
+    ranked = sorted((_score_offering_benchmark(o, weights) for o in offers), key=lambda r: (-r["scorePerEur"], -r["benchmarkScore"], r["sku"]))
+    by_prov: dict[str, dict[str, Any]] = {}
+    for row in ranked:
+        by_prov.setdefault(row["provider"], row)
+    capped = ranked[: max(1, min(100, int(limit or 25)))]
+    top_raw = max(ranked, key=lambda r: (r["benchmarkScore"], -r["monthlyEur"])) if ranked else None
+    return {
+        "workload": profile, "providerFilter": prov or "all",
+        "evaluatedCount": len(ranked), "returnedCount": len(capped),
+        "topValue": capped[0] if capped else None,
+        "topRawPerformance": top_raw,
+        "providerWinners": sorted(by_prov.values(), key=lambda r: -r["scorePerEur"]),
+        "items": capped,
+        "benchmarkSha256": sha256_canonical_json({"workload": profile, "top": [(r["sku"], r["scorePerEur"]) for r in capped[:10]]}),
+    }
