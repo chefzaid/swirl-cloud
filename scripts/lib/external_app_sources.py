@@ -188,6 +188,30 @@ def _validate_helm_chart_source(
     return ns_clean, normalized_repo
 
 
+def _build_helm_argocd_app(
+    app_name: str, ns_clean: str, normalized_repo: str, chart_name: str,
+    chart_version: str, values_file: str, project_repo_url: str, internal_registry: str,
+) -> dict[str, Any]:
+    return {
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+        "metadata": {"name": f"{app_name}-{ns_clean}", "namespace": "infra"},
+        "spec": {
+            "project": f"project-{app_name}",
+            "sources": [
+                {
+                    "repoURL": normalized_repo, "chart": chart_name, "targetRevision": chart_version,
+                    "helm": {
+                        "valueFiles": [f"$values/{values_file}"],
+                        "parameters": [{"name": "global.imageRegistry", "value": internal_registry.rstrip("/")}],
+                    },
+                },
+                {"repoURL": project_repo_url, "targetRevision": "HEAD", "ref": "values"},
+            ],
+            "destination": {"server": "https://kubernetes.default.svc", "namespace": ns_clean},
+        },
+    }
+
+
 def compile_helm_chart_source(
     *,
     app_name: str,
@@ -211,40 +235,16 @@ def compile_helm_chart_source(
     )
     mirrored_images = [
         compile_prebuilt_image_source(
-            app_name=app_name,
-            upstream_image=img["upstream"],
-            resolved_digest=img.get("digest"),
-            internal_registry=internal_registry,
-            internal_group=internal_group,
-            allowed_registries=allowed_registries,
+            app_name=app_name, upstream_image=img["upstream"], resolved_digest=img.get("digest"),
+            internal_registry=internal_registry, internal_group=internal_group, allowed_registries=allowed_registries,
         )
         for img in images
     ]
-    argocd_app = {
-        "apiVersion": "argoproj.io/v1alpha1",
-        "kind": "Application",
-        "metadata": {"name": f"{app_name}-{ns_clean}", "namespace": "infra"},
-        "spec": {
-            "project": f"project-{app_name}",
-            "sources": [
-                {
-                    "repoURL": normalized_repo,
-                    "chart": chart_name,
-                    "targetRevision": chart_version,
-                    "helm": {
-                        "valueFiles": [f"$values/{values_file}"],
-                        "parameters": [{"name": "global.imageRegistry", "value": internal_registry.rstrip("/")}],
-                    },
-                },
-                {"repoURL": project_repo_url, "targetRevision": "HEAD", "ref": "values"},
-            ],
-            "destination": {"server": "https://kubernetes.default.svc", "namespace": ns_clean},
-        },
-    }
     return {
-        "sourceType": "helm-chart",
-        "appName": app_name,
+        "sourceType": "helm-chart", "appName": app_name,
         "chart": {"repoURL": normalized_repo, "name": chart_name, "version": chart_version},
         "mirroredImages": mirrored_images,
-        "argocdApplication": argocd_app,
+        "argocdApplication": _build_helm_argocd_app(
+            app_name, ns_clean, normalized_repo, chart_name, chart_version, values_file, project_repo_url, internal_registry,
+        ),
     }

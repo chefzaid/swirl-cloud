@@ -1621,54 +1621,41 @@ def _prom_cluster_controlplane(ctx, parsed):
     }
 
 
-def _prom_security_vulnerabilities(ctx, parsed):
-    img_rows = ctx.query_prom_instant("trivy_image_vulnerabilities > 0") or []
+def _collect_trivy_workloads(img_rows):
     wk_map = {}
     for r in img_rows:
         m = r.get("metric") or {}
-        ns = str(m.get("exported_namespace") or m.get("namespace") or "")
-        kind = str(m.get("resource_kind") or "")
-        name = str(m.get("resource_name") or "")
-        repo = str(m.get("image_repository") or "")
-        tag = str(m.get("image_tag") or "")
+        ns, kind, name = str(m.get("exported_namespace") or m.get("namespace") or ""), str(m.get("resource_kind") or ""), str(m.get("resource_name") or "")
+        repo, tag = str(m.get("image_repository") or ""), str(m.get("image_tag") or "")
         sev = str(m.get("severity") or "Unknown").lower()
-        cnt = int(prom_val(r))
-        key = (ns, kind, name, repo, tag)
-        rec = wk_map.setdefault(key, {
-            "namespace": ns, "kind": kind, "name": name,
-            "image": f"{repo}:{tag}" if tag else repo,
+        rec = wk_map.setdefault((ns, kind, name, repo, tag), {
+            "namespace": ns, "kind": kind, "name": name, "image": f"{repo}:{tag}" if tag else repo,
             "critical": 0, "high": 0, "medium": 0, "low": 0,
         })
         if sev in ("critical", "high", "medium", "low"):
-            rec[sev] += cnt
-    workloads_out = sorted(
-        wk_map.values(),
-        key=lambda x: (-x["critical"], -x["high"], -x["medium"], x["namespace"], x["name"]),
-    )
+            rec[sev] += int(prom_val(r))
+    return sorted(wk_map.values(), key=lambda x: (-x["critical"], -x["high"], -x["medium"], x["namespace"], x["name"]))
 
-    host_rows = ctx.query_prom_instant("swirl_cloud_host_vulnerability") or []
+
+def _collect_host_vulns(host_rows):
     host_seen = {}
     sev_ord = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     for r in host_rows:
         m = r.get("metric") or {}
-        vid = str(m.get("vuln_id") or "")
-        pkg = str(m.get("package") or "")
-        inst = str(m.get("installed_version") or "")
-        fix = str(m.get("fixed_version") or "")
-        sev = str(m.get("severity") or "Unknown").lower()
+        vid, pkg, inst = str(m.get("vuln_id") or ""), str(m.get("package") or ""), str(m.get("installed_version") or "")
         host_seen[(vid, pkg, inst)] = {
-            "vulnId": vid, "severity": sev, "package": pkg,
-            "installedVersion": inst, "fixedVersion": fix,
+            "vulnId": vid, "severity": str(m.get("severity") or "Unknown").lower(),
+            "package": pkg, "installedVersion": inst, "fixedVersion": str(m.get("fixed_version") or ""),
             "node": str(m.get("node") or ""),
         }
-    host_out = sorted(
-        host_seen.values(),
-        key=lambda x: (sev_ord.get(x["severity"], 9), x["vulnId"], x["package"]),
-    )
+    return sorted(host_seen.values(), key=lambda x: (sev_ord.get(x["severity"], 9), x["vulnId"], x["package"]))
 
+
+def _prom_security_vulnerabilities(ctx, parsed):
+    workloads_out = _collect_trivy_workloads(ctx.query_prom_instant("trivy_image_vulnerabilities > 0") or [])
+    host_out = _collect_host_vulns(ctx.query_prom_instant("swirl_cloud_host_vulnerability") or [])
     db_ts = ctx.prom_scalar_zero("swirl_cloud_trivy_database_updated_timestamp_seconds")
     db_iso = datetime.fromtimestamp(db_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if db_ts > 0 else ""
-
     return {
         "summary": {
             "workloadsWithFindings": len(workloads_out),

@@ -32,6 +32,17 @@ def _validate_rebase_manifests(app_name: str, current_manifest: dict, new_base_m
     return new_stack, app_layers, new_base_layers, old_base_digest, new_base_digest
 
 
+def _summarize_closed_cves(old_cves: list[dict] | None, new_cves: list[dict] | None) -> dict:
+    old_ids = {c["id"]: c.get("severity", "UNKNOWN").upper() for c in (old_cves or [])}
+    new_ids = {c["id"]: c.get("severity", "UNKNOWN").upper() for c in (new_cves or [])}
+    closed_ids = sorted(set(old_ids) - set(new_ids))
+    closed_by_sev: dict[str, int] = {}
+    for cid in closed_ids:
+        sev = old_ids[cid]
+        closed_by_sev[sev] = closed_by_sev.get(sev, 0) + 1
+    return {"total": len(closed_ids), "ids": closed_ids, "bySeverity": closed_by_sev}
+
+
 def plan_oci_rebase(
     *,
     app_name: str,
@@ -46,49 +57,24 @@ def plan_oci_rebase(
     new_stack, app_layers, new_base_layers, old_base_digest, new_base_digest = _validate_rebase_manifests(
         app_name, current_manifest, new_base_manifest
     )
-
-    rebased_layers = new_base_layers + app_layers
     rebased_manifest = {
-        "schemaVersion": 2,
-        "stackId": new_stack,
-        "baseDigest": new_base_digest,
-        "layers": rebased_layers,
+        "schemaVersion": 2, "stackId": new_stack,
+        "baseDigest": new_base_digest, "layers": new_base_layers + app_layers,
     }
     rebased_digest = "sha256:" + sha256_canonical_json(rebased_manifest)
-
     repo = app_image_ref.split("@")[0]
     if ":" in repo.rsplit("/", 1)[-1]:
         repo = repo.rsplit(":", 1)[0]
-    rebased_ref = f"{repo}@{rebased_digest}"
-
-    old_ids = {c["id"]: c.get("severity", "UNKNOWN").upper() for c in (old_cves or [])}
-    new_ids = {c["id"]: c.get("severity", "UNKNOWN").upper() for c in (new_cves or [])}
-    closed_ids = sorted(set(old_ids) - set(new_ids))
-    closed_by_sev: dict[str, int] = {}
-    for cid in closed_ids:
-        sev = old_ids[cid]
-        closed_by_sev[sev] = closed_by_sev.get(sev, 0) + 1
-
     return {
-        "app": app_name,
-        "targetEnv": target_env,
-        "sourceRebuildRequired": False,
-        "stackId": new_stack,
-        "oldBaseDigest": old_base_digest,
-        "newBaseDigest": new_base_digest,
-        "preservedAppLayers": app_layers,
-        "rebasedImageRef": rebased_ref,
-        "rebasedDigest": rebased_digest,
+        "app": app_name, "targetEnv": target_env, "sourceRebuildRequired": False, "stackId": new_stack,
+        "oldBaseDigest": old_base_digest, "newBaseDigest": new_base_digest, "preservedAppLayers": app_layers,
+        "rebasedImageRef": f"{repo}@{rebased_digest}", "rebasedDigest": rebased_digest,
         "craneCommand": (
             f"crane rebase {app_image_ref} "
             f"--old_base={current_manifest.get('baseRepo', 'registry.eu.internal/base')}@{old_base_digest} "
             f"--new_base={new_base_manifest.get('repo', 'registry.eu.internal/base')}@{new_base_digest} "
             f"--tag={repo}:rebased-{new_base_digest[7:19]}"
         ),
-        "vulnerabilitiesClosed": {
-            "total": len(closed_ids),
-            "ids": closed_ids,
-            "bySeverity": closed_by_sev,
-        },
+        "vulnerabilitiesClosed": _summarize_closed_cves(old_cves, new_cves),
         "rebasedManifest": rebased_manifest,
     }

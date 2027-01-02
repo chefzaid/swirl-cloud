@@ -484,23 +484,15 @@ def plan_vmware_migration(
     """Produce sizing, fixed-price quote, blocker audit, and KubeVirt manifests for a vSphere estate."""
     vm_sizes = vm_sizes if vm_sizes is not None else cloud_sizes.list_sizes("vm", path=catalog_path)
     vol_sizes = vol_sizes if vol_sizes is not None else cloud_sizes.list_sizes("volume", path=catalog_path)
-    cur = str(currency or "EUR").upper()
-
     planned_vms: list[dict] = []
     blockers: list[str] = []
     warnings: list[str] = []
-    total_hosting_eur = 0.0
-    total_migration_eur = 0.0
+    total_hosting_eur = total_migration_eur = 0.0
     all_manifests: dict[str, list[dict]] = {}
-
     for vm in vms:
         planned, manifests, vm_blockers, vm_warnings = _plan_single_vm(
-            vm, vm_sizes, vol_sizes,
-            namespace=namespace,
-            vcenter_url=vcenter_url,
-            vcenter_secret_ref=vcenter_secret_ref,
-            vcenter_thumbprint=vcenter_thumbprint,
-            storage_class=storage_class,
+            vm, vm_sizes, vol_sizes, namespace=namespace, vcenter_url=vcenter_url,
+            vcenter_secret_ref=vcenter_secret_ref, vcenter_thumbprint=vcenter_thumbprint, storage_class=storage_class,
         )
         total_hosting_eur = round(total_hosting_eur + planned["monthly_hosting_eur"], 2)
         total_migration_eur = round(total_migration_eur + planned["fixed_migration_fee_eur"], 2)
@@ -508,19 +500,13 @@ def plan_vmware_migration(
         warnings.extend(vm_warnings)
         all_manifests[vm["slug"]] = manifests
         planned_vms.append(planned)
-
     report = {
-        "schemaVersion": 1,
-        "currency": cur,
-        "namespace": namespace,
+        "schemaVersion": 1, "currency": str(currency or "EUR").upper(), "namespace": namespace,
         "vm_count": len(planned_vms),
         "linux_vm_count": sum(1 for v in planned_vms if v["os_family"] == "linux"),
         "windows_vm_count": sum(1 for v in planned_vms if v["os_family"] == "windows"),
-        "monthly_hosting_eur": total_hosting_eur,
-        "fixed_migration_fee_eur": total_migration_eur,
-        "blockers": blockers,
-        "warnings": warnings,
-        "vms": planned_vms,
+        "monthly_hosting_eur": total_hosting_eur, "fixed_migration_fee_eur": total_migration_eur,
+        "blockers": blockers, "warnings": warnings, "vms": planned_vms,
     }
     if include_manifests:
         report["manifests"] = all_manifests

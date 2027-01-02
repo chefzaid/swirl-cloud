@@ -132,30 +132,18 @@ def generate_cra_package(
         raise CraReportError("Deputy reporter must be a distinct person from primary reporter")
     if not affected_versions:
         raise CraReportError("affected_versions must list at least one affected product version")
-
-    deadlines = compute_cra_deadlines(
-        event_type=event_type, aware_at=aware_at, fix_available_at=fix_available_at
-    )
+    deadlines = compute_cra_deadlines(event_type=event_type, aware_at=aware_at, fix_available_at=fix_available_at)
     common = {
-        "product_name": product_name,
-        "incident_id": incident_id,
-        "event_type": event_type,
-        "ver_str": ", ".join(affected_versions),
-        "cve_str": ", ".join(cve_ids) if cve_ids else "N/A",
+        "product_name": product_name, "incident_id": incident_id, "event_type": event_type,
+        "ver_str": ", ".join(affected_versions), "cve_str": ", ".join(cve_ids) if cve_ids else "N/A",
         "fixed_version": fixed_version,
     }
     package = {
-        "schemaVersion": 1,
-        "regulation": "EU 2024/2847 (Cyber Resilience Act Art. 14)",
-        "incidentId": incident_id,
-        "product": product_name,
-        "affectedVersions": affected_versions,
-        "fixedVersion": fixed_version,
-        "cveIds": cve_ids,
-        "reporter": reporter_name.strip(),
-        "deputy": deputy_name.strip(),
-        "deadlines": deadlines,
-        "submittedAt": _iso(submitted_at),
+        "schemaVersion": 1, "regulation": "EU 2024/2847 (Cyber Resilience Act Art. 14)",
+        "incidentId": incident_id, "product": product_name,
+        "affectedVersions": affected_versions, "fixedVersion": fixed_version, "cveIds": cve_ids,
+        "reporter": reporter_name.strip(), "deputy": deputy_name.strip(),
+        "deadlines": deadlines, "submittedAt": _iso(submitted_at),
         "within24hEarlyWarning": submitted_at <= (aware_at + timedelta(hours=24)),
         "within72hNotification": submitted_at <= (aware_at + timedelta(hours=72)),
         "customerNoticeEn": _render_customer_notice("en", summary=summary_en, mitigation=mitigation_en, **common),
