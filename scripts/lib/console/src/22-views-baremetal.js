@@ -651,12 +651,26 @@ function _bmOpenFirmwareAuditModal() {
   load();
 }
 
+function _bmOpenRfpPackModal() {
+  const [orgIn, nIn, outSlot] = [el("input", { class: "input", value: "Sovereign EU Platform", style: "max-width:190px" }), el("input", { class: "input", type: "number", value: "3", min: "1", max: "100", style: "max-width:80px" }), divText("Generating sovereign EU dedicated-server procurement RFP pack…")];
+  let lastMd = "";
+  const load = async () => {
+    const r = await apiRequest("GET", `/baremetal/rfp-pack?org_name=${encodeURIComponent(orgIn.value.trim() || "Sovereign EU Platform")}&nodes=${encodeURIComponent(nIn.value || "3")}`);
+    lastMd = r.markdown || "";
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Qualified EU Hosters", `${r.shortlistCount || 0} hosters`, "Dedicated physical only"), kpiCard("Lowest 36m Envelope", `${r.lowest36mBudgetEur || 0} €`, `${r.nodeCount} server(s) net`), kpiCard("RFP SHA-256", String(r.rfpSha256 || "").slice(0, 12), "GDPR / NIS2 / DORA")));
+    outSlot.appendChild(buildTable(["EU Hoster", "Reference SKU", "Spec", "Unit €/mo", "36m Fleet"], (r.shortlist || []).map((s) => [cellStrong(s.providerDisplayName), cellMono(s.sku), `${s.cores}c / ${s.ramGib}G`, `${s.monthlyEur} €`, `${s.fleet36mEur} €`])));
+  };
+  openModal("Sovereign EU Bare-Metal Procurement RFP & Quote Pack", divBox(_bmRow([orgIn, el("label", { class: "card-sub", text: "Nodes:" }), nIn, btnSm("Build RFP", load, "btn btn-sm btn-primary"), btnSm("Download .md", () => { if (lastMd) downloadFile("eu-baremetal-rfp.md", lastMd, "text/markdown"); })]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("Scale-Up Advisor", _bmOpenScaleAdvisorModal), btnSm("Failover & BGP Plan", _bmOpenFailoverPlanModal), btnSm("Carbon & ESG", _bmOpenSustainabilityModal),
-    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
+    btnSm("iPXE Netboot", _bmOpenIpxeProfileModal), btnSm("3-2-1 Backup Plan", _bmOpenBackupPlacementModal), btnSm("SLA Credit Audit", _bmOpenSlaAuditModal), btnSm("Latency & IXP", _bmOpenLatencyMatrixModal), btnSm("Renewals & Refresh", _bmOpenRenewalsModal), btnSm("Migration Plan", _bmOpenMigrationPlanModal), btnSm("Benchmarks", _bmOpenBenchmarksModal), btnSm("DR Drill", _bmOpenDrSimulateModal), btnSm("Budget Forecast", _bmOpenBudgetForecastModal), btnSm("Firmware & BIOS", _bmOpenFirmwareAuditModal), btnSm("Procurement RFP", _bmOpenRfpPackModal), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal), btnSm("Compliance Report", _bmOpenComplianceReportModal),
     btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal), btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));

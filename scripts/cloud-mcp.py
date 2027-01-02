@@ -342,6 +342,11 @@ _TOOL_SPECS = [
         "description": "Read-only DMTF Redfish, IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene audit for EU dedicated servers.",
         "inputSchema": {"type": "object", "properties": {"allow_no_secure_boot": {"type": "boolean"}}},
     },
+    {
+        "name": "swirl_baremetal_rfp_pack",
+        "description": "Read-only sovereign EU dedicated-server procurement RFP & multi-hoster quote generator (Markdown + JSON).",
+        "inputSchema": {"type": "object", "properties": {"org_name": {"type": "string"}, "nodes": {"type": "integer"}, "min_cores": {"type": "integer"}, "min_ram_gib": {"type": "integer"}, "min_storage_gib": {"type": "integer"}}},
+    },
     ('swirl_live_cluster_summary', '/v1/live/cluster/summary', 'Read-only live Kubernetes cluster summary (nodes, workload counts, ExternalSecrets, warning events) from the live Swirl Cloud API (--api-url).'),
     ('swirl_live_workloads', '/v1/live/workloads', 'Read-only list of live Kubernetes Deployments and Pods from the live Swirl Cloud API (--api-url).', _NS_PROP),
     ('swirl_live_argocd', '/v1/live/argocd/applications', 'Read-only list of live Argo CD GitOps Applications, sync status, and health from the live Swirl Cloud API (--api-url).'),
@@ -1686,6 +1691,13 @@ class McpServer:
         ),
         "swirl_baremetal_firmware_audit": lambda self, a: eu_baremetal.build_firmware_audit(
             self.plane, require_secure_boot=not bool(a.get("allow_no_secure_boot")),
+        ),
+        "swirl_baremetal_rfp_pack": lambda self, a: eu_baremetal.build_procurement_rfp_pack(
+            org_name=str(a.get("org_name") or "Sovereign EU Platform"),
+            node_count=int(a.get("nodes") or 3),
+            min_cores=int(a.get("min_cores") or 8),
+            min_ram_gib=int(a.get("min_ram_gib") or 64),
+            min_storage_gib=int(a.get("min_storage_gib") or 900),
         ),
     }
 

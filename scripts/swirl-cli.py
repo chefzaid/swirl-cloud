@@ -845,6 +845,13 @@ def _add_baremetal_planning_parsers(bm_sub):
     bf.add_argument("--avg-node-eur", type=float, default=89.0)
     fw = bm_sub.add_parser("firmware-audit", help="Audit Redfish/IPMI, UEFI Secure Boot, TPM 2.0 & microcode hygiene")
     fw.add_argument("--allow-no-secure-boot", action="store_true")
+    rfp = bm_sub.add_parser("rfp-pack", help="Generate a SHA-256 sealed sovereign EU dedicated-server RFP & quote pack")
+    rfp.add_argument("--org-name", default="Sovereign EU Platform")
+    rfp.add_argument("--nodes", type=int, default=3)
+    rfp.add_argument("--min-cores", type=int, default=8)
+    rfp.add_argument("--min-ram-gib", type=int, default=64)
+    rfp.add_argument("--min-storage-gib", type=int, default=900)
+    rfp.add_argument("--max-unit-eur", type=float)
 
 
 def build_parser():
@@ -1579,6 +1586,14 @@ def _remote_baremetal_planning_routes(args):
         "firmware-audit": ("GET", "/v1/baremetal/firmware-audit", None, {
             "allow_no_secure_boot": (None, "true")[bool(getattr(args, "allow_no_secure_boot", False))],
         }),
+        "rfp-pack": ("GET", "/v1/baremetal/rfp-pack", None, {
+            "org_name": getattr(args, "org_name", "Sovereign EU Platform"),
+            "nodes": getattr(args, "nodes", 3),
+            "min_cores": getattr(args, "min_cores", 8),
+            "min_ram_gib": getattr(args, "min_ram_gib", 64),
+            "min_storage_gib": getattr(args, "min_storage_gib", 900),
+            "max_unit_eur": getattr(args, "max_unit_eur", None),
+        }),
     }
 
 
@@ -1906,6 +1921,14 @@ def _local_baremetal_planning_handlers(plane, args):
         ),
         "firmware-audit": lambda: eu_baremetal.build_firmware_audit(
             plane, require_secure_boot=not bool(getattr(args, "allow_no_secure_boot", False)),
+        ),
+        "rfp-pack": lambda: eu_baremetal.build_procurement_rfp_pack(
+            org_name=getattr(args, "org_name", "Sovereign EU Platform"),
+            node_count=getattr(args, "nodes", 3),
+            min_cores=getattr(args, "min_cores", 8),
+            min_ram_gib=getattr(args, "min_ram_gib", 64),
+            min_storage_gib=getattr(args, "min_storage_gib", 900),
+            max_unit_monthly_eur=getattr(args, "max_unit_eur", None),
         ),
     }
 
