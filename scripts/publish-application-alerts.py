@@ -88,6 +88,17 @@ def _report_publish_outcome(args, path, namespaces, runbook_url, published) -> N
         print(f"No alerts declared: infra/application-alerts-{args.application} removed if it existed.")
 
 
+def _resolve_checkout_alerts_path(args):
+    contract = load_json(local_path(args.checkout, CONTRACT))
+    check_version(contract)
+    if contract["version"] != 1:
+        raise OnboardingError("Version 2 rules read each registered environment's namespace: run add-repos.sh")
+    application = kubectl("get", "application", args.application, "-n", "infra", "--ignore-not-found", "-o", "json")
+    if not application or application.get("spec", {}).get("destination", {}).get("namespace") != "apps":
+        raise OnboardingError(f"No Argo CD Application {args.application} deploys to apps")
+    return contract.get("alerts")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--application", required=True, help="the name onboarding gave it (its Argo CD Application)")
@@ -106,17 +117,8 @@ def main(argv=None):
     if args.checkout is None and not args.default_alerts:
         raise OnboardingError("Pass --checkout DIR (or --default-alerts to publish generated default alerts)")
 
-    path = None
     namespaces = parse_namespaces(args.namespaces) if args.namespaces else {"apps"}
-    if args.checkout is not None:
-        contract = load_json(local_path(args.checkout, CONTRACT))
-        check_version(contract)
-        if contract["version"] != 1:
-            raise OnboardingError("Version 2 rules read each registered environment's namespace: run add-repos.sh")
-        application = kubectl("get", "application", args.application, "-n", "infra", "--ignore-not-found", "-o", "json")
-        if not application or application.get("spec", {}).get("destination", {}).get("namespace") != "apps":
-            raise OnboardingError(f"No Argo CD Application {args.application} deploys to apps")
-        path = contract.get("alerts")
+    path = _resolve_checkout_alerts_path(args) if args.checkout is not None else None
 
     runbook_url = None
     if not path and args.default_alerts:

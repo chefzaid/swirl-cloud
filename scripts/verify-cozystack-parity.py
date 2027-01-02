@@ -207,6 +207,29 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
     return failures
 
 
+def _verify_single_cozystack_kind(kind: str, contract: dict, sizes_by_cat: dict, failures: list[str]) -> dict | None:
+    size_entries = sizes_by_cat.get(kind, [])
+    if kind in cloud_sizes.CATEGORIES and not size_entries:
+        failures.append(f"config/cloud-sizes.yaml has no sizes for category {kind!r}")
+        return None
+    size_entry = size_entries[0] if size_entries else {}
+    docs = driver.render_manifests(_sample_resource(kind), size_entry)
+    actual_gvks = {(d.get("apiVersion", ""), d.get("kind", "")) for d in docs}
+    missing_gvks = contract["required_gvks"] - actual_gvks
+    if missing_gvks:
+        failures.append(
+            f"{kind}: rendered GVKs {sorted(actual_gvks)} missing expected {sorted(missing_gvks)}"
+        )
+    inv_errors = _check_security_invariants(kind, docs)
+    failures.extend(inv_errors)
+    return {
+        "check": f"kind:{kind}",
+        "adr": contract["adr"],
+        "passed": (not missing_gvks) and (not inv_errors),
+        "gvks": [f"{api}/{k}" for api, k in sorted(actual_gvks)],
+    }
+
+
 def verify_cozystack_parity(root: Path = ROOT) -> dict:
     checks: list[dict] = []
     failures: list[str] = []
@@ -230,31 +253,10 @@ def verify_cozystack_parity(root: Path = ROOT) -> dict:
     if uncovered_cats:
         failures.append(f"cloud_sizes.CATEGORIES missing Cozystack parity contracts: {', '.join(uncovered_cats)}")
 
-    rendered_summary: dict[str, list[str]] = {}
     for kind, contract in EXPECTED_COZYSTACK_CONTRACTS.items():
-        size_entries = sizes_by_cat.get(kind, [])
-        if kind in cloud_sizes.CATEGORIES and not size_entries:
-            failures.append(f"config/cloud-sizes.yaml has no sizes for category {kind!r}")
-            continue
-        size_entry = size_entries[0] if size_entries else {}
-        docs = driver.render_manifests(_sample_resource(kind), size_entry)
-        actual_gvks = {(d.get("apiVersion", ""), d.get("kind", "")) for d in docs}
-        missing_gvks = contract["required_gvks"] - actual_gvks
-        if missing_gvks:
-            failures.append(
-                f"{kind}: rendered GVKs {sorted(actual_gvks)} missing expected {sorted(missing_gvks)}"
-            )
-        inv_errors = _check_security_invariants(kind, docs)
-        failures.extend(inv_errors)
-        rendered_summary[kind] = [f"{api}/{k}" for api, k in sorted(actual_gvks)]
-        checks.append(
-            {
-                "check": f"kind:{kind}",
-                "adr": contract["adr"],
-                "passed": (not missing_gvks) and (not inv_errors),
-                "gvks": rendered_summary[kind],
-            }
-        )
+        chk = _verify_single_cozystack_kind(kind, contract, sizes_by_cat, failures)
+        if chk is not None:
+            checks.append(chk)
 
     # 3. Verify add-on catalogue alignment for core Cozystack data services
     addons = addon_contract.load_and_validate_addons(root / "config/addon-catalogue.yaml")

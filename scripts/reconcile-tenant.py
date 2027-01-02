@@ -124,7 +124,7 @@ def _validate_tenant_tier(raw_tier) -> int:
     return tier
 
 
-def validate_tenant(spec):
+def _validate_tenant_identity(spec):
     schema_ver = spec.get("schemaVersion", 1)
     if isinstance(schema_ver, bool) or schema_ver != 1:
         raise TenantContractError(f"Unsupported schemaVersion {schema_ver!r}")
@@ -133,10 +133,14 @@ def validate_tenant(spec):
         raise TenantContractError(f"Invalid tenant slug {slug!r}: lowercase DNS-1123 (3..30 chars)")
     if slug in ("infra", "apps", "corp", "kube-system", "argocd", "platform"):
         raise TenantContractError(f"Reserved platform name {slug!r} cannot be used as a tenant slug")
-
     legal_name = str(spec.get("legalName") or "").strip()
     if len(legal_name) < 2:
         raise TenantContractError("Tenant contract must declare legalName")
+    return slug, legal_name
+
+
+def validate_tenant(spec):
+    slug, legal_name = _validate_tenant_identity(spec)
 
     tier = _validate_tenant_tier(spec.get("tier", 1))
     envs = _validate_tenant_environments(slug, spec.get("environments"))

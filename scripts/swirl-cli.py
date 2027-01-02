@@ -1521,11 +1521,11 @@ def _run_remote_baremetal(args, base):
         "blueprints": ("GET", "/v1/baremetal/blueprints", None, None),
         "blueprint-plan": ("POST", "/v1/baremetal/blueprints/plan", {"blueprint_id": getattr(args, "blueprint", ""), "prefix": getattr(args, "prefix", "eu-prod")}, None),
         "network-plan": ("GET", "/v1/baremetal/network/plan", None, {"provider": getattr(args, "provider", None)}),
-        "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": "true" if getattr(args, "include_quarantined", False) else None, "ansible_user": getattr(args, "ansible_user", "swirl")}),
+        "ansible-inventory": ("GET", "/v1/baremetal/ansible-inventory", None, {"include_quarantined": (None, "true")[bool(getattr(args, "include_quarantined", False))], "ansible_user": getattr(args, "ansible_user", "swirl")}),
         "tco": ("GET", "/v1/baremetal/tco", None, {"months": getattr(args, "months", 12)}),
         "compliance-report": ("GET", "/v1/baremetal/compliance-report", None, None),
         "watchlists": ("GET", "/v1/baremetal/auction/watchlists", None, None),
-        "auction-matches": ("GET", "/v1/baremetal/auction/matches", None, {"live": "true" if getattr(args, "live", False) else None}),
+        "auction-matches": ("GET", "/v1/baremetal/auction/matches", None, {"live": (None, "true")[bool(getattr(args, "live", False))]}),
         "maintenance-plan": ("GET", "/v1/baremetal/maintenance-plan", None, {"target_os": getattr(args, "target_os", "ubuntu-24.04-lts"), "max_concurrent": getattr(args, "max_concurrent", 1)}),
         "scale-advisor": ("GET", "/v1/baremetal/scale-advisor", None, {
             "cpu_pct": getattr(args, "cpu_pct", None), "ram_pct": getattr(args, "ram_pct", None),
@@ -1548,7 +1548,7 @@ def _run_remote_baremetal(args, base):
         "backup-placement": ("GET", "/v1/baremetal/backup-placement", None, {
             "retention_days": getattr(args, "retention_days", 35),
             "storage_multiplier": getattr(args, "storage_multiplier", 1.5),
-            "allow_non_worm": "true" if getattr(args, "allow_non_worm", False) else None,
+            "allow_non_worm": (None, "true")[bool(getattr(args, "allow_non_worm", False))],
         }),
         "incidents": ("GET", "/v1/baremetal/incidents", None, {"provider": getattr(args, "provider", None) or None}),
         "incident-add": ("POST", "/v1/baremetal/incidents", {

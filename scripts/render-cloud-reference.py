@@ -58,6 +58,24 @@ def _render_sizes_markdown(sizes: dict) -> list[str]:
     return lines
 
 
+def _render_openapi_table(openapi: dict) -> list[str]:
+    lines = [
+        "",
+        f"## REST API reference (`{openapi.get('info', {}).get('version', 'v1')}`)", "",
+        "| Method | Path | Summary |", "|---|---|---|",
+    ]
+    paths = openapi.get("paths") or {}
+    for path in sorted(paths):
+        ops = paths[path]
+        if isinstance(ops, dict):
+            for method in sorted(ops):
+                op = ops[method]
+                if isinstance(op, dict):
+                    lines.append(f"| `{method.upper()}` | `{path}` | {op.get('summary', '')} |")
+    lines.append("")
+    return lines
+
+
 def _render_support_and_api_markdown(plans: dict, openapi: dict) -> list[str]:
     lines = [
         "## Support plans and response SLAs", "",
@@ -70,20 +88,7 @@ def _render_support_and_api_markdown(plans: dict, openapi: dict) -> list[str]:
         p2 = f"{slas['P2']}m" if slas.get("P2") is not None else "Best effort"
         langs = ", ".join(plan.get("languages") or [])
         lines.append(f"| `{plan['id']}` | {float(plan['monthlyEurPerInstallation']):.2f} | {plan['hours']} | {p1} | {p2} | {langs} |")
-    lines.extend([
-        "",
-        f"## REST API reference (`{openapi.get('info', {}).get('version', 'v1')}`)", "",
-        "| Method | Path | Summary |", "|---|---|---|",
-    ])
-    paths = openapi.get("paths") or {}
-    for path in sorted(paths):
-        ops = paths[path]
-        if isinstance(ops, dict):
-            for method in sorted(ops):
-                op = ops[method]
-                if isinstance(op, dict):
-                    lines.append(f"| `{method.upper()}` | `{path}` | {op.get('summary', '')} |")
-    lines.append("")
+    lines.extend(_render_openapi_table(openapi))
     return lines
 
 

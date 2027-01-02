@@ -191,6 +191,28 @@ def _build_cloud_reference_article(root: Path) -> dict:
     }
 
 
+def _load_help_article(sec_id: str, md_path: Path) -> dict:
+    raw = md_path.read_text(encoding="utf-8")
+    meta = {}
+    body = raw
+    if raw.startswith("---\n"):
+        parts = raw.split("\n---\n", 1)
+        if len(parts) == 2:
+            meta = yaml.safe_load(parts[0][4:]) or {}
+            body = parts[1].strip()
+    slug = md_path.stem
+    return {
+        "id": f"{sec_id}/{slug}",
+        "section": sec_id,
+        "slug": slug,
+        "title": str(meta.get("title") or slug.replace("-", " ").title()),
+        "description": str(meta.get("description") or ""),
+        "order": int(meta.get("order") or 99),
+        "updated": str(meta.get("updated") or ""),
+        "body": body,
+    }
+
+
 def compile_help_docs(root: Path = ROOT) -> dict:
     """Compile docs/help/sections.yaml and all docs/help/<section>/*.md pages into offline JSON."""
     help_root = root / "docs/help"
@@ -200,28 +222,7 @@ def compile_help_docs(root: Path = ROOT) -> dict:
     for sec in sections_raw:
         sec_id = sec["id"]
         sec_dir = help_root / sec_id
-        sec_articles = []
-        if sec_dir.is_dir():
-            for md_path in sorted(sec_dir.glob("*.md")):
-                raw = md_path.read_text(encoding="utf-8")
-                meta = {}
-                body = raw
-                if raw.startswith("---\n"):
-                    parts = raw.split("\n---\n", 1)
-                    if len(parts) == 2:
-                        meta = yaml.safe_load(parts[0][4:]) or {}
-                        body = parts[1].strip()
-                slug = md_path.stem
-                sec_articles.append({
-                    "id": f"{sec_id}/{slug}",
-                    "section": sec_id,
-                    "slug": slug,
-                    "title": str(meta.get("title") or slug.replace("-", " ").title()),
-                    "description": str(meta.get("description") or ""),
-                    "order": int(meta.get("order") or 99),
-                    "updated": str(meta.get("updated") or ""),
-                    "body": body,
-                })
+        sec_articles = [_load_help_article(sec_id, p) for p in sorted(sec_dir.glob("*.md"))] if sec_dir.is_dir() else []
         sec_articles.sort(key=lambda a: (a["order"], a["slug"]))
         sections.append({
             "id": sec_id,

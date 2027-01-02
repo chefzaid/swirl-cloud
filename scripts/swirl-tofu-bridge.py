@@ -446,6 +446,22 @@ def _apply_single_resource(
     return None, None
 
 
+def _prune_remote_resources(endpoint: str, api_key: str, base_path: str, remote_by_key: dict, desired_keys: set) -> list[dict]:
+    # Delete dependents before dependencies (reverse KIND_ORDER)
+    extras = [rem for key, rem in remote_by_key.items() if key not in desired_keys]
+    extras.sort(key=lambda r: -KIND_ORDER.get(r["kind"], 99))
+    deleted: list[dict] = []
+    for rem in extras:
+        resp = _api_request(
+            endpoint,
+            "DELETE",
+            f"{base_path}/{quote(str(rem['id']), safe='')}",
+            api_key=api_key,
+        )
+        deleted.append(resp["resource"])
+    return deleted
+
+
 def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False) -> dict:
     """Apply parsed HCL declaratively against a live /v1 endpoint in dependency order."""
     org = parsed["org"]
@@ -461,7 +477,6 @@ def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False
 
     created: list[dict] = []
     resized: list[dict] = []
-    deleted: list[dict] = []
     desired_keys: set[tuple[str, str]] = set()
 
     for res in parsed["resources"]:
@@ -475,18 +490,7 @@ def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False
         elif action == "resized" and resource_obj is not None:
             resized.append(resource_obj)
 
-    if prune:
-        # Delete dependents before dependencies (reverse KIND_ORDER)
-        extras = [rem for key, rem in remote_by_key.items() if key not in desired_keys]
-        extras.sort(key=lambda r: -KIND_ORDER.get(r["kind"], 99))
-        for rem in extras:
-            resp = _api_request(
-                endpoint,
-                "DELETE",
-                f"{base_path}/{quote(str(rem['id']), safe='')}",
-                api_key=api_key,
-            )
-            deleted.append(resp["resource"])
+    deleted = _prune_remote_resources(endpoint, api_key, base_path, remote_by_key, desired_keys) if prune else []
 
     return {
         "endpoint": endpoint,

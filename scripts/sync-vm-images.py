@@ -267,6 +267,22 @@ def render_cdi_manifests(
     return docs
 
 
+def _update_image_arches(img: dict, sources: dict, cache: dict[str, str], today: str, updated: dict) -> None:
+    img_id = img["id"]
+    for arch, meta in sources.items():
+        if arch not in (img.get("architectures") or {}):
+            continue
+        surl = meta["sums_url"]
+        if surl not in cache:
+            cache[surl] = fetch_text(surl)
+        digest = parse_checksum_manifest(cache[surl], meta["filename"])
+        if digest:
+            img["architectures"][arch]["sha256"] = digest
+            img["architectures"][arch]["sourceUrl"] = meta["url"]
+            img["builtAt"] = today
+            updated[f"{img_id}/{arch}"] = digest
+
+
 def update_digests_from_upstream(catalog_path: Path, *, only_ids: set[str] | None = None) -> dict:
     doc = yaml.safe_load(catalog_path.read_text(encoding="utf-8"))
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
@@ -279,18 +295,7 @@ def update_digests_from_upstream(catalog_path: Path, *, only_ids: set[str] | Non
         sources = UPSTREAM_SOURCES.get(img_id)
         if not sources:
             continue
-        for arch, meta in sources.items():
-            if arch not in (img.get("architectures") or {}):
-                continue
-            surl = meta["sums_url"]
-            if surl not in cache:
-                cache[surl] = fetch_text(surl)
-            digest = parse_checksum_manifest(cache[surl], meta["filename"])
-            if digest:
-                img["architectures"][arch]["sha256"] = digest
-                img["architectures"][arch]["sourceUrl"] = meta["url"]
-                img["builtAt"] = today
-                updated[f"{img_id}/{arch}"] = digest
+        _update_image_arches(img, sources, cache, today, updated)
     catalog_path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
     return updated
 

@@ -180,12 +180,12 @@ def build_restore_plan(
     for db in dbs:
         steps.append(_build_target_restore_step(
             "restore-database", ["sudo", str(ROOT / "scripts/restore-database.sh")], db, from_time,
-            ["--in-place", "--yes"] if in_place else [],
+            ([], ["--in-place", "--yes"])[bool(in_place)],
         ))
     for pvc in valid_pvcs:
         steps.append(_build_target_restore_step(
             "restore-volume", [sys.executable, str(ROOT / "scripts/restore-volume.py")], pvc, from_time,
-            ["--in-place", "--confirm", pvc] if in_place else [],
+            ([], ["--in-place", "--confirm", pvc])[bool(in_place)],
         ))
 
     if in_place and has_targets:
@@ -196,7 +196,7 @@ def build_restore_plan(
 
     return {
         "application": app_clean,
-        "mode": "in-place" if in_place else "sandbox",
+        "mode": ("sandbox", "in-place")[bool(in_place)],
         "from_time": from_time,
         "assets": assets,
         "databases": dbs,

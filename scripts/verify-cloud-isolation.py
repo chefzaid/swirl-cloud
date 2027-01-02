@@ -46,7 +46,7 @@ def _http_call(base_url, method, path, token, payload=None):
     except HTTPError as err:
         with err:
             raw = err.read(65_536).decode("utf-8", errors="replace")
-            return err.code, json.loads(raw) if raw else {}
+            return err.code, json.loads(raw or "{}")
 
 
 def _cleanup_canaries(plane, orgs):

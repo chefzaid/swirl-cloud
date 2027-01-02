@@ -75,6 +75,19 @@ def markdown_links(path, text):
             require((path.parent / target.split("#")[0]).exists(), f"{path.relative_to(ROOT)}: broken link {target}")
 
 
+def _check_source_file_syntax(path, text):
+    if path.suffix == ".py":
+        compile(text, str(path), "exec")
+    elif path.suffix in {".js", ".mjs"} and "darkreader" not in path.parts and "web_dark_mode" not in path.parts:
+        run("node", "--check", str(path))
+    elif path.suffix in {".yaml", ".yml", ".values"} and "templates" not in path.parts:
+        list(yaml.safe_load_all(text))
+    elif path.suffix == ".json":
+        json.loads(text)
+    elif path.suffix == ".md":
+        markdown_links(path, text)
+
+
 def source_syntax():
     """Every tracked or new source file parses, and Markdown links resolve."""
     files = {ROOT / name for name in run("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0") if name}
@@ -82,17 +95,7 @@ def source_syntax():
         # Packaged charts and vendored images are not text sources.
         if not path.is_file() or path.suffix == ".tgz" or BINARY_FILE.search(path.name):
             continue
-        text = path.read_text()
-        if path.suffix == ".py":
-            compile(text, str(path), "exec")
-        elif path.suffix in {".js", ".mjs"} and "darkreader" not in path.parts and "web_dark_mode" not in path.parts:
-            run("node", "--check", str(path))
-        elif path.suffix in {".yaml", ".yml", ".values"} and "templates" not in path.parts:
-            list(yaml.safe_load_all(text))
-        elif path.suffix == ".json":
-            json.loads(text)
-        elif path.suffix == ".md":
-            markdown_links(path, text)
+        _check_source_file_syntax(path, path.read_text())
 
 
 def platform_contract():

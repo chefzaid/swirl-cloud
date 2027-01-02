@@ -137,16 +137,7 @@ def _build_console_index_html(
     )
 
 
-def render_console_bundle(
-    output_dir: str | pathlib.Path,
-    *,
-    brand_name: str = "Swirl Cloud",
-    primary_color: str = DEFAULT_PRIMARY_COLOR,
-    api_base: str = "/v1",
-    default_org: str = "demo",
-    default_project: str = "sandbox",
-    lang: str = "en",
-) -> dict:
+def _validate_console_bundle_inputs(primary_color: str, lang: str, api_base: str) -> str:
     if not isinstance(primary_color, str) or not HEX_RE.fullmatch(primary_color):
         raise ValueError(f"primary_color must be #RRGGBB, got {primary_color!r}")
     if lang not in ("en", "fr", "de"):
@@ -159,6 +150,20 @@ def render_console_bundle(
         or not raw_api.startswith(("/", "http://", "https://"))
     ):
         raise ValueError(f"api_base must be a relative path or http(s):// URL, got {api_base!r}")
+    return raw_api
+
+
+def render_console_bundle(
+    output_dir: str | pathlib.Path,
+    *,
+    brand_name: str = "Swirl Cloud",
+    primary_color: str = DEFAULT_PRIMARY_COLOR,
+    api_base: str = "/v1",
+    default_org: str = "demo",
+    default_project: str = "sandbox",
+    lang: str = "en",
+) -> dict:
+    raw_api = _validate_console_bundle_inputs(primary_color, lang, api_base)
     out = pathlib.Path(output_dir)
     if out.is_symlink():
         raise ValueError(f"Refusing to render console bundle through symlinked directory: {out}")
