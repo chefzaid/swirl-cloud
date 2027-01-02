@@ -286,13 +286,13 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         self.assertIn("/v1/baremetal/providers", oa["paths"])
         self.assertIn("/v1/baremetal/servers/{id}/decommission", oa["paths"])
 
-        # MCP server exposes 17 strictly read-only baremetal tools (zero order/mutation tools)
+        # MCP server exposes 18 strictly read-only baremetal tools (zero order/mutation tools)
         mcp = CLOUD_MCP.McpServer(
             self.plane,
             {"actor": "agent-1", "role": "agent", "org_id": "acme", "project_id": "web", "allowed_actions": set(cp.READ_ACTIONS)},
         )
         bm_tools = [t["name"] for t in CLOUD_MCP.TOOLS if t["name"].startswith("swirl_baremetal_")]
-        self.assertEqual(17, len(bm_tools))
+        self.assertEqual(18, len(bm_tools))
         self.assertTrue(all(k not in name for name in bm_tools for k in ("order", "provision", "decommission", "power", "wipe_server")))
         for idx, (tname, targs) in enumerate((
             ("swirl_baremetal_offerings", {"provider": "ovhcloud"}),
@@ -309,6 +309,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ("swirl_baremetal_auction_watchlists", {}),
             ("swirl_baremetal_auction_matches", {}),
             ("swirl_baremetal_maintenance_plan", {"target_os": "ubuntu-24.04-lts"}),
+            ("swirl_baremetal_scale_advisor", {"cpu_pct": 88.0, "ram_pct": 82.0, "nodes": 1}),
         ), 1):
             r_mcp = mcp.handle({"jsonrpc": "2.0", "id": idx, "method": "tools/call", "params": {"name": tname, "arguments": targs}})
             self.assertFalse(r_mcp["result"]["isError"], tname)
@@ -511,7 +512,20 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
         cp_waves = [w for w in mp_res["waves"] if w["role"] == "control-plane"]
         self.assertTrue(all(w["serialQuorumGuard"] and w["serverCount"] == 1 for w in cp_waves))
 
-        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, bmc, power, summary, burn-in-script)
+        # Live cluster capacity -> anti-correlated EU bare-metal Scale-Up Advisor
+        st_sa, sa_res = self._req("GET", "/v1/baremetal/scale-advisor?cpu_pct=88&ram_pct=84&nodes=1&target_pct=65")
+        self.assertEqual(200, st_sa)
+        self.assertEqual("critical", sa_res["pressureTier"])
+        self.assertTrue(sa_res["scaleRecommended"])
+        self.assertGreater(sa_res["candidateCount"], 0)
+        self.assertTrue(sa_res["candidates"][0]["improvesAntiCorrelation"])
+        self.assertEqual(64, len(sa_res["advisorSha256"]))
+        st_sa_ok, sa_ok = self._req("GET", "/v1/baremetal/scale-advisor?cpu_pct=35&ram_pct=40&nodes=3&target_pct=65")
+        self.assertEqual(200, st_sa_ok)
+        self.assertEqual("healthy", sa_ok["pressureTier"])
+        self.assertFalse(sa_ok["scaleRecommended"])
+
+        # New CLI subcommands parity (network-plan, tofu-export, ansible-inventory, compare, tco, compliance-report, watchlists, maintenance-plan, scale-advisor, bmc, power, summary, burn-in-script)
         for sub_args in (
             ["baremetal", "network-plan"],
             ["baremetal", "tofu-export"],
@@ -520,6 +534,7 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             ["baremetal", "tco", "--months", "36"],
             ["baremetal", "compliance-report"],
             ["baremetal", "maintenance-plan", "--target-os", "ubuntu-24.04-lts"],
+            ["baremetal", "scale-advisor", "--cpu-pct", "82", "--ram-pct", "78", "--nodes", "1"],
             ["baremetal", "watchlist-add", "--name", "cli-rule", "--max-eur", "130", "--min-cores", "8", "--min-ram-gib", "64", "--dcs", "FSN1"],
             ["baremetal", "watchlists"],
             ["baremetal", "auction-matches"],
