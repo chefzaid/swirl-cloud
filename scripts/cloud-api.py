@@ -111,19 +111,22 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._hits = {}
 
+    def _evict_if_full(self, actor, cutoff):
+        if len(self._hits) < self.max_keys or actor in self._hits:
+            return
+        for k in [k for k, v in self._hits.items() if not v or v[-1] <= cutoff]:
+            del self._hits[k]
+        if len(self._hits) >= self.max_keys:
+            oldest_key = min(self._hits, key=lambda k: self._hits[k][-1] if self._hits[k] else 0.0)
+            del self._hits[oldest_key]
+
     def allow(self, actor, now=None):
         if self.max_requests <= 0:
             return True, 0
         ts = time.monotonic() if now is None else float(now)
         cutoff = ts - self.window_seconds
         with self._lock:
-            if len(self._hits) >= self.max_keys and actor not in self._hits:
-                stale = [k for k, v in self._hits.items() if not v or v[-1] <= cutoff]
-                for k in stale:
-                    del self._hits[k]
-                if len(self._hits) >= self.max_keys:
-                    oldest_key = min(self._hits, key=lambda k: self._hits[k][-1] if self._hits[k] else 0.0)
-                    del self._hits[oldest_key]
+            self._evict_if_full(actor, cutoff)
             bucket = [t for t in self._hits.get(actor, []) if t > cutoff]
             if len(bucket) >= self.max_requests:
                 retry_after = max(1, int(bucket[0] + self.window_seconds - ts) + 1)
@@ -303,29 +306,34 @@ def _fetch_cluster_observability(prom_base: str):
         return {"available": False, "reason": str(exc)}
 
 
+def _query_compliance_frameworks(prom_base: str) -> dict:
+    frameworks = {}
+    for metric, key in (
+        ("swirl_cloud_compliance_framework_passing_ratio", "passing_ratio"),
+        ("swirl_cloud_compliance_framework_proof_ratio", "proof_ratio"),
+    ):
+        for r in _query_prom_instant(prom_base, metric) or []:
+            fw = (r.get("metric") or {}).get("framework")
+            if fw:
+                frameworks.setdefault(fw, {})[key] = round(prom_val(r), 4)
+    return frameworks
+
+
 def _fetch_live_compliance(prom_base: str):
     if not prom_base:
         return {"available": False, "reason": "prometheus_url not configured", "frameworks": {}, "controls": {}, "checks": {}}
     try:
-        frameworks = {}
-        for r in _query_prom_instant(prom_base, "swirl_cloud_compliance_framework_passing_ratio") or []:
-            fw = (r.get("metric") or {}).get("framework")
-            if fw:
-                frameworks.setdefault(fw, {})["passing_ratio"] = round(prom_val(r), 4)
-        for r in _query_prom_instant(prom_base, "swirl_cloud_compliance_framework_proof_ratio") or []:
-            fw = (r.get("metric") or {}).get("framework")
-            if fw:
-                frameworks.setdefault(fw, {})["proof_ratio"] = round(prom_val(r), 4)
+        frameworks = _query_compliance_frameworks(prom_base)
         controls = {
             cid: int(prom_val(r))
             for r in (_query_prom_instant(prom_base, "swirl_cloud_compliance_control_status") or [])
             if (cid := (r.get("metric") or {}).get("control"))
         }
-        checks = {}
-        for r in _query_prom_instant(prom_base, "swirl_cloud_compliance_check_status") or []:
-            m = r.get("metric") or {}
-            if m.get("control") and m.get("check"):
-                checks[f"{m['control']}:{m['check']}"] = int(prom_val(r))
+        checks = {
+            f"{m['control']}:{m['check']}": int(prom_val(r))
+            for r in (_query_prom_instant(prom_base, "swirl_cloud_compliance_check_status") or [])
+            if (m := r.get("metric") or {}) and m.get("control") and m.get("check")
+        }
         return {"available": True, "checked_at": cp.iso(None), "frameworks": frameworks, "controls": controls, "checks": checks}
     except Exception as exc:
         return {"available": False, "reason": str(exc), "frameworks": {}, "controls": {}, "checks": {}}
@@ -548,6 +556,15 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             self._console_asset_cache[filename] = cached
         return cached[1], cached[2], cached[3]
 
+    def _send_304_not_modified(self, ctx, etag):
+        with ctx.api_stats_lock:
+            ctx.api_stats["cache304"] += 1
+        self.send_response(304)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Vary", "Accept-Encoding")
+        self._finish_response()
+
     def _send_console_asset(self, filename):
         console_root = self._console_root
         if console_root is None or filename not in _CONSOLE_FILES:
@@ -559,14 +576,7 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         ctx = self._route_ctx
         inm = (self.headers.get("If-None-Match") or "").strip()
         if inm and any(tok.strip().removeprefix("W/") == etag for tok in inm.split(",")):
-            with ctx.api_stats_lock:
-                ctx.api_stats["cache304"] += 1
-            self.send_response(304)
-            self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Vary", "Accept-Encoding")
-            self._finish_response()
-            return
+            return self._send_304_not_modified(ctx, etag)
         ae = (self.headers.get("Accept-Encoding") or "").lower()
         use_gzip = "gzip" in ae and len(gz_bytes) < len(raw_bytes)
         body = gz_bytes if use_gzip else raw_bytes
@@ -657,6 +667,24 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             return None
         return ws_key, ticket, echo_proto
 
+    @staticmethod
+    def _close_vm_console_session_safe(plane, session, upstream_sock, close_reason):
+        if upstream_sock is not None:
+            try:
+                upstream_sock.close()
+            except Exception:
+                pass
+        try:
+            cloud_console_session.close_console_session(
+                plane,
+                session["session_id"],
+                actor=session["actor"],
+                role=session["role"],
+                reason=close_reason,
+            )
+        except Exception:
+            pass
+
     def _handle_vm_console_ws(self, parsed, parts):
         if not self._check_public_rate_limit("vm-console"):
             return
@@ -714,21 +742,7 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             close_reason = stats.get("reason") or "closed"
             return
         finally:
-            if upstream_sock is not None:
-                try:
-                    upstream_sock.close()
-                except Exception:
-                    pass
-            try:
-                cloud_console_session.close_console_session(
-                    plane,
-                    session["session_id"],
-                    actor=session["actor"],
-                    role=session["role"],
-                    reason=close_reason,
-                )
-            except Exception:
-                pass
+            self._close_vm_console_session_safe(plane, session, upstream_sock, close_reason)
 
     def _handle_auditor_portal(self, method, parts):
         if not self._check_public_rate_limit("auditor-portal"):
@@ -824,15 +838,8 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             return self._send(200, {"driver": drv_name, "resources": res_s, "nodes": node_s})
         return False
 
-    def _handle_core_authenticated_route(self, method, parsed, principal) -> bool:
-        ctx = self._route_ctx
-        plane = ctx.plane
-        actor = principal["actor"]
-        role = principal["role"]
-        path = parsed.path
-        live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-        drv_name = "kubectl" if live_driver else "memory"
-        if path == "/v1/catalog/modules/plan-install" and method == "POST":
+    def _handle_module_plan_route(self, ctx, path) -> bool:
+        if path == "/v1/catalog/modules/plan-install":
             body = self._read_json()
             plan = _plan_module_install(
                 ctx.load_module_catalog(),
@@ -841,8 +848,9 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
                 available_ram_mib=_strict_int(body, "available_ram_mib", 8192),
                 managed_saas=_strict_bool(body, "managed_saas", False),
             )
-            return self._send(200, {"plan": plan})
-        if path == "/v1/catalog/modules/plan-uninstall" and method == "POST":
+            self._send(200, {"plan": plan})
+            return True
+        if path == "/v1/catalog/modules/plan-uninstall":
             body = self._read_json()
             plan = _plan_module_uninstall(
                 ctx.load_module_catalog(),
@@ -851,7 +859,20 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
                 data_retention=str(body.get("data_retention") or "").strip(),
                 confirm_slug=str(body.get("confirm_slug") or "").strip(),
             )
-            return self._send(200, {"plan": plan})
+            self._send(200, {"plan": plan})
+            return True
+        return False
+
+    def _handle_core_authenticated_route(self, method, parsed, principal) -> bool:
+        ctx = self._route_ctx
+        plane = ctx.plane
+        actor = principal["actor"]
+        role = principal["role"]
+        path = parsed.path
+        live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+        drv_name = "kubectl" if live_driver else "memory"
+        if method == "POST" and self._handle_module_plan_route(ctx, path):
+            return True
         if path == "/v1/me" and method == "GET":
             return self._send(200, {
                 "actor": actor,
@@ -887,14 +908,20 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
             return self._handle_rate_card_route(method, principal)
         return False
 
+    def _try_send_console_get(self, method, path) -> bool:
+        if self._console_root is None or method != "GET":
+            return False
+        if path in ("/console", "/console/", "/console/docs", "/console/docs/") or path.startswith("/console/docs/"):
+            self._send_console_asset("index.html")
+            return True
+        if path.startswith("/console/"):
+            self._send_console_asset(path[len("/console/"):])
+            return True
+        return False
+
     def _dispatch_unauthenticated(self, ctx, method, parsed, parts) -> bool:
-        if self._console_root is not None and method == "GET":
-            if parsed.path in ("/console", "/console/", "/console/docs", "/console/docs/") or parsed.path.startswith("/console/docs/"):
-                self._send_console_asset("index.html")
-                return True
-            if parsed.path.startswith("/console/"):
-                self._send_console_asset(parsed.path[len("/console/"):])
-                return True
+        if self._try_send_console_get(method, parsed.path):
+            return True
         if parsed.path == "/v1/health" and method == "GET":
             self._send(200, {"status": "ok"})
             return True
@@ -915,36 +942,32 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
     def _dispatch_authenticated_route(self, ctx, method, parsed, parts, principal):
         if self._handle_core_authenticated_route(method, parsed, principal):
             return
-        if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "live":
-            if dispatch_live(ctx, self, method, parsed, parts, principal):
-                return
+        if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "live" and dispatch_live(ctx, self, method, parsed, parts, principal):
+            return
         if dispatch_platform_routes(ctx, self, method, parsed, parts, principal):
             return
-        if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "orgs":
-            if dispatch_orgs(ctx, self, method, parsed, parts, principal):
-                return
-        if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
-            if dispatch_projects(ctx, self, method, parsed, parts, principal):
-                return
+        if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "orgs" and dispatch_orgs(ctx, self, method, parsed, parts, principal):
+            return
+        if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects" and dispatch_projects(ctx, self, method, parsed, parts, principal):
+            return
         return self._send(404, {"error": "Not found"})
 
     def _handle_dispatch_error(self, exc):
         if isinstance(exc, (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError, live_gitlab_ops.LiveGitLabError)):
             return self._send(exc.status_code, {"error": str(exc)})
-        if isinstance(exc, cozystack_driver.DriverCapabilityError):
-            return self._send(503, {"error": str(exc)})
         if isinstance(exc, cozystack_driver._ApiError):
             return self._send(getattr(exc, "status_code", None) or 502, {"error": str(exc)})
-        if isinstance(exc, (cp.AuthorizationError, PermissionError)):
-            return self._send(403, {"error": str(exc)})
-        if isinstance(exc, (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError, cloud_billing.PricePromiseViolationError)):
-            return self._send(409, {"error": str(exc)})
-        if isinstance(exc, cp.NotFoundError):
-            return self._send(404, {"error": str(exc)})
-        if isinstance(exc, (cp.ControlPlaneError, cloud_sizes.SizeCatalogueError, KeyError, ValueError)):
-            return self._send(400, {"error": str(exc)})
         if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
             return None
+        for exc_types, status_code in (
+            (cozystack_driver.DriverCapabilityError, 503),
+            ((cp.AuthorizationError, PermissionError), 403),
+            ((cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError, cloud_billing.PricePromiseViolationError), 409),
+            (cp.NotFoundError, 404),
+            ((cp.ControlPlaneError, cloud_sizes.SizeCatalogueError, KeyError, ValueError), 400),
+        ):
+            if isinstance(exc, exc_types):
+                return self._send(status_code, {"error": str(exc)})
         traceback.print_exc(file=sys.stderr)
         return self._send(500, {"error": "Internal control-plane error"})
 
@@ -988,6 +1011,15 @@ class _CloudApiHandler(BaseHTTPRequestHandler):
         self._dispatch("DELETE")
 
 
+def _resolve_live_clients(live_k8s, live_vault, live_keycloak, live_gitlab):
+    return (
+        live_k8s if live_k8s is not None else live_k8s_ops.LiveK8sClient(),
+        live_vault if live_vault is not None else live_vault_ops.LiveVaultClient(),
+        live_keycloak if live_keycloak is not None else live_keycloak_ops.LiveKeycloakClient(),
+        live_gitlab if live_gitlab is not None else live_gitlab_ops.LiveGitLabClient(),
+    )
+
+
 def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None, sync_state=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
@@ -1003,10 +1035,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     docs_root = Path(docs_dir).resolve() if docs_dir else None
     prom_base = (prometheus_url or "").rstrip("/")
     am_base = (alertmanager_url or os.environ.get("ALERTMANAGER_URL") or "").rstrip("/")
-    k8s_client = live_k8s if live_k8s is not None else live_k8s_ops.LiveK8sClient()
-    vault_client = live_vault if live_vault is not None else live_vault_ops.LiveVaultClient()
-    kc_client = live_keycloak if live_keycloak is not None else live_keycloak_ops.LiveKeycloakClient()
-    gl_client = live_gitlab if live_gitlab is not None else live_gitlab_ops.LiveGitLabClient()
+    k8s_client, vault_client, kc_client, gl_client = _resolve_live_clients(live_k8s, live_vault, live_keycloak, live_gitlab)
     bundle_dirs = (docs_root, Path(plane.catalog_path).parent)
     api_stats = {
         "requests": 0,
