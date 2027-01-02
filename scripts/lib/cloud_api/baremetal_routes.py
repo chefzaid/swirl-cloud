@@ -232,6 +232,14 @@ def _handle_recommend_and_topology(ctx: RouteContext, handler, method: str, part
         body = handler._read_json()
         skus = (None, body.get("skus"))[isinstance(body.get("skus"), list)]
         return bool(handler._send(200, eu_baremetal.compare_offerings_tco(skus, months=_strict_int(body, "months", 12))))
+    if len(parts) == 3 and parts[2] == "dr-simulate" and method == "POST":
+        body = handler._read_json()
+        res = eu_baremetal.simulate_dr_failover(
+            ctx.plane,
+            scenario=str(body.get("scenario") or "provider"),
+            target=str(body.get("target") or ""),
+        )
+        return bool(handler._send(200, res))
     return False
 
 

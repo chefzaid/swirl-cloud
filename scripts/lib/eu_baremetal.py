@@ -2569,3 +2569,77 @@ def build_hardware_benchmarks(
         "items": capped,
         "benchmarkSha256": sha256_canonical_json({"workload": profile, "top": [(r["sku"], r["scorePerEur"]) for r in capped[:10]]}),
     }
+
+
+_DR_SCENARIOS = frozenset({"server", "datacenter", "provider"})
+
+
+def _matches_dr_failure(srv: dict[str, Any], scenario: str, target: str) -> bool:
+    t = target.strip().lower()
+    if scenario == "provider":
+        return srv["provider"].lower() == t
+    if scenario == "datacenter":
+        return srv["datacenter"].lower() == t
+    return srv["hostname"].lower() == t or srv["id"].lower() == t
+
+
+def _build_dr_recovery_steps(scenario: str, target: str, failed: list[dict[str, Any]], surviving: list[dict[str, Any]], quorum_ok: bool) -> list[str]:
+    steps = [
+        f"Declare EU DR drill/incident for {scenario}='{target}' ({len(failed)} server(s) impacted, {len(surviving)} surviving).",
+        "Freeze automated deployments and verify Prometheus/Alertmanager quorum alerts across surviving EU hosters.",
+    ]
+    if not quorum_ok:
+        steps.append("CRITICAL: Control-plane etcd quorum lost — restore latest encrypted etcd snapshot from off-site EU WORM S3 onto surviving control-plane node.")
+    else:
+        steps.append("Confirm surviving Kubernetes control-plane API quorum and cordon/taint impacted nodes to evict stateless pods.")
+    steps.extend([
+        "Shift provider Floating/Failover IP or BGP Anycast announcements to surviving EU hoster ingress endpoints (GET /v1/baremetal/failover-plan).",
+        "Verify Longhorn volume replica rebuilds on surviving NVMe nodes or restore missing volumes from anti-correlated EU S3 backups.",
+        "Provision replacement EU dedicated server on an unaffected hoster via POST /v1/baremetal/servers and run post-failover smoke verification.",
+    ])
+    return steps
+
+
+def simulate_dr_failover(
+    plane: cp.CloudControlPlane,
+    *,
+    scenario: str = "provider",
+    target: str = "",
+) -> dict[str, Any]:
+    """Simulate a single-server, datacenter, or full EU hoster outage and compute quorum/capacity/RTO."""
+    ensure_baremetal_schema(plane)
+    sc = str(scenario or "provider").strip().lower()
+    if sc not in _DR_SCENARIOS:
+        raise ValueError(f"Unsupported DR scenario '{scenario}'; choose one of: {', '.join(sorted(_DR_SCENARIOS))}")
+    active = list_servers(plane, include_decommissioned=False)
+    ref_mode = not active
+    fleet = active or [
+        {"id": "bm-ref-1", "hostname": "eu-cp-ovh-01", "provider": "ovhcloud", "datacenter": "GRA", "country": "FR", "k3s_role": "control-plane", "cores": 8, "ram_gib": 64, "usable_storage_gib": 960},
+        {"id": "bm-ref-2", "hostname": "eu-cp-hz-02", "provider": "hetzner", "datacenter": "FSN1", "country": "DE", "k3s_role": "control-plane", "cores": 8, "ram_gib": 64, "usable_storage_gib": 960},
+        {"id": "bm-ref-3", "hostname": "eu-cp-scw-03", "provider": "scaleway", "datacenter": "fr-par-1", "country": "FR", "k3s_role": "control-plane", "cores": 8, "ram_gib": 64, "usable_storage_gib": 960},
+    ]
+    tgt = str(target or "").strip() or (fleet[0]["provider"] if sc == "provider" else (fleet[0]["datacenter"] if sc == "datacenter" else fleet[0]["hostname"]))
+    failed = [s for s in fleet if _matches_dr_failure(s, sc, tgt)]
+    surviving = [s for s in fleet if not _matches_dr_failure(s, sc, tgt)]
+    tot_cp = sum(1 for s in fleet if s["k3s_role"] == "control-plane")
+    surv_cp = sum(1 for s in surviving if s["k3s_role"] == "control-plane")
+    quorum_ok = tot_cp == 0 or surv_cp > (tot_cp // 2)
+    tot_cores = max(1, sum(int(s.get("cores") or 0) for s in fleet))
+    surv_cores = sum(int(s.get("cores") or 0) for s in surviving)
+    tot_ram = max(1, sum(int(s.get("ram_gib") or 0) for s in fleet))
+    surv_ram = sum(int(s.get("ram_gib") or 0) for s in surviving)
+    rto_min = 0 if not failed else (8 if quorum_ok and surviving else (45 if surviving else 120))
+    verdict = "SURVIVES-AUTOMATICALLY" if (quorum_ok and surv_cores >= tot_cores * 0.5) else ("DEGRADED-MANUAL-RECOVERY" if surviving else "TOTAL-OUTAGE-OFFSITE-RESTORE")
+    return {
+        "mode": ("active-fleet", "reference-ha-fleet")[ref_mode],
+        "scenario": sc, "target": tgt, "verdict": verdict,
+        "totalServers": len(fleet), "failedCount": len(failed), "survivingCount": len(surviving),
+        "controlPlaneTotal": tot_cp, "controlPlaneSurviving": surv_cp, "etcdQuorumPreserved": quorum_ok,
+        "survivingCores": surv_cores, "survivingCoresPct": round(surv_cores * 100.0 / tot_cores, 1),
+        "survivingRamGib": surv_ram, "survivingRamPct": round(surv_ram * 100.0 / tot_ram, 1),
+        "estimatedRtoMinutes": rto_min,
+        "impactedHostnames": [s["hostname"] for s in failed],
+        "survivingProviders": sorted({s["provider"] for s in surviving}),
+        "recoverySteps": _build_dr_recovery_steps(sc, tgt, failed, surviving, quorum_ok),
+        "drillSha256": sha256_canonical_json({"sc": sc, "tgt": tgt, "failed": [s["hostname"] for s in failed], "verdict": verdict}),
+    }
