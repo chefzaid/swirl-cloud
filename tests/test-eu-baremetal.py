@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts/lib"))
 
 import cloud_control_plane as cp  # noqa: E402
 import eu_baremetal as bm  # noqa: E402
+import eu_baremetal_adapters as bm_adapters  # noqa: E402
 import eu_baremetal_catalog as bm_cat  # noqa: E402
 
 
@@ -302,6 +303,165 @@ class EuBareMetalApiCliMcpTests(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
         self.assertIn("bm-par-01", cli_out.stdout)
+
+        # Write-only Vault credential bind & idempotent provider server sync API + RBAC
+        st_vc_forbid, _ = self._req(
+            "POST", "/v1/baremetal/providers/hetzner/credentials",
+            {"HETZNER_ROBOT_USER": "u", "HETZNER_ROBOT_PASSWORD": "secret-password-never-stored"},
+            token="viewer-tok",
+        )
+        self.assertEqual(403, st_vc_forbid)
+        st_sync_forbid, _ = self._req(
+            "POST", "/v1/baremetal/providers/hetzner/sync",
+            {"servers": []}, token=self.proj_key,
+        )
+        self.assertEqual(403, st_sync_forbid)
+
+        sentinel_secret = "SUPER-SECRET-HETZNER-ROBOT-PASS-999"
+        st_bind, bind_res = self._req(
+            "POST", "/v1/baremetal/providers/hetzner/credentials",
+            {"HETZNER_ROBOT_USER": "robot-user", "HETZNER_ROBOT_PASSWORD": sentinel_secret},
+        )
+        self.assertEqual(200, st_bind)
+        self.assertTrue(bind_res["vaultBound"])
+        self.assertEqual(["HETZNER_ROBOT_PASSWORD", "HETZNER_ROBOT_USER"], bind_res["keysValidated"])
+        self.assertNotIn(sentinel_secret, json.dumps(bind_res))
+        db_dump = json.dumps([
+            dict(r) for r in self.plane.conn.execute("SELECT * FROM baremetal_provider_accounts").fetchall()
+        ]) + json.dumps([
+            dict(r) for r in self.plane.conn.execute("SELECT * FROM audit_events").fetchall()
+        ])
+        self.assertNotIn(sentinel_secret, db_dump)
+
+        discovered_batch = [
+            {"hostname": "hz-sync-01", "provider_server_ref": "900101", "datacenter": "FSN1", "sku": "hetzner-ax42"},
+            {"hostname": "hz-sync-02", "provider_server_ref": "900102", "datacenter": "HEL1", "sku": "hetzner-ax42"},
+        ]
+        st_s1, s1 = self._req("POST", "/v1/baremetal/providers/hetzner/sync", {"servers": discovered_batch})
+        self.assertEqual(200, st_s1)
+        self.assertEqual(2, s1["imported"])
+        self.assertEqual(0, s1["skipped"])
+        st_s2, s2 = self._req("POST", "/v1/baremetal/providers/hetzner/sync", {"servers": discovered_batch})
+        self.assertEqual(200, st_s2)
+        self.assertEqual(0, s2["imported"])
+        self.assertEqual(2, s2["skipped"])
+        self.assertIn("/v1/baremetal/providers/{provider}/credentials", oa["paths"])
+        self.assertIn("/v1/baremetal/providers/{provider}/sync", oa["paths"])
+
+
+class _MockVaultClient:
+    available = True
+    mount = "secret"
+
+    def __init__(self):
+        self.writes = []
+
+    def _ensure_token(self):
+        return "mock-vault-token"
+
+    def _raw_request(self, method, path, body=None, token=None):
+        self.writes.append((method, path, body, token))
+        return 200, {"data": {"version": 1}}
+
+
+class EuBareMetalAdapterAndVaultTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.plane = cp.CloudControlPlane(f"{self.tmp.name}/cloud.db")
+
+    def tearDown(self):
+        self.plane.close()
+        self.tmp.cleanup()
+
+    def test_ovh_scaleway_hetzner_leaseweb_redfish_adapters_and_power_dispatch(self):
+        # OVHcloud SHA-1 signature format & discovery + reboot
+        sig = bm_adapters.ovh_signature("appsec", "ckey", "GET", "https://eu.api.ovh.com/1.0/dedicated/server", "", 1700000000)
+        self.assertTrue(sig.startswith("$1$"))
+        self.assertEqual(43, len(sig))
+
+        ovh_calls = []
+
+        def ovh_transport(method, url, headers, body):
+            ovh_calls.append((method, url, headers, body))
+            if url.endswith("/dedicated/server"):
+                return 200, json.dumps(["ns1001.ip-1-2-3.eu"])
+            if url.endswith("/reboot"):
+                return 200, json.dumps({"taskId": 77})
+            return 200, json.dumps({"datacenter": "gra", "reverse": "node-gra-01.example.eu"})
+
+        ovh_creds = {"OVH_APPLICATION_KEY": "ak", "OVH_APPLICATION_SECRET": "as", "OVH_CONSUMER_KEY": "ck"}
+        ovh_srvs = bm_adapters.discover_provider_servers("ovhcloud", ovh_creds, transport=ovh_transport)
+        self.assertEqual(1, len(ovh_srvs))
+        self.assertEqual("GRA", ovh_srvs[0]["datacenter"])
+        self.assertTrue(ovh_calls[0][2]["X-Ovh-Signature"].startswith("$1$"))
+        ovh_pwr = bm_adapters.dispatch_provider_power("ovhcloud", "ns1001.ip-1-2-3.eu", "reboot", ovh_creds, transport=ovh_transport)
+        self.assertEqual(200, ovh_pwr["httpStatus"])
+
+        # Scaleway Bare Metal discovery & reboot
+        def scw_transport(method, url, headers, body):
+            self.assertEqual("scw-tok", headers["X-Auth-Token"])
+            if method == "POST":
+                return 202, json.dumps({"status": "rebooting"})
+            if "/zones/fr-par-1/servers" in url:
+                return 200, json.dumps({"servers": [{"id": "scw-1", "name": "par-metal-01"}]})
+            return 200, json.dumps({"servers": []})
+
+        scw_creds = {"SCW_ACCESS_KEY": "scw-ak", "SCW_SECRET_KEY": "scw-tok", "SCW_DEFAULT_PROJECT_ID": "p1"}
+        scw_srvs = bm_adapters.discover_provider_servers("scaleway", scw_creds, transport=scw_transport)
+        self.assertEqual(1, len(scw_srvs))
+        self.assertEqual("fr-par-1", scw_srvs[0]["datacenter"])
+        scw_pwr = bm_adapters.dispatch_provider_power("scaleway", "scw-1", "reboot", scw_creds, datacenter="fr-par-1", transport=scw_transport)
+        self.assertEqual(202, scw_pwr["httpStatus"])
+
+        # Hetzner Robot discovery, hard reset & rescue boot
+        hz_paths = []
+
+        def hz_transport(method, url, headers, body):
+            self.assertTrue(headers["Authorization"].startswith("Basic "))
+            hz_paths.append((method, url, body))
+            if method == "GET":
+                return 200, json.dumps([{"server": {"server_number": 5511, "server_name": "fsn-01", "dc": "FSN1-DC14"}}])
+            return 200, json.dumps({"ok": True})
+
+        hz_creds = {"HETZNER_ROBOT_USER": "u", "HETZNER_ROBOT_PASSWORD": "p"}
+        hz_srvs = bm_adapters.discover_provider_servers("hetzner", hz_creds, transport=hz_transport)
+        self.assertEqual("5511", hz_srvs[0]["provider_server_ref"])
+        bm_adapters.dispatch_provider_power("hetzner", "5511", "hard-power-cycle", hz_creds, transport=hz_transport)
+        bm_adapters.dispatch_provider_power("hetzner", "5511", "rescue", hz_creds, transport=hz_transport)
+        self.assertTrue(any("/reset/5511" in u and b"type=hw" in (b or b"") for _, u, b in hz_paths))
+        self.assertTrue(any("/boot/5511/rescue" in u for _, u, _ in hz_paths))
+
+        # Leaseweb & DMTF Redfish discovery + missing key guard
+        lsw_srvs = bm_adapters.discover_provider_servers(
+            "leaseweb", {"LEASEWEB_API_KEY": "lk"},
+            transport=lambda m, u, h, b: (200, json.dumps({"bareMetals": [{"id": "LW-9", "reference": "ams-01", "location": {"site": "AMS-01"}}]})),
+        )
+        self.assertEqual("LW-9", lsw_srvs[0]["provider_server_ref"])
+        rf_srvs = bm_adapters.discover_provider_servers(
+            "redfish-byo", {"REDFISH_BASE_URL": "https://bmc.local/redfish/v1", "REDFISH_USERNAME": "root", "REDFISH_PASSWORD": "pw"},
+            transport=lambda m, u, h, b: (200, json.dumps({"Members": [{"@odata.id": "/redfish/v1/Systems/System.Embedded.1"}]})),
+        )
+        self.assertEqual("/redfish/v1/Systems/System.Embedded.1", rf_srvs[0]["provider_server_ref"])
+        with self.assertRaises(bm_adapters.ProviderAdapterError):
+            bm_adapters.discover_provider_servers("ovhcloud", {"OVH_APPLICATION_KEY": "only-one"})
+
+    def test_bind_provider_credentials_write_only_to_vault_never_sqlite(self):
+        vault = _MockVaultClient()
+        secret_val = "WRITE-ONLY-VAULT-SECRET-KEY-42"
+        with self.assertRaises(bm.BareMetalError):
+            bm.bind_provider_credentials(self.plane, "leaseweb", {}, vault_client=vault)
+        res = bm.bind_provider_credentials(
+            self.plane, "leaseweb", {"LEASEWEB_API_KEY": secret_val}, vault_client=vault, actor="alice",
+        )
+        self.assertTrue(res["vaultSynced"])
+        self.assertTrue(res["vaultBound"])
+        self.assertEqual(1, len(vault.writes))
+        self.assertEqual("/v1/secret/data/infra/baremetal-providers/leaseweb", vault.writes[0][1])
+        self.assertEqual(secret_val, vault.writes[0][2]["data"]["LEASEWEB_API_KEY"])
+        # Confirm zero secret leakage into SQLite tables
+        for tbl in ("baremetal_provider_accounts", "audit_events"):
+            rows = [dict(r) for r in self.plane.conn.execute(f"SELECT * FROM {tbl}").fetchall()]
+            self.assertNotIn(secret_val, json.dumps(rows))
 
 
 if __name__ == "__main__":
