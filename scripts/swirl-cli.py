@@ -771,6 +771,9 @@ def _add_baremetal_parsers(sub):
     wld.add_argument("watchlist_id")
     am = bm_sub.add_parser("auction-matches", help="Evaluate saved watchlists against EU offerings & optional live Hetzner Auction")
     am.add_argument("--live", action="store_true")
+    mp = bm_sub.add_parser("maintenance-plan", help="Build quorum-safe rolling OS/kernel/firmware maintenance waves")
+    mp.add_argument("--target-os", default="ubuntu-24.04-lts")
+    mp.add_argument("--max-concurrent", type=int, default=1)
 
 
 def build_parser():
@@ -1501,6 +1504,7 @@ def _run_remote_baremetal(args, base):
         "compliance-report": ("GET", "/v1/baremetal/compliance-report", None, None),
         "watchlists": ("GET", "/v1/baremetal/auction/watchlists", None, None),
         "auction-matches": ("GET", "/v1/baremetal/auction/matches", None, {"live": "true" if getattr(args, "live", False) else None}),
+        "maintenance-plan": ("GET", "/v1/baremetal/maintenance-plan", None, {"target_os": getattr(args, "target_os", "ubuntu-24.04-lts"), "max_concurrent": getattr(args, "max_concurrent", 1)}),
         "watchlist-add": ("POST", "/v1/baremetal/auction/watchlists", {
             "name": getattr(args, "name", ""), "max_monthly_eur": getattr(args, "max_eur", 0.0),
             "min_cores": getattr(args, "min_cores", 8), "min_ram_gib": getattr(args, "min_ram_gib", 64),
@@ -1769,6 +1773,10 @@ def _run_local_baremetal_read(plane, args):
         "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(plane),
         "watchlists": lambda: eu_baremetal.list_auction_watchlists(plane),
         "auction-matches": lambda: eu_baremetal.evaluate_auction_watchlists(plane, include_live_auction=bool(getattr(args, "live", False))),
+        "maintenance-plan": lambda: eu_baremetal.build_maintenance_plan(
+            plane, target_os=getattr(args, "target_os", "ubuntu-24.04-lts"),
+            max_concurrent_workers=getattr(args, "max_concurrent", 1),
+        ),
         "watchlist-add": lambda: eu_baremetal.create_auction_watchlist(
             plane, name=args.name, max_monthly_eur=args.max_eur, min_cores=args.min_cores,
             min_ram_gib=args.min_ram_gib, provider=args.provider, require_ecc=args.ecc,

@@ -71,10 +71,8 @@ function _bmCopyBurnInProbe(srv) {
 }
 
 function _bmOpenBurnInModal(srv, onDone) {
-  const smartSel = el("select", { class: "input" }, _bmOptionList([["true", "SMART Passed"], ["false", "SMART Failed (Quarantine & RMA)"]]));
-  const [wearIn, eccIn] = [el("input", { class: "input", type: "number", value: "3", min: "0", max: "100" }), el("input", { class: "input", type: "number", value: "0", min: "0" })];
-  const kvmSel = el("select", { class: "input" }, _bmOptionList([["true", "/dev/kvm Available"], ["false", "No KVM"]]));
-  const jsonIn = el("input", { class: "input", placeholder: "Optional: paste JSON from SSH burn-in probe to override fields" });
+  const [smartSel, kvmSel] = [el("select", { class: "input" }, _bmOptionList([["true", "SMART Passed"], ["false", "SMART Failed (Quarantine & RMA)"]])), el("select", { class: "input" }, _bmOptionList([["true", "/dev/kvm Available"], ["false", "No KVM"]]))];
+  const [wearIn, eccIn, jsonIn] = [el("input", { class: "input", type: "number", value: "3", min: "0", max: "100" }), el("input", { class: "input", type: "number", value: "0", min: "0" }), el("input", { class: "input", placeholder: "Optional: paste JSON from SSH burn-in probe to override fields" })];
   const body = divBox(
     cardSub("Verify NVMe SMART health, wear, ECC RAM, /dev/kvm, and NTP before uncordon & auto-enrollment into /v1/hosts."),
     formField("Paste SSH Probe JSON (Optional)", jsonIn), formField("NVMe SMART Self-Test", smartSel),
@@ -277,11 +275,8 @@ function _bmBuildRadarRows(items, provMap, refreshAll) {
 
 function _bmRenderRadarTab(slot, provList, refreshAll) {
   const provMap = Object.fromEntries(provList.map((p) => [p.provider, p]));
-  const provSel = el("select", { class: "input", style: "max-width:200px" }, _bmOptionList([["", "All 8 EU Hosters"], ...provList.map((p) => [p.provider, p.displayName])]));
-  const sortSel = el("select", { class: "input", style: "max-width:170px" }, _bmOptionList([["monthly_eur", "Sort: €/month"], ["eur_per_core", "Sort: €/core"], ["eur_per_gib_ram", "Sort: €/GiB RAM"], ["delivery_minutes", "Sort: Delivery ETA"]]));
-  const countryIn = el("input", { class: "input", style: "max-width:110px", placeholder: "Country (FR/DE)" });
-  const gpuSel = el("select", { class: "input", style: "max-width:130px" }, _bmOptionList([["", "Any GPU"], ["true", "GPU Only"]]));
-  const tblSlot = divText("Loading Metal Radar…");
+  const [provSel, sortSel] = [el("select", { class: "input", style: "max-width:200px" }, _bmOptionList([["", "All 8 EU Hosters"], ...provList.map((p) => [p.provider, p.displayName])])), el("select", { class: "input", style: "max-width:170px" }, _bmOptionList([["monthly_eur", "Sort: €/month"], ["eur_per_core", "Sort: €/core"], ["eur_per_gib_ram", "Sort: €/GiB RAM"], ["delivery_minutes", "Sort: Delivery ETA"]]))];
+  const [countryIn, gpuSel, tblSlot] = [el("input", { class: "input", style: "max-width:110px", placeholder: "Country (FR/DE)" }), el("select", { class: "input", style: "max-width:130px" }, _bmOptionList([["", "Any GPU"], ["true", "GPU Only"]])), divText("Loading Metal Radar…")];
   const load = async (liveAuction) => {
     const q = new URLSearchParams({ sort_by: sortSel.value });
     if (provSel.value) q.set("provider", provSel.value);
@@ -289,8 +284,7 @@ function _bmRenderRadarTab(slot, provList, refreshAll) {
     if (gpuSel.value) q.set("require_gpu", "true");
     if (liveAuction) q.set("include_live_auction", "true");
     const res = await apiGetOr(`/baremetal/offerings?${q.toString()}`, { items: [] });
-    tblSlot.textContent = "";
-    tblSlot.appendChild(buildTable(["SKU & Hoster", "EU DCs", "Hardware", "Pricing & ETA", "Action"], _bmBuildRadarRows(res.items, provMap, refreshAll)));
+    tblSlot.textContent = ""; tblSlot.appendChild(buildTable(["SKU & Hoster", "EU DCs", "Hardware", "Pricing & ETA", "Action"], _bmBuildRadarRows(res.items, provMap, refreshAll)));
   };
   const bar = _bmRow([provSel, countryIn, gpuSel, sortSel, btnSm("Filter", () => load(false)), btnSm("Fetch Live Hetzner Auction", () => load(true)), btnSm("Auction Watchlists", _bmOpenAuctionWatchlistsModal)]);
   slot.appendChild(cardMb(cardHeader("European Metal Radar & Bargain Hunter", "Compare pure physical dedicated servers across 8 sovereign EU hosters — zero hyperscaler VM clouds.", cellPill("100% EU · CLOUD-Act-Free")), bar, tblSlot));
@@ -468,12 +462,26 @@ function _bmOpenComplianceReportModal() {
   }).catch((e) => toast(String(e.message || e), "err"));
 }
 
+function _bmOpenMaintenancePlanModal() {
+  const [osIn, outSlot] = [el("input", { class: "input", value: "ubuntu-24.04-lts", style: "max-width:220px" }), divText("Building quorum-safe rolling maintenance waves…")];
+  const load = async () => {
+    const p = await apiRequest("GET", `/baremetal/maintenance-plan?target_os=${encodeURIComponent(osIn.value.trim() || "ubuntu-24.04-lts")}`);
+    outSlot.textContent = "";
+    outSlot.appendChild(kpiRow(kpiCard("Rolling Waves", `${p.waveCount || 0} wave(s)`, `${p.activeServers || 0} servers · ~${p.estimatedTotalMinutes || 0}m`), kpiCard("etcd Quorum Guard", p.etcdQuorumSafe ? "SAFE" : "HA WARNING", `${p.controlPlaneCount || 0} control-plane`), kpiCard("OS Template Drift", String(p.osDriftCount || 0), `Target: ${p.targetOs}`)));
+    (p.warnings || []).forEach((w) => outSlot.appendChild(callout(w, "warn", "margin-bottom:8px")));
+    const rows = (p.waves || []).map((w) => [`Wave ${w.wave}`, cellStrong(w.role), cellPill(w.serialQuorumGuard ? "Serial (1-by-1)" : `Batch (${w.serverCount})`, w.serialQuorumGuard ? "ok" : "info"), (w.servers || []).map((s) => `${s.hostname} (${s.recommendedAction})`).join(", "), `${w.estimatedMinutes}m`]);
+    outSlot.appendChild(rows.length ? buildTable(["Wave", "Role", "Quorum Mode", "Servers & Action", "Est."], rows) : cardSub("No active non-quarantined dedicated servers to schedule yet."));
+  };
+  openModal("Quorum-Safe Rolling OS & Firmware Maintenance Planner", divBox(_bmRow([osIn, btnSm("Recompute Plan", load, "btn btn-sm btn-primary")]), outSlot), []);
+  load();
+}
+
 async function renderBareMetal(container) {
   const [activeTab, refreshAll, slot] = [state.baremetalTab || "radar", () => renderBareMetal(container), divText(t("loading"))];
   container.textContent = "";
   container.appendChild(pageHeader(t("navBareMetal"), t("bareMetalDesc"), "baremetal", [
     btn("Cluster Blueprints", () => _bmOpenBlueprintsModal(refreshAll), "btn btn-sm btn-primary"), btnSm("TCO Benchmark", _bmOpenTcoBenchmarkModal),
-    btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
+    btnSm("Compliance Report", _bmOpenComplianceReportModal), btnSm("Maintenance Plan", _bmOpenMaintenancePlanModal), btnSm("L2 / WireGuard Plan", _bmOpenNetworkPlanModal),
     btnSm("Export OpenTofu HCL", _bmOpenTofuExportModal), btnSm("Ansible Inventory", _bmOpenAnsibleInventoryModal), btnSm("Enrolled Hosts →", () => navigate("hosts")), btnSm("Refresh", refreshAll),
   ]));
   container.appendChild(el("div", { class: "tabs" }, _BM_TABS.map(([id, lbl]) => el("button", { class: `tab-btn${activeTab === id ? " active" : ""}`, type: "button", text: lbl, onclick: () => { state.baremetalTab = id; refreshAll(); } }))));
@@ -481,11 +489,7 @@ async function renderBareMetal(container) {
   try {
     const [provData, srvData, certData, sumData] = await Promise.all([apiGetOr("/baremetal/providers", { items: [], totalActiveMonthlySpendEur: 0 }), apiGetOr("/baremetal/servers", { items: [] }), apiGetOr("/baremetal/wipe-certificates", { items: [] }), apiGetOr("/baremetal/summary", {})]);
     slot.textContent = ""; slot.appendChild(_bmBuildSummaryStrip(sumData));
-    const servers = srvData.items || [];
-    if (activeTab === "radar") _bmRenderRadarTab(slot, provData.items || [], refreshAll);
-    else if (activeTab === "fleet") _bmRenderFleetTab(slot, servers, refreshAll);
-    else if (activeTab === "matcher") _bmRenderMatcherTab(slot, provData.items || [], refreshAll);
-    else if (activeTab === "topology") _bmRenderTopologyTab(slot, servers);
-    else _bmRenderProvidersTab(slot, provData, certData.items || [], refreshAll);
+    const tabMap = { radar: () => _bmRenderRadarTab(slot, provData.items || [], refreshAll), fleet: () => _bmRenderFleetTab(slot, srvData.items || [], refreshAll), matcher: () => _bmRenderMatcherTab(slot, provData.items || [], refreshAll), topology: () => _bmRenderTopologyTab(slot, srvData.items || []) };
+    (tabMap[activeTab] || (() => _bmRenderProvidersTab(slot, provData, certData.items || [], refreshAll)))();
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
