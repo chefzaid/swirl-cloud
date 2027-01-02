@@ -1879,16 +1879,10 @@ function _renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn) {
 }
 
 function _renderFinopsOfficeHours(container) {
-  const tzIn = textInput("", "Europe/Paris");
-  const startIn = numInput("8", { min: "0", max: "23" });
-  const endIn = numInput("19", { min: "1", max: "24" });
-  const atIn = textInput("", "2026-12-13T21:00:00Z");
-  const ohErr = divBox();
-  const ohOut = divBox();
-
+  const [tzIn, startIn, endIn, atIn] = [textInput("", "Europe/Paris"), numInput("8", { min: "0", max: "23" }), numInput("19", { min: "1", max: "24" }), textInput("", "2026-12-13T21:00:00Z")];
+  const [ohErr, ohOut] = [divBox(), divBox()];
   async function runSim() {
-    ohErr.textContent = "";
-    ohOut.textContent = "";
+    ohErr.textContent = ""; ohOut.textContent = "";
     try {
       const res = await apiRequest("POST", "/finops/office-hours/simulate", {
         name: "eu-office-hours", timezone: tzIn.value.trim() || "Europe/Paris",
@@ -1908,7 +1902,6 @@ function _renderFinopsOfficeHours(container) {
         ]))));
     } catch (e) { ohErr.appendChild(renderActionableError(e)); }
   }
-
   container.appendChild(cardBox(cardHeader("Office-Hours Non-Prod Auto-Stop Simulator", null, cellPill("Prod Always Protected", "ok")), ohErr, formRow(formField("IANA Timezone", tzIn), formField("Start Hour (0-23)", startIn), formField("End Hour (1-24)", endIn), formField("Simulate At (UTC ISO)", atIn)), btn("Simulate Reclaimed Capacity", runSim, "btn btn-primary")));
   container.appendChild(ohOut);
   container.appendChild(_renderFinopsLiveOfficeHoursCard(tzIn, startIn, endIn));
@@ -1923,14 +1916,10 @@ async function _renderFinopsQuotas(container) {
   const slot = divText(t("loading"));
   container.appendChild(slot);
   try {
-    const [quota, pp, inv] = await Promise.all([
-      apiGet(`${scopeBase()}/quotas`), apiGet("/price-promise"), apiGetOr(`${scopeBase()}/invoice`),
-    ]);
+    const [quota, pp, inv] = await Promise.all([apiGet(`${scopeBase()}/quotas`), apiGet("/price-promise"), apiGetOr(`${scopeBase()}/invoice`)]);
     slot.textContent = "";
     const [u, l, qErr] = [quota.used || {}, quota.limits || {}, divBox()];
-    const ceilIn = numInput(String(l.monthly_ceiling_eur ?? 500));
-    const vcpuIn = numInput(String(l.vcpu ?? 16));
-    const ramIn = numInput(String(l.memory_mib ?? 32768));
+    const [ceilIn, vcpuIn, ramIn] = [numInput(String(l.monthly_ceiling_eur ?? 500)), numInput(String(l.vcpu ?? 16)), numInput(String(l.memory_mib ?? 32768))];
     slot.appendChild(cardBox(cardHeader(`Project Quotas & Spending Ceiling (${state.org}/${state.project})`), qErr, kpiGrid(
       _quotaMeterCard("Monthly Spend", formatEur(u.monthly_eur), u.monthly_eur, l.monthly_ceiling_eur),
       _quotaMeterCard("vCPU", `${u.vcpu ?? 0} / ${l.vcpu ?? 0}`, u.vcpu, l.vcpu),

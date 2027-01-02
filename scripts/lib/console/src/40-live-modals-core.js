@@ -174,17 +174,12 @@ function openLivePodDetailModal(pod) {
 }
 
 function _openIamInviteModal(cachedGroups, onDone) {
-  const uIn = textInput("e.g. jane.doe");
-  const eIn = el("input", { type: "email", placeholder: "jane.doe@example.eu" });
-  const fnIn = textInput("Jane");
-  const lnIn = textInput("Doe");
-  const totpCb = checkInput(true);
-  const mailCb = checkInput(true);
+  const [uIn, eIn, fnIn, lnIn] = [textInput("e.g. jane.doe"), el("input", { type: "email", placeholder: "jane.doe@example.eu" }), textInput("Jane"), textInput("Doe")];
+  const [totpCb, mailCb, mErr] = [checkInput(true), checkInput(true), divBox()];
   const gChecks = cachedGroups.map((g) => {
     const cb = el("input", { type: "checkbox", value: g.id });
     return { cb, row: checkRow(cb, `${g.name} (${g.memberCount})`) };
   });
-  const mErr = divBox();
   openModal("Invite User to Live Keycloak Realm", divBox(mErr,
     formRow(formField("Username", uIn), formField("Email", eIn)),
     formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
@@ -197,10 +192,8 @@ function _openIamInviteModal(cachedGroups, onDone) {
       mErr.textContent = "";
       try {
         const res = await apiRequest("POST", "/v1/live/iam/users", {
-          username: uIn.value.trim(), email: eIn.value.trim(),
-          firstName: fnIn.value.trim(), lastName: lnIn.value.trim(),
-          groupIds: gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value),
-          requireTotp: totpCb.checked, sendEmail: mailCb.checked,
+          username: uIn.value.trim(), email: eIn.value.trim(), firstName: fnIn.value.trim(), lastName: lnIn.value.trim(),
+          groupIds: gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value), requireTotp: totpCb.checked, sendEmail: mailCb.checked,
         });
         closeModal();
         toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok");

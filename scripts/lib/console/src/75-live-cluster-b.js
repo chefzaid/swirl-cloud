@@ -1505,12 +1505,9 @@ function _renderNodesCapacityAndForecastCards(slot, capRes) {
 
 function _renderNodesPostureAndMaintCards(slot, posture, maintRes) {
   if (posture && posture.available) {
-    const hw = posture.hardware || {};
-    const slo = posture.slo || {};
-    const ca = posture.credentialAge || {};
-    const ds = slo.datastores || [];
+    const [hw, slo, ca] = [posture.hardware || {}, posture.slo || {}, posture.credentialAge || {}];
+    const [ds, nvmes] = [slo.datastores || [], hw.nvmeDevices || []];
     const dsUp = ds.filter((d) => d.up).length;
-    const nvmes = hw.nvmeDevices || [];
     slot.appendChild(cardBox(cardHeader("Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)", `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)`, cellPill(`Datastores ${dsUp}/${ds.length} UP`, dsUp === ds.length && ds.length ? "ok" : "warn")), kpiRow(
       kpiCard("Lynis Hardening", hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)} / 100` : "—", hw.hostFirewallActive ? "Host firewall active" : "Firewall check"),
       kpiCard("K3s TLS Cert Expiry", hw.earliestCertDaysRemaining != null ? `${hw.earliestCertDaysRemaining}d` : "—", "Earliest rotation window"),
@@ -1519,11 +1516,7 @@ function _renderNodesPostureAndMaintCards(slot, posture, maintRes) {
     ), ds.length ? buildTable(["Datastore SLI", "Status"], ds.map((d) => [cellStrong(d.service), cellPill(d.up ? "UP" : "DOWN", d.up ? "ok" : "err")])) : null));
   }
   if (maintRes && maintRes.available) {
-    const ms = maintRes.summary || {};
-    const mUnits = maintRes.systemdUnits || [];
-    const mInt = maintRes.integrity || {};
-    const mBak = maintRes.backups || {};
-    const mMail = maintRes.mailRelay || {};
+    const [ms, mUnits, mInt, mBak, mMail] = [maintRes.summary || {}, maintRes.systemdUnits || [], maintRes.integrity || {}, maintRes.backups || {}, maintRes.mailRelay || {}];
     const aideE = mInt.aideEntries || {};
     slot.appendChild(cardBox(cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, pageActions(
       btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))),

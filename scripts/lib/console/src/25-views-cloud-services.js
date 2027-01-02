@@ -905,6 +905,21 @@ function _renderMarketplaceContractStudio(slot, rtData) {
   ));
 }
 
+async function _openMarketplaceAppInstallPlanModal(a) {
+  try {
+    const plan = await apiRequest("POST", `${scopeBase()}/marketplace/install-plan`, { app_id: a.id, release_name: `${a.id}-${state.project}`.slice(0, 48) });
+    openModal(`Signed Marketplace Install — ${a.name}`, divBox(
+      actionRow("margin-bottom:10px", cellPill(`Namespace: ${plan.namespace}`, "ok"), cellPill(`${plan.resources.length} PSS-restricted resources`)),
+      el("div", { class: "callout info", style: "margin-bottom:10px" }, el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }), divText(`${plan.upgrade_policy} ${plan.uninstall_policy}`)),
+      renderCodeBox(plan.yaml, "yaml"),
+    ), [
+      btnSm("Copy Install YAML", () => copyText(plan.yaml, `${a.name} install YAML`), "btn btn-sm btn-primary"),
+      btnSm("Download YAML", () => downloadFile(`${plan.release_name}-install.yaml`, plan.yaml, "text/yaml")),
+      btn(t("close"), closeModal),
+    ]);
+  } catch (e) { toast(e.message, "err"); }
+}
+
 function _renderMarketplaceAppsCard(slot, mktData) {
   const mktApps = mktData.apps || [];
   const mktSearchIn = searchInput("Filter marketplace apps (Grist, Nextcloud, Odoo, n8n, Vaultwarden...)", "max-width:340px");
@@ -918,23 +933,8 @@ function _renderMarketplaceAppsCard(slot, mktData) {
         actionRow("margin-bottom:6px", cellPill(a.category), cellPill(`${a.memoryMiB} MiB RAM`, "muted"), cellPill(a.sso, "ok")),
         el("div", { class: "choice-desc", text: a.desc }),
         el("div", { class: "choice-desc", style: "margin-top:4px", text: `Add-ons: ${(a.addons || []).join(", ")} · Backup: ${a.backup}` }),
-        el("button", {
-          class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: "1-Click Signed Install Plan",
-          onclick: async () => {
-            try {
-              const plan = await apiRequest("POST", `${scopeBase()}/marketplace/install-plan`, { app_id: a.id, release_name: `${a.id}-${state.project}`.slice(0, 48) });
-              openModal(`Signed Marketplace Install — ${a.name}`, divBox(actionRow("margin-bottom:10px", cellPill(`Namespace: ${plan.namespace}`, "ok"), cellPill(`${plan.resources.length} PSS-restricted resources`)),
-                el("div", { class: "callout info", style: "margin-bottom:10px" }, el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }), divText(`${plan.upgrade_policy} ${plan.uninstall_policy}`)),
-                renderCodeBox(plan.yaml, "yaml"),
-              ), [
-                btnSm("Copy Install YAML", () => copyText(plan.yaml, `${a.name} install YAML`), "btn btn-sm btn-primary"),
-                btnSm("Download YAML", () => downloadFile(`${plan.release_name}-install.yaml`, plan.yaml, "text/yaml")),
-                btn(t("close"), closeModal),
-              ]);
-            } catch (e) { toast(e.message, "err"); }
-          },
-        }),
-      )
+        el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:10px", text: "1-Click Signed Install Plan", onclick: () => _openMarketplaceAppInstallPlanModal(a) }),
+      ),
     )));
   }
   mktSearchIn.addEventListener("input", paintMarketplaceGrid);
@@ -1476,12 +1476,7 @@ async function openLiveAuditPackModal() {
       kpiCard("Privileged MFA", `${(pl.identityAndMfa || {}).privilegedAdminsWithMfa || 0}/${(pl.identityAndMfa || {}).privilegedAdmins || 0}`, `${(pl.identityAndMfa || {}).mfaEnrolledUsers || 0}/${(pl.identityAndMfa || {}).enabledUsers || 0} users`),
     ));
     holder.appendChild(buildTable(["Audit Pillar", "Live Runtime Evidence"], _buildAuditPackEvidenceRows(pl)));
-    if (pack.markdown) {
-      holder.appendChild(el("details", { style: "margin-top:10px" },
-        el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Auditor Markdown Attestation" }),
-        divStyled("margin-top:8px", renderSafeMarkdown(pack.markdown)),
-      ));
-    }
+    if (pack.markdown) holder.appendChild(el("details", { style: "margin-top:10px" }, el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: "Preview Auditor Markdown Attestation" }), divStyled("margin-top:8px", renderSafeMarkdown(pack.markdown))));
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate live audit pack", "err")); }
 }
 

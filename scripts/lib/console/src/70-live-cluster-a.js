@@ -1681,17 +1681,12 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
   apiGet("/v1/live/alerts/rules").then((ar) => {
     arCard.textContent = "";
     if (!ar || !ar.available) { arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable.")); return; }
-    const rs = ar.summary || {};
-    const rules = ar.rules || [];
-    const groups = ar.groups || [];
+    const [rs, rules, groups] = [ar.summary || {}, ar.rules || [], ar.groups || []];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
     const gSel = selStyled("max-width:200px", optEl("", `All groups (${groups.length})`), ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)));
-    const rSearch = searchInput("Search alert name or PromQL…", "max-width:220px");
-    const stPills = filterPills();
-    const rSlot = divBox();
+    const [rSearch, stPills, rSlot] = [searchInput("Search alert name or PromQL…", "max-width:220px"), filterPills(), divBox()];
     function paintRules() {
-      const gf = gSel.value;
-      const q = rSearch.value.trim().toLowerCase();
+      const [gf, q] = [gSel.value, rSearch.value.trim().toLowerCase()];
       const vis = rules.filter((r) => (stFilter === "all" || r.state === stFilter) && (!gf || r.group === gf) && (!q || `${r.group} ${r.name} ${r.severity} ${r.query} ${r.summary}`.toLowerCase().includes(q)));
       stPills.textContent = "";
       for (const [fid, flbl] of [["all", `All (${rules.length})`], ["firing", `Firing (${rs.firingCount || 0})`], ["pending", `Pending (${rs.pendingCount || 0})`], ["inactive", `Inactive (${rs.inactiveCount || 0})`]]) {
@@ -1700,9 +1695,7 @@ function _renderAlertRulesCatalogCard(slot, pqIn, runPromql) {
       rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => _buildAlertRuleCatalogRow(r, pqIn, runPromql))) : cardSub("No Prometheus alert rules match this filter."));
     }
-    gSel.addEventListener("change", paintRules);
-    rSearch.addEventListener("input", paintRules);
-    paintRules();
+    gSel.addEventListener("change", paintRules); rSearch.addEventListener("input", paintRules); paintRules();
     arCard.appendChild(cardHeader(`Live Prometheus Alerting Rules Catalog (${rs.rulesTotal || 0} rules across ${rs.groupsTotal || 0} groups)`, "Every declarative alerting rule live in Prometheus — click Test in PromQL to evaluate its expression immediately.", pageActions(
       btnSm("Export CSV", () => downloadCsv("swirl-prometheus-alert-rules.csv", ["Group", "Alert", "State", "Severity", "DurationSec", "EvalMs", "Query"], rules.map((r) => [r.group, r.name, r.state, r.severity, r.durationSeconds, r.evalMs, r.query]))),
       cellPill((rs.unhealthyRules || 0) === 0 ? "All Rules Healthy" : `${rs.unhealthyRules} Eval Errors`, (rs.unhealthyRules || 0) === 0 ? "ok" : "err"),

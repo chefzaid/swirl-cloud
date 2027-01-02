@@ -2219,28 +2219,12 @@ function _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut) {
 /* ---------- MSP / Reseller Partner White-Label & Fleet Health Studio ---------- */
 function renderPartnerStudio(container) {
   container.appendChild(pageHeader(t("navPartner"), t("partnerDesc"), "overview", []));
-
-  // 1. White-Label Partner Branding & WCAG AA Validator
-  const bNameIn = textInput("", "Nordic Sovereign Cloud");
-  const slugIn = textInput("", "nordic-cloud");
-  const domIn = textInput("", "cloud.nordic.example");
-  const emailIn = textInput("", "noc@nordic.example");
-  const primIn = textInput("", "#1B4332");
-  const accIn = textInput("", "#6A33A6");
-  const marginIn = numInput("25", { min: "0", max: "80" });
-  const bErr = divBox();
-  const bOut = divBox();
+  const [bNameIn, slugIn, domIn, emailIn] = [textInput("", "Nordic Sovereign Cloud"), textInput("", "nordic-cloud"), textInput("", "cloud.nordic.example"), textInput("", "noc@nordic.example")];
+  const [primIn, accIn, marginIn, bErr, bOut] = [textInput("", "#1B4332"), textInput("", "#6A33A6"), numInput("25", { min: "0", max: "80" }), divBox(), divBox()];
   const readBrandingPayload = () => ({
-    brandName: bNameIn.value.trim(),
-    slug: slugIn.value.trim(),
-    domain: domIn.value.trim(),
-    supportEmail: emailIn.value.trim(),
-    primaryColor: primIn.value.trim(),
-    accentColor: accIn.value.trim(),
-    marginPct: Number(marginIn.value),
-    languages: ["en"],
+    brandName: bNameIn.value.trim(), slug: slugIn.value.trim(), domain: domIn.value.trim(), supportEmail: emailIn.value.trim(),
+    primaryColor: primIn.value.trim(), accentColor: accIn.value.trim(), marginPct: Number(marginIn.value), languages: ["en"],
   });
-
   container.appendChild(cardBox(
     cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")),
     bErr,
@@ -2249,8 +2233,6 @@ function renderPartnerStudio(container) {
     _buildPartnerBrandingActions(readBrandingPayload, bErr, bOut),
     bOut,
   ));
-
-  // 2. Zero-PII Multi-Cluster Partner Fleet Health & Signed Heartbeat Enrollment
   _renderPartnerFleetCard(container);
 }
 
