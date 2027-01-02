@@ -1222,29 +1222,23 @@ class WorkloadsMixin:
                 })
         return {"available": True, "items": items}
 
-    @staticmethod
+    _OFFICE_HOURS_SCALE_PY = (
+        "import json,os,ssl,urllib.request; "
+        "tok=open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip(); "
+        "ctx=ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'); "
+        "ns=os.environ['TARGET_NS']; dep=os.environ['TARGET_DEP']; rep=int(os.environ['TARGET_REPLICAS']); "
+        "url=f'https://kubernetes.default.svc/apis/apps/v1/namespaces/{ns}/deployments/{dep}/scale'; "
+        "req=urllib.request.Request(url,data=json.dumps({'spec':{'replicas':rep}}).encode(),method='PATCH',"
+        "headers={'Authorization':f'Bearer {tok}','Content-Type':'application/merge-patch+json'}); "
+        "resp=json.loads(urllib.request.urlopen(req,context=ctx,timeout=15).read()); "
+        "print(f'Scaled {ns}/{dep} -> replicas={resp.get(\"spec\",{}).get(\"replicas\")}')"
+    )
+
+    @classmethod
     def _build_office_hours_cronjob_manifest(
-        *,
-        cj_name: str,
-        ns: str,
-        dep: str,
-        schedule_expr: str,
-        timezone_name: str,
-        action: str,
-        target_rep: int,
-        image: str,
+        cls, *, cj_name: str, ns: str, dep: str, schedule_expr: str,
+        timezone_name: str, action: str, target_rep: int, image: str,
     ) -> dict[str, Any]:
-        scale_py = (
-            "import json,os,ssl,urllib.request; "
-            "tok=open('/var/run/secrets/kubernetes.io/serviceaccount/token').read().strip(); "
-            "ctx=ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt'); "
-            "ns=os.environ['TARGET_NS']; dep=os.environ['TARGET_DEP']; rep=int(os.environ['TARGET_REPLICAS']); "
-            "url=f'https://kubernetes.default.svc/apis/apps/v1/namespaces/{ns}/deployments/{dep}/scale'; "
-            "req=urllib.request.Request(url,data=json.dumps({'spec':{'replicas':rep}}).encode(),method='PATCH',"
-            "headers={'Authorization':f'Bearer {tok}','Content-Type':'application/merge-patch+json'}); "
-            "resp=json.loads(urllib.request.urlopen(req,context=ctx,timeout=15).read()); "
-            "print(f'Scaled {ns}/{dep} -> replicas={resp.get(\"spec\",{}).get(\"replicas\")}')"
-        )
         return {
             "apiVersion": "batch/v1",
             "kind": "CronJob",
@@ -1274,16 +1268,11 @@ class WorkloadsMixin:
                                 "automountServiceAccountToken": True,
                                 "hostUsers": False,
                                 "restartPolicy": "OnFailure",
-                                "securityContext": {
-                                    "runAsNonRoot": True,
-                                    "runAsUser": 65532,
-                                    "runAsGroup": 65532,
-                                    "seccompProfile": {"type": "RuntimeDefault"},
-                                },
+                                "securityContext": {"runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
                                 "containers": [{
                                     "name": "scaler",
                                     "image": image,
-                                    "command": ["python3", "-c", scale_py],
+                                    "command": ["python3", "-c", cls._OFFICE_HOURS_SCALE_PY],
                                     "env": [
                                         {"name": "TARGET_NS", "value": ns},
                                         {"name": "TARGET_DEP", "value": dep},
@@ -1293,11 +1282,7 @@ class WorkloadsMixin:
                                         "requests": {"cpu": "10m", "memory": "32Mi", "ephemeral-storage": "16Mi"},
                                         "limits": {"cpu": "100m", "memory": "64Mi", "ephemeral-storage": "32Mi"},
                                     },
-                                    "securityContext": {
-                                        "allowPrivilegeEscalation": False,
-                                        "readOnlyRootFilesystem": True,
-                                        "capabilities": {"drop": ["ALL"]},
-                                    },
+                                    "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}},
                                 }],
                             },
                         },

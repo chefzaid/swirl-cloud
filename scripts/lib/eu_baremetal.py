@@ -463,6 +463,36 @@ def _check_spend_and_approval(
     return {"projectedMonthlySpendEur": projected, "budgetEur": acct["monthlyBudgetEur"], "vaultBound": acct["vaultBound"]}
 
 
+def _build_server_draft(
+    prov: str, offering: dict[str, Any], clean_host: str, dc: str, country: str,
+    k3s_role: str, os_tpl: str, disk_layout: str, vlan_id: str, tenant_slug: str,
+    mode: str, monthly_eur: float, setup_eur: float, provider_server_ref: str,
+) -> dict[str, Any]:
+    return {
+        "id": cp.new_id("bm"),
+        "provider": prov,
+        "sku": offering["sku"],
+        "hostname": clean_host,
+        "datacenter": dc,
+        "country": country,
+        "k3s_role": (k3s_role or "worker").strip().lower(),
+        "os_template": os_tpl,
+        "disk_layout": (disk_layout or "raid1-nvme-luks").strip().lower(),
+        "vlan_id": (vlan_id or "").strip(),
+        "tenant_slug": (tenant_slug or "").strip().lower(),
+        "cores": int(offering["cores"]),
+        "ram_gib": int(offering["ramGib"]),
+        "usable_storage_gib": int(offering["usableRaid1Gib"]),
+        "gpu_count": int(offering.get("gpuCount") or 0),
+        "monthly_eur": monthly_eur,
+        "setup_fee_eur": setup_eur,
+        "mode": mode,
+        "status": ("ordered", "burn-in")[mode == "adopt"],
+        "enrolled_host_id": "",
+        "provider_server_ref": (provider_server_ref or f"{prov}-{dc.lower()}-{clean_host}").strip(),
+    }
+
+
 def provision_server(
     plane: cp.CloudControlPlane,
     *,
@@ -489,33 +519,14 @@ def provision_server(
     prov, meta, offering, dc, country, os_tpl = _validate_provision_inputs(
         provider, sku, hostname, datacenter, k3s_role, os_template, disk_layout, vlan_id, tenant_slug, mode, catalog_path
     )
-    monthly_eur = 0.0 if mode == "adopt" else float(offering["monthlyEur"])
-    setup_eur = 0.0 if mode == "adopt" else float(offering["setupFeeEur"])
+    monthly_eur = (float(offering["monthlyEur"]), 0.0)[mode == "adopt"]
+    setup_eur = (float(offering["setupFeeEur"]), 0.0)[mode == "adopt"]
     guard = _check_spend_and_approval(plane, prov, monthly_eur, mode, approved_by, actor, catalog_path)
     clean_host = hostname.strip().lower()
-    draft = {
-        "id": cp.new_id("bm"),
-        "provider": prov,
-        "sku": offering["sku"],
-        "hostname": clean_host,
-        "datacenter": dc,
-        "country": country,
-        "k3s_role": (k3s_role or "worker").strip().lower(),
-        "os_template": os_tpl,
-        "disk_layout": (disk_layout or "raid1-nvme-luks").strip().lower(),
-        "vlan_id": (vlan_id or "").strip(),
-        "tenant_slug": (tenant_slug or "").strip().lower(),
-        "cores": int(offering["cores"]),
-        "ram_gib": int(offering["ramGib"]),
-        "usable_storage_gib": int(offering["usableRaid1Gib"]),
-        "gpu_count": int(offering.get("gpuCount") or 0),
-        "monthly_eur": monthly_eur,
-        "setup_fee_eur": setup_eur,
-        "mode": mode,
-        "status": "burn-in" if mode == "adopt" else "ordered",
-        "enrolled_host_id": "",
-        "provider_server_ref": (provider_server_ref or f"{prov}-{dc.lower()}-{clean_host}").strip(),
-    }
+    draft = _build_server_draft(
+        prov, offering, clean_host, dc, country, k3s_role, os_tpl, disk_layout,
+        vlan_id, tenant_slug, mode, monthly_eur, setup_eur, provider_server_ref,
+    )
     kit = render_bootstrap_kit(draft, meta)
     if dry_run:
         return {"dryRun": True, "server": draft, "spendGuardrail": guard, "bootstrap": kit}

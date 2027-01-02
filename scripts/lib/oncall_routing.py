@@ -86,6 +86,36 @@ def _webhook_receiver(name: str, url: str, token_file: str) -> dict:
     }
 
 
+def _oncall_route_tree(delay: int) -> dict:
+    return {
+        "receiver": "platform-email-digest",
+        "group_by": ["alertname", "namespace", "owner"],
+        "group_wait": "30s",
+        "group_interval": "5m",
+        "repeat_interval": "4h",
+        "routes": [
+            {
+                "matchers": ['severity="critical"'],
+                "receiver": "oncall-primary",
+                "group_wait": "15s",
+                "repeat_interval": f"{delay}m",
+                "continue": True,
+            },
+            {
+                "matchers": ['severity="critical"'],
+                "receiver": "oncall-secondary-escalation",
+                "group_wait": f"{delay}m",
+                "repeat_interval": "30m",
+            },
+            {
+                "matchers": ['severity=~"warning|info"'],
+                "receiver": "platform-email-digest",
+                "mute_time_intervals": ["outside-business-hours"],
+            },
+        ],
+    }
+
+
 def compile_alertmanager_oncall(
     *,
     primary_name: str,
@@ -117,47 +147,14 @@ def compile_alertmanager_oncall(
                 ],
             }
         ],
-        "route": {
-            "receiver": "platform-email-digest",
-            "group_by": ["alertname", "namespace", "owner"],
-            "group_wait": "30s",
-            "group_interval": "5m",
-            "repeat_interval": "4h",
-            "routes": [
-                {
-                    "matchers": ['severity="critical"'],
-                    "receiver": "oncall-primary",
-                    "group_wait": "15s",
-                    "repeat_interval": f"{delay}m",
-                    "continue": True,
-                },
-                {
-                    "matchers": ['severity="critical"'],
-                    "receiver": "oncall-secondary-escalation",
-                    "group_wait": f"{delay}m",
-                    "repeat_interval": "30m",
-                },
-                {
-                    "matchers": ['severity=~"warning|info"'],
-                    "receiver": "platform-email-digest",
-                    "mute_time_intervals": ["outside-business-hours"],
-                },
-            ],
-        },
+        "route": _oncall_route_tree(delay),
         "inhibit_rules": [
-            {
-                "source_matchers": ['alertname="DatastoreDown"'],
-                "target_matchers": ['severity="warning"'],
-                "equal": ["namespace"],
-            }
+            {"source_matchers": ['alertname="DatastoreDown"'], "target_matchers": ['severity="warning"'], "equal": ["namespace"]}
         ],
         "receivers": [
             _webhook_receiver("oncall-primary", p_url, "oncall-primary-token"),
             _webhook_receiver("oncall-secondary-escalation", s_url, "oncall-secondary-token"),
-            {
-                "name": "platform-email-digest",
-                "email_configs": [{"to": clean_email, "send_resolved": True}],
-            },
+            {"name": "platform-email-digest", "email_configs": [{"to": clean_email, "send_resolved": True}]},
         ],
         "metadata": {
             "primary_responder": p_name,
