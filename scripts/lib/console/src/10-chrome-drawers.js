@@ -64,8 +64,7 @@ function openHelpDrawer(topicKey) {
   );
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
     el("div", { class: "drawer-header" }, cellStrong(t("helpTitle")), el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { root.textContent = ""; } })),
-    el("div", { class: "drawer-body" }, body),
-  );
+    el("div", { class: "drawer-body" }, body));
   root.appendChild(el("div", { class: "backdrop", onclick: () => { root.textContent = ""; } }, drawer));
 }
 
@@ -785,15 +784,11 @@ const COMMAND_PALETTE_STATIC = [
 function _mapLiveSearchItemsToCommands(rawItems, goLiveTab) {
   const items = [];
   for (const it of (rawItems || [])) {
-    if (it.kind === "ArgoCDApp") {
-      items.push({ label: `Argo CD Timeline: ${it.name} (${it.status})`, key: `argo:${it.name}`, run: () => openLiveAppTimelineModal(it.name) });
-    } else if (it.kind === "Ingress") {
-      items.push({ label: `Trace HTTPS Route: ${it.name} (${it.namespace})`, key: `route:${it.namespace}`, run: () => openLiveRouteTraceModal(it.namespace, it.name, it.serviceName || "") });
-    } else if (it.kind === "Deployment" || it.kind === "StatefulSet" || it.kind === "DaemonSet") {
-      items.push({ label: `${it.kind} Spec: ${it.namespace}/${it.name} (${it.status})`, key: `${it.kind.toLowerCase()}:${it.namespace}`, run: () => openLiveWorkloadDetailModal(it.namespace, it.kind.toLowerCase(), it.name) });
-    } else if (it.kind === "CronJob") {
-      items.push({ label: `CronJob: ${it.namespace}/${it.name} (${it.status})`, key: `cron:${it.namespace}`, run: () => goLiveTab("cronjobs") });
-    } else if (it.kind === "Pod") {
+    if (it.kind === "ArgoCDApp") items.push({ label: `Argo CD Timeline: ${it.name} (${it.status})`, key: `argo:${it.name}`, run: () => openLiveAppTimelineModal(it.name) });
+    else if (it.kind === "Ingress") items.push({ label: `Trace HTTPS Route: ${it.name} (${it.namespace})`, key: `route:${it.namespace}`, run: () => openLiveRouteTraceModal(it.namespace, it.name, it.serviceName || "") });
+    else if (it.kind === "Deployment" || it.kind === "StatefulSet" || it.kind === "DaemonSet") items.push({ label: `${it.kind} Spec: ${it.namespace}/${it.name} (${it.status})`, key: `${it.kind.toLowerCase()}:${it.namespace}`, run: () => openLiveWorkloadDetailModal(it.namespace, it.kind.toLowerCase(), it.name) });
+    else if (it.kind === "CronJob") items.push({ label: `CronJob: ${it.namespace}/${it.name} (${it.status})`, key: `cron:${it.namespace}`, run: () => goLiveTab("cronjobs") });
+    else if (it.kind === "Pod") {
       const pRef = { namespace: it.namespace, name: it.name, phase: it.status };
       items.push({ label: `Pod Inspector + Charts: ${it.namespace}/${it.name} (${it.status})`, key: `pod:${it.namespace}`, run: () => openLivePodDetailModal(pRef) });
       items.push({ label: `Pod Logs: ${it.namespace}/${it.name}`, key: `logs:${it.namespace}`, run: () => openLivePodLogsModal(pRef) });
@@ -840,8 +835,7 @@ function _paletteLiveAndCreateEntries(goLiveTab) {
     ["Live Cluster Ops — Layered Vault Dynamic PostgreSQL Credentials", "live-db-access", () => goLiveTab("db-access")],
     ["Live Cluster Ops — Bare-Metal Hardware, NVMe SMART, SLOs & Quotas", "live-nodes", () => goLiveTab("nodes")],
     [`${t("navLiveIam")} — Live Keycloak Users, Groups & MFA`, "live-iam", () => navigate("live-iam")],
-    ..._PALETTE_CREATE_TARGETS.map(([label, kind]) => [`${newLbl} — ${label}`, kind, () => openCreateView(kind)]),
-  ];
+    ..._PALETTE_CREATE_TARGETS.map(([label, kind]) => [`${newLbl} — ${label}`, kind, () => openCreateView(kind)])];
 }
 
 const _PALETTE_NAV_DEFS = [
@@ -970,12 +964,10 @@ function _mountTopbarPulsePills(pill, badge) {
   if (!pill || !pill.parentNode || document.getElementById("live-pulse-pill")) return;
   const pulseBtn = el("button", {
     id: "live-pulse-pill", class: "pill pill-ok", type: "button", style: "cursor:pointer;border:none;font-size:11.5px",
-    text: "Cluster: Checking…", onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); },
-  });
+    text: "Cluster: Checking…", onclick: () => { state.liveTab = state._pulseFiring ? "alerts" : "apps360"; navigate("live-cluster"); } });
   const rttBtn = el("button", {
     id: "live-rtt-pill", class: "pill pill-info", type: "button", style: "cursor:pointer;border:none;font-size:11.5px",
-    title: "Click to open 6-Backend Live Latency Benchmark", text: "Backends: …", onclick: () => openBackendLatencyModal(),
-  });
+    title: "Click to open 6-Backend Live Latency Benchmark", text: "Backends: …", onclick: () => openBackendLatencyModal() });
   pill.parentNode.insertBefore(pulseBtn, badge); pill.parentNode.insertBefore(rttBtn, badge);
   const updatePulse = async () => {
     try {
@@ -1082,9 +1074,7 @@ function _createVmSerialWsController(res, initialSession, protoBadge, termOut, i
   const connect = async () => {
     disconnect();
     let { ticket, session: { websocket_path: wsPath } } = initialSession;
-    if (ticketConsumed) {
-      ({ ticket, session: { websocket_path: wsPath } } = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 }));
-    }
+    if (ticketConsumed) ({ ticket, session: { websocket_path: wsPath } } = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 }));
     ticketConsumed = true;
     if (typeof window.WebSocket !== "function") { protoBadge.textContent = "WebSocket unsupported in this browser"; return; }
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -1162,16 +1152,13 @@ function _appendResourceKindActions(actions, res, errSlot) {
       btnSm(t("start"), () => doLifecycle(res, "start", errSlot), "btn btn-sm btn-ok"),
       btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)), btnSm("Reboot", () => openVmRebootModal(res)),
       btnSm("Volumes", () => openVmVolumesModal(res)), btnSm("IMDS", () => _openVmImdsModal(res, errSlot)),
-      btnSm(t("rebuild"), () => openRebuildModal(res)), btnSm("Console", () => _openVmSerialConsoleModal(res, errSlot), "btn btn-sm btn-primary"),
-    ],
+      btnSm(t("rebuild"), () => openRebuildModal(res)), btnSm("Console", () => _openVmSerialConsoleModal(res, errSlot), "btn btn-sm btn-primary")],
     postgres: [
       btnSm(t("pitr"), () => openPitrModal(res), "btn btn-sm btn-primary"), btnSm("Read Replicas", () => openPgReplicasModal(res)),
-      btnSm("Major Upgrade", () => openPgUpgradeModal(res)), btnSm("Instant Fork", () => openPgForkModal(res)), btnSm("Live Metrics", () => openPgMetricsModal(res)),
-    ],
+      btnSm("Major Upgrade", () => openPgUpgradeModal(res)), btnSm("Instant Fork", () => openPgForkModal(res)), btnSm("Live Metrics", () => openPgMetricsModal(res))],
     kubernetes: [
       btnSm("OIDC kubeconfig", () => _downloadK8sKubeconfig(res, errSlot), "btn btn-sm btn-primary"), btnSm("Node Pools", () => openK8sNodePoolsModal(res)),
-      btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)), btnSm("Tenant Add-ons (CCM/CSI)", () => _openK8sTenantAddonsModal(res, errSlot)),
-    ],
+      btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)), btnSm("Tenant Add-ons (CCM/CSI)", () => _openK8sTenantAddonsModal(res, errSlot))],
   };
   (byKind[res.kind] || []).forEach((b) => actions.appendChild(b));
 }
@@ -1209,18 +1196,14 @@ function _buildConnStringBox(res) {
   let shown = false;
   const connLine = monoDiv(ct.masked, "word-break:break-all;margin:6px 0");
   const toggleBtn = btnSm("Show Vault URI", () => {
-    shown = !shown;
-    connLine.textContent = shown ? ct.revealed : ct.masked;
-    toggleBtn.textContent = shown ? "Mask" : "Show Vault URI";
+    shown = !shown; connLine.textContent = shown ? ct.revealed : ct.masked; toggleBtn.textContent = shown ? "Mask" : "Show Vault URI";
   });
   return el("div", { class: "conn-box" },
     miniHeader("margin-bottom:4px",
       cellStrong("Connection String & Vault ExternalSecret Path"),
-      pageActions(toggleBtn, btnSm(t("copy"), () => copyText(shown ? ct.revealed : ct.masked, "Connection string"))),
-    ),
+      pageActions(toggleBtn, btnSm(t("copy"), () => copyText(shown ? ct.revealed : ct.masked, "Connection string")))),
     connLine,
-    el("div", { class: "card-sub mono", text: `ExternalSecret Vault path: ${ct.vault} (never stored in Git or browser)` }),
-  );
+    el("div", { class: "card-sub mono", text: `ExternalSecret Vault path: ${ct.vault} (never stored in Git or browser)` }));
 }
 
 function _renderResourceDrawerOverview(body, res) {
@@ -1267,8 +1250,7 @@ async function _renderResourceDrawerTab(body, res, tab) {
     body.appendChild(mine.length ? buildTable(["Job ID", "Op", "Status", "Steps", "Attempts", "Updated"], mine.map((j) => [j.id, j.operation, statusPill(j.status), `${j.step_index}/${(j.steps || []).length}`, j.attempts, j.updated_at])) : emptyState("No durable jobs recorded for this resource yet."));
   } else if (tab === "audit") {
     const mine = ((await apiGet(`${scopeBase()}/events?limit=100`)).items || []).filter((e) => e.resource_id === res.id); body.textContent = "";
-    body.appendChild(mine.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason])) : emptyState("No audit events recorded for this resource."));
-  }
+    body.appendChild(mine.length ? buildTable(["Timestamp", "Actor", "Role", "Action", "Result", "Reason"], mine.map((e) => [e.timestamp, e.actor, e.role, e.action, statusPill(e.result), e.reason])) : emptyState("No audit events recorded for this resource.")); }
 }
 
 const _RESOURCE_DRAWER_TABS = [

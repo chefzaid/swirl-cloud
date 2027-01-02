@@ -159,19 +159,16 @@ function _renderOverviewLiveHero(container, me) {
   const liveKpiSlot = kpiRow(
     kpiCard("Live Cluster", "Loading…", "Nodes · Pods · ExternalSecrets"), kpiCard("Server Headroom", "Loading…", "CPU · RAM · Pod Budget"),
     kpiCard("Datastores & Storage", "Loading…", "PG · Redis · Kafka · Longhorn"), kpiCard("GitOps & Alerts", "Loading…", "Argo CD Fleet · Prometheus"),
-    kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"), kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
-  );
+    kpiCard("Live Compliance", "Loading…", "32 Checks · 9 EU Frameworks"), kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"));
   container.appendChild(cardMb(
     cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", divStyled("display:flex;gap:6px;flex-wrap:wrap;align-items:center",
       btnSm("Incident Triage", openLiveIncidentTriageModal), buildAutoRefreshControl(),
       cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
       cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
       cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
-      cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
-    )),
+      cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"))),
     liveKpiSlot,
-    grid3(_OVERVIEW_LIVE_LAUNCHERS.map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run }, choiceTitle(spanText(c.title), cellPill(c.tag, "ok")), choiceDesc(c.desc)))),
-  ));
+    grid3(_OVERVIEW_LIVE_LAUNCHERS.map((c) => el("button", { class: "launcher-card", type: "button", onclick: c.run }, choiceTitle(spanText(c.title), cellPill(c.tag, "ok")), choiceDesc(c.desc))))));
   _populateOverviewLiveKpis(liveKpiSlot);
 }
 
@@ -315,16 +312,13 @@ function _renderOverviewChecklistAndObs(container) {
     { done: state.resources.some((r) => ["vm", "postgres", "kubernetes", "valkey", "clickhouse"].includes(r.kind)), label: "Provision a VM, Managed PostgreSQL, or Kamaji K8s cluster", action: "Launch Workload", run: () => openCreateView("vm") },
     { done: state.resources.some((r) => ["bucket", "volume"].includes(r.kind)), label: "Attach encrypted Block Storage or S3 Object Bucket", action: "Open S3 Studio", run: () => navigate("storage-drains") },
     { done: Boolean(state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur), label: "Verify fixed EUR quotas, FOCUS 1.0 export & Office-Hours savings", action: "Open FinOps", run: () => navigate("finops") },
-    { done: false, label: "Review live cluster compliance proof (NIS2 / ISO 27001 / DORA)", action: "Open Compliance", run: () => navigate("compliance") },
-  ];
+    { done: false, label: "Review live cluster compliance proof (NIS2 / ISO 27001 / DORA)", action: "Open Compliance", run: () => navigate("compliance") }];
   const [doneCnt, obsSlot] = [steps.filter((s) => s.done).length, divBox()];
   container.appendChild(cardBox(
     cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })),
     meter(doneCnt, steps.length),
     divStyled("display:flex;flex-direction:column;gap:8px;margin-top:12px", steps.map((s) =>
-      toolbarRow("margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)", checkRowBox("", cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)), btnSm(s.action, s.run)),
-    )),
-  ));
+      toolbarRow("margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)", checkRowBox("", cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"), spanText(s.label)), btnSm(s.action, s.run))))));
   container.appendChild(obsSlot);
   apiGet("/observability/cluster").then((obs) => { if (obs && obs.available) _renderOverviewLiveObsCard(obsSlot, obs); }).catch(() => {});
 }
@@ -355,14 +349,11 @@ function _renderOverviewParityHub(container) {
           const s = await apiRequest("POST", "/sync/run", {}); toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok");
           await refreshCoreData(); renderView();
         } catch (e) { toast(String(e.message || e), "err"); }
-      }), btnSm("OpenTofu Provider HCL", _openTofuProviderModal),
-    )),
+      }), btnSm("OpenTofu Provider HCL", _openTofuProviderModal))),
     actionRow("flex-wrap:wrap;gap:8px",
       ..._PARITY_HUB_CREATE_KINDS.map(([label, kind, cls]) => btnSm(label, () => openCreateView(kind), cls)),
       btnSm("S3 & SeaweedFS", () => navigate("storage-drains")), btnSm("CI Runners & Cache", () => { state.devTab = "runners"; navigate("dev-studio"); }),
-      btnSm("AI Playground & RAG", () => navigate("ai-hub")), btnSm("Catalog Packages", () => navigate("apps")), btnSm("Hosts & Multi-Node", () => navigate("hosts")),
-    ),
-  ));
+      btnSm("AI Playground & RAG", () => navigate("ai-hub")), btnSm("Catalog Packages", () => navigate("apps")), btnSm("Hosts & Multi-Node", () => navigate("hosts")))));
 }
 
 function _buildOverviewHeaderActions(liveK8s) {
@@ -428,9 +419,7 @@ function _buildCreateKindAndSizeGrids(card) {
       onclick: () => { state.createKind = item.kind; state.createSize = ""; renderView(); },
     },
       choiceTitle(spanText(loc(item.name)), kindCap(item.kind).available ? cellPill(item.icon) : cellPill("operator missing", "warn")),
-      choiceDesc(loc(item.desc)),
-    ),
-  )));
+      choiceDesc(loc(item.desc))))));
   if (!kindCap(state.createKind).available) {
     card.appendChild(el("div", {
       class: "callout warn", style: "margin-bottom:12px",
@@ -462,8 +451,7 @@ function _buildCreateVmControls(row2) {
   row2.appendChild(formField("Verified OS Image", imgSel)); row2.appendChild(formField("Attach to Private VPC", vpcSel)); row2.appendChild(formField("Authorized SSH Key (ssh_pwauth: false)", sshSel));
   const extra = divStyled("margin-bottom:12px",
     divStyled("display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px", checkRow(sevSnpCb, "Enable AMD SEV-SNP Confidential VM hardware memory encryption"), btnSm("CDI Golden Image Manifests", _openCdiGoldenImageManifestsModal)),
-    formField("Optional cloud-init snippet", cloudInitIn),
-  );
+    formField("Optional cloud-init snippet", cloudInitIn));
   const buildSpec = () => {
     const s = {};
     if (imgSel.value) s.image = imgSel.value; if (vpcSel.value) s.networkId = vpcSel.value;
@@ -553,10 +541,7 @@ async function _submitCreateResourceForm(nameIn, regSel, tagsIn, buildSpec, errS
   try {
     const created = await apiRequest("POST", `${scopeBase()}/resources`, payload, { "Idempotency-Key": `console-${state.createKind}-${name}-${Date.now()}` });
     toast(`Created ${created.resource.name} (${created.resource.actual_state})`, "ok");
-    state.createOpen = false;
-    await refreshCoreData();
-    renderView();
-    openResourceDrawer(created.resource, "overview");
+    state.createOpen = false; await refreshCoreData(); renderView(); openResourceDrawer(created.resource, "overview");
   } catch (err) { errSlot.appendChild(renderActionableError(err, payload)); }
 }
 
@@ -980,13 +965,11 @@ async function renderHosts(container) {
       apiGetOr("/hosts", { items: [] }), apiGetLive("/v1/live/cluster/summary", { nodes: [] }),
       apiGetLive("/v1/live/capacity"), apiGetLive("/v1/live/telemetry/posture"),
       apiGetLive("/v1/live/governance", { summary: {}, priorityClasses: [], podDisruptionBudgets: [], limitRanges: [], storageClasses: [] }),
-      apiGetLive("/v1/live/host/storage", { summary: {}, filesystems: [], nvmeDrives: [], thermals: {} }),
-    ]);
+      apiGetLive("/v1/live/host/storage", { summary: {}, filesystems: [], nvmeDrives: [], thermals: {} })]);
     slot.textContent = ""; _renderLiveNodesCard(slot, liveSum, liveCap, livePost);
     slot.appendChild(cardMb(cardHeader("Multi-Node Production Cutover & Operator Substrate Kits", null, cellPill("Declarative · Idempotent · Flannel-Safe")), buildTable(["Kit", "Enables", "Command"], [
       [cellStrong("IaaS Operator Substrate"), "CNPG, COSI, KubeVirt, CDI, MetalLB, ClickHouse, Kamaji, CAPI, Kueue", btnSm("Copy --status", () => copyText("bash scripts/reconcile-iaas-substrate.sh --status", "Substrate status CLI"))],
-      [cellStrong("Multi-Node SDN / Storage / MicroVM"), "Kube-OVN VPC (17/17 kinds), LINSTOR/DRBD, Kata microVM, MetalLB Dual-Stack, HA CNPG", btnSm("Copy --dry-run", () => copyText("bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha", "Multi-node cutover CLI"))],
-    ])));
+      [cellStrong("Multi-Node SDN / Storage / MicroVM"), "Kube-OVN VPC (17/17 kinds), LINSTOR/DRBD, Kata microVM, MetalLB Dual-Stack, HA CNPG", btnSm("Copy --dry-run", () => copyText("bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha", "Multi-node cutover CLI"))]])));
     _renderClusterGovernanceCard(slot, liveGov); _renderHostHardwareCard(slot, liveStor);
     slot.appendChild(_buildEnrolledHostsCard(data.items || []));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
@@ -1020,8 +1003,7 @@ function _collectRateCardChanges(card, priceInputs, meterInputs, currencyIn) {
     if (val === null && m.overridden) metering[m.key] = null;
     else if (val !== null && Math.abs(val - m.value) > 1e-9) metering[m.key] = val;
   });
-  if (prices.length) body.prices = prices;
-  if (Object.keys(metering).length) body.metering = metering;
+  if (prices.length) body.prices = prices; if (Object.keys(metering).length) body.metering = metering;
   const cur = currencyIn.value.trim().toUpperCase();
   return (cur && cur !== card.currency && (body.currency = cur), body);
 }
@@ -1050,8 +1032,7 @@ function _renderRateCardSizesPanel(card, canEdit, priceInputs, updateStatus) {
     const rows = card.sizes.filter((s) => !q || `${s.category} ${s.name} ${RATE_CARD_CATEGORY_LABELS[s.category] || ""}`.toLowerCase().includes(q));
     tableSlot.appendChild(buildTable(["Service", "Size", "Catalogue price", "Your price / month", "Status"], rows.map((s) => [
       RATE_CARD_CATEGORY_LABELS[s.category] || s.category, cellMono(s.name), cellMono(s.catalogueMonthlyEur.toFixed(2)),
-      priceInputs.get(`${s.category}/${s.name}`), cellPill(s.overridden ? "custom" : "catalogue", s.overridden ? "warn" : "muted"),
-    ])));
+      priceInputs.get(`${s.category}/${s.name}`), cellPill(s.overridden ? "custom" : "catalogue", s.overridden ? "warn" : "muted")])));
   };
   card.sizes.forEach((s) => {
     const key = `${s.category}/${s.name}`;
@@ -1270,8 +1251,7 @@ async function _openRightsizingYamlPatchesModal() {
   let cachedY = "";
   openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
     btnSm("Copy All YAML", () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); }, "btn btn-sm btn-primary"),
-    btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }), btn(t("close"), closeModal),
-  ]);
+    btnSm("Download .yaml", () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); }), btn(t("close"), closeModal)]);
   try {
     const pr = await apiGet("/v1/live/finops/rightsizing/patches");
     const ps = pr.summary || {}; cachedY = (pr.patches || []).map((p) => p.yaml).join("\n\n");
@@ -1279,8 +1259,7 @@ async function _openRightsizingYamlPatchesModal() {
     holder.appendChild(kpiRow(
       kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
       kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
-      kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
-    ));
+      kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved")));
     holder.appendChild(codeBox(cachedY || "# All containers are already right-sized!", "max-height:52vh;overflow:auto;font-size:11.5px"));
   } catch (e) { holder.textContent = ""; holder.appendChild(callout(e.message || "Failed to generate patches", "err")); }
 }
@@ -1511,11 +1490,9 @@ async function renderFinops(container) {
         downloadFile(`${state.org}-${state.project}-focus-1.0.csv`, f.csv || "", "text/csv");
         toast(`Exported ${(f.records || []).length} FOCUS 1.0 metering records`, "ok");
       } catch (e) { toast(e.message, "err"); }
-    }),
-  ]));
+    })]));
   container.appendChild(filterPills("margin-bottom:14px", _FINOPS_TAB_DEFS.map(([id, lbl]) =>
-    filterPill(lbl, state.finopsTab === id, () => { state.finopsTab = id; renderView(); }),
-  )));
+    filterPill(lbl, state.finopsTab === id, () => { state.finopsTab = id; renderView(); }))));
   const tabHandlers = {
     "live-metering": _renderFinopsLiveMetering, rightsizing: _renderFinopsRightsizing,
     quote: _renderFinopsBillQuote, "rate-card": renderRateCard, "office-hours": _renderFinopsOfficeHours,

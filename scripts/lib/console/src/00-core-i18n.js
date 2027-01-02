@@ -456,9 +456,8 @@ function _buildSortableHeaderCell(h, idx, sortCol, sortDir, onSort) {
 }
 
 function buildTable(headers, rows, { onRowClick } = {}) {
-  const wrap = el("div", { class: "table-wrap" });
+  const [wrap, rawRows] = [el("div", { class: "table-wrap" }), rows.slice()];
   let [sortCol, sortDir] = [-1, 1];
-  const rawRows = rows.slice();
   const onSort = (idx) => {
     if (sortCol === idx) sortDir = -sortDir;
     else { sortCol = idx; sortDir = 1; }
@@ -471,8 +470,7 @@ function buildTable(headers, rows, { onRowClick } = {}) {
     const thead = el("thead", null, el("tr", null, headers.map((h, idx) => _buildSortableHeaderCell(h, idx, sortCol, sortDir, onSort))));
     wrap.appendChild(el("table", null, thead, el("tbody", null, ordered.map((r) => _buildTableRow(r, onRowClick)))));
   };
-  renderInner();
-  return wrap;
+  renderInner(); return wrap;
 }
 
 function downloadBlob(filename, content, mime) {

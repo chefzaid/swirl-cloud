@@ -71,8 +71,7 @@ function _bmOpenBurnInModal(srv, onDone) {
   const body = divBox(
     cardSub("Verify NVMe SMART health, wear, ECC RAM, /dev/kvm, and NTP before uncordon & auto-enrollment into /v1/hosts."),
     formField("Paste SSH Probe JSON (Optional)", jsonIn), formField("NVMe SMART Self-Test", smartSel),
-    formField("NVMe Wear % (< 80%)", wearIn), formField("ECC Uncorrected Errors", eccIn), formField("Hardware Virtualization", kvmSel),
-  );
+    formField("NVMe Wear % (< 80%)", wearIn), formField("ECC Uncorrected Errors", eccIn), formField("Hardware Virtualization", kvmSel));
   openModal(`Hardware Burn-In Gate — ${srv.hostname}`, body, [
     btnSm("Copy SSH Burn-In Probe", () => _bmCopyBurnInProbe(srv)),
     btn("Run Burn-In Gate", async () => {
@@ -81,8 +80,7 @@ function _bmOpenBurnInModal(srv, onDone) {
         const res = await apiRequest("POST", `/baremetal/servers/${encodeURIComponent(srv.id)}/burn-in`, { auto_enroll: true, metrics });
         closeModal(); toast(res.burnIn.passed ? `${srv.hostname} passed burn-in & enrolled!` : `${srv.hostname} quarantined — RMA ticket ready`, res.burnIn.passed ? "ok" : "err"); onDone();
       } catch (e) { toast(String(e.message || e), "err"); }
-    }, "btn btn-primary"),
-  ]);
+    }, "btn btn-primary")]);
 }
 
 function _bmOpenPowerModal(srv, onDone) {
@@ -163,8 +161,7 @@ function _bmOpenProvisionModal(offering, provMeta, onDone) {
     try {
       const res = await apiRequest("POST", "/baremetal/servers", _bmProvisionPayload(offering, f, dryRun));
       if (dryRun) {
-        f.previewBox.textContent = "";
-        f.previewBox.appendChild(el("pre", { class: "code-box", text: `Dry-Run OK · Projected ${res.spendGuardrail.projectedMonthlySpendEur}/${res.spendGuardrail.budgetEur} EUR/mo\n${res.bootstrap.enrollCommand}` }));
+        f.previewBox.textContent = ""; f.previewBox.appendChild(el("pre", { class: "code-box", text: `Dry-Run OK · Projected ${res.spendGuardrail.projectedMonthlySpendEur}/${res.spendGuardrail.budgetEur} EUR/mo\n${res.bootstrap.enrollCommand}` }));
         toast("Dry-run cost & bootstrap check passed", "ok");
       } else { closeModal(); toast(`Provisioned ${res.server.hostname} on ${offering.provider}/${f.dcSel.value}`, "ok"); onDone(); }
     } catch (e) { toast(String(e.message || e), "err"); }
@@ -247,8 +244,7 @@ function _bmOpenAuctionWatchlistsModal() {
       nameIn.value = ""; toast("Saved bare-metal deal watchlist", "ok"); load(false);
     } catch (e) { toast(String(e.message || e), "err"); }
   };
-  openModal("EU Bare-Metal & Hetzner Auction Watchlists", divBox(_bmRow([nameIn, capIn, coresIn, ramIn, dcIn, btnSm("+ Save Rule", addRule, "btn btn-sm btn-primary")]), outSlot), [btnSm("Scan Live Hetzner Auction", () => load(true))]);
-  load(false);
+  openModal("EU Bare-Metal & Hetzner Auction Watchlists", divBox(_bmRow([nameIn, capIn, coresIn, ramIn, dcIn, btnSm("+ Save Rule", addRule, "btn btn-sm btn-primary")]), outSlot), [btnSm("Scan Live Hetzner Auction", () => load(true))]); load(false);
 }
 
 function _bmBuildRadarRows(items, provMap, refreshAll) {
@@ -283,20 +279,14 @@ function _bmRenderFleetTab(slot, servers, refreshAll) {
   const rows = (servers || []).map((s) => [
     divBox(cellStrong(s.hostname), cardSub(`${s.provider} · ${s.sku} · ${s.datacenter} (${s.country})`)),
     divBox(cellPill(s.status), cardSub(`Role: ${s.k3s_role} · ${s.disk_layout}`)),
-    `${s.cores}C / ${s.ram_gib} GiB / ${s.usable_storage_gib} GiB`,
-    `${s.monthly_eur} €/mo`,
+    `${s.cores}C / ${s.ram_gib} GiB / ${s.usable_storage_gib} GiB`, `${s.monthly_eur} €/mo`,
     _bmRow([
-      btnSm("Bootstrap", () => _bmOpenBootstrapModal(s.id, s.hostname)),
-      btnSm("Burn-In", () => _bmOpenBurnInModal(s, refreshAll)),
-      btnSm("Power", () => _bmOpenPowerModal(s, refreshAll)),
-      btnSm("BMC", () => _bmOpenBmcSession(s)),
-      btnSm("Wipe", () => _bmOpenDecommissionModal(s, refreshAll)),
-    ]),
-  ]);
+      btnSm("Bootstrap", () => _bmOpenBootstrapModal(s.id, s.hostname)), btnSm("Burn-In", () => _bmOpenBurnInModal(s, refreshAll)),
+      btnSm("Power", () => _bmOpenPowerModal(s, refreshAll)), btnSm("BMC", () => _bmOpenBmcSession(s)),
+      btnSm("Wipe", () => _bmOpenDecommissionModal(s, refreshAll))])]);
   slot.appendChild(cardMb(
     cardHeader("Provisioned & Adopted Dedicated Servers", "Zero-touch OS/LUKS bootstrap, SMART/ECC burn-in gate, out-of-band power/BMC & cryptographic decommission.", cellPill(`${servers.length} active`)),
-    rows.length ? buildTable(["Server", "Pipeline & Role", "Specs", "Cost", "Day-2 Controls"], rows) : cardSub("No dedicated servers provisioned yet — pick a SKU in Metal Radar or adopt an existing server."),
-  ));
+    rows.length ? buildTable(["Server", "Pipeline & Role", "Specs", "Cost", "Day-2 Controls"], rows) : cardSub("No dedicated servers provisioned yet — pick a SKU in Metal Radar or adopt an existing server.")));
 }
 
 function _bmRenderMatcherTab(slot, provList, refreshAll) {
