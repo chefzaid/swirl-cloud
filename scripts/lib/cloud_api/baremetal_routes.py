@@ -273,6 +273,12 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
             horizon_years=_qs_int(qs, "horizon_years") or 4,
             pue_override=_qs_opt_float(qs, "pue_override"),
         ),
+        "ipxe-profile": lambda: eu_baremetal.render_ipxe_netboot_profile(
+            ctx.plane,
+            os_profile=(qs.get("os_profile", ["ubuntu-24.04-lts"])[0] or "ubuntu-24.04-lts").strip(),
+            kernel_mirror=(qs.get("kernel_mirror", ["https://boot.example.eu/ipxe"])[0] or "https://boot.example.eu/ipxe").strip(),
+            seed_base_url=(qs.get("seed_base_url", ["https://cloud.example.eu/v1/baremetal/seed"])[0] or "https://cloud.example.eu/v1/baremetal/seed").strip(),
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False
