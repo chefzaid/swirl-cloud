@@ -155,15 +155,7 @@ class ResourcesMixin:
              json.dumps(conditions), json.dumps(tags, sort_keys=True),
              idempotency_key, ts, ts),
         )
-        job_id = new_id("job")
-        self.conn.execute(
-            """INSERT INTO durable_jobs
-               (id, resource_id, operation, step_index, steps_json, status,
-                lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                last_error, created_at, updated_at)
-               VALUES (?, ?, 'provision', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-            (job_id, res_id, json.dumps(PROVISION_STEPS[kind]), ts, ts, ts),
-        )
+        job_id = self._enqueue_durable_job(res_id, "provision", PROVISION_STEPS[kind], ts)
         self.conn.execute(
             """INSERT INTO metering_intervals
                (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at)
@@ -176,6 +168,18 @@ class ResourcesMixin:
         self._record_audit(actor, role, "resource.create", org_id, project_id, res_id,
                            None, created, "allowed", "resource queued", now)
         return created, {"id": job_id, "status": "queued"}
+
+    def _enqueue_durable_job(self, resource_id, operation, steps, ts):
+        job_id = new_id("job")
+        self.conn.execute(
+            """INSERT INTO durable_jobs
+               (id, resource_id, operation, step_index, steps_json, status,
+                lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                last_error, created_at, updated_at)
+               VALUES (?, ?, ?, 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+            (job_id, resource_id, operation, json.dumps(steps), ts, ts, ts),
+        )
+        return job_id
 
     def _find_idempotent_resource(self, org_id, project_id, idempotency_key):
         existing = self.conn.execute(
@@ -254,15 +258,7 @@ class ResourcesMixin:
             )
             if cur.rowcount != 1:
                 raise NotFoundError(f"Resource {resource_id!r} not found")
-            job_id = new_id("job")
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, ?, 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-                (job_id, resource_id, op, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, op, ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
             self._record_audit(actor, role, "resource.update", before["org_id"], before["project_id"],
                                resource_id, before, after, "allowed", f"state -> {desired_state}", now)
@@ -334,12 +330,7 @@ class ResourcesMixin:
                 "INSERT INTO metering_intervals (id, resource_id, org_id, project_id, kind, size, monthly_eur, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
                 (new_id("mtr"), resource_id, before["org_id"], before["project_id"], before["kind"], new_entry["name"], new_price, ts),
             )
-            job_id = new_id("job")
-            self.conn.execute(
-                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
-                "VALUES (?, ?, 'resize', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
-                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, "resize", ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
             self._record_audit(actor, role, "resource.update", before["org_id"], before["project_id"],
                                resource_id, before, after, "allowed", f"resize {before['size']} -> {new_entry['name']}", now)
@@ -369,18 +360,14 @@ class ResourcesMixin:
         new_spec = {**before["spec"], "image": resolved["id"], "imageSha256": resolved["sha256"], "rebuildCount": int(before["spec"].get("rebuildCount") or 0) + 1}
         if ssh_public_key:
             new_spec["sshPublicKey"] = ssh_public_key
-        ts, job_id = iso(now), new_id("job")
+        ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(
                 "UPDATE resources SET spec_json=?, desired_state='running', actual_state='rebuilding', updated_at=? WHERE id=?",
                 (json.dumps(new_spec, sort_keys=True), ts, resource_id),
             )
-            self.conn.execute(
-                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
-                "VALUES (?, ?, 'rebuild', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
-                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, "rebuild", ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
             self._record_audit(actor, role, "resource.update", before["org_id"], before["project_id"], resource_id, before, after, "allowed", f"rebuild image {previous_image!r} -> {resolved['id']!r}", now)
             self.conn.execute("COMMIT")
@@ -404,21 +391,13 @@ class ResourcesMixin:
         new_spec = dict(before["spec"])
         new_spec["rebootCount"] = int(new_spec.get("rebootCount") or 0) + 1
         new_spec["lastRebootAt"] = ts
-        job_id = new_id("job")
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(
                 "UPDATE resources SET spec_json=?, desired_state='running', updated_at=? WHERE id=?",
                 (json.dumps(new_spec, sort_keys=True), ts, resource_id),
             )
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'reboot', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, "reboot", ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
             self._record_audit(
                 actor, role, "resource.update", before["org_id"], before["project_id"],
@@ -455,21 +434,13 @@ class ResourcesMixin:
         vols.append(volume_id)
         new_spec["volumeIds"] = vols
         ts = iso(now)
-        job_id = new_id("job")
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(
                 "UPDATE resources SET spec_json=?, updated_at=? WHERE id=?",
                 (json.dumps(new_spec, sort_keys=True), ts, resource_id),
             )
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'attach_volume', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, "attach_volume", ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
             self._record_audit(
                 actor, role, "resource.update", before["org_id"], before["project_id"],
@@ -499,21 +470,13 @@ class ResourcesMixin:
         vols.remove(volume_id)
         new_spec["volumeIds"] = vols
         ts = iso(now)
-        job_id = new_id("job")
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(
                 "UPDATE resources SET spec_json=?, updated_at=? WHERE id=?",
                 (json.dumps(new_spec, sort_keys=True), ts, resource_id),
             )
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'detach_volume', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, "detach_volume", ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
             self._record_audit(
                 actor, role, "resource.update", before["org_id"], before["project_id"],
@@ -596,7 +559,7 @@ class ResourcesMixin:
         self._enforce(actor, role, "resource.update", src["org_id"], src["project_id"],
                       resource_id=source_pg_id, tags=src["tags"], tag_scope=tag_scope,
                       allowed_actions=allowed_actions, now=now)
-        ts, job_id = iso(now), new_id("job")
+        ts = iso(now)
         new_spec = {**src["spec"], "readReplicas": count}
         self.conn.execute("BEGIN IMMEDIATE")
         try:
@@ -604,11 +567,7 @@ class ResourcesMixin:
                 "UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
                 (json.dumps(new_spec, sort_keys=True), ts, source_pg_id),
             )
-            self.conn.execute(
-                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
-                "VALUES (?, ?, 'scale_replicas', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
-                (job_id, source_pg_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(source_pg_id, "scale_replicas", ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (source_pg_id,)).fetchone())
             self._record_audit(actor, role, "resource.update", src["org_id"], src["project_id"], source_pg_id, src, after, "allowed", f"scaled postgres readReplicas -> {count}", now)
             self.conn.execute("COMMIT")
@@ -658,18 +617,13 @@ class ResourcesMixin:
         }
         if dry_run:
             return src, {"status": "preflight", "preflight": preflight}
-        ts, job_id = iso(now), new_id("job")
+        ts = iso(now)
         new_spec = {**src["spec"], "pgVersion": target, "imageName": resolved_image}
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute("UPDATE resources SET spec_json=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
                               (json.dumps(new_spec, sort_keys=True), ts, source_pg_id))
-            self.conn.execute(
-                "INSERT INTO durable_jobs (id, resource_id, operation, step_index, steps_json, status, "
-                "lease_owner, lease_expires_at, attempts, max_attempts, next_run_at, last_error, created_at, updated_at) "
-                "VALUES (?, ?, 'upgrade', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)",
-                (job_id, source_pg_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(source_pg_id, "upgrade", ["apply_driver", "verify_driver"], ts)
             after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (source_pg_id,)).fetchone())
             self._record_audit(actor, role, "resource.update", src["org_id"], src["project_id"],
                                source_pg_id, src, after, "allowed", f"major upgrade postgres {current} -> {target}", now)
@@ -896,15 +850,7 @@ class ResourcesMixin:
                 "UPDATE metering_intervals SET ended_at=? WHERE resource_id=? AND ended_at IS NULL",
                 (ts, resource_id),
             )
-            job_id = new_id("job")
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'delete', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-                (job_id, resource_id, json.dumps(["delete_driver", "finalize_delete"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, "delete", ["delete_driver", "finalize_delete"], ts)
             after = self._row_to_resource(
                 self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
             )
@@ -1058,15 +1004,7 @@ class ResourcesMixin:
                 (new_id("mtr"), resource_id, before["org_id"], before["project_id"],
                  before["kind"], before["size"], before["monthly_eur"], ts),
             )
-            job_id = new_id("job")
-            self.conn.execute(
-                """INSERT INTO durable_jobs
-                   (id, resource_id, operation, step_index, steps_json, status,
-                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
-                    last_error, created_at, updated_at)
-                   VALUES (?, ?, 'create', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
-                (job_id, resource_id, json.dumps(["validate", "apply_driver", "mark_running"]), ts, ts, ts),
-            )
+            job_id = self._enqueue_durable_job(resource_id, "create", ["validate", "apply_driver", "mark_running"], ts)
             after = self._row_to_resource(
                 self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
             )
