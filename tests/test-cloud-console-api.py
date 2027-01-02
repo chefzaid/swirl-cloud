@@ -1599,6 +1599,7 @@ vm.runInContext(`(async () => {
 
         branch_nodes = (_ast.If, _ast.For, _ast.AsyncFor, _ast.While, _ast.ExceptHandler, _ast.With, _ast.AsyncWith, _ast.IfExp)
         complex_py = []
+        long_py = []
         all_py_paths = sorted((ROOT / "scripts").glob("*.py")) + sorted((ROOT / "scripts/lib").rglob("*.py"))
         for py_path in all_py_paths:
             tree = _ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
@@ -1607,7 +1608,11 @@ vm.runInContext(`(async () => {
                     br = sum(1 for n in _ast.walk(node) if isinstance(n, branch_nodes))
                     if br >= 7:
                         complex_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} (br={br} >= 7)")
+                    fn_len = node.end_lineno - node.lineno + 1
+                    if fn_len >= 80:
+                        long_py.append(f"{py_path.relative_to(ROOT)}:{node.lineno} {node.name} ({fn_len}L >= 80L)")
         self.assertEqual([], complex_py, f"Python functions with br >= 7: {complex_py}")
+        self.assertEqual([], long_py, f"Python functions with length >= 80L: {long_py}")
 
     def test_no_undefined_python_names_in_scripts(self):
         import ast as _ast
