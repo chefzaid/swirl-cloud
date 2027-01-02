@@ -994,6 +994,7 @@ _MULTI_PATHS: dict[str, dict] = {
     "/v1/baremetal/auction/watchlists": {"get": {"summary": "List saved EU bare-metal & Hetzner Server Auction deal watchlists"}, "post": {"summary": "Create or update a persistent EU bare-metal bargain-hunter watchlist rule"}},
     "/v1/baremetal/auction/watchlists/{id}": {"delete": {"summary": "Delete a saved EU bare-metal auction watchlist rule"}},
     "/v1/baremetal/auction/matches": {"get": {"summary": "Evaluate saved watchlists against EU offerings & optional live Hetzner Server Auction deals"}},
+    "/v1/baremetal/maintenance-plan": {"get": {"summary": "Build quorum-safe rolling OS, kernel & firmware maintenance waves across active EU dedicated servers"}},
     "/v1/projects/{org}/{project}/keys": {"get": {"summary": "List project API key metadata (never hashes or secrets)"}, "post": {"summary": "Create a hashed project API key (token returned once)"}},
     "/v1/projects/{org}/{project}/keys/{id}": {"delete": {"summary": "Revoke a project API key"}},
     "/v1/projects/{org}/{project}/quotas": {"get": {"summary": "Read project quotas and current usage"}, "put": {"summary": "Update project quotas and monthly EUR ceiling"}},

@@ -1608,3 +1608,71 @@ def evaluate_auction_watchlists(
     if live_err:
         out["liveAuctionWarning"] = live_err
     return out
+
+
+def _maintenance_server_step(srv: dict[str, Any], target_os: str, wave_num: int) -> dict[str, Any]:
+    host = srv["hostname"]
+    os_drift = bool(target_os and srv["os_template"] != target_os)
+    action = "os-reinstall" if os_drift else "kernel-firmware-patch"
+    commands = [
+        f"kubectl cordon {host}",
+        f"kubectl drain {host} --ignore-daemonsets --delete-emptydir-data --timeout=300s",
+        f"python3 scripts/swirl-cli.py baremetal power {srv['id']} --power-action {'os-reinstall' if os_drift else 'soft-reboot'} --reason 'wave-{wave_num}-maintenance'",
+        f"kubectl uncordon {host}",
+        "python3 scripts/verify-live-console.py",
+    ]
+    return {
+        "serverId": srv["id"], "hostname": host, "provider": srv["provider"],
+        "datacenter": srv["datacenter"], "k3sRole": srv["k3s_role"],
+        "currentOs": srv["os_template"], "targetOs": target_os,
+        "osDrift": os_drift, "recommendedAction": action,
+        "estimatedMinutes": 25 if os_drift else 10, "commands": commands,
+    }
+
+
+def _pack_maintenance_waves(servers: list[dict[str, Any]], target_os: str, max_worker_conc: int) -> list[dict[str, Any]]:
+    waves: list[dict[str, Any]] = []
+    role_order = ("dr-standby", "worker", "tenant", "gpu", "hypervisor", "storage", "control-plane")
+    serial_roles = frozenset({"control-plane", "storage", "hypervisor"})
+    for role in role_order:
+        group = sorted((s for s in servers if s["k3s_role"] == role), key=lambda s: (s["provider"], s["hostname"]))
+        step_size = 1 if role in serial_roles else max(1, min(4, int(max_worker_conc)))
+        for idx in range(0, len(group), step_size):
+            batch = group[idx:idx + step_size]
+            wno = len(waves) + 1
+            steps = [_maintenance_server_step(s, target_os, wno) for s in batch]
+            waves.append({
+                "wave": wno, "role": role, "serialQuorumGuard": role in serial_roles,
+                "serverCount": len(steps), "estimatedMinutes": max(st["estimatedMinutes"] for st in steps),
+                "servers": steps,
+            })
+    return waves
+
+
+def build_maintenance_plan(
+    plane: cp.CloudControlPlane,
+    *,
+    target_os: str = "ubuntu-24.04-lts",
+    max_concurrent_workers: int = 1,
+) -> dict[str, Any]:
+    """Build a quorum-safe rolling OS, kernel & firmware maintenance plan for active EU dedicated servers."""
+    ensure_baremetal_schema(plane)
+    clean_os = str(target_os or "ubuntu-24.04-lts").strip()
+    active = [s for s in list_servers(plane, include_decommissioned=False) if s["status"] != "quarantined"]
+    cp_nodes = [s for s in active if s["k3s_role"] == "control-plane"]
+    st_nodes = [s for s in active if s["k3s_role"] == "storage"]
+    warnings: list[str] = []
+    if 0 < len(cp_nodes) < 3:
+        warnings.append(f"Only {len(cp_nodes)} control-plane node(s): draining causes control-plane API downtime; add nodes for 3-node etcd HA.")
+    if len(st_nodes) == 1:
+        warnings.append("Single storage node: verify Longhorn off-site backups before draining.")
+    waves = _pack_maintenance_waves(active, clean_os, max_concurrent_workers)
+    drift_cnt = sum(1 for s in active if s["os_template"] != clean_os)
+    est_min = sum(w["estimatedMinutes"] for w in waves)
+    return {
+        "targetOs": clean_os, "activeServers": len(active),
+        "controlPlaneCount": len(cp_nodes), "etcdQuorumSafe": len(cp_nodes) == 0 or len(cp_nodes) >= 3,
+        "osDriftCount": drift_cnt, "waveCount": len(waves), "estimatedTotalMinutes": est_min,
+        "warnings": warnings, "waves": waves,
+        "planSha256": sha256_canonical_json({"targetOs": clean_os, "waves": len(waves), "servers": [s["hostname"] for s in active]}),
+    }

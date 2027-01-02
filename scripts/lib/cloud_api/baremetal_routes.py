@@ -249,6 +249,11 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
         "ansible-inventory": lambda: eu_baremetal.render_ansible_inventory(ctx.plane, include_quarantined=_qs_bool(qs, "include_quarantined"), ansible_user=(qs.get("ansible_user", ["swirl"])[0] or "swirl").strip()),
         "tco": lambda: eu_baremetal.compute_fleet_tco(ctx.plane, months=_qs_int(qs, "months") or 12),
         "compliance-report": lambda: eu_baremetal.build_baremetal_compliance_report(ctx.plane),
+        "maintenance-plan": lambda: eu_baremetal.build_maintenance_plan(
+            ctx.plane,
+            target_os=(qs.get("target_os", ["ubuntu-24.04-lts"])[0] or "ubuntu-24.04-lts").strip(),
+            max_concurrent_workers=_qs_int(qs, "max_concurrent") or 1,
+        ),
     }
     fn = dispatch.get(sub)
     return bool(handler._send(200, fn())) if fn is not None else False
