@@ -121,12 +121,20 @@ def _handle_providers_route(ctx: RouteContext, handler, method: str, parts: list
     return False
 
 
-def _handle_server_item_route(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
-    server_id, action = parts[3], parts[4]
-    if action == "bootstrap" and method == "GET":
-        srv = eu_baremetal.get_server(ctx.plane, server_id)
+def _handle_server_item_get(ctx: RouteContext, handler, server_id: str, action: str) -> bool:
+    srv = eu_baremetal.get_server(ctx.plane, server_id)
+    if action == "bootstrap":
         _, meta = eu_baremetal._lookup_provider(srv["provider"])
         return bool(handler._send(200, eu_baremetal.render_bootstrap_kit(srv, meta)))
+    if action == "burn-in-script":
+        return bool(handler._send(200, eu_baremetal.render_burn_in_collector_script(srv)))
+    return False
+
+
+def _handle_server_item_route(ctx: RouteContext, handler, method: str, parts: list[str], principal: dict) -> bool:
+    server_id, action = parts[3], parts[4]
+    if method == "GET":
+        return _handle_server_item_get(ctx, handler, server_id, action)
     if method != "POST":
         return False
     actor, role = _require_bm_admin(principal, allow_operator=True)
@@ -225,6 +233,8 @@ def _handle_fleet_read_routes(ctx: RouteContext, handler, method: str, parsed, p
     if sub == "wipe-certificates" and len(parts) == 3:
         certs = eu_baremetal.list_wipe_certificates(ctx.plane)
         return bool(handler._send(200, {"count": len(certs), "items": certs}))
+    if sub == "summary" and len(parts) == 3:
+        return bool(handler._send(200, eu_baremetal.summarize_fleet_finops(ctx.plane)))
     if sub == "network" and len(parts) == 4 and parts[3] == "plan":
         prov = (parse_qs(parsed.query).get("provider", [""])[0] or "").strip() or None
         return bool(handler._send(200, eu_baremetal.render_private_network_plan(ctx.plane, provider=prov)))

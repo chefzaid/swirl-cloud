@@ -858,6 +858,73 @@ def bind_provider_credentials(
     }
 
 
+def render_burn_in_collector_script(server: dict[str, Any]) -> dict[str, Any]:
+    """Generate a self-contained read-only SSH probe that emits burn-in JSON for a physical server."""
+    hostname = server["hostname"]
+    script = "\n".join([
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        f"# Swirl Cloud Hardware Burn-In Probe for {hostname} ({server['provider']} / {server['datacenter']})",
+        "SMART_OK=true; WEAR=0; MEDIA_ERR=0; ECC_ERR=0; KVM_OK=false; NTP_OK=false",
+        "if command -v nvme >/dev/null 2>&1; then",
+        "  for dev in /dev/nvme[0-9]n1; do",
+        "    [ -b \"$dev\" ] || continue",
+        "    out=$(sudo nvme smart-log \"$dev\" 2>/dev/null || true)",
+        "    cw=$(printf '%s\\n' \"$out\" | awk '/critical_warning/ {print $NF; exit}')",
+        "    pu=$(printf '%s\\n' \"$out\" | awk '/percentage_used/ {gsub(/%/,\"\",$NF); print $NF; exit}')",
+        "    me=$(printf '%s\\n' \"$out\" | awk '/media_errors/ {print $NF; exit}')",
+        "    [ \"${cw:-0}\" = \"0\" ] || SMART_OK=false",
+        "    [ \"${pu:-0}\" -gt \"$WEAR\" ] 2>/dev/null && WEAR=\"$pu\"",
+        "    MEDIA_ERR=$((MEDIA_ERR + ${me:-0}))",
+        "  done",
+        "fi",
+        "for f in /sys/devices/system/edac/mc/mc*/ue_count; do",
+        "  [ -r \"$f\" ] && ECC_ERR=$((ECC_ERR + $(cat \"$f\" 2>/dev/null || echo 0)))",
+        "done",
+        "[ -c /dev/kvm ] && KVM_OK=true",
+        "(timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx yes) && NTP_OK=true || true",
+        "printf '{\"smart_passed\":%s,\"nvme_wear_pct\":%d,\"media_errors\":%d,\"ecc_uncorrected_errors\":%d,\"kvm_available\":%s,\"ntp_synced\":%s}\\n' \\",
+        "  \"$SMART_OK\" \"$WEAR\" \"$MEDIA_ERR\" \"$ECC_ERR\" \"$KVM_OK\" \"$NTP_OK\"",
+    ]) + "\n"
+    return {
+        "serverId": server["id"],
+        "hostname": hostname,
+        "provider": server["provider"],
+        "script": script,
+        "scriptSha256": sha256_canonical_json({"script": script}),
+        "postEndpoint": f"/v1/baremetal/servers/{server['id']}/burn-in",
+    }
+
+
+def summarize_fleet_finops(plane: cp.CloudControlPlane, *, catalog_path=None) -> dict[str, Any]:
+    """Summarize physical EU bare-metal fleet capacity, spend guardrails & sovereignty status."""
+    ensure_baremetal_schema(plane)
+    provs = list_provider_accounts(plane, catalog_path=catalog_path)
+    servers = list_servers(plane, include_decommissioned=False)
+    certs = list_wipe_certificates(plane)
+    by_status: dict[str, int] = {}
+    for s in servers:
+        by_status[s["status"]] = by_status.get(s["status"], 0) + 1
+    total_budget = round(sum(float(p["monthlyBudgetEur"]) for p in provs["items"]), 2)
+    active_spend = float(provs["totalActiveMonthlySpendEur"])
+    return {
+        "activeServers": len(servers),
+        "enrolledServers": by_status.get("enrolled", 0),
+        "quarantinedServers": by_status.get("quarantined", 0),
+        "byStatus": by_status,
+        "totalPhysicalCores": sum(int(s["cores"]) for s in servers),
+        "totalRamGib": sum(int(s["ram_gib"]) for s in servers),
+        "totalUsableStorageGib": sum(int(s["usable_storage_gib"]) for s in servers),
+        "totalGpus": sum(int(s["gpu_count"]) for s in servers),
+        "activeMonthlySpendEur": active_spend,
+        "totalMonthlyBudgetEur": total_budget,
+        "vaultBoundProviders": sum(1 for p in provs["items"] if p["vaultBound"]),
+        "totalProviders": provs["count"],
+        "wipeCertificatesCount": len(certs),
+        "sovereignty": "100% EU/EEA Dedicated (CLOUD-Act-Free)",
+    }
+
+
 def render_private_network_plan(
     plane: cp.CloudControlPlane,
     *,
